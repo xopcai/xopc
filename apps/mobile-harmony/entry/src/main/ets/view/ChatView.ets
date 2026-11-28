@@ -179,9 +179,6 @@ export struct XopcChatView {
   @Computed get personalConversation(): boolean {
     return !this.sessionChat && this.personalAgent?.state === 'ready' && this.chat.selectedId === this.personalAgent.conversationId;
   }
-  @Computed get compactPersonalHeader(): boolean {
-    return this.personalConversation && !this.atBottom && this.presentationRows.length > 0;
-  }
   @Local floatingHeaderHeight: number = 0;
   @Local connectionBannerHeight: number = 0;
   @Computed get networkNotice(): string {
@@ -2556,45 +2553,22 @@ export struct XopcChatView {
   conversationHeader() {
     Column({ space: this.personalConversation ? 0 : 6 }) {
       if (this.personalConversation) {
-        if (this.compactPersonalHeader) {
-          Row({ space: 6 }) {
+        Stack({ alignContent: Alignment.Top }) {
+          Row() {
             this.navigationButtons()
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 6 }) {
-                XopcPersonalAgentAvatar({ extent: 28, compact: true,
-                  activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
-                  moodOverride: this.prompt.prompt ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
-                  agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
-                  revision: this.personalAgent?.revision ?? 0 })
-                Text(this.personalAgent?.displayName || 'Ada')
-                  .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              }.alignItems(VerticalAlign.Center)
-            }.id('chat-personal-overview-compact').constraintSize({ minHeight: 44 }).padding({ left: 8, right: 12 })
-              .borderRadius(22).backgroundColor(this.colors.chat.card)
-              .accessibilityText($r('app.string.personal_overview_open'))
-              .onClick((): void => { this.openPersonalOverview(); })
             Blank().layoutWeight(1)
             this.conversationActions()
-          }.width('100%').padding({ left: 12, right: 12, top: 3 }).alignItems(VerticalAlign.Center)
-        } else {
-          Stack({ alignContent: Alignment.Top }) {
-            Row() {
-              this.navigationButtons()
-              Blank().layoutWeight(1)
-              this.conversationActions()
-            }.width('100%').padding({ left: 12, right: 12, top: 3 })
-            Button({ type: ButtonType.Circle }) {
-              XopcPersonalAgentAvatar({ extent: 62,
-                activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
-                moodOverride: this.prompt.prompt ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
-                agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
-                revision: this.personalAgent?.revision ?? 0 })
-            }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.chat.card)
-              .accessibilityText($r('app.string.personal_overview_open'))
-              .onClick((): void => { this.openPersonalOverview(); })
-          }.width('100%').height(64)
-        }
+          }.width('100%').padding({ left: 12, right: 12, top: 3 })
+          Button({ type: ButtonType.Circle }) {
+            XopcPersonalAgentAvatar({ extent: 62,
+              activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
+              moodOverride: this.prompt.prompt ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
+              agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
+              revision: this.personalAgent?.revision ?? 0 })
+          }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.chat.card)
+            .accessibilityText($r('app.string.personal_overview_open'))
+            .onClick((): void => { this.openPersonalOverview(); })
+        }.width('100%').height(64)
         XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
           activePage: this.activePage && this.layout.foreground && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen
             && !this.chat.cachedHistory && !this.hasConnectionIssue(),
