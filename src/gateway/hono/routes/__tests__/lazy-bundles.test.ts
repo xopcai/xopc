@@ -756,3 +756,11 @@ it('maps external runtime probe and auth endpoints through the agents bundle', (
   expect(findAuthenticatedLazyRouteBundle('/api/agents-other/external-runtimes')).toBeUndefined();
   expect(findAuthenticatedLazyRouteBundle('/api/agents-other/external-runtimes/quick-setup')).toBeUndefined();
 });
+
+it('maps session handoff endpoint to session-handoff bundle without capturing neighboring session routes', () => {
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions/conv-123/handoff')?.id).toBe('session-handoff');
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions/conv-123/handoff/extra')?.id).not.toBe('session-handoff');
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions/conv-123/fork-at-turn')?.id).not.toBe('session-handoff');
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions/conv-123/input-control')?.id).toBe('session-input-control');
+  expect(findAuthenticatedLazyRouteBundle('/api/sessions-other/conv-123/handoff')).toBeUndefined();
+});

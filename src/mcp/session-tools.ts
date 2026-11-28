@@ -13,10 +13,11 @@ import {
 import { buildFts5SearchQuery, escapeSqlLike, sessionHanSearchTerms } from '../storage/sqlite/fts.js';
 import { getSessionMetadata } from '../storage/sqlite/session-read-repository.js';
 import { listSessionMetadata } from '../storage/sqlite/session-repository.js';
-import { loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
+import { loadCompactionSourceSnapshot, loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 
 const MAX_MESSAGE_TEXT_CHARS = 4_000;
+const MAX_ENTRY_READ_CHARS = 12_000;
 const MAX_SNIPPET_CHARS = 320;
 
 const sessionSummarySchema = z.object({
@@ -52,9 +53,20 @@ export const McpSessionReadOutput = z.object({
   messages: z.array(z.object({
     role: z.enum(['user', 'assistant', 'tool']),
     text: z.string(),
+    entryId: z.string().optional(),
     toolName: z.string().optional(),
     timestamp: z.number().optional(),
   })),
+  entry: z.object({
+    entryId: z.string(),
+    role: z.enum(['user', 'assistant', 'tool']),
+    text: z.string(),
+    totalChars: z.number(),
+    textOffset: z.number(),
+    nextTextOffset: z.number().nullable(),
+    toolName: z.string().optional(),
+    timestamp: z.number().optional(),
+  }).optional(),
 });
 
 export const mcpSessionTools = {
@@ -63,14 +75,30 @@ export const mcpSessionTools = {
   'xopc.sessions.read': { scope: 'workspace.read' as const, output: McpSessionReadOutput },
 } as const;
 
+function isDirectHandoffAncestor(sourceConversationId: string | undefined, targetConversationId: string): boolean {
+  let cursor = sourceConversationId?.trim();
+  let hops = 0;
+  while (cursor && hops < 5) {
+    const meta = getSessionMetadata(cursor);
+    if (!meta?.parentConversationId) return false;
+    if (meta.parentConversationId === targetConversationId) return true;
+    cursor = meta.parentConversationId;
+    hops += 1;
+  }
+  return false;
+}
+
 function isSessionSafeForExternalMcp(
   cfg: Config,
   session: NonNullable<ReturnType<typeof getSessionMetadata>>,
   context: CapabilityContext,
 ): boolean {
-  if (context.mcpProjectIds?.length && (!session.projectId || !context.mcpProjectIds.includes(session.projectId))) return false;
-  return !session.hiddenFromSessionList && !isPersonalConversation(session.key)
-    && canShareConversationHistory(cfg, session.key, context.conversationId);
+  if (context.mcpProjectIds?.length && (!session.projectId || !context.mcpProjectIds.includes(session.projectId))) {
+    if (!isDirectHandoffAncestor(context.conversationId, session.key)) return false;
+  }
+  if (session.hiddenFromSessionList || isPersonalConversation(session.key)) return false;
+  if (canShareConversationHistory(cfg, session.key, context.conversationId)) return true;
+  return session.sessionType === 'chat' && isDirectHandoffAncestor(context.conversationId, session.key);
 }
 
 function extractPlainTextFromContent(content: unknown): string {
@@ -123,51 +151,66 @@ function toSummary(
   };
 }
 
+function extractReadableRow(
+  row: TranscriptStoredRow,
+  includeToolCalls: boolean,
+): { role: 'user' | 'assistant' | 'tool'; fullText: string; toolName?: string; timestamp?: number } | null {
+  if (isTranscriptCompactionEntry(row) || isRuntimeOnlyTranscriptMessage(row)) return null;
+  if (isTranscriptCustomMessageEntry(row)) {
+    if (row.display === false) return null;
+    const fullText = extractPlainTextFromContent(row.content);
+    if (!fullText) return null;
+    return {
+      role: 'user',
+      fullText,
+      ...(typeof row.timestamp === 'number' ? { timestamp: row.timestamp } : {}),
+    };
+  }
+  const rec = row as {
+    role?: unknown;
+    content?: unknown;
+    toolName?: unknown;
+    timestamp?: unknown;
+    metadata?: { hiddenFromClient?: boolean };
+  };
+  if (rec.metadata?.hiddenFromClient === true) return null;
+  if (rec.role === 'user' || rec.role === 'assistant') {
+    const fullText = extractPlainTextFromContent(rec.content);
+    if (!fullText) return null;
+    return {
+      role: rec.role,
+      fullText,
+      ...(typeof rec.timestamp === 'number' ? { timestamp: rec.timestamp } : {}),
+    };
+  }
+  if (includeToolCalls && rec.role === 'toolResult') {
+    const fullText = extractPlainTextFromContent(rec.content);
+    if (!fullText) return null;
+    return {
+      role: 'tool',
+      fullText,
+      ...(typeof rec.toolName === 'string' && rec.toolName ? { toolName: rec.toolName } : {}),
+      ...(typeof rec.timestamp === 'number' ? { timestamp: rec.timestamp } : {}),
+    };
+  }
+  return null;
+}
+
 function visibleTranscriptMessages(
   rows: ReadonlyArray<TranscriptStoredRow>,
   includeToolCalls: boolean,
+  maxChars = MAX_MESSAGE_TEXT_CHARS,
 ): Array<{ role: 'user' | 'assistant' | 'tool'; text: string; toolName?: string; timestamp?: number }> {
   const out: Array<{ role: 'user' | 'assistant' | 'tool'; text: string; toolName?: string; timestamp?: number }> = [];
   for (const row of rows) {
-    if (isTranscriptCompactionEntry(row) || isRuntimeOnlyTranscriptMessage(row)) continue;
-    if (isTranscriptCustomMessageEntry(row)) {
-      if (row.display === false) continue;
-      const text = extractPlainTextFromContent(row.content);
-      if (text) {
-        out.push({
-          role: 'user',
-          text: text.slice(0, MAX_MESSAGE_TEXT_CHARS),
-          ...(typeof row.timestamp === 'number' ? { timestamp: row.timestamp } : {}),
-        });
-      }
-      continue;
-    }
-    const rec = row as {
-      role?: unknown;
-      content?: unknown;
-      toolName?: unknown;
-      timestamp?: unknown;
-      metadata?: { hiddenFromClient?: boolean };
-    };
-    if (rec.metadata?.hiddenFromClient === true) continue;
-    if (rec.role === 'user' || rec.role === 'assistant') {
-      const text = extractPlainTextFromContent(rec.content);
-      if (!text) continue;
-      out.push({
-        role: rec.role,
-        text: text.slice(0, MAX_MESSAGE_TEXT_CHARS),
-        ...(typeof rec.timestamp === 'number' ? { timestamp: rec.timestamp } : {}),
-      });
-    } else if (includeToolCalls && rec.role === 'toolResult') {
-      const text = extractPlainTextFromContent(rec.content);
-      if (!text) continue;
-      out.push({
-        role: 'tool',
-        text: text.slice(0, MAX_MESSAGE_TEXT_CHARS),
-        ...(typeof rec.toolName === 'string' && rec.toolName ? { toolName: rec.toolName } : {}),
-        ...(typeof rec.timestamp === 'number' ? { timestamp: rec.timestamp } : {}),
-      });
-    }
+    const extracted = extractReadableRow(row, includeToolCalls);
+    if (!extracted) continue;
+    out.push({
+      role: extracted.role,
+      text: extracted.fullText.slice(0, maxChars),
+      ...(extracted.toolName ? { toolName: extracted.toolName } : {}),
+      ...(extracted.timestamp !== undefined ? { timestamp: extracted.timestamp } : {}),
+    });
   }
   return out;
 }
@@ -248,22 +291,67 @@ export function registerSessionTools(dispatcher: CapabilityDispatcher, getConfig
   dispatcher.register(defineReadCapability({
     ...policy,
     id: 'xopc.sessions.read',
-    description: 'Read visible user and assistant messages from a specific xopc session transcript.',
+    description: 'Read visible user and assistant messages from a specific xopc session transcript, or paginate a single entry by entryId.',
     input: z.strictObject({
       conversationId: z.string().trim().min(1).max(200),
+      entryId: z.string().trim().min(1).max(200).optional(),
+      textOffset: z.number().int().min(0).max(500_000).default(0),
+      maxChars: z.number().int().min(200).max(MAX_ENTRY_READ_CHARS).default(MAX_MESSAGE_TEXT_CHARS),
       limit: z.number().int().min(1).max(100).default(40),
       offset: z.number().int().min(0).max(5000).default(0),
       includeToolCalls: z.boolean().default(false),
     }),
     output: McpSessionReadOutput,
-    execute({ conversationId, limit, offset, includeToolCalls }, context) {
+    execute({ conversationId, entryId, textOffset, maxChars, limit, offset, includeToolCalls }, context) {
       context.assertCurrent?.();
       const meta = getSessionMetadata(conversationId);
       if (!meta || !isSessionSafeForExternalMcp(getConfig(), meta, context)) {
         throw new CapabilityError('NOT_FOUND', `Session not found: ${conversationId}`);
       }
+      if (entryId) {
+        const snapshot = loadCompactionSourceSnapshot(conversationId);
+        const found = snapshot?.entries.find(item => item.entryId === entryId);
+        const extracted = found ? extractReadableRow(found.row, true) : null;
+        if (
+          !found
+          || !extracted
+          || !canSearchHistoryEntry({ conversationId: context.conversationId }, conversationId, found.entryId, extracted.fullText)
+        ) {
+          throw new CapabilityError('NOT_FOUND', `Transcript entry not found: ${entryId}`);
+        }
+        const sliceText = extracted.fullText.slice(textOffset, textOffset + maxChars);
+        const nextOffset = textOffset + sliceText.length < extracted.fullText.length
+          ? textOffset + sliceText.length
+          : null;
+        return {
+          conversationId: meta.key,
+          ...(meta.name?.trim() ? { name: meta.name.trim() } : {}),
+          agentId: meta.agentId,
+          ...(meta.projectId ? { projectId: meta.projectId } : {}),
+          totalMessages: 1,
+          hasMore: nextOffset !== null,
+          messages: [{
+            role: extracted.role,
+            text: sliceText,
+            entryId: found.entryId,
+            ...(extracted.toolName ? { toolName: extracted.toolName } : {}),
+            ...(extracted.timestamp !== undefined ? { timestamp: extracted.timestamp } : {}),
+          }],
+          entry: {
+            entryId: found.entryId,
+            role: extracted.role,
+            text: sliceText,
+            totalChars: extracted.fullText.length,
+            textOffset,
+            nextTextOffset: nextOffset,
+            ...(extracted.toolName ? { toolName: extracted.toolName } : {}),
+            ...(extracted.timestamp !== undefined ? { timestamp: extracted.timestamp } : {}),
+          },
+        };
+      }
+
       const rows = loadTranscriptRowsForSession(conversationId);
-      const allMessages = visibleTranscriptMessages(rows, includeToolCalls)
+      const allMessages = visibleTranscriptMessages(rows, includeToolCalls, maxChars)
         .filter(item => canSearchHistoryEntry({ conversationId: context.conversationId }, conversationId, null, item.text));
       const slice = allMessages.slice(offset, offset + limit);
       return {

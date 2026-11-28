@@ -32,6 +32,34 @@ function enqueueWrite(scope: string, write: () => Promise<void>): Promise<void> 
   return pending;
 }
 
+/**
+ * Move unsent composer text, attachments, and context refs from one session to another
+ * (e.g. during cross-agent handoff) so users do not lose in-progress input.
+ */
+export async function transferComposerDraft(sourceId: string, targetId: string): Promise<boolean> {
+  const from = sourceId.trim();
+  const to = targetId.trim();
+  if (!from || !to || from === to) return false;
+  const identity = useGatewayStore.getState().conversationId;
+  const sourceScope = identity ? JSON.stringify([identity, from]) : '';
+  const pending = sourceScope ? pendingWrites.get(sourceScope) : undefined;
+  if (pending) {
+    await pending.catch(() => {});
+  }
+  const sourceStorage = composerDraftStorage<SavedComposer>(from);
+  const saved = await sourceStorage.read().catch(() => undefined);
+  if (!saved) return false;
+  const hasPayload = Boolean(saved.text.trim() || saved.attachments.length > 0 || saved.refs.length > 0);
+  if (!hasPayload) return false;
+  await composerDraftStorage<SavedComposer>(to).write({
+    text: saved.text,
+    attachments: saved.attachments,
+    refs: saved.refs,
+  });
+  await sourceStorage.write(undefined).catch(() => {});
+  return true;
+}
+
 export function usePersistedComposer(id: string | null | undefined, editor: UseComposerEditorReturn,
   attachments: UseComposerAttachmentsReturn, refs: ComposerContextRef[], setRefs: (refs: ComposerContextRef[]) => void,
   editSession?: { snapshot: () => SavedEditSession; restore: (saved: SavedEditSession) => void; ready?: () => void },

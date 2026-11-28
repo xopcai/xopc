@@ -47,6 +47,8 @@ final class AssistantState {
     private var loadedConversationID: String?
     private var loadedTranscriptID: String?
     private(set) var loadedHistorySeq: Int?
+    private(set) var handoffFrom: SessionHandoffFromMeta?
+    private(set) var handoffs: [SessionHandoffLinkMeta] = []
     private struct SendDraft: Equatable {
         let conversationID: String
         let content: String
@@ -95,6 +97,8 @@ final class AssistantState {
         loadedConversationID = conversation?.id
         loadedTranscriptID = conversation?.transcriptId
         loadedHistorySeq = nil
+        handoffFrom = nil
+        handoffs = []
         contextGeneration += 1
         messages = []
         failedSend = nil
@@ -157,6 +161,8 @@ final class AssistantState {
             loadedTranscriptID = history.session.transcriptId ?? conversation.transcriptId
             messages = projected
             loadedHistorySeq = history.pagination.revision
+            handoffFrom = history.session.customData?.handoffFrom
+            handoffs = history.session.customData?.handoffs ?? []
             isLoadingHistory = false
             let run = try await gateway.fetchActiveRun(conversationID: conversation.id)
             guard generation == historyGeneration, !Task.isCancelled else { return }
@@ -454,6 +460,8 @@ final class AssistantState {
             streamBuffer.confirm(Set(saved.filter { !$0.isPending }.map(\.id)))
             messages = saved + live
             loadedHistorySeq = history.pagination.revision
+            handoffFrom = history.session.customData?.handoffFrom
+            handoffs = history.session.customData?.handoffs ?? []
             errorMessage = nil
             historyConnectionError = false
         } catch is CancellationError { return }

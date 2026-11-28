@@ -214,6 +214,41 @@ export interface SessionForkAtTurnResponse {
   session: SessionDetail;
 }
 
+export interface SessionHandoffFromMeta {
+  conversationId: string;
+  agentId: string;
+  agentName?: string;
+  name?: string;
+  contextPreview?: string;
+  createdAt: string;
+  selectedCount: number;
+  omittedCount: number;
+}
+
+export interface SessionHandoffLinkMeta {
+  conversationId: string;
+  targetAgentId: string;
+  targetAgentName?: string;
+  createdAt: string;
+}
+
+export interface SessionHandoffRequest {
+  targetAgentId: string;
+  confirmRestrictedContext?: boolean;
+  throughTurnId?: string;
+}
+
+export interface SessionHandoffResponse {
+  ok: true;
+  conversationId: string;
+  sourceConversationId: string;
+  sourceAgentId: string;
+  targetAgentId: string;
+  selectedCount: number;
+  omittedCount: number;
+  session: SessionDetail;
+}
+
 export interface SessionMetadataPatchRequest {
   name?: string;
   tags?: string[];
@@ -422,6 +457,25 @@ export const sessionForkAtTurnResponseSchema = z
   })
   .passthrough();
 
+export const sessionHandoffRequestSchema = z.strictObject({
+  targetAgentId: z.string().trim().min(1).max(120),
+  confirmRestrictedContext: z.boolean().optional(),
+  throughTurnId: z.string().trim().min(1).max(200).optional(),
+});
+
+export const sessionHandoffResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    conversationId: z.uuid(),
+    sourceConversationId: z.string().min(1),
+    sourceAgentId: z.string().min(1),
+    targetAgentId: z.string().min(1),
+    selectedCount: z.number().int().nonnegative(),
+    omittedCount: z.number().int().nonnegative(),
+    session: sessionDetailSchema,
+  })
+  .passthrough();
+
 export const sessionActiveRunResponseSchema = z
   .object({
     ok: z.boolean().optional(),
@@ -542,6 +596,10 @@ export function parseSessionForkAtTurnResponse(raw: unknown): SessionForkAtTurnR
   return sessionForkAtTurnResponseSchema.parse(raw) as unknown as SessionForkAtTurnResponse;
 }
 
+export function parseSessionHandoffResponse(raw: unknown): SessionHandoffResponse {
+  return sessionHandoffResponseSchema.parse(raw) as unknown as SessionHandoffResponse;
+}
+
 export function parseSessionActiveRunResponse(raw: unknown): SessionActiveRunResponse {
   return sessionActiveRunResponseSchema.parse(raw) as SessionActiveRunResponse;
 }
@@ -624,6 +682,10 @@ export function buildSessionDetailPath(
 
 export function buildSessionForkAtTurnPath(key: string): string {
   return `/api/sessions/${encodeURIComponent(key)}/fork-at-turn`;
+}
+
+export function buildSessionHandoffPath(key: string): string {
+  return `/api/sessions/${encodeURIComponent(key)}/handoff`;
 }
 
 export function buildSessionHistoryPath(

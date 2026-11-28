@@ -357,6 +357,10 @@ struct AppRootView: View {
             onStartConversation: appState.startConversation,
             onStartScopedConversation: appState.startScopedConversation,
             onConversationUpdated: appState.updatePersonalConversation,
+            onOpenConversation: { target in
+                appState.openOrdinaryConversation(target)
+                appState.sessionPromotionRevision += 1
+            },
             onOpenSettings: { settingsPresented = true },
             onInputFocusChanged: { focused in
                 if isAdaRootActive || !focused {
@@ -628,6 +632,10 @@ struct AppRootView: View {
                 let sourceID = conversation?.id ?? updated.id
                 appState.promoteSessionDraftInPlace(draftID: sourceID, to: updated)
                 appState.updateSessionConversation(updated, for: route)
+            },
+            onOpenConversation: { target in
+                appState.replaceTopSessionChat(target, in: tab)
+                appState.sessionPromotionRevision += 1
             },
             onOpenSettings: { settingsPresented = true },
             onInputFocusChanged: { _ in },

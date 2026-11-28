@@ -99,6 +99,8 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onSelectThinking = gateway::selectThinking, onSelectServiceTier = gateway::selectServiceTier,
             onReloadAgents = gateway::loadAgents, onSwitchAgent = gateway::switchAgent,
             onSwitchAgentInProject = gateway::switchAgentInProject,
+            onHandoffAgent = gateway::handoffAgent,
+            onClearHandoffError = gateway::clearHandoffError,
             onReloadContext = gateway::loadContext,
             onLoadContextPanel = gateway::loadContextPanel,
             onSetContextDirectory = gateway::setContextDirectory,

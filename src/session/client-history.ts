@@ -53,6 +53,18 @@ export interface ClientHistoryMessage {
     taskResultDelivery?: TaskResultDelivery;
     personalProvenance?: PersonalProvenance;
     clarificationChoice?: ClarificationChoiceReceipt;
+    sessionHandoff?: {
+      direction: 'incoming' | 'outgoing';
+      sourceConversationId: string;
+      sourceAgentId: string;
+      sourceAgentName?: string;
+      sourceSessionName?: string;
+      targetConversationId: string;
+      targetAgentId: string;
+      targetAgentName?: string;
+      selectedCount?: number;
+      omittedCount?: number;
+    };
   };
   kind?: 'message' | 'compaction' | 'context' | 'bash' | 'custom' | 'branch';
   tokensBefore?: number;
@@ -430,11 +442,32 @@ function contextRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessa
   const text = (row as { text?: unknown }).text;
   if (typeof text !== 'string' || !text.trim()) return null;
   const createdAt = (row as { createdAt?: unknown }).createdAt;
+  const data = asRecord((row as { data?: unknown }).data);
+  const handoff = data?.type === 'session_handoff'
+    && (data.direction === 'incoming' || data.direction === 'outgoing')
+    && typeof data.sourceConversationId === 'string'
+    && typeof data.sourceAgentId === 'string'
+    && typeof data.targetConversationId === 'string'
+    && typeof data.targetAgentId === 'string'
+    ? {
+        direction: data.direction as 'incoming' | 'outgoing',
+        sourceConversationId: data.sourceConversationId,
+        sourceAgentId: data.sourceAgentId,
+        ...(typeof data.sourceAgentName === 'string' ? { sourceAgentName: data.sourceAgentName } : {}),
+        ...(typeof data.sourceSessionName === 'string' ? { sourceSessionName: data.sourceSessionName } : {}),
+        targetConversationId: data.targetConversationId,
+        targetAgentId: data.targetAgentId,
+        ...(typeof data.targetAgentName === 'string' ? { targetAgentName: data.targetAgentName } : {}),
+        ...(typeof data.selectedCount === 'number' ? { selectedCount: data.selectedCount } : {}),
+        ...(typeof data.omittedCount === 'number' ? { omittedCount: data.omittedCount } : {}),
+      }
+    : undefined;
   return {
     role: 'system',
     kind: 'context',
     content: text,
     timestamp: typeof createdAt === 'string' ? parseTimestamp(createdAt) : undefined,
+    ...(handoff ? { metadata: { sessionHandoff: handoff } } : {}),
   };
 }
 

@@ -143,6 +143,7 @@ export const ChatComposer = memo(function ChatComposer({
   showModelSelector,
   onModelChange,
   modelDisabled,
+  agentSelector,
   externalAgentId,
   serviceTier,
   onServiceTierChange,
@@ -183,6 +184,7 @@ export const ChatComposer = memo(function ChatComposer({
   showModelSelector: boolean;
   onModelChange: (modelId: string, thinkingLevel?: string) => void | Promise<void>;
   modelDisabled: boolean;
+  agentSelector?: ReactNode;
   externalAgentId?: string;
   serviceTier?: string;
   onServiceTierChange?: (tier: string) => void | Promise<void>;
@@ -1031,6 +1033,7 @@ export const ChatComposer = memo(function ChatComposer({
           showModelSelector={showModelSelector}
           onModelChange={onModelChange}
           modelDisabled={modelDisabled}
+          agentSelector={agentSelector}
           externalAgentId={externalAgentId}
           serviceTier={serviceTier}
           onServiceTierChange={onServiceTierChange}

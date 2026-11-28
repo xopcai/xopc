@@ -132,6 +132,11 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     chatAgentsData,
     resolveAgentIdForPost,
     onChatAgentChange,
+    pendingHandoffTargetAgentId,
+    cancelPendingHandoff,
+    startBlankChatWithAgent,
+    startBlankChatWithPendingAgent,
+    completePendingHandoffNavigation,
     displayAgentId,
     showChatAgentSelector,
     selectableAgents,
@@ -142,6 +147,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     conversationIdRef: focusedConversationIdRef,
     conversationId: focusedConversationId,
     isNewRoute,
+    hasMessages: Boolean(sessionSlice && !sessionSlice.localDraft && sessionSlice.messages.length > 0),
     locationState,
     locationSearch,
   });
@@ -522,6 +528,11 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       showChatAgentSelector,
       selectableAgents,
       onChatAgentChange,
+      pendingHandoffTargetAgentId,
+      cancelPendingHandoff,
+      startBlankChatWithAgent,
+      startBlankChatWithPendingAgent,
+      completePendingHandoffNavigation,
     },
   };
 }

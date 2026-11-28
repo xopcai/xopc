@@ -1,7 +1,7 @@
 import { XopcChatRepository } from '../repository/chatRepository';
 import { realtimeClient } from '../service/realtimeClient';
 import { gatewaySession } from '../service/gatewaySession';
-import { XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState, XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion } from '../model/chat';
+import { XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState, XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion, XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta } from '../model/chat';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
 import { historyRows } from '../common/chatProtocol';
@@ -64,6 +64,9 @@ export class XopcChatViewModel {
   @Trace liveRow?: XopcChatRow;
   @Trace liveActivityRow?: XopcChatRow;
   @Trace localDraft: boolean = false;
+  @Trace handoffFrom?: XopcSessionHandoffFromMeta;
+  @Trace handoffs: XopcSessionHandoffLinkMeta[] = [];
+  @Trace handoffSubmitting: boolean = false;
   @Trace hasOlder: boolean = false;
   @Trace auxiliaryRevision: number = 0;
   @Trace suggestionRevision: number = 0;
@@ -226,6 +229,32 @@ export class XopcChatViewModel {
     finally { if (!this.disposed && selection === this.selection) this.loading = false; }
   }
 
+  async handoff(targetAgentId: string, onCreated?: (id: string) => void): Promise<boolean> {
+    if (this.loading || this.sending || this.handoffSubmitting || this.disposed || !this.selectedId || this.localDraft) {
+      return false;
+    }
+    this.handoffSubmitting = true;
+    const selection = this.selection;
+    const sourceId = this.selectedId;
+    try {
+      const result = await this.repository.handoff(sourceId, targetAgentId, true);
+      if (this.disposed || selection !== this.selection) return false;
+      this.handoffSubmitting = false;
+      onCreated?.(result.conversationId);
+      await this.open(result.conversationId);
+      return true;
+    } catch (error) {
+      if (!this.disposed && selection === this.selection) {
+        this.error = (error as Error).message;
+      }
+      return false;
+    } finally {
+      if (!this.disposed && selection === this.selection) {
+        this.handoffSubmitting = false;
+      }
+    }
+  }
+
   async open(id: string): Promise<void> {
     this.flushStream();
     if (this.sending || this.disposed || !id) return;
@@ -242,6 +271,7 @@ export class XopcChatViewModel {
     this.completedActivityRunId = ''; this.snapshotMode = false;
     this.executionInputIds.clear(); this.executionAssistantIds.clear();
     this.cachedHistory = false; this.hasNetworkHistory = false; this.localDraft = false;
+    this.handoffFrom = undefined; this.handoffs = [];
     this.transcriptId = undefined; this.historyLastSeq = 0;
     this.title = ''; this.agentId = ''; this.projectId = ''; this.status = ''; this.hasOlder = false;
     this.before = ''; this.error = ''; this.connectionError = ''; this.loading = true;
@@ -277,6 +307,8 @@ export class XopcChatViewModel {
       this.historyMessages = page.session.messages;
       this.rows = rows.concat(this.pendingRows().filter((row: XopcChatRow): boolean => !rows.some((saved: XopcChatRow): boolean => saved.id === row.id)));
       this.title = page.session.name || ''; this.transcriptId = page.session.transcriptId;
+      this.handoffFrom = page.session.customData?.handoffFrom;
+      this.handoffs = page.session.customData?.handoffs ?? [];
       this.reactionsAvailable = page.session.agentReactions?.available;
       this.reactionsAllowed = page.session.agentReactions?.enabled ?? true;
       this.before = page.pagination.nextBeforeCursor || ''; this.hasOlder = page.pagination.hasMore && !!this.before;
@@ -468,6 +500,10 @@ export class XopcChatViewModel {
       this.projectId = result.session.projectId ?? '';
       this.status = result.session.status ?? '';
       this.transcriptId = result.session.transcriptId;
+      if (!older) {
+        this.handoffFrom = result.session.customData?.handoffFrom;
+        this.handoffs = result.session.customData?.handoffs ?? [];
+      }
       if (!preserveCursor) {
         this.before = result.pagination.nextBeforeCursor ?? '';
         this.hasOlder = result.pagination.hasMore && this.before.length > 0;
