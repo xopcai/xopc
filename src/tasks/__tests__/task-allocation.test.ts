@@ -271,14 +271,18 @@ describe('background task allocation', () => {
     expect(parseTaskHandoffReferences([{ kind: 'file' }])).toBeNull();
   });
 
-  it('advertises submission and coordination without foreground executor-selection commands', () => {
+  it('advertises streamlined 6-command surface without foreground executor-selection or version-lock clutter', () => {
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     expect(tool.parameters.properties.command.enum).toEqual([
-      'follow_up', 'capabilities', 'revise', 'submit', 'list', 'get', 'collaboration', 'entry', 'instruct', 'answer', 'retry', 'retry_allocation', 'selection', 'cancel', 'notifications',
+      'submit', 'follow_up', 'get', 'list', 'capabilities', 'cancel',
     ]);
     expect(tool.parameters.properties).not.toHaveProperty('agentId');
     expect(tool.parameters.properties).not.toHaveProperty('matchId');
+    expect(tool.parameters.properties).not.toHaveProperty('baselineResultId');
+    expect(tool.parameters.properties).not.toHaveProperty('baselineVersion');
+    expect(tool.parameters.properties).not.toHaveProperty('expectedVersion');
+    expect(tool.parameters.properties).not.toHaveProperty('questionId');
     expect(tool.parameters.properties.requirements.properties).not.toHaveProperty('requiredTools');
     expect(tool.parameters.properties.requirements.properties).not.toHaveProperty('requiredSkills');
     expect(tool.description).not.toContain('legacy direct delegation');

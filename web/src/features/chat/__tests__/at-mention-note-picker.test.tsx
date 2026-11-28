@@ -51,7 +51,7 @@ describe('@ mention Note picker', () => {
           conversationId="session-1"
           recentLabel="Recent"
           sectionLabels={{
-            file: 'Files', note: 'Notes', session: 'Chats', skill: 'Skills', agent: 'Agents',
+            file: 'Files', endpoint: 'Devices & sandboxes', note: 'Notes', session: 'Chats', skill: 'Skills', agent: 'Agents',
             browser_tab: 'Browser tabs',
           }}
           ariaLabel="Search references"
@@ -71,6 +71,51 @@ describe('@ mention Note picker', () => {
     });
     expect(onSelectItem).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'note', noteRef: { sourceId: 'note-1', expectedVersion: '42' } }),
+    );
+  });
+
+  it('renders an Endpoint section for sandbox and personal devices', () => {
+    const onSelectItem = vi.fn();
+    act(() => {
+      root.render(
+        <AtMentionPicker
+          open
+          anchorRef={{ current: anchor }}
+          items={[{
+            id: 'endpoint:sb-1:sandbox',
+            kind: 'endpoint',
+            name: 'xopc Cloud Sandbox',
+            description: 'Cloud Sandbox · Hibernated · my-repo (main)',
+            endpointId: 'sb-1:sandbox',
+            endpointKind: 'sandbox',
+            lifecycle: 'wakeable',
+          }]}
+          selectedIndex={0}
+          loading={false}
+          query="sandbox"
+          noResults="No matches"
+          conversationId="session-1"
+          recentLabel="Recent"
+          sectionLabels={{
+            file: 'Files', endpoint: 'Devices & sandboxes', note: 'Notes', session: 'Chats', skill: 'Skills', agent: 'Agents',
+            browser_tab: 'Browser tabs',
+          }}
+          ariaLabel="Search references"
+          onSelectItem={onSelectItem}
+        />,
+      );
+    });
+
+    expect(document.body.textContent).toContain('Devices & sandboxes');
+    expect(document.body.textContent).toContain('xopc Cloud Sandbox');
+    expect(document.body.textContent).toContain('Hibernated · my-repo (main)');
+
+    act(() => {
+      document.body.querySelector<HTMLElement>('[role="option"]')
+        ?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(onSelectItem).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'endpoint', endpointId: 'sb-1:sandbox', endpointKind: 'sandbox' }),
     );
   });
 });

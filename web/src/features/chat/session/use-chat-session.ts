@@ -29,6 +29,7 @@ import { isSessionModelReady } from './session-model-ready';
 import { resetChatViewState } from '@/features/chat/session/reset-chat-view-state';
 import { resolveChatConversationPhase } from '@/features/chat/session/chat-conversation-phase';
 import { useChatFollowUpClarify } from '@/features/chat/session/use-chat-follow-up-clarify';
+import { useChatSecretRequests } from '@/features/chat/secrets/use-chat-secret-requests';
 import { useChatSessionAgents } from '@/features/chat/session/use-chat-session-agents';
 import { useChatSessionInit } from '@/features/chat/session/use-chat-session-init';
 import { usePreparedSessionModel } from '@/features/chat/session/use-prepared-session-model';
@@ -207,12 +208,31 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     shouldApplyStreamUpdate,
   });
 
+  const secretRequests = useChatSecretRequests({
+    conversationId: focusedConversationId,
+    decodedKey,
+    conversationIdRef: focusedConversationIdRef,
+    sendingRef,
+    streamingRef,
+    shouldApplyStreamUpdate,
+  });
+
+  const fqForStreaming = useMemo(
+    () => ({
+      ...fq,
+      makeOnSecretRequest: secretRequests.makeOnSecretRequest,
+      refreshSecretRequestsForSession: secretRequests.refreshForSession,
+    }),
+    [fq, secretRequests.makeOnSecretRequest, secretRequests.refreshForSession],
+  );
+
   const detachForNewConversation = useCallback(() => {
     fq.clearVisibleClarify();
+    secretRequests.clearVisibleSecretRequests();
     const key = focusedConversationIdRef.current;
     if (key) chatRunManager.resetRunTracking(key);
     detachChatViewOnly(resetVisibleChatShell);
-  }, [fq.clearVisibleClarify, focusedConversationIdRef, resetVisibleChatShell]);
+  }, [fq.clearVisibleClarify, secretRequests.clearVisibleSecretRequests, focusedConversationIdRef, resetVisibleChatShell]);
 
   const {
     refreshModelThinkingSupport,
@@ -285,7 +305,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       sessionMgrRef,
       sendMessageRef,
       shouldApplyStreamUpdate,
-      fq,
+      fq: fqForStreaming,
       applyLoadedSessionSnapshot,
       loadSessionById,
       resetCurrentSession,
@@ -521,6 +541,15 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       submitClarifyAnswer: fq.submitClarifyAnswer,
       letAgentDecideClarification: fq.letAgentDecideClarification,
       cancelClarification: fq.cancelClarification,
+    },
+    secretRequests: {
+      requests: secretRequests.requests,
+      pending: secretRequests.pending,
+      answered: secretRequests.answered,
+      submittingById: secretRequests.submittingById,
+      errorsById: secretRequests.errorsById,
+      respond: secretRequests.respond,
+      clearError: secretRequests.clearError,
     },
     agents: {
       chatAgents: chatAgentsData,

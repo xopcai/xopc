@@ -194,13 +194,14 @@ describe('personal research benchmark v1', () => {
       sources: [{ ...input.sources[0], toolCallId: 'nested/1', url: 'https://example.test/pricing' }] }, undefined, reviewer);
     expect(result.sources[0]).toMatchObject({ toolCallId: 'nested/1', url: 'https://example.test/pricing' });
   });
-  it('R04-missing-criterion: omitted and unexpanded criteria remain unverified', async () => {
+  it('R04-missing-criterion: omitted reviewer criteria remain unverified while lightweight submissions fast-verify via host', async () => {
     const result = applyResearchReview(seedResult(), { claims: [{ id: 'price', support: 'supported', note: 'Quote supports rate' }], checks: [] }, ['Use hourly units']);
     expect(result.checks[0].status).toBe('unverified');
     const { worker } = execution(defineTaskContract('Research price').acceptanceCriteria);
-    const generic = await submitTaskResearchResult(worker.key, 'generic', input, undefined, reviewer);
-    expect(generic.checks.every(check => check.status === 'unverified')).toBe(true);
-    expect(generic.checks[0].note).toContain('not expanded');
+    const fast = await submitTaskResearchResult(worker.key, 'fast', { finalText: 'Price is 1.00 per hour.' });
+    expect(fast.review).toBe('host_verified');
+    expect(fast.sources).toHaveLength(1);
+    expect(fast.checks.every(check => check.status === 'passed')).toBe(true);
   });
   it('R05-unsupported: self-declared passes cannot bypass unsupported claims', () => {
     const result = applyResearchReview(seedResult(), { claims: [{ id: 'price', support: 'unsupported', note: 'Unit mismatch' }],

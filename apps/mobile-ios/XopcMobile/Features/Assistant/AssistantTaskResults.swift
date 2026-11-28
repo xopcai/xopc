@@ -7,15 +7,21 @@ extension AssistantState {
             var subscribed = false
             do {
                 await refreshTaskResults(in: conversation, using: gateway)
+                await refreshSecretRequests(for: conversation, using: gateway)
                 for try await event in gateway.streamTaskResults(conversationID: conversation.id) {
                     delay = 1
                     if event.name == "realtime.subscribed" {
                         subscribed = true
                         invalidateNextTurnSuggestion()
+                        await refreshSecretRequests(for: conversation, using: gateway)
                     } else if event.name == "session.next-turn-suggestion.changed" {
                         invalidateNextTurnSuggestion()
+                        if activePendingSecretRequest != nil {
+                            await refreshSecretRequests(for: conversation, using: gateway)
+                        }
                     } else {
                         await refreshTaskResults(in: conversation, using: gateway)
+                        await refreshSecretRequests(for: conversation, using: gateway)
                     }
                 }
             } catch is CancellationError { return }

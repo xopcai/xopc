@@ -242,16 +242,23 @@ export class TaskRunCoordinator {
       .filter(entry => ['main_agent', 'user'].includes(entry.authorKind) && ['answer', 'instruction'].includes(entry.kind))
       .every(entry => entry.sequence <= (run.instructionSequenceAtStart ?? 0)
         || entry.deliveryStatus === undefined || entry.deliveryStatus === 'delivered' || entry.deliveryStatus === 'confirmed');
-    const lightweightComplete = status === 'succeeded'
-      && !personalSnapshot
-      && !jsonSpec
+    const connectedComplete = status === 'succeeded'
+      && Boolean(personalSnapshot?.complete && personalSnapshot.content)
       && !research
-      && !hostArtifact
-      && isLightweightDefaultContract(task.contract)
-      && (hasAssistantResult || hasBoardResult || this.#hasDeliverables)
       && !unconfirmedEffect()
-      && publications.missing.length === 0
       && activeDirectionsDelivered;
+    const lightweightComplete = status === 'succeeded'
+      && (connectedComplete || (
+        !personalSnapshot
+        && !jsonSpec
+        && !research
+        && !hostArtifact
+        && isLightweightDefaultContract(task.contract)
+        && (hasAssistantResult || hasBoardResult || this.#hasDeliverables)
+        && !unconfirmedEffect()
+        && publications.missing.length === 0
+        && activeDirectionsDelivered
+      ));
     const repair = (hostArtifact || lightweightComplete) ? undefined : buildResearchRepair({
       publicationStructureGap: jsonSpec ? zh ? `发布符合全部约定结构的 ${jsonSpec.file}。宿主会直接检查文件名、JSON 格式及约定的对象数量和字段。`
         : `Publish ${jsonSpec.file} with the agreed JSON structure. The host checks the actual file name, JSON syntax, and any required object count and fields.` : undefined,
@@ -259,7 +266,7 @@ export class TaskRunCoordinator {
       instructionSequence, publications, criteria: task.contract?.acceptanceCriteria ?? [],
       resultFingerprint: personalSnapshot?.hash,
       requiresFinalText: !personalSnapshot && task.contract?.expectedOutputs.some(isChatReplyOutput),
-      requiresReview: !jsonSpec && (task.contract?.acceptancePolicy === 'verified_auto' || task.contract?.resultPolicy === 'selected') });
+      requiresReview: !jsonSpec && !isLightweightDefaultContract(task.contract) && (task.contract?.acceptancePolicy === 'verified_auto' || task.contract?.resultPolicy === 'selected') });
     const repairBlocked = repair ? unconfirmedEffect() : undefined;
     const safelyRetryable = isTransientProviderErrorMessage(input.summary)
       || (emptySuccess && task.contract?.acceptancePolicy === 'verified_auto' && isPersonalDelegatedTask(task.id));

@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { canonicalJson, deviceStateDescriptor, locationDescriptor, personalDescriptor, PERSONAL_TOOL_NAMES, providerEndpointDescriptor, providerToolName, providerCatalogSchema } from '../../packages/endpoint-tools-protocol/src/index.js';
+import { canonicalJson, deviceStateDescriptor, endpointArtifactExportDescriptor, endpointArtifactImportDescriptor, locationDescriptor, personalDescriptor, PERSONAL_TOOL_NAMES, providerEndpointDescriptor, providerToolName, providerCatalogSchema } from '../../packages/endpoint-tools-protocol/src/index.js';
 
 const descriptors = ['state', 'power'].map(capability => deviceStateDescriptor('mobile', capability as 'state' | 'power'));
 const stateCatalog = canonicalJson(descriptors);
 descriptors.push(locationDescriptor('mobile'));
 const catalog = canonicalJson(descriptors);
 descriptors.push(...PERSONAL_TOOL_NAMES.map(personalDescriptor));
+descriptors.push(endpointArtifactExportDescriptor('mobile'), endpointArtifactImportDescriptor('mobile'));
 const personalCatalog = canonicalJson(descriptors);
 const basePersonalCatalog = canonicalJson(descriptors.filter(descriptor =>
   descriptor.policyId === 'public.background-read' || descriptor.policyId === 'personal.foreground-mediated-read'));

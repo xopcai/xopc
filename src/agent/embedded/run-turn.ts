@@ -15,6 +15,10 @@ import {
   getClarification,
   isClarificationSuspended,
 } from '../../storage/sqlite/clarification-wait-repository.js';
+import {
+  getSecretResumeInput,
+  isSecretRequestSuspended,
+} from '../../storage/sqlite/secret-request-repository.js';
 import type {
   Agent,
   AgentMessage,
@@ -804,7 +808,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     let browserNotice: string | undefined;
     let connectionStopped = false;
     let clarificationStopped = false;
+    let secretStopped = false;
     const pendingClarificationTools = new Map<string, { waitId?: string; kind?: string; reason: string }>();
+    const pendingSecretTools = new Set<string>();
     const pauseForClarification = (toolCallId: string) => {
       const wait = getActiveClarification(conversationId);
       const reason = wait?.kind === 'approval' ? 'Approval required. This operation has not executed.' : 'User input required. This operation has not executed.';
@@ -812,9 +818,15 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       clarificationStopped = true;
       return { block: true as const, terminate: true, reason };
     };
+    const pauseForSecret = (toolCallId: string) => {
+      const reason = 'Secret input required. This operation has not executed.';
+      pendingSecretTools.add(toolCallId);
+      secretStopped = true;
+      return { block: true as const, terminate: true, reason };
+    };
     let sentVisibleMessage = false;
     const needsVisibleReply = () => {
-      if (!params.requireVisibleReply || sentVisibleMessage || connectionStopped || clarificationStopped || phoneStopped || browserStopped) return false;
+      if (!params.requireVisibleReply || sentVisibleMessage || connectionStopped || clarificationStopped || secretStopped || phoneStopped || browserStopped) return false;
       const reply = lastAssistantPlainText(session)?.trim();
       return lastAssistantMessage(session.agent.state.messages) === previousAssistant || !reply || reply === NO_REPLY;
     };
@@ -849,9 +861,54 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (browserStopped) return { block: true, reason: 'Waiting for the user to finish operating the browser.', terminate: true };
       if (connectionStopped) return { block: true, reason: 'Waiting for the user to connect an app.', terminate: true };
       if (clarificationStopped) return pauseForClarification(context.toolCall.id);
+      if (secretStopped) return pauseForSecret(context.toolCall.id);
+      const assistantContent = Array.isArray(context.assistantMessage?.content)
+        ? context.assistantMessage.content
+        : [];
+      const currentToolCallIndex = assistantContent.findIndex(
+        (block) => block.type === 'toolCall' && block.id === context.toolCall.id,
+      );
+      if (tools.some((t) => t.name === 'request_secret') && allowsExecutionTool(executionToolPolicy, 'request_secret')) {
+        const firstPausingSecretIndex = assistantContent.findIndex(
+          (block) =>
+            block.type === 'toolCall'
+            && block.name === 'request_secret'
+            && (block.arguments as Record<string, unknown> | undefined)?.value === undefined,
+        );
+        if (firstPausingSecretIndex !== -1) {
+          const firstPausingSecret = assistantContent[firstPausingSecretIndex] as { type: 'toolCall'; id: string };
+          if (context.toolCall.id !== firstPausingSecret.id) {
+            if (currentToolCallIndex > firstPausingSecretIndex) {
+              return pauseForSecret(context.toolCall.id);
+            }
+            return {
+              block: true,
+              reason: 'Complete the secret request before executing other tools in this turn.',
+            };
+          }
+        }
+      }
+      if (tools.some((t) => t.name === 'clarify') && allowsExecutionTool(executionToolPolicy, 'clarify')) {
+        const firstClarifyIndex = assistantContent.findIndex(
+          (block) => block.type === 'toolCall' && block.name === 'clarify',
+        );
+        if (firstClarifyIndex !== -1) {
+          const firstClarify = assistantContent[firstClarifyIndex] as { type: 'toolCall'; id: string };
+          if (context.toolCall.id !== firstClarify.id) {
+            if (currentToolCallIndex > firstClarifyIndex) {
+              return pauseForClarification(context.toolCall.id);
+            }
+            return {
+              block: true,
+              reason: 'Complete the clarification request before executing other tools in this turn.',
+            };
+          }
+        }
+      }
       const decision = await params.turnPolicy?.beforeToolCall(externalPolicyContext(context, tools), signal);
       if (decision?.block) {
         if (isClarificationSuspended(conversationId, runId)) return pauseForClarification(context.toolCall.id);
+        if (isSecretRequestSuspended(conversationId, runId)) return pauseForSecret(context.toolCall.id);
         policyStopped ||= decision.terminate === true;
         if (decision.terminate) policyStopReason = decision.reason;
         return decision;
@@ -914,6 +971,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
       connectionStopped ||= isConnectionSuspended(conversationId, runId);
       clarificationStopped ||= isClarificationSuspended(conversationId, runId);
+      secretStopped ||= isSecretRequestSuspended(conversationId, runId);
       const effectiveSignal = signal?.aborted ? signal : runAbortSignal;
       const scoped = effectiveSignal.aborted
         ? ''
@@ -958,10 +1016,10 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         lengthRecoveryExhausted = true;
         return { action: 'end' };
       }
-      if (!clarificationStopped) policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
+      if (!clarificationStopped && !secretStopped) policyStopped ||= params.turnPolicy?.shouldStopAfterTurn(context) ?? false;
       policyCompleted ||= policyStopped && params.turnPolicy?.stopReason?.() === 'completed';
       if (policyStopped) policyStopReason ??= 'Agent execution policy stopped before completion';
-      if (policyStopped || connectionStopped || clarificationStopped || phoneStopped || browserStopped) return { action: 'end' };
+      if (policyStopped || connectionStopped || clarificationStopped || secretStopped || phoneStopped || browserStopped) return { action: 'end' };
       const continuation = params.turnPolicy?.takeContinuationMessage?.();
       if (continuation) {
         session.agent.steer({ role: 'user', content: continuation, timestamp: Date.now() });
@@ -1022,6 +1080,10 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           event.isError = false;
           event.result.content = [{ type: 'text', text: pending.reason }];
           event.result.details = { status: 'waiting', kind: pending.kind, waitId: pending.waitId };
+        } else if (pendingSecretTools.has(event.toolCallId)) {
+          event.isError = false;
+          event.result.content = [{ type: 'text', text: 'Secret input required. This operation has not executed.' }];
+          event.result.details = { status: 'waiting' };
         }
       } else if ((event.type === 'message_start' || event.type === 'message_end') && event.message.role === 'toolResult') {
         const pending = pendingClarificationTools.get(event.message.toolCallId);
@@ -1030,6 +1092,11 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           event.message.content = [{ type: 'text', text: pending.reason }];
           event.message.details = { status: 'waiting', kind: pending.kind, waitId: pending.waitId };
           if (event.type === 'message_end') pendingClarificationTools.delete(event.message.toolCallId);
+        } else if (pendingSecretTools.has(event.message.toolCallId)) {
+          event.message.isError = false;
+          event.message.content = [{ type: 'text', text: 'Secret input required. This operation has not executed.' }];
+          event.message.details = { status: 'waiting' };
+          if (event.type === 'message_end') pendingSecretTools.delete(event.message.toolCallId);
         }
       }
       params.onAgentEvent?.(event);
@@ -1059,6 +1126,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           if (runAbortSignal.aborted) return;
           const connectionResume = getConnectionResumeInput(conversationId, runId) ?? getMcpSetupResumeInput(conversationId, runId);
           const clarificationResume = getClarificationResumeInput(conversationId, runId);
+          const secretResume = getSecretResumeInput(conversationId, runId);
           const phoneResume = phoneResumeForRun(conversationId, runId);
           const onRetryScheduled = (attempt: number, maxAttempts: number) => onEvent?.({
             type: 'progress', runId, stage: 'model_retry', message: 'Reconnecting to the AI service',
@@ -1072,6 +1140,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               await session.sendCustomMessage({ customType: 'connection_resume', content: connectionResume.content, display: false }, { triggerTurn: true });
             } else if (clarificationResume) {
               await session.sendCustomMessage({ customType: 'clarification_resume', content: clarificationResume.content, display: false }, { triggerTurn: true });
+            } else if (secretResume) {
+              await session.sendCustomMessage({ customType: 'secret_resume', content: secretResume.content, display: false }, { triggerTurn: true });
             } else if (params.recoveryMessage && !params.resumeLastUserMessage) {
               const repair = ['acceptance_repair', 'model_failure'].includes(params.recoveryReason ?? '');
               if (!canResumeAfterModelFailure(session.agent.state.messages, {
@@ -1102,31 +1172,32 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               conversationId, log, signal: runAbortSignal, budget: requestRetryBudget,
               initialError: error, onRetryScheduled,
               retryRequest: async () => {
-                const submitted = params.resumeLastUserMessage || params.recoveryMessage || phoneResume || connectionResume || clarificationResume
+                const submitted = params.resumeLastUserMessage || params.recoveryMessage || phoneResume || connectionResume || clarificationResume || secretResume
                   || session.agent.state.messages.some(message => message.role === 'user' && !messagesBeforeRequest.has(message));
                 // An OAuth preflight may fail before prompt() appends the input.
                 if (submitted) await session.agent.continue();
                 else await initialRequest();
               },
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !phoneStopped && !browserStopped,
+              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped,
               onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
             });
           }
           clarificationStopped ||= isClarificationSuspended(conversationId, runId);
+          secretStopped ||= isSecretRequestSuspended(conversationId, runId);
           browserStopped ||= isBrowserAssistanceSuspended(conversationId, runId);
-          if (connectionStopped || clarificationStopped || phoneStopped || browserStopped) return;
+          if (connectionStopped || clarificationStopped || secretStopped || phoneStopped || browserStopped) return;
           const recoverSettledTurn = async () => {
-            if (policyStopped || connectionStopped || clarificationStopped || phoneStopped || browserStopped) return;
+            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || phoneStopped || browserStopped) return;
             await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
               conversationId,
               log,
               signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !phoneStopped && !browserStopped,
+              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped,
               onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
             });
-            if (policyStopped || connectionStopped || clarificationStopped || phoneStopped || browserStopped) return;
+            if (policyStopped || connectionStopped || clarificationStopped || secretStopped || phoneStopped || browserStopped) return;
             const recovered = await maybeRecoverInterruptedContext({
               agent: session.agent,
               model: resolvedModel,
@@ -1143,7 +1214,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               conversationId, log, signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
-              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !phoneStopped && !browserStopped,
+              shouldRetry: () => !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped,
               onRetry: () => { recoveringModel = true; recoveryMessages = [...session.agent.state.messages]; },
             });
           };
@@ -1152,7 +1223,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             session.getAllTools().filter(tool => tool.exposure !== 'hidden').map(tool => tool.name),
             userMessageToPromptText(userMessage), lastAssistantPlainText(session),
             session.agent.state.messages.slice(configurationTurnStart));
-          if (capabilityCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !phoneStopped && !browserStopped
+          if (capabilityCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({ customType: 'configuration_capability_current', content: capabilityCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
@@ -1170,7 +1241,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             await recoverSettledTurn();
           }
           const recallCorrection = recallAnswerCorrection(systemPrompt, lastAssistantPlainText(session));
-          if (recallCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !phoneStopped && !browserStopped
+          if (recallCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({ customType: 'recall_grounding_correction', content: recallCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
@@ -1180,7 +1251,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           }
           const memoryCorrection = implicitMemoryClaimCorrection(userMessageToPromptText(userMessage), lastAssistantPlainText(session),
             session.agent.state.messages.slice(configurationTurnStart));
-          if (memoryCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !phoneStopped && !browserStopped
+          if (memoryCorrection && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped
             && !runAbortSignal.aborted && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             await session.sendCustomMessage({ customType: 'memory_claim_correction', content: memoryCorrection, display: false }, { triggerTurn: true });
             await session.agent.waitForIdle();
@@ -1191,7 +1262,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           }
           // One bounded continuation closes accidental early completion without
           // forcing impossible checks or bypassing user cancellation and budgets.
-          if ((params.verifyChanges ?? false) && !policyStopped && !runAbortSignal.aborted
+          if ((params.verifyChanges ?? false) && !policyStopped && !connectionStopped && !clarificationStopped && !secretStopped && !phoneStopped && !browserStopped && !runAbortSignal.aborted
             && !isAssistantTurnFailed(session.agent) && !isAssistantTurnAborted(session.agent)) {
             const pending = await verification.pendingContext();
             if (pending && !runAbortSignal.aborted) {
@@ -1235,6 +1306,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       }
       if (connectionStopped) runner.piSm.appendCustomEntry('connection_required', { runId, conversationId });
       if (clarificationStopped) runner.piSm.appendCustomEntry('clarification_required', { runId, conversationId });
+      if (secretStopped) runner.piSm.appendCustomEntry('secret_request_required', { runId, conversationId });
       runner.piSm.appendCustomEntry('coding_verification', {
         runId, workspace: workspaceDir, required: params.verifyChanges ?? false,
         workspaceSnapshotStarted: verification.workspaceSnapshotStarted,
@@ -1285,7 +1357,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             ? { stopReason: 'connection_required' as const }
             : clarificationStopped
               ? { stopReason: 'clarification_required' as const }
-              : {}),
+              : secretStopped
+                ? { stopReason: 'secret_request_required' as const }
+                : {}),
         lastAssistantText: lastAssistantPlainText(session),
       };
     } finally {

@@ -1,8 +1,13 @@
 import { completePhoneAssistanceFromUser, preparePhoneContinuation } from '../../phone/assistance-service.js';
-import { readClarificationPresentation, type ClarificationSubmission } from '@xopcai/gateway-contract';
+import {
+  readClarificationPresentation,
+  type ClarificationResponseAction,
+  type ClarificationSubmission,
+  type SecretRequestView,
+  type SecretSubmissionPayload,
+} from '@xopcai/gateway-contract';
 import crypto from 'node:crypto';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
-import type { ClarificationResponseAction } from '@xopcai/gateway-contract';
 
 import type { RealtimeAudience } from '../../realtime/broker.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
@@ -33,8 +38,18 @@ import {
   resolveClarification,
   supersedeActiveClarification,
 } from '../../storage/sqlite/clarification-wait-repository.js';
+import {
+  cancelActiveSecretRequests,
+  createSecretRequest,
+  getSecretRequest,
+  listSecretRequests,
+  resolveSecretRequest,
+} from '../../storage/sqlite/secret-request-repository.js';
+import { SecretRequestError, SecretRequests } from '../../secrets/index.js';
 import type { ClarifyRequestPayload, ClarifyRequestResult } from '../../agent/tools/clarify-tool.js';
+import type { RequestSecretPayload, RequestSecretResult } from '../../agent/tools/request-secret-tool.js';
 import type { GatewayPrincipal } from '../security/gateway-principal.js';
+import { hasGatewayScope } from '../security/gateway-scopes.js';
 import { currentDeviceExecutionActor, deviceExecutionPrincipalId } from '../../endpoint-tools/execution-actor.js';
 import { runGatewayAgent, type RunGatewayAgentOptions } from './run-gateway-agent.js';
 import { NextTurnSuggestionService } from '../next-turn-suggestions/service.js';
@@ -67,6 +82,7 @@ import {
 const log = createLogger('Gateway:AgentRunner');
 
 export interface GatewayAgentRunnerOptions {
+  secretRequests?: SecretRequests;
   canResumeDeviceInteraction?: (conversationId: string, checkpoint: import('@xopcai/gateway-contract').DeviceInteractionCheckpoint) => boolean;
   afterConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput, status: string) => Promise<void>;
   validateConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput) => Promise<boolean>;
@@ -104,11 +120,13 @@ export class GatewayAgentRunner {
   private readonly externalClarificationResponses = new Map<string, () => boolean>();
   readonly inputs: SessionInputCoordinator;
   readonly nextTurnSuggestions: NextTurnSuggestionService;
+  readonly secretRequests: SecretRequests;
   private readonly reactions = new AgentReactionService();
   private readonly unsubscribeConnectionWait: () => void;
 
   constructor(opts: GatewayAgentRunnerOptions) {
     this.opts = opts;
+    this.secretRequests = opts.secretRequests ?? new SecretRequests();
     this.nextTurnSuggestions = new NextTurnSuggestionService({
       getConfig: opts.getConfig,
       isAcceptingInput: conversationId => this.inputs.isAcceptingInput(conversationId),
@@ -128,11 +146,22 @@ export class GatewayAgentRunner {
           if (reopened) opts.emit('clarification.updated', reopened);
           return false;
         }
+        if (input.kind === 'secret_resume' && input.payload?.waitId) {
+          const record = getSecretRequest(input.payload.waitId);
+          if (record?.view.delivery === 'file' && record.view.status === 'saved') {
+            await this.secretRequests.saveToFile({ conversationId: input.conversationId, request: record.view });
+          }
+        }
         return (await opts.validateConnectionResume?.(input) ?? true) && await preparePhoneContinuation(input, opts.getConfig());
       },
       continueConnection: opts.continueConnection,
       cancelConnection: opts.cancelConnection,
       completePhone: wait => completePhoneAssistanceFromUser(wait, opts.getConfig()),
+      onSecretRequestsUpdated: (requests) => {
+        for (const req of requests) {
+          this.publishSecretRequestUpdate(req);
+        }
+      },
       prioritizeInput: input => (input.origin.type !== 'system' || input.origin.source === 'cli') && isPersonalConversation(input.conversationId),
       interrupt: async (conversationId, runId, reason) => {
         const execution = this.activeExecutionBySession.get(conversationId);
@@ -405,6 +434,10 @@ export class GatewayAgentRunner {
     for (const sk of keysToMark) {
       const clarification = getClarificationSnapshot(sk)?.clarification;
       if (clarification?.originRunId === runId) supersedeActiveClarification(sk);
+      const cancelledSecrets = cancelActiveSecretRequests(sk, runId);
+      for (const req of cancelledSecrets) {
+        this.publishSecretRequestUpdate(req);
+      }
       void this.opts.sessionIndex
         .appendTranscriptContextEntry(sk, {
           text: 'Webchat agent run aborted',
@@ -510,6 +543,148 @@ export class GatewayAgentRunner {
     } catch (err) {
       log.warn({ err, conversationId }, 'Scheduled webchat continuation failed');
     }
+  }
+
+  publishSecretRequestsUpdated(requests: readonly SecretRequestView[]): void {
+    for (const req of requests) {
+      this.publishSecretRequestUpdate(req);
+    }
+  }
+
+  private publishSecretRequestUpdate(request: SecretRequestView): void {
+    this.opts.emit('secret_request.updated', request);
+    this.opts.publishRealtime(`session:${request.conversationId}`, 'secret_request', request);
+  }
+
+  private maskSecretRequestForActor(request: SecretRequestView, actor?: GatewayPrincipal): SecretRequestView {
+    const canUseReference = actor
+      ? hasGatewayScope(actor.scopes, 'gateway.admin')
+      : true;
+    return {
+      ...request,
+      supportsReference: request.supportsReference && canUseReference && this.secretRequests.hasConfiguredProviders(),
+    };
+  }
+
+  async listSecretRequests(conversationId: string, actor?: GatewayPrincipal): Promise<SecretRequestView[] | undefined> {
+    const metadata = await this.opts.sessionIndex.getSessionMetadata(conversationId).catch(() => null);
+    if (!metadata) return undefined;
+    return listSecretRequests(conversationId).map((req) => this.maskSecretRequestForActor(req, actor));
+  }
+
+  async resolveSecretRequestResponse(input: {
+    requestId: string;
+    submission: SecretSubmissionPayload;
+    actor?: GatewayPrincipal;
+  }): Promise<
+    | { ok: true; request: SecretRequestView }
+    | { ok: false; code: string; message: string }
+  > {
+    const record = getSecretRequest(input.requestId);
+    if (!record) {
+      return { ok: false, code: 'not_found', message: 'Secret request not found' };
+    }
+    const canUseReference = input.actor
+      ? hasGatewayScope(input.actor.scopes, 'gateway.admin')
+      : true;
+    if (input.submission.action === 'save' && input.submission.reference && !canUseReference) {
+      return {
+        ok: false,
+        code: 'forbidden',
+        message: 'Password manager references require gateway.admin scope',
+      };
+    }
+
+    try {
+      const answered = await this.secretRequests.answer({
+        request: record.view,
+        loadRequest: () => getSecretRequest(input.requestId)?.view,
+        submission: input.submission,
+        canUseReference,
+        materializeFiles: true,
+        recordAnswer: ({ status, ref, filePaths }) => {
+          const resolved = resolveSecretRequest({
+            requestId: input.requestId,
+            status,
+            deliveryResult: {
+              ...(ref ? { ref } : {}),
+              ...(filePaths ?? {}),
+            },
+          });
+          if (resolved.ok === false) {
+            return { ok: false, reason: resolved.reason };
+          }
+          return { ok: true, request: resolved.request };
+        },
+      });
+
+      this.publishSecretRequestUpdate(answered.request);
+      void this.inputs.drain(answered.request.conversationId);
+      return {
+        ok: true,
+        request: this.maskSecretRequestForActor(answered.request, input.actor),
+      };
+    } catch (error) {
+      if (error instanceof SecretRequestError) {
+        return { ok: false, code: error.code, message: error.message };
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, code: 'record_failed', message };
+    }
+  }
+
+  async requestSecret(opts: {
+    conversationId: string;
+    runId: string;
+    toolCallId: string;
+    request: RequestSecretPayload;
+    publishStreamFor: (runId: string) => (event: ClarificationStreamEvent) => void;
+  }): Promise<RequestSecretResult> {
+    const { conversationId, request, publishStreamFor } = opts;
+    const metadata = await this.opts.sessionIndex.getSessionMetadata(conversationId).catch(() => null);
+    if (!metadata) {
+      throw new Error('Secret request requires a persisted session.');
+    }
+    const view = createSecretRequest({
+      conversationId,
+      runId: opts.runId,
+      toolCallId: opts.toolCallId,
+      label: request.label,
+      reason: request.reason,
+      url: request.url,
+      placeholder: request.placeholder,
+      delivery: request.delivery,
+      fields: request.fields,
+      // Shared realtime broadcasts carry server provider availability; GET masks per caller (gateway.admin) and POST enforces 403 forbidden.
+      supportsReference: request.supportsReference ?? this.secretRequests.hasConfiguredProviders(),
+    });
+    this.opts.emit('secret_request.created', view);
+    const runId = this.activeWebchatRunBySession.get(conversationId) ?? opts.runId;
+    const publishStream = this.externalStreamBySession.get(conversationId)
+      ?? (runId ? publishStreamFor(runId) : undefined);
+    if (this.activeWebchatRunBySession.has(conversationId)) {
+      publishStream?.({ type: 'secret_request', ...view });
+    }
+    this.opts.publishRealtime(`session:${conversationId}`, 'secret_request', view);
+    return {
+      status: 'waiting',
+      requestId: view.requestId,
+      expiresAt: view.expiresAt,
+    };
+  }
+
+  async savePastedSecret(opts: {
+    conversationId: string;
+    toolCallId: string;
+    value: string;
+  }): Promise<{ file: string }> {
+    const file = await this.secretRequests.savePasted({
+      conversationId: opts.conversationId,
+      requestNamespace: 'tool',
+      requestKey: opts.toolCallId,
+      value: opts.value,
+    });
+    return { file };
   }
 
   // ── Clarify dispatch (called from AgentService.gatewayClarify) ────────

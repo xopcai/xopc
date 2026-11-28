@@ -23,6 +23,10 @@ export {
   type ExecCommandUpdateDetails,
 } from './exec-command.js';
 export {
+  createEndpointSandboxTools,
+  type EndpointSandboxToolsDeps,
+} from './endpoint-sandbox-tools.js';
+export {
   createApplyPatchTool,
   type AppliedPatchChange,
   type ApplyPatchDetails,
@@ -96,6 +100,13 @@ export {
   type ClarifyRequestPayload,
   type GatewayClarifyRequestFn,
 } from './clarify-tool.js';
+export {
+  createRequestSecretTool,
+  type GatewaySecretRequestFn,
+  type RequestSecretPayload,
+  type RequestSecretResult,
+  type RequestSecretToolDeps,
+} from './request-secret-tool.js';
 
 
 export { BrowserRuntime, assertBrowserUrlAllowed } from '../../browser/index.js';

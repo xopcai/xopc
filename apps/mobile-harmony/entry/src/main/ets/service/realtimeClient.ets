@@ -12,7 +12,13 @@ import { XopcDeviceCrypto } from './deviceCrypto';
 import { gatewaySession } from './gatewaySession';
 import { XopcHttpError } from './transport';
 import { xopcAppVersion } from '../common/appInfo';
-import { endpointProof, XopcCursors, XOPC_REALTIME_PROTOCOL_VERSION } from '../common/realtimeProtocol';
+import {
+  BACKOFF_RESET_AFTER_MS, BlockedReason, classifyRouteKind, computeRetryDelayMs, ConnectingStage,
+  endpointProof, isLoopbackOrigin, LONG_BACKGROUND_AFTER_MS, NetworkStatus, probeTimeoutMs,
+  REMOTE_SILENT_SOCKET_AFTER_MS, resolveNetworkStatus, shouldTolerateProbeMiss,
+  SILENT_SOCKET_CHECK_AFTER_MS, SILENT_SOCKET_RECHECK_EVERY_MS, TransportPhase, WakeupReason,
+  XOPC_REALTIME_PROTOCOL_VERSION, XopcCursors, XopcSubscriptionState, XopcTransportState
+} from '../common/realtimeProtocol';
 import { APP_PROVIDER_ID, APP_PROVIDER_JSON } from '../common/deviceToolCatalog';
 import {
   XopcEndpointHello, XopcEndpointRegistration, XopcTicketRequest, XopcTicket, XopcPayload,
@@ -40,11 +46,31 @@ export class XopcRealtimeClient {
   private reconnectTimer: number = -1;
   private heartbeatTimer: number = -1;
   private probeTimer: number = -1;
+  private silentCheckTimer: number = -1;
+  private stabilityTimer: number = -1;
   private networkLossTimer: number = -1;
+  private errorRetryTimer: number = -1;
   private networkWatch?: connection.NetConnection;
   private networkId?: number;
   private state: string = 'offline';
-  private attempt: number = 0;
+  private transportPhase: TransportPhase = 'offline';
+  private connectingStage?: ConnectingStage;
+  private blockedReason?: BlockedReason;
+  private lastError?: string;
+  private retryAtMs?: number;
+  private failureCount: number = 0;
+  private sessionEstablished: boolean = false;
+  private connectedAtMs: number = 0;
+  private inboundFrames: number = 0;
+  private backgroundedAt: number = 0;
+  private suspendedFromBackground: boolean = false;
+  private activeProbeSeq: number = 0;
+  private activeProbeDeadlineMs: number = 0;
+  private activeProbeToleratesMiss: boolean = false;
+  private activeProbeLongResume: boolean = false;
+  private activeProbeTimeoutMs: number = 0;
+  private activeProbeStartedAt: number = 0;
+  private silentCheckRunning: boolean = false;
   private lastReceived: number = 0;
   private lastPingSent: number = 0;
   private lastProviderReport: number = 0;
@@ -67,10 +93,39 @@ export class XopcRealtimeClient {
   }
   private cursors: XopcCursors = new XopcCursors();
   onState: (state: string) => void = (_state: string): void => {};
-  onEvent: (event: XopcEvent) => void = (_event: XopcEvent): void => {};
-  onGap: (topic: string) => void = (_topic: string): void => {};
+  onTransportState: (state: XopcTransportState) => void = (_state: XopcTransportState): void => {};
+  onSubscriptionState: (state: XopcSubscriptionState) => void = (_state: XopcSubscriptionState): void => {};
+  onEvent: (event: XopcEvent) => boolean | void = (_event: XopcEvent): void => {};
+  onGap: (topic: string) => void | Promise<void> = (_topic: string): void => {};
 
   currentState(): string { return this.state; }
+  inboundFrameCount(): number { return this.inboundFrames; }
+  cursorSeq(topic: string): number | undefined { return this.cursors.seqOf(topic); }
+  subscriptionState(topic: string): XopcSubscriptionState | undefined { return this.cursors.stateOf(topic); }
+
+  private activeOriginSafe(): string {
+    try { return gatewaySession.activeOrigin(); } catch (_) { return ''; }
+  }
+
+  private currentNetworkStatus(): NetworkStatus {
+    const raw: NetworkStatus = this.networkId === 0
+      ? 'offline'
+      : this.networkId !== undefined && this.networkId > 0 ? 'online' : 'unknown';
+    return resolveNetworkStatus(raw, isLoopbackOrigin(this.activeOriginSafe()));
+  }
+
+  currentTransportState(): XopcTransportState {
+    return {
+      phase: this.transportPhase,
+      stage: this.connectingStage,
+      generation: this.generation,
+      networkStatus: this.currentNetworkStatus(),
+      attempt: this.failureCount,
+      retryAtMs: this.retryAtMs,
+      blockedReason: this.blockedReason,
+      lastError: this.lastError
+    };
+  }
 
   private setState(state: string): void {
     if (this.state === state) return;
@@ -78,40 +133,80 @@ export class XopcRealtimeClient {
     this.onState(state);
   }
 
-  start(): void {
+  private emitTransportState(): void {
+    this.onTransportState(this.currentTransportState());
+  }
+
+  private setTransport(
+    phase: TransportPhase,
+    legacyState?: string,
+    stage?: ConnectingStage,
+    blockedReason?: BlockedReason,
+    lastError?: string,
+    retryAtMs?: number
+  ): void {
+    this.transportPhase = phase;
+    this.connectingStage = stage;
+    this.blockedReason = blockedReason;
+    this.lastError = lastError;
+    this.retryAtMs = retryAtMs;
+    this.emitTransportState();
+    if (legacyState !== undefined) this.setState(legacyState);
+  }
+
+  start(ignoreOfflineOnce: boolean = false): void {
     if (!this.stopped) return;
     this.stopped = false;
-    this.attempt = 0;
+    this.failureCount = 0;
+    this.sessionEstablished = false;
+    this.connectedAtMs = 0;
+    this.blockedReason = undefined;
+    this.lastError = undefined;
+    this.retryAtMs = undefined;
     this.watchNetwork();
-    void this.connect();
+    void this.connect(false, ignoreOfflineOnce);
   }
 
   reconnect(): void {
-    if (this.stopped) { this.start(); return; }
-    if (this.networkId === 0 || this.ready) return;
-    this.restartConnection();
+    if (this.stopped) { this.start(true); return; }
+    if (this.ready && this.socket) {
+      this.probeRoute('retry-requested');
+      return;
+    }
+    this.restartConnection(true, true);
+  }
+
+  notifyCredentialsChanged(): void {
+    if (this.transportPhase === 'blocked' && this.blockedReason === 'authentication') {
+      this.stopped = true;
+      this.start(true);
+    }
   }
 
   stop(): void {
     this.shutdown();
-    this.setState('offline');
+    this.setTransport('offline', 'offline');
   }
 
   private shutdown(): void {
     this.stopped = true;
     this.generation++;
     clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
+    this.retryAtMs = undefined;
     this.stopNetworkWatch();
     this.release();
   }
 
   suspendForBackground(): void {
+    this.suspendedFromBackground = true;
+    if (!this.backgroundedAt) this.backgroundedAt = Date.now();
     if (!this.stopped) this.stop();
   }
 
   onAppForegroundChanged(foreground: boolean): void {
     if (!foreground) {
-      clearTimeout(this.probeTimer); this.probeTimer = -1;
+      if (!this.backgroundedAt) this.backgroundedAt = Date.now();
+      this.clearProbe();
       if (this.ready && this.socket) {
         const availability: AppAvailability = { availability: 'background' };
         this.send('endpoint.availability_changed', availability);
@@ -119,38 +214,158 @@ export class XopcRealtimeClient {
       }
       return;
     }
+    const hiddenMs = this.backgroundedAt > 0 ? Date.now() - this.backgroundedAt : 0;
+    const wasSuspended = this.suspendedFromBackground;
+    this.backgroundedAt = 0;
+    this.suspendedFromBackground = false;
+    const reason: WakeupReason = (wasSuspended || hiddenMs >= LONG_BACKGROUND_AFTER_MS)
+      ? 'application-active-long'
+      : 'application-active';
     if (this.stopped) {
-      if (this.state === 'offline') this.start();
+      if (this.state === 'offline' || this.state === 'network_offline') this.start();
       return;
     }
     const networkId = this.defaultNetworkId();
     if (this.networkWatch && networkId !== undefined && networkId !== this.networkId) {
       this.networkChanged(networkId);
     }
-    if (this.reconnectTimer !== -1) {
-      this.restartConnection();
+    if (this.reconnectTimer !== -1 || this.transportPhase === 'offline'
+      || (this.transportPhase === 'connecting' && reason === 'application-active-long')) {
+      this.restartConnection(true);
       return;
     }
     if (this.ready && this.socket) {
       const availability: AppAvailability = { availability: 'foreground' };
       this.send('endpoint.availability_changed', availability);
       this.publishProviderState(true);
-      this.probeRoute();
+      this.probeRoute(reason);
     }
   }
 
-  private probeRoute(): void {
+  private clearProbe(): void {
+    this.activeProbeSeq++;
+    clearTimeout(this.probeTimer); this.probeTimer = -1;
+    clearTimeout(this.silentCheckTimer); this.silentCheckTimer = -1;
+    this.silentCheckRunning = false;
+    this.activeProbeDeadlineMs = 0;
+    this.activeProbeToleratesMiss = false;
+    this.activeProbeLongResume = false;
+    this.activeProbeTimeoutMs = 0;
+    this.activeProbeStartedAt = 0;
+  }
+
+  private armProbeTimer(waitMs: number): void {
     const generation = this.generation;
+    const probeSeq = this.activeProbeSeq;
+    const clampedWait = Math.max(0, waitMs);
+    this.activeProbeDeadlineMs = Date.now() + clampedWait;
     clearTimeout(this.probeTimer);
     this.probeTimer = setTimeout((): void => {
       this.probeTimer = -1;
-      if (generation !== this.generation || this.stopped) return;
-      hilog.info(0x0000, 'XopcRealtime', 'Realtime route probe timed out, reconnecting');
-      this.restartConnection();
-    }, 2500);
-    this.lastPingSent = Date.now();
+      if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped) return;
+      if (this.activeProbeToleratesMiss) {
+        this.activeProbeToleratesMiss = false;
+        this.lastPingSent = Date.now();
+        const ping: XopcPingPayload = { availability: gatewaySession.isForeground() ? 'foreground' : 'background' };
+        this.send('realtime.ping', ping);
+        this.armProbeTimer(this.activeProbeTimeoutMs);
+        return;
+      }
+      this.handleProbeFailure(false);
+    }, clampedWait);
+  }
+
+  private scheduleSilentCheck(probeSeq: number, delayMs: number): void {
+    const generation = this.generation;
+    clearTimeout(this.silentCheckTimer);
+    this.silentCheckTimer = setTimeout((): void => {
+      this.silentCheckTimer = -1;
+      if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+      void this.runSilentSocketCheck(generation, probeSeq);
+    }, delayMs);
+  }
+
+  private async runSilentSocketCheck(generation: number, probeSeq: number): Promise<void> {
+    if (this.silentCheckRunning || generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+    this.silentCheckRunning = true;
+    const framesBefore = this.inboundFrames;
+    try {
+      await gatewaySession.request('/api/health');
+    } catch (_) {
+      this.silentCheckRunning = false;
+      if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+      if (this.probeTimer !== -1) this.scheduleSilentCheck(probeSeq, SILENT_SOCKET_RECHECK_EVERY_MS);
+      return;
+    }
+    this.silentCheckRunning = false;
+    if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+    if (this.inboundFrames > framesBefore) return;
+    const routeKind = classifyRouteKind(this.activeOriginSafe());
+    const answersQuickly = routeKind === 'loopback' || routeKind === 'lan';
+    if (!answersQuickly && !this.activeProbeLongResume) {
+      const elapsed = Date.now() - this.activeProbeStartedAt;
+      const remaining = REMOTE_SILENT_SOCKET_AFTER_MS - elapsed;
+      if (remaining > 0) {
+        clearTimeout(this.silentCheckTimer);
+        this.silentCheckTimer = setTimeout((): void => {
+          this.silentCheckTimer = -1;
+          if (generation !== this.generation || probeSeq !== this.activeProbeSeq || this.stopped || !this.ready) return;
+          if (this.inboundFrames > framesBefore) return;
+          this.handleProbeFailure(true);
+        }, remaining);
+        return;
+      }
+    }
+    this.handleProbeFailure(true);
+  }
+
+  private handleProbeFailure(hostAnswered: boolean): void {
+    this.clearProbe();
+    if (!hostAnswered && this.currentNetworkStatus() === 'offline') {
+      this.generation++;
+      clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
+      this.retryAtMs = undefined;
+      this.release();
+      this.setTransport('offline', 'network_offline');
+      return;
+    }
+    hilog.info(0x0000, 'XopcRealtime', 'Realtime route probe timed out, reconnecting');
+    this.restartConnection(true, hostAnswered);
+  }
+
+  private probeRoute(reason: WakeupReason = 'application-active-probe'): void {
+    if (!this.ready || !this.socket || this.stopped) return;
+    const routeKind = classifyRouteKind(this.activeOriginSafe());
+    const timeoutMs = probeTimeoutMs(reason, routeKind, this.currentNetworkStatus());
+    const now = Date.now();
+    const candidateDeadline = now + timeoutMs;
+    if (this.probeTimer !== -1) {
+      if (reason !== 'application-active') this.activeProbeToleratesMiss = false;
+      if (reason === 'application-active-long' && !this.activeProbeLongResume) {
+        this.activeProbeLongResume = true;
+        this.activeProbeStartedAt = now;
+      }
+      if (candidateDeadline < this.activeProbeDeadlineMs) {
+        this.activeProbeTimeoutMs = timeoutMs;
+        this.armProbeTimer(candidateDeadline - now);
+      }
+      if (reason !== 'application-active' && !this.silentCheckRunning && this.silentCheckTimer === -1) {
+        this.scheduleSilentCheck(this.activeProbeSeq, SILENT_SOCKET_CHECK_AFTER_MS);
+      }
+      return;
+    }
+    const probeSeq = ++this.activeProbeSeq;
+    this.activeProbeStartedAt = now;
+    this.activeProbeTimeoutMs = timeoutMs;
+    this.activeProbeLongResume = reason === 'application-active-long';
+    this.activeProbeToleratesMiss = shouldTolerateProbeMiss(reason);
+    this.armProbeTimer(timeoutMs);
+    this.lastPingSent = now;
     const ping: XopcPingPayload = { availability: gatewaySession.isForeground() ? 'foreground' : 'background' };
     this.send('realtime.ping', ping);
+    if (reason !== 'application-active') {
+      this.scheduleSilentCheck(probeSeq, SILENT_SOCKET_CHECK_AFTER_MS);
+    }
   }
 
   private defaultNetworkId(): number | undefined {
@@ -177,7 +392,7 @@ export class XopcRealtimeClient {
           if (!error) this.unregisterNetworkWatch(watcher);
         } else if (error) {
           this.stopNetworkWatch();
-          if (this.state === 'network_offline') this.restartConnection();
+          if (this.state === 'network_offline') this.restartConnection(true);
         }
       });
     } catch (_) { this.stopNetworkWatch(); }
@@ -197,15 +412,23 @@ export class XopcRealtimeClient {
     if (id === this.networkId) return;
     const previous = this.networkId;
     this.networkId = id;
-    if (!id) {
-      this.generation++;
-      clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
-      this.release();
-      this.setState('network_offline');
-    } else if (this.ready) {
-      this.probeRoute();
-    } else if (previous !== undefined || this.reconnectTimer !== -1) {
-      this.restartConnection();
+    const status = this.currentNetworkStatus();
+    if (status === 'offline') {
+      if (this.ready && this.socket) {
+        this.probeRoute('network-changed');
+      } else {
+        this.generation++;
+        clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
+        this.retryAtMs = undefined;
+        this.release();
+        this.setTransport('offline', 'network_offline');
+      }
+      return;
+    }
+    if (this.ready && this.socket) {
+      this.probeRoute('network-changed');
+    } else if (previous !== undefined || this.reconnectTimer !== -1 || this.transportPhase === 'offline') {
+      this.restartConnection(true);
     }
   }
 
@@ -220,12 +443,17 @@ export class XopcRealtimeClient {
     if (watcher) this.unregisterNetworkWatch(watcher);
   }
 
-  private restartConnection(): void {
+  private restartConnection(resetBackoff: boolean = true, ignoreOfflineOnce: boolean = false): void {
     this.generation++;
     clearTimeout(this.reconnectTimer); this.reconnectTimer = -1;
+    this.retryAtMs = undefined;
     this.release();
-    this.attempt = 0;
-    void this.connect(true);
+    if (resetBackoff) {
+      this.failureCount = 0;
+      this.sessionEstablished = false;
+      this.connectedAtMs = 0;
+    }
+    void this.connect(true, ignoreOfflineOnce);
   }
 
   reset(): void {
@@ -250,6 +478,8 @@ export class XopcRealtimeClient {
   subscribe(topic: string): void {
     if (this.cursors.has(topic)) return;
     this.cursors.add(topic);
+    const subState = this.cursors.stateOf(topic);
+    if (subState) this.onSubscriptionState(subState);
     if (this.ready) {
       const payload: XopcSubscriptions = { subscriptions: this.cursors.snapshot().filter((s): boolean => s.topic === topic) };
       this.send('realtime.subscribe', payload);
@@ -268,8 +498,10 @@ export class XopcRealtimeClient {
     this.ready = false; this.claim = undefined;
     this.providerAccepted = false; this.providerSequence = 0;
     this.lastReportedForeground = undefined; this.lastProviderReport = 0;
+    clearTimeout(this.stabilityTimer); this.stabilityTimer = -1;
     clearInterval(this.heartbeatTimer); this.heartbeatTimer = -1;
-    clearTimeout(this.probeTimer); this.probeTimer = -1;
+    clearTimeout(this.errorRetryTimer); this.errorRetryTimer = -1;
+    this.clearProbe();
     const old = this.socket; this.socket = undefined;
     if (old) {
       old.off('open'); old.off('message'); old.off('close'); old.off('error');
@@ -279,18 +511,33 @@ export class XopcRealtimeClient {
 
   private retry(generation: number): void {
     if (generation !== this.generation || this.stopped || this.reconnectTimer !== -1) return;
+    if (this.connectedAtMs > 0 && Date.now() - this.connectedAtMs >= BACKOFF_RESET_AFTER_MS) {
+      this.failureCount = 0;
+    }
+    const established = this.sessionEstablished;
+    const delay = computeRetryDelayMs(this.failureCount, established);
+    this.failureCount++;
+    this.sessionEstablished = false;
+    this.connectedAtMs = 0;
     this.generation++;
     this.release();
-    this.setState('reconnecting');
-    const delay = Math.min(30000, 1000 * Math.pow(2, this.attempt++)) * (0.75 + Math.random() * 0.5);
-    this.reconnectTimer = setTimeout((): void => { this.reconnectTimer = -1; void this.connect(true); }, delay);
+    const retryAt = Date.now() + delay;
+    this.setTransport('backoff', 'reconnecting', undefined, undefined, undefined, retryAt);
+    this.reconnectTimer = setTimeout((): void => {
+      this.reconnectTimer = -1;
+      this.retryAtMs = undefined;
+      void this.connect(true);
+    }, delay);
   }
 
-  private async connect(recovering: boolean = false): Promise<void> {
-    if (this.networkId === 0) { this.setState('network_offline'); return; }
+  private async connect(recovering: boolean = false, ignoreOfflineOnce: boolean = false): Promise<void> {
+    if (!ignoreOfflineOnce && this.currentNetworkStatus() === 'offline') {
+      this.setTransport('offline', 'network_offline');
+      return;
+    }
     const generation = ++this.generation;
     let phase: string = 'profile';
-    this.setState(recovering ? 'reconnecting' : 'connecting');
+    this.setTransport('connecting', recovering ? 'reconnecting' : 'connecting', 'preparing');
     try {
       const profile = gatewaySession.currentProfile();
       if (!profile) throw new Error('NOT_PAIRED');
@@ -340,17 +587,20 @@ export class XopcRealtimeClient {
       const response = JSON.parse(await gatewaySession.request('/api/realtime/tickets', 'POST', JSON.stringify(ticketRequest))) as XopcPayload<XopcTicket>;
       if (generation !== this.generation) return;
       const socketOrigin = gatewaySession.activeOrigin();
-      if (!response.payload?.ticket || !response.payload.realtime) throw new Error('INVALID_REALTIME_TICKET');
+      if (!response.payload?.ticket || !response.payload.realtime) {
+        this.failBlocked('authentication', 'unauthorized', 'INVALID_REALTIME_TICKET');
+        return;
+      }
       if (XOPC_REALTIME_PROTOCOL_VERSION < response.payload.realtime.minVersion) {
-        this.fail('client_update_required');
+        this.failBlocked('unsupported', 'client_update_required', 'CLIENT_UPDATE_REQUIRED');
         return;
       }
       if (XOPC_REALTIME_PROTOCOL_VERSION > response.payload.realtime.maxVersion) {
-        this.fail('gateway_update_required');
+        this.failBlocked('unsupported', 'gateway_update_required', 'GATEWAY_UPDATE_REQUIRED');
         return;
       }
       if (!response.payload.realtime.capabilities.includes('endpoint.tools.v3')) {
-        this.fail('gateway_update_required');
+        this.failBlocked('unsupported', 'gateway_update_required', 'GATEWAY_UPDATE_REQUIRED');
         return;
       }
       const initialAvailability = gatewaySession.isForeground() ? 'foreground' : 'background';
@@ -368,9 +618,13 @@ export class XopcRealtimeClient {
       phase = 'verify-route';
       await gatewaySession.verifyRoute(profile, socketOrigin);
       if (generation !== this.generation || this.stopped) return;
+      this.setTransport('connecting', undefined, 'opening');
       const socket = webSocket.createWebSocket(); this.socket = socket;
       socket.on('open', (_error: BusinessError, _value: Object): void => {
         if (generation !== this.generation) return;
+        this.setTransport('connecting', undefined, 'synchronizing');
+        const synced = this.cursors.markAllSynchronizing();
+        synced.forEach((subState: XopcSubscriptionState): void => { this.onSubscriptionState(subState); });
         const hello: XopcHello = {
           ticket: response.payload.ticket, clientId, clientKind: 'mobile',
           subscriptions: this.cursors.snapshot(), endpoint,
@@ -384,7 +638,7 @@ export class XopcRealtimeClient {
           hilog.warn(0x0000, 'XopcRealtime', 'Rejected frame: type=%{public}s', typeof value);
           this.retry(generation); return;
         }
-        try { this.receive(value); } catch (error) {
+        try { this.receive(value, generation); } catch (error) {
           const message = (error as Error).message;
           const reason = ['INVALID_REALTIME_FRAME', 'INVALID_EVENT', 'MISSING_ENDPOINT_CLAIM'].includes(message) ? message : 'CALLBACK_OR_JSON';
           hilog.warn(0x0000, 'XopcRealtime', 'Frame processing failed: %{public}s', reason); this.retry(generation);
@@ -396,18 +650,31 @@ export class XopcRealtimeClient {
         if (value.code === 4409 || value.code === 4403 || value.code === 4401) {
           this.clearBootstrapCache();
         }
-        if (value.code === 4409 || value.code === 4403) {
-          this.fail(value.code === 4409 ? 'gateway_update_required' : 'unauthorized');
+        if (value.code === 4409) {
+          this.failBlocked('unsupported', 'gateway_update_required', 'WS_4409');
+        } else if (value.code === 4401 || value.code === 4403) {
+          this.failBlocked('authentication', 'unauthorized', 'WS_' + value.code);
+        } else if (value.code === 1009 || value.code === 4413 || value.code === 4400) {
+          this.failBlocked('configuration', 'error:WS_' + value.code, 'WS_' + value.code);
+        } else {
+          this.retry(generation);
         }
-        else this.retry(generation);
       });
       socket.on('error', (error: BusinessError): void => {
-        hilog.warn(0x0000, 'XopcRealtime', 'Socket failed: %{public}d', error.code); this.retry(generation);
+        if (generation !== this.generation) return;
+        hilog.warn(0x0000, 'XopcRealtime', 'Socket failed: %{public}d', error.code);
+        if (this.errorRetryTimer === -1) {
+          this.errorRetryTimer = setTimeout((): void => {
+            this.errorRetryTimer = -1;
+            this.retry(generation);
+          }, 50);
+        }
       });
       const now = Date.now();
       this.lastReceived = now;
       this.lastPingSent = now;
       this.heartbeatTimer = setInterval((): void => {
+        if (generation !== this.generation || this.stopped) return;
         const current = Date.now();
         const foreground = gatewaySession.isForeground();
         const activeTimeout = foreground ? this.foregroundTimeoutMs : this.backgroundTimeoutMs;
@@ -436,16 +703,25 @@ export class XopcRealtimeClient {
       const safeReason = /^[A-Z][A-Z_]{1,79}$/.test(reason) ? reason : 'PLATFORM_ERROR';
       hilog.warn(0x0000, 'XopcRealtime', 'Connection setup failed: phase=%{public}s HTTP=%{public}d reason=%{public}s code=%{public}d', phase, error instanceof XopcHttpError ? error.status : 0, safeReason, (error as BusinessError).code ?? 0);
       if ((error instanceof XopcHttpError && (error.status === 401 || error.status === 403))
-        || (error as Error).message === 'DEVICE_AUTH_DENIED') { this.clearBootstrapCache(); this.fail('unauthorized'); }
-      else if (error instanceof XopcHttpError && error.status === 426) {
-        this.clearBootstrapCache();
-        this.fail(this.compatibilityState(error.body));
+        || reason === 'DEVICE_AUTH_DENIED' || reason === 'INVALID_REALTIME_TICKET') {
+        this.failBlocked('authentication', 'unauthorized', safeReason);
+      } else if (error instanceof XopcHttpError && error.status === 426) {
+        const compatState = this.compatibilityState(error.body);
+        this.failBlocked('unsupported', compatState, safeReason);
+      } else {
+        this.retry(generation);
       }
-      else this.retry(generation);
     }
   }
 
-  private fail(state: string): void { this.clearBootstrapCache(); this.shutdown(); this.setState(state); }
+  private failBlocked(reason: BlockedReason, legacyState: string, lastError?: string): void {
+    this.clearBootstrapCache();
+    this.shutdown();
+    this.failureCount = 0;
+    this.sessionEstablished = false;
+    this.connectedAtMs = 0;
+    this.setTransport('blocked', legacyState, undefined, reason, lastError ?? legacyState);
+  }
 
   private send(kind: string, payload: Object): void {
     if (!this.socket) return;
@@ -472,10 +748,11 @@ export class XopcRealtimeClient {
     this.send('provider.state.changed', state);
   }
 
-  private receive(raw: string): void {
+  private receive(raw: string, generation: number): void {
     const frame = JSON.parse(raw) as XopcFrame<Object>;
     if (frame.protocolVersion !== XOPC_REALTIME_PROTOCOL_VERSION || !frame.payload) throw new Error('INVALID_REALTIME_FRAME');
-    clearTimeout(this.probeTimer); this.probeTimer = -1;
+    this.inboundFrames++;
+    this.clearProbe();
     this.lastReceived = Date.now();
     if (frame.kind === 'realtime.ready') {
       const payload = frame.payload as XopcReady;
@@ -485,9 +762,18 @@ export class XopcRealtimeClient {
         ? payload.backgroundHeartbeatTimeoutMs : this.foregroundTimeoutMs;
       this.claim = { type: 'endpoint', endpointId: payload.endpoint.endpointId, token: payload.endpoint.turnToken };
       if (this.supportsEnvironment) this.contextPublisher.start(this.claim);
-      this.ready = true; this.attempt = 0;
+      this.ready = true;
+      this.sessionEstablished = true;
+      this.connectedAtMs = Date.now();
+      clearTimeout(this.stabilityTimer);
+      this.stabilityTimer = setTimeout((): void => {
+        this.stabilityTimer = -1;
+        if (generation !== this.generation || this.stopped || !this.ready) return;
+        this.failureCount = 0;
+        this.emitTransportState();
+      }, BACKOFF_RESET_AFTER_MS);
       this.send('provider.catalog.replace', JSON.parse(APP_PROVIDER_JSON) as Object);
-      this.setState('connected');
+      this.setTransport('connected', 'connected');
     } else if (frame.kind === 'endpoint.message') {
       const inner = frame.payload as XopcDeviceEndpointMessage;
       if (inner.protocolVersion !== 3) throw new Error('INVALID_ENDPOINT_FRAME');
@@ -500,24 +786,99 @@ export class XopcRealtimeClient {
     } else if (frame.kind === 'realtime.event') {
       const event = frame.payload as XopcEvent;
       if (typeof event.topic !== 'string' || typeof event.event !== 'string') throw new Error('INVALID_EVENT');
-      // Gateway invalidations may have a null payload. Advance their cursor without disconnecting.
-      if (this.cursors.accept(event.topic, event.seq) && event.data !== null && event.data !== undefined) this.onEvent(event);
+      const ownerGen = this.cursors.ownerOf(event.topic);
+      if (ownerGen === undefined || !this.cursors.canAccept(event.topic, event.seq, ownerGen)) return;
+      // Gateway invalidations may have a null payload. Advance their cursor without invoking onEvent.
+      if (event.data !== null && event.data !== undefined) {
+        try {
+          const applied = this.onEvent(event);
+          if (applied === false) return;
+        } catch (error) {
+          if (generation !== this.generation || this.stopped) return;
+          const message = (error as Error)?.message || 'EVENT_APPLY_FAILED';
+          if (this.cursors.markSyncError(event.topic, message, undefined, ownerGen)) {
+            const subState = this.cursors.stateOf(event.topic);
+            if (subState) this.onSubscriptionState(subState);
+          }
+          return;
+        }
+      }
+      if (generation !== this.generation || this.stopped) return;
+      if (this.cursors.commit(event.topic, event.seq, ownerGen)) {
+        const subState = this.cursors.stateOf(event.topic);
+        if (subState) this.onSubscriptionState(subState);
+      }
     } else if (frame.kind === 'realtime.subscribed') {
       const subscribed = frame.payload as XopcSubscribed;
-      this.cursors.rebase(subscribed.topic, subscribed.cursor);
+      if (this.cursors.rebase(subscribed.topic, subscribed.cursor)) {
+        const subState = this.cursors.stateOf(subscribed.topic);
+        if (subState) this.onSubscriptionState(subState);
+      }
     } else if (frame.kind === 'realtime.gap') {
       // Snapshot recovery belongs to the repository; never append partial replay onto stale state.
       const gap = frame.payload as XopcGap;
       if (!this.cursors.has(gap.topic)) return;
-      this.cursors.rebase(gap.topic, gap.earliestSeq - 1);
-      if (!gap.recoverable) {
-        // A lost run buffer cannot be replayed. Subscribe live while the view reloads persisted history.
-        const subscriptions: XopcSubscriptions = { subscriptions: [{ topic: gap.topic }] };
-        this.send('realtime.subscribe', subscriptions);
+      const ownerGen = this.cursors.ownerOf(gap.topic);
+      if (ownerGen === undefined) return;
+      if (this.cursors.markSynchronizing(gap.topic, ownerGen)) {
+        const syncingState = this.cursors.stateOf(gap.topic);
+        if (syncingState) this.onSubscriptionState(syncingState);
       }
-      this.onGap(gap.topic);
+      const commitGap = (): void => {
+        if (generation !== this.generation || this.stopped) return;
+        if (!this.cursors.rebaseForGap(gap.topic, Math.max(0, gap.earliestSeq - 1), ownerGen, 'live')) return;
+        if (!gap.recoverable) {
+          // A lost run buffer cannot be replayed. Subscribe live while the view reloads persisted history.
+          const subscriptions: XopcSubscriptions = { subscriptions: [{ topic: gap.topic }] };
+          this.send('realtime.subscribe', subscriptions);
+        }
+        const gapState = this.cursors.stateOf(gap.topic);
+        if (gapState) this.onSubscriptionState(gapState);
+      };
+      const failGap = (error: Error): void => {
+        if (generation !== this.generation || this.stopped) return;
+        const message = (error as Error)?.message || 'REALTIME_GAP';
+        if (this.cursors.markSyncError(gap.topic, message, undefined, ownerGen)) {
+          const errState = this.cursors.stateOf(gap.topic);
+          if (errState) this.onSubscriptionState(errState);
+        }
+      };
+      try {
+        const pending: void | Promise<void> = this.onGap(gap.topic);
+        if (pending instanceof Promise) {
+          pending.then((): void => {
+            commitGap();
+          }, (error: Error): void => {
+            failGap(error);
+          });
+        } else {
+          commitGap();
+        }
+      } catch (error) {
+        failGap(error as Error);
+      }
     } else if (frame.kind === 'realtime.error') {
-      this.fail('error:' + (frame.payload as XopcRealtimeError).code);
+      const errPayload = frame.payload as XopcRealtimeError;
+      if (errPayload.code === 'FORBIDDEN_TOPIC' || errPayload.code === 'TOO_MANY_SUBSCRIPTIONS') {
+        const syncing = this.cursors.synchronizingTopics();
+        const targets = syncing.length > 0 ? syncing : this.cursors.snapshotStates().map((s: XopcSubscriptionState): string => s.topic);
+        targets.forEach((topic: string): void => {
+          if (this.cursors.markSyncError(topic, errPayload.code)) {
+            const subState = this.cursors.stateOf(topic);
+            if (subState) this.onSubscriptionState(subState);
+          }
+        });
+        return;
+      }
+      if (errPayload.code === 'CLIENT_UPDATE_REQUIRED') {
+        this.failBlocked('unsupported', 'client_update_required', errPayload.code);
+      } else if (errPayload.code === 'GATEWAY_UPDATE_REQUIRED') {
+        this.failBlocked('unsupported', 'gateway_update_required', errPayload.code);
+      } else if (errPayload.code === 'DEVICE_AUTH_DENIED' || errPayload.code === 'UNAUTHORIZED' || errPayload.code === 'INVALID_REALTIME_TICKET') {
+        this.failBlocked('authentication', 'unauthorized', errPayload.code);
+      } else {
+        this.failBlocked('configuration', 'error:' + errPayload.code, errPayload.code);
+      }
     }
   }
 

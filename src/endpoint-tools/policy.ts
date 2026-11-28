@@ -8,11 +8,21 @@ import {
   BROWSER_CONTROL_ENDPOINT_OUTPUT_SCHEMA,
 } from '@xopcai/browser-control-contract';
 import {
+  ARTIFACT_CAPABLE_ENDPOINT_KINDS,
+  ENDPOINT_MAX_CONCURRENT_INVOCATIONS,
+  ENDPOINT_PERSONAL_MAX_TIMEOUT_MS,
+  ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS,
+  SANDBOX_MAX_COMMAND_TIMEOUT_MS,
+  SANDBOX_WORKSPACE_ACTIONS,
   personalDescriptor,
   locationDescriptor,
   deviceFolderDescriptors,
   desktopCommandDescriptor,
   desktopTerminalDescriptors,
+  endpointArtifactExportDescriptor,
+  endpointArtifactImportDescriptor,
+  sandboxCommandDescriptor,
+  sandboxWorkspaceDescriptor,
   PERSONAL_TOOL_NAMES,
   LOCATION_INPUT_SCHEMA,
   LOCATION_OUTPUT_SCHEMA,
@@ -73,9 +83,26 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
     const descriptor = desktopWorkspaceDescriptor(action);
     return [descriptor.name, contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)];
   })),
-  ...Object.fromEntries(['mobile', 'desktop', 'web', 'browser'].flatMap(kind => [
+  ...Object.fromEntries(SANDBOX_WORKSPACE_ACTIONS.map(action => {
+    const descriptor = sandboxWorkspaceDescriptor(action);
+    return [descriptor.name, contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema)];
+  })),
+  'sandbox.command.run': (() => {
+    const descriptor = sandboxCommandDescriptor();
+    return contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema);
+  })(),
+  ...Object.fromEntries(ARTIFACT_CAPABLE_ENDPOINT_KINDS.flatMap(kind => [
+    endpointArtifactExportDescriptor(kind),
+    endpointArtifactImportDescriptor(kind),
+  ]).map(descriptor => [
+    descriptor.name,
+    contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, descriptor.inputSchema),
+  ])),
+  ...Object.fromEntries(['sandbox', 'mobile', 'desktop', 'web', 'browser'].flatMap(kind => [
     [`${kind}.device.get_state`, contract('public.background-read', DEVICE_STATE_OUTPUT_SCHEMA, ['json'], [], DEVICE_EMPTY_INPUT_SCHEMA)],
-    [`${kind}.device.get_power`, contract('public.background-read', DEVICE_POWER_OUTPUT_SCHEMA, ['json'], [], DEVICE_EMPTY_INPUT_SCHEMA)],
+    ...(kind === 'sandbox'
+      ? []
+      : [[`${kind}.device.get_power`, contract('public.background-read', DEVICE_POWER_OUTPUT_SCHEMA, ['json'], [], DEVICE_EMPTY_INPUT_SCHEMA)]]),
   ])),
   ...Object.fromEntries((['mobile', 'desktop', 'web'] as const).map(kind => {
     const descriptor = locationDescriptor(kind);
@@ -118,6 +145,18 @@ export class EndpointToolPolicy {
   validateDescriptor(kind: EndpointKind, descriptor: EndpointToolDescriptor): void {
     if (!descriptor.name.startsWith(`${kind}.`)) {
       throw new EndpointToolPolicyError(`Tool ${descriptor.name} does not belong to ${kind}`);
+    }
+    if (descriptor.policyId === 'sandbox.isolated-compute' && kind !== 'sandbox') {
+      throw new EndpointToolPolicyError(`Tool ${descriptor.name} cannot use sandbox policy on ${kind}`);
+    }
+    if (descriptor.policyId === 'bridge.authorized-artifact' && kind !== 'bridge') {
+      throw new EndpointToolPolicyError(`Tool ${descriptor.name} cannot use bridge artifact policy on ${kind}`);
+    }
+    if (
+      kind !== 'sandbox'
+      && (descriptor.timeoutMs > ENDPOINT_PERSONAL_MAX_TIMEOUT_MS || descriptor.maxConcurrency > ENDPOINT_MAX_CONCURRENT_INVOCATIONS)
+    ) {
+      throw new EndpointToolPolicyError(`Tool ${descriptor.name} exceeds personal endpoint concurrency or timeout limits`);
     }
     const contract = POLICY_BY_TOOL[descriptor.name];
     if (!contract) throw new EndpointToolPolicyError(`Tool ${descriptor.name} has no trusted server policy`);
@@ -231,6 +270,32 @@ export class EndpointToolPolicy {
         if (descriptor.timeoutMs !== 30_000 || descriptor.maxConcurrency !== 1
           || !descriptor.supportsCancellation || descriptor.idempotent) {
           throw new EndpointToolPolicyError('Computer transport violates its trusted policy');
+        }
+        return;
+      case 'bridge.authorized-artifact':
+        if (
+          descriptor.confirmation !== 'never'
+          || descriptor.requiresForeground
+          || descriptor.sensitivity !== 'personal'
+          || descriptor.requiredPermissions.length === 0
+          || descriptor.maxConcurrency > ENDPOINT_MAX_CONCURRENT_INVOCATIONS
+          || descriptor.timeoutMs > ENDPOINT_PERSONAL_MAX_TIMEOUT_MS
+          || !descriptor.supportsCancellation
+        ) {
+          throw new EndpointToolPolicyError(`Bridge artifact tool ${descriptor.name} violates its trusted policy`);
+        }
+        return;
+      case 'sandbox.isolated-compute':
+        if (
+          descriptor.confirmation !== 'never'
+          || descriptor.requiresForeground
+          || descriptor.sensitivity !== 'public'
+          || descriptor.requiredPermissions.length === 0
+          || descriptor.maxConcurrency > ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS
+          || descriptor.timeoutMs > SANDBOX_MAX_COMMAND_TIMEOUT_MS
+          || !descriptor.supportsCancellation
+        ) {
+          throw new EndpointToolPolicyError(`Sandbox tool ${descriptor.name} violates its trusted policy`);
         }
         return;
       default:

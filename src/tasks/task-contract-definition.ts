@@ -76,8 +76,18 @@ export function inferFastTaskCapabilities(input: {
     capabilities.add('read_input');
     capabilities.add('execute_code');
   }
-  if (/\.(?:pdf|docx|pptx|xlsx|csv|png|jpg|jpeg|svg|html|zip)\b/i.test((input.expectedOutputs ?? []).join(' '))) {
+  if (/\.(?:mjs|cjs|js|ts|py|sh|sql)\b|(?:运行脚本|执行代码|可复现脚本|\b(?:run|execute)\s+(?:a\s+)?(?:script|code)\b)/i.test(combined)) {
+    capabilities.add('execute_code');
+  }
+  if (/\.(?:pdf|docx|pptx|xlsx|csv|md|json|txt|png|jpg|jpeg|svg|html|zip)\b/i.test((input.expectedOutputs ?? []).join(' '))) {
     capabilities.add('publish_files');
+  }
+  if (/https?:\/\/|(?:联网|搜索网页|官方(?:网站|公告|文档)|最新(?:新闻|动态|价格|行情)|\b(?:web\s+search|search\s+the\s+web|official\s+website|latest\s+news)\b)/i.test(combined)
+    && !/(?:不要联网|不做联网|禁止联网|\b(?:do\s+not|no|without)\s+(?:web|internet)\b)/i.test(combined)) {
+    capabilities.add('web_research');
+  }
+  if (/(?:打开浏览器|用浏览器|登录网页|\bbrowser_use\b|\b(?:use|open)\s+(?:the\s+)?browser\b)/i.test(combined)) {
+    capabilities.add('browser');
   }
   if (/(?:生成|绘制|画一[张幅]|设计一[张幅])\s*(?:图片|海报|插画|配图|封面|logo)|\b(?:generate|create|draw)\s+(?:an?\s+)?(?:image|illustration|poster|banner)\b/i.test(input.objective)) {
     capabilities.add('generate_image');

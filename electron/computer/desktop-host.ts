@@ -404,7 +404,14 @@ export class DesktopEndpointHost {
         const language = getElectronShellLanguage();
         const { cancel, capabilityAccess } = getComputerMessages(language);
         const tool = desktopDeviceChatToolSchema.safeParse(request.descriptor.name);
-        const message = tool.success ? desktopCapabilityTitles[tool.data][language === 'zh' ? 0 : 1] : request.descriptor.title;
+        const artifactTitle = request.descriptor.name === 'desktop.artifact.export'
+          ? (language === 'zh' ? '从已授权文件夹导出文件到跨端中转站' : 'Export a file from an authorized folder')
+          : request.descriptor.name === 'desktop.artifact.import'
+            ? (language === 'zh' ? '将跨端产物保存到已授权文件夹' : 'Import an artifact file into an authorized folder')
+            : undefined;
+        const message = tool.success
+          ? desktopCapabilityTitles[tool.data][language === 'zh' ? 0 : 1]
+          : artifactTitle ?? request.descriptor.title;
         const answer = await dialog.showMessageBox(this.options.window()!, { type: 'question', title: capabilityAccess.title, message,
           detail: grantPath ? capabilityAccess.savedDetail : capabilityAccess.detail,
           buttons: [cancel, capabilityAccess.allow], defaultId: 0, cancelId: 0, signal: request.signal });

@@ -1,4 +1,4 @@
-import type { ClarificationPresentation } from '@xopcai/gateway-contract';
+import type { ClarificationPresentation, SecretRequestView } from '@xopcai/gateway-contract';
 import type { AgentStreamToolExecutionMetadata, ToolActivity, TurnOutcome } from '@xopcai/gateway-contract';
 import type { TaskUpdateTrigger } from '../../storage/sqlite/session-input-repository.js';
 
@@ -178,6 +178,10 @@ export type ClarifyRequestEvent = ChatStreamEnvelope<
     petFeedback: PetFeedback;
   }
 >;
+export type SecretRequestEvent = ChatStreamEnvelope<
+  'secret_request',
+  SecretRequestView & { petFeedback: PetFeedback }
+>;
 export type RunEndEvent = ChatStreamEnvelope<'run_end', { status: ChatStreamStatus; summary?: string; petFeedback: PetFeedback }>;
 export type StreamErrorEvent = ChatStreamEnvelope<'error', { code: string; message: string; recoverable?: boolean; petFeedback: PetFeedback }>;
 
@@ -210,5 +214,6 @@ export type ChatStreamEvent =
   | CompactionEvent
   | TtsAudioEvent
   | ClarifyRequestEvent
+  | SecretRequestEvent
   | RunEndEvent
   | StreamErrorEvent;

@@ -5,6 +5,7 @@ import { ConfigSchema } from '../schema.js';
 import {
   resolveEffectiveModelIntents,
   resolveModelIntentRef,
+  resolveModelRouteForRole,
   resolveModelSelector,
 } from '../agent-model-intents.js';
 
@@ -48,5 +49,20 @@ describe('agent model intents', () => {
 
   it('rejects arbitrary model role names', () => {
     expect(() => resolveModelSelector(config, 'research', 'large')).toThrow("Unknown model intent 'large'");
+  });
+
+  it('resolves unified execution roles (foreground, work, review, background, understanding)', () => {
+    expect(resolveModelRouteForRole(config, 'research', 'foreground')).toEqual({
+      primary: 'google/gemini-2.5-flash',
+      fallbacks: [],
+    });
+    expect(resolveModelRouteForRole(config, 'research', 'work')).toEqual({
+      primary: 'openai/gpt-4.1',
+      fallbacks: [],
+    });
+    expect(resolveModelRouteForRole(config, 'research', 'background')).toEqual({
+      primary: 'google/gemini-2.5-flash',
+      fallbacks: [],
+    });
   });
 });

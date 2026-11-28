@@ -1439,3 +1439,24 @@
 "sidebar_section_workspace" = "Workspace";
 "切换对话" = "Switch Chat";
 "全部对话" = "All Chats";
+
+"secret_input_mode_value" = "Value";
+"secret_input_mode_one_password" = "1Password";
+"secret_input_mode_label" = "Secret source";
+"secret_privacy_tool" = "Stored securely, never shown to the agent";
+"secret_privacy_file_single" = "Kept out of chat, in a private file this agent's commands can read for 24 hours";
+"secret_privacy_file_multi" = "Kept out of chat, in private files this agent's commands can read for 24 hours";
+"打开 %@" = "Open %@";
+"%@ 1Password 引用" = "%@ 1Password reference";
+"可选" = "Optional";
+"粘贴凭据" = "Paste the secret";
+"安全保存" = "Save securely";
+"显示凭据" = "Show secret";
+"隐藏凭据" = "Hide secret";
+"已安全保存并保持私密" = "Saved securely and kept private";
+"已拒绝" = "Declined";
+"请求已结束" = "Request ended";
+"请填写必填凭据" = "Enter the required secret value";
+"请输入有效的 1Password 引用，例如 op://vault/item/field" = "Use a 1Password reference like op://vault/item/field.";
+"当前请求不支持引用输入" = "Secret references are not supported for this request";
+"无法提交凭据，请重试" = "Could not answer the request. Try again.";

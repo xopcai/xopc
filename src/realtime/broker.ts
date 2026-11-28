@@ -8,6 +8,7 @@ import {
 } from '@xopcai/realtime-protocol';
 
 import type { GatewayScope } from '../gateway/security/gateway-scopes.js';
+import type { ToolOutputHub } from './tool-output-hub.js';
 
 export type RealtimeAudience = { principalId: string; scope: GatewayScope };
 
@@ -43,6 +44,25 @@ export function defaultRealtimeTopicPolicy(topic: string): RealtimeTopicPolicy {
   return DEFAULT_TOPIC_POLICY;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function extractContentText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return undefined;
+  const parts: string[] = [];
+  for (const item of value) {
+    const rec = asRecord(item);
+    if (rec?.type === 'text' && typeof rec.text === 'string') {
+      parts.push(rec.text);
+    }
+  }
+  return parts.length > 0 ? parts.join('') : undefined;
+}
+
 export class RealtimeBroker {
   private readonly audiences = new WeakMap<RealtimeEvent, RealtimeAudience>();
   private readonly topics = new Map<string, TopicState>();
@@ -50,11 +70,77 @@ export class RealtimeBroker {
   constructor(
     private readonly resolvePolicy: RealtimeTopicPolicyResolver = defaultRealtimeTopicPolicy,
     private readonly onListenerError: (error: unknown, topic: string) => void = () => {},
+    private readonly toolOutputHub?: ToolOutputHub,
   ) {}
 
   publish(topic: string, event: string, data: unknown, now = Date.now(), audience?: RealtimeAudience): RealtimeEvent {
     realtimeTopicSchema.parse(topic);
     realtimeEventNameSchema.parse(event);
+
+    if (this.toolOutputHub && (topic.startsWith('run:') || topic.startsWith('voice-run:'))) {
+      const rec = asRecord(data);
+      const runId = typeof rec?.runId === 'string' && rec.runId ? rec.runId : undefined;
+      const payload = asRecord(rec?.payload);
+      const toolCallId = typeof payload?.toolCallId === 'string' && payload.toolCallId ? payload.toolCallId : undefined;
+
+      if (runId && toolCallId) {
+        if (event === 'command_output_delta') {
+          const delta = typeof payload?.delta === 'string' ? payload.delta : '';
+          if (delta.length > 0) {
+            this.toolOutputHub.append({ runId, toolCallId, chunk: delta });
+          }
+          return {
+            protocolVersion: REALTIME_PROTOCOL_VERSION,
+            messageId: crypto.randomUUID(),
+            kind: 'realtime.event',
+            sentAt: now,
+            payload: { topic, seq: this.topics.get(topic)?.nextSeq ?? 1, event, data },
+          };
+        }
+        if (event === 'tool_update') {
+          const detailsRec = asRecord(payload?.details);
+          if (!(payload?.toolName === 'exec_command' && detailsRec?.kind === 'command_output_delta')) {
+            const chunk = typeof payload?.textDelta === 'string' && payload.textDelta.length > 0
+              ? payload.textDelta
+              : typeof detailsRec?.delta === 'string' && detailsRec.delta.length > 0
+                ? detailsRec.delta
+                : typeof detailsRec?.text === 'string' && detailsRec.text.length > 0
+                  ? detailsRec.text
+                  : '';
+            if (chunk.length > 0) {
+              this.toolOutputHub.append({ runId, toolCallId, chunk });
+            }
+          }
+          return {
+            protocolVersion: REALTIME_PROTOCOL_VERSION,
+            messageId: crypto.randomUUID(),
+            kind: 'realtime.event',
+            sentAt: now,
+            payload: { topic, seq: this.topics.get(topic)?.nextSeq ?? 1, event, data },
+          };
+        }
+        if (event === 'tool_end') {
+          const resultRec = asRecord(payload?.result);
+          const detailsRec = asRecord(resultRec?.details);
+          const finalOutput = typeof resultRec?.text === 'string'
+            ? resultRec.text
+            : typeof detailsRec?.aggregatedOutput === 'string'
+              ? detailsRec.aggregatedOutput
+              : extractContentText(resultRec?.content);
+          this.toolOutputHub.finish({
+            runId,
+            toolCallId,
+            finalOutput,
+            truncated: detailsRec?.truncated === true,
+            isError: payload?.status === 'error',
+          });
+        }
+      }
+      if (runId && event === 'run_end') {
+        this.toolOutputHub.finishRun(runId);
+      }
+    }
+
     const state = this.ensureTopic(topic);
     const message: RealtimeEvent = {
       protocolVersion: REALTIME_PROTOCOL_VERSION,

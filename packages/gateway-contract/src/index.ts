@@ -36,6 +36,7 @@ export * from './cloud-credits.js';
 
 export * from './connection-waits.js';
 export * from './clarifications.js';
+export * from './secrets.js';
 
 
 export * from './discussions.js';

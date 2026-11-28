@@ -50,6 +50,16 @@ import { formatStepRoundDuration } from '@/features/chat/time/step-round-duratio
 import { ExtensionChatWidget } from '@/features/extensions/extension-chat-widget';
 import { useUiExtensions } from '@/features/extensions/extension-provider';
 import { useChatWidgetMatch } from '@/features/extensions/use-chat-widget-match';
+import { Skeleton } from '@/components/ui/skeleton';
+import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
+import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
+import {
+  getCachedToolCallDetail,
+  seedToolCallDetailCache,
+  SessionManager,
+  type ToolCallDetail,
+} from '@/features/chat/session/session-manager';
+import { parseToolOutputStreamFrame, readPendingAgentRunId } from '@/features/chat/messages/message-sender';
 import { cn } from '@/lib/cn';
 import type { StoredLanguage } from '@/lib/storage';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -673,9 +683,151 @@ function StepRow({
   conversationId?: string | null;
 }) {
   const currentPart = useChatContentPart(conversationId, knownPartRenderKey(snapshotBlock));
-  const block = currentPart?.type === snapshotBlock.type ? currentPart : snapshotBlock;
+  const rawBlock = currentPart?.type === snapshotBlock.type ? currentPart : snapshotBlock;
   const showRawToolData = useDevViewStore((s) => s.showRawToolData);
   const outputLanguage = useLocaleStore(state => state.language);
+
+  const toolCallId = rawBlock.type === 'tool_use' ? (rawBlock.toolCallId || rawBlock.id) : undefined;
+  const isToolStreaming = rawBlock.type === 'tool_use'
+    && runActive
+    && (rawBlock.status === 'running' || rawBlock.activity?.status === 'running');
+  const hasInlineToolData = rawBlock.type === 'tool_use'
+    && (rawBlock.result !== undefined || rawBlock.details !== undefined);
+
+  const [cardDetailsOpen, setCardDetailsOpen] = useState(false);
+  const [rawDetailsOpen, setRawDetailsOpen] = useState(false);
+  const detailsOpen = cardDetailsOpen || rawDetailsOpen;
+  const [liveOutput, setLiveOutput] = useState<{ text: string; truncated: boolean } | null>(null);
+  const [lazyDetail, setLazyDetail] = useState<ToolCallDetail | null>(() => (
+    conversationId && toolCallId ? getCachedToolCallDetail(conversationId, toolCallId) ?? null : null
+  ));
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const searchDetailsWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (rawBlock.type !== 'tool_use' || isToolStreaming || !conversationId || !toolCallId) return;
+    if (rawBlock.result === undefined && rawBlock.details === undefined) return;
+    seedToolCallDetailCache(conversationId, {
+      toolCallId,
+      name: rawBlock.name,
+      ...(typeof rawBlock.result === 'string'
+        ? { result: rawBlock.result }
+        : rawBlock.result !== undefined
+          ? { result: JSON.stringify(rawBlock.result) }
+          : {}),
+      ...(rawBlock.details !== undefined ? { details: rawBlock.details } : {}),
+      isError: rawBlock.status === 'error',
+    });
+  }, [rawBlock, conversationId, isToolStreaming, toolCallId]);
+
+  useEffect(() => {
+    const wrapper = searchDetailsWrapperRef.current;
+    if (!wrapper) return;
+    const onCaptureToggle = (event: Event) => {
+      if (event.target instanceof HTMLDetailsElement) {
+        setCardDetailsOpen(event.target.open);
+      }
+    };
+    wrapper.addEventListener('toggle', onCaptureToggle, true);
+    return () => wrapper.removeEventListener('toggle', onCaptureToggle, true);
+  }, [rawBlock.type, isToolStreaming]);
+
+  useEffect(() => {
+    if (!detailsOpen || !isToolStreaming || !conversationId || !toolCallId) {
+      return;
+    }
+    const runId =
+      useChatSessionStore.getState().sessions[conversationId]?.streamingMsg?.turnId
+      ?? readPendingAgentRunId(conversationId);
+    if (!runId) return;
+
+    let active = true;
+    const unsubscribe = subscribeRealtimeTopic(`tool-output:${runId}:${toolCallId}`, {
+      onEvent: (message) => {
+        if (!active || message.event !== 'tool_output_frame') return;
+        const frame = parseToolOutputStreamFrame(message.data);
+        if (!frame) return;
+        if (frame.kind === 'replace') {
+          setLiveOutput({ text: frame.text, truncated: frame.truncated });
+        } else {
+          setLiveOutput((prev) => ({
+            text: (prev?.text ?? '') + frame.text,
+            truncated: frame.truncated || Boolean(prev?.truncated),
+          }));
+        }
+      },
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [detailsOpen, isToolStreaming, conversationId, toolCallId]);
+
+  useEffect(() => {
+    if (!detailsOpen || isToolStreaming || hasInlineToolData || !conversationId || !toolCallId) {
+      return;
+    }
+    const cached = getCachedToolCallDetail(conversationId, toolCallId);
+    if (cached) {
+      setLazyDetail(cached);
+      setDetailLoading(false);
+      setDetailError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let settled = false;
+    setDetailLoading(true);
+    setDetailError(null);
+    new SessionManager()
+      .loadToolCallDetail(conversationId, toolCallId, controller.signal)
+      .then((detail) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        setLazyDetail(detail);
+        setDetailLoading(false);
+      })
+      .catch((error: unknown) => {
+        settled = true;
+        if (controller.signal.aborted) return;
+        setDetailError(error instanceof Error ? error.message : 'Failed to load tool details');
+        setDetailLoading(false);
+      });
+    return () => {
+      controller.abort();
+      if (!settled) {
+        setDetailLoading(false);
+      }
+    };
+  }, [detailsOpen, isToolStreaming, hasInlineToolData, conversationId, toolCallId, retryNonce]);
+
+  const block = useMemo<AssistantWorkLogItem>(() => {
+    if (rawBlock.type !== 'tool_use') return rawBlock;
+    if (isToolStreaming && liveOutput) {
+      const baseDetails = rawBlock.details && typeof rawBlock.details === 'object' && !Array.isArray(rawBlock.details)
+        ? (rawBlock.details as Record<string, unknown>)
+        : {};
+      return {
+        ...rawBlock,
+        details: {
+          ...baseDetails,
+          text: liveOutput.text,
+          aggregatedOutput: liveOutput.text,
+          truncated: liveOutput.truncated,
+        },
+      };
+    }
+    if (rawBlock.result === undefined && rawBlock.details === undefined && lazyDetail) {
+      return {
+        ...rawBlock,
+        ...(lazyDetail.result !== undefined ? { result: lazyDetail.result } : {}),
+        ...(lazyDetail.details !== undefined ? { details: lazyDetail.details } : {}),
+      };
+    }
+    return rawBlock;
+  }, [rawBlock, isToolStreaming, liveOutput, lazyDetail]);
+
   const toolResultText = useMemo(() => {
     if (block.type !== 'tool_use') {
       return '';
@@ -825,9 +977,51 @@ function StepRow({
             {title}
           </span>
         </div>
-        {card ? <details className="min-w-0 text-xs text-fg-muted"><summary className="cursor-pointer hover:text-fg">{stepLabels.stepDetails}</summary>{card}</details> : null}
-        {kind === 'webSearch' && !isStreaming ? <SearchDetailsCard block={block} summary={stepLabels.stepDetails}
-          labels={messages(outputLanguage).chat.searchDetails} developer={showRawToolData} language={outputLanguage} /> : null}
+        {card ? (
+          <details className="min-w-0 text-xs text-fg-muted" onToggle={(e) => setCardDetailsOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer hover:text-fg">{stepLabels.stepDetails}</summary>
+            {detailLoading ? (
+              <div className="mt-2"><Skeleton className="h-16 w-full" /></div>
+            ) : detailError ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-edge px-2.5 py-2 text-xs text-fg-muted">
+                <span className="truncate">{detailError}</span>
+                <button
+                  type="button"
+                  className="shrink-0 font-medium text-accent-fg hover:underline"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                >
+                  {outputLanguage === 'zh' ? '重试' : 'Retry'}
+                </button>
+              </div>
+            ) : (
+              card
+            )}
+          </details>
+        ) : null}
+        {kind === 'webSearch' && !isStreaming ? (
+          <div ref={searchDetailsWrapperRef} className="min-w-0">
+            <SearchDetailsCard
+              block={block}
+              summary={stepLabels.stepDetails}
+              labels={messages(outputLanguage).chat.searchDetails}
+              developer={showRawToolData}
+              language={outputLanguage}
+            />
+            {cardDetailsOpen && detailLoading ? <div className="mt-2"><Skeleton className="h-16 w-full" /></div> : null}
+            {cardDetailsOpen && detailError ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-edge px-2.5 py-2 text-xs text-fg-muted">
+                <span className="truncate">{detailError}</span>
+                <button
+                  type="button"
+                  className="shrink-0 font-medium text-accent-fg hover:underline"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                >
+                  {outputLanguage === 'zh' ? '重试' : 'Retry'}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {memoryActivity ? (
           <div className="space-y-1 text-xs text-fg-muted">
             <p>{memoryActivity.purpose}</p>
@@ -867,24 +1061,39 @@ function StepRow({
         {retainedOutput ? <CodemodeOutputLink path={retainedOutput} conversationId={conversationId}
           label={outputLanguage === 'zh' ? '查看完整输出' : 'View full output'} /> : null}
         {showRawDetails ? (
-          <details className="group min-w-0 text-xs">
+          <details className="group min-w-0 text-xs" onToggle={(e) => setRawDetailsOpen(e.currentTarget.open)}>
             <summary className="cursor-pointer select-none text-fg-subtle underline-offset-2 hover:text-fg-muted group-open:text-fg-muted">
               {hasCard ? cardLabels.rawDetails : stepLabels.stepDetails}
             </summary>
-            <div className="mt-2 max-h-48 w-full min-w-0 max-w-full overflow-y-auto overflow-x-hidden rounded-md bg-surface-hover/60 p-2 font-mono dark:bg-surface-hover/35">
-              {paramsJson ? (
-                <div className="mb-2 min-w-0">
-                  <div className="mb-0.5 text-[10px] uppercase tracking-wide text-fg-disabled">{toolLabels.input}</div>
-                  <pre className="whitespace-pre-wrap break-words text-fg-muted [overflow-wrap:anywhere]">{paramsJson}</pre>
-                </div>
-              ) : null}
-              <div className="min-w-0">
-                <div className="mb-0.5 text-[10px] uppercase tracking-wide text-fg-disabled">{toolLabels.output}</div>
-                <pre className="whitespace-pre-wrap break-words text-fg-muted [overflow-wrap:anywhere]">
-                  {outputPreview || toolLabels.noOutput}
-                </pre>
+            {detailLoading ? (
+              <div className="mt-2"><Skeleton className="h-16 w-full" /></div>
+            ) : detailError ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-edge px-2.5 py-2 text-xs text-fg-muted">
+                <span className="truncate">{detailError}</span>
+                <button
+                  type="button"
+                  className="shrink-0 font-medium text-accent-fg hover:underline"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                >
+                  {outputLanguage === 'zh' ? '重试' : 'Retry'}
+                </button>
               </div>
-            </div>
+            ) : (
+              <div className="mt-2 max-h-48 w-full min-w-0 max-w-full overflow-y-auto overflow-x-hidden rounded-md bg-surface-hover/60 p-2 font-mono dark:bg-surface-hover/35">
+                {paramsJson ? (
+                  <div className="mb-2 min-w-0">
+                    <div className="mb-0.5 text-[10px] uppercase tracking-wide text-fg-disabled">{toolLabels.input}</div>
+                    <pre className="whitespace-pre-wrap break-words text-fg-muted [overflow-wrap:anywhere]">{paramsJson}</pre>
+                  </div>
+                ) : null}
+                <div className="min-w-0">
+                  <div className="mb-0.5 text-[10px] uppercase tracking-wide text-fg-disabled">{toolLabels.output}</div>
+                  <pre className="whitespace-pre-wrap break-words text-fg-muted [overflow-wrap:anywhere]">
+                    {outputPreview || toolLabels.noOutput}
+                  </pre>
+                </div>
+              </div>
+            )}
           </details>
         ) : null}
       </div>

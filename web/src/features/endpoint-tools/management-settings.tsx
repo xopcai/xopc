@@ -1,5 +1,5 @@
 import { ProviderOperationCheck } from './provider-operation-check';
-import { Activity, ChevronLeft, ChevronRight, Laptop, MonitorSmartphone, Search, ShieldOff, Smartphone } from 'lucide-react';
+import { Activity, ChevronLeft, ChevronRight, Laptop, MonitorSmartphone, Search, Server, ShieldOff, Smartphone } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -42,9 +42,9 @@ const DEVICE_PAGE_SIZE = 20;
 const ACTIVITY_PAGE_SIZE = 20;
 type ManagementTab = 'devices' | 'activity';
 
-function statusClass(status: 'online' | 'offline' | 'revoked' | 'running' | 'succeeded' | 'failed') {
+function statusClass(status: 'online' | 'wakeable' | 'offline' | 'revoked' | 'running' | 'succeeded' | 'failed') {
   if (status === 'online' || status === 'succeeded') return 'bg-success-soft text-success';
-  if (status === 'running') return 'bg-accent-soft text-accent-fg';
+  if (status === 'running' || status === 'wakeable') return 'bg-accent-soft text-accent-fg';
   if (status === 'failed' || status === 'revoked') return 'bg-danger-soft text-danger';
   return 'bg-surface-hover text-fg-muted';
 }
@@ -232,6 +232,7 @@ export function EndpointToolsManagementSettings() {
             options={[
               { value: 'active', label: copy.filterActive },
               { value: 'online', label: copy.status.online },
+              { value: 'wakeable', label: copy.status.wakeable },
               { value: 'offline', label: copy.status.offline },
               { value: 'stale', label: copy.filterStale },
               { value: 'revoked', label: copy.status.revoked },
@@ -299,7 +300,7 @@ export function EndpointToolsManagementSettings() {
             <ul className="divide-y divide-edge-subtle">
             {pagedDevices.map((device) => {
               const status = managedDeviceStatus(device);
-              const DeviceIcon = device.kind === 'mobile' ? Smartphone : Laptop;
+              const DeviceIcon = device.kind === 'sandbox' ? Server : device.kind === 'mobile' ? Smartphone : Laptop;
               return (
                 <li key={device.id} className="flex items-center gap-3">
                   <label className={cn('touch-target flex size-10 shrink-0 items-center justify-center', status === 'revoked' ? 'cursor-not-allowed opacity-40' : 'cursor-pointer')}>

@@ -267,6 +267,11 @@ struct AssistantView<Dock: View>: View {
                             .padding(.horizontal, 12)
                             .padding(.bottom, 8)
                             .onAppear { composerFocused = false }
+                    } else if let secretRequest = state.activePendingSecretRequest {
+                        secretRequestCard(for: secretRequest)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 8)
+                            .onAppear { composerFocused = false }
                     } else {
                         bottomDock(composer).padding(.bottom, bottomComposerSpacing)
                     }
@@ -787,7 +792,7 @@ struct AssistantView<Dock: View>: View {
         } else if state.isLoadingHistory, cards.isEmpty {
             ProgressView("正在读取消息…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if state.messages.isEmpty, cards.isEmpty, !showsStagedProgress {
+        } else if state.messages.isEmpty, cards.isEmpty, state.answeredSecretRequests.isEmpty, !showsStagedProgress {
             GeometryReader { viewport in
                 ScrollView {
                     LazyVStack(spacing: 16) {
@@ -1032,13 +1037,18 @@ struct AssistantView<Dock: View>: View {
             AssistantStagesView(progress: state.runProgress,
                                 answerStarted: state.messages.contains {
                                     $0.role == "assistant" && $0.turnId == state.runProgress.runID && $0.answerConfirmed && !$0.text.isEmpty
-                                }, paused: state.clarification != nil, connected: canSendOnChatConnection)
+                                }, paused: state.clarification != nil || state.activePendingSecretRequest != nil,
+                                connected: canSendOnChatConnection)
                 .id(state.runProgress.runID ?? "sending")
-        } else if isPersonalConversation, state.isRunActive, state.errorMessage == nil, state.clarification == nil,
+        } else if isPersonalConversation, state.isRunActive, state.errorMessage == nil,
+                  state.clarification == nil, state.activePendingSecretRequest == nil,
                   !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.answerConfirmed && !$0.text.isEmpty })
         {
             AssistantActivityView(connected: canSendOnChatConnection)
                 .id(state.runID ?? "sending")
+        }
+        ForEach(state.answeredSecretRequests) { secretRequest in
+            SecretRequestAnsweredRow(request: secretRequest)
         }
         handoffOutgoingBanner
         timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
@@ -1468,7 +1478,7 @@ struct AssistantView<Dock: View>: View {
     private var suggestionKey: NextTurnObservationKey {
         let eligible = isActive && scenePhase == .active && !sidebarOpen && !showingPhone && !startingVoice
             && !voiceMode && !isActionPanelExpanded && !state.isLoadingHistory && !state.isSending && !state.isRunActive
-            && state.clarification == nil && draft.isEmpty
+            && state.clarification == nil && state.activePendingSecretRequest == nil && draft.isEmpty
             && attachments.isEmpty && references.isEmpty && !showingPhotoPicker && !showingFilePicker
             && !showingCameraPicker && !showingReferencePicker
         let target = conversation.flatMap {
@@ -2367,6 +2377,26 @@ private extension AssistantView {
                 }
             )
             .id(clarification.id)
+        }
+    }
+
+    @ViewBuilder
+    func secretRequestCard(for request: SecretRequestView) -> some View {
+        if let conversation {
+            SecretRequestCard(
+                request: request,
+                isSubmitting: state.submittingSecretRequestIDs.contains(request.requestId),
+                errorMessage: state.secretRequestErrors[request.requestId],
+                onSubmit: { submission in
+                    await state.respondToSecretRequest(
+                        request,
+                        submission: submission,
+                        in: conversation,
+                        using: GatewayClient(configuration: configuration)
+                    )
+                }
+            )
+            .id(request.requestId)
         }
     }
 }

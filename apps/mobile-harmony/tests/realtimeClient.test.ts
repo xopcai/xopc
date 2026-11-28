@@ -138,7 +138,11 @@ describe('Harmony realtime lifecycle', () => {
     expect(sockets).toHaveLength(1);
     sockets[0].ready();
     mocks.networkId = 0; network.emit('netLost', 2);
+    mocks.request.mockRejectedValue(new Error('OFFLINE'));
     await vi.advanceTimersByTimeAsync(400);
+    expect(client.currentState()).toBe('connected');
+    expect(sockets[0].close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3000);
     expect(client.currentState()).toBe('network_offline');
     expect(sockets[0].close).toHaveBeenCalledOnce();
   });
@@ -207,5 +211,336 @@ describe('Harmony realtime lifecycle', () => {
     expect(socket.listeners.size).toBe(0); expect(socket.close).toHaveBeenCalledOnce(); expect(mocks.request).toHaveBeenCalledTimes(requests);
     expect(network.unregister).toHaveBeenCalledOnce();
     expect(() => client.turnClaim()).toThrow('REALTIME_NOT_READY');
+  });
+
+  it('uses 125..250ms first established loss, 30s stability reset, and 50..100% jittered backoff up to 300s', async () => {
+    const phases: string[] = [];
+    client.onTransportState = (s) => { phases.push(s.phase + ':' + s.attempt); };
+    const socket1 = await connect();
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      // First loss of established session -> round(250 * 0.75) = 188ms
+      socket1.listeners.get('close')?.(null, { code: 1006 });
+      expect(client.currentTransportState().phase).toBe('backoff');
+      await vi.advanceTimersByTimeAsync(180);
+      expect(sockets).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sockets).toHaveLength(2);
+
+      // Fail before ready -> failureCount=1, established=false -> ceiling=4000, 75% => 3000ms
+      sockets[1].listeners.get('close')?.(null, { code: 1006 });
+      await vi.advanceTimersByTimeAsync(2900);
+      expect(sockets).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sockets).toHaveLength(3);
+
+      // Connect and drop BEFORE 30s stability -> failureCount stays escalated (not reset!)
+      sockets[2].ready();
+      await vi.advanceTimersByTimeAsync(5000);
+      sockets[2].listeners.get('close')?.(null, { code: 1006 });
+      // failureCount=2, established=true -> ceiling=8000, 75% => 6000ms (NOT 188ms)
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sockets).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(sockets).toHaveLength(4);
+
+      // Stay connected >= 30s -> resets failureCount=0, next loss uses 125..250ms again
+      sockets[3].ready();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(client.currentTransportState().attempt).toBe(0);
+      sockets[3].listeners.get('close')?.(null, { code: 1006 });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(sockets).toHaveLength(5);
+      expect(phases.some((entry) => entry.startsWith('backoff:'))).toBe(true);
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it('parks WS 4401/4403/4409 in blocked with zero retry timers and wakes on notifyCredentialsChanged', async () => {
+    const socket = await connect();
+    socket.listeners.get('close')?.(null, { code: 4401 });
+    expect(client.currentState()).toBe('unauthorized');
+    expect(client.currentTransportState()).toMatchObject({ phase: 'blocked', blockedReason: 'authentication' });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(sockets).toHaveLength(1);
+
+    client.notifyCredentialsChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+    sockets[1].ready();
+    expect(client.currentTransportState().phase).toBe('connected');
+  });
+
+  it('maps loopback networkId=0 to unknown, probes instead of parking offline, and allows explicit reconnect while offline', async () => {
+    mocks.origin = 'https://127.0.0.1:8443';
+    mocks.networkId = 0;
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    expect(client.currentTransportState().networkStatus).toBe('unknown');
+    sockets[0].ready();
+
+    // Even if netLost reports 0, loopback probes instead of parking
+    mocks.networkId = 1; network.emit('netAvailable', 1);
+    sockets[0].frame('realtime.pong', {});
+    mocks.networkId = 0; network.emit('netLost', 1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(sockets[0].frames().at(-1)?.kind).toBe('realtime.ping');
+    sockets[0].frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(sockets[0].close).not.toHaveBeenCalled();
+    expect(client.currentState()).toBe('connected');
+
+    // Non-loopback offline allows explicit reconnect()
+    client.stop();
+    mocks.origin = 'https://gateway.example';
+    mocks.networkId = 0;
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.currentState()).toBe('network_offline');
+    client.reconnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('uses 15s foreground probe with 1-miss tolerance and 1.5s long-background probe', async () => {
+    const socket = await connect();
+
+    // Short background (<30s) -> 15s probe + 1 miss tolerance (30s total before closing)
+    client.onAppForegroundChanged(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    client.onAppForegroundChanged(true);
+    expect(socket.frames().at(-1)?.kind).toBe('realtime.ping');
+    await vi.advanceTimersByTimeAsync(15000);
+    // First miss tolerated: still open and sends a 2nd ping
+    expect(socket.close).not.toHaveBeenCalled();
+    const pings = socket.frames().filter((f) => f.kind === 'realtime.ping');
+    expect(pings.length).toBeGreaterThanOrEqual(2);
+    // Pong before second 15s deadline keeps socket alive
+    socket.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(socket.close).not.toHaveBeenCalled();
+
+    // Long background (>=30s) -> 1.5s probe timeout (if /api/health fails, closes at 1.5s)
+    mocks.request.mockRejectedValue(new Error('OFFLINE'));
+    client.onAppForegroundChanged(false);
+    await vi.advanceTimersByTimeAsync(31000);
+    client.onAppForegroundChanged(true);
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(socket.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(socket.close).toHaveBeenCalledOnce();
+  });
+
+  it('detects silent sockets via 500ms /api/health check and isolates /api/health HTTP errors from healthy WS', async () => {
+    // 1) Healthy socket with failing /api/health must NEVER close on HTTP failure
+    const socket1 = await connect();
+    mocks.request.mockRejectedValue(new Error('HTTP_503'));
+    client.reconnect(); // probes with 3s + 500ms silent-socket check
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(socket1.close).not.toHaveBeenCalled();
+    socket1.frame('realtime.pong', {});
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket1.close).not.toHaveBeenCalled();
+    expect(client.currentState()).toBe('connected');
+
+    // 2) Loopback silent socket replaced immediately at 500ms when /api/health succeeds with 0 WS frames
+    client.stop();
+    mocks.origin = 'https://127.0.0.1:8443';
+    mocks.request.mockImplementation(async (path: string) => path.endsWith('/compatibility')
+      ? JSON.stringify({ payload: { deviceStateToolsV1: true } }) : path.endsWith('/tickets')
+      ? JSON.stringify({ payload: { ticket: 'ticket', realtime: { minVersion: 2, maxVersion: 2, capabilities: ['endpoint.tools.v3'] } } })
+      : '{}');
+    const socket2 = await connect();
+    client.reconnect();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(socket2.close).toHaveBeenCalledOnce();
+    expect(sockets).toHaveLength(3);
+  });
+
+  it('handles realtime.error FORBIDDEN_TOPIC/TOO_MANY_SUBSCRIPTIONS without closing healthy WS', async () => {
+    client.subscribe('run:r1');
+    const subStates: string[] = [];
+    client.onSubscriptionState = (s) => { subStates.push(`${s.topic}:${s.syncState}:${s.error ?? ''}`); };
+    const socket = await connect();
+    socket.frame('realtime.error', { code: 'FORBIDDEN_TOPIC', message: 'Forbidden' });
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(client.currentState()).toBe('connected');
+    expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'empty', error: 'FORBIDDEN_TOPIC' });
+    expect(subStates.at(-1)).toBe('run:r1:empty:FORBIDDEN_TOPIC');
+  });
+
+  it('commits cursors atomically only after onEvent succeeds and ownerGen matches', async () => {
+    client.subscribe('run:r1');
+    const socket = await connect();
+    // Returning false does not advance cursor
+    client.onEvent = () => false;
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 1, event: 'assistant_delta', data: { delta: 'a' } });
+    expect(client.cursorSeq('run:r1')).toBe(0);
+
+    // Returning true advances cursor
+    client.onEvent = () => true;
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 1, event: 'assistant_delta', data: { delta: 'a' } });
+    expect(client.cursorSeq('run:r1')).toBe(1);
+
+    // Unsubscribing + resubscribing inside onEvent prevents old ownerGen from committing
+    client.onEvent = () => {
+      client.unsubscribe('run:r1');
+      client.subscribe('run:r1');
+      return true;
+    };
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 5, event: 'assistant_delta', data: { delta: 'b' } });
+    expect(client.cursorSeq('run:r1')).toBe(0);
+
+    // Throwing inside onEvent does not advance cursor and keeps healthy WS connected
+    client.onEvent = () => { throw new Error('APPLY_FAILED'); };
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 2, event: 'assistant_delta', data: { delta: 'c' } });
+    expect(client.cursorSeq('run:r1')).toBe(0);
+    expect(client.currentTransportState().phase).toBe('connected');
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'empty', error: 'APPLY_FAILED' });
+  });
+
+  it('uses 15000ms network-changed probe on remote online routes vs 3000ms when offline', async () => {
+    const socket = await connect();
+    mocks.request.mockRejectedValue(new Error('HTTP_503'));
+    mocks.networkId = 2;
+    network.emit('netAvailable', 2);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(client.currentTransportState().phase).toBe('connected');
+    await vi.advanceTimersByTimeAsync(11900);
+    expect(socket.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(socket.close).toHaveBeenCalledOnce();
+  });
+
+  it('isolates throwing onEvent without closing a healthy socket and preserves cached syncState when data exists', async () => {
+    client.subscribe('run:r1');
+    const socket = await connect();
+    client.onEvent = () => true;
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 1, event: 'assistant_delta', data: { delta: 'ok' } });
+    expect(client.cursorSeq('run:r1')).toBe(1);
+
+    const subStates: string[] = [];
+    client.onSubscriptionState = (s) => { subStates.push(`${s.topic}:${s.syncState}:${s.error ?? ''}`); };
+    client.onEvent = () => { throw new Error('REDUCER_CRASH'); };
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 2, event: 'assistant_delta', data: { delta: 'boom' } });
+
+    expect(client.cursorSeq('run:r1')).toBe(1);
+    expect(client.currentTransportState().phase).toBe('connected');
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'cached', afterSeq: 1, error: 'REDUCER_CRASH' });
+    expect(subStates.at(-1)).toBe('run:r1:cached:REDUCER_CRASH');
+  });
+
+  it('reconciles realtime.gap atomically after sync or async onGap completion and rolls back on throw or reject', async () => {
+    client.subscribe('run:r1');
+    const socket = await connect();
+    client.onEvent = () => true;
+    socket.frame('realtime.event', { topic: 'run:r1', seq: 5, event: 'assistant_delta', data: { delta: 'a' } });
+    expect(client.cursorSeq('run:r1')).toBe(5);
+
+    // 1) Synchronous throw preserves cursor=5, keeps WS connected, and withholds realtime.subscribe
+    let cursorDuringOnGap: number | undefined;
+    let stateDuringOnGap: string | undefined;
+    client.onGap = (topic) => {
+      cursorDuringOnGap = client.cursorSeq(topic);
+      stateDuringOnGap = client.subscriptionState(topic)?.syncState;
+      throw new Error('GAP_SYNC_FAILED');
+    };
+    const sendsBefore = socket.send.mock.calls.length;
+    socket.frame('realtime.gap', { topic: 'run:r1', requestedSeq: 5, earliestSeq: 20, recoverable: false });
+    expect(cursorDuringOnGap).toBe(5);
+    expect(stateDuringOnGap).toBe('synchronizing');
+    expect(client.cursorSeq('run:r1')).toBe(5);
+    expect(client.currentTransportState().phase).toBe('connected');
+    expect(socket.close).not.toHaveBeenCalled();
+    expect(socket.send.mock.calls).toHaveLength(sendsBefore);
+    expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'cached', afterSeq: 5, error: 'GAP_SYNC_FAILED' });
+
+    // 2) Async Promise rejection leaves cursor=5 and does not send realtime.subscribe
+    let rejectGap!: (err: Error) => void;
+    client.onGap = () => new Promise<void>((_resolve, reject) => { rejectGap = reject; });
+    socket.frame('realtime.gap', { topic: 'run:r1', requestedSeq: 5, earliestSeq: 20, recoverable: false });
+    expect(client.cursorSeq('run:r1')).toBe(5);
+    expect(client.subscriptionState('run:r1')?.syncState).toBe('synchronizing');
+    expect(socket.send.mock.calls).toHaveLength(sendsBefore);
+    rejectGap(new Error('ASYNC_GAP_FAILED'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.cursorSeq('run:r1')).toBe(5);
+    expect(client.currentTransportState().phase).toBe('connected');
+    expect(socket.send.mock.calls).toHaveLength(sendsBefore);
+    expect(client.subscriptionState('run:r1')).toMatchObject({ syncState: 'cached', afterSeq: 5, error: 'ASYNC_GAP_FAILED' });
+
+    // 3) Async Promise resolution commits earliestSeq - 1, sends realtime.subscribe, and emits 'live'
+    let resolveGap!: () => void;
+    client.onGap = () => new Promise<void>((resolve) => { resolveGap = resolve; });
+    socket.frame('realtime.gap', { topic: 'run:r1', requestedSeq: 5, earliestSeq: 20, recoverable: false });
+    expect(client.cursorSeq('run:r1')).toBe(5);
+    expect(socket.send.mock.calls).toHaveLength(sendsBefore);
+    resolveGap();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.cursorSeq('run:r1')).toBe(19);
+    expect(client.subscriptionState('run:r1')?.syncState).toBe('live');
+    expect(socket.frames().at(-1)).toMatchObject({ kind: 'realtime.subscribe', payload: { subscriptions: [{ topic: 'run:r1' }] } });
+  });
+
+  it('lets close(4401) park blocked after socket error and retries standalone socket errors after 50ms', async () => {
+    const socket1 = await connect();
+    socket1.listeners.get('error')?.({ code: 100 });
+    socket1.listeners.get('close')?.(null, { code: 4401 });
+    expect(client.currentState()).toBe('unauthorized');
+    expect(client.currentTransportState()).toMatchObject({ phase: 'blocked', blockedReason: 'authentication' });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(sockets).toHaveLength(1);
+
+    // Standalone error without close retries after 50ms
+    client.notifyCredentialsChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    const socket2 = sockets[1]!;
+    socket2.ready();
+    socket2.listeners.get('error')?.({ code: 100 });
+    await vi.advanceTimersByTimeAsync(40);
+    expect(client.currentTransportState().phase).toBe('connected');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(client.currentTransportState().phase).toBe('backoff');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(sockets).toHaveLength(3);
+  });
+
+  it('replaces a stalled connecting attempt on application-active-long foregrounding', async () => {
+    let resolveTicket!: (body: string) => void;
+    mocks.request.mockImplementation(async (path: string) => {
+      if (path.endsWith('/compatibility')) return JSON.stringify({ payload: { deviceStateToolsV1: true } });
+      if (path.endsWith('/tickets')) return await new Promise<string>((resolve) => { resolveTicket = resolve; });
+      return '{}';
+    });
+
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.currentTransportState().phase).toBe('connecting');
+    const gen1 = client.currentTransportState().generation;
+    expect(sockets).toHaveLength(0);
+
+    client.onAppForegroundChanged(false);
+    await vi.advanceTimersByTimeAsync(30000);
+    mocks.request.mockImplementation(async (path: string) => path.endsWith('/compatibility')
+      ? JSON.stringify({ payload: { deviceStateToolsV1: true } }) : path.endsWith('/tickets')
+      ? JSON.stringify({ payload: { ticket: 'ticket-2', realtime: { minVersion: 2, maxVersion: 2, capabilities: ['endpoint.tools.v3'] } } })
+      : '{}');
+
+    client.onAppForegroundChanged(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.currentTransportState().generation).toBeGreaterThan(gen1);
+    expect(sockets).toHaveLength(1);
+    sockets[0]!.ready();
+    expect(client.currentTransportState().phase).toBe('connected');
+
+    // Resolving the stale ticket must not replace the healthy socket
+    resolveTicket(JSON.stringify({ payload: { ticket: 'ticket-stale', realtime: { minVersion: 2, maxVersion: 2, capabilities: ['endpoint.tools.v3'] } } }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
   });
 });

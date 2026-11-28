@@ -112,7 +112,7 @@ describe('personal repair benchmark v1', () => {
     finish(x.coordinator);
     expect(new TaskRunRepository().require(x.runId).policySnapshot.continuation).toMatchObject({ reason: 'acceptance_repair' });
     expect(new TaskRunRepository().require(x.runId).policySnapshot.continuation.message).toContain('Published file missing');
-    expect(new TaskRunRepository().require(x.runId).policySnapshot.continuation.message).toContain('replacementArtifactIds');
+    expect(new TaskRunRepository().require(x.runId).policySnapshot.continuation.message).toContain('Publish any updated final files');
 
     const resumed = x.resume();
     const identical = await publish('report.md', 'workspace:report', '# Price Report\n1/hour');

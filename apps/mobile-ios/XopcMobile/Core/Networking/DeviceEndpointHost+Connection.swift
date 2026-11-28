@@ -1,46 +1,150 @@
 import Foundation
 import Network
 
-enum ChatConnectionPhase: Equatable, Sendable {
-    case reconnecting, phoneOffline, connected
+enum HostSupervisorSignal: Sendable {
+    case connectRequested
+    case disconnectRequested
+    case wakeup(WakeupReason)
+    case networkChanged(NetworkStatus)
+    case backoffElapsed
+}
+
+struct HostSessionEnd: Sendable {
+    let generation: Int
+    let error: Error?
+    let failedProbe: Bool
+    let closeCode: Int?
+    let errorCode: String?
+    let isDisconnectRequest: Bool
 }
 
 struct DeviceEndpointConnectionState {
-    fileprivate var connection: Task<DeviceEndpointOrigin, Error>?
-    fileprivate var connectionGeneration = 0
-    fileprivate var recovery: Task<Void, Never>?
-    fileprivate var recoveryGeneration = 0
-    fileprivate var connectionPhase: ChatConnectionPhase = .reconnecting
-    fileprivate var connectionObservers: [UUID: AsyncStream<ChatConnectionPhase>.Continuation] = [:]
-    fileprivate var networkMonitor: NWPathMonitor?
-    fileprivate var networkMonitorID: UUID?
-    fileprivate var networkPathObservation: Task<Void, Never>?
-    fileprivate var networkPath: NWPath?
-    fileprivate var networkLoss: Task<Void, Never>?
+    var supervisor: ConnectionSupervisor
+    var supervisorTask: Task<Void, Never>?
+    var stabilityTask: Task<Void, Never>?
+    var backoffTimerTask: Task<Void, Never>?
+    var signalQueue: [HostSupervisorSignal] = []
+    var signalWaiter: CheckedContinuation<HostSupervisorSignal, Never>?
+    var activeAttemptGeneration: Int?
+    var activeAttemptTask: Task<DeviceEndpointOrigin, Error>?
+    var resetRetryRequested = false
+    var attemptWaiters: [CheckedContinuation<DeviceEndpointOrigin, Error>] = []
+    var connectedWaiters: [UUID: (afterGeneration: Int, continuation: CheckedContinuation<(origin: DeviceEndpointOrigin, generation: Int), Error>)] = [:]
+    var sessionEndGeneration: Int?
+    var sessionEndWaiter: CheckedContinuation<HostSessionEnd, Never>?
+    var pendingSessionEnd: HostSessionEnd?
+    var connectionPhase: ChatConnectionPhase = .reconnecting
+    var connectionObservers: [UUID: AsyncStream<ChatConnectionPhase>.Continuation] = [:]
+    var transportObservers: [UUID: AsyncStream<TransportPhase>.Continuation] = [:]
+    var subscriptionObservers: [UUID: AsyncStream<[String: TopicCursorEntry]>.Continuation] = [:]
+    var networkMonitor: NWPathMonitor?
+    var networkMonitorID: UUID?
+    var networkPathObservation: Task<Void, Never>?
+    var networkPath: NWPath?
+    var networkLoss: Task<Void, Never>?
+
+    init(
+        routeKind: RouteKind = .remote,
+        nowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+        random: @escaping @Sendable () -> Double = { Double.random(in: 0.0 ... 1.0) }
+    ) {
+        supervisor = ConnectionSupervisor(routeKind: routeKind, nowMs: nowMs, random: random)
+    }
 }
 
 extension DeviceEndpointHost {
+    var currentTransportPhase: TransportPhase {
+        connectionState.supervisor.phase
+    }
+
+    var currentGeneration: Int {
+        connectionState.supervisor.generation
+    }
+
+    var shouldMaintainConnection: Bool {
+        !retired && (
+            !connectionState.connectionObservers.isEmpty
+                || !connectionState.attemptWaiters.isEmpty
+                || !connectionState.connectedWaiters.isEmpty
+        )
+    }
+
+    func subscriptionSyncState(for topic: String) -> SubscriptionSyncState {
+        runSubscriptions.syncState(for: topic)
+    }
+
+    func subscriptionSnapshot(for topic: String) -> TopicCursorEntry {
+        runSubscriptions.topicSnapshot(for: topic)
+    }
+
     func origin() async throws -> DeviceEndpointOrigin {
         guard !retired else { throw CancellationError() }
-        guard connectionState.networkPath?.status != .unsatisfied else { throw GatewayClientError.transport }
-        if let claim {
-            return claim
-        }
-        if connectionState.connection == nil {
-            connectionState.connectionGeneration += 1
-            connectionState.connection = Task { try await connect() }
-        }
-        guard let connection = connectionState.connection else { throw GatewayClientError.transport }
-        let generation = connectionState.connectionGeneration
-        defer {
-            if generation == connectionState.connectionGeneration {
-                self.connectionState.connection = nil
-            }
-        }
-        do { return try await connection.value }
-        catch is CancellationError where !retired && generation != connectionState.connectionGeneration {
+        if let claim { return claim }
+        if connectionState.supervisor.effectiveNetwork == .offline && !connectionState.supervisor.ignoreOfflineForNextAttempt {
             throw GatewayClientError.transport
         }
+        if case let .blocked(reason) = connectionState.supervisor.phase {
+            throw ConnectionBlockedError(
+                reason: reason,
+                detail: connectionState.supervisor.lastFailure ?? reason.rawValue
+            )
+        }
+        ensureSupervisorRunning()
+        enqueueSignal(.connectRequested)
+        return try await withCheckedThrowingContinuation { continuation in
+            connectionState.attemptWaiters.append(continuation)
+        }
+    }
+
+    func awaitConnectedOrigin(afterGeneration: Int? = nil) async throws -> (origin: DeviceEndpointOrigin, generation: Int) {
+        guard !retired else { throw CancellationError() }
+        let floor = afterGeneration ?? 0
+        if let claim, connectionState.supervisor.generation > floor {
+            return (claim, connectionState.supervisor.generation)
+        }
+        if case let .blocked(reason) = connectionState.supervisor.phase {
+            throw ConnectionBlockedError(
+                reason: reason,
+                detail: connectionState.supervisor.lastFailure ?? reason.rawValue
+            )
+        }
+        let waiterID = UUID()
+        ensureSupervisorRunning()
+        enqueueSignal(.connectRequested)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                registerConnectedWaiter(id: waiterID, floor: floor, continuation: continuation)
+            }
+        } onCancel: {
+            Task { await self.cancelConnectedWaiter(waiterID) }
+        }
+    }
+
+    private func registerConnectedWaiter(
+        id: UUID,
+        floor: Int,
+        continuation: CheckedContinuation<(origin: DeviceEndpointOrigin, generation: Int), Error>
+    ) {
+        if retired {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        if let claim, connectionState.supervisor.generation > floor {
+            continuation.resume(returning: (claim, connectionState.supervisor.generation))
+            return
+        }
+        if case let .blocked(reason) = connectionState.supervisor.phase {
+            continuation.resume(throwing: ConnectionBlockedError(
+                reason: reason,
+                detail: connectionState.supervisor.lastFailure ?? reason.rawValue
+            ))
+            return
+        }
+        connectionState.connectedWaiters[id] = (floor, continuation)
+    }
+
+    private func cancelConnectedWaiter(_ id: UUID) {
+        connectionState.connectedWaiters.removeValue(forKey: id)?.continuation.resume(throwing: CancellationError())
     }
 
     func connectionChanges() -> AsyncStream<ChatConnectionPhase> {
@@ -54,13 +158,68 @@ extension DeviceEndpointHost {
         }
         continuation.yield(connectionState.connectionPhase)
         startNetworkMonitor()
-        scheduleConnectionRecovery()
+        ensureSupervisorRunning()
+        enqueueSignal(.connectRequested)
+        return stream
+    }
+
+    func transportStateChanges() -> AsyncStream<TransportPhase> {
+        let (stream, continuation) = AsyncStream<TransportPhase>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        guard !retired else { continuation.finish(); return stream }
+        let id = UUID()
+        connectionState.transportObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in Task { await self?.removeTransportObserver(id) } }
+        continuation.yield(connectionState.supervisor.phase)
+        return stream
+    }
+
+    func subscriptionStateChanges() -> AsyncStream<[String: TopicCursorEntry]> {
+        let (stream, continuation) = AsyncStream<[String: TopicCursorEntry]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        guard !retired else { continuation.finish(); return stream }
+        let id = UUID()
+        connectionState.subscriptionObservers[id] = continuation
+        continuation.onTermination = { [weak self] _ in Task { await self?.removeSubscriptionObserver(id) } }
+        continuation.yield(runSubscriptions.allTopicSnapshots())
         return stream
     }
 
     func retryConnection() {
-        guard !retired, claim == nil, connectionState.networkPath?.status != .unsatisfied else { return }
-        restartConnection()
+        guard !retired else { return }
+        if let socket, claim != nil {
+            Task { await self.probeRoute(socket, reason: .retryRequested) }
+            return
+        }
+        handleWakeup(.retryRequested)
+    }
+
+    func handleWakeup(_ reason: WakeupReason) {
+        guard !retired else { return }
+        let previousPhase = connectionState.supervisor.phase
+        switch connectionState.supervisor.receiveWakeup(reason) {
+        case .none:
+            break
+        case let .probeLiveSocket(probeReason, _):
+            if let socket, claim != nil {
+                Task { await self.probeRoute(socket, reason: probeReason) }
+            }
+        case let .wakeForReconnect(resetBackoff, _):
+            if case .connecting = previousPhase {
+                if resetBackoff {
+                    connectionState.resetRetryRequested = true
+                }
+                connectionState.activeAttemptTask?.cancel()
+                teardownSocketResources(failSubscriptions: false, error: CancellationError())
+            } else if previousPhase == .offline || previousPhase.isBackoff || previousPhase.isBlocked {
+                ensureSupervisorRunning()
+                enqueueSignal(.wakeup(reason))
+            } else {
+                ensureSupervisorRunning()
+            }
+        case .parkOffline:
+            if connectionState.supervisor.parkOfflineIfNeeded() {
+                publishConnectionState()
+            }
+        }
     }
 
     func setConnectionPhase(_ phase: ChatConnectionPhase) {
@@ -71,54 +230,19 @@ extension DeviceEndpointHost {
         }
     }
 
-    private func scheduleConnectionRecovery() {
-        guard !retired, !connectionState.connectionObservers.isEmpty, connectionState.recovery == nil,
-              claim == nil, connectionState.networkPath?.status != .unsatisfied else { return }
-        connectionState.recoveryGeneration += 1
-        let generation = connectionState.recoveryGeneration
-        connectionState.recovery = Task { [weak self] in await self?.recoverConnection(generation: generation) }
-    }
-
-    private func recoverConnection(generation: Int) async {
-        defer {
-            if generation == connectionState.recoveryGeneration {
-                connectionState.recovery = nil
-            }
-        }
-        var delay = 1
-        while !Task.isCancelled, claim == nil {
-            do {
-                _ = try await origin()
-                guard !Task.isCancelled else { return }
-                if claim != nil {
-                    return
-                }
-            } catch {
-                if Task.isCancelled {
-                    return
-                }
-            }
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            delay = min(delay * 2, 30)
+    func publishConnectionState() {
+        let phase = connectionState.supervisor.phase
+        setConnectionPhase(phase.chatConnectionPhase)
+        for observer in connectionState.transportObservers.values {
+            observer.yield(phase)
         }
     }
 
-    private func stopRecovery() {
-        connectionState.recoveryGeneration += 1
-        connectionState.recovery?.cancel()
-        connectionState.recovery = nil
-    }
-
-    private func cancelConnection() {
-        connectionState.connectionGeneration += 1
-        connectionState.connection?.cancel()
-        connectionState.connection = nil
-    }
-
-    private func restartConnection() {
-        stopRecovery()
-        cancelConnection()
-        closeSocket()
+    func publishSubscriptionState() {
+        let snapshots = runSubscriptions.allTopicSnapshots()
+        for observer in connectionState.subscriptionObservers.values {
+            observer.yield(snapshots)
+        }
     }
 
     private func startNetworkMonitor() {
@@ -152,29 +276,94 @@ extension DeviceEndpointHost {
         }
         let previous = connectionState.networkPath
         connectionState.networkPath = path
-        guard let previous, previous != path else { return }
-        if let socket, claim != nil {
-            Task { await probeRoute(socket) }
-        } else {
-            restartConnection()
+        let status: NetworkStatus = path.status == .satisfied ? .online : .unknown
+        applyObservedNetworkStatus(status, hadPreviousPath: previous != nil, pathChanged: previous != path)
+    }
+
+    func applyObservedNetworkStatus(_ status: NetworkStatus, hadPreviousPath: Bool, pathChanged: Bool) {
+        let previousPhase = connectionState.supervisor.phase
+        let action = connectionState.supervisor.updateNetwork(status)
+        guard hadPreviousPath else {
+            if case .wakeForReconnect = action {
+                applyNetworkAction(action, status: status, previousPhase: previousPhase)
+            } else if case .parkOffline = action {
+                applyNetworkAction(action, status: status, previousPhase: previousPhase)
+            }
+            return
         }
+        guard pathChanged else { return }
+        if let socket, claim != nil {
+            Task { await self.probeRoute(socket, reason: .networkChanged) }
+            return
+        }
+        applyNetworkAction(action, status: status, previousPhase: previousPhase)
     }
 
     private func applyNetworkLoss(_ path: NWPath, monitorID: UUID) {
         guard !Task.isCancelled, connectionState.networkMonitorID == monitorID else { return }
         connectionState.networkPath = path
         connectionState.networkLoss = nil
-        restartConnection()
+        applyNetworkLossStatus()
+    }
+
+    func applyNetworkLossStatus() {
+        let previousPhase = connectionState.supervisor.phase
+        let action = connectionState.supervisor.updateNetwork(.offline)
+        // Probe-before-reconnect: probe any live established socket instead of blindly tearing it down.
+        if let socket, claim != nil {
+            Task { await self.probeRoute(socket, reason: .networkChanged) }
+            return
+        }
+        applyNetworkAction(action, status: .offline, previousPhase: previousPhase)
+    }
+
+    private func applyNetworkAction(_ action: SupervisorAction, status: NetworkStatus, previousPhase: TransportPhase) {
+        switch action {
+        case .wakeForReconnect:
+            if case .connecting = previousPhase {
+                break
+            }
+            if previousPhase == .offline || previousPhase.isBackoff || previousPhase.isBlocked {
+                ensureSupervisorRunning()
+                enqueueSignal(.networkChanged(status))
+            } else {
+                ensureSupervisorRunning()
+            }
+        case .probeLiveSocket:
+            if let socket, claim != nil {
+                Task { await self.probeRoute(socket, reason: .networkChanged) }
+            }
+        case .parkOffline:
+            if connectionState.supervisor.parkOfflineIfNeeded() {
+                publishConnectionState()
+            }
+            if case .backoff = previousPhase {
+                enqueueSignal(.networkChanged(status))
+            }
+        case .none:
+            break
+        }
     }
 
     private func removeConnectionObserver(_ id: UUID) {
         connectionState.connectionObservers.removeValue(forKey: id)
         if connectionState.connectionObservers.isEmpty {
-            stopNetworkMonitor(); stopRecovery()
+            stopNetworkMonitor()
+            if !shouldMaintainConnection {
+                enqueueSignal(.disconnectRequested)
+            }
         }
     }
 
-    private func stopNetworkMonitor() {
+    private func removeTransportObserver(_ id: UUID) {
+        connectionState.transportObservers.removeValue(forKey: id)
+    }
+
+    private func removeSubscriptionObserver(_ id: UUID) {
+        connectionState.subscriptionObservers.removeValue(forKey: id)
+    }
+
+    func stopNetworkMonitor() {
         connectionState.networkMonitorID = nil
         connectionState.networkPathObservation?.cancel(); connectionState.networkPathObservation = nil
         connectionState.networkMonitor?.cancel()
@@ -182,43 +371,5 @@ extension DeviceEndpointHost {
         connectionState.networkLoss?.cancel()
         connectionState.networkLoss = nil
         connectionState.networkPath = nil
-    }
-
-    func probeRoute(_ socket: URLSessionWebSocketTask) async {
-        guard self.socket === socket else { return }
-        let sentAt = Date()
-        lastPingSentAt = sentAt
-        probeTask?.cancel()
-        probeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(2500))
-            guard !Task.isCancelled else { return }
-            await self?.verifyProbeResponse(socket: socket, sentAt: sentAt)
-        }
-        do { try await send("realtime.ping", ["availability": "foreground"]) }
-        catch {
-            if self.socket === socket {
-                closeSocket()
-            }
-        }
-    }
-
-    private func verifyProbeResponse(socket: URLSessionWebSocketTask, sentAt: Date) {
-        guard self.socket === socket, lastReceivedAt < sentAt else { return }
-        closeSocket()
-    }
-
-    func stopConnectionTracking() {
-        for observer in connectionState.connectionObservers.values {
-            observer.finish()
-        }
-        connectionState.connectionObservers.removeAll()
-        stopRecovery()
-        stopNetworkMonitor()
-        cancelConnection()
-    }
-
-    func continueConnectionRecovery() {
-        setConnectionPhase(connectionState.networkPath?.status == .unsatisfied ? .phoneOffline : .reconnecting)
-        scheduleConnectionRecovery()
     }
 }

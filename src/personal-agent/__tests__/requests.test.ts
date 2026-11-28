@@ -1157,7 +1157,7 @@ describe('Personal connected-app requests', () => {
     const request = submit();
     const personal = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId });
     const validate = new Ajv({ strict: false }).compile(personal.parameters);
-    const input = { command: 'instruct', requestId: request.requestId, instruction: 'Only urgent items', idempotencyKey: 'before-auth' };
+    const input = { command: 'follow_up', requestId: request.requestId, instruction: 'Only urgent items', idempotencyKey: 'before-auth' };
     expect(validate(input)).toBe(true);
     const status = { command: 'get', section: 'status', requestId: request.requestId };
     expect(validate(status)).toBe(true);

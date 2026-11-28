@@ -18,6 +18,7 @@ import {
 } from '../../../storage/sqlite/index.js';
 import { parseEndpointPublicKey } from '../../../endpoint-tools/auth.js';
 import { desktopDeviceEndpointKey } from '../../../endpoint-tools/desktop-observation.js';
+import { endpointToolRevision } from '../../../endpoint-tools/registry.js';
 import {
   ENDPOINT_UPLOAD_MAX_BYTES,
   EndpointUploadError,
@@ -63,29 +64,65 @@ export function registerEndpointToolRoutes(
   deps: AuthenticatedRouteDeps,
 ): void {
   authenticated.get('/api/endpoint-tools/devices', (c) => {
-    const endpointsByPrincipal = new Map<string, ReturnType<typeof deps.service.endpointTools.registry.list>>();
-    for (const endpoint of deps.service.endpointTools.registry.list()) {
+    const liveList = deps.service.endpointTools.registry.list();
+    const liveEndpointIds = new Set(liveList.map((ep) => ep.endpointId));
+    const endpointsByPrincipal = new Map<string, typeof liveList>();
+    for (const endpoint of liveList) {
       const endpoints = endpointsByPrincipal.get(endpoint.principalId) ?? [];
       endpoints.push(endpoint);
       endpointsByPrincipal.set(endpoint.principalId, endpoints);
     }
 
+    const wakeablesByPrincipal = new Map<string, NonNullable<ReturnType<NonNullable<typeof deps.service.endpointTools.wakeProvider>['listWakeable']>>[number]>();
+    for (const wakeable of deps.service.endpointTools.wakeProvider?.listWakeable() ?? []) {
+      wakeablesByPrincipal.set(wakeable.principalId, wakeable);
+      if (liveEndpointIds.has(wakeable.endpointId)) continue;
+      const endpoints = endpointsByPrincipal.get(wakeable.principalId) ?? [];
+      endpoints.push({
+        principalId: wakeable.principalId,
+        endpointId: wakeable.endpointId,
+        connectionId: 'wakeable',
+        displayName: wakeable.displayName,
+        kind: wakeable.kind,
+        platform: wakeable.platform,
+        appVersion: wakeable.appVersion,
+        availability: 'background',
+        lifecycle: 'wakeable',
+        lastHeartbeatAt: 0,
+        tools: wakeable.tools.map((descriptor) => ({
+          descriptor,
+          revision: endpointToolRevision(descriptor),
+        })),
+        ...(wakeable.workspaceSummary ? { workspaceSummary: wakeable.workspaceSummary } : {}),
+      });
+      endpointsByPrincipal.set(wakeable.principalId, endpoints);
+    }
+
     const devicesById = new Map(listDevices().map((device) => [device.id, device]));
     const principalsById = new Map(listEndpointPrincipals().map((principal) => [principal.id, principal]));
-    const ids = new Set([...devicesById.keys(), ...principalsById.keys()]);
+    const ids = new Set([
+      ...devicesById.keys(),
+      ...principalsById.keys(),
+      ...wakeablesByPrincipal.keys(),
+    ]);
     const actor = getGatewayPrincipal(c);
     const devices = [...ids].filter(id => actor.kind !== 'device' || id === actor.deviceId).map((id) => {
       const access = devicesById.get(id);
       const principal = principalsById.get(id);
+      const wakeable = wakeablesByPrincipal.get(id);
       const settings = principal ? getEndpointDeviceSettings(id) : undefined;
       const lastSeenAt = Math.max(access?.lastSeenAt ?? 0, principal?.lastSeenAt ?? 0) || undefined;
+      const createdAtRaw = Math.min(
+        access?.createdAt ?? Number.POSITIVE_INFINITY,
+        principal?.createdAt ?? Number.POSITIVE_INFINITY,
+      );
       return {
         id,
-        displayName: settings?.nickname ?? principal?.displayName ?? access?.displayName ?? id,
+        displayName: settings?.nickname ?? principal?.displayName ?? access?.displayName ?? wakeable?.displayName ?? id,
         settingsRevision: settings?.revision ?? 0,
-        kind: principal?.kind ?? (access?.platform === 'chrome' ? 'browser' : access?.platform === 'desktop' ? 'desktop' : 'mobile'),
-        platform: principal?.platform ?? access?.platform ?? 'unknown',
-        createdAt: Math.min(access?.createdAt ?? Number.POSITIVE_INFINITY, principal?.createdAt ?? Number.POSITIVE_INFINITY),
+        kind: principal?.kind ?? wakeable?.kind ?? (access?.platform === 'chrome' ? 'browser' : access?.platform === 'desktop' ? 'desktop' : 'mobile'),
+        platform: principal?.platform ?? wakeable?.platform ?? access?.platform ?? 'unknown',
+        createdAt: Number.isFinite(createdAtRaw) ? createdAtRaw : 0,
         ...(lastSeenAt ? { lastSeenAt } : {}),
         access: access ? {
           scopes: access.scopes,
@@ -145,7 +182,7 @@ export function registerEndpointToolRoutes(
       const device = gatewayPrincipal.deviceId ? getDevice(gatewayPrincipal.deviceId) : undefined;
       const ownsPrincipal = parsed.data.principalId === gatewayPrincipal.deviceId;
       const compatibleKind = device?.platform === 'bridge'
-        ? parsed.data.kind === 'bridge' && parsed.data.publicKey === desktopDeviceEndpointKey(device)
+        ? (parsed.data.kind === 'bridge' || parsed.data.kind === 'sandbox') && parsed.data.publicKey === desktopDeviceEndpointKey(device)
         : device?.platform === 'chrome'
         ? parsed.data.kind === 'browser' && parsed.data.platform === 'chrome'
         : device?.platform === 'desktop' ? parsed.data.kind === 'desktop' && parsed.data.platform === 'desktop'

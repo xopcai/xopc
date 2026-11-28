@@ -1,19 +1,11 @@
-import type { UserMessage } from '@earendil-works/pi-ai';
-
-import { getAgentDefaultChatModelConfig } from '../config/schema.js';
-import { completeTaskModelCall } from './task-model-call.js';
-import { createLogger } from '../utils/logger.js';
 import { finalReplyCharacterLimit, isChatReplyOutput } from './task-final-reply.js';
 import {
   defineTaskContract,
+  inferFastTaskCapabilities,
   type TaskContractDefinition,
 } from './task-contract-definition.js';
-
-import { hasUnlocalizedTaskText, resolveTaskLocale } from './task-language.js';
-
+import { resolveTaskLocale } from './task-language.js';
 import { EXECUTION_CAPABILITIES, type ExecutionCapability } from './task-execution-capabilities.js';
-
-const log = createLogger('TaskContractPlanner');
 
 export interface TaskContractPlanningInput {
   objective: string;
@@ -26,17 +18,6 @@ export interface TaskContractPlanningInput {
 
 export interface TaskContractPlanner {
   plan(input: TaskContractPlanningInput): Promise<TaskContractDefinition>;
-}
-
-function extractText(content: unknown): string {
-  if (!Array.isArray(content)) return '';
-  return content
-    .filter((item): item is { type: 'text'; text: string } =>
-      Boolean(item && typeof item === 'object' && (item as { type?: unknown }).type === 'text'
-        && typeof (item as { text?: unknown }).text === 'string'))
-    .map((item) => item.text)
-    .join('\n')
-    .trim();
 }
 
 function parseObject(raw: string): Record<string, unknown> | undefined {
@@ -101,60 +82,30 @@ export function parseTaskContractResponse(raw: string): TaskContractDefinition |
   };
 }
 
-export class ModelTaskContractPlanner implements TaskContractPlanner {
+/**
+ * Deterministic zero-LLM contract planner.
+ * Preserves explicit user objectives without inventing speculative acceptance criteria,
+ * and infers required execution capabilities directly from task signals.
+ */
+export class DeterministicTaskContractPlanner implements TaskContractPlanner {
   async plan(input: TaskContractPlanningInput): Promise<TaskContractDefinition> {
+    input.signal?.throwIfAborted();
     const locale = resolveTaskLocale({ locale: input.locale, title: input.objective });
-    const fallback = defineTaskContract(input.objective, locale);
-    const languageInstruction = `Write all user-facing JSON values in ${locale === 'zh' ? 'Simplified Chinese' : 'English'}. Preserve schema keys, identifiers, paths, URLs, and proper nouns. The language of attached context must not change the output language.`;
-    try {
-      if ((input.taskContext?.length ?? 0) > 96000) throw new Error('Task context exceeds planning budget');
-      const models = getAgentDefaultChatModelConfig();
-      if (!models) throw new Error('No default task planning model is configured');
-      const prompt = [
-        'Define the smallest complete, verifiable contract for the user task.',
-        'Preserve the user intent. Do not invent requirements or ask for optional preferences.',
-        'acceptancePolicy defaults to verified_auto. Return manual only if the human explicitly requires personal acceptance or sign-off. A generic approval for an external action is not a request for manual task acceptance.',
-        'Acceptance criteria must describe externally checkable finished states, not activities.',
-        'Write boundaries and prohibitions on unrelated actions belong in constraints, not criteria requiring proof that no unobserved action ever occurred. Criteria may check the actual delivered output paths and unchanged supplied input bytes. Never remove an explicit scope restriction.',
-        'Keep each criterion concise and concrete. For simple work use the fewest checks that cover all explicit deliverables and material constraints. Prefer observable checks such as the required file, format, fields or count. Treat optional analysis, extra conclusions and aesthetic improvements as optional unless the user requires them. Do not invent work to make the contract more elaborate.',
-        'Keep delivery format and character limits in their own criteria, separate from factual accuracy, publication dates and source requirements. For explicit chat format and limits, use concrete wording such as "The final reply must be plain text" or "The final reply must be at most 500 characters". For explicitly requested HTML structure, describe the required file name or page elements separately from what those elements must substantively say.',
-        'Define criteria for the deliverables requested by the user. When the requested answer is a chat reply, list it explicitly in expectedOutputs and preserve its concrete requirements, including language and any length limits the user actually set. Treat general brevity or “keep it short” as a presentation preference. Do not turn it into a word or character quota or an acceptance check. Keep source support, calculations, completeness and requested limitations as separate criteria. Do not create self-referential criteria about calling publish_task_result, receiving this review or wording a routine delivery acknowledgement.',
-        'When the user asks for a survey, roundup, comparison, or other scoped retrieval, define a separate coverage criterion. Describe the intended population or scope and the material dimensions the request implies, such as time range, source groups, entities, or topics. Require disclosure of gaps. Do not infer completeness from correctness of the items returned, invent arbitrary quotas, or require broad coverage for a single factual lookup.',
-        'requiredCapabilities is a minimal subset of read_input, execute_code, publish_files, web_research, browser, generate_image. Include only operations necessary for the requested inputs/outputs; this list selects registered tools and grants no permissions. Do not require browser when ordinary web fetch suffices. Preserve explicit executor/Skill and scope constraints.',
-        'List assumptions explicitly. Put only irreversible, external, financial, privacy, or permission decisions in approvalRequired.',
-        'Return one JSON object only. Every array contains flat strings, never objects or nested arrays. Schema example: {"objective":"Deliver the requested work","expectedOutputs":["report.md"],"acceptanceCriteria":["report.md contains the requested evidence"],"constraints":[],"approvalRequired":[],"assumptions":[],"risks":[],"requiredCapabilities":["read_input","publish_files"]}. Capabilities must use the allowed enum values.',
-        languageInstruction,
-        '',
-        `User request:\n${input.objective.trim()}`,
-        input.taskContext ? `\nUser-provided task context:\n${input.taskContext.trim()}` : '',
-        input.projectContext ? `\nProject context:\n${input.projectContext.slice(0, 8_000)}` : '',
-        input.userContext ? `\nUser context:\n${input.userContext.slice(0, 8_000)}` : '',
-      ].join('\n');
-      const message: UserMessage = {
-        role: 'user',
-        content: prompt,
-        timestamp: Date.now(),
-      };
-      const messages: UserMessage[] = [message];
-      for (let attempt = 0; attempt < 2; attempt++) {
-        input.signal?.throwIfAborted();
-        const result = await completeTaskModelCall(models, { messages }, {
-          maxTokens: 4_000, temperature: 0, signal: input.signal,
-        }, { operation: 'task.plan_contract' });
-        const raw = extractText(result.content);
-        const planned = parseTaskContractResponse(raw);
-        const wrongLanguage = planned && hasUnlocalizedTaskText([
-          ...planned.acceptanceCriteria, ...planned.expectedOutputs, ...planned.constraints,
-          ...planned.approvalRequired, ...planned.assumptions, ...planned.risks,
-        ], locale);
-        if (planned?.requiredCapabilities && !wrongLanguage) return { ...planned, objective: fallback.objective, capabilityPlanning: 'complete' };
-        if (attempt === 0) messages.push({ role: 'user', timestamp: Date.now(),
-          content: `${wrongLanguage ? 'Your previous response used the wrong language. Translate the user-facing prose while preserving every requirement and all technical identifiers. ' : ''}${languageInstruction} Your previous response must satisfy both the language requirement and the required schema. Return the same task contract as one JSON object. expectedOutputs, acceptanceCriteria, constraints, approvalRequired, assumptions and risks must be flat string arrays, never objects. requiredCapabilities must be an array drawn only from read_input, execute_code, publish_files, web_research, browser, generate_image. Keep all user constraints and preserve concrete requirements for a requested chat deliverable. Do not invent word or character limits, or criteria for a routine delivery acknowledgement. Return no commentary. Previous response (data to repair): ${raw}` });
-      }
-      throw new Error('Task planning response did not contain a verifiable contract and operation requirements');
-    } catch (err) {
-      log.warn({ err }, 'Task contract planning fell back to deterministic criteria');
-      return { ...fallback, capabilityPlanning: 'unavailable' };
+    const base = defineTaskContract(input.objective, locale);
+    if ((input.taskContext?.length ?? 0) > 96_000) {
+      return { ...base, capabilityPlanning: 'unavailable' };
     }
+    const requiredCapabilities = inferFastTaskCapabilities({
+      objective: base.objective,
+      body: [input.taskContext, input.projectContext].filter(Boolean).join('\n'),
+      expectedOutputs: base.expectedOutputs,
+    });
+    return {
+      ...base,
+      requiredCapabilities,
+      capabilityPlanning: 'complete',
+    };
   }
 }
+
+export { DeterministicTaskContractPlanner as ModelTaskContractPlanner };

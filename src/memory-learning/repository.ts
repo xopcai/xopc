@@ -47,6 +47,23 @@ export function learningPolicyHash(config: Config): string {
   return createHash('sha256').update(JSON.stringify(stablePolicy(policy))).digest('hex');
 }
 
+const TRIVIAL_ACKNOWLEDGEMENT_RE = /^(?:(?:好(?:的|呀|嘞|吧)?|收到|明白|了解|知道了|行(?:吧|的)?|嗯+|哦+|谢谢|多谢|感谢|没问题|可以|ok(?:ay)?|k|got\s+it|thanks(?:\s+a\s+lot)?|thank\s+you|yes|yep|sure|roger|ack)[!！。.,，~～\s]*){1,2}$/iu;
+
+export function isTrivialMemoryTurnText(rawPayloadJson: string): boolean {
+  try {
+    const parsed = JSON.parse(rawPayloadJson) as { content?: unknown };
+    const text = (typeof parsed.content === 'string'
+      ? parsed.content
+      : Array.isArray(parsed.content)
+        ? parsed.content.map(part => (part && typeof part === 'object' && (part as { type?: unknown }).type === 'text' ? String((part as { text?: unknown }).text ?? '') : '')).join('\n')
+        : ''
+    ).replace(/^\[[^\]]+\]\s*/u, '').trim();
+    return !text || (text.length <= 24 && TRIVIAL_ACKNOWLEDGEMENT_RE.test(text));
+  } catch {
+    return false;
+  }
+}
+
 /** Recover learning intent from authoritative rows, including notifications lost in a crash. */
 export function enqueueConversationLearning(config: Config, conversationId: string, workspaceId: string,
   force = false, now = Date.now(), rebuild?: { version: string; transcriptId?: string }): string | undefined {
@@ -72,8 +89,14 @@ export function enqueueConversationLearning(config: Config, conversationId: stri
     const cursor = db.prepare('SELECT processed_seq FROM memory_learning_cursors WHERE conversation_id = ? AND transcript_id = ?')
       .get(conversationId, id) as { processed_seq: number };
     if (!force && cursor.processed_seq >= last.seq) return;
-    const count = db.prepare(`SELECT COUNT(*) AS n FROM transcript_entries WHERE transcript_id = ? AND seq > ? AND ${learningRoleSql('user')}`)
-      .get(id, cursor.processed_seq) as { n: number };
+    const userRows = db.prepare(`SELECT payload_json FROM transcript_entries WHERE transcript_id = ? AND seq > ? AND ${learningRoleSql('user')}`)
+      .all(id, cursor.processed_seq) as Array<{ payload_json: string }>;
+    if (!force && !rebuild && userRows.length > 0 && userRows.every(row => isTrivialMemoryTurnText(row.payload_json))) {
+      db.prepare(`UPDATE memory_learning_cursors SET processed_seq = MAX(processed_seq, ?), observed_seq = MAX(observed_seq, ?), updated_at = ?
+        WHERE conversation_id = ? AND transcript_id = ?`).run(last.seq, last.seq, now, conversationId, id);
+      return undefined;
+    }
+    const count = { n: userRows.length };
     const due = force || count.n >= config.userContext.userModel.extraction.reviewIntervalTurns
       || now - (last.last_at ?? now) >= idleMs;
     const jobId = randomUUID();

@@ -44,6 +44,7 @@ import {
   createGrepTool,
   createFindTool,
   createExecCommandTool,
+  createEndpointSandboxTools,
   createManagedJobTool,
   createWebSearchTool,
   createWebFetchTool,
@@ -68,6 +69,7 @@ import {
   createSessionStatusTool,
   createMemoryMaintenanceTool,
   createClarifyTool,
+  createRequestSecretTool,
   createToolManualTool,
   createAutomationTool,
   createXopcUseTool,
@@ -101,6 +103,7 @@ import type { MemoryManager } from '../memory/manager.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import type { SessionStore } from '../../session/store.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
+import type { GatewaySecretRequestFn } from './request-secret-tool.js';
 import { createCapabilityCatalogTool } from './capability-catalog-tool.js';
 import { createImageTool } from './image-tool.js';
 import { createMusicGenerationTool } from './music-generation-tool.js';
@@ -179,6 +182,15 @@ export interface ToolFactoryDeps {
   getSessionStore?: () => SessionStore;
   /** When set (gateway webchat), enables the `clarify` tool. */
   gatewayClarify?: { requestClarification: GatewayClarifyRequestFn };
+  /** When set (gateway webchat), enables the `request_secret` tool. */
+  gatewaySecretRequest?: {
+    requestSecret: GatewaySecretRequestFn;
+    savePastedSecret?: (
+      context: { conversationId: string; runId: string; toolCallId: string },
+      input: { label: string; value: string },
+    ) => Promise<{ file: string }>;
+    consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
+  };
   /** Gateway: enables the `automation` tool. */
   getAutomationService?: () => AutomationService | undefined;
   getProactiveHubService?: () => import('../../proactive-hub/triage-service.js').ProactiveHubService | undefined;
@@ -313,6 +325,23 @@ export class AgentToolsFactory {
   private hasBrowserEndpoint(): boolean {
     return this.deps.endpointTools?.registry.list().some((endpoint) => endpoint.kind === 'browser'
       && endpoint.tools.some((tool) => tool.descriptor.name === BROWSER_CONTROL_ENDPOINT_TOOL_NAME)) ?? false;
+  }
+
+  private hasSandboxEndpoint(conversationId?: string): boolean {
+    const rt = this.deps.endpointTools;
+    if (!rt) return false;
+    if (rt.registry.list().some((endpoint) => endpoint.kind === 'sandbox')) return true;
+    if ((rt.wakeProvider?.listWakeable().length ?? 0) > 0) return true;
+    if (conversationId && rt.targets.getDefaultEndpoint(conversationId)) return true;
+    return false;
+  }
+
+  private hasArtifactCapableEndpoint(): boolean {
+    const rt = this.deps.endpointTools;
+    if (!rt) return false;
+    return rt.registry.list().some((endpoint) =>
+      endpoint.tools.some((tool) => tool.descriptor.name.endsWith('.artifact.export')),
+    );
   }
 
   private async checkBrowserReadinessCached(): Promise<BrowserNotReadyError | null> {
@@ -564,7 +593,7 @@ export class AgentToolsFactory {
       disabledTools: disabled,
       toolAllowlist: options?.toolAllowlist,
       hookRunner: this.deps.hookRunner,
-      toolExecutorConfig: this.deps.toolExecutorConfig,
+      toolExecutorConfig: this.executorConfigFor(options?.conversationId),
       getMemoryManager: getMemMgr,
       canAccessMemory: () => currentAccess().knowledge,
     });
@@ -684,6 +713,35 @@ export class AgentToolsFactory {
           if (!runId) return null;
           return (request) => req({ conversationId: ctx.conversationId, runId, toolCallId }, request);
         },
+      }),
+      createRequestSecretTool({
+        resolveRequestSecret: (toolCallId) => {
+          const req = this.deps.gatewaySecretRequest?.requestSecret;
+          if (!req) return null;
+          const executionSession = getEmbeddedExecutionSession();
+          const runId = getEmbeddedExecutionRunId();
+          if (executionSession && runId) {
+            return (request) => req({ conversationId: executionSession, runId, toolCallId }, request);
+          }
+          const ctx = this.deps.getCurrentContext();
+          if (!ctx?.conversationId) return null;
+          if (!CLARIFY_SUPPORTED_CHANNELS.has(ctx.channel)) return null;
+          if (!runId) return null;
+          return (request) => req({ conversationId: ctx.conversationId, runId, toolCallId }, request);
+        },
+        ...(this.deps.gatewaySecretRequest?.savePastedSecret
+          ? {
+              savePastedSecret: (toolCallId, input) => {
+                const fn = this.deps.gatewaySecretRequest!.savePastedSecret!;
+                const conversationId = getEmbeddedExecutionSession() ?? this.deps.getCurrentContext()?.conversationId ?? '';
+                const runId = getEmbeddedExecutionRunId() ?? '';
+                if (!conversationId || !runId) {
+                  return Promise.reject(new Error('Secret staging requires an active conversation run.'));
+                }
+                return fn({ conversationId, runId, toolCallId }, input);
+              },
+            }
+          : {}),
       }),
       createTodoTool({
         getConversationId: () => this.deps.getCurrentContext()?.conversationId,
@@ -980,6 +1038,21 @@ export class AgentToolsFactory {
           if (!id) throw new Error('Device Use requires an active conversation');
           return id;
         } })] : []),
+      ...(this.deps.endpointTools
+        && (this.hasSandboxEndpoint(options?.conversationId ?? this.deps.getCurrentContext()?.conversationId)
+          || this.hasArtifactCapableEndpoint())
+        ? createEndpointSandboxTools({
+            runtime: this.deps.endpointTools,
+            includeSandboxWorkspaceTools: this.hasSandboxEndpoint(
+              options?.conversationId ?? this.deps.getCurrentContext()?.conversationId,
+            ),
+            getConversationId: () => {
+              const id = getEmbeddedExecutionSession() ?? currentConversationId();
+              if (!id) throw new Error('Sandbox execution tools require an active conversation');
+              return id;
+            },
+          })
+        : []),
       ...(cfg?.computer.enabled && this.deps.endpointTools
         ? [createComputerUseTool({
             runtime: this.ensureComputerRuntime(),
@@ -1079,12 +1152,25 @@ export class AgentToolsFactory {
     }
     const selected = filterToolsByDisabledSet(core.map(markCodemodeCoreRead), disabled)
       .filter(tool => tool.name !== 'xopc_tool_search')
-      .filter(tool => (!allowed || allowed.has(tool.name)) && !(personalToolsConfigured && tool.name === 'clarify'))
+      .filter(tool => (!allowed || allowed.has(tool.name)) && !(personalToolsConfigured && (tool.name === 'clarify' || tool.name === 'request_secret')))
       .map(tool => personalToolsConfigured && !tool.name.startsWith('personal_') && PERSONAL_TOOL_DESCRIPTIONS[tool.name]
         ? { ...tool, description: PERSONAL_TOOL_DESCRIPTIONS[tool.name] } : tool);
     return filterExecutionTools(executionToolPolicy, selected)
-      .map(tool => executionToolPolicy.discovery && !(executionToolPolicy.mcpDelegation && tool.name === 'clarify')
+      .map(tool => executionToolPolicy.discovery && !(executionToolPolicy.mcpDelegation && (tool.name === 'clarify' || tool.name === 'request_secret'))
         ? withCoreToolExposure(tool) : tool);
+  }
+
+  private executorConfigFor(conversationId?: string): Partial<ToolExecutorConfig> | undefined {
+    const base = this.deps.toolExecutorConfig;
+    const consumeSecretRef = base?.consumeSecretRef ?? this.deps.gatewaySecretRequest?.consumeSecretRef;
+    const getSecretConversationId = base?.getSecretConversationId
+      ?? (() => getEmbeddedExecutionSession() ?? conversationId ?? this.deps.getCurrentContext?.()?.conversationId);
+    if (!base && !consumeSecretRef) return undefined;
+    return {
+      ...base,
+      ...(consumeSecretRef ? { consumeSecretRef } : {}),
+      getSecretConversationId,
+    };
   }
 
   createCapabilityTools(
@@ -1100,7 +1186,7 @@ export class AgentToolsFactory {
       toolNames.add(toolName);
       if (toolName === 'create_desktop_pet') raw.push(createDesktopPetTool() as AgentTool<any, any>);
     }
-    return wrapToolsWithProtection(raw, this.deps.toolExecutorConfig);
+    return wrapToolsWithProtection(raw, this.executorConfigFor());
   }
 
   getLazyCapabilityToolNames(): string[] {
@@ -1111,7 +1197,7 @@ export class AgentToolsFactory {
 
   createAllTools(coreOptions?: CreateCoreToolsOptions): AgentTool<any, any>[] {
     const coreTools = this.createCoreTools(coreOptions);
-    const wrapped = wrapToolsWithProtection(coreTools, this.deps.toolExecutorConfig);
+    const wrapped = wrapToolsWithProtection(coreTools, this.executorConfigFor(coreOptions?.conversationId));
 
     const executionId = coreOptions?.conversationId ?? getEmbeddedExecutionSession() ?? this.deps.getCurrentContext()?.conversationId;
     const taskExecution = executionId && isXopcDatabaseOpen() && new TaskConversationRepository().resolveActiveExecutionSession(executionId);

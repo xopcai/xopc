@@ -9,7 +9,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { loadProfileBootstrapFiles } from '../load-bootstrap-files.js';
+import {
+  InMemoryCognitiveProfileStore,
+  loadProfileBootstrapFiles,
+  runWithCognitiveProfileStore,
+} from '../load-bootstrap-files.js';
 import { buildBootstrapContextFiles } from '../bootstrap-context.js';
 import {
   clearBootstrapSnapshot,
@@ -106,5 +110,40 @@ describe('bootstrap-files', () => {
     const { contextFiles } = resolveBootstrapContextSync({ profileDir });
     expect(contextFiles.map(file => file.content).join('\n')).toContain('Profile-only rule');
     expect(contextFiles.map(file => file.content).join('\n')).not.toContain('Repository-only rule');
+  });
+
+  it('loads cognitive profile files without touching disk via InMemoryCognitiveProfileStore with async tenant isolation', async () => {
+    const tenantAStore = new InMemoryCognitiveProfileStore({
+      'virtual://tenant-a/profile': {
+        'AGENTS.md': '---\ntitle: ignored\n---\n# Tenant A Agents',
+        'SOUL.md': 'Warm and concise assistant for Tenant A',
+      },
+    });
+    const tenantBStore = new InMemoryCognitiveProfileStore({
+      'virtual://tenant-b/profile': {
+        'SOUL.md': 'Analytical assistant for Tenant B',
+      },
+    });
+
+    const [resultA, resultB] = await Promise.all([
+      Promise.resolve().then(() =>
+        runWithCognitiveProfileStore(tenantAStore, () =>
+          resolveBootstrapContextSync({ profileDir: 'virtual://tenant-a/profile' }),
+        ),
+      ),
+      Promise.resolve().then(() =>
+        runWithCognitiveProfileStore(tenantBStore, () =>
+          resolveBootstrapContextSync({ profileDir: 'virtual://tenant-b/profile' }),
+        ),
+      ),
+    ]);
+
+    const contentA = resultA.contextFiles.map(f => f.content).join('\n');
+    const contentB = resultB.contextFiles.map(f => f.content).join('\n');
+    expect(contentA).toContain('# Tenant A Agents');
+    expect(contentA).toContain('Warm and concise assistant for Tenant A');
+    expect(contentA).not.toContain('Tenant B');
+    expect(contentB).toContain('Analytical assistant for Tenant B');
+    expect(contentB).not.toContain('Tenant A');
   });
 });

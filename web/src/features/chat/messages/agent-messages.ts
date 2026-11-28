@@ -565,13 +565,16 @@ function mergeAssistantContent(m: WireMessage): MessageContent[] {
       const id = typeof call.id === 'string' && call.id
         ? call.id
         : `tool-call-${i}-${call.name || 'tool'}`;
-      const hasResult = typeof call.result === 'string';
+      const hasInlineResult = typeof call.result === 'string';
+      const hasResult = hasInlineResult
+        || (call as { hasResult?: unknown }).hasResult === true
+        || typeof call.isError === 'boolean';
       const existing = blocks.find(
         (block): block is ToolUseContent => block.type === 'tool_use' && block.id === id,
       );
       if (existing) {
         existing.status = hasResult ? (call.isError ? 'error' : 'done') : existing.status;
-        existing.result = hasResult ? call.result : existing.result;
+        existing.result = hasInlineResult ? call.result : existing.result;
         existing.details = call.details ?? existing.details;
         if (hasResult) {
           existing.completedAt = messageStartedAt;
@@ -587,7 +590,7 @@ function mergeAssistantContent(m: WireMessage): MessageContent[] {
         name: call.name || 'tool',
         input: call.args,
         status: hasResult ? (call.isError ? 'error' : 'done') : 'running',
-        result: hasResult ? call.result : undefined,
+        result: hasInlineResult ? call.result : undefined,
         details: call.details,
         startedAt: messageStartedAt,
         completedAt: hasResult ? messageStartedAt : undefined,

@@ -16,6 +16,7 @@ import { enqueuePersonalReply } from '../personal-agent/reply-composer.js';
 import { warmPersonalResult } from '../personal-agent/result-reader.js';
 import { recordPersonalPerformance } from '../personal-agent/performance.js';
 import { personalRequestForTask } from '../personal-agent/request-repository.js';
+import { drainPersonalRequestContinuations, drainPersonalRequestResults } from '../personal-agent/request-delivery.js';
 import { taskInstructionSequence } from './task-research-result.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskConversationRepository } from './task-conversation-repository.js';
@@ -58,6 +59,9 @@ export class TaskResultDeliveryService {
   readonly #repository = new TaskResultDeliveryRepository();
 
   async drain(notify: (conversationId: string, deliveryId: string) => void, limit = 20): Promise<number> {
+    // Stage any completed connected-app Task results into the unified task_result_deliveries outbox first.
+    drainPersonalRequestContinuations((conversationId, requestId) => notify(conversationId, requestId));
+    drainPersonalRequestResults((conversationId, requestId, deliveryId) => notify(conversationId, deliveryId ?? requestId));
     let delivered = 0;
     for (const row of this.#repository.pending(limit)) {
       try {

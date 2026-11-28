@@ -2,13 +2,20 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ENDPOINT_TEXT_OUTPUT_SCHEMA,
+  artifactUriSchema,
   canonicalJson,
   clientEndpointMessageSchema,
+  endpointArtifactExportDescriptor,
+  endpointArtifactImportDescriptor,
   endpointDeviceEventSchema,
   endpointDeviceJobRequestSchema,
   endpointHelloPayloadSchema,
   endpointHelloSigningPayload,
+  endpointLifecycleSchema,
   endpointTurnClaimSchema,
+  endpointWorkspaceSummarySchema,
+  sandboxCommandDescriptor,
+  sandboxWorkspaceDescriptor,
   serverEndpointMessageSchema,
   turnOriginSchema,
 } from './index.js';
@@ -123,6 +130,42 @@ describe('endpoint tool protocol', () => {
       type: 'device.job',
       sentAt: 1,
       payload: job,
+    })).toThrow();
+  });
+
+  it('supports sandbox endpoints, wakeable lifecycles, artifact handles, and bounded workspace summaries', () => {
+    expect(endpointLifecycleSchema.options).toEqual(['online', 'wakeable', 'waking', 'hibernating', 'offline']);
+    const sha = 'a'.repeat(64);
+    expect(artifactUriSchema.parse(`artifact://sha256/${sha}`)).toBe(`artifact://sha256/${sha}`);
+    expect(() => artifactUriSchema.parse('artifact://md5/1234')).toThrow();
+
+    const sandboxHello = endpointHelloPayloadSchema.parse({
+      ...hello,
+      principalId: 'cloud-sandbox-principal',
+      endpointId: 'sandbox:default',
+      kind: 'sandbox',
+      platform: 'linux',
+      availability: 'background',
+      workspaceSummary: {
+        rootLabels: ['workspace'],
+        gitBranch: 'main',
+        agentsMdExcerpt: '# Project Guide',
+        updatedAt: 100,
+      },
+      tools: [
+        sandboxWorkspaceDescriptor('read'),
+        sandboxCommandDescriptor(),
+        endpointArtifactImportDescriptor('sandbox'),
+        endpointArtifactExportDescriptor('sandbox'),
+      ],
+    });
+    expect(sandboxHello.kind).toBe('sandbox');
+    expect(sandboxHello.workspaceSummary?.gitBranch).toBe('main');
+
+    expect(() => endpointWorkspaceSummarySchema.parse({
+      rootLabels: ['workspace'],
+      agentsMdExcerpt: 'x'.repeat(20_000),
+      updatedAt: 1,
     })).toThrow();
   });
 });

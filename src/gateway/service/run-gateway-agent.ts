@@ -5,6 +5,7 @@ import { isPhoneAssistanceSuspended } from '../../phone/assistance.js';
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
 import { isClarificationSuspended } from '../../storage/sqlite/clarification-wait-repository.js';
+import { isSecretRequestSuspended } from '../../storage/sqlite/secret-request-repository.js';
 import crypto from 'crypto';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import { parseTurnOutcome } from '@xopcai/gateway-contract';
@@ -226,7 +227,7 @@ export async function *runGatewayAgent(
   const emitAndYield = function *(events: ChatStreamEvent[]): Generator<ChatStreamEvent> {
     for (const event of events) {
       const firstText = !firstTextSeen && event.type === 'assistant_delta' && Boolean(event.payload.delta.trim());
-      const reactionClosed = firstText || event.type === 'clarify_request' || event.type === 'review'
+      const reactionClosed = firstText || event.type === 'clarify_request' || event.type === 'secret_request' || event.type === 'review'
         || event.type === 'error' || event.type === 'run_end';
       if (reactionClosed) reactionWindow?.abort();
       if (firstText) {
@@ -376,15 +377,16 @@ export async function *runGatewayAgent(
 
         const connectionSuspended = isConnectionSuspended(conversationId, runId);
         const clarificationSuspended = isClarificationSuspended(conversationId, runId);
+        const secretSuspended = isSecretRequestSuspended(conversationId, runId);
         const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
-        const suspended = connectionSuspended || clarificationSuspended || isPhoneAssistanceSuspended(conversationId, runId) || browserSuspended;
+        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || isPhoneAssistanceSuspended(conversationId, runId) || browserSuspended;
         const cancelled = mergedSignal.aborted || embeddedAborted;
         const endStatus = cancelled ? 'cancelled' : suspended ? 'suspended' : streamError ? 'error' : 'success';
         const endSummary = cancelled
           ? 'Interrupted'
           : connectionSuspended
             ? 'Waiting for connection'
-            : clarificationSuspended || browserSuspended
+            : clarificationSuspended || secretSuspended || browserSuspended
               ? 'Waiting for user input'
               : streamError ?? 'Message processed successfully';
         taskRunStatus = cancelled ? 'cancelled' : streamError ? 'failed' : 'succeeded';

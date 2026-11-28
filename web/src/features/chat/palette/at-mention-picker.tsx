@@ -1,4 +1,4 @@
-import { AppWindow, Bot, FileText, Folder, Loader2, MessagesSquare, NotebookPen, Sparkles } from 'lucide-react';
+import { AppWindow, Bot, FileText, Folder, Laptop, Loader2, MessagesSquare, NotebookPen, Server, Smartphone, Sparkles } from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -286,6 +286,14 @@ export const AtMentionPicker = memo(function AtMentionPicker({
                         <Sparkles className="size-3.5 text-cyan-600 dark:text-cyan-400" aria-hidden />
                       ) : item.kind === 'agent' ? (
                         <Bot className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                      ) : item.kind === 'endpoint' ? (
+                        item.endpointKind === 'sandbox' ? (
+                          <Server className="size-3.5 text-sky-600 dark:text-sky-400" aria-hidden />
+                        ) : item.endpointKind === 'mobile' ? (
+                          <Smartphone className="size-3.5 text-violet-600 dark:text-violet-400" aria-hidden />
+                        ) : (
+                          <Laptop className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                        )
                       ) : item.kind === 'browser_tab' ? (
                         <AppWindow className="size-3.5 text-blue-600 dark:text-blue-400" aria-hidden />
                       ) : item.isBrowseUp ? (

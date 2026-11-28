@@ -2,18 +2,24 @@ package ai.xopc.mobile.gateway
 
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,13 +29,25 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class TurnClaim(val endpointId: String, val token: String, val supportsDeviceContext: Boolean = false, val supportsClarificationV2: Boolean = false) {
+data class TurnClaim(
+  val endpointId: String,
+  val token: String,
+  val supportsDeviceContext: Boolean = false,
+  val supportsClarificationV2: Boolean = false,
+) {
   fun json(): JSONObject = JSONObject().put("type", "endpoint").put("endpointId", endpointId).put("token", token)
 }
 
-data class RunStreamEvent(val runId: String, val conversationId: String, val type: String,
-  val messageId: String?, val delta: String?, val offset: Int?, val presentation: String? = null,
-  val status: String? = null) {
+data class RunStreamEvent(
+  val runId: String,
+  val conversationId: String,
+  val type: String,
+  val messageId: String?,
+  val delta: String?,
+  val offset: Int?,
+  val presentation: String? = null,
+  val status: String? = null,
+) {
   companion object {
     fun parse(topic: String, event: String, data: JSONObject): RunStreamEvent? {
       val runId = topic.removePrefix("run:")
@@ -39,23 +57,80 @@ data class RunStreamEvent(val runId: String, val conversationId: String, val typ
       val payload = data.optJSONObject("payload") ?: return null
       if (event == "tool_end" &&
         (payload.optString("toolName") != "music_generation" || payload.optString("status") != "success")) return null
-      return RunStreamEvent(runId, conversationId, event,
+      return RunStreamEvent(
+        runId,
+        conversationId,
+        event,
         (payload.opt("messageId") as? String)?.takeIf(String::isNotBlank),
         (payload.opt("delta") as? String)?.takeIf(String::isNotEmpty),
         (payload.opt("offset") as? Number)?.toInt()?.takeIf { it >= 0 },
         payload.optString("presentation").takeIf(String::isNotBlank),
-        payload.optString("status").takeIf { it in setOf("success", "error", "cancelled", "suspended") })
+        payload.optString("status").takeIf { it in setOf("success", "error", "cancelled", "suspended") },
+      )
     }
   }
 }
 
-/** A ViewModel-owned realtime connection. The caller owns this suspending loop and its cancellation. */
-internal class RealtimeClient(
-  private val gateway: GatewaySession,
+internal interface RealtimeGatewayAdapter {
+  fun currentProfile(): GatewayProfile?
+  fun request(path: String, method: String = "GET", body: String = "", expectedGatewayId: String? = null): String
+  fun activeVerifiedOrigin(): String
+  fun connectionProof(origin: String, path: String, ticket: String): String
+}
+
+private class SessionGatewayAdapter(private val gateway: GatewaySession) : RealtimeGatewayAdapter {
+  override fun currentProfile(): GatewayProfile? = gateway.currentProfile()
+  override fun request(path: String, method: String, body: String, expectedGatewayId: String?): String =
+    gateway.request(path, method, body, expectedGatewayId = expectedGatewayId)
+  override fun activeVerifiedOrigin(): String = gateway.activeVerifiedOrigin()
+  override fun connectionProof(origin: String, path: String, ticket: String): String =
+    DeviceRequestProof.connection(origin, path, ticket)
+}
+
+internal sealed interface RealtimeSignal {
+  data class Connect(val recovering: Boolean = false) : RealtimeSignal
+  data object Disconnect : RealtimeSignal
+  data object RetryNow : RealtimeSignal
+  data class NetworkChanged(val status: NetworkStatus) : RealtimeSignal
+  data class Wakeup(val reason: WakeupReason) : RealtimeSignal
+}
+
+/**
+ * Single transport retry owner for the gateway realtime WebSocket.
+ * Serializes Connect/Disconnect/RetryNow/NetworkChanged/Wakeup signals with a monotonic generation.
+ */
+internal class RealtimeClient internal constructor(
+  private val hostGateway: RealtimeGatewayAdapter,
+  private val webSocketFactory: WebSocket.Factory,
   private val deviceTools: DeviceTools? = null,
-  private val identity: DeviceIdentity = DeviceIdentity("xopc.gateway.endpoint.p256.v1"),
-  private val http: OkHttpClient = OkHttpClient.Builder().followRedirects(false).pingInterval(25, TimeUnit.SECONDS).build(),
+  private val identityPublicKeyDer: () -> String,
+  private val signPayload: (String) -> String,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val clockMs: () -> Long = System::currentTimeMillis,
+  private val randomUnit: () -> Double = { kotlin.random.Random.nextDouble() },
+  private val isAppForeground: suspend () -> Boolean = {
+    withContext(Dispatchers.Main.immediate) { DeviceLocation.isForeground() }
+  },
+  private val cancelDeviceInvocations: () -> Unit = {
+    DeviceLocation.cancelAll()
+    DevicePersonalTools.cancelAll()
+  },
+  private val helloTimeoutMs: Long = 10_000L,
+  private val publishEnvironmentEnabled: Boolean = true,
 ) {
+  constructor(
+    gateway: GatewaySession,
+    deviceTools: DeviceTools? = null,
+    identity: DeviceIdentity = DeviceIdentity("xopc.gateway.endpoint.p256.v1"),
+    http: OkHttpClient = OkHttpClient.Builder().followRedirects(false).pingInterval(25, TimeUnit.SECONDS).build(),
+  ) : this(
+    hostGateway = SessionGatewayAdapter(gateway),
+    webSocketFactory = http,
+    deviceTools = deviceTools,
+    identityPublicKeyDer = { identity.publicKeyDer() },
+    signPayload = { identity.sign(it) },
+  )
+
   private data class BootstrapCache(
     val key: String,
     val supportsPersonalTools: Boolean,
@@ -67,22 +142,99 @@ internal class RealtimeClient(
     val supportsEnvironment: Boolean,
   )
 
-  private val conversationHistoryEvents = setOf("session.task-result", "session.agent-reaction", "session.agent-reaction.preference")
+  private sealed interface AttemptResult {
+    data object Disconnected : AttemptResult
+    data class ReplaceNow(val resetRetry: Boolean, val ignoreOffline: Boolean) : AttemptResult
+    data object NetworkOffline : AttemptResult
+    data class Blocked(val reason: BlockedReason, val error: String) : AttemptResult
+    data class Failed(val established: Boolean, val connectedForMs: Long, val error: String) : AttemptResult
+  }
+
+  private enum class ProbeOutcome {
+    ALIVE,
+    SILENT,
+    TIMED_OUT,
+    FAILED,
+    DISCONNECTED,
+  }
+
+  private sealed interface ProbeRaceEvent {
+    data class ProbeCompleted(val alive: Boolean) : ProbeRaceEvent
+    data object SocketSilent : ProbeRaceEvent
+    data class TimedOut(val token: Int) : ProbeRaceEvent
+  }
+
+  private sealed interface ProbeLoopStep {
+    data class Event(val event: ProbeRaceEvent) : ProbeLoopStep
+    data class Signal(val signal: RealtimeSignal) : ProbeLoopStep
+  }
+
+  private val conversationHistoryEvents = setOf(
+    "session.task-result",
+    "session.agent-reaction",
+    "session.agent-reaction.preference",
+  )
+  private val signals = Channel<RealtimeSignal>(Channel.UNLIMITED)
+  private val generationCounter = AtomicLong(0L)
+  private val inboundFrames = AtomicLong(0L)
+  private val cursorRegistry = AtomicTopicCursorRegistry()
+
+  @Volatile private var currentGeneration: Long = 0L
   @Volatile private var claim: TurnClaim? = null
   @Volatile private var appForeground = true
+  @Volatile private var reportedNetwork = NetworkStatus.UNKNOWN
+  @Volatile private var activeOrigin: String? = null
   @Volatile private var pendingProbe: CompletableDeferred<Boolean>? = null
   @Volatile private var bootstrapCache: BootstrapCache? = null
+  @Volatile private var transportSnapshot = TransportStateSnapshot()
+  @Volatile private var subscriptionObserver: ((Map<String, TopicSubscriptionState>) -> Unit)? = null
+
   private var watchedRunTopic: String? = null
   private var watchedRunSeq = 0L
   private var readySocket: WebSocket? = null
   private var browserPreviewSupported = false
   val browserPreviewMessages = MutableSharedFlow<JSONObject>(extraBufferCapacity = 64)
 
+  fun generation(): Long = currentGeneration
+  fun transportState(): TransportStateSnapshot = transportSnapshot
+  fun topicState(topic: String): TopicSubscriptionState? = cursorRegistry.snapshot(topic)
+  fun subscriptionStates(): Map<String, TopicSubscriptionState> = cursorRegistry.allSnapshots()
+  fun watchedRunSequence(): Long = synchronized(this) { watchedRunSeq }
+  fun inboundFrameCount(): Long = inboundFrames.get()
+  fun isSocketOpen(): Boolean = synchronized(this) { readySocket != null }
+
   fun clearBootstrapCache() {
     bootstrapCache = null
   }
 
-  @Synchronized fun notifyBackground() {
+  fun connect(recovering: Boolean = false) {
+    signals.trySend(RealtimeSignal.Connect(recovering))
+  }
+
+  fun disconnect() {
+    signals.trySend(RealtimeSignal.Disconnect)
+  }
+
+  fun retryNow() {
+    signals.trySend(RealtimeSignal.RetryNow)
+  }
+
+  fun onNetworkChanged(status: NetworkStatus) {
+    reportedNetwork = status
+    signals.trySend(RealtimeSignal.NetworkChanged(status))
+  }
+
+  fun onWakeup(reason: WakeupReason) {
+    if (reason == WakeupReason.APPLICATION_ACTIVE ||
+      reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+      reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+      appForeground = true
+    }
+    signals.trySend(RealtimeSignal.Wakeup(reason))
+  }
+
+  @Synchronized
+  fun notifyBackground() {
     appForeground = false
     pendingProbe?.complete(false)
     pendingProbe = null
@@ -107,20 +259,34 @@ internal class RealtimeClient(
       synchronized(this) { if (pendingProbe === deferred) pendingProbe = null }
       return false
     }
-    return try { withTimeoutOrNull(timeoutMs) { deferred.await() } == true }
-    finally { synchronized(this) { if (pendingProbe === deferred) pendingProbe = null } }
+    return try {
+      withTimeoutOrNull(timeoutMs) { deferred.await() } == true
+    } finally {
+      synchronized(this) { if (pendingProbe === deferred) pendingProbe = null }
+    }
   }
 
-  @Synchronized fun sendBrowserPreview(payload: JSONObject): Boolean =
+  @Synchronized
+  fun sendBrowserPreview(payload: JSONObject): Boolean =
     browserPreviewSupported && readySocket?.send(frame("browser.preview", payload)) == true
 
-  @Synchronized fun watchRun(runId: String?) {
+  fun watchRun(runId: String?) {
     val topic = runId?.takeIf(String::isNotBlank)?.let { "run:$it" }
-    if (topic == watchedRunTopic) return
-    watchedRunTopic?.let { old -> readySocket?.send(frame("realtime.unsubscribe", JSONObject().put("topics", JSONArray().put(old)))) }
-    watchedRunTopic = topic
-    watchedRunSeq = 0
-    topic?.let { subscribe(readySocket, it, 0) }
+    val changed = synchronized(this) {
+      if (topic == watchedRunTopic) return
+      watchedRunTopic?.let { old ->
+        cursorRegistry.unsubscribe(old)
+        readySocket?.send(frame("realtime.unsubscribe", JSONObject().put("topics", JSONArray().put(old))))
+      }
+      watchedRunTopic = topic
+      watchedRunSeq = 0L
+      if (topic != null) {
+        cursorRegistry.subscribe(topic, afterSeq = 0L)
+        subscribe(readySocket, topic, 0L)
+      }
+      true
+    }
+    if (changed) notifySubscriptions()
   }
 
   private fun subscribe(socket: WebSocket?, topic: String, afterSeq: Long?) {
@@ -133,55 +299,394 @@ internal class RealtimeClient(
 
   fun turnClaim(): TurnClaim = claim ?: throw IllegalStateException("REALTIME_NOT_READY")
 
-  suspend fun run(onState: (String) -> Unit, onInvalidation: (String) -> Unit,
-    onRunEvent: (RunStreamEvent) -> Unit,
+  private fun notifySubscriptions() {
+    subscriptionObserver?.invoke(cursorRegistry.allSnapshots())
+  }
+
+  private fun nextGeneration(): Long {
+    val gen = generationCounter.incrementAndGet()
+    currentGeneration = gen
+    return gen
+  }
+
+  private fun activeRouteOriginHint(): String? = activeOrigin ?: runCatching {
+    val profile = hostGateway.currentProfile() ?: return@runCatching null
+    profile.routes.firstOrNull { it.id == profile.activeRouteId }?.url ?: profile.routes.firstOrNull()?.url
+  }.getOrNull()
+
+  private fun resolvedNetwork(): NetworkStatus =
+    ConnectionStateMachine.resolveNetworkStatus(reportedNetwork, activeRouteOriginHint())
+
+  private fun emitTransport(
+    snapshot: TransportStateSnapshot,
+    recovering: Boolean,
+    onState: (String) -> Unit,
+    onTransportState: (TransportStateSnapshot) -> Unit,
+  ) {
+    transportSnapshot = snapshot
+    onTransportState(snapshot)
+    onState(snapshot.toLegacyStatus(recovering))
+  }
+
+  suspend fun run(
+    onState: (String) -> Unit,
+    onInvalidation: (String) -> Unit,
+    onRunEvent: (RunStreamEvent) -> Boolean,
     onTaskResult: (String) -> Unit = { onInvalidation("sessions") },
     onSuggestionChanged: (String?) -> Unit = {},
-    recovering: Boolean = false) {
-    var attempt = 0
-    onState(if (recovering) "reconnecting" else "connecting")
-    while (currentCoroutineContext().isActive) {
-      try {
-        connectOnce({
-          attempt = 0
-          onState(it)
-        }, onInvalidation, onRunEvent, onTaskResult, onSuggestionChanged)
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        DeviceLocation.cancelAll(); DevicePersonalTools.cancelAll()
-        claim = null
+    recovering: Boolean = false,
+    onTransportState: (TransportStateSnapshot) -> Unit = {},
+    onSubscriptionState: (Map<String, TopicSubscriptionState>) -> Unit = {},
+    onConnectionVerified: () -> Unit = {},
+    onTopicEventApplied: (topic: String, event: String, data: JSONObject?) -> Boolean = { _, _, _ -> true },
+    hasCachedData: (String) -> Boolean = { false },
+  ) {
+    subscriptionObserver = onSubscriptionState
+    var desired = true
+    var failureCount = 0
+    var ignoreOffline = false
+    var recoveringNow = recovering
+    var blockedReason: BlockedReason? = null
+    var lastError: String? = null
+
+    fun currentSnapshot(
+      phase: TransportPhase,
+      stage: ConnectingStage? = null,
+      attempt: Int = failureCount,
+      retryAtMs: Long? = null,
+    ) = TransportStateSnapshot(
+      desired = desired,
+      network = resolvedNetwork(),
+      phase = phase,
+      stage = stage,
+      attempt = attempt,
+      failureCount = failureCount,
+      generation = currentGeneration,
+      blockedReason = blockedReason,
+      lastError = lastError,
+      retryAtMs = retryAtMs,
+    )
+
+    try {
+      while (currentCoroutineContext().isActive) {
+        if (!desired) {
+          failureCount = 0
+          blockedReason = null
+          lastError = null
+          emitTransport(currentSnapshot(TransportPhase.AVAILABLE, attempt = 0), recovering = false, onState, onTransportState)
+          while (currentCoroutineContext().isActive && !desired) {
+            when (val signal = signals.receive()) {
+              is RealtimeSignal.Connect -> {
+                desired = true
+                recoveringNow = signal.recovering
+              }
+              is RealtimeSignal.RetryNow -> {
+                desired = true
+                ignoreOffline = true
+                recoveringNow = true
+              }
+              is RealtimeSignal.NetworkChanged -> reportedNetwork = signal.status
+              is RealtimeSignal.Wakeup -> {
+                if (signal.reason == WakeupReason.APPLICATION_ACTIVE ||
+                  signal.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+                  signal.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+                  appForeground = true
+                }
+              }
+              is RealtimeSignal.Disconnect -> desired = false
+            }
+          }
+          continue
+        }
+
+        if (blockedReason != null) {
+          emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount), recovering = false, onState, onTransportState)
+          while (currentCoroutineContext().isActive && blockedReason != null) {
+            when (val signal = signals.receive()) {
+              is RealtimeSignal.Disconnect -> {
+                desired = false
+                blockedReason = null
+                lastError = null
+              }
+              is RealtimeSignal.RetryNow -> {
+                blockedReason = null
+                lastError = null
+                failureCount = 0
+                ignoreOffline = true
+                recoveringNow = true
+              }
+              is RealtimeSignal.Wakeup -> {
+                if (signal.reason == WakeupReason.CREDENTIALS_CHANGED &&
+                  blockedReason == BlockedReason.AUTHENTICATION) {
+                  blockedReason = null
+                  lastError = null
+                  failureCount = 0
+                  recoveringNow = true
+                } else if (signal.reason == WakeupReason.APPLICATION_ACTIVE ||
+                  signal.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+                  signal.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+                  appForeground = true
+                }
+              }
+              is RealtimeSignal.NetworkChanged -> {
+                reportedNetwork = signal.status
+                emitTransport(currentSnapshot(TransportPhase.BLOCKED, attempt = failureCount), recovering = false, onState, onTransportState)
+              }
+              is RealtimeSignal.Connect -> Unit
+            }
+          }
+          continue
+        }
+
+        val networkNow = resolvedNetwork()
+        if (networkNow == NetworkStatus.OFFLINE && !ignoreOffline) {
+          emitTransport(currentSnapshot(TransportPhase.OFFLINE, attempt = failureCount + 1), recovering = true, onState, onTransportState)
+          while (currentCoroutineContext().isActive) {
+            val signal = signals.receive()
+            var wake = false
+            when (signal) {
+              is RealtimeSignal.Disconnect -> {
+                desired = false
+                wake = true
+              }
+              is RealtimeSignal.RetryNow -> {
+                ignoreOffline = true
+                failureCount = 0
+                recoveringNow = true
+                wake = true
+              }
+              is RealtimeSignal.NetworkChanged -> {
+                reportedNetwork = signal.status
+                if (resolvedNetwork() != NetworkStatus.OFFLINE) {
+                  failureCount = 0
+                  recoveringNow = true
+                  wake = true
+                }
+              }
+              is RealtimeSignal.Wakeup -> {
+                if (signal.reason == WakeupReason.APPLICATION_ACTIVE ||
+                  signal.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+                  signal.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+                  appForeground = true
+                }
+                if (BackoffPolicy.resetsRetryBackoff(signal.reason)) {
+                  failureCount = 0
+                  if (ConnectionStateMachine.isLoopbackOrigin(activeRouteOriginHint())) {
+                    recoveringNow = true
+                    wake = true
+                  }
+                }
+              }
+              is RealtimeSignal.Connect -> {
+                if (resolvedNetwork() != NetworkStatus.OFFLINE) {
+                  recoveringNow = signal.recovering
+                  wake = true
+                }
+              }
+            }
+            if (wake) break
+          }
+          continue
+        }
+
+        val attemptGen = nextGeneration()
+        val attemptNum = failureCount + 1
+        val attemptIgnoreOffline = ignoreOffline
+        ignoreOffline = false
+
+        val result = try {
+          attemptSession(
+            attemptGen = attemptGen,
+            attemptNum = attemptNum,
+            failureCount = failureCount,
+            recovering = recoveringNow,
+            ignoreOffline = attemptIgnoreOffline,
+            emitPhase = { phase, stage ->
+              emitTransport(currentSnapshot(phase, stage, attempt = attemptNum), recovering = recoveringNow, onState, onTransportState)
+            },
+            onStabilityReached = {
+              failureCount = 0
+            },
+            onInvalidation = onInvalidation,
+            onRunEvent = onRunEvent,
+            onTaskResult = onTaskResult,
+            onSuggestionChanged = onSuggestionChanged,
+            onConnectionVerified = onConnectionVerified,
+            onTopicEventApplied = onTopicEventApplied,
+            hasCachedData = hasCachedData,
+          )
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: Exception) {
+          cancelDeviceInvocations()
+          claim = null
+          val blocked = ConnectionStateMachine.classifyBlockedReason(error)
+          if (blocked != null) {
+            AttemptResult.Blocked(blocked, error.message ?: blocked.name)
+          } else {
+            AttemptResult.Failed(established = false, connectedForMs = 0L, error = error.message ?: error.javaClass.simpleName)
+          }
+        }
+
+        when (result) {
+          is AttemptResult.Disconnected -> {
+            nextGeneration()
+            desired = false
+            failureCount = 0
+            recoveringNow = false
+          }
+          is AttemptResult.ReplaceNow -> {
+            nextGeneration()
+            if (result.resetRetry) failureCount = 0
+            ignoreOffline = result.ignoreOffline
+            recoveringNow = true
+          }
+          is AttemptResult.NetworkOffline -> {
+            nextGeneration()
+            recoveringNow = true
+          }
+          is AttemptResult.Blocked -> {
+            nextGeneration()
+            blockedReason = result.reason
+            lastError = result.error
+            recoveringNow = false
+          }
+          is AttemptResult.Failed -> {
+            nextGeneration()
+            if (result.established) {
+              lastError = null
+              if (BackoffPolicy.shouldResetOnConnectedDuration(result.connectedForMs)) {
+                failureCount = 0
+              }
+            } else {
+              lastError = result.error
+            }
+            // Check if resolved network became offline before scheduling backoff timer.
+            if (resolvedNetwork() == NetworkStatus.OFFLINE && !attemptIgnoreOffline) {
+              recoveringNow = true
+              continue
+            }
+            val delayMs = BackoffPolicy.computeDelayMs(
+              established = result.established,
+              failureCount = failureCount,
+              randomUnit = randomUnit(),
+            )
+            failureCount += 1
+            recoveringNow = true
+            val retryAt = clockMs() + delayMs
+            emitTransport(
+              currentSnapshot(TransportPhase.BACKOFF, attempt = attemptNum, retryAtMs = retryAt),
+              recovering = true,
+              onState = onState,
+              onTransportState = onTransportState,
+            )
+            val deadline = clockMs() + delayMs
+            while (currentCoroutineContext().isActive) {
+              val remaining = (deadline - clockMs()).coerceAtLeast(0L)
+              if (remaining == 0L) break
+              val signal = withTimeoutOrNull(remaining) { signals.receive() } ?: break
+              var breakBackoff = false
+              when (signal) {
+                is RealtimeSignal.Disconnect -> {
+                  desired = false
+                  failureCount = 0
+                  recoveringNow = false
+                  breakBackoff = true
+                }
+                is RealtimeSignal.RetryNow -> {
+                  failureCount = 0
+                  ignoreOffline = true
+                  recoveringNow = true
+                  breakBackoff = true
+                }
+                is RealtimeSignal.NetworkChanged -> {
+                  reportedNetwork = signal.status
+                  if (resolvedNetwork() == NetworkStatus.OFFLINE) {
+                    breakBackoff = true
+                  } else if (signal.status == NetworkStatus.ONLINE) {
+                    failureCount = 0
+                    recoveringNow = true
+                    breakBackoff = true
+                  }
+                }
+                is RealtimeSignal.Wakeup -> {
+                  if (signal.reason == WakeupReason.APPLICATION_ACTIVE ||
+                    signal.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+                    signal.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+                    appForeground = true
+                  }
+                  if (BackoffPolicy.resetsRetryBackoff(signal.reason)) {
+                    failureCount = 0
+                    recoveringNow = true
+                    breakBackoff = true
+                  } else if (signal.reason == WakeupReason.CREDENTIALS_CHANGED) {
+                    recoveringNow = true
+                    breakBackoff = true
+                  }
+                }
+                is RealtimeSignal.Connect -> Unit
+              }
+              if (breakBackoff) break
+            }
+          }
+        }
       }
-      onState("reconnecting")
-      delay((1_000L shl attempt.coerceAtMost(5)).coerceAtMost(30_000L))
-      attempt++
+    } finally {
+      nextGeneration()
+      subscriptionObserver = null
+      cancelDeviceInvocations()
+      claim = null
+      synchronized(this) { readySocket = null }
     }
   }
 
-  private suspend fun connectOnce(onState: (String) -> Unit, onInvalidation: (String) -> Unit,
-    onRunEvent: (RunStreamEvent) -> Unit, onTaskResult: (String) -> Unit,
-    onSuggestionChanged: (String?) -> Unit) {
-    val profile = gateway.currentProfile() ?: throw IllegalStateException("NOT_PAIRED")
+  private suspend fun attemptSession(
+    attemptGen: Long,
+    attemptNum: Int,
+    failureCount: Int,
+    recovering: Boolean,
+    ignoreOffline: Boolean,
+    emitPhase: (TransportPhase, ConnectingStage?) -> Unit,
+    onStabilityReached: () -> Unit,
+    onInvalidation: (String) -> Unit,
+    onRunEvent: (RunStreamEvent) -> Boolean,
+    onTaskResult: (String) -> Unit,
+    onSuggestionChanged: (String?) -> Unit,
+    onConnectionVerified: () -> Unit,
+    onTopicEventApplied: (String, String, JSONObject?) -> Boolean,
+    hasCachedData: (String) -> Boolean,
+  ): AttemptResult {
+    emitPhase(TransportPhase.CONNECTING, ConnectingStage.PREPARING)
+
+    val profile = hostGateway.currentProfile() ?: return AttemptResult.Blocked(BlockedReason.AUTHENTICATION, "NOT_PAIRED")
     val clientId = "android:${profile.deviceId}"
     val displayName = "xopc Android"
-    val origin = runInterruptible(Dispatchers.IO) {
-      // A safe read can rediscover a reachable route before any one-time requests.
-      gateway.request("/api/health", expectedGatewayId = profile.gatewayId)
-      gateway.activeVerifiedOrigin()
+    val origin = runInterruptible(ioDispatcher) {
+      hostGateway.request("/api/health", expectedGatewayId = profile.gatewayId)
+      hostGateway.activeVerifiedOrigin()
     }
+    activeOrigin = origin
     val cacheKey = "${profile.gatewayId}:${profile.deviceId}:$origin"
     val bootstrap = bootstrapCache?.takeIf { it.key == cacheKey } ?: run {
-      val registration = JSONObject().put("principalId", profile.deviceId).put("displayName", displayName)
-        .put("kind", "mobile").put("platform", "android").put("publicKey", identity.publicKeyDer())
-      val compatibility = runInterruptible(Dispatchers.IO) { JSONObject(gateway.request("/api/endpoint-tools/compatibility")) }
-      val compatPayload = compatibility.optJSONObject("payload")
-      val supportsClarificationV2 = runInterruptible(Dispatchers.IO) {
-        runCatching { JSONObject(gateway.request("/api/health")).optJSONArray("clarificationVersions")?.let { versions ->
-          (0 until versions.length()).any { versions.optInt(it) == 2 }
-        } == true }.getOrDefault(false)
+      val registration = JSONObject()
+        .put("principalId", profile.deviceId)
+        .put("displayName", displayName)
+        .put("kind", "mobile")
+        .put("platform", "android")
+        .put("publicKey", identityPublicKeyDer())
+      val compatibility = runInterruptible(ioDispatcher) {
+        JSONObject(hostGateway.request("/api/endpoint-tools/compatibility"))
       }
-      runInterruptible(Dispatchers.IO) {
-        val registered = JSONObject(gateway.request("/api/endpoint-tools/principals", "POST", registration.toString()))
+      val compatPayload = compatibility.optJSONObject("payload")
+      val supportsClarificationV2 = runInterruptible(ioDispatcher) {
+        runCatching {
+          JSONObject(hostGateway.request("/api/health")).optJSONArray("clarificationVersions")?.let { versions ->
+            (0 until versions.length()).any { versions.optInt(it) == 2 }
+          } == true
+        }.getOrDefault(false)
+      }
+      runInterruptible(ioDispatcher) {
+        val registered = JSONObject(hostGateway.request("/api/endpoint-tools/principals", "POST", registration.toString()))
         require(registered.optBoolean("ok")) { "ENDPOINT_REGISTRATION_FAILED" }
       }
       BootstrapCache(
@@ -195,65 +700,172 @@ internal class RealtimeClient(
         supportsEnvironment = compatPayload?.optBoolean("endpointEnvironmentV1") == true,
       ).also { bootstrapCache = it }
     }
-    val ticketResponse = runInterruptible(Dispatchers.IO) {
-      JSONObject(gateway.request("/api/realtime/tickets", "POST", JSONObject()
-        .put("clientId", clientId).put("clientKind", "mobile").put("protocolVersion", 2).toString()))
+
+    val ticketResponse = runInterruptible(ioDispatcher) {
+      JSONObject(
+        hostGateway.request(
+          "/api/realtime/tickets",
+          "POST",
+          JSONObject().put("clientId", clientId).put("clientKind", "mobile").put("protocolVersion", 2).toString(),
+        ),
+      )
     }
     val ticketPayload = ticketResponse.getJSONObject("payload")
-    require(ticketResponse.optBoolean("ok") && ticketPayload.getJSONObject("realtime").getInt("minVersion") <= 2 &&
-      ticketPayload.getJSONObject("realtime").getInt("maxVersion") >= 2) { "INVALID_REALTIME_TICKET" }
+    require(
+      ticketResponse.optBoolean("ok") &&
+        ticketPayload.getJSONObject("realtime").getInt("minVersion") <= 2 &&
+        ticketPayload.getJSONObject("realtime").getInt("maxVersion") >= 2,
+    ) { "INVALID_REALTIME_TICKET" }
     val ticketCapabilities = ticketPayload.getJSONObject("realtime").optJSONArray("capabilities") ?: JSONArray()
-    require((0 until ticketCapabilities.length()).any { ticketCapabilities.optString(it) == "endpoint.tools.v3" }) { "GATEWAY_UPDATE_REQUIRED" }
-    val endpoint = runInterruptible(Dispatchers.IO) {
-      endpointHello(profile.deviceId, clientId, displayName, bootstrap.supportsDeviceTools, bootstrap.supportsLocationTools, bootstrap.supportsPersonalTools, bootstrap.supportsExtendedTools)
+    require((0 until ticketCapabilities.length()).any { ticketCapabilities.optString(it) == "endpoint.tools.v3" }) {
+      "GATEWAY_UPDATE_REQUIRED"
     }
+
+    val endpoint = runInterruptible(ioDispatcher) {
+      endpointHello(
+        profile.deviceId,
+        clientId,
+        displayName,
+        bootstrap.supportsDeviceTools,
+        bootstrap.supportsLocationTools,
+        bootstrap.supportsPersonalTools,
+        bootstrap.supportsExtendedTools,
+      )
+    }
+
+    // Check any urgent signals before opening WebSocket.
+    while (true) {
+      val pending = signals.tryReceive().getOrNull() ?: break
+      when (pending) {
+        is RealtimeSignal.Disconnect -> return AttemptResult.Disconnected
+        is RealtimeSignal.RetryNow -> return AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true)
+        is RealtimeSignal.NetworkChanged -> {
+          reportedNetwork = pending.status
+          if (ConnectionStateMachine.resolveNetworkStatus(pending.status, origin) == NetworkStatus.OFFLINE && !ignoreOffline) {
+            return AttemptResult.NetworkOffline
+          }
+        }
+        is RealtimeSignal.Wakeup -> {
+          if (pending.reason == WakeupReason.APPLICATION_ACTIVE ||
+            pending.reason == WakeupReason.APPLICATION_ACTIVE_PROBE ||
+            pending.reason == WakeupReason.APPLICATION_ACTIVE_LONG) {
+            appForeground = true
+          }
+        }
+        is RealtimeSignal.Connect -> Unit
+      }
+    }
+
+    emitPhase(TransportPhase.CONNECTING, ConnectingStage.OPENING)
+
     val events = Channel<String>(Channel.BUFFERED)
+    val wsCloseCode = AtomicReference<Int?>(null)
+    val wsFailureError = AtomicReference<Throwable?>(null)
+    val gatewayCursorBefore = cursorRegistry.snapshot("gateway")?.cursor
+    val sessionsCursorBefore = cursorRegistry.snapshot("sessions")?.cursor
+    cursorRegistry.subscribe("gateway", afterSeq = gatewayCursorBefore)
+    cursorRegistry.subscribe("sessions", afterSeq = sessionsCursorBefore)
+    notifySubscriptions()
+
     val listener = object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
-        val hello = JSONObject().put("ticket", ticketPayload.getString("ticket"))
-          .put("clientId", clientId).put("clientKind", "mobile")
-          .put("capabilities", JSONArray()
-            .put("endpoint.tools.v3")
-            .put("mobile.mcp-setup-card.v1")
-            .put("browser.preview.v1")
-            .put("realtime.background-keepalive.v1")
-            .put("endpoint.background-tools.v1"))
-          .put("subscriptions", JSONArray().put(JSONObject().put("topic", "gateway"))
-            .put(JSONObject().put("topic", "sessions"))).put("endpoint", endpoint)
+        if (attemptGen != currentGeneration) {
+          webSocket.close(1000, "Stale generation")
+          return
+        }
+        val subscriptions = JSONArray()
+          .put(JSONObject().put("topic", "gateway").apply {
+            gatewayCursorBefore?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+          })
+          .put(JSONObject().put("topic", "sessions").apply {
+            sessionsCursorBefore?.takeIf { it > 0L }?.let { put("afterSeq", it) }
+          })
+        val hello = JSONObject()
+          .put("ticket", ticketPayload.getString("ticket"))
+          .put("clientId", clientId)
+          .put("clientKind", "mobile")
+          .put(
+            "capabilities",
+            JSONArray()
+              .put("endpoint.tools.v3")
+              .put("mobile.mcp-setup-card.v1")
+              .put("browser.preview.v1")
+              .put("realtime.background-keepalive.v1")
+              .put("endpoint.background-tools.v1"),
+          )
+          .put("subscriptions", subscriptions)
+          .put("endpoint", endpoint)
         webSocket.send(frame("realtime.hello", hello))
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
+        if (attemptGen != currentGeneration) return
+        inboundFrames.incrementAndGet()
         synchronized(this@RealtimeClient) {
-          if (readySocket === webSocket) pendingProbe?.complete(true)
+          if (attemptGen == currentGeneration && readySocket === webSocket) {
+            pendingProbe?.complete(true)
+          }
         }
-        if (text.length > 4 * 1024 * 1024 || events.trySend(text).isFailure) webSocket.close(1009, "Frame too large")
+        if (text.length > 4 * 1024 * 1024 || events.trySend(text).isFailure) {
+          webSocket.close(1009, "Frame too large")
+        }
       }
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        if (attemptGen != currentGeneration) return
+        wsCloseCode.set(code)
         if (code == 4401 || code == 4403 || code == 4409) bootstrapCache = null
         synchronized(this@RealtimeClient) {
-          if (readySocket === webSocket) pendingProbe?.complete(false)
+          if (attemptGen == currentGeneration && readySocket === webSocket) {
+            pendingProbe?.complete(false)
+          }
         }
         events.close()
       }
+
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        if (attemptGen != currentGeneration) return
+        wsFailureError.set(t)
         synchronized(this@RealtimeClient) {
-          if (readySocket === webSocket) pendingProbe?.complete(false)
+          if (attemptGen == currentGeneration && readySocket === webSocket) {
+            pendingProbe?.complete(false)
+          }
         }
         events.close()
       }
     }
-    val connectionProof = runInterruptible(Dispatchers.IO) { DeviceRequestProof.connection(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket")) }
-    val socket = http.newWebSocket(Request.Builder()
-      .url(origin.replaceFirst("https:", "wss:") + "/api/realtime/v1/ws")
-      .header("X-Xopc-Proof", connectionProof).build(), listener)
-    var environmentJob: kotlinx.coroutines.Job? = null
+
+    val connectionProof = runInterruptible(ioDispatcher) {
+      hostGateway.connectionProof(origin, "/api/realtime/v1/ws", ticketPayload.getString("ticket"))
+    }
+    val socket = webSocketFactory.newWebSocket(
+      Request.Builder()
+        .url(origin.replaceFirst("https:", "wss:") + "/api/realtime/v1/ws")
+        .header("X-Xopc-Proof", connectionProof)
+        .build(),
+      listener,
+    )
+
+    var environmentJob: Job? = null
+    var established = false
+    var connectedAtMs = 0L
+
     try {
-      val first = withTimeoutOrNull(10_000) { events.receiveCatching().getOrNull() }
-        ?: throw IllegalStateException("REALTIME_HELLO_TIMEOUT")
+      emitPhase(TransportPhase.CONNECTING, ConnectingStage.SYNCHRONIZING)
+      val first = withTimeoutOrNull(helloTimeoutMs) { events.receiveCatching().getOrNull() }
+      if (first == null) {
+        val code = wsCloseCode.get()
+        val failure = wsFailureError.get()
+        val blocked = ConnectionStateMachine.classifyBlockedReason(failure, code)
+        if (blocked != null) {
+          return AttemptResult.Blocked(blocked, code?.let { "WS_$it" } ?: (failure?.message ?: blocked.name))
+        }
+        throw IllegalStateException("REALTIME_HELLO_TIMEOUT", failure)
+      }
       val ready = JSONObject(first)
-      require(ready.getInt("protocolVersion") == 2 && ready.getString("kind") == "realtime.ready") { "INVALID_REALTIME_READY" }
+      require(ready.getInt("protocolVersion") == 2 && ready.getString("kind") == "realtime.ready") {
+        "INVALID_REALTIME_READY"
+      }
       val readyPayload = ready.getJSONObject("payload")
       val foregroundTimeoutMs = readyPayload.optLong("heartbeatTimeoutMs", 45_000L).takeIf { it > 0 } ?: 45_000L
       val backgroundTimeoutMs = readyPayload.optLong("backgroundHeartbeatTimeoutMs", foregroundTimeoutMs).takeIf { it > 0 } ?: foregroundTimeoutMs
@@ -261,120 +873,570 @@ internal class RealtimeClient(
       require(endpointReady.getString("endpointId") == clientId && endpointReady.getString("turnToken").length >= 32) {
         "MISSING_ENDPOINT_CLAIM"
       }
-      claim = TurnClaim(clientId, endpointReady.getString("turnToken"), bootstrap.supportsDeviceContext, bootstrap.supportsClarificationV2)
-      if (bootstrap.supportsEnvironment) {
-        val contextClaim = claim!!
-        environmentJob = CoroutineScope(currentCoroutineContext()).launch { publishEnvironment(contextClaim) }
-      }
+      claim = TurnClaim(
+        clientId,
+        endpointReady.getString("turnToken"),
+        bootstrap.supportsDeviceContext,
+        bootstrap.supportsClarificationV2,
+      )
       synchronized(this) {
+        if (attemptGen != currentGeneration) return AttemptResult.Disconnected
         readySocket = socket
         val negotiated = readyPayload.optJSONArray("negotiatedCapabilities") ?: JSONArray()
         browserPreviewSupported = (0 until negotiated.length()).any { negotiated.optString(it) == "browser.preview.v1" }
-        watchedRunTopic?.let { subscribe(socket, it, watchedRunSeq) }
-      }
-      onState("connected")
-      var providerAccepted = false
-      var providerSequence = 0L
-      var providerLastReport = 0L
-      var lastForeground: Boolean? = null
-      if (deviceTools != null) socket.send(endpointFrame("provider.catalog.replace", JSONObject(DeviceToolCatalog.appProviderJson)))
-      suspend fun publishProviderState() {
-        if (!providerAccepted) return
-        val now = System.currentTimeMillis()
-        val foreground = appForeground && withContext(Dispatchers.Main.immediate) { DeviceLocation.isForeground() }
-        if (foreground == lastForeground && now - providerLastReport < 15_000) return
-        providerLastReport = now
-        lastForeground = foreground
-        socket.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", if (foreground) "foreground" else "background")))
-        socket.send(endpointFrame("provider.state.changed", JSONObject().put("localId", DeviceToolCatalog.appProviderId)
-          .put("catalogRevision", 1).put("sequence", ++providerSequence).put("validForMs", 30_000)
-          .put("reason", if (foreground) "ready" else "needs_foreground")))
-      }
-      var lastReceived = System.currentTimeMillis()
-      var lastPingSent = lastReceived
-      while (currentCoroutineContext().isActive) {
-        publishProviderState()
-        val received = withTimeoutOrNull(5_000) { events.receiveCatching() }
-        if (received == null) {
-          val now = System.currentTimeMillis()
-          val foreground = appForeground && withContext(Dispatchers.Main.immediate) { DeviceLocation.isForeground() }
-          val activeTimeout = if (foreground) foregroundTimeoutMs else backgroundTimeoutMs
-          if (now - lastReceived > activeTimeout) break
-          val pingInterval = if (foreground) 15_000L else 25_000L
-          if (now - lastPingSent >= pingInterval) {
-            lastPingSent = now
-            socket.send(frame("realtime.ping", JSONObject().put("availability", if (foreground) "foreground" else "background")))
-          }
-          continue
+        watchedRunTopic?.let { topic ->
+          val resumeCursor = cursorRegistry.snapshot(topic)?.cursor ?: watchedRunSeq
+          cursorRegistry.subscribe(topic, afterSeq = resumeCursor)
+          subscribe(socket, topic, resumeCursor)
         }
-        val raw = received.getOrNull() ?: break
-        lastReceived = System.currentTimeMillis()
-        val message = JSONObject(raw)
-        require(message.getInt("protocolVersion") == 2) { "INVALID_REALTIME_FRAME" }
-        when (message.getString("kind")) {
-          "browser.preview" -> browserPreviewMessages.emit(message.getJSONObject("payload"))
-          "endpoint.message" -> {
-            val inner = message.getJSONObject("payload")
-            require(inner.optInt("protocolVersion") == 3) { "INVALID_ENDPOINT_FRAME" }
-            when (inner.getString("type")) {
-              "provider.catalog.ack" -> {
-                val ack = inner.getJSONObject("payload")
-                providerAccepted = ack.optInt("revision") == 1 && ack.optBoolean("accepted")
+      }
+      notifySubscriptions()
+
+      established = true
+      connectedAtMs = clockMs()
+      emitPhase(TransportPhase.CONNECTED, null)
+
+      if (publishEnvironmentEnabled && bootstrap.supportsEnvironment) {
+        val contextClaim = claim!!
+        environmentJob = CoroutineScope(currentCoroutineContext()).launch { publishEnvironment(contextClaim) }
+      }
+      if (deviceTools != null) {
+        socket.send(endpointFrame("provider.catalog.replace", JSONObject(DeviceToolCatalog.appProviderJson)))
+      }
+
+      val outcome = coroutineScope {
+        val leaseResult = CompletableDeferred<AttemptResult>()
+
+        val stabilityJob = launch {
+          delay(BackoffPolicy.BACKOFF_RESET_AFTER_MS)
+          if (attemptGen == currentGeneration) onStabilityReached()
+        }
+
+        val eventsJob = launch {
+          var providerAccepted = false
+          var providerSequence = 0L
+          var providerLastReport = 0L
+          var lastForeground: Boolean? = null
+
+          suspend fun publishProviderState() {
+            if (!providerAccepted) return
+            val now = clockMs()
+            val foreground = appForeground && isAppForeground()
+            if (foreground == lastForeground && now - providerLastReport < 15_000L) return
+            providerLastReport = now
+            lastForeground = foreground
+            socket.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", if (foreground) "foreground" else "background")))
+            socket.send(
+              endpointFrame(
+                "provider.state.changed",
+                JSONObject()
+                  .put("localId", DeviceToolCatalog.appProviderId)
+                  .put("catalogRevision", 1)
+                  .put("sequence", ++providerSequence)
+                  .put("validForMs", 30_000)
+                  .put("reason", if (foreground) "ready" else "needs_foreground"),
+              ),
+            )
+          }
+
+          var lastReceived = clockMs()
+          var lastPingSent = lastReceived
+          while (isActive && attemptGen == currentGeneration) {
+            publishProviderState()
+            val received = withTimeoutOrNull(5_000L) { events.receiveCatching() }
+            if (received == null) {
+              val now = clockMs()
+              val foreground = appForeground && isAppForeground()
+              val activeTimeout = if (foreground) foregroundTimeoutMs else backgroundTimeoutMs
+              if (now - lastReceived > activeTimeout) {
+                leaseResult.complete(
+                  AttemptResult.Failed(
+                    established = true,
+                    connectedForMs = now - connectedAtMs,
+                    error = "REALTIME_HEARTBEAT_TIMEOUT",
+                  ),
+                )
+                break
               }
-              "tool.invoke" -> {
-                val request = inner.getJSONObject("payload")
-                val appReady = request.optString("toolName") == DeviceToolCatalog.appToolName && providerAccepted &&
-                  withContext(Dispatchers.Main.immediate) { DeviceLocation.isForeground() }
-                deviceTools?.invoke(request, appReady) { kind, payload -> socket.send(endpointFrame(kind, payload)) }
+              val pingInterval = if (foreground) 15_000L else 25_000L
+              if (now - lastPingSent >= pingInterval) {
+                lastPingSent = now
+                socket.send(frame("realtime.ping", JSONObject().put("availability", if (foreground) "foreground" else "background")))
               }
-              "tool.cancel" -> { val id = inner.getJSONObject("payload").getString("invocationId"); DeviceLocation.cancel(id); DevicePersonalTools.cancel(id) }
+              continue
+            }
+            val raw = received.getOrNull()
+            if (raw == null) {
+              val code = wsCloseCode.get()
+              val failure = wsFailureError.get()
+              val blocked = ConnectionStateMachine.classifyBlockedReason(failure, code)
+              if (blocked != null) {
+                leaseResult.complete(
+                  AttemptResult.Blocked(
+                    blocked,
+                    code?.let { "WS_$it" } ?: (failure?.message ?: blocked.name),
+                  ),
+                )
+              } else {
+                leaseResult.complete(
+                  AttemptResult.Failed(
+                    established = true,
+                    connectedForMs = clockMs() - connectedAtMs,
+                    error = failure?.message ?: "REALTIME_DISCONNECTED",
+                  ),
+                )
+              }
+              break
+            }
+            lastReceived = clockMs()
+            val message = JSONObject(raw)
+            require(message.getInt("protocolVersion") == 2) { "INVALID_REALTIME_FRAME" }
+            when (message.getString("kind")) {
+              "browser.preview" -> browserPreviewMessages.emit(message.getJSONObject("payload"))
+              "endpoint.message" -> {
+                val inner = message.getJSONObject("payload")
+                require(inner.optInt("protocolVersion") == 3) { "INVALID_ENDPOINT_FRAME" }
+                when (inner.getString("type")) {
+                  "provider.catalog.ack" -> {
+                    val ack = inner.getJSONObject("payload")
+                    providerAccepted = ack.optInt("revision") == 1 && ack.optBoolean("accepted")
+                  }
+                  "tool.invoke" -> {
+                    val request = inner.getJSONObject("payload")
+                    val appReady = request.optString("toolName") == DeviceToolCatalog.appToolName &&
+                      providerAccepted && isAppForeground()
+                    deviceTools?.invoke(request, appReady) { kind, payload -> socket.send(endpointFrame(kind, payload)) }
+                  }
+                  "tool.cancel" -> {
+                    val id = inner.getJSONObject("payload").getString("invocationId")
+                    DeviceLocation.cancel(id)
+                    DevicePersonalTools.cancel(id)
+                  }
+                }
+              }
+              "realtime.subscribed" -> {
+                val subPayload = message.getJSONObject("payload")
+                val topic = subPayload.getString("topic")
+                val cursor = subPayload.optLong("cursor", 0L)
+                val updated = synchronized(this@RealtimeClient) {
+                  val committed = cursorRegistry.markSubscribed(topic, cursor)
+                  if (committed && topic == watchedRunTopic) {
+                    watchedRunSeq = cursor
+                  }
+                  committed
+                }
+                if (updated) notifySubscriptions()
+              }
+              "realtime.event" -> {
+                val payload = message.getJSONObject("payload")
+                val topic = payload.getString("topic")
+                val seq = payload.optLong("seq", -1L)
+                val eventName = payload.getString("event")
+                val dataObj = payload.optJSONObject("data")
+                val snapshot = synchronized(this@RealtimeClient) { cursorRegistry.snapshot(topic) }
+                if (snapshot != null && (seq <= 0L || seq > snapshot.cursor)) {
+                  if (topic == "sessions" || topic == "gateway") {
+                    val applied = try {
+                      if (topic == "sessions" && eventName == "session.next-turn-suggestion.changed") {
+                        val conversationId = dataObj?.optString("conversationId").orEmpty()
+                        if (conversationId.isNotBlank()) onSuggestionChanged(conversationId)
+                      } else if (topic == "sessions" && eventName in conversationHistoryEvents) {
+                        val conversationId = dataObj?.optString("conversationId").orEmpty()
+                        if (conversationId.isNotBlank()) onTaskResult(conversationId)
+                      } else {
+                        onInvalidation(topic)
+                      }
+                      onTopicEventApplied(topic, eventName, dataObj)
+                    } catch (error: CancellationException) {
+                      throw error
+                    } catch (_: Throwable) {
+                      false
+                    }
+                    if (applied && seq > 0L && attemptGen == currentGeneration) {
+                      synchronized(this@RealtimeClient) {
+                        cursorRegistry.commit(topic, seq, snapshot.ownerGeneration)
+                      }
+                    }
+                  } else if (topic.startsWith("run:")) {
+                    val eligible = synchronized(this@RealtimeClient) {
+                      topic == watchedRunTopic && seq > watchedRunSeq && seq > snapshot.cursor
+                    }
+                    if (eligible) {
+                      val parsed = if (dataObj != null) RunStreamEvent.parse(topic, eventName, dataObj) else null
+                      if (parsed != null) {
+                        val applied = try {
+                          onRunEvent(parsed)
+                        } catch (error: CancellationException) {
+                          throw error
+                        } catch (_: Throwable) {
+                          false
+                        }
+                        if (applied && attemptGen == currentGeneration) {
+                          synchronized(this@RealtimeClient) {
+                            if (topic == watchedRunTopic &&
+                              cursorRegistry.commit(topic, seq, snapshot.ownerGeneration)) {
+                              watchedRunSeq = seq
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              "realtime.gap" -> {
+                val gap = message.getJSONObject("payload")
+                val topic = gap.getString("topic")
+                val recoverable = gap.optBoolean("recoverable")
+                val cached = hasCachedData(topic)
+                synchronized(this@RealtimeClient) {
+                  cursorRegistry.markGap(topic, recoverable = recoverable, hasCachedData = cached)
+                  if (!recoverable && topic == watchedRunTopic) {
+                    watchedRunSeq = 0L
+                  }
+                }
+                notifySubscriptions()
+                if (topic == "sessions") onSuggestionChanged(null)
+                onInvalidation(topic)
+                if (topic.startsWith("run:") && !recoverable) {
+                  synchronized(this@RealtimeClient) {
+                    if (topic == watchedRunTopic) {
+                      subscribe(socket, topic, null)
+                    }
+                  }
+                }
+              }
+              "realtime.error" -> {
+                val errPayload = message.getJSONObject("payload")
+                val code = errPayload.optString("code", "REALTIME_ERROR")
+                val errMsg = errPayload.optString("message")
+                val blocked = ConnectionStateMachine.classifyErrorCode(code)
+                if (blocked != null) {
+                  leaseResult.complete(AttemptResult.Blocked(blocked, code))
+                  break
+                }
+                val explicitTopic = errPayload.optString("topic").takeIf(String::isNotBlank)
+                val inferredTopic = explicitTopic
+                  ?: errMsg.substringAfter("Topic is not available: ", "").trim().takeIf(String::isNotBlank)
+                  ?: synchronized(this@RealtimeClient) { watchedRunTopic }
+                  ?: "sessions"
+                synchronized(this@RealtimeClient) {
+                  cursorRegistry.markError(inferredTopic, code, hasCachedData = hasCachedData(inferredTopic))
+                }
+                notifySubscriptions()
+              }
             }
           }
-          "realtime.event" -> {
-            val payload = message.getJSONObject("payload")
-            val topic = payload.getString("topic")
-            if (topic == "sessions" && payload.optString("event") == "session.next-turn-suggestion.changed") {
-              val conversationId = payload.optJSONObject("data")?.optString("conversationId").orEmpty()
-              if (conversationId.isNotBlank()) onSuggestionChanged(conversationId)
-            } else if (topic == "sessions" && payload.optString("event") in conversationHistoryEvents) {
-              val conversationId = payload.optJSONObject("data")?.optString("conversationId").orEmpty()
-              if (conversationId.isNotBlank()) onTaskResult(conversationId)
-            } else if (topic == "sessions" || topic == "gateway") onInvalidation(topic)
-            else if (topic.startsWith("run:")) {
-              val accepted = synchronized(this) {
-                val seq = payload.getLong("seq")
-                if (topic != watchedRunTopic || seq <= watchedRunSeq) false
-                else { watchedRunSeq = seq; true }
+        }
+
+        val signalMonitorJob = launch {
+          while (isActive && attemptGen == currentGeneration) {
+            when (val signal = signals.receive()) {
+              is RealtimeSignal.Disconnect -> {
+                leaseResult.complete(AttemptResult.Disconnected)
+                break
               }
-              if (accepted) RunStreamEvent.parse(topic, payload.getString("event"),
-                payload.getJSONObject("data"))?.let(onRunEvent)
-            }
-          }
-          "realtime.gap" -> {
-            val gap = message.getJSONObject("payload")
-            val topic = gap.getString("topic")
-            if (topic == "sessions") onSuggestionChanged(null)
-            onInvalidation(topic)
-            if (topic.startsWith("run:") && !gap.optBoolean("recoverable")) {
-              synchronized(this) {
-                if (topic == watchedRunTopic) {
-                  watchedRunSeq = 0
-                  subscribe(socket, topic, null)
+              is RealtimeSignal.Connect -> Unit
+              is RealtimeSignal.RetryNow -> {
+                when (
+                  probeWithSilentCheck(
+                    initialReason = WakeupReason.RETRY_REQUESTED,
+                    origin = origin,
+                    expectedGatewayId = profile.gatewayId,
+                    socket = socket,
+                    attemptGen = attemptGen,
+                    initialReportedNetwork = reportedNetwork,
+                    signalChannel = signals,
+                    onNetworkUpdated = { reportedNetwork = it },
+                    onAvailabilityUpdated = { appForeground = it },
+                  )
+                ) {
+                  ProbeOutcome.ALIVE -> onConnectionVerified()
+                  ProbeOutcome.DISCONNECTED -> {
+                    leaseResult.complete(AttemptResult.Disconnected)
+                    break
+                  }
+                  ProbeOutcome.SILENT, ProbeOutcome.FAILED, ProbeOutcome.TIMED_OUT -> {
+                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true))
+                    break
+                  }
+                }
+              }
+              is RealtimeSignal.NetworkChanged -> {
+                reportedNetwork = signal.status
+                when (
+                  probeWithSilentCheck(
+                    initialReason = WakeupReason.NETWORK_CHANGED,
+                    origin = origin,
+                    expectedGatewayId = profile.gatewayId,
+                    socket = socket,
+                    attemptGen = attemptGen,
+                    initialReportedNetwork = signal.status,
+                    signalChannel = signals,
+                    onNetworkUpdated = { reportedNetwork = it },
+                    onAvailabilityUpdated = { appForeground = it },
+                  )
+                ) {
+                  ProbeOutcome.ALIVE -> onConnectionVerified()
+                  ProbeOutcome.DISCONNECTED -> {
+                    leaseResult.complete(AttemptResult.Disconnected)
+                    break
+                  }
+                  ProbeOutcome.SILENT -> {
+                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true))
+                    break
+                  }
+                  ProbeOutcome.FAILED, ProbeOutcome.TIMED_OUT -> {
+                    if (ConnectionStateMachine.resolveNetworkStatus(reportedNetwork, origin) == NetworkStatus.OFFLINE) {
+                      leaseResult.complete(AttemptResult.NetworkOffline)
+                    } else {
+                      leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false))
+                    }
+                    break
+                  }
+                }
+              }
+              is RealtimeSignal.Wakeup -> {
+                if (signal.reason == WakeupReason.CREDENTIALS_CHANGED) {
+                  // HTTP token/credential changes never tear down a healthy live WebSocket.
+                  continue
+                }
+                appForeground = true
+                when (
+                  probeWithSilentCheck(
+                    initialReason = signal.reason,
+                    origin = origin,
+                    expectedGatewayId = profile.gatewayId,
+                    socket = socket,
+                    attemptGen = attemptGen,
+                    initialReportedNetwork = reportedNetwork,
+                    signalChannel = signals,
+                    onNetworkUpdated = { reportedNetwork = it },
+                    onAvailabilityUpdated = { appForeground = it },
+                  )
+                ) {
+                  ProbeOutcome.ALIVE -> onConnectionVerified()
+                  ProbeOutcome.DISCONNECTED -> {
+                    leaseResult.complete(AttemptResult.Disconnected)
+                    break
+                  }
+                  ProbeOutcome.SILENT -> {
+                    leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = true))
+                    break
+                  }
+                  ProbeOutcome.FAILED, ProbeOutcome.TIMED_OUT -> {
+                    if (ConnectionStateMachine.resolveNetworkStatus(reportedNetwork, origin) == NetworkStatus.OFFLINE) {
+                      leaseResult.complete(AttemptResult.NetworkOffline)
+                    } else {
+                      leaseResult.complete(AttemptResult.ReplaceNow(resetRetry = true, ignoreOffline = false))
+                    }
+                    break
+                  }
                 }
               }
             }
           }
-          "realtime.error" -> break
         }
+
+        val awaited = leaseResult.await()
+        stabilityJob.cancel()
+        eventsJob.cancel()
+        signalMonitorJob.cancel()
+        awaited
       }
-      throw IllegalStateException("REALTIME_DISCONNECTED")
+      return outcome
     } finally {
       environmentJob?.cancel()
-      DeviceLocation.cancelAll(); DevicePersonalTools.cancelAll()
-        claim = null
-      synchronized(this) { if (readySocket === socket) readySocket = null }
+      cancelDeviceInvocations()
+      claim = null
+      synchronized(this) {
+        if (readySocket === socket) readySocket = null
+        pendingProbe?.complete(false)
+        pendingProbe = null
+      }
+      if (established) {
+        cursorRegistry.markDisconnected(hasCachedData)
+        notifySubscriptions()
+      }
       socket.close(1000, "Closing")
       events.close()
+    }
+  }
+
+  private suspend fun probeWithSilentCheck(
+    initialReason: WakeupReason,
+    origin: String,
+    expectedGatewayId: String,
+    socket: WebSocket,
+    attemptGen: Long,
+    initialReportedNetwork: NetworkStatus,
+    signalChannel: Channel<RealtimeSignal>,
+    onNetworkUpdated: (NetworkStatus) -> Unit,
+    onAvailabilityUpdated: (Boolean) -> Unit,
+  ): ProbeOutcome {
+    val routeKind = ConnectionStateMachine.classifyRouteKind(origin)
+    var currentSpec = ProbePlan.specFor(initialReason, routeKind, initialReportedNetwork) ?: return ProbeOutcome.ALIVE
+    var toleratesMiss = currentSpec.toleratesMiss
+    var longResume = initialReason == WakeupReason.APPLICATION_ACTIVE_LONG
+
+    return coroutineScope {
+      val raceChannel = Channel<ProbeRaceEvent>(Channel.UNLIMITED)
+      var timeoutToken = 0
+      var timeoutJob: Job? = null
+      var probeAwaiterJob: Job? = null
+      var silentJob: Job? = null
+
+      fun scheduleTimeout(deadlineMs: Long) {
+        timeoutJob?.cancel()
+        val token = ++timeoutToken
+        val waitMs = (deadlineMs - clockMs()).coerceAtLeast(0L)
+        timeoutJob = launch {
+          delay(waitMs)
+          raceChannel.trySend(ProbeRaceEvent.TimedOut(token))
+        }
+      }
+
+      fun startPing(): Boolean {
+        probeAwaiterJob?.cancel()
+        val deferred = CompletableDeferred<Boolean>()
+        synchronized(this@RealtimeClient) {
+          if (attemptGen != currentGeneration || readySocket !== socket) return false
+          pendingProbe?.complete(false)
+          pendingProbe = deferred
+        }
+        val availability = if (appForeground) "foreground" else "background"
+        val sent = runCatching {
+          socket.send(endpointFrame("endpoint.availability_changed", JSONObject().put("availability", availability)))
+          socket.send(frame("realtime.ping", JSONObject().put("availability", availability)))
+        }.getOrDefault(false)
+        if (!sent) {
+          synchronized(this@RealtimeClient) { if (pendingProbe === deferred) pendingProbe = null }
+          return false
+        }
+        probeAwaiterJob = launch {
+          val ok = deferred.await()
+          raceChannel.trySend(ProbeRaceEvent.ProbeCompleted(ok))
+        }
+        return true
+      }
+
+      fun startSilentCheckIfNeeded(spec: ProbeSpec) {
+        if (!spec.runSilentSocketCheck || silentJob?.isActive == true) return
+        silentJob = launch {
+          val checkStartedAt = clockMs()
+          delay(ProbePlan.SILENT_SOCKET_CHECK_AFTER_MS)
+          val framesAtCheckStart = inboundFrames.get()
+          while (isActive && attemptGen == currentGeneration) {
+            val hostAnswered = runCatching {
+              withContext(ioDispatcher) {
+                hostGateway.request("/api/health", expectedGatewayId = expectedGatewayId)
+              }
+              true
+            }.getOrDefault(false)
+            if (hostAnswered) {
+              if (spec.silentFloorMs > 0L && !longResume) {
+                val elapsed = clockMs() - checkStartedAt
+                val remainingFloor = spec.silentFloorMs - elapsed
+                if (remainingFloor > 0L) delay(remainingFloor)
+              }
+              if (inboundFrames.get() == framesAtCheckStart) {
+                raceChannel.trySend(ProbeRaceEvent.SocketSilent)
+              }
+              break
+            }
+            delay(ProbePlan.SILENT_SOCKET_RECHECK_EVERY_MS)
+          }
+        }
+      }
+
+      if (!startPing()) {
+        return@coroutineScope ProbeOutcome.FAILED
+      }
+      var deadline = clockMs() + currentSpec.timeoutMs
+      scheduleTimeout(deadline)
+      startSilentCheckIfNeeded(currentSpec)
+
+      try {
+        while (isActive && attemptGen == currentGeneration) {
+          val step = select<ProbeLoopStep> {
+            raceChannel.onReceive { ProbeLoopStep.Event(it) }
+            signalChannel.onReceive { ProbeLoopStep.Signal(it) }
+          }
+          when (step) {
+            is ProbeLoopStep.Event -> when (val ev = step.event) {
+              is ProbeRaceEvent.ProbeCompleted -> {
+                return@coroutineScope if (ev.alive) ProbeOutcome.ALIVE else ProbeOutcome.FAILED
+              }
+              is ProbeRaceEvent.SocketSilent -> {
+                return@coroutineScope ProbeOutcome.SILENT
+              }
+              is ProbeRaceEvent.TimedOut -> {
+                if (ev.token != timeoutToken) continue
+                if (toleratesMiss) {
+                  toleratesMiss = false
+                  if (!startPing()) return@coroutineScope ProbeOutcome.FAILED
+                  deadline = clockMs() + currentSpec.timeoutMs
+                  scheduleTimeout(deadline)
+                } else {
+                  return@coroutineScope ProbeOutcome.TIMED_OUT
+                }
+              }
+            }
+            is ProbeLoopStep.Signal -> when (val sig = step.signal) {
+              is RealtimeSignal.Disconnect -> return@coroutineScope ProbeOutcome.DISCONNECTED
+              is RealtimeSignal.Connect -> Unit
+              is RealtimeSignal.RetryNow -> {
+                toleratesMiss = false
+                val nextSpec = ProbePlan.specFor(WakeupReason.RETRY_REQUESTED, routeKind)!!
+                currentSpec = nextSpec
+                startSilentCheckIfNeeded(nextSpec)
+                val nextDeadline = clockMs() + nextSpec.timeoutMs
+                if (nextDeadline < deadline) {
+                  deadline = nextDeadline
+                  scheduleTimeout(deadline)
+                }
+              }
+              is RealtimeSignal.NetworkChanged -> {
+                onNetworkUpdated(sig.status)
+                toleratesMiss = false
+                val nextSpec = ProbePlan.specFor(WakeupReason.NETWORK_CHANGED, routeKind, sig.status)!!
+                currentSpec = nextSpec
+                startSilentCheckIfNeeded(nextSpec)
+                val nextDeadline = clockMs() + nextSpec.timeoutMs
+                if (nextDeadline < deadline) {
+                  deadline = nextDeadline
+                  scheduleTimeout(deadline)
+                }
+              }
+              is RealtimeSignal.Wakeup -> {
+                if (sig.reason == WakeupReason.CREDENTIALS_CHANGED) continue
+                onAvailabilityUpdated(true)
+                val nextSpec = ProbePlan.specFor(sig.reason, routeKind) ?: continue
+                if (sig.reason != WakeupReason.APPLICATION_ACTIVE) toleratesMiss = false
+                if (sig.reason == WakeupReason.APPLICATION_ACTIVE_LONG) longResume = true
+                currentSpec = nextSpec
+                startSilentCheckIfNeeded(nextSpec)
+                val nextDeadline = clockMs() + nextSpec.timeoutMs
+                if (nextDeadline < deadline) {
+                  deadline = nextDeadline
+                  scheduleTimeout(deadline)
+                }
+              }
+            }
+          }
+        }
+        ProbeOutcome.FAILED
+      } finally {
+        timeoutJob?.cancel()
+        probeAwaiterJob?.cancel()
+        silentJob?.cancel()
+        synchronized(this@RealtimeClient) {
+          if (pendingProbe?.isCompleted == false) {
+            pendingProbe?.complete(false)
+          }
+          pendingProbe = null
+        }
+      }
     }
   }
 
@@ -384,51 +1446,99 @@ internal class RealtimeClient(
     var sequence = 0L
     var heartbeatSequence = 0L
     var nextReport = 0L
-    suspend fun request(path: String, body: JSONObject? = null): JSONObject = runInterruptible(Dispatchers.IO) {
-      val response = JSONObject(if (body == null) gateway.request(path) else gateway.request(path, "POST", body.toString()))
+    suspend fun request(path: String, body: JSONObject? = null): JSONObject = runInterruptible(ioDispatcher) {
+      val response = JSONObject(if (body == null) hostGateway.request(path) else hostGateway.request(path, "POST", body.toString()))
       require(response.optBoolean("ok")) { "CONTEXT_UNAVAILABLE" }
       response.getJSONObject("payload")
     }
     while (currentCoroutineContext().isActive && claim?.token == origin.token) {
       try {
         if (epoch == null) epoch = request("$root/endpoints/${java.net.URLEncoder.encode(origin.endpointId, "UTF-8")}").getString("connectionEpoch")
-        val foreground = withContext(Dispatchers.Main.immediate) { DeviceLocation.isForeground() }
-        request("$root/heartbeats", JSONObject().put("origin", origin.json()).put("heartbeat", JSONObject()
-          .put("connectionEpoch", epoch).put("sequence", ++heartbeatSequence)
-          .put("availability", if (foreground) "foreground" else "background")))
-        val now = System.currentTimeMillis()
+        val foreground = isAppForeground()
+        request(
+          "$root/heartbeats",
+          JSONObject().put("origin", origin.json()).put(
+            "heartbeat",
+            JSONObject()
+              .put("connectionEpoch", epoch)
+              .put("sequence", ++heartbeatSequence)
+              .put("availability", if (foreground) "foreground" else "background"),
+          ),
+        )
+        val now = clockMs()
         if (foreground && now >= nextReport) {
-          val values = JSONObject().put("environment.timezone", java.util.TimeZone.getDefault().id)
+          val values = JSONObject()
+            .put("environment.timezone", java.util.TimeZone.getDefault().id)
             .put("environment.locale", java.util.Locale.getDefault().toLanguageTag())
-          request("$root/reports", JSONObject().put("origin", origin.json()).put("report", JSONObject()
-            .put("version", 1).put("reportId", UUID.randomUUID().toString()).put("connectionEpoch", epoch)
-            .put("sequence", ++sequence).put("baseRevision", JSONObject.NULL).put("mode", "full")
-            .put("capturedAt", now).put("values", values)))
-          nextReport = now + 60_000
+          request(
+            "$root/reports",
+            JSONObject().put("origin", origin.json()).put(
+              "report",
+              JSONObject()
+                .put("version", 1)
+                .put("reportId", UUID.randomUUID().toString())
+                .put("connectionEpoch", epoch)
+                .put("sequence", ++sequence)
+                .put("baseRevision", JSONObject.NULL)
+                .put("mode", "full")
+                .put("capturedAt", now)
+                .put("values", values),
+            ),
+          )
+          nextReport = now + 60_000L
         }
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) { epoch = null; nextReport = 0L }
-      delay(15_000)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        epoch = null
+        nextReport = 0L
+      }
+      delay(15_000L)
     }
   }
 
-  private fun endpointHello(principalId: String, endpointId: String, displayName: String, supportsDeviceTools: Boolean, supportsLocationTools: Boolean, supportsPersonalTools: Boolean, supportsExtendedTools: Boolean): JSONObject {
-    val unsigned = JSONObject().put("appVersion", "1.0").put("availability", if (appForeground) "foreground" else "background")
-      .put("connectionInstanceId", UUID.randomUUID().toString()).put("displayName", displayName)
-      .put("endpointId", endpointId).put("kind", "mobile").put("nonce", UUID.randomUUID().toString())
-      .put("platform", "android").put("principalId", principalId).put("signedAt", System.currentTimeMillis())
+  private fun endpointHello(
+    principalId: String,
+    endpointId: String,
+    displayName: String,
+    supportsDeviceTools: Boolean,
+    supportsLocationTools: Boolean,
+    supportsPersonalTools: Boolean,
+    supportsExtendedTools: Boolean,
+  ): JSONObject {
+    val unsigned = JSONObject()
+      .put("appVersion", "1.0")
+      .put("availability", if (appForeground) "foreground" else "background")
+      .put("connectionInstanceId", UUID.randomUUID().toString())
+      .put("displayName", displayName)
+      .put("endpointId", endpointId)
+      .put("kind", "mobile")
+      .put("nonce", UUID.randomUUID().toString())
+      .put("platform", "android")
+      .put("principalId", principalId)
+      .put("signedAt", clockMs())
       .put("tools", if (supportsDeviceTools) deviceTools?.catalog(supportsLocationTools, supportsPersonalTools, supportsExtendedTools) ?: JSONArray() else JSONArray())
     val canonical = canonicalEndpointJson(unsigned)
-    return unsigned.put("signature", identity.sign(canonical))
+    return unsigned.put("signature", signPayload(canonical))
   }
 
-  private fun endpointFrame(kind: String, payload: JSONObject): String = frame("endpoint.message", JSONObject()
-    .put("protocolVersion", 3).put("messageId", UUID.randomUUID().toString()).put("type", kind)
-    .put("sentAt", System.currentTimeMillis()).put("payload", payload))
+  private fun endpointFrame(kind: String, payload: JSONObject): String = frame(
+    "endpoint.message",
+    JSONObject()
+      .put("protocolVersion", 3)
+      .put("messageId", UUID.randomUUID().toString())
+      .put("type", kind)
+      .put("sentAt", clockMs())
+      .put("payload", payload),
+  )
 
-  private fun frame(kind: String, payload: JSONObject): String = JSONObject().put("protocolVersion", 2)
-    .put("messageId", UUID.randomUUID().toString()).put("kind", kind)
-    .put("sentAt", System.currentTimeMillis()).put("payload", payload).toString()
+  private fun frame(kind: String, payload: JSONObject): String = JSONObject()
+    .put("protocolVersion", 2)
+    .put("messageId", UUID.randomUUID().toString())
+    .put("kind", kind)
+    .put("sentAt", clockMs())
+    .put("payload", payload)
+    .toString()
 }
 
 private fun canonicalEndpointJson(value: Any?): String = when (value) {
