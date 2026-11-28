@@ -71,6 +71,7 @@ import { buildComposerDraftSeed, newChatHrefForProject } from '@/features/chat/s
 import { ChatTimelinePanel } from '@/features/chat/timeline/chat-timeline-panel';
 import { ChatTimelineRail } from '@/features/chat/timeline/chat-timeline-rail';
 import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
+import { SecretRequestCard } from '@/features/chat/secrets/secret-request-card';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -165,7 +166,7 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
 
   const taskId = boundTaskId?.trim() || null;
   const { data: taskDetail } = useTaskDetail(taskId ?? '');
-  const { auth, session, messages: msgSlice, timeline, stream, followUp, clarify, agents } = useChatSession({
+  const { auth, session, messages: msgSlice, timeline, stream, followUp, clarify, secretRequests, agents } = useChatSession({
     fixedConversationId: conversationId,
     taskId: taskId ?? undefined,
     personal,
@@ -245,8 +246,29 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
   });
   const musicTimeline = useChatMusicGeneration(videoConversationId, language, stream.streaming || stream.sending, msgSlice.items);
   const imageTimeline = useChatImageGeneration(videoConversationId, language, stream.streaming || stream.sending, msgSlice.items);
-  const chatTimelineEntries = useMemo(() => [...(automationTimelineEntries ?? []), ...videoGeneration.timelineEntries, ...musicTimeline, ...imageTimeline],
-    [automationTimelineEntries, videoGeneration.timelineEntries, musicTimeline, imageTimeline]);
+  const secretTimelineEntries = useMemo<ChatTimelineEntry[]>(() => {
+    if (!secretRequests.answered.length) return [];
+    const respondNoop = async () => ({ ok: true as const });
+    return secretRequests.answered.map((request) => {
+      const afterMessageIndex = msgSlice.items.findLastIndex(
+        (message) => message.role === 'assistant' && message.turnId === request.runId,
+      );
+      return {
+        id: `secret-request:${request.requestId}`,
+        timestamp: request.updatedAt || request.createdAt,
+        ...(afterMessageIndex >= 0 ? { afterMessageIndex } : {}),
+        content: (
+          <SecretRequestCard
+            request={request}
+            labels={m.chat.secretRequest}
+            onSubmit={respondNoop}
+          />
+        ),
+      };
+    });
+  }, [secretRequests.answered, m.chat.secretRequest, msgSlice.items]);
+  const chatTimelineEntries = useMemo(() => [...(automationTimelineEntries ?? []), ...videoGeneration.timelineEntries, ...musicTimeline, ...imageTimeline, ...secretTimelineEntries],
+    [automationTimelineEntries, videoGeneration.timelineEntries, musicTimeline, imageTimeline, secretTimelineEntries]);
   const mediaSource = personalSourceTurnId?.startsWith('music-generation:') || personalSourceTurnId?.startsWith('video-generation:') || personalSourceTurnId?.startsWith('image-generation:');
   const mediaSourceIndex = mediaSource ? chatTimelineEntries.findIndex(entry => entry.id === personalSourceTurnId) : -1;
   const { draft: pendingVideoDraft, confirmDraft: confirmVideoDraft } = videoGeneration;
@@ -1536,6 +1558,17 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
                 onAgentDecide={clarify.letAgentDecideClarification}
                 onCancel={clarify.cancelClarification}
               />
+              {!readOnly ? secretRequests.pending.map((request) => (
+                <SecretRequestCard
+                  key={request.requestId}
+                  request={request}
+                  submitting={Boolean(secretRequests.submittingById[request.requestId])}
+                  submitError={secretRequests.errorsById[request.requestId] ?? null}
+                  labels={m.chat.secretRequest}
+                  onSubmit={(payload) => secretRequests.respond(request.requestId, payload)}
+                  onClearError={secretRequests.clearError}
+                />
+              )) : null}
               {latestConversationPlan ? (
                 <ConversationPlanDock
                   plan={latestConversationPlan.plan}
@@ -1562,7 +1595,7 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
               ) : null}
               <ReadAloudDock />
               <DeviceInteractionPanel conversationId={session.conversationId} active={stream.streaming || stream.sending} />
-              <div className={cn(clarify.clarifyPrompt && 'opacity-55 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100')}>
+              <div className={cn((clarify.clarifyPrompt || (!readOnly && secretRequests.pending.length > 0)) && 'opacity-55 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100')}>
               <ChatComposer
                 personal={personal}
                 addActions={!readOnly && (videoAvailable || Boolean(window.electronAPI?.screenshot)) ? {

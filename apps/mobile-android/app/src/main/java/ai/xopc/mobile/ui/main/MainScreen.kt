@@ -9,6 +9,7 @@ import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.gateway.ConversationAgent
 import ai.xopc.mobile.gateway.ConversationHistoryScope
 import ai.xopc.mobile.gateway.ClarificationCommand
+import ai.xopc.mobile.gateway.SecretSubmission
 
 import ai.xopc.mobile.gateway.ComposerPaletteItem
 import ai.xopc.mobile.gateway.ProgressTaskEdit
@@ -69,6 +70,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
@@ -644,8 +647,20 @@ internal fun MainScreen(
   onColorSchemeChange: (String) -> Unit = {},
   language: String = "system",
   onLanguageChange: (String) -> Unit = {},
+  onRespondToSecretRequest: (suspend (String, SecretSubmission) -> Boolean)? = null,
+  onClearSecretRequestError: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
+  val gatewayVm: GatewayViewModel? =
+    if ((onRespondToSecretRequest == null || onClearSecretRequestError == null) &&
+      mobilePush != null && LocalViewModelStoreOwner.current != null
+    ) viewModel() else null
+  val resolvedRespondToSecretRequest: suspend (String, SecretSubmission) -> Boolean =
+    onRespondToSecretRequest ?: { requestId, submission ->
+      gatewayVm?.respondToSecretRequest(requestId, submission) ?: false
+    }
+  val resolvedClearSecretRequestError: () -> Unit =
+    onClearSecretRequestError ?: { gatewayVm?.clearSecretRequestError() }
   val copyLabel = stringResource(R.string.assistant_copy)
   val activity = context as? Activity
   val latestPair by rememberUpdatedState(onPair)
@@ -957,6 +972,8 @@ internal fun MainScreen(
     appearanceMode = appearanceMode, onAppearanceModeChange = onAppearanceModeChange,
     colorScheme = colorScheme, onColorSchemeChange = onColorSchemeChange,
     language = language, onLanguageChange = onLanguageChange,
+    onRespondToSecretRequest = resolvedRespondToSecretRequest,
+    onClearSecretRequestError = resolvedClearSecretRequestError,
     modifier = modifier)
   }
   if (pairingScannerOpen) PairingQrScannerDialog(onDetected = { invitation ->
@@ -1209,6 +1226,8 @@ internal fun MainContent(
   onColorSchemeChange: (String) -> Unit = {},
   language: String = "system",
   onLanguageChange: (String) -> Unit = {},
+  onRespondToSecretRequest: suspend (String, SecretSubmission) -> Boolean = { _, _ -> false },
+  onClearSecretRequestError: () -> Unit = {},
   navState: MobileTabNavState = rememberMobileTabNavState(selectedTab?.toNavSnapshot() ?: MobileNavSnapshot()),
   modifier: Modifier = Modifier,
 ) {
@@ -1962,6 +1981,7 @@ internal fun MainContent(
             onOpen = { closeKeyboard(); taskDetailsOpen = true },
             modifier = Modifier.align(Alignment.Start).padding(start = 16.dp))
           val activeClarification = activeChatConnection.clarification
+          val activeSecretRequest = activeChatConnection.activeSecretRequest
           if (activeClarification != null) {
             ClarificationCard(
               activeClarification,
@@ -1969,6 +1989,15 @@ internal fun MainContent(
               activeChatConnection.clarificationError,
               onRespondToClarification,
               Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+          } else if (activeSecretRequest != null) {
+            SecretRequestCard(
+              request = activeSecretRequest,
+              submitting = activeChatConnection.secretRequestBusy,
+              error = activeChatConnection.secretRequestError,
+              onRespond = onRespondToSecretRequest,
+              onClearError = onClearSecretRequestError,
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             )
           } else MainBottomSurface("assistant-bottom-surface", assistantActionsOpen) {
             AssistantComposer(activeChatConnection, assistantComposerValue, { value ->
@@ -3845,12 +3874,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val bottomChromePx = with(density) { (bottomChromeHeight + bottomGap).roundToPx() }
   val latestLabelGapPx = with(density) { 24.dp.roundToPx() }
   val latestMarkerPx = with(density) { 1.dp.roundToPx() }
+  val answeredSecrets = remember(connection.secretRequests) {
+    connection.secretRequests.filter { !it.isPending }
+  }
   val showPersonalWaiting = isPersonalChat && (connection.sending || connection.activeRunId != null) && !connection.runError &&
-    connection.clarification == null && !connection.liveMessages.any { it.answerConfirmed && it.text.isNotBlank() }
+    connection.clarification == null && connection.activeSecretRequest == null &&
+    !connection.liveMessages.any { it.answerConfirmed && it.text.isNotBlank() }
   val hasUnanchoredMedia = generatedCards.containsKey("")
   val leadingRows = if (connection.historyBefore != null) 1 else 0
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
-    (if (showStagedProgress || showPersonalWaiting) 1 else 0)
+    (if (showStagedProgress || showPersonalWaiting) 1 else 0) + answeredSecrets.size
   var lastTranscript by readingPosition.transcriptId
   LaunchedEffect(connection.historyTranscriptId) {
     val transcript = connection.historyTranscriptId ?: return@LaunchedEffect
@@ -4055,6 +4088,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       if (connection.historyLoading && displayMessages.isEmpty()) {
         Box(modifier = Modifier.weight(1f).padding(top = headerClearance)) { AssistantHistorySkeleton() }
       } else if (!connection.historyLoading && displayMessages.isEmpty() && generatedCards.isEmpty() &&
+        answeredSecrets.isEmpty() &&
         connection.historyBefore == null && connection.activeRunId == null &&
         connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress) {
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()
@@ -4359,12 +4393,22 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         if (showStagedProgress) {
           item(key = "assistant-waiting") {
             AssistantStagesView(progress = connection.runProgress, answerStarted = answerStarted,
-              connected = connection.realtimeStatus == "connected", paused = connection.clarification != null)
+              connected = connection.realtimeStatus == "connected",
+              paused = connection.clarification != null || connection.activeSecretRequest != null)
           }
         } else if (showPersonalWaiting) {
           item(key = "assistant-waiting") {
             AssistantWaitingBubble(connected = connection.realtimeStatus == "connected")
           }
+        }
+        items(answeredSecrets, key = { "secret-request-${it.requestId}" }) { secretRequest ->
+          SecretRequestCard(
+            request = secretRequest,
+            submitting = false,
+            error = null,
+            onRespond = { _, _ -> false },
+            modifier = Modifier.fillMaxWidth(),
+          )
         }
         if (!isPersonalChat && connection.handoffs.isNotEmpty()) {
           val latestHandoff = connection.handoffs.last()
@@ -4690,7 +4734,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }
   if (taskHeader) taskChrome({ onMessageSearchOpenChange(true) }, { optionsOpen = true })
-  if (showConnectionWait && connection.clarification == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
+  if (showConnectionWait && connection.clarification == null && connection.activeSecretRequest == null) Box(modifier = Modifier.align(Alignment.BottomCenter)
     .padding(start = 16.dp, end = 16.dp, bottom = bottomChromeHeight + 8.dp)) {
     ConnectionWaitCard(connection.connectionWait, onRefreshConnectionWait, onConnectionWaitAction)
   }

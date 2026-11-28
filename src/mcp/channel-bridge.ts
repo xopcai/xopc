@@ -163,11 +163,19 @@ export class XopcChannelBridge {
     }
   }
 
-  async readMessages(conversationId: string, limit: number): Promise<Array<Record<string, unknown>>> {
+  async readMessages(
+    conversationId: string,
+    limit: number,
+    options?: { includeToolDetails?: boolean },
+  ): Promise<Array<Record<string, unknown>>> {
     const client = this.client!;
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (options?.includeToolDetails) {
+      query.set('includeToolDetails', '1');
+    }
     const payload = await client.getJson<{
       messages?: Array<Record<string, unknown>>;
-    }>(`/api/sessions/${encodeURIComponent(conversationId)}/messages?limit=${limit}`);
+    }>(`/api/sessions/${encodeURIComponent(conversationId)}/messages?${query.toString()}`);
     return payload.messages ?? [];
   }
 

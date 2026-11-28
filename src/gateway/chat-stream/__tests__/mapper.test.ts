@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ChatStreamMapper } from '../mapper.js';
 import { createPetFeedback } from '../pet-feedback.js';
@@ -791,5 +791,81 @@ describe('ChatStreamMapper', () => {
       },
     });
     expect(JSON.stringify(events[0])).toContain('Tool result truncated for realtime delivery');
+  });
+
+  it('unwraps partialResult.content and partialResult.text in mapToolUpdate without toolOutputHub', () => {
+    const m = mapper();
+    m.map({ type: 'message_start', message: { role: 'assistant', content: [] } });
+    m.map({ type: 'tool_execution_start', toolCallId: 'tc-mcp', toolName: 'mcp_query', args: { q: 'dump' } });
+
+    const contentEvents = m.map({
+      type: 'tool_execution_update',
+      toolCallId: 'tc-mcp',
+      toolName: 'mcp_query',
+      partialResult: { content: [{ type: 'text', text: 'MCP-PARTIAL-DELTA\n' }] },
+    });
+    expect(contentEvents).toHaveLength(1);
+    expect(contentEvents[0]).toMatchObject({
+      type: 'tool_update',
+      payload: {
+        toolCallId: 'tc-mcp',
+        toolName: 'mcp_query',
+        textDelta: 'MCP-PARTIAL-DELTA\n',
+      },
+    });
+
+    const textEvents = m.map({
+      type: 'tool_execution_update',
+      toolCallId: 'tc-mcp',
+      toolName: 'mcp_query',
+      partialResult: { text: 'MCP-TEXT-DELTA\n' },
+    });
+    expect(textEvents).toHaveLength(1);
+    expect(textEvents[0]).toMatchObject({
+      type: 'tool_update',
+      payload: {
+        toolCallId: 'tc-mcp',
+        textDelta: 'MCP-TEXT-DELTA\n',
+      },
+    });
+  });
+
+  it('forwards unwrapped partialResult.content and partialResult.text to toolOutputHub in mapToolUpdate', () => {
+    const append = vi.fn();
+    const finish = vi.fn();
+    const m = new ChatStreamMapper({
+      runId: 'run-hub',
+      conversationId: 'sk',
+      channel: 'webchat',
+      toolOutputHub: { append, finish },
+    });
+    m.map({ type: 'message_start', message: { role: 'assistant', content: [] } });
+    m.map({ type: 'tool_execution_start', toolCallId: 'tc-mcp-hub', toolName: 'mcp_query', args: { q: 'dump' } });
+
+    const events = m.map({
+      type: 'tool_execution_update',
+      toolCallId: 'tc-mcp-hub',
+      toolName: 'mcp_query',
+      partialResult: { content: [{ type: 'text', text: 'MCP-PARTIAL-DELTA\n' }] },
+    });
+    expect(events).toEqual([]);
+    expect(append).toHaveBeenCalledWith({
+      runId: 'run-hub',
+      toolCallId: 'tc-mcp-hub',
+      chunk: 'MCP-PARTIAL-DELTA\n',
+    });
+
+    const textEvents = m.map({
+      type: 'tool_execution_update',
+      toolCallId: 'tc-mcp-hub',
+      toolName: 'mcp_query',
+      partialResult: { text: 'MCP-TEXT-DELTA\n' },
+    });
+    expect(textEvents).toEqual([]);
+    expect(append).toHaveBeenCalledWith({
+      runId: 'run-hub',
+      toolCallId: 'tc-mcp-hub',
+      chunk: 'MCP-TEXT-DELTA\n',
+    });
   });
 });

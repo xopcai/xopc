@@ -6,7 +6,11 @@ import { COMPUTER_DESCRIPTOR, REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/compute
 import {
   ENDPOINT_CONTACT_OUTPUT_SCHEMA,
   ENDPOINT_TEXT_OUTPUT_SCHEMA,
+  endpointArtifactExportDescriptor,
+  endpointArtifactImportDescriptor,
   endpointHelloPayloadSchema,
+  sandboxCommandDescriptor,
+  sandboxWorkspaceDescriptor,
 } from '@xopcai/endpoint-tools-protocol';
 
 import { EndpointToolPolicy } from '../policy.js';
@@ -173,5 +177,50 @@ describe('EndpointToolPolicy', () => {
     };
     expect(() => policy.evaluate(calendarDescriptor, 'background')).toThrow('Endpoint is not in the foreground');
     expect(policy.evaluate(calendarDescriptor, 'background', { allowBackground: true })).toEqual({ confirmationRequired: false });
+  });
+
+  it('admits sandbox isolated-compute and artifact tools while blocking personal endpoints from sandbox quotas', () => {
+    const sbCommand = sandboxCommandDescriptor();
+    const sbWrite = sandboxWorkspaceDescriptor('write');
+    const sbExport = endpointArtifactExportDescriptor('sandbox');
+    const desktopImport = endpointArtifactImportDescriptor('desktop');
+
+    expect(() => policy.validateDescriptor('sandbox', sbCommand)).not.toThrow();
+    expect(() => policy.validateDescriptor('sandbox', sbWrite)).not.toThrow();
+    expect(() => policy.validateDescriptor('sandbox', sbExport)).not.toThrow();
+    expect(() => policy.validateDescriptor('desktop', desktopImport)).not.toThrow();
+
+    expect(policy.evaluate(sbCommand, 'background')).toEqual({ confirmationRequired: false });
+    expect(policy.evaluate(desktopImport, 'foreground')).toEqual({ confirmationRequired: true });
+    expect(() => policy.evaluate(desktopImport, 'background')).toThrow('Endpoint is not in the foreground');
+
+    expect(() => policy.validateDescriptor('desktop', {
+      ...desktopImport,
+      policyId: 'sandbox.isolated-compute',
+      confirmation: 'never',
+      requiresForeground: false,
+      sensitivity: 'public',
+    })).toThrow('cannot use sandbox policy on desktop');
+
+    expect(() => policy.validateDescriptor('desktop', {
+      ...desktopImport,
+      maxConcurrency: 8,
+    })).toThrow('exceeds personal endpoint concurrency or timeout limits');
+
+    const bridgeExport = endpointArtifactExportDescriptor('bridge');
+    const bridgeImport = endpointArtifactImportDescriptor('bridge');
+    const mobileExport = endpointArtifactExportDescriptor('mobile');
+    expect(() => policy.validateDescriptor('bridge', bridgeExport)).not.toThrow();
+    expect(() => policy.validateDescriptor('bridge', bridgeImport)).not.toThrow();
+    expect(() => policy.validateDescriptor('mobile', mobileExport)).not.toThrow();
+    expect(policy.evaluate(bridgeExport, 'background')).toEqual({ confirmationRequired: false });
+    expect(policy.evaluate(mobileExport, 'foreground')).toEqual({ confirmationRequired: true });
+    expect(() => policy.evaluate(mobileExport, 'background')).toThrow('Endpoint is not in the foreground');
+    expect(() => policy.validateDescriptor('mobile', {
+      ...mobileExport,
+      policyId: 'bridge.authorized-artifact',
+      confirmation: 'never',
+      requiresForeground: false,
+    })).toThrow('cannot use bridge artifact policy on mobile');
   });
 });

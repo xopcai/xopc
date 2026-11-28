@@ -17,6 +17,7 @@ import { runProcess } from '../../process/run-process.js';
 import { classifyVerificationCommand } from '../coding/verification-command.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 import { getEmbeddedCommandYieldSignal } from '../embedded/runs.js';
+import { redactSensitiveOutput } from '../../utils/logger/redact.js';
 
 const DEFAULT_MAX_OUTPUT_CHARS = 50_000;
 
@@ -234,7 +235,7 @@ export function createExecCommandTool(
         return {
           content: [{ type: 'text', text }],
           details: {
-            command,
+            command: redactSensitiveOutput(command),
             cwd: requestedCwd,
             status: 'blocked',
             exitCode: null,
@@ -261,7 +262,7 @@ export function createExecCommandTool(
         const syntax = await runProcess({ program: '/bin/sh', args: ['-n', '-c', command], cwd: policy.effectiveCwd,
           env: policy.sanitizedEnv, timeoutMs: 5000, maxOutputBytes: 8000, signal, terminationPolicy: 'tree' });
         if (syntax.exitCode !== 0) {
-          const details: ExecCommandDetails = { command, cwd: policy.effectiveCwd, status: syntax.timedOut ? 'timed_out' : 'failed',
+          const details: ExecCommandDetails = { command: redactSensitiveOutput(command), cwd: policy.effectiveCwd, status: syntax.timedOut ? 'timed_out' : 'failed',
             exitCode: syntax.exitCode, durationMs: performance.now() - started, timedOut: syntax.timedOut,
             truncated: false, outputBytes: Buffer.byteLength(syntax.stderr), totalOutputBytes: Buffer.byteLength(syntax.stderr),
             captureTruncated: syntax.outputTruncated, stdout: '', stderr: syntax.stderr, aggregatedOutput: syntax.stderr,
@@ -295,7 +296,7 @@ export function createExecCommandTool(
         timeoutMs, maxOutputChars, signal,
         snapshot: true,
         onOutput: (stream, delta) => forwardOutput?.({ content: [],
-          details: { kind: 'command_output_delta', command, cwd: policy.effectiveCwd, stream, delta } }),
+          details: { kind: 'command_output_delta', command: redactSensitiveOutput(command), cwd: policy.effectiveCwd, stream, delta } }),
       });
       try {
         do {

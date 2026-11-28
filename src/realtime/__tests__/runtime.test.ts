@@ -562,4 +562,386 @@ describe('RealtimeRuntime', () => {
     }
   });
 
+  it('bypasses tool_update/command_output_delta to ToolOutputHub, enforces scope, negotiates perMessageDeflate, and preserves monotonic seq on re-subscribe', async () => {
+    runtime = new RealtimeRuntime();
+    server = createServer();
+    server.on('upgrade', (request, connection, head) => runtime!.handleUpgrade(request, connection, head));
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing address');
+
+    const deniedTicket = runtime.tickets.issue('no-scope', 'web', {
+      principalId: 'guest',
+      scopes: ['gateway.status'],
+    }).ticket;
+    const deniedSocket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
+    await waitForOpen(deniedSocket);
+    const deniedMessages = collectMessages(deniedSocket);
+    deniedSocket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.hello',
+      sentAt: Date.now(),
+      payload: {
+        ticket: deniedTicket,
+        clientId: 'no-scope',
+        clientKind: 'web',
+        subscriptions: [{ topic: 'tool-output:run-bypass:tc-1' }],
+      },
+    }));
+    await expect(deniedMessages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+    await expect(deniedMessages.next()).resolves.toMatchObject({
+      kind: 'realtime.error',
+      payload: { code: 'FORBIDDEN_TOPIC' },
+    });
+    deniedSocket.close();
+
+    const issued = runtime.tickets.issue('web-client', 'web', {
+      principalId: 'owner',
+      scopes: ['agents.run', 'sessions.read'],
+    });
+    socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`, { perMessageDeflate: true });
+    await waitForOpen(socket);
+    expect(socket.extensions).toContain('permessage-deflate');
+    const messages = collectMessages(socket);
+
+    const runFrames: Array<{ event: string; seq: number }> = [];
+    runtime.broker.subscribe('run:run-bypass', 0, (ev) => {
+      runFrames.push({ event: ev.payload.event, seq: ev.payload.seq });
+    });
+
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.hello',
+      sentAt: Date.now(),
+      payload: {
+        ticket: issued.ticket,
+        clientId: 'web-client',
+        clientKind: 'web',
+        subscriptions: [{ topic: 'run:run-bypass', afterSeq: 0 }],
+      },
+    }));
+    await expect(messages.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+    await expect(messages.next()).resolves.toMatchObject({ kind: 'realtime.subscribed', payload: { topic: 'run:run-bypass' } });
+
+    // Publish exec_command tool_update + command_output_delta: both bypass run:run-bypass and deduplicate.
+    runtime.broker.publish('run:run-bypass', 'tool_start', {
+      type: 'tool_start',
+      runId: 'run-bypass',
+      payload: { toolCallId: 'tc-1', toolName: 'exec_command' },
+    });
+    runtime.broker.publish('run:run-bypass', 'tool_update', {
+      type: 'tool_update',
+      runId: 'run-bypass',
+      payload: {
+        toolCallId: 'tc-1',
+        toolName: 'exec_command',
+        textDelta: 'line-1\n',
+        details: { kind: 'command_output_delta', stream: 'stdout', delta: 'line-1\n' },
+      },
+    });
+    runtime.broker.publish('run:run-bypass', 'command_output_delta', {
+      type: 'command_output_delta',
+      runId: 'run-bypass',
+      payload: { toolCallId: 'tc-1', stream: 'stdout', delta: 'line-1\n' },
+    });
+    runtime.broker.publish('run:run-bypass', 'tool_end', {
+      type: 'tool_end',
+      runId: 'run-bypass',
+      payload: {
+        toolCallId: 'tc-1',
+        toolName: 'exec_command',
+        status: 'success',
+        result: { text: 'line-1\nline-2\n' },
+      },
+    });
+
+    // Only tool_start (seq 1) and tool_end (seq 2) crossed run:run-bypass!
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.event',
+      payload: { topic: 'run:run-bypass', seq: 1, event: 'tool_start' },
+    });
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.event',
+      payload: { topic: 'run:run-bypass', seq: 2, event: 'tool_end' },
+    });
+    expect(runFrames).toEqual([
+      { event: 'tool_start', seq: 1 },
+      { event: 'tool_end', seq: 2 },
+    ]);
+
+    // Subscribe -> unsubscribe -> re-subscribe to a live tool-output topic and verify monotonic seq.
+    runtime.broker.publish('run:run-bypass', 'tool_update', {
+      type: 'tool_update',
+      runId: 'run-bypass',
+      payload: { toolCallId: 'tc-live', toolName: 'mcp_tool', textDelta: 'chunk-A\n' },
+    });
+
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.subscribe',
+      sentAt: Date.now(),
+      payload: { subscriptions: [{ topic: 'tool-output:run-bypass:tc-live' }] },
+    }));
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.subscribed',
+      payload: { topic: 'tool-output:run-bypass:tc-live', cursor: 0 },
+    });
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.event',
+      payload: {
+        topic: 'tool-output:run-bypass:tc-live',
+        seq: 1,
+        event: 'tool_output_frame',
+        data: { kind: 'replace', text: 'chunk-A\n', running: true },
+      },
+    });
+
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.unsubscribe',
+      sentAt: Date.now(),
+      payload: { topics: ['tool-output:run-bypass:tc-live'] },
+    }));
+
+    runtime.broker.publish('run:run-bypass', 'tool_update', {
+      type: 'tool_update',
+      runId: 'run-bypass',
+      payload: { toolCallId: 'tc-live', toolName: 'mcp_tool', textDelta: 'chunk-B\n' },
+    });
+
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.subscribe',
+      sentAt: Date.now(),
+      payload: { subscriptions: [{ topic: 'tool-output:run-bypass:tc-live' }] },
+    }));
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.subscribed',
+      payload: { topic: 'tool-output:run-bypass:tc-live', cursor: 0 },
+    });
+    await expect(messages.next()).resolves.toMatchObject({
+      kind: 'realtime.event',
+      payload: {
+        topic: 'tool-output:run-bypass:tc-live',
+        seq: 1,
+        event: 'tool_output_frame',
+        data: { kind: 'replace', text: 'chunk-A\nchunk-B\n', running: true },
+      },
+    });
+  });
+
+  it('scopes toolOutputSequences per connection without cross-client interleaving', async () => {
+    runtime = new RealtimeRuntime();
+    server = createServer();
+    server.on('upgrade', (request, connection, head) => {
+      if (!runtime!.handleUpgrade(request, connection, head)) connection.destroy();
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing test address');
+
+    const topic = 'tool-output:run-isolated:tc-1';
+    const ticketA = runtime.tickets.issue('client-a', 'web', { principalId: 'owner', scopes: ['sessions.read'] });
+    const ticketB = runtime.tickets.issue('client-b', 'web', { principalId: 'owner', scopes: ['sessions.read'] });
+
+    const wsA = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
+    const wsB = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
+    await Promise.all([waitForOpen(wsA), waitForOpen(wsB)]);
+    const msgA = collectMessages(wsA);
+    const msgB = collectMessages(wsB);
+
+    wsA.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.hello',
+      sentAt: Date.now(),
+      payload: { ticket: ticketA.ticket, clientId: 'client-a', clientKind: 'web', subscriptions: [{ topic }] },
+    }));
+    wsB.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.hello',
+      sentAt: Date.now(),
+      payload: { ticket: ticketB.ticket, clientId: 'client-b', clientKind: 'web', subscriptions: [{ topic }] },
+    }));
+
+    await expect(msgA.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+    await expect(msgA.next()).resolves.toMatchObject({ kind: 'realtime.subscribed', payload: { topic, cursor: 0 } });
+    await expect(msgA.next()).resolves.toMatchObject({ kind: 'realtime.event', payload: { topic, seq: 1 } });
+
+    await expect(msgB.next()).resolves.toMatchObject({ kind: 'realtime.ready' });
+    await expect(msgB.next()).resolves.toMatchObject({ kind: 'realtime.subscribed', payload: { topic, cursor: 0 } });
+    await expect(msgB.next()).resolves.toMatchObject({ kind: 'realtime.event', payload: { topic, seq: 1 } });
+
+    runtime.toolOutputHub.finish({ runId: 'run-isolated', toolCallId: 'tc-1', finalOutput: 'done' });
+    await expect(msgA.next()).resolves.toMatchObject({ kind: 'realtime.event', payload: { topic, seq: 2 } });
+    await expect(msgB.next()).resolves.toMatchObject({ kind: 'realtime.event', payload: { topic, seq: 2 } });
+
+    wsA.close();
+    wsB.close();
+  });
+
+  it('enqueues realtime.gap on critical priority for both missing topics and leading broker replay gaps while keeping replay events cancellable', async () => {
+    runtime = new RealtimeRuntime();
+    server = createServer();
+    server.on('upgrade', (request, connection, head) => {
+      if (!runtime!.handleUpgrade(request, connection, head)) connection.destroy();
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing test address');
+
+    // Heavy replay backlog in writer.normal (> 512 KiB soft buffer so critical frames overtake normal replay).
+    for (let i = 0; i < 60; i++) {
+      runtime.broker.publish('run:heavy-backlog', 'assistant_delta', { delta: 'x'.repeat(32 * 1024) });
+    }
+    // Topic with evicted early events (replayCapacity = 200 for session:*) -> leading realtime.gap + replay events.
+    for (let i = 0; i < 205; i++) {
+      runtime.broker.publish('session:gap-leading', 'session.updated', { i });
+    }
+    // Topic with currentSeq = 5 for afterSeq > currentSeq leading realtime.gap test.
+    for (let i = 0; i < 5; i++) {
+      runtime.broker.publish('run:ahead-gap', 'run.delta', { i });
+    }
+
+    const issued = runtime.tickets.issue('critical-gap-client', 'web', {
+      principalId: 'owner',
+      scopes: ['gateway.admin'],
+    });
+    socket = new WebSocket(`ws://127.0.0.1:${address.port}/api/realtime/v1/ws`);
+    await waitForOpen(socket);
+
+    const observed: Array<ReturnType<typeof parseServerRealtimeMessage>> = [];
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => { resolveDone = resolve; });
+    socket.on('message', (data) => {
+      const msg = parseServerRealtimeMessage(JSON.parse(data.toString()));
+      observed.push(msg);
+      if (msg.kind === 'realtime.event' && msg.payload.topic === 'run:heavy-backlog' && msg.payload.seq === 60) {
+        resolveDone();
+      }
+    });
+
+    // 1. Start heavy backlog on writer.normal alongside !hasTopic run:missing-critical,
+    //    plus immediate subscribe+unsubscribe for session:gap-leading and run:ahead-gap.
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.hello',
+      sentAt: Date.now(),
+      payload: {
+        ticket: issued.ticket,
+        clientId: 'critical-gap-client',
+        clientKind: 'web',
+        subscriptions: [
+          { topic: 'run:heavy-backlog', afterSeq: 0 },
+          { topic: 'run:missing-critical', afterSeq: 0 },
+        ],
+      },
+    }));
+
+    // 2. hasTopic with leading gap + immediate unsubscribe: subscribed + leading realtime.gap arrive on critical,
+    //    while normal replay events are queued behind heavy-backlog and cancelled by unsubscribe.
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.subscribe',
+      sentAt: Date.now(),
+      payload: { subscriptions: [{ topic: 'session:gap-leading', afterSeq: 0 }] },
+    }));
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.unsubscribe',
+      sentAt: Date.now(),
+      payload: { topics: ['session:gap-leading'] },
+    }));
+
+    // 3. hasTopic with afterSeq > currentSeq + immediate unsubscribe: both subscribed(0) and gap(100, 1) arrive.
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.subscribe',
+      sentAt: Date.now(),
+      payload: { subscriptions: [{ topic: 'run:ahead-gap', afterSeq: 100 }] },
+    }));
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.unsubscribe',
+      sentAt: Date.now(),
+      payload: { topics: ['run:ahead-gap'] },
+    }));
+
+    await vi.waitFor(() =>
+      expect(observed.some((m) => m.kind === 'realtime.gap' && m.payload.topic === 'run:missing-critical')).toBe(true),
+    );
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.unsubscribe',
+      sentAt: Date.now(),
+      payload: { topics: ['run:missing-critical'] },
+    }));
+    runtime.broker.publish('run:missing-critical', 'run.delta', { i: 1 });
+    socket.send(JSON.stringify({
+      protocolVersion: REALTIME_PROTOCOL_VERSION,
+      messageId: crypto.randomUUID(),
+      kind: 'realtime.subscribe',
+      sentAt: Date.now(),
+      payload: { subscriptions: [{ topic: 'run:missing-critical', afterSeq: 0 }] },
+    }));
+
+    await done;
+    await vi.waitFor(() => {
+      expect(observed.some((m) => m.kind === 'realtime.subscribed' && m.payload.topic === 'run:missing-critical')).toBe(true);
+      expect(observed.some((m) => m.kind === 'realtime.gap' && m.payload.topic === 'run:ahead-gap')).toBe(true);
+    });
+
+    const missingGapIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.gap' && m.payload.topic === 'run:missing-critical',
+    );
+    const missingSubIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.subscribed' && m.payload.topic === 'run:missing-critical',
+    );
+    const heavyLastIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.event' && m.payload.topic === 'run:heavy-backlog' && m.payload.seq === 60,
+    );
+    expect(missingGapIdx).toBeGreaterThan(-1);
+    expect(missingSubIdx).toBeGreaterThan(missingGapIdx);
+    expect(missingGapIdx).toBeLessThan(heavyLastIdx);
+
+    const sessionSubIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.subscribed' && m.payload.topic === 'session:gap-leading',
+    );
+    const sessionGapIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.gap' && m.payload.topic === 'session:gap-leading',
+    );
+    const sessionEvents = observed.filter(
+      (m) => m.kind === 'realtime.event' && m.payload.topic === 'session:gap-leading',
+    );
+    expect(sessionSubIdx).toBeGreaterThan(-1);
+    expect(sessionGapIdx).toBeGreaterThan(sessionSubIdx);
+    expect(sessionGapIdx).toBeLessThan(heavyLastIdx);
+    expect(sessionEvents.length).toBeLessThan(200);
+
+    const aheadSubIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.subscribed' && m.payload.topic === 'run:ahead-gap',
+    );
+    const aheadGapIdx = observed.findIndex(
+      (m) => m.kind === 'realtime.gap' && m.payload.topic === 'run:ahead-gap',
+    );
+    expect(aheadSubIdx).toBeGreaterThan(-1);
+    expect(aheadGapIdx).toBeGreaterThan(aheadSubIdx);
+    expect(observed[aheadGapIdx]).toMatchObject({
+      kind: 'realtime.gap',
+      payload: { topic: 'run:ahead-gap', requestedSeq: 100, earliestSeq: 1, recoverable: false },
+    });
+  });
+
 });

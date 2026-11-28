@@ -7,7 +7,12 @@ actor RealtimeRunSocket {
     private let clientID: String
     private let runID: String
     private let conversationID: String?
+    private let initialSequence: Int
+    let ownerGeneration: Int
+    private let onAccept: (@Sendable (RunStreamEvent) async throws -> Bool)?
     private var socket: URLSessionWebSocketTask?
+    private(set) var committedSequence: Int
+    private(set) var syncState: SubscriptionSyncState = .synchronizing
 
     init(
         configuration: GatewayConfiguration,
@@ -15,7 +20,10 @@ actor RealtimeRunSocket {
         ticket: String,
         clientID: String,
         runID: String,
-        conversationID: String? = nil
+        conversationID: String? = nil,
+        initialSequence: Int = 0,
+        ownerGeneration: Int = 1,
+        onAccept: (@Sendable (RunStreamEvent) async throws -> Bool)? = nil
     ) {
         self.configuration = configuration
         self.session = session
@@ -23,32 +31,22 @@ actor RealtimeRunSocket {
         self.clientID = clientID
         self.runID = runID
         self.conversationID = conversationID
+        self.initialSequence = initialSequence
+        self.ownerGeneration = ownerGeneration
+        self.onAccept = onAccept
+        committedSequence = initialSequence
     }
 
-    // swiftlint:disable:next function_body_length
     func consume(into continuation: AsyncThrowingStream<RunStreamEvent, Error>.Continuation) async throws {
-        var request = try URLRequest(url: configuration.realtimeWebSocketURL())
-        try await request.setValue(GatewayPairingService.shared.connectionProof(url: request.url!, ticket: ticket), forHTTPHeaderField: "X-Xopc-Proof")
-        let socket = session.webSocketTask(with: request)
-        self.socket = socket
-        socket.resume()
-        guard let hello = try String(data: JSONEncoder().encode(helloFrame()), encoding: .utf8) else { throw GatewayClientError.invalidResponse }
-        try await socket.send(.string(hello))
-
-        let heartbeat = Task { [weak self] in
-            while !Task.isCancelled {
-                try await Task.sleep(for: .seconds(15))
-                try Task.checkCancellation()
-                try await self?.sendPing()
-            }
-        }
+        let socket = try await openSocket()
+        let heartbeat = startHeartbeat()
         defer {
             heartbeat.cancel()
             socket.cancel(with: .normalClosure, reason: nil)
             self.socket = nil
         }
 
-        var lastSequence = 0
+        var lastSequence = initialSequence
         while !Task.isCancelled {
             let data = try await withTaskCancellationHandler {
                 try await socket.receiveFrameData()
@@ -57,28 +55,23 @@ actor RealtimeRunSocket {
             }
             let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: data)
             try validate(frame)
-            if conversationID != nil, frame.kind == "realtime.subscribed", frame.payload.topic == topic {
-                continuation.yield(RunStreamEvent(name: frame.kind, sequence: 0, messageId: nil, delta: nil,
-                                                  offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil))
+            if frame.kind == "realtime.subscribed", frame.payload.topic == topic {
+                syncState = .live
+                if conversationID != nil {
+                    continuation.yield(RunStreamEvent(
+                        name: frame.kind, sequence: 0, messageId: nil, delta: nil,
+                        offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil
+                    ))
+                }
                 continue
             }
-            guard frame.kind == "realtime.event",
-                  frame.payload.topic == topic,
-                  let sequence = frame.payload.seq,
-                  sequence > lastSequence,
-                  let eventName = frame.payload.event
-            else {
-                continue
-            }
-            lastSequence = sequence
-            let eventData = frame.payload.data
-            if let conversationID {
-                guard ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
-                       "session.next-turn-suggestion.changed"].contains(eventName),
-                    eventData?.conversationId == conversationID else { continue }
-            }
-            guard let event = frame.runEvent else { continue }
-            continuation.yield(event)
+            guard let event = extractValidEvent(from: frame, lastSequence: lastSequence) else { continue }
+            guard !Task.isCancelled else { return }
+            if let onAccept, !(try await onAccept(event)) { continue }
+            guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
+            // Atomic cursor commit: advance sequence only after parsing, filtering, acceptance, and enqueue succeed.
+            lastSequence = event.sequence
+            committedSequence = event.sequence
             if event.isTerminal {
                 continuation.finish()
                 return
@@ -86,11 +79,59 @@ actor RealtimeRunSocket {
         }
     }
 
+    private func openSocket() async throws -> URLSessionWebSocketTask {
+        var request = try URLRequest(url: configuration.realtimeWebSocketURL())
+        try await request.setValue(
+            GatewayPairingService.shared.connectionProof(url: request.url!, ticket: ticket),
+            forHTTPHeaderField: "X-Xopc-Proof"
+        )
+        let socket = session.webSocketTask(with: request)
+        self.socket = socket
+        socket.resume()
+        guard let hello = try String(data: JSONEncoder().encode(helloFrame()), encoding: .utf8) else {
+            throw GatewayClientError.invalidResponse
+        }
+        try await socket.send(.string(hello))
+        return socket
+    }
+
+    private func startHeartbeat() -> Task<Void, Error> {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(15))
+                try Task.checkCancellation()
+                try await self?.sendPing()
+            }
+        }
+    }
+
+    private func extractValidEvent(from frame: RealtimeServerFrame, lastSequence: Int) -> RunStreamEvent? {
+        guard frame.kind == "realtime.event",
+              frame.payload.topic == topic,
+              let sequence = frame.payload.seq,
+              sequence > lastSequence,
+              let eventName = frame.payload.event
+        else {
+            return nil
+        }
+        if let conversationID {
+            guard ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
+                   "session.next-turn-suggestion.changed"].contains(eventName),
+                  frame.payload.data?.conversationId == conversationID
+            else {
+                return nil
+            }
+        }
+        return frame.runEvent
+    }
+
     private func validate(_ frame: RealtimeServerFrame) throws {
         if frame.kind == "realtime.error" {
+            syncState = committedSequence > 0 ? .cached : .empty
             throw GatewayClientError.server(frame.payload.message ?? "实时连接发生错误")
         }
         if frame.kind == "realtime.gap", frame.payload.topic == topic {
+            syncState = committedSequence > 0 ? .cached : .empty
             throw GatewayClientError.server("实时事件中断，正在恢复历史记录")
         }
     }
@@ -113,7 +154,7 @@ actor RealtimeRunSocket {
                 ticket: ticket,
                 clientId: clientID,
                 clientKind: "mobile",
-                subscriptions: [.init(topic: topic, afterSeq: 0, view: "compact")],
+                subscriptions: [.init(topic: topic, afterSeq: initialSequence, view: "compact")],
                 capabilities: ["realtime.capability-negotiation.v1"]
             ))
         )
@@ -184,20 +225,22 @@ private struct RealtimeSubscription: Encodable {
     let view: String
 }
 
-private struct RealtimeServerFrame: Decodable {
+struct RealtimeServerFrame: Decodable {
     let kind: String
     let payload: RealtimeServerPayload
 
     var runEvent: RunStreamEvent? {
         guard kind == "realtime.event", let name = payload.event, let sequence = payload.seq else { return nil }
         let body = payload.data?.payload
-        return RunStreamEvent(name: name, sequence: sequence, messageId: body?.messageId, delta: body?.delta,
-                              offset: body?.offset, status: body?.status, errorMessage: body?.message,
-                              toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation)
+        return RunStreamEvent(
+            name: name, sequence: sequence, messageId: body?.messageId, delta: body?.delta,
+            offset: body?.offset, status: body?.status, errorMessage: body?.message,
+            toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation
+        )
     }
 }
 
-private struct RealtimeServerPayload: Decodable {
+struct RealtimeServerPayload: Decodable {
     let topic: String?
     let seq: Int?
     let event: String?
@@ -205,13 +248,13 @@ private struct RealtimeServerPayload: Decodable {
     let data: RealtimeRunEnvelope?
 }
 
-private struct RealtimeRunEnvelope: Decodable {
+struct RealtimeRunEnvelope: Decodable {
     let type: String?
     let payload: RealtimeRunPayload?
     let conversationId: String?
 }
 
-private struct RealtimeRunPayload: Decodable {
+struct RealtimeRunPayload: Decodable {
     let messageId: String?
     let delta: String?
     let offset: Int?
@@ -220,98 +263,6 @@ private struct RealtimeRunPayload: Decodable {
     let toolName: String?
     let stage: String?
     let presentation: String?
-}
-
-enum DeviceRunStreamError: Error {
-    case disconnected
-}
-
-struct DeviceRunSubscriptions {
-    typealias Continuation = AsyncThrowingStream<RunStreamEvent, Error>.Continuation
-
-    private struct Observer {
-        var sequence: Int
-        let conversationID: String?
-        let continuation: Continuation
-    }
-
-    private var topics: [String: [UUID: Observer]] = [:]
-
-    mutating func add(_ topic: String, id: UUID, after sequence: Int, conversationID: String? = nil, continuation: Continuation) -> Int {
-        topics[topic, default: [:]][id] = Observer(sequence: sequence, conversationID: conversationID, continuation: continuation)
-        return topics[topic]?.values.map(\.sequence).min() ?? sequence
-    }
-
-    mutating func remove(_ topic: String, id: UUID) -> Bool {
-        guard topics[topic]?.removeValue(forKey: id) != nil, topics[topic]?.isEmpty == true else { return false }
-        topics.removeValue(forKey: topic)
-        return true
-    }
-
-    mutating func finishAll(throwing error: Error) {
-        for topic in Array(topics.keys) {
-            finish(topic, throwing: error)
-        }
-    }
-
-    mutating func receive(_ raw: [String: Any], data: Data) throws -> String? {
-        guard let payload = raw["payload"] as? [String: Any] else { return nil }
-        if raw["kind"] as? String == "realtime.error" {
-            finishAll(throwing: GatewayClientError.server(payload["message"] as? String ?? "实时连接发生错误"))
-            return nil
-        }
-        guard let topic = payload["topic"] as? String, let observers = topics[topic] else { return nil }
-        if raw["kind"] as? String == "realtime.subscribed", topic == "sessions" {
-            let subscribed = RunStreamEvent(name: "realtime.subscribed", sequence: 0, messageId: nil, delta: nil,
-                                            offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil)
-            for observer in observers.values where observer.conversationID != nil {
-                observer.continuation.yield(subscribed)
-            }
-            return nil
-        }
-        if raw["kind"] as? String == "realtime.gap" {
-            finish(topic, throwing: GatewayClientError.server("实时事件中断，正在恢复历史记录"))
-            return topic
-        }
-        guard raw["kind"] as? String == "realtime.event" else { return nil }
-        let decoded = try JSONDecoder().decode(RealtimeServerFrame.self, from: data)
-        guard let event = decoded.runEvent else { return nil }
-        if topic == "sessions" {
-            publishSessionEvent(event, conversationID: decoded.payload.data?.conversationId)
-            return nil
-        }
-        publish(event, to: topic)
-        guard event.isTerminal else { return nil }
-        finish(topic, throwing: nil)
-        return topic
-    }
-
-    private mutating func publishSessionEvent(_ event: RunStreamEvent, conversationID: String?) {
-        guard let conversationID,
-              ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
-               "session.next-turn-suggestion.changed"].contains(event.name)
-        else { return }
-        publish(event, to: "sessions", conversationID: conversationID)
-    }
-
-    private mutating func publish(_ event: RunStreamEvent, to topic: String, conversationID: String? = nil) {
-        guard var observers = topics[topic] else { return }
-        for (id, observer) in observers where observer.sequence < event.sequence {
-            if let conversationID, observer.conversationID != conversationID {
-                continue
-            }
-            observers[id]?.sequence = event.sequence
-            observer.continuation.yield(event)
-        }
-        topics[topic] = observers
-    }
-
-    private mutating func finish(_ topic: String, throwing error: Error?) {
-        guard let observers = topics.removeValue(forKey: topic) else { return }
-        for observer in observers.values {
-            observer.continuation.finish(throwing: error)
-        }
-    }
 }
 
 extension GatewayClient {
@@ -332,27 +283,66 @@ extension GatewayClient {
         }
     }
 
+    func streamTaskResults(conversationID: String) -> AsyncThrowingStream<RunStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let host = await DeviceEndpointPool.shared.host(for: self)
+                do {
+                    try await Self.followTaskResults(conversationID: conversationID, on: host, into: continuation)
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     private static func followRun(_ runID: String, on host: DeviceEndpointHost, into continuation: DeviceRunSubscriptions.Continuation) async throws {
-        let delays: [Duration] = [.zero, .milliseconds(250), .milliseconds(750), .seconds(2)]
         var sequence = 0
-        var attempt = 0
+        var failedGeneration: Int?
+        let topic = "run:\(runID)"
         while !Task.isCancelled {
+            let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
             do {
-                for try await event in try await host.subscribeToRun(runID, after: sequence) {
-                    sequence = event.sequence
-                    attempt = 0
-                    if case .terminated = continuation.yield(event) {
-                        return
+                let subscription = try await host.subscribeToRunStream(runID, after: sequence)
+                for try await event in subscription.stream {
+                    guard !Task.isCancelled else { return }
+                    guard case .enqueued = continuation.yield(event) else { return }
+                    guard !Task.isCancelled else { return }
+                    if await host.commitRunCursor(
+                        topic: topic, id: subscription.id,
+                        ownerGeneration: subscription.ownerGeneration, sequence: event.sequence
+                    ) {
+                        sequence = max(sequence, event.sequence)
                     }
-                    if event.isTerminal {
-                        return
-                    }
+                    if event.isTerminal { return }
                 }
                 return
             } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
-                guard attempt < delays.count else { throw error }
-                try await Task.sleep(for: delays[attempt])
-                attempt += 1
+                failedGeneration = connectedGeneration
+            }
+        }
+    }
+
+    private static func followTaskResults(
+        conversationID: String,
+        on host: DeviceEndpointHost,
+        into continuation: DeviceRunSubscriptions.Continuation
+    ) async throws {
+        var failedGeneration: Int?
+        while !Task.isCancelled {
+            let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
+            do {
+                for try await event in try await host.subscribeToTaskResults(conversationID: conversationID) {
+                    guard !Task.isCancelled else { return }
+                    guard case .enqueued = continuation.yield(event) else { return }
+                }
+                return
+            } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
+                failedGeneration = connectedGeneration
             }
         }
     }

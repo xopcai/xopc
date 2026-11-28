@@ -23,6 +23,7 @@ export const DEFAULT_DELEGATE_TOOLS = resolveDelegationTools(Object.keys(DELEGAT
 export const DELEGATE_BLOCKED_TOOLS = new Set([
   'delegate_task',
   'clarify',
+  'request_secret',
   'send_message',
   'send_media',
   'todo',

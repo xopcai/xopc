@@ -12,9 +12,11 @@ import {
   shouldRetrySessionInputStatus,
   sessionInputCommandSchema,
   canonicalSessionCommand,
+  secretRequestViewSchema,
   type AgentStreamRunEndPayload,
   type AgentStreamRunStatus,
   type AgentStreamToolExecutionMetadata,
+  type SecretRequestView,
   type ToolActivity,
   type TurnOutcome,
   type AppContextEnvelope,
@@ -96,6 +98,32 @@ async function postSessionInput(
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Session input request failed');
+}
+
+export type ToolOutputStreamFrame = {
+  kind: 'replace' | 'append';
+  text: string;
+  truncated: boolean;
+  running: boolean;
+  toolCallId: string;
+  runId: string;
+};
+
+export function parseToolOutputStreamFrame(raw: unknown): ToolOutputStreamFrame | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (rec.kind !== 'replace' && rec.kind !== 'append') return null;
+  if (typeof rec.text !== 'string') return null;
+  if (typeof rec.toolCallId !== 'string' || !rec.toolCallId) return null;
+  if (typeof rec.runId !== 'string' || !rec.runId) return null;
+  return {
+    kind: rec.kind,
+    text: rec.text,
+    truncated: rec.truncated === true,
+    running: rec.running !== false,
+    toolCallId: rec.toolCallId,
+    runId: rec.runId,
+  };
 }
 
 export function pendingAgentRunStorageKey(chatId: string): string {
@@ -318,6 +346,8 @@ export type MessagingCallbacks = {
     createdAt: number;
     expiresAt?: number;
   }) => void;
+  /** Durable secret request projected from the gateway. */
+  onSecretRequest?: (request: SecretRequestView) => void;
   /** User turn from another device or early in the POST stream (before assistant tokens). */
   onUserMessage?: (message: Message) => void;
   /** A slash command changed persisted model/thinking/session settings. */
@@ -605,6 +635,26 @@ export class MessageSender {
             callbacks.onClarifyRequest({ ...readClarificationPresentation(wait), requestId: wait.id,
               question: wait.question, kind: wait.kind === 'approval' ? 'approval' : 'input', version: wait.version,
               createdAt: wait.createdAt, expiresAt: wait.expiresAt });
+            return 'suspended' as const;
+          }
+        }
+        if ((!status || status === 'suspended') && callbacks?.onSecretRequest) {
+          const response = await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(resolvedChatId)}/secret-requests`), { signal }).catch(() => null);
+          const snapshot = response?.ok ? await response.json().catch(() => null) : null;
+          signal.throwIfAborted();
+          assertScope();
+          const list = Array.isArray((snapshot as { requests?: unknown } | null)?.requests)
+            ? (snapshot as { requests: unknown[] }).requests
+            : [];
+          let hasPendingSecret = false;
+          for (const raw of list) {
+            const parsed = secretRequestViewSchema.safeParse(raw);
+            if (parsed.success && parsed.data.status === 'pending') {
+              hasPendingSecret = true;
+              callbacks.onSecretRequest(parsed.data);
+            }
+          }
+          if (hasPendingSecret) {
             return 'suspended' as const;
           }
         }
@@ -1070,6 +1120,15 @@ export class MessageSender {
             createdAt: typeof payload.createdAt === 'number' ? payload.createdAt : Date.now(),
             expiresAt: typeof payload.expiresAt === 'number' ? payload.expiresAt : undefined,
           });
+        }
+        break;
+      }
+      case 'secret_request': {
+        if (!cb?.onSecretRequest) break;
+        const { petFeedback: _petFeedback, ...candidate } = payload;
+        const parsedSecret = secretRequestViewSchema.safeParse(candidate);
+        if (parsedSecret.success) {
+          cb.onSecretRequest(parsedSecret.data);
         }
         break;
       }

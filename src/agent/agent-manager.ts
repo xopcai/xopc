@@ -61,10 +61,11 @@ import {
   type AgentCapabilityCatalogEntry,
   type AgentCapabilitySessionState,
 } from './capabilities/index.js';
-import { getEmbeddedExecutionRunId } from './embedded/execution-context.js';
+import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession } from './embedded/execution-context.js';
 import { evictAllEmbeddedSessionRunners, evictEmbeddedSessionRunner } from './embedded/session-runner.js';
 import { abortEmbeddedRun } from './embedded/runs.js';
 import type { GatewayClarifyRequestFn } from './tools/clarify-tool.js';
+import type { GatewaySecretRequestFn } from './tools/request-secret-tool.js';
 import { consumeClarificationApproval } from '../storage/sqlite/clarification-wait-repository.js';
 import type { ExtensionRegistryImpl as ExtensionRegistry } from '../extensions/index.js';
 import type { MessageBus } from '../infra/bus/index.js';
@@ -196,6 +197,14 @@ export interface AgentManagerConfig {
   reasoningLevel?: 'off' | 'on' | 'stream';
   verboseLevel?: 'off' | 'on' | 'full';
   gatewayClarify?: { requestClarification: GatewayClarifyRequestFn };
+  gatewaySecretRequest?: {
+    requestSecret: GatewaySecretRequestFn;
+    savePastedSecret?: (
+      context: { conversationId: string; runId: string; toolCallId: string },
+      input: { label: string; value: string },
+    ) => Promise<{ file: string }>;
+    consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
+  };
   /** Gateway: exposes AutomationService for the `automation` tool. */
   getAutomationService?: () => AutomationService | undefined;
   getProactiveHubService?: () => import('../proactive-hub/triage-service.js').ProactiveHubService | undefined;
@@ -491,6 +500,10 @@ export class AgentManager implements AgentInstanceGateway {
     void this.workspaceRuntimes.clearAll();
   }
 
+  getSecretRefConsumer(): ((input: { ref: string; conversationId: string }) => Promise<string>) | undefined {
+    return this.config.gatewaySecretRequest?.consumeSecretRef;
+  }
+
   /**
    * Construct the dep bag passed to `AgentToolsFactory`. Closures reference
    * `this.*` so they remain valid across hot reloads (no rebuild needed).
@@ -510,6 +523,8 @@ export class AgentManager implements AgentInstanceGateway {
           return resolveEffectiveAgentProfileForSession(conversationId)
             .config.tools[toolName]?.timeoutMs;
         },
+        consumeSecretRef: this.config.gatewaySecretRequest?.consumeSecretRef,
+        getSecretConversationId: () => getEmbeddedExecutionSession() ?? this.config.getCurrentContext?.()?.conversationId,
       },
       getConfig: () => this.mergedConfig(),
       getPrimaryModel: () => this.resolveModelStringToModel(this.pickDefaultModelRef()),
@@ -518,6 +533,7 @@ export class AgentManager implements AgentInstanceGateway {
       getAgentSkillAvailability: (agentId) => this.getAgentSkillAvailability(agentId),
       getSessionStore: this.config.getSessionStore,
       gatewayClarify: this.config.gatewayClarify,
+      gatewaySecretRequest: this.config.gatewaySecretRequest,
       getAutomationService: this.config.getAutomationService,
       getProactiveHubService: this.config.getProactiveHubService,
       getMatterInvestigator: this.config.getMatterInvestigator,

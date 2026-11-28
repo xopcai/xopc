@@ -36,6 +36,7 @@ const CORE_TOOL_ORDER = [
   'skill_install',
   'todo',
   'clarify',
+  'request_secret',
   'text_to_speech',
   'image',
   'image_generate',
@@ -80,12 +81,19 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   skill_install: 'Install a skill from a marketplace or explicit source when the user requests installation; that request is consent, do not ask again',
   todo: 'Manage in-session todo items',
   clarify: 'Ask the user a blocking clarification question',
+  request_secret: 'Request credentials securely via a Secret Request Card (never ask for secrets in plain chat; use delivery="file" for shell commands)',
   text_to_speech: 'Send a standalone voice message',
   image: 'Analyze an image with the configured vision model',
   image_generate: 'Generate images with the configured image model',
   music_generation: 'Create songs or instrumental music and inspect existing jobs in the current chat',
   video_draft: 'Prepare or revise a text-to-video or image-to-video draft for confirmation in the current chat',
   create_share: 'Create a shareable link for workspace files',
+  sandbox_list_dir: 'List files and directories inside the isolated cloud sandbox workspace',
+  sandbox_read_file: 'Read a UTF-8 file from the isolated cloud sandbox workspace',
+  sandbox_write_file: 'Write a UTF-8 file inside the isolated cloud sandbox workspace',
+  sandbox_exec_command: 'Execute a shell command inside the isolated cloud sandbox workspace',
+  endpoint_export_artifact: 'Export a file from an endpoint into an immutable artifact://sha256/<hex> handle for cross-endpoint transfer',
+  endpoint_import_artifact: 'Import an immutable artifact://sha256/<hex> handle onto a target endpoint with server-verified SHA-256 integrity',
 };
 
 export function buildToolingSection(params: {

@@ -13,6 +13,16 @@ import { loadProfileBootstrapFiles } from './load-bootstrap-files.js';
 import type { EmbeddedContextFile, WorkspaceBootstrapFile } from './types.js';
 
 export { clearAllBootstrapSnapshots, clearBootstrapSnapshot } from './bootstrap-cache.js';
+export {
+  FileSystemCognitiveProfileStore,
+  InMemoryCognitiveProfileStore,
+  getCognitiveProfileStore,
+  resetDefaultCognitiveProfileStore,
+  runWithCognitiveProfileStore,
+  setDefaultCognitiveProfileStore,
+  type CognitiveProfileStore,
+  type InMemoryProfileRecord,
+} from './profile-store.js';
 
 export function resolveBootstrapFilesSync(params: {
   profileDir: string;

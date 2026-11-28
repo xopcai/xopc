@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { sessionCommandIdentity, type SessionCreation, type SessionInputCommand, type SessionMaterializeCommand, type SessionPreparationState } from '@xopcai/gateway-contract';
+import { sessionCommandIdentity, type SecretRequestView, type SessionCreation, type SessionInputCommand, type SessionMaterializeCommand, type SessionPreparationState } from '@xopcai/gateway-contract';
 
 import type { SessionAgentConfig } from '../../session/config-types.js';
 import { createConversation } from './conversation-repository.js';
@@ -10,6 +10,7 @@ import { authorizeSessionInput } from './session-input-control-repository.js';
 import { insertSessionInput } from './session-input-repository.js';
 import { cancelConnectionObjective } from './connection-wait-repository.js';
 import { supersedeActiveClarification } from './clarification-wait-repository.js';
+import { cancelActiveSecretRequests } from './secret-request-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 
 export class SessionCommandError extends Error {
@@ -70,6 +71,7 @@ export function acceptSessionCommand(input: {
   defaultExecution?: SessionCreation['execution'];
   sourceChannel?: 'webchat' | 'tui';
   attachProject?: (conversationId: string, projectId: string) => void;
+  onSecretRequestsCancelled?: (requests: SecretRequestView[]) => void;
 }): SessionInputReceipt {
   return runSqliteWriteTransaction(db => {
     const { conversationId, command, principalId } = input;
@@ -129,6 +131,10 @@ export function acceptSessionCommand(input: {
         cancelConnectionObjective(conversationId, control.waitId, control.objectiveRevision);
       }
       supersedeActiveClarification(conversationId);
+      const cancelledSecrets = cancelActiveSecretRequests(conversationId);
+      if (cancelledSecrets.length > 0) {
+        input.onSecretRequestsCancelled?.(cancelledSecrets);
+      }
     }
     const receipt = { conversationId, clientMessageId, principalId, requestHash, inputId, transcriptId, acceptedAt: Date.now() };
     db.prepare(`INSERT INTO session_input_receipts

@@ -168,7 +168,9 @@
     "test:plugins:production:e2e": "cross-env XOPC_LOG_LEVEL=fatal tsx scripts/verify-production-plugin-catalog.mts && cross-env XOPC_LOG_LEVEL=fatal tsx scripts/verify-production-plugin-browser.mts",
     "test:plugins:dingtalk:live": "tsx scripts/verify-dingtalk-live-e2e.mts",
     "eval:control": "tsx evals/control/cli.ts",
-    "eval:control:check": "pnpm -C evals/coder run typecheck && pnpm -C evals/coder exec vitest run --configLoader native tests/control- tests/runner.test.ts"
+    "eval:control:check": "pnpm -C evals/coder run typecheck && pnpm -C evals/coder exec vitest run --configLoader native tests/control- tests/runner.test.ts",
+    "eval:mcp-handoff": "tsx evals/mcp-handoff/run.ts",
+    "eval:mcp-handoff:check": "tsc -p evals/mcp-handoff/tsconfig.json && vitest run --config evals/mcp-handoff/vitest.config.ts"
   },
   "keywords": [
     "agentic-ai",

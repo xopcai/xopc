@@ -72,7 +72,8 @@ extension DeviceEndpointHost {
     private static let personalNames = [
         "mobile.file.pick", "mobile.media.pick", "mobile.camera.capture", "mobile.contacts.pick",
         "mobile.calendar.query_events", "mobile.calendar.query_free_busy", "mobile.contacts.find_by_name",
-        "mobile.calendar.create_event", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album"
+        "mobile.calendar.create_event", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album",
+        "mobile.artifact.export", "mobile.artifact.import"
     ]
 
     private func invokePersonal(_ data: Data, id: String) async throws {
@@ -94,7 +95,7 @@ extension DeviceEndpointHost {
             let selected = try await DevicePersonalTools.shared.acquire(request, capabilityScope: capabilityScope)
             try Task.checkCancellation()
             let contentData: Data
-            if calendar || request.toolName.hasPrefix("mobile.contacts.") || ["mobile.media.list_recent", "mobile.media.add_to_album"].contains(request.toolName) {
+            if calendar || request.toolName.hasPrefix("mobile.contacts.") || request.toolName.hasPrefix("mobile.artifact.") || ["mobile.media.list_recent", "mobile.media.add_to_album"].contains(request.toolName) {
                 contentData = selected
             } else {
                 let file = try JSONDecoder().decode(DevicePersonalTools.SelectionWire.self, from: selected)
@@ -126,7 +127,21 @@ extension DeviceEndpointHost {
               request.descriptorRevision == DeviceToolCatalog.revisions[index + 3]
         else { throw PersonalDeviceFailure(code: "TOOL_REVISION_MISMATCH") }
         let calendar = request.toolName.hasPrefix("mobile.calendar.")
-        guard request.confirmationRequired == (["mobile.calendar.create_event", "mobile.media.add_to_album"].contains(request.toolName)) else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+        let isArtifactExport = request.toolName == "mobile.artifact.export"
+        let isArtifactImport = request.toolName == "mobile.artifact.import"
+        guard request.confirmationRequired == (["mobile.calendar.create_event", "mobile.media.add_to_album", "mobile.artifact.export", "mobile.artifact.import"].contains(request.toolName)) else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+        if isArtifactExport {
+            guard let rel = request.arguments.relativePath, !rel.isEmpty, rel.utf8.count <= 4096,
+                  let up = request.arguments.uploadUrl, up.count >= 8, up.count <= 2048
+            else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+        }
+        if isArtifactImport {
+            guard let uri = request.arguments.artifactUri, uri.count >= 16,
+                  let down = request.arguments.downloadUrl, down.count >= 8, down.count <= 2048,
+                  let sha = request.arguments.expectedSha256, sha.count == 64,
+                  let rel = request.arguments.relativePath, !rel.isEmpty, rel.utf8.count <= 4096
+            else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+        }
         if calendar {
             guard let start = request.arguments.startAt, let end = request.arguments.endAt,
                   start >= 0, end > start, end - start <= 7 * 86_400_000

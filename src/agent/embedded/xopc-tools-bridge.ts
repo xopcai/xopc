@@ -132,6 +132,7 @@ export function xopcToolsToDefinitions(tools: AgentTool[]): ToolDefinition[] {
     const def = {
       exposure: metadata?.exposure, namespace: metadata?.namespace,
       annotations: metadata?.annotations, outputSchema: metadata?.outputSchema,
+      ...(tool.executionMode ? { executionMode: tool.executionMode } : {}),
       name: tool.name,
       label: tool.label ?? tool.name,
       description: tool.description ?? tool.name,

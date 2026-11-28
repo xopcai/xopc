@@ -53,4 +53,42 @@ describe('browser chat message normalization', () => {
     expect(JSON.stringify(messages)).not.toContain('/secret');
     expect(JSON.stringify(messages)).not.toContain('AAAA');
   });
+
+  it('marks stripped toolCalls with hasResult or isError as completed instead of running', () => {
+    const messages = normalizeChatMessages([{
+      role: 'assistant',
+      timestamp: 1_700_000_000_000,
+      content: '',
+      toolCalls: [
+        { id: 'c1', name: 'read_file', args: { path: 'a.ts' }, hasResult: true },
+        { id: 'c2', name: 'exec_command', args: { cmd: 'false' }, hasResult: true, isError: true },
+        { id: 'c3', name: 'read_file', args: { path: 'b.ts' } },
+      ],
+    }]);
+
+    expect(messages[0]?.blocks).toMatchObject([
+      { type: 'tool', toolCallId: 'c1', status: 'done', completedAt: 1_700_000_000_000 },
+      { type: 'tool', toolCallId: 'c2', status: 'error', completedAt: 1_700_000_000_000 },
+      { type: 'tool', toolCallId: 'c3', status: 'running' },
+    ]);
+    const runningBlock = messages[0]?.blocks[2];
+    expect(runningBlock && runningBlock.type === 'tool' ? runningBlock.completedAt : 'unexpected').toBeUndefined();
+  });
+
+  it('keeps toolCalls with explicit hasResult: false and isError: false in running status', () => {
+    const messages = normalizeChatMessages([{
+      role: 'assistant',
+      timestamp: 2_000,
+      content: '',
+      toolCalls: [
+        { id: 'tc-running', name: 'exec_command', hasResult: false, result: undefined, isError: false },
+      ],
+    }]);
+
+    expect(messages[0]?.blocks).toMatchObject([
+      { type: 'tool', toolCallId: 'tc-running', status: 'running' },
+    ]);
+    const block = messages[0]?.blocks[0];
+    expect(block && block.type === 'tool' ? block.completedAt : 'unexpected').toBeUndefined();
+  });
 });

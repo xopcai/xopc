@@ -1,6 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-type EmbeddedExecutionContext = { conversationId: string; runId?: string };
+export type EmbeddedSecretConsumer = (input: { ref: string; conversationId: string }) => Promise<string>;
+
+type EmbeddedExecutionContext = {
+  conversationId: string;
+  runId?: string;
+  consumeSecretRef?: EmbeddedSecretConsumer;
+};
 
 const executionSessionStorage = new AsyncLocalStorage<EmbeddedExecutionContext>();
 
@@ -12,8 +18,13 @@ export function runWithEmbeddedExecutionSession<T>(
   conversationId: string,
   run: () => T,
   runId?: string,
+  options?: { consumeSecretRef?: EmbeddedSecretConsumer },
 ): T {
-  return executionSessionStorage.run({ conversationId, runId }, run);
+  const consumeSecretRef = options?.consumeSecretRef ?? executionSessionStorage.getStore()?.consumeSecretRef;
+  return executionSessionStorage.run(
+    { conversationId, runId, ...(consumeSecretRef ? { consumeSecretRef } : {}) },
+    run,
+  );
 }
 
 export function getEmbeddedExecutionSession(): string | undefined {
@@ -22,4 +33,8 @@ export function getEmbeddedExecutionSession(): string | undefined {
 
 export function getEmbeddedExecutionRunId(): string | undefined {
   return executionSessionStorage.getStore()?.runId;
+}
+
+export function getEmbeddedSecretConsumer(): EmbeddedSecretConsumer | undefined {
+  return executionSessionStorage.getStore()?.consumeSecretRef;
 }

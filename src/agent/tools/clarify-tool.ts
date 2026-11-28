@@ -103,6 +103,8 @@ export function createClarifyTool(deps: ClarifyToolDeps): AgentTool {
       '- Set recommendedChoiceId when one option is clearly the best default\n' +
       '- Combine into 1 question whenever possible; use multi-question (v2) only for 2–3 genuinely independent decisions',
     parameters: ClarifySchema,
+    supportsParallel: false,
+    executionMode: 'sequential',
 
     async execute(
       toolCallId: string,

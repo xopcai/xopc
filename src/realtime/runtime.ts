@@ -47,6 +47,7 @@ import { hasGatewayScope, type GatewayScope } from '../gateway/security/gateway-
 import type { BrowserPreviewRuntime } from './browser-preview.js';
 import { RealtimeBroker, type RealtimeEvent, type RealtimeSubscriptionHandle } from './broker.js';
 import { RealtimeTicketStore } from './tickets.js';
+import { ToolOutputHub, type ToolOutputTarget } from './tool-output-hub.js';
 import { RealtimeSocketWriter } from './writer.js';
 
 const log = createLogger('Realtime');
@@ -88,6 +89,17 @@ function serverMessage<T extends ServerRealtimeMessage['kind']>(
   } as Extract<ServerRealtimeMessage, { kind: T }>;
 }
 
+function parseToolOutputTopic(topic: string): ToolOutputTarget | null {
+  if (!topic.startsWith('tool-output:')) return null;
+  const rest = topic.slice('tool-output:'.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0 || sep >= rest.length - 1) return null;
+  const runId = rest.slice(0, sep);
+  const toolCallId = rest.slice(sep + 1);
+  if (!runId || !toolCallId) return null;
+  return { runId, toolCallId };
+}
+
 function isAuthorizedTopic(topic: string, scopes: readonly GatewayScope[]): boolean {
   if (topic === 'resources:notes' || topic === 'resources:projects') return hasGatewayScope(scopes, 'workspace.read');
   if (topic === 'resources:tasks') return hasGatewayScope(scopes, 'tasks.read');
@@ -97,6 +109,10 @@ function isAuthorizedTopic(topic: string, scopes: readonly GatewayScope[]): bool
   if (topic === 'logs') return hasGatewayScope(scopes, 'gateway.admin');
   if (topic === 'sessions' || topic.startsWith('session:')) {
     return hasGatewayScope(scopes, 'sessions.read');
+  }
+  if (topic.startsWith('tool-output:')) {
+    return parseToolOutputTopic(topic) !== null
+      && (hasGatewayScope(scopes, 'agents.run') || hasGatewayScope(scopes, 'sessions.read'));
   }
   if (topic.startsWith('run:')) return hasGatewayScope(scopes, 'agents.run');
   if (topic.startsWith('side-chat:')) return hasGatewayScope(scopes, 'agents.run');
@@ -114,16 +130,17 @@ export class RealtimeRuntime {
       && this.endpointTools?.registry.isCurrentConnection(endpointId, grant.connectionId));
   }
 
+  readonly toolOutputHub = new ToolOutputHub();
   readonly broker = new RealtimeBroker(undefined, (error, topic) => {
     log.warn({ err: error, topic }, 'Realtime subscriber failed');
-  });
+  }, this.toolOutputHub);
   readonly tickets = new RealtimeTicketStore();
 
   private readonly preauthBudget = createPreauthConnectionBudget();
   private readonly wss = new WebSocketServer({
     noServer: true,
     maxPayload: REALTIME_MAX_CLIENT_FRAME_BYTES,
-    perMessageDeflate: false,
+    perMessageDeflate: true,
   });
   private readonly topicCleanupTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly socketsByPrincipal = new Map<string, Set<WebSocket>>();
@@ -168,6 +185,7 @@ export class RealtimeRuntime {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.previewSweep);
+    this.toolOutputHub.close();
     for (const client of this.wss.clients) client.close(1001, 'Gateway stopping');
     for (const timer of this.topicCleanupTimers.values()) clearTimeout(timer);
     this.topicCleanupTimers.clear();
@@ -184,6 +202,11 @@ export class RealtimeRuntime {
   }
 
   completeTopic(topic: string, ttlMs = 5 * 60_000): void {
+    const isRunTopic = topic.startsWith('run:') || topic.startsWith('voice-run:');
+    const runId = isRunTopic ? topic.slice(topic.indexOf(':') + 1) : undefined;
+    if (runId) {
+      this.toolOutputHub.finishRun(runId);
+    }
     const existing = this.topicCleanupTimers.get(topic);
     if (existing) clearTimeout(existing);
     this.topicCleanupTimers.set(topic, setTimeout(() => {
@@ -196,6 +219,7 @@ export class RealtimeRuntime {
     const clientIp = request.socket.remoteAddress;
     const writer = new RealtimeSocketWriter(socket);
     const subscriptions = new Map<string, RealtimeSubscriptionHandle>();
+    const toolOutputSequences = new Map<string, number>();
     let authenticated = false;
     let lastSeenAt = Date.now();
     let backgroundKeepaliveNegotiated = false;
@@ -277,13 +301,43 @@ export class RealtimeRuntime {
         return false;
       }
       for (const item of authorized) {
+        const toolTarget = parseToolOutputTopic(item.topic);
+        if (toolTarget) {
+          subscriptions.get(item.topic)?.unsubscribe();
+          const requestedAfterSeq =
+            typeof item.afterSeq === 'number' && Number.isFinite(item.afterSeq)
+              ? Math.max(0, Math.trunc(item.afterSeq))
+              : 0;
+          const cursor = toolOutputSequences.get(item.topic) ?? requestedAfterSeq;
+          toolOutputSequences.set(item.topic, cursor);
+          writer.enqueue(serverMessage('realtime.subscribed', {
+            topic: item.topic,
+            cursor,
+          }), 'critical');
+          const stopHub = this.toolOutputHub.subscribe(toolTarget, (frame) => {
+            const seq = (toolOutputSequences.get(item.topic) ?? cursor) + 1;
+            toolOutputSequences.set(item.topic, seq);
+            writer.enqueue(serverMessage('realtime.event', {
+              topic: item.topic,
+              seq,
+              event: 'tool_output_frame',
+              data: frame,
+            }));
+          });
+          subscriptions.set(item.topic, {
+            initial: [],
+            cursor,
+            unsubscribe: stopHub,
+          });
+          continue;
+        }
         if (item.topic.startsWith('run:') && item.afterSeq !== undefined && !this.broker.hasTopic(item.topic)) {
           writer.enqueue(serverMessage('realtime.gap', {
             topic: item.topic,
             requestedSeq: item.afterSeq,
             earliestSeq: 1,
             recoverable: false,
-          }));
+          }), 'critical');
           continue;
         }
         subscriptions.get(item.topic)?.unsubscribe();
@@ -296,14 +350,21 @@ export class RealtimeRuntime {
           topic: item.topic,
           cursor: handle.cursor,
         }), 'critical');
-        const cancelReplay = writer.enqueueReplay((function* () {
-          for (const message of handle.initial) {
-            // Reactions are recovered by the authenticated history snapshot without replaying their entrance.
-            if (message.kind === 'realtime.event' && (message.payload.event === 'session.agent-reaction' || !canReceive(message))) continue;
-            const output = item.view === 'compact' ? compactRunEvent(message) : message;
-            if (output) yield output;
-          }
-        })());
+        const leadingGap = handle.initial[0]?.kind === 'realtime.gap' ? handle.initial[0] : undefined;
+        if (leadingGap) {
+          writer.enqueue(leadingGap, 'critical');
+        }
+        const replayEvents = leadingGap ? handle.initial.slice(1) : handle.initial;
+        const cancelReplay = replayEvents.length > 0
+          ? writer.enqueueReplay((function* () {
+            for (const message of replayEvents) {
+              // Reactions are recovered by the authenticated history snapshot without replaying their entrance.
+              if (message.kind === 'realtime.event' && (message.payload.event === 'session.agent-reaction' || !canReceive(message))) continue;
+              const output = item.view === 'compact' ? compactRunEvent(message) : message;
+              if (output) yield output;
+            }
+          })())
+          : () => {};
         subscriptions.set(item.topic, {
           ...handle,
           unsubscribe: () => { cancelReplay(); handle.unsubscribe(); },
@@ -393,7 +454,10 @@ export class RealtimeRuntime {
           }
           const endpointKindMatches = message.payload.endpoint.kind === message.payload.clientKind
             || (message.payload.clientKind === 'browser_extension'
-              && message.payload.endpoint.kind === 'browser');
+              && message.payload.endpoint.kind === 'browser')
+            || (message.payload.clientKind === 'bridge'
+              && message.payload.endpoint.kind === 'sandbox'
+              && (!device || (device.platform === 'bridge' && device.id === message.payload.endpoint.principalId)));
           if (!this.endpointTools || !endpointKindMatches) {
             socket.close(4401, 'Realtime endpoint identity is invalid');
             return;
@@ -497,6 +561,7 @@ export class RealtimeRuntime {
         for (const topic of message.payload.topics) {
           subscriptions.get(topic)?.unsubscribe();
           subscriptions.delete(topic);
+          toolOutputSequences.delete(topic);
         }
       } else if (!executionActive()) {
         socket.close(4401, 'Desktop execution authorization expired');
@@ -549,6 +614,7 @@ export class RealtimeRuntime {
       unregisterPreview?.();
       for (const handle of subscriptions.values()) handle.unsubscribe();
       subscriptions.clear();
+      toolOutputSequences.clear();
       if (endpointId && this.setupAuthorities.get(endpointId)?.connectionId === connectionId) this.setupAuthorities.delete(endpointId);
       guardConnection('endpoint_remove', () => {
         if (endpointId && connectionId) this.endpointTools?.remove(endpointId, connectionId);

@@ -35,3 +35,50 @@ enum GatewayClientError: LocalizedError, Equatable {
         }
     }
 }
+
+enum SecretRequestClientError: LocalizedError, Equatable, Sendable {
+    case api(statusCode: Int, code: String?, message: String?)
+
+    private static let safeErrorCodes: Set<String> = [
+        "not_found",
+        "already_answered",
+        "fields_mismatch",
+        "agent_stopped",
+        "store_failed",
+        "reference_unreadable",
+        "record_failed",
+        "invalid_ref",
+        "bad_request",
+        "forbidden"
+    ]
+
+    var statusCode: Int {
+        switch self {
+        case let .api(statusCode, _, _): statusCode
+        }
+    }
+
+    var code: String? {
+        switch self {
+        case let .api(_, code, _): code
+        }
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case let .api(_, code, message):
+            let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let code, Self.safeErrorCodes.contains(code), !trimmed.isEmpty {
+                return trimmed
+            }
+            return AppLocalization.resolve("无法提交凭据，请重试")
+        }
+    }
+
+    static func safeFailureMessage(for error: Error) -> String {
+        if let secretError = error as? SecretRequestClientError {
+            return secretError.errorDescription ?? AppLocalization.resolve("无法提交凭据，请重试")
+        }
+        return AppLocalization.resolve("无法提交凭据，请重试")
+    }
+}

@@ -40,7 +40,7 @@ import type {
   ExternalRuntimeToolResult,
   ExternalSessionControlContext,
 } from '../../types.js';
-import { ExternalRollbackNotAppliedError } from '../../control.js';
+import { ExternalRollbackNotAppliedError } from '../../errors.js';
 import { CodexAppServer, CodexRpcError, deferred, record, type CodexRecord } from './app-server.js';
 import { findCodexExecutable } from './executable.js';
 

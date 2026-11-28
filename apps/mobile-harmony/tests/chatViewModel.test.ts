@@ -5,7 +5,11 @@ const mocks = vi.hoisted(() => {
   return { history: vi.fn(), list: vi.fn(), activeRun: vi.fn(), send: vi.fn(), uuid: vi.fn(),
     replaceLatest: vi.fn(), nextTurnSuggestion: vi.fn(), reportSuggestion: vi.fn(),
     create: vi.fn(), draft: vi.fn(), pendingInput: vi.fn(), reconcile: vi.fn(),
-    subscribe: vi.fn(), unsubscribe: vi.fn(), reconnect: vi.fn(), cachedHistory: vi.fn(), rememberHistory: vi.fn() };
+    subscribe: vi.fn(), unsubscribe: vi.fn(), reconnect: vi.fn(), start: vi.fn(),
+    currentState: vi.fn(() => 'connected'),
+    currentTransportState: vi.fn(() => ({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 })),
+    notifyCredentialsChanged: vi.fn(),
+    cachedHistory: vi.fn(), rememberHistory: vi.fn() };
 });
 vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChatRepository: class {
   history = mocks.history; list = mocks.list; activeRun = mocks.activeRun; send = mocks.send; uuid = mocks.uuid;
@@ -15,8 +19,11 @@ vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChat
   cachedHistory = mocks.cachedHistory; rememberHistory = mocks.rememberHistory;
 } }));
 vi.mock('../entry/src/main/ets/service/realtimeClient.ets', () => ({ realtimeClient: {
-  subscribe: mocks.subscribe, unsubscribe: mocks.unsubscribe, reconnect: mocks.reconnect, start() {},
-  currentState: () => 'connected',
+  subscribe: mocks.subscribe, unsubscribe: mocks.unsubscribe, reconnect: mocks.reconnect,
+  start: mocks.start,
+  currentTransportState: mocks.currentTransportState,
+  notifyCredentialsChanged: mocks.notifyCredentialsChanged,
+  currentState: mocks.currentState,
 } }));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {
   currentProfile: () => ({ gatewayId: 'gateway', deviceId: 'device' }),
@@ -364,7 +371,9 @@ describe('chat history isolation', () => {
     expect(chat.rows.map(row => row.id)).toEqual(['0', '1', '2', '3', '4', '5']); chat.dispose();
   });
   beforeEach(() => { vi.resetAllMocks(); mocks.draft.mockResolvedValue(undefined); mocks.reconcile.mockResolvedValue(undefined);
-    mocks.activeRun.mockResolvedValue({ active: false }); mocks.rememberHistory.mockResolvedValue(undefined); });
+    mocks.activeRun.mockResolvedValue({ active: false }); mocks.rememberHistory.mockResolvedValue(undefined);
+    mocks.currentState.mockReturnValue('connected');
+    mocks.currentTransportState.mockReturnValue({ phase: 'connected', generation: 1, networkStatus: 'online', attempt: 0 }); });
   it('keeps short interruptions quiet and offers a retry only for a sustained outage', () => {
     vi.useFakeTimers();
     const chat = new XopcChatViewModel(); chat.activate();
@@ -811,4 +820,97 @@ describe('chat history isolation', () => {
     expect(chat.runId).toBe(''); chat.dispose();
   });
 
+  it('tracks subscriptionSyncState independently from transport connection and falls back to cached or empty on sync errors', async () => {
+    mocks.cachedHistory.mockResolvedValueOnce(page('one', 'cached reply'));
+    mocks.history.mockRejectedValueOnce(new Error('HTTP_503'));
+    const chat = new XopcChatViewModel();
+    chat.activate();
+    realtimeClient.onState('connected');
+    expect(chat.connection).toBe('connected');
+    await chat.open('one');
+    expect(chat.connection).toBe('connected');
+    expect(chat.cachedHistory).toBe(true);
+    expect(chat.subscriptionSyncState).toBe('cached');
+
+    // Subscription error on healthy transport leaves connection === 'connected'
+    realtimeClient.onSubscriptionState({
+      topic: 'sessions', syncState: 'empty', afterSeq: 0, ownerGen: 1, hasData: false, error: 'FORBIDDEN_TOPIC',
+    });
+    expect(chat.connection).toBe('connected');
+    expect(chat.subscriptionSyncState).toBe('cached');
+    expect(chat.error).toBe('FORBIDDEN_TOPIC');
+
+    // Authoritative recovery moves subscriptionSyncState to 'live'
+    mocks.history.mockResolvedValueOnce(page('one', 'live reply'));
+    await chat.retryHistory();
+    expect(chat.subscriptionSyncState).toBe('live');
+
+    // Sync failure with no data falls back to 'empty'
+    mocks.cachedHistory.mockResolvedValueOnce(undefined);
+    mocks.history.mockRejectedValueOnce(new Error('OFFLINE'));
+    await chat.open('two');
+    expect(chat.connection).toBe('connected');
+    expect(chat.subscriptionSyncState).toBe('empty');
+    chat.dispose();
+  });
+
+  it('returns false from event handler on mismatched runId/selectedId or stream gap and true when applied', () => {
+    const chat = new XopcChatViewModel();
+    chat.activate();
+    chat.selectedId = 'one';
+    chat.runId = 'run-1';
+    try {
+      expect(realtimeClient.onEvent({
+        topic: 'run:other', seq: 1, event: 'assistant_delta',
+        data: { conversationId: 'one', runId: 'other', payload: { messageId: 'm1', delta: 'hi', offset: 0 } },
+      })).toBe(false);
+
+      expect(realtimeClient.onEvent({
+        topic: 'run:run-1', seq: 2, event: 'assistant_delta',
+        data: { conversationId: 'two', runId: 'run-1', payload: { messageId: 'm1', delta: 'hi', offset: 0 } },
+      })).toBe(false);
+
+      expect(realtimeClient.onEvent({
+        topic: 'run:run-1', seq: 3, event: 'assistant_delta',
+        data: { conversationId: 'one', runId: 'run-1', payload: { messageId: 'm1', delta: 'hi', offset: 0 } },
+      })).toBe(true);
+
+      mocks.history.mockRejectedValue(new Error('OFFLINE'));
+      expect(realtimeClient.onEvent({
+        topic: 'run:run-1', seq: 4, event: 'assistant_delta',
+        data: { conversationId: 'one', runId: 'run-1', payload: { messageId: 'm1', delta: 'gap', offset: 99 } },
+      })).toBe(false);
+    } finally {
+      chat.dispose();
+    }
+  });
+
+  it('keeps realtime blocked during passive resume and notifies credentials changed on authenticated loadHistory success', async () => {
+    mocks.currentState.mockReturnValue('unauthorized');
+    mocks.currentTransportState.mockReturnValue({
+      phase: 'blocked', blockedReason: 'authentication', generation: 1, networkStatus: 'online', attempt: 0,
+    });
+    const chat = new XopcChatViewModel();
+    chat.selectedId = 'one';
+    chat.connection = 'unauthorized';
+    mocks.history.mockResolvedValue({
+      localDraft: true,
+      session: { key: 'one', transcriptId: 't1', messages: [] },
+      pagination: { hasMore: false },
+    });
+
+    try {
+      chat.resume();
+      expect(mocks.start).not.toHaveBeenCalled();
+
+      await chat.loadHistory(false);
+      expect(mocks.notifyCredentialsChanged).not.toHaveBeenCalled();
+
+      mocks.history.mockResolvedValueOnce(page('one', 'authed reply'));
+      await chat.loadHistory(false);
+      expect(mocks.notifyCredentialsChanged).toHaveBeenCalledOnce();
+    } finally {
+      chat.dispose();
+    }
+  });
 });

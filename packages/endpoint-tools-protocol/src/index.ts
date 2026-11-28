@@ -19,8 +19,12 @@ export const ENDPOINT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const ENDPOINT_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
 export const ENDPOINT_INVOCATION_RECEIPT_TIMEOUT_MS = 3_000;
 export const ENDPOINT_MAX_CONCURRENT_INVOCATIONS = 4;
+export const ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS = 32;
+export const ENDPOINT_PERSONAL_MAX_TIMEOUT_MS = 300_000;
+export const ENDPOINT_WORKSPACE_SUMMARY_MAX_BYTES = 16 * 1024;
 
-export const endpointKindSchema = z.enum(['web', 'desktop', 'mobile', 'browser', 'bridge']);
+export const endpointKindSchema = z.enum(['sandbox', 'web', 'desktop', 'mobile', 'browser', 'bridge']);
+export const endpointLifecycleSchema = z.enum(['online', 'wakeable', 'waking', 'hibernating', 'offline']);
 export const endpointAvailabilitySchema = z.enum(['foreground', 'background']);
 export const endpointEffectSchema = z.enum(['read', 'write', 'destructive']);
 export const endpointConfirmationSchema = z.enum(['never', 'always']);
@@ -58,12 +62,22 @@ export const endpointToolDescriptorSchema = z.strictObject({
   confirmation: endpointConfirmationSchema,
   requiresForeground: z.boolean(),
   requiredPermissions: z.array(z.string().min(1).max(120)).max(20),
-  timeoutMs: z.number().int().min(1_000).max(300_000),
-  maxConcurrency: z.number().int().min(1).max(4),
+  timeoutMs: z.number().int().min(1_000).max(14_400_000),
+  maxConcurrency: z.number().int().min(1).max(ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS),
   supportsCancellation: z.boolean(),
   idempotent: z.boolean(),
   resultKinds: z.array(endpointResultKindSchema).min(1).max(3),
 });
+
+export const endpointWorkspaceSummarySchema = z.strictObject({
+  rootLabels: z.array(z.string().min(1).max(255)).max(32),
+  gitBranch: z.string().min(1).max(255).optional(),
+  agentsMdExcerpt: z.string().max(12_288).optional(),
+  updatedAt: timestampSchema,
+}).refine(
+  summary => Buffer.byteLength(JSON.stringify(summary), 'utf8') <= ENDPOINT_WORKSPACE_SUMMARY_MAX_BYTES,
+  'Endpoint workspace summary exceeds 16 KiB',
+);
 
 export const endpointPrincipalRegistrationSchema = z.strictObject({
   principalId: identifierSchema,
@@ -175,6 +189,7 @@ export const endpointHelloPayloadSchema = z.strictObject({
   signedAt: timestampSchema,
   signature: z.string().min(16).max(1_024),
   tools: z.array(endpointToolDescriptorSchema).max(100),
+  workspaceSummary: endpointWorkspaceSummarySchema.optional(),
   deviceFrames: z.strictObject({ version: z.literal(1), authorizationRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).optional(),
   execution: z.strictObject({ version: z.literal(1), grantId: z.uuid(), authorizationRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), expiresAt: timestampSchema }).optional(),
   terminal: z.strictObject({ version: z.literal(1) }).optional(),
@@ -275,6 +290,7 @@ export const clientEndpointMessageSchema = z.discriminatedUnion('type', [
   envelope('provider.operation.status', providerOperationStatusSchema),
   envelope('terminal.event', z.strictObject({ invocationId: z.uuid(), event: desktopTerminalEventSchema })),
   envelope('endpoint.availability_changed', z.strictObject({ availability: endpointAvailabilitySchema })),
+  envelope('endpoint.workspace_summary', z.strictObject({ workspaceSummary: endpointWorkspaceSummarySchema })),
   envelope('tool.received', invocationPayloadSchema),
   envelope('tool.progress', z.strictObject({
     invocationId: z.uuid(),
@@ -315,7 +331,9 @@ export const serverEndpointMessageSchema = z.discriminatedUnion('type', [
 ]);
 
 export type EndpointKind = z.infer<typeof endpointKindSchema>;
+export type EndpointLifecycle = z.infer<typeof endpointLifecycleSchema>;
 export type EndpointAvailability = z.infer<typeof endpointAvailabilitySchema>;
+export type EndpointWorkspaceSummary = z.infer<typeof endpointWorkspaceSummarySchema>;
 export type EndpointEffect = z.infer<typeof endpointEffectSchema>;
 export type EndpointResultKind = z.infer<typeof endpointResultKindSchema>;
 export type EndpointSensitivity = z.infer<typeof endpointSensitivitySchema>;
@@ -406,3 +424,5 @@ export * from './operation-status.js';
 export * from './workspace.js';
 export * from './command.js';
 export * from './terminal.js';
+export * from './artifact.js';
+export * from './sandbox.js';

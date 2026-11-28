@@ -15,6 +15,7 @@ import {
   resolveWorkspaceAgentsSkillsDir,
   type ResolveSkillSourcesOptions,
 } from './skill-sources.js';
+import { getCognitiveSkillStore } from './skill-store.js';
 import type {
   Skill,
   SkillConfig,
@@ -310,6 +311,103 @@ function deriveDescriptionFromMarkdown(content: string): string | undefined {
   return fallbackHeading || undefined;
 }
 
+function parseSkillFromRawContent(
+  rawContent: string,
+  filePath: string,
+  source: SkillSourceDescriptor,
+  rootDir?: string,
+  maxSkillFileBytes = DEFAULT_MAX_SKILL_FILE_BYTES,
+): { skill: Skill | null; diagnostic?: SkillDiagnostic } {
+  const byteLength = Buffer.byteLength(rawContent, 'utf8');
+  if (byteLength > maxSkillFileBytes) {
+    return {
+      skill: null,
+      diagnostic: {
+        type: 'error',
+        message: `Skill file exceeds size limit (${byteLength} > ${maxSkillFileBytes} bytes)`,
+        path: filePath,
+      },
+    };
+  }
+  const { frontmatter, content } = parseFrontmatter(rawContent);
+  const skillDir = dirname(filePath);
+  const parentDirName = basename(skillDir);
+
+  const name = (frontmatter.name as string | undefined) || parentDirName;
+  const contentHash = rsiSkillContentHash(rawContent);
+  if (source.id === 'xopc-workspace' && isLegacyRsiProjectSkillCopy(name, filePath, contentHash)) {
+    return { skill: null };
+  }
+  const description =
+    (frontmatter.description as string | undefined)?.trim() || deriveDescriptionFromMarkdown(content);
+  if (!description?.trim()) {
+    return {
+      skill: null,
+      diagnostic: {
+        type: 'error',
+        skillName: name,
+        message: `Skill "${name}" is missing a description`,
+        path: filePath,
+      },
+    };
+  }
+
+  // Derive category from plugin id (for plugin sources) or directory path:
+  // .xopc/skills/creative/theme-factory → 'creative' (only when nested >= 2 levels below rootDir).
+  let category: string | undefined;
+  if (source.id.startsWith('plugin:')) {
+    category = source.id.slice('plugin:'.length) || undefined;
+  } else if (rootDir && source.id !== 'rsi-project') {
+    const normalizedRoot = rootDir.replace(/\/+$/, '');
+    const normalizedSkillDir = skillDir.replace(/\\/g, '/');
+    const relDir = normalizedSkillDir.startsWith(`${normalizedRoot}/`)
+      ? normalizedSkillDir.slice(normalizedRoot.length + 1)
+      : toPosixPath(relative(rootDir, skillDir));
+    const segments = relDir.split('/');
+    if (segments.length > 1) {
+      category = segments[0];
+    }
+  }
+
+  const metadata = parseSkillMetadata(frontmatter);
+  metadata.name ||= name;
+  metadata.description ||= description.trim();
+  const resolvedCategory = metadata.category ?? category;
+  const headings = extractSkillHeadings(content);
+  const localized = parseSkillLocalizations(frontmatter);
+  const toolConditions = parseSkillToolConditions(frontmatter);
+  const requiredEnvVarNames = parseRequiredEnvVarNames(frontmatter);
+
+  return {
+    skill: {
+      name,
+      description: description.trim(),
+      ...(localized.localizations ? { localizations: localized.localizations } : {}),
+      ...(resolvedCategory ? { category: resolvedCategory } : {}),
+      ...(metadata.tags?.length ? { tags: metadata.tags } : {}),
+      ...(headings ? { headings } : {}),
+      filePath,
+      baseDir: skillDir,
+      source: source.scope,
+      origin: source,
+      disableModelInvocation: frontmatter['disable-model-invocation'] === true,
+      metadata,
+      toolConditions,
+      requiredEnvVarNames: requiredEnvVarNames.length > 0 ? requiredEnvVarNames : undefined,
+      content,
+      contentHash,
+    },
+    ...(localized.warning ? {
+      diagnostic: {
+        type: 'warning' as const,
+        skillName: name,
+        message: localized.warning,
+        path: filePath,
+      },
+    } : {}),
+  };
+}
+
 function loadSkillFromFile(
   filePath: string,
   source: SkillSourceDescriptor,
@@ -329,79 +427,7 @@ function loadSkillFromFile(
       };
     }
     const rawContent = readFileSync(filePath, 'utf-8');
-    const { frontmatter, content } = parseFrontmatter(rawContent);
-    const skillDir = dirname(filePath);
-    const parentDirName = basename(skillDir);
-
-    const name = (frontmatter.name as string | undefined) || parentDirName;
-    const contentHash = rsiSkillContentHash(rawContent);
-    if (source.id === 'xopc-workspace' && isLegacyRsiProjectSkillCopy(name, filePath, contentHash)) {
-      return { skill: null };
-    }
-    const description =
-      (frontmatter.description as string | undefined)?.trim() || deriveDescriptionFromMarkdown(content);
-    if (!description?.trim()) {
-      return {
-        skill: null,
-        diagnostic: {
-          type: 'error',
-          skillName: name,
-          message: `Skill "${name}" is missing a description`,
-          path: filePath,
-        },
-      };
-    }
-
-    // Derive category from plugin id (for plugin sources) or directory path:
-    // .xopc/skills/creative/theme-factory → 'creative' (only when nested >= 2 levels below rootDir).
-    let category: string | undefined;
-    if (source.id.startsWith('plugin:')) {
-      category = source.id.slice('plugin:'.length) || undefined;
-    } else if (rootDir && source.id !== 'rsi-project') {
-      const relDir = toPosixPath(relative(rootDir, skillDir));
-      const segments = relDir.split('/');
-      if (segments.length > 1) {
-        category = segments[0];
-      }
-    }
-
-    const metadata = parseSkillMetadata(frontmatter);
-    metadata.name ||= name;
-    metadata.description ||= description.trim();
-    const resolvedCategory = metadata.category ?? category;
-    const headings = extractSkillHeadings(content);
-    const localized = parseSkillLocalizations(frontmatter);
-    const toolConditions = parseSkillToolConditions(frontmatter);
-    const requiredEnvVarNames = parseRequiredEnvVarNames(frontmatter);
-
-    return {
-      skill: {
-        name,
-        description: description.trim(),
-        ...(localized.localizations ? { localizations: localized.localizations } : {}),
-        ...(resolvedCategory ? { category: resolvedCategory } : {}),
-        ...(metadata.tags?.length ? { tags: metadata.tags } : {}),
-        ...(headings ? { headings } : {}),
-        filePath,
-        baseDir: skillDir,
-        source: source.scope,
-        origin: source,
-        disableModelInvocation: frontmatter['disable-model-invocation'] === true,
-        metadata,
-        toolConditions,
-        requiredEnvVarNames: requiredEnvVarNames.length > 0 ? requiredEnvVarNames : undefined,
-        content,
-        contentHash,
-      },
-      ...(localized.warning ? {
-        diagnostic: {
-          type: 'warning' as const,
-          skillName: name,
-          message: localized.warning,
-          path: filePath,
-        },
-      } : {}),
-    };
+    return parseSkillFromRawContent(rawContent, filePath, source, rootDir, maxSkillFileBytes);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {
@@ -419,6 +445,49 @@ export function loadSkills(options: ResolveSkillSourcesOptions & {
   /** Dependency-injection override for the ~/.agents/skills compatibility root. */
   agentsDir?: string;
 }): LoadSkillsResult {
+  const virtualPayload = getCognitiveSkillStore().loadVirtualSkills(options);
+  if (virtualPayload) {
+    const skillsConfig = virtualPayload.skillsConfig ?? {};
+    const maxSkillFileBytes = resolveMaxSkillFileBytes(skillsConfig);
+    const skillMap = new Map<string, Skill>();
+    const diagnostics: SkillDiagnostic[] = [...(virtualPayload.diagnostics ?? [])];
+    const sortedDocs = [...virtualPayload.documents].sort((a, b) => a.source.priority - b.source.priority);
+    for (const doc of sortedDocs) {
+      const parsed = parseSkillFromRawContent(
+        doc.rawContent,
+        doc.filePath,
+        doc.source,
+        doc.rootDir ?? doc.source.rootDir,
+        maxSkillFileBytes,
+      );
+      if (parsed.diagnostic) diagnostics.push(parsed.diagnostic);
+      if (!parsed.skill) continue;
+      const skill = doc.alias ? { ...parsed.skill, name: doc.alias } : parsed.skill;
+      const previous = skillMap.get(skill.name);
+      if (previous) {
+        const winner = skill.origin.priority > previous.origin.priority ? skill : previous;
+        const shadowed = winner === skill ? previous : skill;
+        diagnostics.push({
+          type: 'collision',
+          skillName: skill.name,
+          path: winner.filePath,
+          message:
+            `Skill "${skill.name}" from ${winner.origin.id} (${winner.filePath}) ` +
+            `shadows ${shadowed.origin.id} (${shadowed.filePath})`,
+        });
+      }
+      if (!previous || skill.origin.priority > previous.origin.priority) {
+        skillMap.set(skill.name, skill);
+      }
+    }
+    const skills = [...skillMap.values()];
+    return {
+      skills,
+      prompt: formatSkillsForPrompt(skills, skillsConfig),
+      diagnostics,
+    };
+  }
+
   const skillsConfig = createSkillConfigManager(resolveStateDir()).load();
   const resolvedSources = resolveSkillSources(options, skillsConfig);
   const maxSkillFileBytes = resolveMaxSkillFileBytes(skillsConfig);
@@ -635,6 +704,19 @@ export {
 // `watcher.ts` re-exports removed — it imports `SkillLoader` from THIS file, so
 // re-exporting back here formed a circular cycle. External callers should
 // import directly from `./watcher.js`.
+
+export {
+  FileSystemCognitiveSkillStore,
+  InMemoryCognitiveSkillStore,
+  getCognitiveSkillStore,
+  resetDefaultCognitiveSkillStore,
+  runWithCognitiveSkillStore,
+  setDefaultCognitiveSkillStore,
+  type CognitiveSkillStore,
+  type InMemorySkillInput,
+  type VirtualSkillDocument,
+  type VirtualSkillsPayload,
+} from './skill-store.js';
 
 // Re-export test framework
 export {

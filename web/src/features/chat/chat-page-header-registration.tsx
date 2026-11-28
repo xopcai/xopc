@@ -10,6 +10,7 @@ import { SessionContextPanel, type SessionContextPanelProps } from '@/features/c
 import { useSessionContext } from '@/features/chat/context/use-session-context';
 import { BrowserPreviewButton } from '@/features/browser-preview/browser-preview-button';
 import { ComputerChatButton } from '@/features/chat/computer/computer-chat-button';
+import { ChatExecutionTargetPill } from '@/features/endpoint-tools/chat-execution-target-pill';
 import { ExecutionDevicePicker } from '@/features/endpoint-tools/execution-device-picker';
 import { PhoneChatButton } from '@/features/phone/phone-chat-button';
 import { ChatWorkspaceControl } from '@/features/chat/workspace/chat-workspace-control';
@@ -205,6 +206,7 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
       ),
       end: (
         <div className="flex min-w-0 max-w-[min(32rem,calc(100vw-8rem))] shrink-0 items-center justify-end gap-2">
+          {activeConversationId ? <ChatExecutionTargetPill conversationId={activeConversationId} disabled={chatAgentDisabled} /> : null}
           {showChatAgentSelector ? (
             <ChatAgentSelector
               items={chatAgents}

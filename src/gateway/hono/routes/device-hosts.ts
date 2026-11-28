@@ -12,7 +12,8 @@ import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.j
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 
 const enrollment = z.strictObject({ principalId: z.uuid(), publicKey: z.string().min(1).max(512),
-  displayName: z.string().trim().min(1).max(80), platform: z.string().min(1).max(80) });
+  displayName: z.string().trim().min(1).max(80), platform: z.string().min(1).max(80),
+  kind: z.enum(['bridge', 'sandbox']).optional() });
 
 /** Explicit owner bootstrap issues a host-only credential, never an agent/admin credential. */
 export function registerDeviceHostRoutes(app: Hono): void {
@@ -22,17 +23,18 @@ export function registerDeviceHostRoutes(app: Hono): void {
     const parsed = enrollment.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST' } }, 400);
     const input = parsed.data;
+    const targetKind = input.kind ?? 'bridge';
     try {
       const key = parseEndpointPublicKey(input.publicKey);
       const tokens = runSqliteWriteTransaction(() => {
         const device = getDevice(input.principalId), principal = getEndpointPrincipal(input.principalId);
         if (device && (!device.scopes.every(scope => ['device.self', 'gateway.status'].includes(scope)) || device.revokedAt !== undefined || device.platform !== 'bridge'
           || !crypto.createPublicKey({ key: device.publicKeyJwk, format: 'jwk' }).export({ format: 'der', type: 'spki' }).equals(key.export({ format: 'der', type: 'spki' })))) throw new Error('Device identity cannot be rebound');
-        if (principal && (principal.revokedAt !== undefined || principal.kind !== 'bridge' || principal.publicKey !== input.publicKey
+        if (principal && (principal.revokedAt !== undefined || principal.kind !== targetKind || principal.publicKey !== input.publicKey
           || principal.displayName !== input.displayName || principal.platform !== input.platform)) throw new Error('Principal identity cannot be rebound');
         if (!device) createDevice({ id: input.principalId, displayName: input.displayName, platform: 'bridge',
           publicKeyJwk: key.export({ format: 'jwk' }), scopes: ['device.self', 'gateway.status'] });
-        if (!principal) createEndpointPrincipal({ id: input.principalId, displayName: input.displayName, kind: 'bridge', platform: input.platform, publicKey: input.publicKey });
+        if (!principal) createEndpointPrincipal({ id: input.principalId, displayName: input.displayName, kind: targetKind, platform: input.platform, publicKey: input.publicKey });
         return issueDeviceTokenPair(input.principalId);
       });
       const gateway = getOrCreateGatewayIdentity();

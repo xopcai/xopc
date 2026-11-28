@@ -224,6 +224,19 @@ describe('lazy route bundles', () => {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('session-input-control');
     }
   });
+  it('maps secret requests routes without capturing nearby session or root routes', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/secret-requests')?.id).toBe('secret-requests');
+    expect(findAuthenticatedLazyRouteBundle('/api/secret-requests/req-1/responses')?.id).toBe('secret-requests');
+    for (const path of [
+      '/api/sessions/id/secret-requests/extra',
+      '/api/sessions/id/inputs',
+      '/api/secret-requests/req-1',
+      '/api/secret-requests/req-1/responses/extra',
+      '/api/secret-requests-other/req-1/responses',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('secret-requests');
+    }
+  });
   it('routes secure conversational MCP setup without capturing nearby paths', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/mcp/setup/goal-id')?.id).toBe('mcp');
     expect(findAuthenticatedLazyRouteBundle('/mcp-setup/callback/goal-id')).toBeUndefined();
@@ -333,6 +346,11 @@ describe('lazy route bundles', () => {
   it('leaves the eagerly registered execution detail route to sessions', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/execution-detail')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/execution-detail-other')).toBeUndefined();
+  });
+  it('leaves the eagerly registered tool call detail route to sessions without lazy-bundle overlap', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/tool-calls/tc-1')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/tool-calls')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/tool-calls/tc-1/extra')).toBeUndefined();
   });
   it('maps usage routes without capturing neighboring paths', () => {
     for (const path of ['/api/usage/summary', '/api/usage/events', '/api/usage/events/id', '/api/usage/traces/trace']) {

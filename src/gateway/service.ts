@@ -5,7 +5,8 @@ import { SelfConfigService, UnifiedSetupSceneService } from '../self-config/inde
 import { weixinPrivateIdentity } from '../agent/mcp/weixin-setup-scope.js';
 import { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
 import { withGatewayConfigWriteLock } from './hono/lib/config-write-lock.js';
-import type { ClarificationSubmission } from '@xopcai/gateway-contract';
+import { SecretRequests } from '../secrets/index.js';
+import type { ClarificationSubmission, SecretSubmissionPayload } from '@xopcai/gateway-contract';
 import { PhoneStreamGateway } from '../phone/stream-gateway.js';
 import { configureGatewayHttpProxy } from '../infra/http-proxy-env.js';
 import { buildResultAgentContext } from '../agent/source-context/result-context.js';
@@ -119,7 +120,10 @@ import { subscribeToLogs } from '../utils/logger/log-stream.js';
 import {
   resolveConfigPath,
   resolveExtensionsDir,
+  resolveStateDir,
 } from '../config/paths.js';
+import { join as joinGatewayPath } from 'node:path';
+import { resolveReverseProxyPublicUrl } from './public-url.js';
 import type { ClarificationStreamEvent } from './ephemeral-clarification-waiter.js';
 import { registerClarificationChannelRuntime } from './clarify-runtime.js';
 import { PACKAGE_VERSION } from '../package-version.js';
@@ -213,7 +217,11 @@ import {
   startConnectedKnowledgeCoordinator,
   type ConnectedKnowledgeCoordinator,
 } from '../knowledge/index.js';
-import { EndpointToolRuntime } from '../endpoint-tools/index.js';
+import {
+  EndpointToolRuntime,
+  LocalGatewayArtifactBroker,
+  type ArtifactBroker,
+} from '../endpoint-tools/index.js';
 import { HomeIntelligenceHost } from '../home-intelligence/host.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { HomeAdviceGenerator } from '../home-intelligence/generator.js';
@@ -262,7 +270,14 @@ export class GatewayService {
   // Authentication
   private auth: ResolvedGatewayAuth;
 
-  readonly endpointTools = new EndpointToolRuntime();
+  readonly artifactBroker: ArtifactBroker = new LocalGatewayArtifactBroker({
+    rootDir: joinGatewayPath(resolveStateDir(), 'endpoint-artifacts'),
+    resolveBaseUrl: () =>
+      resolveReverseProxyPublicUrl(this.config)
+      ?? `http://127.0.0.1:${resolveEffectiveGatewayPort(this.config)}`,
+  });
+  readonly endpointTools = new EndpointToolRuntime({ artifactBroker: this.artifactBroker });
+  readonly secretRequests = new SecretRequests();
   private isRealtimePrincipalActive = (principalId: string): boolean => {
     if (!principalId.startsWith('browser:')) return true;
     try { return isBrowserSessionActive(principalId.slice('browser:'.length), this.auth); } catch { return false; }
@@ -690,6 +705,7 @@ export class GatewayService {
     this.chatPreviews = new ChatPreviewService({ localApps: this.localApps });
 
     this.agentRunner = new GatewayAgentRunner({
+      secretRequests: this.secretRequests,
       canResumeDeviceInteraction: (conversationId, checkpoint) => this.endpointTools.canResumeDeviceInteraction(conversationId, checkpoint),
       afterConnectionResume: (input, status) => this.mcpSetup.completeContinuation(input, status === 'ok'
         ? this.agentService.getLastAssistantPlainText(input.conversationId)
@@ -965,6 +981,30 @@ export class GatewayService {
           });
         },
       },
+      gatewaySecretRequest: {
+        requestSecret: (context, request) => {
+          const executionConversationId = getEmbeddedExecutionSession() ?? context.conversationId;
+          return this.agentRunner.requestSecret({
+            conversationId: executionConversationId,
+            runId: context.runId,
+            toolCallId: context.toolCallId,
+            request,
+            publishStreamFor: (_runId) => (event: ClarificationStreamEvent) => {
+              this._agentService!.turnDispatcher.enqueueWebchatStreamEvent(executionConversationId, event);
+            },
+          });
+        },
+        savePastedSecret: (context, input) => {
+          const executionConversationId = getEmbeddedExecutionSession() ?? context.conversationId;
+          return this.agentRunner.savePastedSecret({
+            conversationId: executionConversationId,
+            toolCallId: context.toolCallId,
+            value: input.value,
+          });
+        },
+        consumeSecretRef: ({ ref, conversationId }) =>
+          this.agentRunner.secretRequests.consume({ ref, conversationId }),
+      },
     });
 
     this._agentService.setChannelManager(this.channelManager);
@@ -1097,10 +1137,7 @@ export class GatewayService {
           && (!this.voiceRealtime.hasConversation(conversationId)
             || this.voiceRealtime.canOfferTaskUpdate(conversationId));
       },
-      decide: (input) => new TaskMainUpdateDecisionService({
-        getModelRef: (conversationId) => this.ensureAgentService().getModelForSession(conversationId),
-        loadHistory: (conversationId) => this.sessionIndex.loadMessages(conversationId),
-      }).decide(input),
+      decide: (input) => new TaskMainUpdateDecisionService().decide(input),
       submitAndConfirm: (input) => {
         if (this.voiceRealtime.hasConversation(input.conversationId)) {
           const attempt = selectTaskMainUpdateAttempt(input.conversationId, input.clientMessageId, findSessionInput);
@@ -1467,6 +1504,10 @@ export class GatewayService {
     return this.agentRunner.inputs.dispatchAcceptedInput(conversationId, inputId);
   }
 
+  publishSecretRequestsUpdated(requests: readonly import('@xopcai/gateway-contract').SecretRequestView[]): void {
+    this.agentRunner.publishSecretRequestsUpdated(requests);
+  }
+
   private async appContextDispatcher() {
     const { createProductDispatcher } = await import('../capabilities/runtime/product.js');
     return createProductDispatcher(() => this.notesService, {
@@ -1535,6 +1576,18 @@ export class GatewayService {
 
   resolveClarificationResponse(input: Parameters<GatewayAgentRunner['resolveClarificationResponse']>[0]) {
     return this.agentRunner.resolveClarificationResponse(input);
+  }
+
+  listSecretRequests(conversationId: string, actor?: GatewayPrincipal) {
+    return this.agentRunner.listSecretRequests(conversationId, actor);
+  }
+
+  resolveSecretRequestResponse(input: {
+    requestId: string;
+    submission: SecretSubmissionPayload;
+    actor?: GatewayPrincipal;
+  }) {
+    return this.agentRunner.resolveSecretRequestResponse(input);
   }
 
   private initializeExtensionLoader(): void {
@@ -1824,6 +1877,7 @@ export class GatewayService {
     });
 
     this.ensureAgentService();
+    this.secretRequests.startSweepTimer();
     this.agentRunner.recoverSessionInputs();
     this.sessionPreparations.start();
     this.connectionRecovery.start();
@@ -2251,6 +2305,7 @@ export class GatewayService {
 
     registerClarificationChannelRuntime(null);
     this.connectionRecovery.stop();
+    this.secretRequests.stopSweepTimer();
     this.agentRunner.disposeClarifications();
     evictAllEmbeddedSessionRunners('gateway_stop');
     await drainEmbeddedSessionRunnerShutdowns();

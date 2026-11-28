@@ -18,9 +18,20 @@ function device(patch: Partial<ManagedDevice> = {}): ManagedDevice {
 }
 
 describe('managed device model', () => {
-  it('derives online, offline and fully revoked states', () => {
+  it('derives online, wakeable, offline and fully revoked states', () => {
     expect(managedDeviceStatus(device())).toBe('offline');
     expect(managedDeviceStatus(device({ endpoints: [{ connectionId: 'c' }] as ManagedDevice['endpoints'] }))).toBe('online');
+    expect(managedDeviceStatus(device({
+      kind: 'sandbox',
+      endpoints: [{ connectionId: 'wakeable', lifecycle: 'wakeable' }] as ManagedDevice['endpoints'],
+    }))).toBe('wakeable');
+    expect(managedDeviceStatus(device({
+      kind: 'sandbox',
+      endpoints: [
+        { connectionId: 'wakeable', lifecycle: 'wakeable' },
+        { connectionId: 'live-1', lifecycle: 'online' },
+      ] as ManagedDevice['endpoints'],
+    }))).toBe('online');
     expect(managedDeviceStatus(device({
       access: { createdAt: 100, scopes: [], revokedAt: 200 },
       principal: { createdAt: 100, revokedAt: 200 },
@@ -44,5 +55,20 @@ describe('managed device model', () => {
     expect(filterManagedDevices(rows, { query: '', status: 'active', platform: '' })).toHaveLength(2);
     expect(filterManagedDevices(rows, { query: 'office', status: 'all', platform: 'chrome' })).toEqual([browser]);
     expect(filterManagedDevices(rows, { query: 'browser-id', status: 'all', platform: '' })).toEqual([browser]);
+
+    const sandbox = device({
+      id: 'sb-1',
+      displayName: 'Cloud Sandbox',
+      kind: 'sandbox',
+      platform: 'linux',
+      endpoints: [{
+        connectionId: 'wakeable',
+        lifecycle: 'wakeable',
+        workspaceSummary: { rootLabels: ['payments-service', 'src'], gitBranch: 'feat/cloud-brain', updatedAt: 100 },
+      }] as unknown as ManagedDevice['endpoints'],
+    });
+    expect(filterManagedDevices([device(), sandbox], { query: '', status: 'wakeable', platform: '' })).toEqual([sandbox]);
+    expect(filterManagedDevices([device(), sandbox], { query: 'payments-service', status: 'all', platform: '' })).toEqual([sandbox]);
+    expect(filterManagedDevices([device(), sandbox], { query: 'feat/cloud-brain', status: 'all', platform: '' })).toEqual([sandbox]);
   });
 });

@@ -38,6 +38,8 @@ export const cliCommandCatalog: readonly CliCommandCatalogEntry[] = [
   { commandPath: ['tailscale'], policy: { loadExtensions: 'never' } },
   { commandPath: ['tunnel'], policy: { loadExtensions: 'never' } },
   { commandPath: ['browser'], policy: { loadExtensions: 'never' } },
+  { commandPath: ['device-host'], policy: { loadExtensions: 'never' } },
+  { commandPath: ['sandbox-host'], policy: { loadExtensions: 'never' } },
   { commandPath: ['tui'], policy: { loadExtensions: 'when-configured' } },
   { commandPath: ['agent'], policy: { loadExtensions: 'when-configured' } },
   { commandPath: ['channels'], policy: { loadExtensions: 'always' } },

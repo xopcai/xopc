@@ -6,12 +6,14 @@ import { providerIdentitySchema, providerToolSchema } from '@xopcai/endpoint-too
 import { z } from 'zod';
 
 import { connectDeviceBridge } from './bridge-host.js';
+import { createBridgeArtifactDefinitions } from './bridge-artifacts.js';
 import { connectDeviceMcpProvider } from './mcp-provider.js';
 
 const policySchema = providerToolSchema.omit({ name: true, title: true, description: true, inputSchema: true, outputSchema: true });
 export const deviceHostConfigSchema = z.strictObject({
   gatewayUrl: z.url(), tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/), identityPath: z.string().min(1),
   displayName: z.string().min(1).max(80),
+  artifactDir: z.string().min(1).max(4096).optional(),
   providers: z.array(providerIdentitySchema.omit({ instructions: true, durableOperations: true }).extend({
     server: z.union([
       z.strictObject({ command: z.string().min(1), args: z.array(z.string()).max(100).optional(), env: z.record(z.string(), z.string()).optional(), cwd: z.string().optional() }),
@@ -30,7 +32,9 @@ export async function startDeviceHost(config: z.infer<typeof deviceHostConfigSch
 } = {}) {
   config = deviceHostConfigSchema.parse(config);
   const token = process.env[config.tokenEnv];
-  const registry = new EndpointToolRegistry([]);
+  const registry = new EndpointToolRegistry(
+    config.artifactDir ? createBridgeArtifactDefinitions({ rootDir: config.artifactDir }) : [],
+  );
   const providers: Awaited<ReturnType<typeof connectDeviceMcpProvider>>[] = [];
   let bridge: Awaited<ReturnType<typeof connectDeviceBridge>> | undefined;
   const close = async () => {

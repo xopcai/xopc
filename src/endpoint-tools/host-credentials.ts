@@ -13,7 +13,7 @@ const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes
 
 /** Owner bootstrap is used once; subsequent HTTP/WS requests use only signed host-scoped credentials. */
 export async function createDeviceHostCredentials(options: {
-  origin: URL; identity: DeviceHostIdentity; bootstrapToken?: string; displayName: string; signal: AbortSignal;
+  origin: URL; identity: DeviceHostIdentity; bootstrapToken?: string; displayName: string; kind?: 'bridge' | 'sandbox'; signal: AbortSignal;
   persist(): Promise<void>;
 }) {
   const { origin, identity, signal } = options;
@@ -29,7 +29,7 @@ export async function createDeviceHostCredentials(options: {
   } else {
     if (!options.bootstrapToken) throw new Error('First device host enrollment requires an owner bootstrap credential');
     const response = await fetchJson('/api/endpoint-tools/hosts/enrollment', { principalId: identity.principalId, publicKey: identity.publicKey,
-      displayName: options.displayName, platform: process.platform }, { Authorization: `Bearer ${options.bootstrapToken}` });
+      displayName: options.displayName, platform: process.platform, ...(options.kind ? { kind: options.kind } : {}) }, { Authorization: `Bearer ${options.bootstrapToken}` });
     if (response.ok !== true) throw new Error('Device host enrollment was rejected');
     identity.credential = hostCredentialSchema.parse({ gatewayUrl: origin.origin, ...response.payload });
     await options.persist();

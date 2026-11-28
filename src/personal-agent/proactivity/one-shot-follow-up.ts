@@ -43,13 +43,15 @@ import {
 import { isActionableOneShotWait } from './one-shot-coverage.js';
 import {
   getAttentionSources,
-  getProactivitySettings,
-  isQuiet,
   sourceFingerprint,
   userText,
   type AttentionThread,
   type Outreach,
-} from './repository.js';
+} from './attention-sources.js';
+import {
+  getProactivitySettings,
+  isQuiet,
+} from './settings.js';
 
 export { hasCoveringOneShotFollowUp, isActionableOneShotWait } from './one-shot-coverage.js';
 

@@ -67,7 +67,7 @@ export function registerChannelMcpTools(server: McpServer, bridge: XopcChannelBr
       limit: z.number().int().min(1).max(200).optional(),
     },
     async ({ conversation_id, limit }) => {
-      const messages = await bridge.readMessages(conversation_id, limit ?? 20);
+      const messages = await bridge.readMessages(conversation_id, limit ?? 20, { includeToolDetails: true });
       return {
         ...summarizeResult("messages", messages.length),
         structuredContent: { messages },
@@ -84,7 +84,7 @@ export function registerChannelMcpTools(server: McpServer, bridge: XopcChannelBr
       limit: z.number().int().min(1).max(200).optional(),
     },
     async ({ conversation_id, message_id, limit }) => {
-      const messages = await bridge.readMessages(conversation_id, limit ?? 100);
+      const messages = await bridge.readMessages(conversation_id, limit ?? 100, { includeToolDetails: false });
       const message = messages.find((entry) => resolveMessageId(entry) === message_id);
       if (!message) {
         return {

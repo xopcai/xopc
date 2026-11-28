@@ -302,6 +302,7 @@
     },
     "status": {
       "online": "Online",
+      "wakeable": "Hibernated",
       "offline": "Offline",
       "revoked": "Revoked",
       "foreground": "Foreground",

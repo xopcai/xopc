@@ -21,6 +21,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
+import java.net.URLConnection
+import java.security.MessageDigest
 import java.util.TimeZone
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -107,7 +109,7 @@ internal object DevicePersonalTools {
     val id = request.getString("invocationId")
     fun fail(code: String) { send("tool.error", JSONObject().put("invocationId", id).put("code", code).put("message", "Personal device request failed: $code")) }
     val name = request.optString("toolName")
-    val names = listOf("mobile.file.pick", "mobile.media.pick", "mobile.camera.capture", "mobile.contacts.pick", "mobile.calendar.query_events", "mobile.calendar.query_free_busy", "mobile.contacts.find_by_name", "mobile.calendar.create_event", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album")
+    val names = listOf("mobile.file.pick", "mobile.media.pick", "mobile.camera.capture", "mobile.contacts.pick", "mobile.calendar.query_events", "mobile.calendar.query_free_busy", "mobile.contacts.find_by_name", "mobile.calendar.create_event", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album", "mobile.artifact.export", "mobile.artifact.import")
     val index = names.indexOf(name)
     if (index < 0) { fail("TOOL_NOT_FOUND"); return }
     if (request.optString("descriptorRevision") != DeviceToolCatalog.revisions[index + 3]) { fail("TOOL_REVISION_MISMATCH"); return }
@@ -116,6 +118,9 @@ internal object DevicePersonalTools {
     val contact = name == "mobile.contacts.pick"
     val search = name == "mobile.contacts.find_by_name"
     val organize = name == "mobile.media.add_to_album"
+    val artifactExport = name == "mobile.artifact.export"
+    val artifactImport = name == "mobile.artifact.import"
+    val artifact = artifactExport || artifactImport
     val photo = name == "mobile.media.read_image" || organize
     val album = args.optString("album").trim()
     if (organize && Build.VERSION.SDK_INT < 29) { fail("TOOL_NOT_FOUND"); return }
@@ -123,14 +128,27 @@ internal object DevicePersonalTools {
     val query = args.optString("query").trim()
     val title = args.optString("title").trim()
     val start = args.optLong("startAt", -1); val end = args.optLong("endAt", -1)
-    if (request.optBoolean("confirmationRequired") != (create || organize) ||
+    val argNames = buildSet { val keys = args.keys(); while (keys.hasNext()) add(keys.next()) }
+    val validArtifactExport = artifactExport
+      && args.opt("relativePath") is String && args.optString("relativePath").length in 1..4096
+      && args.opt("uploadUrl") is String && args.optString("uploadUrl").length in 8..2048
+      && argNames.all { it in setOf("relativePath", "uploadUrl", "workspaceId", "maxBytes") }
+    val validArtifactImport = artifactImport
+      && args.opt("artifactUri") is String && args.optString("artifactUri").length >= 16
+      && args.opt("downloadUrl") is String && args.optString("downloadUrl").length in 8..2048
+      && args.opt("expectedSha256") is String && args.optString("expectedSha256").length == 64
+      && args.opt("relativePath") is String && args.optString("relativePath").length in 1..4096
+      && argNames.all { it in setOf("artifactUri", "downloadUrl", "expectedSha256", "expectedSize", "relativePath", "workspaceId") }
+    if (request.optBoolean("confirmationRequired") != (create || organize || artifact) ||
       (calendar && (args.length() != (if (create) 3 else 2) || start < 0 || end <= start || end - start > 7 * 86400000L)) ||
       (contact && (args.length() != 1 || args.optString("field") !in listOf("phone", "email"))) ||
       (create && (args.opt("title") !is String || title.isEmpty() || title.length > 500)) ||
       (search && (args.length() != 1 || args.opt("query") !is String || query.isEmpty() || query.length > 100)) ||
       (photo && (args.length() != (if (organize) 2 else 1) || args.opt("id") !is String || args.optString("id").toLongOrNull()?.let { it > 0 } != true)) ||
       (organize && (args.opt("album") !is String || album.isEmpty() || album.length > 100 || album.startsWith(".") || album.any { it == '/' || it == '\\' || it.isISOControl() })) ||
-      (!calendar && !contact && !search && !photo && args.length() != 0)) { fail("INVALID_ARGUMENTS"); return }
+      (artifactExport && !validArtifactExport) ||
+      (artifactImport && !validArtifactImport) ||
+      (!calendar && !contact && !search && !photo && !artifact && args.length() != 0)) { fail("INVALID_ARGUMENTS"); return }
     val allowBackground = name in backgroundReadableTools
     if (!allowBackground && owner == null) { fail("ENDPOINT_NOT_FOREGROUND"); return }
     if (allowBackground && owner == null && appContext == null) { fail("ENDPOINT_NOT_FOREGROUND"); return }
@@ -159,6 +177,8 @@ internal object DevicePersonalTools {
             search -> findContacts(query, allowBackground)
             name == "mobile.media.list_recent" -> listPhotos(allowBackground)
             organize && Build.VERSION.SDK_INT >= 29 -> addPhotoToAlbum(args.getString("id").toLong(), album)
+            artifactExport -> exportArtifact(args)
+            artifactImport -> importArtifact(args)
             calendar -> readCalendar(start, end, name.endsWith("free_busy"), allowBackground)
             contact -> readContact(args.getString("field"))
             else -> uploadSelection(name, request, gateway, sourceProfile, allowBackground)
@@ -441,5 +461,155 @@ internal object DevicePersonalTools {
       currentCoroutineContext().ensureActive()
       return JSONObject(result).getJSONObject("payload")
     } finally { bytes.fill(0) }
+  }
+
+  private fun normalizeArtifactSegments(raw: String): List<String>? {
+    val normalized = raw.trim().replace('\\', '/').trimStart('/')
+    if (normalized.isEmpty() || normalized.length > 4096) return null
+    val segments = normalized.split('/')
+    if (segments.any { it.isEmpty() || it == "." || it == ".." || it.startsWith(".") || it.any(Char::isISOControl) }) return null
+    return segments
+  }
+
+  private fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+  private suspend fun exportArtifact(args: JSONObject): JSONObject {
+    val relRaw = args.getString("relativePath")
+    if (!confirm("允许将手机中转文件「${relRaw.take(120)}」导出到跨端中转站？")) {
+      throw IllegalStateException("USER_DENIED")
+    }
+    val uploadUrl = runCatching { args.getString("uploadUrl").toHttpUrl() }.getOrNull()
+      ?: return JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_INVALID_UPLOAD_URL"))
+    val segments = normalizeArtifactSegments(relRaw)
+      ?: return JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_PATH_DENIED"))
+    val context = activeContext(false)
+    val maxBytes = if (args.has("maxBytes")) args.optLong("maxBytes", 50L * 1024 * 1024).coerceIn(1L, 50L * 1024 * 1024) else 50L * 1024 * 1024
+    return withContext(Dispatchers.IO) {
+      val root = File(context.filesDir, "xopc-artifacts").apply { mkdirs() }.canonicalFile
+      val target = segments.fold(root) { acc, seg -> File(acc, seg) }.canonicalFile
+      if (!target.path.startsWith(root.path + File.separator)) {
+        return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_PATH_DENIED"))
+      }
+      if (!target.exists() || !target.isFile) {
+        return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_NOT_FOUND"))
+      }
+      if (target.length() > maxBytes) {
+        return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_TOO_LARGE"))
+      }
+      val bytes = target.readBytes()
+      try {
+        ensureActive()
+        val digest = sha256Hex(bytes)
+        val mime = URLConnection.guessContentTypeFromName(target.name) ?: "application/octet-stream"
+        val putReq = Request.Builder()
+          .url(uploadUrl)
+          .header("Content-Type", mime)
+          .header("X-Artifact-Sha256", digest)
+          .put(bytes.toRequestBody(mime.toMediaType()))
+          .build()
+        val code = suspendCancellableCoroutine<Int> { cont ->
+          val call = http.newCall(putReq)
+          cont.invokeOnCancellation { call.cancel() }
+          call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: java.io.IOException) { if (cont.isActive) cont.resume(-1) }
+            override fun onResponse(call: Call, response: Response) { response.use { if (cont.isActive) cont.resume(it.code) } }
+          })
+        }
+        if (code !in 200..299) {
+          JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_UPLOAD_FAILED"))
+        } else {
+          JSONObject().put("type", "json").put("value", JSONObject().put("ok", true).put("result", JSONObject()
+            .put("artifactUri", "artifact://sha256/$digest")
+            .put("sha256", digest)
+            .put("size", bytes.size)
+            .put("mimeType", mime)))
+        }
+      } finally {
+        bytes.fill(0)
+      }
+    }
+  }
+
+  private suspend fun importArtifact(args: JSONObject): JSONObject {
+    val relRaw = args.getString("relativePath")
+    if (!confirm("允许接收并校验跨端文件到「${relRaw.take(120)}」？")) {
+      throw IllegalStateException("USER_DENIED")
+    }
+    val expectedSha256 = args.getString("expectedSha256").trim()
+    val artifactUri = args.getString("artifactUri").trim()
+    if (!expectedSha256.matches(Regex("^[a-f0-9]{64}$")) || artifactUri != "artifact://sha256/$expectedSha256") {
+      return JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_INVALID_DIGEST"))
+    }
+    val downloadUrl = runCatching { args.getString("downloadUrl").toHttpUrl() }.getOrNull()
+      ?: return JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_INVALID_DOWNLOAD_URL"))
+    val segments = normalizeArtifactSegments(relRaw)
+      ?: return JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_PATH_DENIED"))
+    val mobileMax = 50L * 1024 * 1024
+    val expectedSize = if (args.has("expectedSize")) args.optLong("expectedSize", -1L).takeIf { it >= 0L } else null
+    if (expectedSize != null && expectedSize > mobileMax) {
+      return JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_TOO_LARGE"))
+    }
+    val context = activeContext(false)
+    return withContext(Dispatchers.IO) {
+      val root = File(context.filesDir, "xopc-artifacts").apply { mkdirs() }.canonicalFile
+      val rawTarget = segments.fold(root) { acc, seg -> File(acc, seg) }
+      val parentCanonical = rawTarget.parentFile?.apply { mkdirs() }?.canonicalFile
+      if (parentCanonical == null || (parentCanonical != root && !parentCanonical.path.startsWith(root.path + File.separator))) {
+        return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_PATH_DENIED"))
+      }
+      val limit = (expectedSize ?: mobileMax).coerceAtMost(mobileMax)
+      class DownloadOutcome(val bytes: ByteArray? = null, val tooLarge: Boolean = false)
+      val outcome = suspendCancellableCoroutine<DownloadOutcome> { cont ->
+        val call = http.newCall(Request.Builder().url(downloadUrl).get().build())
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+          override fun onFailure(call: Call, e: java.io.IOException) { if (cont.isActive) cont.resume(DownloadOutcome()) }
+          override fun onResponse(call: Call, response: Response) {
+            response.use { res ->
+              if (!cont.isActive) return
+              if (res.code !in 200..299) { cont.resume(DownloadOutcome()); return }
+              val stream = res.body.byteStream()
+              val out = java.io.ByteArrayOutputStream()
+              val buf = ByteArray(16 * 1024)
+              while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                if (out.size() + n > limit) { cont.resume(DownloadOutcome(tooLarge = true)); return }
+                out.write(buf, 0, n)
+              }
+              cont.resume(DownloadOutcome(bytes = out.toByteArray()))
+            }
+          }
+        })
+      }
+      if (outcome.tooLarge) {
+        return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_TOO_LARGE"))
+      }
+      val downloaded = outcome.bytes
+        ?: return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_DOWNLOAD_FAILED"))
+      try {
+        if (expectedSize != null && downloaded.size.toLong() != expectedSize) {
+          return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_INTEGRITY_FAILED"))
+        }
+        val actualSha256 = sha256Hex(downloaded)
+        if (actualSha256 != expectedSha256) {
+          return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_INTEGRITY_FAILED"))
+        }
+        val target = File(parentCanonical, rawTarget.name)
+        val tempFile = File(parentCanonical, ".xopc-artifact-${UUID.randomUUID()}.tmp")
+        tempFile.writeBytes(downloaded)
+        if (!tempFile.renameTo(target)) {
+          tempFile.delete()
+          return@withContext JSONObject().put("type", "json").put("value", JSONObject().put("ok", false).put("error", "ARTIFACT_IMPORT_FAILED"))
+        }
+        JSONObject().put("type", "json").put("value", JSONObject().put("ok", true).put("result", JSONObject()
+          .put("relativePath", segments.joinToString("/"))
+          .put("sha256", actualSha256)
+          .put("size", downloaded.size)))
+      } finally {
+        downloaded.fill(0)
+      }
+    }
   }
 }

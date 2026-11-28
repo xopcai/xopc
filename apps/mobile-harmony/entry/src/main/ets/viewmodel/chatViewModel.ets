@@ -1,9 +1,15 @@
 import { XopcChatRepository } from '../repository/chatRepository';
 import { realtimeClient } from '../service/realtimeClient';
 import { gatewaySession } from '../service/gatewaySession';
-import { XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState, XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion, XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta } from '../model/chat';
+import {
+  XopcAgentReaction, XopcChatRow, XopcStreamEvent, XopcChatAttachment, XopcContextRef, XopcInputState,
+  XopcHistoryMedia, XopcMessage, XopcHistory, XopcStreamPayload, XopcNextTurnSuggestion,
+  XopcSessionHandoffFromMeta, XopcSessionHandoffLinkMeta, XopcSecretRequestView, XopcSecretSubmission,
+  XopcSecretStreamPayload, extractSecretRequestErrorMessage, sanitizeSecretRequestView, upsertSecretRequest
+} from '../model/chat';
 import { dedupeChatHistory, chatHistoryOverlap } from '../common/chatHistory';
 import { XopcEvent } from '../model/realtime';
+import { SubscriptionSyncState, XopcSubscriptionState } from '../common/realtimeProtocol';
 import { historyRows } from '../common/chatProtocol';
 import { mergeAssistantRows, chatAnswerText, chatAttachments, refreshChatRow } from '../common/chatRichContent';
 import { reduceChatStream } from '../common/chatStream';
@@ -33,6 +39,7 @@ interface XopcSuggestionImpression {
 
 interface XopcChatHttpFailure { status?: number; }
 interface XopcReactionPreference { enabled: boolean; }
+interface XopcSecretRequestGatewayEvent { conversationId?: string; request?: XopcSecretRequestView; }
 
 @ObservedV2
 export class XopcChatViewModel {
@@ -52,6 +59,7 @@ export class XopcChatViewModel {
   @Trace connection: string = 'connecting';
   @Trace connectionNotice: string = '';
   @Trace connectionError: string = '';
+  @Trace subscriptionSyncState: SubscriptionSyncState = 'empty';
   @Trace runId: string = '';
   @Trace liveReaction?: XopcAgentReaction;
   @Trace animatedReactionEntry: string = '';
@@ -67,6 +75,9 @@ export class XopcChatViewModel {
   @Trace handoffFrom?: XopcSessionHandoffFromMeta;
   @Trace handoffs: XopcSessionHandoffLinkMeta[] = [];
   @Trace handoffSubmitting: boolean = false;
+  @Trace secretRequests: XopcSecretRequestView[] = [];
+  @Trace secretRequestBusy: boolean = false;
+  @Trace secretRequestError: string = '';
   @Trace hasOlder: boolean = false;
   @Trace auxiliaryRevision: number = 0;
   @Trace suggestionRevision: number = 0;
@@ -79,6 +90,16 @@ export class XopcChatViewModel {
   private repository: XopcChatRepository = new XopcChatRepository();
   private selection: number = 0;
   private historyRequest: number = 0;
+  private secretSessionTopic: string = '';
+  private secretRefreshRequest: number = 0;
+
+  get activeSecretRequest(): XopcSecretRequestView | undefined {
+    return this.secretRequests.find((item: XopcSecretRequestView): boolean => item.status === 'pending');
+  }
+
+  get answeredSecretRequests(): XopcSecretRequestView[] {
+    return this.secretRequests.filter((item: XopcSecretRequestView): boolean => item.status !== 'pending');
+  }
   private historyMessages: XopcMessage[] = [];
   private outbox: Map<string, XopcPendingChatSend> = new Map<string, XopcPendingChatSend>();
   private olderPending: boolean = false;
@@ -112,17 +133,29 @@ export class XopcChatViewModel {
     XopcChatViewModel.owner?.deactivate();
     XopcChatViewModel.owner = this;
     realtimeClient.onState = (state: string): void => { this.updateConnection(state); };
-    realtimeClient.onEvent = (event: XopcEvent): void => { this.event(event); };
+    realtimeClient.onEvent = (event: XopcEvent): boolean => { return this.event(event); };
+    realtimeClient.onSubscriptionState = (subState: XopcSubscriptionState): void => {
+      this.handleSubscriptionState(subState);
+    };
     realtimeClient.onGap = (topic: string): void => {
       if (topic === 'sessions') {
         this.observeNextTurnSuggestion('');
         this.suggestionRevision++;
       }
+      if (topic === 'sessions' || (this.runId && topic === 'run:' + this.runId)) {
+        this.subscriptionSyncState = 'synchronizing';
+      }
+      if (this.selectedId && topic === 'session:' + this.selectedId) {
+        void this.refreshSecretRequests();
+      }
       if (!this.loading) this.recover(topic === 'run:' + this.runId);
     };
-    realtimeClient.start();
+    if (realtimeClient.currentTransportState().phase !== 'blocked') {
+      realtimeClient.start();
+    }
     this.updateConnection(realtimeClient.currentState(), false);
     realtimeClient.subscribe('gateway'); realtimeClient.subscribe('sessions');
+    if (this.selectedId && !this.localDraft) this.trackSession(this.selectedId);
     if (this.selectedId && !this.loading) this.recover();
   }
 
@@ -134,8 +167,13 @@ export class XopcChatViewModel {
     this.recoverAfterLoad = false;
     if (XopcChatViewModel.owner !== this) return;
     if (this.runId) realtimeClient.unsubscribe('run:' + this.runId);
+    if (this.secretSessionTopic) {
+      realtimeClient.unsubscribe(this.secretSessionTopic);
+      this.secretSessionTopic = '';
+    }
     realtimeClient.onState = (_state: string): void => {};
-    realtimeClient.onEvent = (_event: XopcEvent): void => {};
+    realtimeClient.onEvent = (_event: XopcEvent): boolean => false;
+    realtimeClient.onSubscriptionState = (_state: XopcSubscriptionState): void => {};
     realtimeClient.onGap = (_topic: string): void => {};
     XopcChatViewModel.owner = undefined;
   }
@@ -184,9 +222,36 @@ export class XopcChatViewModel {
     this.connectionNotice = '';
   }
 
+  private hasVisibleHistoryData(): boolean {
+    return this.cachedHistory || this.hasNetworkHistory || this.rows.length > 0;
+  }
+
+  private handleSubscriptionState(subState: XopcSubscriptionState): void {
+    const activeRunTopic = this.runId ? 'run:' + this.runId : '';
+    const relevant = subState.topic === 'sessions'
+      || subState.topic === 'gateway'
+      || (!!activeRunTopic && subState.topic === activeRunTopic);
+    if (!relevant) return;
+    if (subState.syncState === 'synchronizing') {
+      this.subscriptionSyncState = 'synchronizing';
+      return;
+    }
+    if (subState.syncState === 'live') {
+      if (!this.connectionError && !this.cachedHistory && (this.hasNetworkHistory || this.localDraft || subState.topic === activeRunTopic)) {
+        this.subscriptionSyncState = 'live';
+      }
+      return;
+    }
+    if (subState.error) {
+      this.subscriptionSyncState = this.hasVisibleHistoryData() ? 'cached' : 'empty';
+      this.error = subState.error;
+    }
+  }
+
   private setSyncError(raw: string): void {
     this.connectionError = classifyUserError(raw) === 'offline' || /^HTTP_50[234]$/.test(raw) ? raw : '';
     this.error = raw;
+    this.subscriptionSyncState = this.hasVisibleHistoryData() ? 'cached' : 'empty';
   }
 
   private finishLoading(): void {
@@ -202,7 +267,9 @@ export class XopcChatViewModel {
     if (this.disposed) return;
     const owned = XopcChatViewModel.owner === this;
     this.activate();
-    realtimeClient.start();
+    if (realtimeClient.currentTransportState().phase !== 'blocked') {
+      realtimeClient.start();
+    }
     if (owned && this.selectedId && !this.loading) this.recover();
   }
 
@@ -261,6 +328,10 @@ export class XopcChatViewModel {
     clearTimeout(this.refreshTimer); this.refreshTimer = -1;
     this.prefetchKey = ''; this.prefetchedHistory = undefined;
     if (this.runId && XopcChatViewModel.owner === this) realtimeClient.unsubscribe('run:' + this.runId);
+    if (this.secretSessionTopic && XopcChatViewModel.owner === this) {
+      realtimeClient.unsubscribe(this.secretSessionTopic);
+      this.secretSessionTopic = '';
+    }
     this.selection++; this.historyRequest++; this.olderPending = false;
     this.clearAcceptedSuggestion();
     this.observeNextTurnSuggestion('');
@@ -271,7 +342,9 @@ export class XopcChatViewModel {
     this.completedActivityRunId = ''; this.snapshotMode = false;
     this.executionInputIds.clear(); this.executionAssistantIds.clear();
     this.cachedHistory = false; this.hasNetworkHistory = false; this.localDraft = false;
+    this.subscriptionSyncState = 'empty';
     this.handoffFrom = undefined; this.handoffs = [];
+    this.secretRequests = []; this.secretRequestBusy = false; this.secretRequestError = ''; this.secretRefreshRequest++;
     this.transcriptId = undefined; this.historyLastSeq = 0;
     this.title = ''; this.agentId = ''; this.projectId = ''; this.status = ''; this.hasOlder = false;
     this.before = ''; this.error = ''; this.connectionError = ''; this.loading = true;
@@ -288,6 +361,7 @@ export class XopcChatViewModel {
       const draft = await this.repository.draft(id);
       if (this.disposed || selection !== this.selection) return;
       if (draft) { this.localDraft = true; return; }
+      this.trackSession(id);
       await this.recover();
     } catch (error) {
       if (!this.disposed && selection === this.selection) {
@@ -313,6 +387,7 @@ export class XopcChatViewModel {
       this.reactionsAllowed = page.session.agentReactions?.enabled ?? true;
       this.before = page.pagination.nextBeforeCursor || ''; this.hasOlder = page.pagination.hasMore && !!this.before;
       this.cachedHistory = true;
+      if (this.subscriptionSyncState !== 'live') this.subscriptionSyncState = 'cached';
     } catch (_) { /* Cache is optional; network recovery remains authoritative. */ }
   }
 
@@ -321,11 +396,16 @@ export class XopcChatViewModel {
     const id = this.selectedId; const selection = this.selection;
     if (!id) return;
     const request = ++this.recoveryRequest;
+    this.subscriptionSyncState = 'synchronizing';
     if (gap) this.snapshotMode = true;
     const previousRun = this.runId;
     try {
       await this.loadHistory(false, (): void => {}, !!this.onUnavailable);
       if (request !== this.recoveryRequest || selection !== this.selection || this.disposed) return;
+      if (!this.localDraft) {
+        this.trackSession(id);
+        void this.refreshSecretRequests();
+      }
       const run = await this.repository.activeRun(id);
       if (request !== this.recoveryRequest || selection !== this.selection || this.disposed) return;
       // A terminal event received during recovery must not resurrect its run.
@@ -411,6 +491,10 @@ export class XopcChatViewModel {
         this.localDraft = result.localDraft === true;
         this.hasNetworkHistory = !this.localDraft;
         this.cachedHistory = false;
+        this.subscriptionSyncState = 'live';
+        if (this.hasNetworkHistory && this.connection === 'unauthorized') {
+          realtimeClient.notifyCredentialsChanged();
+        }
         this.reactionsAvailable = result.session.agentReactions?.available;
         this.reactionsAllowed = result.session.agentReactions?.enabled ?? true;
       }
@@ -419,6 +503,8 @@ export class XopcChatViewModel {
         this.executionInputIds.clear(); this.executionAssistantIds.clear();
         this.liveReaction = undefined; this.animatedReactionEntry = '';
         if (this.completedActivityRunId && !this.runId) this.completedActivityRunId = '';
+        this.secretRequests = [];
+        void this.refreshSecretRequests();
       }
       if (result.session.transcriptId) {
         this.outbox.forEach((input: XopcPendingChatSend, id: string): void => {
@@ -529,6 +615,64 @@ export class XopcChatViewModel {
     if (this.runId !== id) this.liveActivityRow = undefined;
     this.runId = id;
     if (id && XopcChatViewModel.owner === this) realtimeClient.subscribe('run:' + id);
+  }
+
+  private trackSession(id: string): void {
+    const nextTopic = id && !this.localDraft ? 'session:' + id : '';
+    if (this.secretSessionTopic && this.secretSessionTopic !== nextTopic && XopcChatViewModel.owner === this) {
+      realtimeClient.unsubscribe(this.secretSessionTopic);
+    }
+    this.secretSessionTopic = nextTopic;
+    if (nextTopic && XopcChatViewModel.owner === this) {
+      realtimeClient.subscribe(nextTopic);
+    }
+  }
+
+  async refreshSecretRequests(): Promise<void> {
+    const id = this.selectedId;
+    if (!id || this.localDraft || this.disposed) return;
+    const selection = this.selection;
+    const request = ++this.secretRefreshRequest;
+    try {
+      const items = await this.repository.listSecretRequests(id);
+      if (this.disposed || selection !== this.selection || request !== this.secretRefreshRequest || id !== this.selectedId) return;
+      this.secretRequests = items.map((item: XopcSecretRequestView): XopcSecretRequestView => sanitizeSecretRequestView(item));
+    } catch (_error) {
+      // Transient fetch failures or gateways without secret-request support must not break chat sync.
+    }
+  }
+
+  clearSecretRequestError(): void {
+    this.secretRequestError = '';
+  }
+
+  async respondSecret(requestId: string, submission: XopcSecretSubmission, zh: boolean = false): Promise<boolean> {
+    if (this.disposed || this.secretRequestBusy || !requestId) return false;
+    const selection = this.selection;
+    const conversationId = this.selectedId;
+    this.secretRequestBusy = true;
+    this.secretRequestError = '';
+    try {
+      const updated = await this.repository.respondToSecretRequest(requestId, submission);
+      if (this.disposed || selection !== this.selection || conversationId !== this.selectedId) return false;
+      this.secretRequests = upsertSecretRequest(this.secretRequests, updated, false);
+      this.secretRequestError = '';
+      this.auxiliaryRevision++;
+      return true;
+    } catch (error) {
+      if (!this.disposed && selection === this.selection && conversationId === this.selectedId) {
+        this.secretRequestError = extractSecretRequestErrorMessage(error as Error, zh);
+        const status = (error as XopcChatHttpFailure).status;
+        if (status === 409 || status === 404) {
+          void this.refreshSecretRequests();
+        }
+      }
+      return false;
+    } finally {
+      if (!this.disposed && selection === this.selection && conversationId === this.selectedId) {
+        this.secretRequestBusy = false;
+      }
+    }
   }
 
   private async restorePendingInput(id: string, selection: number): Promise<void> {
@@ -736,46 +880,75 @@ export class XopcChatViewModel {
     this.streaming = row?.text || ''; this.thinking = row?.thinking || '';
   }
 
-  private event(event: XopcEvent): void {
+  private event(event: XopcEvent): boolean {
+    if (this.disposed) return false;
     if (event.topic === 'gateway' || event.topic === 'sessions') {
       const state = event.data as XopcStreamEvent;
       if (event.event === 'session.next-turn-suggestion.changed' && state.conversationId === this.selectedId) {
         this.observeNextTurnSuggestion('');
         this.suggestionRevision++;
-        return;
+        return true;
       }
       if (event.event === 'session.agent-reaction' && state.conversationId === this.selectedId) {
         const reaction = event.data as XopcAgentReaction;
         if (!reaction.emoji || !reaction.entryId || !reaction.transcriptId || !reaction.clientMessageId
-          || (this.transcriptId && reaction.transcriptId !== this.transcriptId) || this.liveReaction?.entryId === reaction.entryId) return;
+          || (this.transcriptId && reaction.transcriptId !== this.transcriptId) || this.liveReaction?.entryId === reaction.entryId) return true;
         this.animatedReactionEntry = this.runId === reaction.runId && this.firstAnswerRun !== reaction.runId
           && Date.now() - reaction.createdAtMs < 1500 ? reaction.entryId : '';
         this.reactionsAvailable = true;
         this.reactionsAllowed = true;
         this.liveReaction = reaction;
-        return;
+        return true;
       }
       if (event.event === 'session.agent-reaction.preference' && state.conversationId === this.selectedId) {
         const preference = event.data as XopcReactionPreference;
         this.reactionsAllowed = preference.enabled;
         this.liveReaction = undefined; this.animatedReactionEntry = '';
         this.loadHistory(false);
-        return;
+        return true;
       }
       if (event.event === 'session.task-result' && state.conversationId === this.selectedId) {
         this.loadHistory(false);
-        return;
+        return true;
       }
       if (state.conversationId === this.selectedId && (event.event === 'session.input-state'
         || event.event === 'clarification.updated' || event.event === 'session.connection-wait.changed')) {
         this.auxiliaryRevision++;
         if (event.event === 'session.input-state' && !this.sending && ((event.data as XopcInputState).activeRunId || '') !== this.runId) this.recover();
       }
-      return;
+      if (event.event === 'secret_request.created' || event.event === 'secret_request.updated') {
+        const secretEvent = event.data as XopcSecretRequestGatewayEvent;
+        const directView = event.data as XopcSecretRequestView;
+        const nestedView = secretEvent.request;
+        const targetConversationId = nestedView?.conversationId || secretEvent.conversationId || directView.conversationId || '';
+        if (targetConversationId && targetConversationId === this.selectedId) {
+          if (nestedView && nestedView.requestId && nestedView.status) {
+            this.secretRequests = upsertSecretRequest(this.secretRequests, nestedView, true);
+          } else if (directView.requestId && directView.status) {
+            this.secretRequests = upsertSecretRequest(this.secretRequests, directView, true);
+          }
+          this.auxiliaryRevision++;
+          void this.refreshSecretRequests();
+        }
+        return true;
+      }
+      return true;
     }
-    if (event.topic !== 'run:' + this.runId) return;
+    if (this.selectedId && event.topic === 'session:' + this.selectedId) {
+      if (event.event === 'secret_request') {
+        const view = event.data as XopcSecretRequestView;
+        if (view && view.requestId && view.conversationId === this.selectedId && view.status) {
+          this.secretRequests = upsertSecretRequest(this.secretRequests, view, true);
+          this.auxiliaryRevision++;
+          void this.refreshSecretRequests();
+        }
+        return true;
+      }
+      return false;
+    }
+    if (!this.runId || event.topic !== 'run:' + this.runId) return false;
     const data = event.data as XopcStreamEvent;
-    if (data.conversationId !== this.selectedId || !data.payload) return;
+    if (data.conversationId !== this.selectedId || !data.payload) return false;
     const payload = data.payload;
     const musicToolFinished = event.event === 'tool_end' && payload.toolName === 'music_generation' && payload.status === 'success';
     const hasMediaReceipt = event.event === 'tool_end'
@@ -786,9 +959,37 @@ export class XopcChatViewModel {
     }
     if (event.event === 'assistant_delta' && payload.delta?.trim()) this.firstAnswerRun = this.runId;
     if (event.event !== 'assistant_delta') this.flushStream();
+    if (event.event === 'secret_request') {
+      const secretPayload = payload as XopcSecretStreamPayload;
+      if (secretPayload.requestId && secretPayload.status && secretPayload.label && secretPayload.reason && secretPayload.delivery) {
+        const view: XopcSecretRequestView = {
+          requestId: secretPayload.requestId,
+          conversationId: secretPayload.conversationId || data.conversationId,
+          runId: secretPayload.runId || data.runId,
+          toolCallId: secretPayload.toolCallId || '',
+          label: secretPayload.label,
+          reason: secretPayload.reason,
+          url: secretPayload.url,
+          placeholder: secretPayload.placeholder,
+          delivery: secretPayload.delivery,
+          fields: secretPayload.fields,
+          status: secretPayload.status,
+          supportsReference: secretPayload.supportsReference === true,
+          createdAt: secretPayload.createdAt ?? 0,
+          updatedAt: secretPayload.updatedAt ?? 0,
+          expiresAt: secretPayload.expiresAt,
+        };
+        if (view.conversationId === this.selectedId) {
+          this.secretRequests = upsertSecretRequest(this.secretRequests, view, true);
+          this.auxiliaryRevision++;
+          void this.refreshSecretRequests();
+        }
+      }
+      return true;
+    }
     if (event.event === 'user_message') {
       if (this.liveRow?.text) this.recover();
-      return;
+      return true;
     }
     if (event.event === 'run_end') {
       this.completedActivityRunId = this.runId;
@@ -797,6 +998,7 @@ export class XopcChatViewModel {
       this.auxiliaryRevision++;
       this.snapshotMode = true;
       void this.refreshCompletedHistory(this.completedActivityRunId);
+      void this.refreshSecretRequests();
     } else if (event.event === 'error') {
       this.error = payload.message ?? 'RUN_FAILED';
       this.liveRow = reduceChatStream(this.liveRow || this.liveActivityRow, event.event, payload, this.runId);
@@ -816,22 +1018,26 @@ export class XopcChatViewModel {
       }, 750);
     } else {
       if (!hasMediaReceipt && payload.messageId && this.rows.some((row: XopcChatRow): boolean =>
-        (row.sourceIds || [row.id]).includes(payload.messageId || ''))) return;
+        (row.sourceIds || [row.id]).includes(payload.messageId || ''))) return true;
       if (event.event === 'assistant_delta') {
         const segment = payload.messageId || this.runId;
         const displayed = this.liveRow?.blocks?.find((block): boolean => block.segmentId === segment)?.text || '';
         const result = this.streamBuffer.append(segment, displayed, payload);
-        if (result === 'gap') this.recover(true);
+        if (result === 'gap') {
+          this.recover(true);
+          return false;
+        }
         else if (result === 'accepted' && !this.liveRow?.text) this.flushStream();
         else if (result === 'accepted' && this.streamTimer === -1) {
           this.streamTimer = setTimeout((): void => { this.flushStream(); }, 32);
         }
-        return;
+        return true;
       }
       this.liveRow = reduceChatStream(this.liveRow, event.event, payload, this.runId);
       this.streaming = this.liveRow.text; this.thinking = this.liveRow.thinking || '';
       this.tool = this.liveRow.toolCalls?.find((call): boolean => call.status === 'running')?.name || '';
     }
+    return true;
   }
 
   async abort(): Promise<void> {
@@ -853,6 +1059,7 @@ export class XopcChatViewModel {
         this.auxiliaryRevision++;
         this.snapshotMode = true;
         void this.refreshCompletedHistory(targetRunId);
+        void this.refreshSecretRequests();
       } else if (this.connection !== 'connected') {
         await this.recover();
         if (!this.disposed && this.selection === selection) this.stopping = false;

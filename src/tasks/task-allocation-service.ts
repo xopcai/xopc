@@ -19,7 +19,7 @@ import { TaskRepository } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { hasUnlocalizedTaskText, resolveTaskLocale } from './task-language.js';
-import { defineTaskContract, inferFastTaskCapabilities, isLightweightDefaultContract } from './task-contract-definition.js';
+import { defineTaskContract, inferFastTaskCapabilities } from './task-contract-definition.js';
 import { ModelTaskContractPlanner, type TaskContractPlanner } from './task-contract-planner.js';
 
 import { taskJsonAcceptance } from './task-json-acceptance.js';
@@ -40,19 +40,33 @@ export interface AllocationDecisionInput {
   signal: AbortSignal;
 }
 
-function findDeterministicExecutor(candidates: SpecialistAssessment[], requirements: ReturnType<typeof normalizeSpecialistRequirements>): SpecialistAssessment | undefined {
+function findDeterministicExecutor(
+  candidates: SpecialistAssessment[],
+  requirements: ReturnType<typeof normalizeSpecialistRequirements>,
+  allowGeneralFallback = false,
+): SpecialistAssessment | undefined {
   const first = candidates[0];
   if (requirements.requestedAgentId) return first;
   if (candidates.length === 1 && first?.missing.length === 0 && !first.specialistProfile?.limitations.length) return first;
   const { domain, taskType } = requirements;
-  if ((!domain && !taskType) || domain === 'general' || domain === 'coordination') return undefined;
-
-  const matches = candidates.filter(candidate => candidate.profileSource === 'declared' && candidate.missing.length === 0
-    && candidate.specialistProfile?.domains.some(value => value !== 'general' && value !== 'coordination'));
-  const [match, alternative] = matches;
-  if (!match || alternative) return undefined;
-  return match.specialistProfile?.limitations.length || match.checks.some(check => check.condition !== 'model' && check.state !== 'verified')
-    ? undefined : match;
+  if ((domain && domain !== 'general' && domain !== 'coordination') || taskType) {
+    const matches = candidates.filter(candidate => candidate.profileSource === 'declared' && candidate.missing.length === 0
+      && candidate.specialistProfile?.domains.some(value => value !== 'general' && value !== 'coordination'));
+    const [match, alternative] = matches;
+    if (match && !alternative && !match.specialistProfile?.limitations.length
+      && !match.checks.some(check => check.condition !== 'model' && check.state !== 'verified')) {
+      return match;
+    }
+  }
+  if (!allowGeneralFallback || (domain && domain !== 'general')) return undefined;
+  const generalCandidates = candidates.filter(candidate =>
+    candidate.missing.length === 0
+    && !candidate.specialistProfile?.limitations.length
+    && !candidate.checks.some(check => check.condition !== 'model' && check.state !== 'verified')
+    && (!candidate.specialistProfile?.domains?.length
+      || candidate.specialistProfile.domains.includes('general')));
+  return generalCandidates.find(candidate => candidate.id === 'main')
+    ?? (generalCandidates.length === 1 ? generalCandidates[0] : undefined);
 }
 
 /** The router is a separate Catalog Agent; it does not execute a TaskRun or call business tools. */
@@ -177,16 +191,15 @@ export class TaskAllocationDispatcher {
       && JSON.stringify(task.contract?.expectedOutputs) === JSON.stringify(fallback.expectedOutputs);
     const useFastLightweightPlan = !useJsonAcceptance
       && !this.deps.planner
-      && !requirements.connector
-      && isLightweightDefaultContract(task.contract);
+      && !requirements.connector;
     if (useFastLightweightPlan && task.contract) {
       inferred = inferFastTaskCapabilities({
         objective: task.contract.objective,
-        body: task.body,
+        body: taskContext || task.body,
         sourceIds: handoff?.sources.map(source => source.sourceId),
         expectedOutputs: task.contract.expectedOutputs,
       });
-    } else if (task.contract && (useJsonAcceptance || this.deps.planner || !this.deps.decide) && !requirements.connector) {
+    } else if (task.contract && (useJsonAcceptance || this.deps.planner) && !requirements.connector) {
       // Expand the built-in fallback off the foreground path. Preserve all authority and explicit constraints.
       const planned = useJsonAcceptance
         ? { ...fallback, expectedOutputs: [jsonAcceptance.file], acceptanceCriteria: jsonAcceptance.criteria, requiredCapabilities: ['publish_files' as const] }
@@ -268,7 +281,9 @@ export class TaskAllocationDispatcher {
     const snapshotHash = selectionRequestHash(candidates.map(candidate => ({ id: candidate.id, revision: candidate.revision })));
     const nonCoordination = candidates.filter(candidate => !candidate.specialistProfile?.domains?.includes('coordination'));
     const routingCandidates = !requirements.requestedAgentId && nonCoordination.length > 0 ? nonCoordination : candidates;
-    const deterministic = findDeterministicExecutor(routingCandidates, requirements);
+    const hasDomainSpecialist = routingCandidates.some(candidate =>
+      candidate.specialistProfile?.domains?.some(domain => domain !== 'general' && domain !== 'coordination'));
+    const deterministic = findDeterministicExecutor(routingCandidates, requirements, !this.deps.decide && !hasDomainSpecialist);
     const getRegisteredTools = requirements.connector ? undefined : context.getAgentRegisteredToolNames;
     const decision = deterministic
       ? { kind: 'select' as const, agentId: deterministic.id, reason: requirements.requestedAgentId

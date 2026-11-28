@@ -18,7 +18,7 @@ import { resolveUserContextSessionAccess } from '../../user-context/access-polic
 import { learningTranscriptMessage } from '../../memory-learning/transcript-source.js';
 import { resolveProviderApiKeySync } from '../../auth/sync-provider-auth.js';
 import { extractProfileAgentId } from '../../config/agent-profile.js';
-import { resolveModelIntentRef, resolveModelSelector } from '../../config/agent-model-intents.js';
+import { resolveModelIntentRef, resolveModelRouteForRole } from '../../config/agent-model-intents.js';
 import type { Config } from '../../config/schema.js';
 import { getApiKeySync, resolveModel } from '../../providers/index.js';
 import { isLoopbackModel } from '../../providers/local-model.js';
@@ -465,7 +465,7 @@ async function runPersistentLearningJobInner(job: LearningJob, getConfig: () => 
   }
   if (!evidence.length) { finishLearningJob(job, () => {}, through); return; }
   const agentId = extractProfileAgentId(job.conversation_id);
-  const model = resolveModel(resolveModelSelector(config, agentId, 'understanding'));
+  const model = resolveModel(resolveModelRouteForRole(config, agentId, 'understanding').primary);
   const mainAgent = new Agent({ initialState: { model }, streamFn: createExtensionAwareStreamFn() });
   const runtime = resolveInterpreterRuntime({ conversationId: job.conversation_id, mainAgent, getConfig });
   if (!runtime) { failLearningJob(job, 'processing_policy', true); return; }

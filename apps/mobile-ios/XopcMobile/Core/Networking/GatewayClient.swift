@@ -27,6 +27,8 @@ protocol GatewayServing: Sendable {
     func updateAgentServiceTier(conversationID: String, serviceTier: String) async throws -> SessionAgentConfiguration
     func fetchClarification(conversationID: String) async throws -> ClarificationRequest?
     func respondToClarification(_ clarification: ClarificationRequest, command: ClarificationResponseCommand) async throws
+    func fetchSecretRequests(conversationID: String) async throws -> [SecretRequestView]
+    func respondToSecretRequest(requestID: String, submission: SecretSubmissionPayload) async throws -> SecretRequestView
     func searchReferences(
         kind: ContextReferenceKind,
         query: String,
@@ -52,6 +54,14 @@ protocol GatewayServing: Sendable {
 extension GatewayServing {
     func streamTaskResults(conversationID _: String) -> AsyncThrowingStream<RunStreamEvent, Error> {
         AsyncThrowingStream { $0.finish() }
+    }
+
+    func fetchSecretRequests(conversationID _: String) async throws -> [SecretRequestView] {
+        []
+    }
+
+    func respondToSecretRequest(requestID _: String, submission _: SecretSubmissionPayload) async throws -> SecretRequestView {
+        throw GatewayClientError.invalidResponse
     }
 
     func updateAgentServiceTier(conversationID: String, serviceTier: String) async throws -> SessionAgentConfiguration {
@@ -334,27 +344,6 @@ struct GatewayClient: GatewayServing, Sendable {
             throw GatewayClientError.server(envelope.error?.message ?? "无法停止执行")
         }
         return envelope.payload ?? AbortResult(aborted: true, idle: true)
-    }
-
-    func streamTaskResults(conversationID: String) -> AsyncThrowingStream<RunStreamEvent, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let host = await DeviceEndpointPool.shared.host(for: self)
-                    for try await event in try await host.subscribeToTaskResults(conversationID: conversationID) {
-                        if case .terminated = continuation.yield(event) {
-                            return
-                        }
-                    }
-                    continuation.finish()
-                } catch is CancellationError {
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
     }
 
     private func issueRealtimeTicket(clientID: String) async throws -> RealtimeTicket {

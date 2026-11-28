@@ -2,25 +2,43 @@ import CryptoKit
 import Foundation
 import Security
 
+struct DeviceEndpointHostKey: Hashable, Sendable {
+    let baseURL: URL
+    let localIdentity: String?
+
+    init(configuration: GatewayConfiguration) {
+        baseURL = configuration.baseURL
+        localIdentity = configuration.localIdentity
+    }
+}
+
 actor DeviceEndpointPool {
     static let shared = DeviceEndpointPool()
-    private var hosts: [GatewayConfiguration: DeviceEndpointHost] = [:]
+    private var hosts: [DeviceEndpointHostKey: DeviceEndpointHost] = [:]
+
+    init() {}
 
     func host(for client: GatewayClient) async -> DeviceEndpointHost {
         let configuration = client.configuration
-        if let host = hosts[configuration] {
-            return host
+        let key = DeviceEndpointHostKey(configuration: configuration)
+        if let existing = hosts[key], await !existing.retired {
+            await existing.updateClient(client)
+            return existing
         }
         var removed = hosts.keys.filter { $0.baseURL == configuration.baseURL }.compactMap { hosts.removeValue(forKey: $0) }
-        if hosts.count >= 8, let key = hosts.keys.first, let evicted = hosts.removeValue(forKey: key) {
+        if hosts.count >= 8, let evictedKey = hosts.keys.first, let evicted = hosts.removeValue(forKey: evictedKey) {
             removed.append(evicted)
         }
         let host = DeviceEndpointHost(client: client)
-        hosts[configuration] = host
+        hosts[key] = host
         for displaced in removed {
             await displaced.stop()
         }
         return host
+    }
+
+    func activeHostCount() -> Int {
+        hosts.count
     }
 
     func origin(for client: GatewayClient) async throws -> DeviceEndpointOrigin {

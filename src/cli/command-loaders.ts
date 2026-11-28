@@ -34,6 +34,7 @@ export const REGISTRY_COMMAND_MODULES: Record<string, CommandLoader> = {
   support: () => import('./commands/support.js'),
   runtime: () => import('./commands/runtime.js'),
   'device-host': () => import('./commands/device-host.js'),
+  'sandbox-host': () => import('./commands/sandbox-host.js'),
   mcp: () => import('./commands/mcp.js'),
   platform: () => import('./commands/platform.js'),
   image: () => import('./commands/image.js'),

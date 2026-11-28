@@ -23,3 +23,33 @@ export {
   type EndpointUploadedFile,
   type EndpointUploadGrant,
 } from './upload-service.js';
+export {
+  type EndpointWakeProvider,
+  type WakeableEndpointSummary,
+} from './wake-provider.js';
+export {
+  attachLocalInProcessSandbox,
+  collectSandboxWorkspaceSummary,
+  createSandboxToolRegistry,
+  type AttachLocalSandboxOptions,
+  type AttachedLocalSandbox,
+  type SandboxDaemonOptions,
+} from './sandbox-daemon.js';
+export {
+  ArtifactBrokerError,
+  LocalGatewayArtifactBroker,
+  SANDBOX_ARTIFACT_MAX_BYTES,
+  type ArtifactBroker,
+  type ArtifactMetadata,
+  type PresignedDownloadGrant,
+  type PresignedUploadSlot,
+} from './artifact-broker.js';
+export {
+  connectSandboxHost,
+  type ConnectedSandboxHost,
+  type SandboxHostOptions,
+} from './sandbox-host.js';
+export {
+  createBridgeArtifactDefinitions,
+  type BridgeArtifactToolsOptions,
+} from './bridge-artifacts.js';

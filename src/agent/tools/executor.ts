@@ -20,6 +20,13 @@ import type {
 import { commandTimeout } from '../commands/command-registry.js';
 import { createLogger } from '../../utils/logger.js';
 import {
+  hasRegisteredRuntimeSecrets,
+  redactSensitiveOutput,
+  registerRuntimeSecret,
+  scrubRuntimeSecrets,
+} from '../../utils/logger/redact.js';
+import { getEmbeddedExecutionSession } from '../embedded/execution-context.js';
+import {
   DEFAULT_TOOL_EXECUTION_TIMEOUT_MS,
   executeWithTimeout,
   TimeoutError,
@@ -30,6 +37,23 @@ import { ToolConcurrencyController, resolveToolLockMode } from './concurrency.js
 import type { ToolConcurrencyController as ToolConcurrencyControllerType } from './concurrency.js';
 
 const log = createLogger('ToolExecutor');
+
+const SECRET_REF_SCAN_PATTERN = /secret-ref:[0-9a-f]{32}/g;
+
+/** Tools that handle metadata/planning/messaging and must never consume one-use `secret-ref:<32hex>` handles. */
+const NON_SECRET_CONSUMING_TOOLS = new Set([
+  'request_secret',
+  'clarify',
+  'delegate_task',
+  'send_message',
+  'todo',
+  'update_plan',
+  'user_context_update',
+  'knowledge_write',
+  'memory_maintenance',
+]);
+
+export type SecretRefConsumer = (input: { ref: string; conversationId: string }) => Promise<string>;
 
 export interface ToolExecutorConfig {
   /** Default per-tool timeout when the tool does not declare its own `timeoutMs`. */
@@ -46,6 +70,11 @@ export interface ToolExecutorConfig {
   /** Master switches; default both on so the wrapper is still effective. */
   enableTimeout: boolean;
   enableRetry: boolean;
+
+  /** One-use `secret-ref:<32hex>` consumer for `delivery: 'tool'` secret injection. */
+  consumeSecretRef?: SecretRefConsumer;
+  /** Conversation scope resolver for secret ref validation. */
+  getSecretConversationId?: () => string | undefined;
 }
 
 const DEFAULT_CONFIG: ToolExecutorConfig = {
@@ -84,6 +113,286 @@ function resolveTimeoutMs(tool: AgentTool<any, any>, config: ToolExecutorConfig)
     : hints.timeoutMs ?? config.defaultTimeoutMs;
 }
 
+function collectSecretRefs(value: unknown, refs: Set<string>, seen = new Set<object>()): void {
+  if (typeof value === 'string') {
+    for (const match of value.matchAll(SECRET_REF_SCAN_PATTERN)) {
+      refs.add(match[0]);
+    }
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  if (value instanceof Uint8Array || value instanceof Date || value instanceof RegExp) return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectSecretRefs(item, refs, seen);
+    }
+    return;
+  }
+  for (const val of Object.values(value as Record<string, unknown>)) {
+    collectSecretRefs(val, refs, seen);
+  }
+}
+
+function replaceSecretRefsCopyOnWrite<T>(
+  value: T,
+  resolved: ReadonlyMap<string, string>,
+  seen = new WeakMap<object, unknown>(),
+): T {
+  if (typeof value === 'string') {
+    if (!value.includes('secret-ref:')) return value;
+    const replaced = value.replace(SECRET_REF_SCAN_PATTERN, (match) => resolved.get(match) ?? match);
+    return replaced as unknown as T;
+  }
+  if (!value || typeof value !== 'object') return value;
+  if (value instanceof Uint8Array || value instanceof Date || value instanceof RegExp) return value;
+  if (seen.has(value)) return seen.get(value) as T;
+
+  if (Array.isArray(value)) {
+    let changed = false;
+    const out = value.map((item) => {
+      const next = replaceSecretRefsCopyOnWrite(item, resolved, seen);
+      if (next !== item) changed = true;
+      return next;
+    });
+    const finalVal = (changed ? out : value) as unknown as T;
+    seen.set(value, finalVal);
+    return finalVal;
+  }
+
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const next = replaceSecretRefsCopyOnWrite(v, resolved, seen);
+    if (next !== v) changed = true;
+    out[k] = next;
+  }
+  const finalObj = (changed ? out : value) as T;
+  seen.set(value, finalObj);
+  return finalObj;
+}
+
+function scrubStringWithSecrets(text: string, consumedSecrets: readonly string[]): string {
+  if (!text) return text;
+  if (consumedSecrets.length > 0) {
+    const sorted = [...new Set(consumedSecrets)].sort((a, b) => b.length - a.length);
+    let out = text;
+    for (const secret of sorted) {
+      if (secret && out.includes(secret)) {
+        out = out.split(secret).join('[REDACTED]');
+      }
+    }
+    return redactSensitiveOutput(out);
+  }
+  return hasRegisteredRuntimeSecrets() ? scrubRuntimeSecrets(text) : text;
+}
+
+export function scrubToolOutputValue<T>(
+  value: T,
+  consumedSecrets: readonly string[] = [],
+  seen = new WeakMap<object, unknown>(),
+): T {
+  if (consumedSecrets.length === 0 && !hasRegisteredRuntimeSecrets()) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return scrubStringWithSecrets(value, consumedSecrets) as unknown as T;
+  }
+  if (!value || typeof value !== 'object') return value;
+  if (value instanceof Uint8Array || value instanceof Date || value instanceof RegExp) return value;
+  if (seen.has(value)) return seen.get(value) as T;
+
+  if (Array.isArray(value)) {
+    let changed = false;
+    const out = value.map((item) => {
+      const next = scrubToolOutputValue(item, consumedSecrets, seen);
+      if (next !== item) changed = true;
+      return next;
+    });
+    const finalArr = (changed ? out : value) as unknown as T;
+    seen.set(value, finalArr);
+    return finalArr;
+  }
+
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const next = scrubToolOutputValue(v, consumedSecrets, seen);
+    if (next !== v) changed = true;
+    out[k] = next;
+  }
+  const finalObj = (changed ? out : value) as T;
+  seen.set(value, finalObj);
+  return finalObj;
+}
+
+function sanitizeErrorValue(
+  value: unknown,
+  consumedSecrets: readonly string[],
+  seen: WeakMap<object, unknown>,
+): unknown {
+  if (typeof value === 'string') {
+    return scrubStringWithSecrets(value, consumedSecrets);
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  if (Buffer.isBuffer(value)) {
+    const str = value.toString('utf8');
+    const scrubbed = scrubStringWithSecrets(str, consumedSecrets);
+    return scrubbed !== str ? Buffer.from(scrubbed, 'utf8') : value;
+  }
+  if (value instanceof Uint8Array) {
+    const str = new TextDecoder().decode(value);
+    const scrubbed = scrubStringWithSecrets(str, consumedSecrets);
+    return scrubbed !== str ? new TextEncoder().encode(scrubbed) : value;
+  }
+  if (value instanceof ArrayBuffer) {
+    const str = new TextDecoder().decode(value);
+    const scrubbed = scrubStringWithSecrets(str, consumedSecrets);
+    return scrubbed !== str ? new TextEncoder().encode(scrubbed).buffer : value;
+  }
+  if (ArrayBuffer.isView(value)) {
+    const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const str = new TextDecoder().decode(bytes);
+    const scrubbed = scrubStringWithSecrets(str, consumedSecrets);
+    return scrubbed !== str ? new TextEncoder().encode(scrubbed) : value;
+  }
+  if (value instanceof Date || value instanceof RegExp) {
+    return value;
+  }
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+  if (value instanceof Error) {
+    return sanitizeThrownError(value, consumedSecrets, seen);
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    seen.set(value, out);
+    for (const item of value) {
+      out.push(sanitizeErrorValue(item, consumedSecrets, seen));
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  seen.set(value, out);
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = sanitizeErrorValue(v, consumedSecrets, seen);
+  }
+  return out;
+}
+
+function sanitizeThrownError(
+  error: unknown,
+  consumedSecrets: readonly string[],
+  seen = new WeakMap<object, unknown>(),
+): Error {
+  if (!(error instanceof Error)) {
+    const rawMessage =
+      typeof error === 'string'
+        ? error
+        : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : String(error);
+    return new Error(scrubStringWithSecrets(rawMessage, consumedSecrets));
+  }
+  if (seen.has(error)) {
+    return seen.get(error) as Error;
+  }
+  const safeMessage = scrubStringWithSecrets(error.message, consumedSecrets);
+  const sanitized: Error =
+    error instanceof AggregateError
+      ? new AggregateError([], safeMessage)
+      : new Error(safeMessage);
+  seen.set(error, sanitized);
+
+  if (error.name && error.name !== 'Error' && !(error instanceof AggregateError)) {
+    sanitized.name = scrubStringWithSecrets(error.name, consumedSecrets);
+  }
+  if (typeof error.stack === 'string') {
+    sanitized.stack = scrubStringWithSecrets(error.stack, consumedSecrets);
+  }
+  if ('cause' in error && error.cause !== undefined) {
+    (sanitized as Error & { cause?: unknown }).cause = sanitizeErrorValue(error.cause, consumedSecrets, seen);
+  }
+  if (error instanceof AggregateError) {
+    (sanitized as AggregateError).errors = error.errors.map((inner) =>
+      sanitizeErrorValue(inner, consumedSecrets, seen),
+    );
+  }
+  for (const [k, v] of Object.entries(error as unknown as Record<string, unknown>)) {
+    if (k === 'message' || k === 'stack' || k === 'cause' || k === 'errors' || k === 'name') continue;
+    (sanitized as unknown as Record<string, unknown>)[k] = sanitizeErrorValue(v, consumedSecrets, seen);
+  }
+  return sanitized;
+}
+
+/**
+ * Resolve one-use `secret-ref:<32hex>` handles in `params` (copy-on-write, never mutating `params`),
+ * scrub `onUpdate` partial outputs, final tool results, and thrown error messages.
+ */
+export async function executeWithSecretProtection<TResult, TDetails>(
+  toolName: string,
+  params: any,
+  onUpdate: AgentToolUpdateCallback<TDetails> | undefined,
+  operation: (
+    resolvedParams: any,
+    wrappedOnUpdate: AgentToolUpdateCallback<TDetails> | undefined,
+  ) => Promise<TResult>,
+  config: Pick<ToolExecutorConfig, 'consumeSecretRef' | 'getSecretConversationId'> = {},
+): Promise<TResult> {
+  const consumedSecrets: string[] = [];
+  let executionParams = params;
+
+  if (!NON_SECRET_CONSUMING_TOOLS.has(toolName)) {
+    const refs = new Set<string>();
+    collectSecretRefs(params, refs);
+    if (refs.size > 0) {
+      const conversationId = config.getSecretConversationId?.() ?? getEmbeddedExecutionSession();
+      if (!conversationId || !config.consumeSecretRef) {
+        throw new Error(
+          `Cannot resolve secret reference for tool '${toolName}' without an active secret consumer`,
+        );
+      }
+      const resolvedRefs = new Map<string, string>();
+      for (const ref of refs) {
+        const secret = await config.consumeSecretRef({ ref, conversationId });
+        registerRuntimeSecret(secret);
+        resolvedRefs.set(ref, secret);
+        consumedSecrets.push(secret);
+      }
+      executionParams = replaceSecretRefsCopyOnWrite(params, resolvedRefs);
+    }
+  }
+
+  const wrappedOnUpdate: AgentToolUpdateCallback<TDetails> | undefined = onUpdate
+    ? (partialResult) => {
+        const safePartial =
+          consumedSecrets.length > 0 || hasRegisteredRuntimeSecrets()
+            ? scrubToolOutputValue(partialResult, consumedSecrets)
+            : partialResult;
+        onUpdate(safePartial);
+      }
+    : undefined;
+
+  try {
+    const result = await operation(executionParams, wrappedOnUpdate);
+    return consumedSecrets.length > 0 || hasRegisteredRuntimeSecrets()
+      ? scrubToolOutputValue(result, consumedSecrets)
+      : result;
+  } catch (error) {
+    if (error instanceof TimeoutError) {
+      throw error;
+    }
+    if (consumedSecrets.length > 0 || hasRegisteredRuntimeSecrets()) {
+      throw sanitizeThrownError(error, consumedSecrets);
+    }
+    throw error;
+  }
+}
+
 /**
  * Execute tool with timeout (always) and retry (only for idempotent tools).
  * Re-throws on failure so pi-agent records `isError=true`.
@@ -100,54 +409,68 @@ export async function executeToolWithProtection<TDetails>(
   const toolName = tool.name;
   const hints = readToolHints(tool);
 
-  const runOnce = (): Promise<AgentToolResult<TDetails>> => {
-    const controller = new AbortController();
-    const onParentAbort = () => controller.abort(signal?.reason);
-    if (signal?.aborted) onParentAbort();
-    else signal?.addEventListener('abort', onParentAbort, { once: true });
-
-    const policyDeadline = fullConfig.resolveTimeoutMs?.(toolName);
-    const commandDeadlineField = toolName === 'exec_command' ? 'timeoutMs'
-      : toolName === 'managed_job' && params.action === 'start' ? 'maxRuntimeMs' : undefined;
-    const executionParams = commandDeadlineField && policyDeadline
-      ? { ...params, [commandDeadlineField]: Math.min(commandTimeout(params[commandDeadlineField]), policyDeadline) }
-      : params;
-    const execute = () => tool.execute(toolCallId, executionParams, controller.signal, onUpdate);
-    // The command registry owns its deadline and waits for the process tree to exit.
-    const result = fullConfig.enableTimeout && toolName !== 'exec_command'
-      ? executeWithTimeout(execute, {
-          toolName,
-          timeoutMs: resolveTimeoutMs(tool, fullConfig),
-          description: `Executing ${toolName}`,
-          signal,
-          onTimeout: (error) => controller.abort(error),
-        })
-      : execute();
-    return result.finally(() => signal?.removeEventListener('abort', onParentAbort));
-  };
-
-  let operation: () => Promise<AgentToolResult<TDetails>> = runOnce;
-
-  const shouldRetry = fullConfig.enableRetry && fullConfig.maxRetries > 0 && hints.idempotent;
-  if (shouldRetry) {
-    const inner = operation;
-    operation = () =>
-      withRetry(inner, {
-        attempts: fullConfig.maxRetries + 1,
-        minDelayMs: fullConfig.retryDelayMs,
-        shouldRetry: (error) => !signal?.aborted && (error as { name?: unknown })?.name !== 'AbortError',
-        onRetry: (info) => {
-          log.warn(
-            { tool: toolName, attempt: info.attempt, delayMs: info.delayMs, error: info.error },
-            'Tool execution failed, retrying (idempotent)',
-          );
-        },
-      });
-  }
-
   const startTime = Date.now();
   try {
-    const result = await operation();
+    const result = await executeWithSecretProtection(
+      toolName,
+      params,
+      onUpdate,
+      async (resolvedParams, wrappedOnUpdate) => {
+        const runOnce = (): Promise<AgentToolResult<TDetails>> => {
+          const controller = new AbortController();
+          const onParentAbort = () => controller.abort(signal?.reason);
+          if (signal?.aborted) onParentAbort();
+          else signal?.addEventListener('abort', onParentAbort, { once: true });
+
+          const policyDeadline = fullConfig.resolveTimeoutMs?.(toolName);
+          const commandDeadlineField = toolName === 'exec_command' ? 'timeoutMs'
+            : toolName === 'managed_job' && resolvedParams?.action === 'start' ? 'maxRuntimeMs' : undefined;
+          const executionParams = commandDeadlineField && policyDeadline
+            ? {
+                ...resolvedParams,
+                [commandDeadlineField]: Math.min(commandTimeout(resolvedParams[commandDeadlineField]), policyDeadline),
+              }
+            : resolvedParams;
+          const execute = () => tool.execute(toolCallId, executionParams, controller.signal, wrappedOnUpdate);
+          // The command registry owns its deadline and waits for the process tree to exit.
+          const execResult = fullConfig.enableTimeout && toolName !== 'exec_command'
+            ? executeWithTimeout(execute, {
+                toolName,
+                timeoutMs: resolveTimeoutMs(tool, fullConfig),
+                description: `Executing ${toolName}`,
+                signal,
+                onTimeout: (error) => controller.abort(error),
+              })
+            : execute();
+          return execResult.finally(() => signal?.removeEventListener('abort', onParentAbort));
+        };
+
+        let operation: () => Promise<AgentToolResult<TDetails>> = runOnce;
+
+        const shouldRetry = fullConfig.enableRetry && fullConfig.maxRetries > 0 && hints.idempotent;
+        if (shouldRetry) {
+          const inner = operation;
+          operation = () =>
+            withRetry(inner, {
+              attempts: fullConfig.maxRetries + 1,
+              minDelayMs: fullConfig.retryDelayMs,
+              shouldRetry: (error) => !signal?.aborted && (error as { name?: unknown })?.name !== 'AbortError',
+              onRetry: (info) => {
+                log.warn(
+                  { tool: toolName, attempt: info.attempt, delayMs: info.delayMs, error: info.error },
+                  'Tool execution failed, retrying (idempotent)',
+                );
+              },
+            });
+        }
+
+        return operation();
+      },
+      {
+        consumeSecretRef: fullConfig.consumeSecretRef,
+        getSecretConversationId: fullConfig.getSecretConversationId,
+      },
+    );
     log.debug(
       { tool: toolName, durationMs: Date.now() - startTime, success: true },
       'Tool execution completed',

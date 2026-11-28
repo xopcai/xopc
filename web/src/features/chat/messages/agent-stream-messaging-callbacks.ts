@@ -40,6 +40,8 @@ import { useLocaleStore } from '@/stores/locale-store';
 export type AgentStreamFqCallbacks = {
   dismissClarifyForSession: (chatId: string) => void;
   makeOnClarifyRequest: (chatId: string) => MessagingCallbacks['onClarifyRequest'];
+  makeOnSecretRequest?: (chatId: string) => MessagingCallbacks['onSecretRequest'];
+  refreshSecretRequestsForSession?: (chatId: string) => void;
 };
 
 export function shouldDismissClarificationForTerminal(status: AgentStreamRunStatus): boolean {
@@ -143,7 +145,10 @@ export function createAgentStreamMessagingCallbacks(opts: {
     }
     store().setSessionFlags(chatId, { sending: false, streaming: false });
     store().setSessionProgress(chatId, null);
-    if (shouldDismissClarificationForTerminal(status)) fq.dismissClarifyForSession(chatId);
+    if (shouldDismissClarificationForTerminal(status)) {
+      fq.dismissClarifyForSession(chatId);
+      fq.refreshSecretRequestsForSession?.(chatId);
+    }
     reloadSessionSnapshot();
   };
 
@@ -308,6 +313,7 @@ export function createAgentStreamMessagingCallbacks(opts: {
       }
     },
     onClarifyRequest: fq.makeOnClarifyRequest(chatId),
+    onSecretRequest: fq.makeOnSecretRequest?.(chatId),
     onSessionConfigUpdated: () => {
       store().patchSessionMeta(chatId, { modelConfigSaving: true });
       void sessionMgrRef.current.loadSessionAgentConfig(chatId)
@@ -340,6 +346,9 @@ export function createAgentStreamMessagingCallbacks(opts: {
         onBackgroundTerminal(status);
         return;
       }
+      if (shouldDismissClarificationForTerminal(status)) {
+        fq.refreshSecretRequestsForSession?.(chatId);
+      }
       finalizeMessage(chatId, status);
     },
     onError: (msg) => {
@@ -359,6 +368,7 @@ export function createAgentStreamMessagingCallbacks(opts: {
       store().setSessionProgress(chatId, null);
       setError(msg);
       fq.dismissClarifyForSession(chatId);
+      fq.refreshSecretRequestsForSession?.(chatId);
     },
   };
   return Object.fromEntries(Object.entries(callbacks).map(([name, callback]) => [name, (...args: unknown[]) => {

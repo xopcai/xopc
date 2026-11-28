@@ -1,7 +1,9 @@
 import { resolveSkillPresentation } from '@xopcai/composer-core/skill-localization';
+import type { EndpointKind } from '@xopcai/endpoint-tools-protocol';
 
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
 import { getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
+import { fetchManagedDevices } from '@/features/endpoint-tools/management-api';
 import {
   agentListDisplayDescription,
   agentListDisplayName,
@@ -18,7 +20,7 @@ import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
 export type AtMentionItemKind =
-  | 'file' | 'note' | 'session' | 'skill' | 'agent'
+  | 'file' | 'endpoint' | 'note' | 'session' | 'skill' | 'agent'
   | 'browser_tab';
 
 interface AtMentionItemBase {
@@ -74,8 +76,16 @@ export interface AtMentionBrowserTabItem extends AtMentionItemBase {
   url: string;
 }
 
+export interface AtMentionEndpointItem extends AtMentionItemBase {
+  kind: 'endpoint';
+  endpointId: string;
+  endpointKind: EndpointKind;
+  lifecycle: 'online' | 'wakeable';
+}
+
 export type AtMentionItem =
   | AtMentionFileItem
+  | AtMentionEndpointItem
   | AtMentionNoteItem
   | AtMentionSessionItem
   | AtMentionSkillItem
@@ -189,6 +199,63 @@ export const atMentionProviders: readonly AtMentionProvider[] = [
       limit: 10,
       recentPaths: context.recentPaths,
     }),
+  },
+  {
+    kind: 'endpoint',
+    async search(query, context) {
+      const zh = context.language === 'zh';
+      const devices = await fetchManagedDevices();
+      const items: AtMentionEndpointItem[] = [];
+      for (const device of devices) {
+        if (device.principal?.revokedAt || device.access?.revokedAt) continue;
+        for (const endpoint of device.endpoints) {
+          if (endpoint.lifecycle === 'offline') continue;
+          const lifecycle: 'online' | 'wakeable' = endpoint.lifecycle === 'wakeable' ? 'wakeable' : 'online';
+          const kindAliases = endpoint.kind === 'sandbox'
+            ? ['sandbox', 'cloud', '沙箱', '云端', '工作区']
+            : endpoint.kind === 'desktop'
+              ? ['desktop', 'computer', 'mac', 'windows', '电脑', '桌面', '本机']
+              : endpoint.kind === 'mobile'
+                ? ['mobile', 'phone', 'ios', 'android', '手机']
+                : [endpoint.kind, '设备', 'device'];
+          const rootLabel = endpoint.workspaceSummary?.rootLabels[0];
+          if (!includesQuery(
+            query,
+            device.displayName,
+            endpoint.displayName,
+            device.platform,
+            ...(endpoint.workspaceSummary?.rootLabels ?? []),
+            endpoint.workspaceSummary?.gitBranch,
+            ...kindAliases,
+          )) {
+            continue;
+          }
+          const kindLabel = endpoint.kind === 'sandbox'
+            ? (zh ? '云端沙箱' : 'Cloud Sandbox')
+            : endpoint.kind === 'desktop'
+              ? (zh ? '电脑端' : 'Computer')
+              : endpoint.kind === 'mobile'
+                ? (zh ? '手机端' : 'Phone')
+                : endpoint.kind;
+          const stateLabel = lifecycle === 'wakeable'
+            ? (zh ? '休眠可唤醒' : 'Hibernated · wakes on demand')
+            : (zh ? '在线' : 'Online');
+          const summaryLabel = rootLabel
+            ? ` · ${rootLabel}${endpoint.workspaceSummary?.gitBranch ? ` (${endpoint.workspaceSummary.gitBranch})` : ''}`
+            : '';
+          items.push({
+            id: `endpoint:${endpoint.endpointId}`,
+            kind: 'endpoint',
+            name: device.displayName || endpoint.displayName,
+            description: `${kindLabel} · ${stateLabel}${summaryLabel}`,
+            endpointId: endpoint.endpointId,
+            endpointKind: endpoint.kind,
+            lifecycle,
+          });
+        }
+      }
+      return items.slice(0, 8);
+    },
   },
   {
     kind: 'note',

@@ -103,8 +103,32 @@ export function DeviceDetailDrawer({
                     <article key={endpoint.connectionId} className="rounded-xl border border-edge-subtle bg-surface-base p-3">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <p className="min-w-0 break-all text-xs font-medium text-fg">{endpoint.endpointId}</p>
-                        <span className="text-xs text-fg-muted">{copy.status[endpoint.availability]} · v{endpoint.appVersion}</span>
+                        <span className="text-xs text-fg-muted">
+                          {endpoint.lifecycle === 'wakeable' ? copy.status.wakeable : copy.status[endpoint.availability]} · v{endpoint.appVersion}
+                        </span>
                       </div>
+                      {endpoint.workspaceSummary ? (
+                        <div className="mt-2.5 rounded-lg border border-edge-subtle bg-surface-inset px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 font-medium text-fg">
+                            <span>{endpoint.workspaceSummary.rootLabels[0] ?? (language === 'zh' ? '工作区' : 'Workspace')}</span>
+                            {endpoint.workspaceSummary.gitBranch ? (
+                              <span className="rounded bg-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-fg-muted">
+                                {endpoint.workspaceSummary.gitBranch}
+                              </span>
+                            ) : null}
+                          </div>
+                          {endpoint.workspaceSummary.rootLabels.length > 1 ? (
+                            <p className="mt-1 truncate text-fg-muted">
+                              {endpoint.workspaceSummary.rootLabels.slice(0, 8).join(', ')}
+                            </p>
+                          ) : null}
+                          {endpoint.workspaceSummary.agentsMdExcerpt ? (
+                            <p className="mt-1 line-clamp-2 text-fg-subtle">
+                              {endpoint.workspaceSummary.agentsMdExcerpt}
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
                       <div className="mt-3 space-y-2">
                         {endpoint.tools.map(({ descriptor }) => (
                           <div key={descriptor.name} className="rounded-lg bg-surface-hover/50 px-3 py-2">

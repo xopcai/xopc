@@ -29,6 +29,7 @@ xopc --version
 | `tunnel` | 管理公网隧道访问 |
 | `gateway` | 运行和管理 Gateway |
 | `device-host` | 向 Gateway 发布已配置的设备本地 MCP 能力 |
+| `sandbox-host` | 将隔离的无状态沙箱工作区守护进程连接到 Gateway |
 | `mcp` | 配置 MCP 连接或对外提供 Gateway 能力 |
 | `history` | 为 ctx 等外部工具导出 Session 历史 |
 | `import` | 从其他 AI 应用选择要导入的技能、上下文和项目 |

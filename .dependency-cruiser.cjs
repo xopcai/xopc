@@ -308,6 +308,59 @@ module.exports = {
         ],
       },
     },
+    {
+      name: 'no-direct-fs-in-bootstrap',
+      severity: 'error',
+      comment:
+        'ADR 0004 Invariant 1: prompt bootstrap assembly must read cognitive profile ' +
+        'assets through CognitiveProfileStore (profile-store.ts), never direct fs calls.',
+      from: {
+        path: '^src/agent/bootstrap/',
+        pathNot: '^src/agent/bootstrap/profile-store\\.ts$',
+      },
+      to: {
+        path: '^(node:)?fs(/promises)?$',
+      },
+    },
+    {
+      name: 'no-tasks-to-rsi-or-proactive-islands',
+      severity: 'error',
+      comment:
+        'Core task execution (src/tasks/*) must never depend directly on experimental RSI ' +
+        'or proactive/discovery islands. Emit lifecycle hooks through src/infra/* instead.',
+      from: { path: '^src/tasks/' },
+      to: { path: '^src/(rsi|proactive-hub|work-discovery|home-intelligence)/' },
+    },
+    {
+      name: 'no-tools-to-rsi',
+      severity: 'error',
+      comment:
+        'Agent tools (src/agent/tools/*) must not couple directly to src/rsi/*; use infra telemetry hooks.',
+      from: { path: '^src/agent/tools/' },
+      to: { path: '^src/rsi/' },
+    },
+    {
+      name: 'no-proactive-siblings-to-rsi',
+      severity: 'error',
+      comment:
+        'Discovery and proactive modules must not reach into experimental RSI internals; ' +
+        'RSI integrates outward via dependency-injected callbacks.',
+      from: { path: '^src/(proactive-hub|work-discovery|home-intelligence)/' },
+      to: { path: '^src/rsi/' },
+    },
+    {
+      name: 'no-memory-layer-to-upper-domains',
+      severity: 'error',
+      comment:
+        'Memory and user-context foundation modules must remain unidirectional and never ' +
+        'depend upward on tasks, personal-agent, proactive-hub, home-intelligence, rsi, or gateway.',
+      from: {
+        path: '^src/(user-context|user-model|knowledge|knowledge-memory|memory-learning|memory-maintenance)/',
+      },
+      to: {
+        path: '^src/(tasks|personal-agent|proactive-hub|home-intelligence|rsi|gateway)/',
+      },
+    },
   ],
 
   options: {

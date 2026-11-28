@@ -2,7 +2,7 @@ import { getExternalTurnReplacement } from '../../storage/sqlite/session-turn-re
 import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { recordDeviceExecutionActor } from '../../endpoint-tools/execution-actor.js';
 import type { GatewayPrincipal } from '../security/gateway-principal.js';
-import type { SessionCreation, SessionInputCommand, SessionMaterializeCommand, ModelThinkingValue } from '@xopcai/gateway-contract';
+import type { SessionCreation, SessionInputCommand, SessionMaterializeCommand, ModelThinkingValue, SecretRequestView } from '@xopcai/gateway-contract';
 
 import type { AgentSourceContext } from '../../agent/source-context/types.js';
 import { getExternalAgent, getExternalAgentDriver, getExternalConversationAgent } from '../../agent/external/index.js';
@@ -93,12 +93,25 @@ export async function receiveSessionCommand(service: GatewayService, conversatio
       thinking: configuredThinking ?? (command.kind === 'start' ? command.creation.thinkingLevel : (await service.sessions.getAgentConfig(conversationId)).thinkingLevel),
       origin: command.origin.type === 'endpoint' ? { type: 'endpoint', endpointId: command.origin.endpointId } : command.origin,
     }) : undefined;
+    let cancelledSecrets: SecretRequestView[] = [];
     const receipt = runSqliteWriteTransaction(() => {
-      const accepted = acceptSessionCommand({ conversationId, principalId, command, preparedInput, defaultExecution,
-        attachProject: (id, projectId) => service.projects.attachSession(id, projectId) });
+      const accepted = acceptSessionCommand({
+        conversationId,
+        principalId,
+        command,
+        preparedInput,
+        defaultExecution,
+        attachProject: (id, projectId) => service.projects.attachSession(id, projectId),
+        onSecretRequestsCancelled: (requests) => {
+          cancelledSecrets = requests;
+        },
+      });
       if ('input' in command) recordDeviceExecutionActor(conversationId, clientMessageId, principal);
       return accepted;
     });
+    if (cancelledSecrets.length > 0) {
+      service.publishSecretRequestsUpdated?.(cancelledSecrets);
+    }
     if ('kind' in command && command.kind === 'append' && receipt.inputId) {
       await service.dispatchAcceptedSessionInput(conversationId, receipt.inputId);
     }

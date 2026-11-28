@@ -42,6 +42,8 @@ import { DesktopTerminalGatewayBroker } from './terminal-broker.js';
 import { ProviderOperationStatusService } from './provider-operation-status.js';
 import { EndpointProviderCatalog } from './provider-catalog.js';
 import { currentDeviceExecutionActor } from './execution-actor.js';
+import type { EndpointWakeProvider } from './wake-provider.js';
+import type { ArtifactBroker } from './artifact-broker.js';
 
 const log = createLogger('EndpointTools');
 const MAX_MESSAGE_CLOCK_SKEW_MS = 60_000;
@@ -57,6 +59,8 @@ export class EndpointToolRuntime {
   readonly terminals: DesktopTerminalGatewayBroker;
   readonly providers: EndpointProviderCatalog;
   readonly providerOperations: ProviderOperationStatusService;
+  readonly wakeProvider?: EndpointWakeProvider;
+  artifactBroker?: ArtifactBroker;
 
   private readonly authenticator: EndpointAuthenticator;
   private readonly providerMessageBudget = new Map<string, { startedAt: number; count: number }>();
@@ -66,16 +70,25 @@ export class EndpointToolRuntime {
     auth?: EndpointAuthenticatorDeps;
     audit?: EndpointInvocationAuditSink;
     uploadRoot?: string;
+    wakeProvider?: EndpointWakeProvider;
+    artifactBroker?: ArtifactBroker;
   } = {}) {
     const policy = new EndpointToolPolicy();
+    this.wakeProvider = options.wakeProvider;
+    this.artifactBroker = options.artifactBroker;
     this.registry = new EndpointRegistry(policy);
     this.providers = new EndpointProviderCatalog(this.registry);
     this.providerOperations = new ProviderOperationStatusService(this.registry);
     this.contexts = new EndpointContextStore(this.registry);
     this.locations = new LocationSharingService(this.registry, this.contexts);
     this.grants = new DeviceGrantService(this.registry, Date.now, recordDeviceGrantEvent);
-    this.targets = new EndpointTaskTargetService(this.registry, id => getSessionMetadata(id)?.transcriptId,
-      id => currentDeviceExecutionActor(id)?.principalId, new DurableState<EndpointExecutionTarget>('device.task-targets'));
+    this.targets = new EndpointTaskTargetService(
+      this.registry,
+      id => getSessionMetadata(id)?.transcriptId,
+      id => currentDeviceExecutionActor(id)?.principalId,
+      new DurableState<EndpointExecutionTarget>('device.task-targets'),
+      endpointId => this.wakeProvider?.getWakeable(endpointId),
+    );
     this.authenticator = new EndpointAuthenticator(options.auth ?? {
       getPrincipal: getEndpointPrincipal,
       bindEndpoint: bindEndpointPrincipal,
@@ -91,6 +104,7 @@ export class EndpointToolRuntime {
       },
       uploads: this.uploads,
       policy,
+      wakeProvider: options.wakeProvider,
       authorizeProvider: (endpointId, toolName) => this.providers.assertExecutable(endpointId, toolName),
       authorizeInteractionRecovery: (origin, endpointId) => {
         if (getSessionMetadata(origin.conversationId)?.transcriptId !== origin.transcriptId) return false;
@@ -152,6 +166,10 @@ export class EndpointToolRuntime {
     }
     if (message.type === 'endpoint.availability_changed') {
       this.registry.heartbeat(endpointId, connectionId, message.payload.availability);
+      return;
+    }
+    if (message.type === 'endpoint.workspace_summary') {
+      this.registry.updateWorkspaceSummary(endpointId, connectionId, message.payload.workspaceSummary);
       return;
     }
     if (message.type === 'provider.catalog.replace') {

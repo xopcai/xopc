@@ -17,23 +17,12 @@ import {
 } from './session-binding.js';
 import { hasActiveExternalTurn } from './turn-runner.js';
 import { ensureExternalSessionWorkspaceCwd } from './workspace.js';
+import {
+  ExternalRollbackNotAppliedError,
+  isExternalRollbackNotAppliedError,
+} from './errors.js';
 
-/** Error indicating rollback failed before mutating the native external thread (safe to retry without resetting). */
-export class ExternalRollbackNotAppliedError extends Error {
-  readonly rollbackApplied = false as const;
-
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = 'ExternalRollbackNotAppliedError';
-  }
-}
-
-export function isExternalRollbackNotAppliedError(error: unknown): boolean {
-  return error instanceof ExternalRollbackNotAppliedError
-    || (typeof error === 'object'
-      && error !== null
-      && (error as { rollbackApplied?: unknown }).rollbackApplied === false);
-}
+export { ExternalRollbackNotAppliedError, isExternalRollbackNotAppliedError };
 
 async function resolveExternalSessionContext(conversationId: string) {
   const agent = getExternalConversationAgent(conversationId);

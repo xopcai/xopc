@@ -93,9 +93,18 @@ export interface ClientHistoryMessage {
     name: string;
     args?: unknown;
     result?: string;
+    hasResult?: boolean;
     isError?: boolean;
     details?: unknown;
   }>;
+}
+
+export interface ClientToolCallDetail {
+  toolCallId: string;
+  name: string;
+  result?: string;
+  details?: unknown;
+  isError: boolean;
 }
 
 function taskTriggerFromMetadata(metadata: unknown): TaskUpdateTrigger | undefined {
@@ -263,11 +272,26 @@ function collectMessageToolCalls(
 function toolCallsWithResults(
   toolCalls: HistoryToolCall[] | undefined,
   results: Map<string, HistoryToolResult>,
+  includeToolDetails = true,
 ): ClientHistoryMessage['toolCalls'] | undefined {
   if (!toolCalls?.length) return undefined;
   const out: NonNullable<ClientHistoryMessage['toolCalls']> = [];
   for (const call of toolCalls) {
     const res = call.id ? results.get(call.id) : undefined;
+    if (!includeToolDetails) {
+      out.push({
+        id: call.id,
+        name: call.name,
+        args: call.args,
+        ...(res
+          ? {
+              hasResult: true,
+              ...(res.isError !== undefined ? { isError: res.isError } : {}),
+            }
+          : {}),
+      });
+      continue;
+    }
     out.push({
       id: call.id,
       name: call.name,
@@ -281,13 +305,40 @@ function toolCallsWithResults(
 }
 
 /**
+ * Strips inline tool call result bodies and details from already-projected client history messages,
+ * preserving completion status (`hasResult`, `isError`) for UI rendering.
+ */
+export function stripToolDetailsFromClientHistory(
+  messages: ClientHistoryMessage[],
+): ClientHistoryMessage[] {
+  return messages.map((message) => {
+    if (!message.toolCalls?.length) return message;
+    return {
+      ...message,
+      toolCalls: message.toolCalls.map((call) => {
+        const hasResult = call.hasResult === true || call.result !== undefined || call.isError !== undefined;
+        return {
+          ...(call.id !== undefined ? { id: call.id } : {}),
+          name: call.name,
+          ...(call.args !== undefined ? { args: call.args } : {}),
+          ...(hasResult ? { hasResult: true } : {}),
+          ...(call.isError !== undefined ? { isError: call.isError } : {}),
+        };
+      }),
+    };
+  });
+}
+
+/**
  * Maps gateway/session API messages into a linear chat history for clients.
  * Tool / toolResult rows are merged into assistant `toolCalls` when ids match; otherwise skipped.
+ * Tool call `result` and `details` are omitted by default unless `includeToolDetails: true`.
  */
 export function messagesToClientHistory(
   messages: Message[],
-  opts?: { limit?: number },
+  opts?: { limit?: number; includeToolDetails?: boolean },
 ): ClientHistoryMessage[] {
+  const includeToolDetails = opts?.includeToolDetails ?? false;
   const slice =
     opts?.limit !== undefined && messages.length > opts.limit
       ? messages.slice(-opts.limit)
@@ -340,6 +391,7 @@ export function messagesToClientHistory(
       const toolCalls = toolCallsWithResults(
         collectMessageToolCalls(m.content, m.tool_calls),
         results,
+        includeToolDetails,
       );
       out.push({
         role: 'assistant',
@@ -561,6 +613,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
 
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
+  if (customType === 'secret_resume' || customType === 'secret_request_required') return null;
   if (customType === 'clarification_answers' && r.display !== false) {
     const details = r.details as { waitId?: unknown; choice?: unknown } | undefined;
     const parsed = clarificationChoiceReceiptSchema.safeParse(details?.choice);
@@ -632,6 +685,7 @@ function customStateRowToClientHistory(row: TranscriptStoredRow): ClientHistoryM
 
   const customType = optionalString(r.customType)?.trim();
   if (!customType) return null;
+  if (customType === 'secret_resume' || customType === 'secret_request_required') return null;
   if (customType === 'turn_outcome') {
     const outcome = parseTurnOutcome(r.data);
     if (!outcome) return null;
@@ -690,8 +744,10 @@ export function transcriptRowsToClientHistory(
   rows: TranscriptStoredRow[],
   opts?: { limit?: number; startRowNumber?: number; endRowNumber?: number; rowNumberOffset?: number;
     startsNewBubbleTurnIds?: ReadonlySet<string>;
-    taskUpdateTriggers?: ReadonlyMap<string, TaskUpdateTrigger> },
+    taskUpdateTriggers?: ReadonlyMap<string, TaskUpdateTrigger>;
+    includeToolDetails?: boolean },
 ): ClientHistoryMessage[] {
+  const includeToolDetails = opts?.includeToolDetails ?? true;
   const displayIndexByRowNumber = new Map(
     buildTranscriptOutline(rows)
       .filter((entry) => entry.displayIndex !== undefined)
@@ -760,7 +816,11 @@ export function transcriptRowsToClientHistory(
     if (reviewTraceRow) {
       const existing = reviewTraceToolById.get(reviewTraceRow.toolCallId);
       if (reviewTraceRow.event === 'tool_end' && existing) {
-        existing.result = reviewTraceRow.resultPreview ?? '';
+        if (includeToolDetails) {
+          existing.result = reviewTraceRow.resultPreview ?? '';
+        } else {
+          existing.hasResult = true;
+        }
         existing.isError = reviewTraceRow.isError;
         continue;
       }
@@ -768,7 +828,11 @@ export function transcriptRowsToClientHistory(
         id: reviewTraceRow.toolCallId,
         name: reviewTraceRow.toolName,
         args: reviewTraceRow.input,
-        ...(reviewTraceRow.event === 'tool_end' ? { result: reviewTraceRow.resultPreview ?? '' } : {}),
+        ...(reviewTraceRow.event === 'tool_end'
+          ? includeToolDetails
+            ? { result: reviewTraceRow.resultPreview ?? '' }
+            : { hasResult: true }
+          : {}),
         ...(reviewTraceRow.isError ? { isError: true } : {}),
       };
       reviewTraceToolById.set(reviewTraceRow.toolCallId, toolCall);
@@ -894,9 +958,116 @@ export function transcriptRowsToClientHistory(
           messageRow.toolCalls,
         ),
         results,
+        includeToolDetails,
       ),
     });
   }
 
   return out;
+}
+
+export function findToolCallDetailInTranscriptRows(
+  rows: TranscriptStoredRow[],
+  toolCallId: string,
+): ClientToolCallDetail | null {
+  const id = toolCallId.trim();
+  if (!id) return null;
+
+  let name: string | undefined;
+  let result: string | undefined;
+  let details: unknown;
+  let isError = false;
+  let found = false;
+
+  for (const row of rows) {
+    const reviewTrace = reviewTraceRowToClientHistory(row);
+    if (reviewTrace && reviewTrace.toolCallId === id) {
+      found = true;
+      name = reviewTrace.toolName;
+      if (reviewTrace.event === 'tool_end') {
+        result = reviewTrace.resultPreview ?? '';
+      }
+      isError = Boolean(reviewTrace.isError);
+      continue;
+    }
+
+    const msg = asHistoryMessageRow(row);
+    if (!msg) continue;
+
+    if (msg.role === 'assistant') {
+      const calls = collectMessageToolCalls(msg.content, msg.tool_calls, msg.toolCalls);
+      const match = calls?.find((call) => call.id === id);
+      if (match) {
+        found = true;
+        name = match.name;
+      }
+      if (Array.isArray(msg.toolCalls)) {
+        for (const item of msg.toolCalls) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as Record<string, unknown>;
+          if (rec.id !== id) continue;
+          found = true;
+          if (typeof rec.name === 'string' && rec.name) name = rec.name;
+          if (typeof rec.result === 'string') result = rec.result;
+          if (rec.details !== undefined) details = rec.details;
+          if (typeof rec.isError === 'boolean') isError = rec.isError;
+        }
+      }
+      continue;
+    }
+
+    if (msg.role === 'tool' || msg.role === 'toolResult') {
+      const rowCallId = msg.tool_call_id ?? msg.toolCallId;
+      if (rowCallId !== id) continue;
+      found = true;
+      const toolName = (row as { toolName?: unknown }).toolName;
+      if (!name && typeof toolName === 'string' && toolName) {
+        name = toolName;
+      }
+      result = flattenMessageContent(msg.content ?? '');
+      details = msg.details;
+      isError = msg.isError === true;
+    }
+  }
+
+  if (!found) return null;
+  return {
+    toolCallId: id,
+    name: name ?? 'tool',
+    ...(result !== undefined ? { result } : {}),
+    ...(details !== undefined ? { details } : {}),
+    isError,
+  };
+}
+
+export function findToolCallDetailInMessages(
+  messages: Message[],
+  toolCallId: string,
+): ClientToolCallDetail | null {
+  const id = toolCallId.trim();
+  if (!id) return null;
+
+  const results = collectToolResults(messages);
+  const res = results.get(id);
+  let name: string | undefined;
+  let declared = false;
+
+  for (const m of messages) {
+    if (m.role !== 'assistant') continue;
+    const calls = collectMessageToolCalls(m.content, m.tool_calls);
+    const match = calls?.find((call) => call.id === id);
+    if (match) {
+      declared = true;
+      name = match.name;
+    }
+  }
+
+  if (!declared && !res) return null;
+  return {
+    toolCallId: id,
+    name: name ?? 'tool',
+    ...(res ? { result: res.text } : {}),
+    ...(res?.details !== undefined ? { details: res.details } : {}),
+    isError: Boolean(res?.isError),
+  };
 }

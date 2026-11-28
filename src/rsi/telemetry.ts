@@ -8,6 +8,7 @@ import { saveProactiveItem } from '../proactive-hub/repository.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { afterSqliteCommit, getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
+import { registerCapabilityTelemetryObserver } from '../infra/capability-telemetry-hooks.js';
 import { markRsiTelemetryDegradationAlerted, recordRsiTelemetryEvent } from './repository.js';
 import { resolveRsiSkillVersion, rsiSkillContentHash, type RsiSkillVersion } from './skill-installations.js';
 
@@ -163,3 +164,9 @@ export function recordRsiTaskOutcome(taskRunId: string, receipt: Pick<TaskRunRec
 export function recordRsiTaskRevision(taskRunId: string): void {
   settleInvocations({ taskRunId }, 'human_edited');
 }
+
+registerCapabilityTelemetryObserver({
+  onTaskOutcome: recordRsiTaskOutcome,
+  onTaskRevision: recordRsiTaskRevision,
+  onSkillRead: recordRsiSkillRead,
+});

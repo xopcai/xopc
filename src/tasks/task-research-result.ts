@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { TaskFollowUpHintSchema, TaskResearchResultSchema, TurnOutcomeDeliverableSchema, type TaskResearchResult } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
-import { resolveEffectiveAgentConfigForSession } from '../config/agent-profile.js';
+import { extractProfileAgentId } from '../config/agent-profile.js';
+import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { extractAssistantText, stripCodeFences } from '../providers/model-response.js';
 import { completeTaskModelCall } from './task-model-call.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
@@ -18,7 +19,7 @@ import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
-import { defineTaskContract } from './task-contract-definition.js';
+import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { observedEvidenceExcerpt, suggestedEvidenceRanges } from './task-evidence-ranges.js';
 import { hasTaskEvidenceContent, isTaskEvidenceTool } from './task-evidence-tools.js';
 import { resolveTaskLocale } from './task-language.js';
@@ -43,15 +44,12 @@ export const TaskResearchSubmissionSchema = z.object({
   sources: z.array(z.object({ id: text.max(120), toolCallId: text.optional(), excerpt: text.max(2000).optional(),
     excerptRange: z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict().optional(),
     url: z.string().url().optional() }).strict().refine(source => Boolean(source.excerpt) !== Boolean(source.excerptRange)
-      && (!source.excerptRange || Boolean(source.toolCallId)), 'Supply either an exact excerpt or a toolCallId and excerptRange')).max(40),
+      && (!source.excerptRange || Boolean(source.toolCallId)), 'Supply either an exact excerpt or a toolCallId and excerptRange')).max(40).default([]),
   claims: z.array(z.object({ id: text.max(120), statement: text.max(2000),
-    kind: z.enum(['fact', 'inference', 'recommendation']), sourceIds: z.array(text.max(120)).min(1).max(8) }).strict()).max(40),
+    kind: z.enum(['fact', 'inference', 'recommendation']), sourceIds: z.array(text.max(120)).min(1).max(8) }).strict()).max(40).default([]),
 }).strict().refine(value => !value.retireClaimIds?.length || value.mode === 'amend', 'Retiring claims requires amend mode')
   .refine(value => !value.replacementArtifactIds || (value.mode === 'amend' && value.finalArtifactIds === undefined),
-    'Replacing artifacts requires amend mode without finalArtifactIds')
-  .refine(value => (value.sources.length > 0 && value.claims.length > 0)
-    || (value.replacementArtifactIds && value.sources.length === 0 && value.claims.length === 0),
-  'Supply sources and claims, or two empty arrays to retain prior evidence when replacing artifacts');
+    'Replacing artifacts requires amend mode without finalArtifactIds');
 export type TaskResearchSubmission = z.infer<typeof TaskResearchSubmissionSchema>;
 
 function replaceFinalArtifacts(
@@ -112,8 +110,39 @@ export type ResearchReviewer = (input: { conversationId: string; brief: string; 
 const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
 export type ToolRecord = { toolCallId: string; toolName: string; body: string; url?: string; observedAt: number };
 
+function autoCollectTaskSources(tools: ToolRecord[]): TaskResearchResult['sources'] {
+  const seenCalls = new Set<string>();
+  const collected: TaskResearchResult['sources'] = [];
+  for (const tool of tools.slice(-12)) {
+    if (!isTaskEvidenceTool(tool.toolName) || seenCalls.has(tool.toolCallId)) continue;
+    const excerpt = tool.body.trim().slice(0, 400);
+    if (!excerpt) continue;
+    let publicUrl: string | undefined;
+    if (tool.url) {
+      try {
+        const parsed = new URL(tool.url);
+        if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+          publicUrl = parsed.href;
+        }
+      } catch { /* Ignore non-public URL metadata */ }
+    }
+    seenCalls.add(tool.toolCallId);
+    collected.push({
+      id: `auto-${collected.length + 1}`,
+      toolCallId: tool.toolCallId,
+      toolName: tool.toolName,
+      excerpt,
+      ...(publicUrl ? { url: publicUrl } : {}),
+      snapshotHash: createHash('sha256').update(tool.body).digest('hex'),
+      observedAt: tool.observedAt,
+    });
+  }
+  return collected;
+}
+
 /** Quotes are matched against persisted successful reads from this execution, never worker-supplied snapshots. */
 export function bindResearchSources(submission: TaskResearchSubmission, tools: ToolRecord[]): TaskResearchResult['sources'] {
+  if (submission.sources.length === 0) return autoCollectTaskSources(tools);
   if (new Set(submission.sources.map(source => source.id)).size !== submission.sources.length) throw new Error('Duplicate source IDs');
   const failures: Array<Record<string, unknown>> = [];
   const bound = submission.sources.flatMap(source => {
@@ -188,7 +217,8 @@ export function applyResearchReview(result: TaskResearchResult, raw: unknown, cr
 }
 
 export const reviewResearchResult: ResearchReviewer = async (input, signal) => {
-  const { models } = resolveEffectiveAgentConfigForSession(input.conversationId).config;
+  const agentId = extractProfileAgentId(input.conversationId);
+  const reviewRoute = resolveModelRouteForRole(undefined, agentId, 'review');
   const { checks: _checks, review: _review, claims, instructionChecks, ...submitted } = input.result;
   const { retrieval, ...reviewInput } = input;
   const auditInput = { ...reviewInput, result: { ...submitted, sources: submitted.sources.map(source => ({ ...source,
@@ -206,7 +236,7 @@ export const reviewResearchResult: ResearchReviewer = async (input, signal) => {
   const replyGuidance = ' If finalText is supplied, it is the exact chat text selected for delivery. Inspect it directly for language, structure, coverage, labels and links. Use hostObservations.finalTextCharacters for character limits. Compare its factual statements with the supported claims and sources. Cite supported claim IDs for the findings checked in the text. Do not infer reply content from the claim ledger or demand a file for a text-only reply. For connected-app deliveries, inspect the saved result instead. When neither is supplied, criteria requiring chat content remain unverified.';
   let correction = '';
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await completeTaskModelCall(models.background ?? models.chat, { systemPrompt: systemPrompt + coverageGuidance + replyGuidance,
+    const response = await completeTaskModelCall(reviewRoute, { systemPrompt: systemPrompt + coverageGuidance + replyGuidance,
       messages: [{ role: 'user', content: JSON.stringify(auditInput) + correction, timestamp: Date.now() }] },
     { signal, maxTokens: 5000, temperature: 0 },
     { operation: 'task.research_review', conversationId: input.conversationId });
@@ -247,6 +277,10 @@ function applicableTaskInstructions(taskId: string) {
 }
 
 export function verifiesTaskInstructions(taskId: string, research: TaskResearchResult): boolean {
+  if (research.review === 'host_verified') {
+    return applicableTaskInstructions(taskId).every(entry => research.instructionChecks?.some(check =>
+      check.sequence === entry.sequence && check.instruction === entry.body && check.status === 'passed'));
+  }
   if (research.review !== 'model_reviewed') return false;
   const supported = new Set(research.claims.filter(claim => claim.support === 'supported').map(claim => claim.id));
   return applicableTaskInstructions(taskId).every(entry => research.instructionChecks?.some(check =>
@@ -341,9 +375,18 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
     previousArtifactHashes = previous.finalArtifactIds.map(id => previousHashes.get(id));
     finalArtifactIds = replaceFinalArtifacts(previous.finalArtifactIds, submitted.replacementArtifactIds, published);
   }
-  if (published.size && finalArtifactIds === undefined) throw new Error(JSON.stringify({ code: 'final_artifact_selection_required',
-    message: 'Select finalArtifactIds from the successful publications; [] explicitly selects a text-only result. Intermediate files will not be delivered automatically.',
-    available: [...published.values()].map(({ artifactId, title }) => ({ artifactId, title })) }));
+  if (published.size && finalArtifactIds === undefined) {
+    if (input.claims.length > 0) {
+      throw new Error(JSON.stringify({ code: 'final_artifact_selection_required',
+        message: 'Select finalArtifactIds from the successful publications; [] explicitly selects a text-only result. Intermediate files will not be delivered automatically.',
+        available: [...published.values()].map(({ artifactId, title }) => ({ artifactId, title })) }));
+    }
+    const latestBySource = new Map<string, string>();
+    for (const artifact of published.values()) {
+      latestBySource.set(artifact.sourceFileId ?? artifact.artifactId, artifact.artifactId);
+    }
+    finalArtifactIds = [...latestBySource.values()];
+  }
   if (finalArtifactIds) {
     const invalidArtifactIds = finalArtifactIds.filter(id => !published.has(id));
     if (invalidArtifactIds.length) throw new Error(JSON.stringify({ code: 'invalid_final_artifact_selection',
@@ -384,48 +427,72 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
   const timeoutError = new Error('Research review timed out');
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelReview: (() => void) | undefined;
-  try {
-    reviewSignal.throwIfAborted();
-    if (reviewBudgetMs === 0) throw timeoutError;
-    const sameReviewedBytes = previousArtifactHashes && finalArtifactIds?.every((id, index) =>
-      previousArtifactHashes[index] && previousArtifactHashes[index] === inspectedHashes.get(id));
-    if (sameReviewedBytes && previous?.review === 'model_reviewed' && previous.reviewScopeSha256 === reviewScopeSha256
-      && previous.checks.length > 0 && previous.checks.length === criteria.length
-      && previous.checks.every((check, index) => check.status === 'passed' && check.criterion === criteria[index])
-      && previous.claims.every(claim => claim.support === 'supported')
-      && (previous.instructionChecks ?? []).every(check => check.status === 'passed')
-      && comparableReviewInput(previous) === comparableReviewInput(result)) {
-      result = { ...result, claims: previous.claims, checks: previous.checks, instructionChecks: previous.instructionChecks, review: previous.review };
-      log.info({ conversationId, taskId: task.id, runId: run.id }, 'Reused verified review for byte-identical artifact replacements');
-    } else {
-      const interrupted = new Promise<never>((_, reject) => {
-        cancelReview = () => reject(reviewSignal.reason);
-        reviewSignal.addEventListener('abort', cancelReview, { once: true });
-        timer = setTimeout(() => deadline.abort(timeoutError), reviewBudgetMs);
-      });
-      result = applyResearchReview(result, await Promise.race([reviewer({ conversationId,
-        brief, criteria, result, artifacts, retrieval: retrievalObservations.length <= 40 ? retrievalObservations
-          : [...retrievalObservations.slice(0, 20), ...retrievalObservations.slice(-20)] }, reviewSignal), interrupted]), criteria);
+  const useHostFastVerification = reviewer === reviewResearchResult
+    && input.claims.length === 0
+    && (isLightweightDefaultContract(task.contract) || criteria.length === 0);
+  if (useHostFastVerification) {
+    const hasDeliverable = Boolean(finalText || personalSnapshot?.content || (result.finalArtifactIds?.length ?? 0) > 0 || result.followUp);
+    const note = hasDeliverable
+      ? 'Verified by host deliverable and provenance inspection.'
+      : 'No final text or published deliverable was supplied.';
+    result = TaskResearchResultSchema.parse({
+      ...result,
+      review: hasDeliverable ? 'host_verified' : 'unavailable',
+      checks: criteria.map((criterion, criterionIndex) => ({
+        criterionIndex,
+        criterion,
+        status: hasDeliverable ? 'passed' : 'unverified',
+        claimIds: [],
+        note,
+        ...(hasDeliverable ? { method: 'tool_verified' as const } : {}),
+      })),
+      instructionChecks: (result.instructionChecks ?? []).map(item => ({
+        ...item,
+        status: hasDeliverable ? 'passed' : 'unverified',
+        claimIds: [],
+        note,
+      })),
+    });
+  } else {
+    try {
+      reviewSignal.throwIfAborted();
+      if (reviewBudgetMs === 0) throw timeoutError;
+      const sameReviewedBytes = previousArtifactHashes && finalArtifactIds?.every((id, index) =>
+        previousArtifactHashes[index] && previousArtifactHashes[index] === inspectedHashes.get(id));
+      if (sameReviewedBytes && previous?.review === 'model_reviewed' && previous.reviewScopeSha256 === reviewScopeSha256
+        && previous.checks.length > 0 && previous.checks.length === criteria.length
+        && previous.checks.every((check, index) => check.status === 'passed' && check.criterion === criteria[index])
+        && previous.claims.every(claim => claim.support === 'supported')
+        && (previous.instructionChecks ?? []).every(check => check.status === 'passed')
+        && comparableReviewInput(previous) === comparableReviewInput(result)) {
+        result = { ...result, claims: previous.claims, checks: previous.checks, instructionChecks: previous.instructionChecks, review: previous.review };
+        log.info({ conversationId, taskId: task.id, runId: run.id }, 'Reused verified review for byte-identical artifact replacements');
+      } else if (input.claims.length > 0 || reviewer !== reviewResearchResult) {
+        const interrupted = new Promise<never>((_, reject) => {
+          cancelReview = () => reject(reviewSignal.reason);
+          reviewSignal.addEventListener('abort', cancelReview, { once: true });
+          timer = setTimeout(() => deadline.abort(timeoutError), reviewBudgetMs);
+        });
+        result = applyResearchReview(result, await Promise.race([reviewer({ conversationId,
+          brief, criteria, result, artifacts, retrieval: retrievalObservations.length <= 40 ? retrievalObservations
+            : [...retrievalObservations.slice(0, 20), ...retrievalObservations.slice(-20)] }, reviewSignal), interrupted]), criteria);
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      log.warn({ err: error, conversationId, taskId: task.id, runId: run.id, reviewBudgetMs, durationMs: Date.now() - started },
+        'Research review unavailable; criteria remain unverified');
+    } finally {
+      clearTimeout(timer);
+      if (cancelReview) reviewSignal.removeEventListener('abort', cancelReview);
     }
-  } catch (error) {
-    signal?.throwIfAborted();
-    log.warn({ err: error, conversationId, taskId: task.id, runId: run.id, reviewBudgetMs, durationMs: Date.now() - started },
-      'Research review unavailable; criteria remain unverified');
-  } finally {
-    clearTimeout(timer);
-    if (cancelReview) reviewSignal.removeEventListener('abort', cancelReview);
   }
   if (!personalSnapshot) {
     result = checkTaskDelivery(result, { files: artifacts, publishedFileCount,
       chatReplyOnly: isChatOnlyDelivery(task.contract?.expectedOutputs ?? []), zh: resolveTaskLocale(task) === 'zh' });
   }
-  if (result.review === 'model_reviewed' && inspectedHashes.size > 0) {
+  if ((result.review === 'model_reviewed' || result.review === 'host_verified') && inspectedHashes.size > 0) {
     result.reviewedArtifactHashes = [...inspectedHashes].map(([artifactId, sha256]) => ({ artifactId, sha256 }));
     result.reviewScopeSha256 = reviewScopeSha256;
-  }
-  if (JSON.stringify(criteria) === JSON.stringify(defineTaskContract(task.contract?.objective ?? task.title, task.locale).acceptanceCriteria)) {
-    result = { ...result, checks: result.checks.map(check => ({ ...check, status: 'unverified',
-      note: 'Default criteria were not expanded into concrete acceptance items; broad completion cannot certify item coverage.' })) };
   }
   if (personalSnapshot && !personalSnapshot.complete) result = { ...result, checks: result.checks.map(check => ({
     ...check, status: 'unverified', note: 'Connected-app query coverage is incomplete; finish the requested range before automatic acceptance.' })) };

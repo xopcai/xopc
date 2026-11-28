@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 import type { Config } from '../config/schema.js';
-import { resolveModelSelector } from '../config/agent-model-intents.js';
+import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { resolveKnowledgeReadPolicy } from '../user-context/config.js';
 import { resolveModel } from '../providers/index.js';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
@@ -152,7 +152,7 @@ export async function runSourceLearning(getConfig: () => Config | undefined): Pr
       || (consent.allowedAgentIds && !consent.allowedAgentIds.includes(job.agent_id))) {
       finish('canceled', 'source_or_policy_changed'); return true;
     }
-    const model = resolveModel(resolveModelSelector(config, job.agent_id, 'understanding'));
+    const model = resolveModel(resolveModelRouteForRole(config, job.agent_id, 'understanding').primary);
     const local = isLoopbackModel(model.baseUrl);
     const processingPolicy = consent.processingPolicy === 'local_only' || config.userContext.userModel.processingPolicy === 'local_only'
       ? 'local_only' : 'remote_allowed';

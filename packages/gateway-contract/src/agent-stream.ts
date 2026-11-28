@@ -1,4 +1,5 @@
 import type { ClarificationPresentation } from './clarifications.js';
+import type { SecretRequestView } from './secrets.js';
 export interface AgentStreamProgressState {
   stage: string;
   message: string;
@@ -116,6 +117,10 @@ export type AgentStreamClarifyRequestPayload = ClarificationPresentation & {
   version: number;
   createdAt: number;
   expiresAt?: number;
+  petFeedback?: PetFeedback;
+};
+
+export type AgentStreamSecretRequestPayload = SecretRequestView & {
   petFeedback?: PetFeedback;
 };
 

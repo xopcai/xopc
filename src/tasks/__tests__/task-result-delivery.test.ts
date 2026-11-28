@@ -934,7 +934,7 @@ describe('background task result delivery', () => {
     expect(() => parsePersonalReplyDraft(JSON.stringify({ text: 'Done', sourceIds: [], limitationIds: ['status'] }), packet)).toThrow('plain text');
   });
 
-  it('uses the personal model in one tool-free call and falls back on an invalid model draft', async () => {
+  it('delivers deterministically with zero LLM calls by default and falls back cleanly on an invalid custom composer draft', async () => {
     const { main, coordinator, runId } = task();
     markPersonal(main.key);
     const outcome = await image(runId);
@@ -942,41 +942,20 @@ describe('background task result delivery', () => {
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Grounded result.' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    const resolve = vi.spyOn(providers, 'resolveModel').mockReturnValue({ id: 'personal' } as ReturnType<typeof providers.resolveModel>);
-    const complete = vi.spyOn(modelCalls, 'completeWithResolvedCredentials').mockResolvedValue({
-      role: 'assistant', content: [{ type: 'text', text: '{"text":' }], stopReason: 'stop',
-    } as Awaited<ReturnType<typeof modelCalls.completeWithResolvedCredentials>>);
+    const complete = vi.spyOn(modelCalls, 'completeWithResolvedCredentials');
     await new PersonalReplyComposer().drain(vi.fn());
-    expect(resolve).toHaveBeenCalledWith('test/personal');
-    expect(complete).toHaveBeenCalledTimes(1);
-    expect(complete.mock.calls[0]![1].tools).toBeUndefined();
-    expect(complete.mock.calls[0]![4]).toMatchObject({ operation: 'personal.reply_composition', conversationId: main.key });
+    expect(complete).not.toHaveBeenCalled();
     expect(JSON.stringify(loadTranscriptRowsForSession(main.key))).toContain('Grounded result.');
   });
 
-  it('recomposes a reply that mentions an unrelated task without replaying recent chat', async () => {
+  it('falls back to the grounded result when an injected custom composer returns malformed JSON', async () => {
     const { main, coordinator, runId } = task();
-    const other = task();
     markPersonal(main.key);
-    getSqliteDatabase().prepare('UPDATE tasks SET title = ? WHERE task_id = ?').run('Unrelated registration', other.taskId);
-    getSqliteDatabase().prepare('UPDATE task_origin_links SET conversation_id = ? WHERE task_id = ?').run(main.key, other.taskId);
-    appendTranscriptEntry(main.key, { role: 'user', content: 'Conversation preference example', timestamp: Date.now() });
     const outcome = await image(runId); outcome.deliverables = [];
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: 'Report ready', assistantText: 'Grounded result.' });
     await new TaskResultDeliveryService().drain(vi.fn());
-    vi.spyOn(providers, 'resolveModel').mockReturnValue({ id: 'personal' } as ReturnType<typeof providers.resolveModel>);
-    const response = (text: string) => {
-      const value = { role: 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' };
-      return value as Awaited<ReturnType<typeof modelCalls.completeWithResolvedCredentials>>;
-    };
-    const complete = vi.spyOn(modelCalls, 'completeWithResolvedCredentials')
-      .mockResolvedValueOnce(response('Grounded result. Unrelated registration will come later.'))
-      .mockResolvedValueOnce(response('Grounded result.'));
-    await new PersonalReplyComposer().drain(vi.fn());
-    expect(complete).toHaveBeenCalledTimes(2);
-    expect(complete.mock.calls[0][1].messages[0].content).toContain('Conversation preference example');
-    expect(complete.mock.calls[1][1].messages[0].content).not.toContain('Conversation preference example');
+    await new PersonalReplyComposer(async () => '{"text":').drain(vi.fn());
     expect(loadTranscriptRowsForSession(main.key).at(-1)).toMatchObject({ content: 'Grounded result.' });
   });
 

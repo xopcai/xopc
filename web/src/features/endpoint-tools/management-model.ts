@@ -1,6 +1,6 @@
 import type { ManagedDevice } from './management-api';
 
-export type ManagedDeviceStatus = 'online' | 'offline' | 'revoked';
+export type ManagedDeviceStatus = 'online' | 'wakeable' | 'offline' | 'revoked';
 export type ManagedDeviceStatusFilter = 'active' | 'all' | ManagedDeviceStatus | 'stale';
 
 const STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1_000;
@@ -12,7 +12,13 @@ function isManagedDeviceRevoked(device: ManagedDevice): boolean {
 
 export function managedDeviceStatus(device: ManagedDevice): ManagedDeviceStatus {
   if (isManagedDeviceRevoked(device)) return 'revoked';
-  return device.endpoints.length > 0 ? 'online' : 'offline';
+  if (device.endpoints.some((endpoint) => endpoint.lifecycle !== 'wakeable' && endpoint.lifecycle !== 'offline')) {
+    return 'online';
+  }
+  if (device.endpoints.some((endpoint) => endpoint.lifecycle === 'wakeable')) {
+    return 'wakeable';
+  }
+  return 'offline';
 }
 
 export function managedDeviceToolCount(device: ManagedDevice): number {
@@ -37,7 +43,11 @@ export function filterManagedDevices(
         : filters.status === 'stale' ? isManagedDeviceStale(device, now)
           : status === filters.status);
     const matchesPlatform = !filters.platform || device.platform === filters.platform;
-    const matchesQuery = !query || [device.displayName, device.id, device.kind, device.platform]
+    const workspaceTerms = device.endpoints.flatMap((endpoint) => [
+      ...(endpoint.workspaceSummary?.rootLabels ?? []),
+      endpoint.workspaceSummary?.gitBranch ?? '',
+    ]);
+    const matchesQuery = !query || [device.displayName, device.id, device.kind, device.platform, ...workspaceTerms]
       .some((value) => value.toLocaleLowerCase().includes(query));
     return matchesStatus && matchesPlatform && matchesQuery;
   });

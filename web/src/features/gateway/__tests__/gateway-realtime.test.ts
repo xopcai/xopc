@@ -3,19 +3,39 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { RealtimeEventPayload } from '@xopcai/realtime-protocol';
+import { useGatewayRealtimeStore } from '@/stores/gateway-realtime-store';
 
 const realtimeMock = vi.hoisted(() => ({
   instances: [] as Array<{
     options: Record<string, unknown>;
     subscriptions: Array<{ topic: string; afterSeq?: number }>;
     disconnect: ReturnType<typeof vi.fn>;
+    reconnect: ReturnType<typeof vi.fn>;
+    retryNow: ReturnType<typeof vi.fn>;
+    resume: ReturnType<typeof vi.fn>;
+    wakeup: ReturnType<typeof vi.fn>;
+    setNetworkStatus: ReturnType<typeof vi.fn>;
   }>,
 }));
 
 vi.mock('@xopcai/realtime-client', () => ({
+  RealtimeConnectionError: class RealtimeConnectionError extends Error {
+    constructor(
+      message: string,
+      readonly retryable: boolean,
+      readonly blockedReason?: string,
+    ) {
+      super(message);
+    }
+  },
   RealtimeClient: class MockRealtimeClient {
     readonly subscriptions: Array<{ topic: string; afterSeq?: number }> = [];
     readonly disconnect = vi.fn();
+    readonly reconnect = vi.fn();
+    readonly retryNow = vi.fn();
+    readonly resume = vi.fn();
+    readonly wakeup = vi.fn();
+    readonly setNetworkStatus = vi.fn();
 
     constructor(readonly options: Record<string, unknown>) {
       realtimeMock.instances.push(this);
@@ -27,7 +47,6 @@ vi.mock('@xopcai/realtime-client', () => ({
 
     unsubscribe() {}
     connect() {}
-    reconnect() {}
     setEndpoint() {}
     clearEndpoint() {}
     sendEndpointMessage() {}
@@ -35,15 +54,18 @@ vi.mock('@xopcai/realtime-client', () => ({
 }));
 
 import {
+  reconnectGatewayRealtime,
+  setGatewayNetworkStatus,
   startGatewayRealtime,
   stopGatewayRealtime,
   subscribeRealtimeTopic,
+  wakeupGatewayRealtime,
 } from '@/features/gateway/gateway-realtime';
 
-function emit(event: RealtimeEventPayload): void {
+function emit(event: RealtimeEventPayload): unknown {
   const instance = realtimeMock.instances.at(-1);
-  const onEvent = instance?.options.onEvent as ((value: RealtimeEventPayload) => void) | undefined;
-  onEvent?.(event);
+  const onEvent = instance?.options.onEvent as ((value: RealtimeEventPayload) => unknown) | undefined;
+  return onEvent?.(event);
 }
 
 function event(seq: number): RealtimeEventPayload {
@@ -61,12 +83,14 @@ describe('gateway realtime topic multiplexing', () => {
   beforeEach(() => {
     realtimeMock.instances.length = 0;
     sessionStorage.clear();
+    useGatewayRealtimeStore.setState({ connectionState: 'idle', error: null });
     startGatewayRealtime();
   });
 
   afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
     stopGatewayRealtime();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -128,5 +152,101 @@ describe('gateway realtime topic multiplexing', () => {
     expect(() => emit(event(1))).not.toThrow();
     expect(healthy).toHaveBeenCalledOnce();
     expect(error).toHaveBeenCalledOnce();
+  });
+
+  it('does not advance topic or registration cursor when a listener fails or returns false', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let shouldFail = true;
+    const listener = vi.fn((ev: RealtimeEventPayload) => {
+      if (shouldFail && ev.seq === 2) throw new Error('apply failed');
+      if (ev.seq === 3) return false;
+      return true;
+    });
+    cleanups.push(subscribeRealtimeTopic('run:r1', { onEvent: listener }, 0));
+
+    expect(emit(event(1))).toBe(true);
+    expect(emit(event(2))).toBe(false);
+    expect(emit(event(3))).toBe(false);
+
+    // Cursor remains at 1 so restarting or replaying seq 2 is NOT filtered out.
+    startGatewayRealtime();
+    const restarted = realtimeMock.instances.at(-1);
+    expect(restarted?.subscriptions).toContainEqual({ topic: 'run:r1', afterSeq: 1 });
+
+    shouldFail = false;
+    expect(emit(event(2))).toBe(true);
+    expect(listener.mock.calls.filter(([v]) => v.seq === 2)).toHaveLength(2);
+  });
+
+  it('withholds cursor commit and rethrows when onGap rejects, and ignores stale client completions', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let rejectNextGap = true;
+    let resolveStaleGap: (() => void) | undefined;
+    cleanups.push(subscribeRealtimeTopic('run:r1', {
+      onEvent: vi.fn(),
+      onGap: () => {
+        if (rejectNextGap) return Promise.reject(new Error('history sync failed'));
+        return new Promise<void>((resolve) => { resolveStaleGap = resolve; });
+      },
+    }, 0));
+    emit(event(7));
+
+    const firstClient = realtimeMock.instances.at(-1)!;
+    const gap = { topic: 'run:r1', requestedSeq: 7, earliestSeq: 2, recoverable: false };
+    await expect((firstClient.options.onGap as (gap: object) => Promise<void>)(gap)).rejects.toThrow('history sync failed');
+
+    // Cursor must still be 7, not earliestSeq - 1 (1).
+    startGatewayRealtime();
+    expect(realtimeMock.instances.at(-1)?.subscriptions).toContainEqual({ topic: 'run:r1', afterSeq: 7 });
+
+    // Stale client callbacks after replacement must be ignored.
+    (firstClient.options.onStateChange as (s: string, e?: string) => void)('error', 'stale error');
+    expect(useGatewayRealtimeStore.getState().connectionState).toBe('connecting');
+
+    // Stale onGap completion from old client must not overwrite topicCursors.
+    rejectNextGap = false;
+    const secondClient = realtimeMock.instances.at(-1)!;
+    const pendingGap = (secondClient.options.onGap as (gap: object) => Promise<void>)(gap);
+    startGatewayRealtime();
+    resolveStaleGap?.();
+    await pendingGap;
+
+    const thirdClient = realtimeMock.instances.at(-1)!;
+    expect(thirdClient.subscriptions).toContainEqual({ topic: 'run:r1', afterSeq: 7 });
+  });
+
+  it('routes reconnectGatewayRealtime through retryNow and delegates wakeup and network signals', () => {
+    const client = realtimeMock.instances.at(-1)!;
+
+    reconnectGatewayRealtime();
+    expect(client.retryNow).toHaveBeenCalledOnce();
+    expect(client.reconnect).not.toHaveBeenCalled();
+
+    wakeupGatewayRealtime('application-active-long');
+    expect(client.wakeup).toHaveBeenCalledWith('application-active-long');
+
+    setGatewayNetworkStatus('offline');
+    expect(client.setNetworkStatus).toHaveBeenCalledWith('offline');
+  });
+
+  it('wires checkHost to /api/health with cache: no-store without throwing on HTTP errors', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false })
+      .mockRejectedValueOnce(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = realtimeMock.instances.at(-1)!;
+    const checkHost = client.options.checkHost as (signal: AbortSignal) => Promise<boolean>;
+    const signal = new AbortController().signal;
+
+    await expect(checkHost(signal)).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/health'), {
+      method: 'GET',
+      cache: 'no-store',
+      signal,
+    });
+    await expect(checkHost(signal)).resolves.toBe(false);
+    await expect(checkHost(signal)).resolves.toBe(false);
   });
 });

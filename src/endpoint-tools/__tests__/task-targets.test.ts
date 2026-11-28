@@ -64,4 +64,38 @@ describe('task execution targets', () => {
     expect(targets.clear('conversation')).toBe(true);
     expect(targets.get('conversation')).toBeUndefined();
   });
+
+  it('supports default compute endpoint, per-step multi-endpoint overrides, and endpoint-scoped resource leases', () => {
+    const endpoints = new Map<string, EndpointConnectionSnapshot>([
+      ['mac', { endpointId: 'mac', principalId: 'device', connectionId: 'epoch-1' } as EndpointConnectionSnapshot],
+      ['sandbox:default', { endpointId: 'sandbox:default', principalId: 'cloud-sb', connectionId: 'sb-1' } as EndpointConnectionSnapshot],
+    ]);
+    const targets = new EndpointTaskTargetService(
+      { get: (id: string) => endpoints.get(id) } as unknown as EndpointRegistry,
+      () => 'transcript-1',
+      () => 'owner',
+    );
+
+    targets.setDefaultEndpoint('conv', 'sandbox:default');
+    expect(targets.resolveForStep('conv')?.endpointId).toBe('sandbox:default');
+
+    // Pinning mac makes mac the default step target, while explicit sandbox step still resolves cleanly
+    targets.select('conv', 'mac');
+    const releaseMacGui = targets.hold('conv', 'computer', 'mac');
+    const releaseSandboxJob = targets.hold('conv', 'job-1', 'sandbox:default');
+
+    expect(targets.resolveForStep('conv')?.endpointId).toBe('mac');
+    expect(targets.resolveForStep('conv', 'sandbox:default')?.endpointId).toBe('sandbox:default');
+    expect(targets.resolveForStep('conv', 'offline-win')).toBeUndefined();
+
+    // Holding a resource on sandbox does not block clearing mac once mac's own resource is released
+    expect(() => targets.clear('conv')).toThrow('TARGET_RESOURCE_BUSY');
+    releaseMacGui();
+    expect(targets.hasActiveResources('conv', 'mac')).toBe(false);
+    expect(targets.hasActiveResources('conv', 'sandbox:default')).toBe(true);
+    expect(targets.clear('conv')).toBe(true);
+
+    releaseSandboxJob();
+    expect(targets.hasActiveResources('conv')).toBe(false);
+  });
 });

@@ -14,7 +14,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 const DEBOUNCE_MS = 150;
 const PROVIDER_ORDER: readonly AtMentionItemKind[] = [
-  'file', 'note', 'session', 'browser_tab', 'skill', 'agent',
+  'file', 'endpoint', 'note', 'session', 'browser_tab', 'skill', 'agent',
 ];
 
 export interface AtRange {
@@ -36,6 +36,7 @@ function emptyProviderState(loading: boolean): ProviderState {
   const state = { items: [], loading, error: null };
   return {
     file: { ...state },
+    endpoint: { ...state },
     note: { ...state },
     session: { ...state },
     skill: { ...state },

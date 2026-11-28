@@ -161,11 +161,15 @@ function appendDeclaredTools(blocks: BrowserMessageBlock[], row: Record<string, 
     const existing = blocks.find((block): block is BrowserToolBlock => block.type === 'tool' && block.toolCallId === id);
     const result = declaration.result;
     const failed = declaration.isError === true;
+    const hasResult =
+      declaration.hasResult === true
+      || (declaration.hasResult !== false && (result !== undefined || typeof declaration.isError === 'boolean'));
     if (existing) {
-      if (result !== undefined) {
+      if (hasResult) {
         existing.status = failed ? 'error' : 'done';
-        existing.result = result;
+        if (result !== undefined) existing.result = result;
         existing.completedAt = startedAt;
+        existing.activity = resolveToolActivity(name, failed ? 'failed' : 'completed', result ?? existing.result);
       }
       existing.details = declaration.details ?? existing.details;
       continue;
@@ -175,12 +179,12 @@ function appendDeclaredTools(blocks: BrowserMessageBlock[], row: Record<string, 
       toolCallId: id,
       name,
       input: declaration.args ?? declaration.arguments ?? fn?.arguments,
-      status: result === undefined ? 'running' : failed ? 'error' : 'done',
+      status: !hasResult ? 'running' : failed ? 'error' : 'done',
       result,
       details: declaration.details,
-      activity: resolveToolActivity(name, result === undefined ? 'running' : failed ? 'failed' : 'completed', result),
+      activity: resolveToolActivity(name, !hasResult ? 'running' : failed ? 'failed' : 'completed', result),
       startedAt,
-      ...(result === undefined ? {} : { completedAt: startedAt }),
+      ...(hasResult ? { completedAt: startedAt } : {}),
     });
   }
 }

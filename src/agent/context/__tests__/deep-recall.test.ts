@@ -20,7 +20,7 @@ import { appendTranscriptEntry, searchSessionTranscript } from '../../../storage
 import { setSessionConfig as setConfig } from '../../../storage/sqlite/config-repository.js';
 import type { SessionStore } from '../../../session/store.js';
 import { buildExecutionContext, fitExecutionContextToChars } from '../execution-context.js';
-import { deepenExecutionContext, deepRecallReason } from '../deep-recall.js';
+import { createRecallQueryPlanner, deepenExecutionContext, deepRecallReason } from '../deep-recall.js';
 import { recordExecutionContext, getExecutionContextAudit } from '../audit.js';
 
 const corpus = JSON.parse(readFileSync(new URL('../../../../evals/memory/recall-cases.json', import.meta.url), 'utf8'));
@@ -187,5 +187,22 @@ describe('bounded on-demand recall', () => {
     const fitted = fitExecutionContextToChars(result, 6000);
     recordExecutionContext(result, { turnId: 'timeout', conversationId: uuid('query'), budget: { maxAssertions: 20, maxKnowledge: 12, maxChars: 6000 }, renderedChars: fitted.rendered.length, includedContext: fitted.context });
     expect(getExecutionContextAudit('timeout')?.metrics).toMatchObject({ recallFailed: 1, recallModelCalls: 1, includedRecallEvidence: 0 });
+  });
+
+  it('expands historical and paraphrase queries deterministically with zero LLM calls', async () => {
+    for (const source of corpus.sources) { session(source.id); append(source.id, text(source.text)); }
+    const planner = createRecallQueryPlanner();
+    const input = { ...request, query: '这个项目现在从哪条代码线交付？只按已有约定回答。' };
+    const result = await deepenExecutionContext({
+      config: structuredClone(ConfigSchema.parse({})),
+      context: buildExecutionContext(input),
+      request: input,
+      recent: ['星桥项目最初为什么选那条发布分支？'],
+      store,
+      planQueries: planner,
+    });
+    expect(result.recall?.modelCalls).toBe(0);
+    expect(result.recall?.status).toBe('completed');
+    expect(result.recall?.evidence.some(item => item.conversationId === uuid('branch-revised'))).toBe(true);
   });
 });

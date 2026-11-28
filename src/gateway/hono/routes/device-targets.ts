@@ -28,10 +28,28 @@ export function registerDeviceTargetRoutes(app: Hono, deps: AuthenticatedRouteDe
         return c.json({ ok: false, error: { code: 'FORBIDDEN' } }, 403);
       }
       if (!target) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Endpoint target not found' } }, 404);
-      if (actor.kind !== 'device') return c.json({ ok: true, payload: target });
       const principal = getEndpointPrincipal(target.principalId);
+      const liveEndpoint = deps.service.endpointTools.registry.get(target.endpointId);
+      const wakeableEndpoint = liveEndpoint ? undefined : deps.service.endpointTools.wakeProvider?.getWakeable(target.endpointId);
+      if (actor.kind !== 'device') {
+        const displayName = (principal ? getEndpointDeviceSettings(target.principalId)?.nickname : undefined)
+          ?? principal?.displayName
+          ?? liveEndpoint?.displayName
+          ?? wakeableEndpoint?.displayName;
+        const kind = principal?.kind ?? liveEndpoint?.kind ?? wakeableEndpoint?.kind;
+        const lifecycle = liveEndpoint ? (liveEndpoint.lifecycle ?? 'online') : wakeableEndpoint ? 'wakeable' : 'offline';
+        return c.json({
+          ok: true,
+          payload: {
+            ...target,
+            ...(displayName ? { displayName } : {}),
+            ...(kind ? { kind } : {}),
+            lifecycle,
+          },
+        });
+      }
       if (principal?.kind !== 'desktop') return c.json({ ok: true, payload: target });
-      const endpoint = deps.service.endpointTools.registry.get(target.endpointId);
+      const endpoint = liveEndpoint;
       const candidates = deps.service.endpointTools.registry.list().filter(item => item.principalId === target.principalId);
       const ready = endpoint && endpoint.connectionId === target.connectionId && target.expiresAt > Date.now()
         && deviceFoldersFor(endpoint, actor).length > 0;

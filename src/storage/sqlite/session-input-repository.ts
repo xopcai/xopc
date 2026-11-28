@@ -28,7 +28,7 @@ export type SessionInput = {
   status: SessionInputStatus;
   content: string;
   taskRunId?: string;
-  kind: 'message' | 'connection_resume' | 'clarification_resume';
+  kind: 'message' | 'connection_resume' | 'clarification_resume' | 'secret_resume';
   payload?: SessionInputPayload;
   attachments?: unknown[];
   contextRefs?: SourceContextRefSummary[];
@@ -462,6 +462,12 @@ export function recoverSessionInputState(): string[] {
         AND wait.id = json_extract(session_inputs.payload_json, '$.waitId')
         AND session_inputs.id = json_extract(wait.data_json, '$.resumeInputId')
         AND json_type(wait.data_json, '$.deviceInteraction') = 'object')`).run(now);
+    db.prepare(`UPDATE session_inputs SET status = 'queued', error = NULL, version = version + 1,
+      updated_at_ms = ? WHERE status = 'interrupted' AND kind = 'secret_resume'
+      AND error = 'Gateway restarted during delivery' AND EXISTS (
+        SELECT 1 FROM session_secret_requests req JOIN sessions session ON session.active_transcript_id = req.transcript_id
+        WHERE req.conversation_id = session_inputs.conversation_id AND req.status IN ('saved', 'declined')
+        AND req.id = json_extract(session_inputs.payload_json, '$.waitId'))`).run(now);
     db.prepare(`UPDATE session_input_runtime SET active_run_id = NULL, active_input_id = NULL,
       revision = revision + 1, updated_at_ms = ?`).run(now);
     db.prepare('UPDATE session_input_control SET stop_run_id = NULL').run();

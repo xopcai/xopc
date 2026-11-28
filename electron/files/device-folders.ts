@@ -1,13 +1,25 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, type Stats } from 'node:fs';
-import { lstat, open, opendir, readFile, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, parse, relative, sep } from 'node:path';
-import { DEVICE_FOLDER_READ, deviceFolderDescriptors, deviceFolderGrantSchema, DEVICE_FOLDER_SEARCH,
-  ENDPOINT_MAX_FILE_BYTES, type DeviceFolderGrant, type DeviceFolderSnapshot } from '@xopcai/endpoint-tools-protocol';
+import {
+  DEVICE_FOLDER_READ,
+  deviceFolderDescriptors,
+  deviceFolderGrantSchema,
+  DEVICE_FOLDER_SEARCH,
+  endpointArtifactExportDescriptor,
+  endpointArtifactImportDescriptor,
+  ENDPOINT_MAX_FILE_BYTES,
+  type DeviceFolderGrant,
+  type DeviceFolderSnapshot,
+} from '@xopcai/endpoint-tools-protocol';
 import type { EndpointToolDefinition } from '@xopcai/endpoint-tools-client';
 import { z } from 'zod';
 
 import { writeTextAtomic } from '../../src/infra/write-file-atomic.js';
+
+const DESKTOP_ARTIFACT_MAX_BYTES = 100 * 1024 * 1024;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 const localGrantSchema = deviceFolderGrantSchema.safeExtend({ path: z.string().min(1).max(4096), identity: z.string().min(1) });
 const localStateSchema = z.strictObject({ revision: z.number().int().nonnegative(), folders: z.array(localGrantSchema).max(20) });
@@ -180,21 +192,328 @@ export class DesktopFolderStore {
     }
   }
 
-  definitions(): EndpointToolDefinition[] {
-    return deviceFolderDescriptors().map(descriptor => ({ descriptor, execute: async (args, context) => {
-      try {
-        if (descriptor.name === DEVICE_FOLDER_SEARCH) {
-          return { content: [{ type: 'json', value: await this.search(args, context.signal) }] };
-        }
-        if (descriptor.name !== DEVICE_FOLDER_READ) throw new Error('UNKNOWN_FOLDER_TOOL');
-        const file = await this.read(args, context.signal);
-        try { return { content: [await context.uploadFile(file)] }; }
-        finally { file.bytes.fill(0); }
-      } catch (error) {
-        context.signal.throwIfAborted();
-        if (error instanceof Error && /^[A-Z_]+$/.test(error.message)) throw error;
-        throw new Error('FOLDER_OR_FILE_NOT_AVAILABLE');
+  private async resolveArtifactFolder(
+    workspaceId: unknown,
+    rawRelativePath: unknown,
+  ): Promise<{ folder: LocalGrant; subPath: string }> {
+    if (typeof rawRelativePath !== 'string' || !rawRelativePath.trim() || rawRelativePath.length > 4096) {
+      throw new Error('ARTIFACT_PATH_DENIED');
+    }
+    const normalized = rawRelativePath.trim().replaceAll('\\', '/').replace(/^\/+/, '');
+    const segments = normalized.split('/');
+    if (!normalized || segments.some(seg => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) {
+      throw new Error('ARTIFACT_PATH_DENIED');
+    }
+    if (typeof workspaceId === 'string' && workspaceId.trim()) {
+      const folder = await this.root(workspaceId.trim()).catch(() => {
+        throw new Error('ARTIFACT_WORKSPACE_DENIED');
+      });
+      return { folder, subPath: segments.join('/') };
+    }
+    const state = await this.load();
+    if (segments.length >= 2) {
+      const prefix = segments[0]!.toLowerCase();
+      const matches = state.folders.filter(
+        item => item.id.toLowerCase() === prefix || item.label.toLowerCase() === prefix || item.kind === prefix,
+      );
+      if (matches.length === 1) {
+        const folder = await this.root(matches[0]!.id).catch(() => {
+          throw new Error('ARTIFACT_WORKSPACE_DENIED');
+        });
+        return { folder, subPath: segments.slice(1).join('/') };
       }
-    } }));
+    }
+    if (state.folders.length === 1) {
+      const folder = await this.root(state.folders[0]!.id).catch(() => {
+        throw new Error('ARTIFACT_WORKSPACE_DENIED');
+      });
+      return { folder, subPath: segments.join('/') };
+    }
+    throw new Error('ARTIFACT_WORKSPACE_REQUIRED');
+  }
+
+  private async exportArtifact(args: Record<string, unknown>, signal: AbortSignal) {
+    if (typeof args.uploadUrl !== 'string') return { ok: false as const, error: 'ARTIFACT_INVALID_UPLOAD_URL' };
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(args.uploadUrl);
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+        return { ok: false as const, error: 'ARTIFACT_INVALID_UPLOAD_URL' };
+      }
+    } catch {
+      return { ok: false as const, error: 'ARTIFACT_INVALID_UPLOAD_URL' };
+    }
+
+    let resolved: { folder: LocalGrant; subPath: string };
+    try {
+      resolved = await this.resolveArtifactFolder(args.workspaceId, args.relativePath);
+    } catch (error) {
+      const code = error instanceof Error && /^ARTIFACT_[A-Z_]+$/.test(error.message)
+        ? error.message
+        : 'ARTIFACT_PATH_DENIED';
+      return { ok: false as const, error: code };
+    }
+
+    const { folder, subPath } = resolved;
+    const targetPath = join(folder.path, ...subPath.split('/'));
+    const maxBytes = typeof args.maxBytes === 'number' && Number.isFinite(args.maxBytes) && args.maxBytes > 0
+      ? Math.min(Math.trunc(args.maxBytes), DESKTOP_ARTIFACT_MAX_BYTES)
+      : DESKTOP_ARTIFACT_MAX_BYTES;
+
+    let info: Stats;
+    try {
+      info = await this.fileAt(folder, targetPath);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      return {
+        ok: false as const,
+        error: msg === 'FILE_OUTSIDE_AUTHORIZED_FOLDER' ? 'ARTIFACT_PATH_DENIED' : 'ARTIFACT_NOT_FOUND',
+      };
+    }
+
+    if (info.size > maxBytes) {
+      return { ok: false as const, error: 'ARTIFACT_TOO_LARGE' };
+    }
+
+    const handle = await open(targetPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const bytes = Buffer.alloc(info.size);
+    try {
+      const expectedIdentity = fileIdentity(info);
+      const expectedMtime = Math.trunc(info.mtimeMs);
+      const matches = (statInfo: Stats) =>
+        statInfo.isFile()
+        && statInfo.nlink === 1
+        && fileIdentity(statInfo) === expectedIdentity
+        && statInfo.size === info.size
+        && Math.trunc(statInfo.mtimeMs) === expectedMtime;
+      if (!matches(await handle.stat())) {
+        return { ok: false as const, error: 'ARTIFACT_FILE_CHANGED' };
+      }
+      let offset = 0;
+      while (offset < bytes.length) {
+        signal.throwIfAborted();
+        const { bytesRead } = await handle.read({ buffer: bytes, offset, length: bytes.length - offset, position: offset });
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      if (offset !== bytes.length || !matches(await handle.stat()) || !matches(await this.fileAt(folder, targetPath))) {
+        return { ok: false as const, error: 'ARTIFACT_FILE_CHANGED' };
+      }
+      await this.root(folder.id);
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const mimeType = this.mimeType(extname(targetPath).toLowerCase()) || 'application/octet-stream';
+      const response = await fetch(parsedUrl.href, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': mimeType,
+          'X-Artifact-Sha256': sha256,
+        },
+        body: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        redirect: 'error',
+        signal,
+      });
+      if (!response.ok) {
+        return { ok: false as const, error: 'ARTIFACT_UPLOAD_FAILED' };
+      }
+      return {
+        ok: true as const,
+        result: {
+          artifactUri: `artifact://sha256/${sha256}`,
+          sha256,
+          size: bytes.byteLength,
+          mimeType,
+        },
+      };
+    } finally {
+      bytes.fill(0);
+      await handle.close();
+    }
+  }
+
+  private async importArtifact(args: Record<string, unknown>, signal: AbortSignal) {
+    const expectedSha256 = typeof args.expectedSha256 === 'string' ? args.expectedSha256.trim() : '';
+    const artifactUri = typeof args.artifactUri === 'string' ? args.artifactUri.trim() : '';
+    if (!SHA256_HEX_RE.test(expectedSha256) || artifactUri !== `artifact://sha256/${expectedSha256}`) {
+      return { ok: false as const, error: 'ARTIFACT_INVALID_DIGEST' };
+    }
+    if (typeof args.downloadUrl !== 'string') {
+      return { ok: false as const, error: 'ARTIFACT_INVALID_DOWNLOAD_URL' };
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(args.downloadUrl);
+      if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+        return { ok: false as const, error: 'ARTIFACT_INVALID_DOWNLOAD_URL' };
+      }
+    } catch {
+      return { ok: false as const, error: 'ARTIFACT_INVALID_DOWNLOAD_URL' };
+    }
+
+    let resolved: { folder: LocalGrant; subPath: string };
+    try {
+      resolved = await this.resolveArtifactFolder(args.workspaceId, args.relativePath);
+    } catch (error) {
+      const code = error instanceof Error && /^ARTIFACT_[A-Z_]+$/.test(error.message)
+        ? error.message
+        : 'ARTIFACT_PATH_DENIED';
+      return { ok: false as const, error: code };
+    }
+
+    const { folder, subPath } = resolved;
+    const targetPath = join(folder.path, ...subPath.split('/'));
+    if (!inside(folder.path, targetPath)) {
+      return { ok: false as const, error: 'ARTIFACT_PATH_DENIED' };
+    }
+
+    // Verify no ancestor directory inside the authorized folder is a symlink.
+    const segments = subPath.split('/');
+    let currentDir = folder.path;
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      currentDir = join(currentDir, segments[i]!);
+      const statInfo = await lstat(currentDir).catch(() => undefined);
+      if (!statInfo) break;
+      if (!statInfo.isDirectory() || statInfo.isSymbolicLink() || await realpath(currentDir) !== currentDir) {
+        return { ok: false as const, error: 'ARTIFACT_PATH_DENIED' };
+      }
+    }
+    const existingTarget = await lstat(targetPath).catch(() => undefined);
+    if (existingTarget && (existingTarget.isSymbolicLink() || existingTarget.isDirectory())) {
+      return { ok: false as const, error: 'ARTIFACT_PATH_DENIED' };
+    }
+
+    const expectedSize = typeof args.expectedSize === 'number' && Number.isFinite(args.expectedSize) && args.expectedSize >= 0
+      ? Math.trunc(args.expectedSize)
+      : undefined;
+    const maxBytes = expectedSize !== undefined
+      ? Math.min(expectedSize, DESKTOP_ARTIFACT_MAX_BYTES)
+      : DESKTOP_ARTIFACT_MAX_BYTES;
+    if (expectedSize !== undefined && expectedSize > DESKTOP_ARTIFACT_MAX_BYTES) {
+      return { ok: false as const, error: 'ARTIFACT_TOO_LARGE' };
+    }
+
+    const response = await fetch(parsedUrl.href, { method: 'GET', redirect: 'error', signal });
+    if (!response.ok) {
+      return { ok: false as const, error: 'ARTIFACT_DOWNLOAD_FAILED' };
+    }
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    const reader = response.body?.getReader();
+    if (reader) {
+      try {
+        while (true) {
+          signal.throwIfAborted();
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            value.fill(0);
+            for (const c of chunks) c.fill(0);
+            return { ok: false as const, error: 'ARTIFACT_TOO_LARGE' };
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
+
+    const bytes = Buffer.alloc(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+      chunk.fill(0);
+    }
+
+    try {
+      if (expectedSize !== undefined && bytes.byteLength !== expectedSize) {
+        return { ok: false as const, error: 'ARTIFACT_INTEGRITY_FAILED' };
+      }
+      const actualSha256 = createHash('sha256').update(bytes).digest('hex');
+      if (actualSha256 !== expectedSha256) {
+        return { ok: false as const, error: 'ARTIFACT_INTEGRITY_FAILED' };
+      }
+
+      const parentDir = dirname(targetPath);
+      await mkdir(parentDir, { recursive: true });
+      if (!inside(folder.path, targetPath) || (parentDir !== folder.path && !inside(folder.path, parentDir))) {
+        return { ok: false as const, error: 'ARTIFACT_PATH_DENIED' };
+      }
+      if (await realpath(parentDir) !== parentDir) {
+        return { ok: false as const, error: 'ARTIFACT_PATH_DENIED' };
+      }
+      await this.root(folder.id);
+
+      const tempPath = join(parentDir, `.xopc-artifact-${randomUUID()}.tmp`);
+      try {
+        await writeFile(tempPath, bytes, { mode: 0o600, flag: 'wx' });
+        await rename(tempPath, targetPath);
+      } catch (err) {
+        await unlink(tempPath).catch(() => {});
+        throw err;
+      }
+
+      return {
+        ok: true as const,
+        result: {
+          relativePath: subPath,
+          sha256: actualSha256,
+          size: bytes.byteLength,
+        },
+      };
+    } finally {
+      bytes.fill(0);
+    }
+  }
+
+  definitions(): EndpointToolDefinition[] {
+    const folderTools: EndpointToolDefinition[] = deviceFolderDescriptors().map(descriptor => ({
+      descriptor,
+      execute: async (args, context) => {
+        try {
+          if (descriptor.name === DEVICE_FOLDER_SEARCH) {
+            return { content: [{ type: 'json', value: await this.search(args, context.signal) }] };
+          }
+          if (descriptor.name !== DEVICE_FOLDER_READ) throw new Error('UNKNOWN_FOLDER_TOOL');
+          const file = await this.read(args, context.signal);
+          try { return { content: [await context.uploadFile(file)] }; }
+          finally { file.bytes.fill(0); }
+        } catch (error) {
+          context.signal.throwIfAborted();
+          if (error instanceof Error && /^[A-Z_]+$/.test(error.message)) throw error;
+          throw new Error('FOLDER_OR_FILE_NOT_AVAILABLE');
+        }
+      },
+    }));
+
+    const exportDescriptor = endpointArtifactExportDescriptor('desktop');
+    const importDescriptor = endpointArtifactImportDescriptor('desktop');
+
+    return [
+      ...folderTools,
+      {
+        descriptor: exportDescriptor,
+        execute: async (args, context) => {
+          try {
+            return { content: [{ type: 'json', value: await this.exportArtifact(args, context.signal) }] };
+          } catch (error) {
+            context.signal.throwIfAborted();
+            return { content: [{ type: 'json', value: { ok: false, error: 'ARTIFACT_EXPORT_FAILED' } }] };
+          }
+        },
+      },
+      {
+        descriptor: importDescriptor,
+        execute: async (args, context) => {
+          try {
+            return { content: [{ type: 'json', value: await this.importArtifact(args, context.signal) }] };
+          } catch (error) {
+            context.signal.throwIfAborted();
+            return { content: [{ type: 'json', value: { ok: false, error: 'ARTIFACT_IMPORT_FAILED' } }] };
+          }
+        },
+      },
+    ];
   }
 }

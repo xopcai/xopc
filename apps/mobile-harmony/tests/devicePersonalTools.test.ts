@@ -1,12 +1,24 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ foreground: true, answer: vi.fn(), close: vi.fn(), permission: vi.fn(), contacts: vi.fn(), file: vi.fn(), photo: vi.fn(), instances: vi.fn(), addEvent: vi.fn(), upload: vi.fn(), destroy: vi.fn(), revision: 1, capabilityAllowed: false }));
+const mocks = vi.hoisted(() => ({ foreground: true, answer: vi.fn(), close: vi.fn(), permission: vi.fn(), contacts: vi.fn(), file: vi.fn(), photo: vi.fn(), instances: vi.fn(), addEvent: vi.fn(), upload: vi.fn(), destroy: vi.fn(), artifactRead: vi.fn(), artifactWrite: vi.fn(), revision: 1, capabilityAllowed: false }));
 vi.mock('@kit.AbilityKit', () => ({ abilityAccessCtrl: { createAtManager: () => ({ requestPermissionsFromUser: mocks.permission }) } }));
 vi.mock('@kit.ArkUI', () => ({}));
 vi.mock('@kit.ArkTS', () => ({ util: { Base64Helper: class { async decode(value: string) { return Uint8Array.from(Buffer.from(value, 'base64')); } } } }));
 vi.mock('@kit.ContactsKit', () => ({ contact: { selectContacts: mocks.contacts } }));
 vi.mock('@kit.CalendarKit', () => ({ calendarManager: { EventType: { NORMAL: 0 }, getCalendarManager: () => ({ getCalendar: async () => ({ addEvent: mocks.addEvent }), getAllCalendars: async () => [{ queryEventInstances: mocks.instances }] }) } }));
 vi.mock('@kit.LocalizationKit', () => ({ i18n: { getTimeZone: () => ({ getID: () => 'UTC' }) } }));
-vi.mock('@kit.NetworkKit', () => ({ http: { createHttp: () => ({ request: mocks.upload, destroy: mocks.destroy }), RequestMethod: { POST: 'POST' }, HttpDataType: { STRING: 'string' } } }));
+vi.mock('@kit.NetworkKit', () => ({ http: { createHttp: () => ({ request: mocks.upload, destroy: mocks.destroy }), RequestMethod: { POST: 'POST', PUT: 'PUT', GET: 'GET' }, HttpDataType: { STRING: 'string', ARRAY_BUFFER: 'array_buffer' } } }));
+vi.mock('../entry/src/main/ets/service/deviceArtifactFs', () => ({
+  normalizeArtifactSegments: (raw: string) => {
+    const trimmed = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!trimmed) return undefined;
+    const segs = trimmed.split('/');
+    return segs.some(s => !s || s === '.' || s === '..' || s.startsWith('.')) ? undefined : segs;
+  },
+  sha256Hex: async (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex'),
+  readMobileArtifactFile: mocks.artifactRead,
+  writeMobileArtifactFile: mocks.artifactWrite,
+}));
 vi.mock('../entry/src/main/ets/service/layoutState', () => ({ layoutState: mocks }));
 vi.mock('../entry/src/main/ets/service/deviceLocationConsent', () => ({ openDeviceLocationConsent: () => ({ answer: mocks.answer(), cancel: mocks.close }) }));
 vi.mock('../entry/src/main/ets/service/chatAttachmentPicker', () => ({ pickChatAttachment: mocks.file }));
@@ -19,8 +31,8 @@ vi.mock('../entry/src/main/ets/service/gatewaySession', () => ({ gatewaySession:
 import { attachDevicePersonalTools, hasActivePersonalPicker, invokeDevicePersonalTool, cancelDevicePersonalTool, cancelAllDevicePersonalTools } from '../entry/src/main/ets/service/devicePersonalTools';
 import { DEVICE_TOOL_REVISIONS } from '../entry/src/main/ets/common/deviceToolCatalog';
 function request(index: number, args: object = {}, overrides: object = {}) {
-  const names = ['mobile.file.pick', 'mobile.media.pick', 'mobile.camera.capture', 'mobile.contacts.pick', 'mobile.calendar.query_events', 'mobile.calendar.query_free_busy', 'mobile.calendar.create_event'];
-  return { invocationId: 'once', toolName: names[index], arguments: args, confirmationRequired: index === 6,
+  const names = ['mobile.file.pick', 'mobile.media.pick', 'mobile.camera.capture', 'mobile.contacts.pick', 'mobile.calendar.query_events', 'mobile.calendar.query_free_busy', 'mobile.calendar.create_event', 'mobile.artifact.export', 'mobile.artifact.import'];
+  return { invocationId: 'once', toolName: names[index], arguments: args, confirmationRequired: index === 6 || index === 7 || index === 8,
     descriptorRevision: DEVICE_TOOL_REVISIONS[index + 3], deadlineAt: Date.now() + 120000,
     uploadGrant: { path: '/api/endpoint-tools/invocations/once/files', token: 'fixture-grant', maxBytes: 1024, expiresAt: Date.now() + 120000 }, ...overrides };
 }
@@ -109,5 +121,67 @@ describe('Harmony personal information adapters', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.answer).not.toHaveBeenCalled();
     expect(send.mock.calls.at(-1)).toMatchObject(['tool.result', { content: [{ value: { id: '12' } }] }]);
+  });
+  it('exports and imports mobile artifacts with foreground consent, path confinement, and SHA-256 verification before write', async () => {
+    const payloadBytes = new TextEncoder().encode('hello-harmony-artifact');
+    const digest = createHash('sha256').update(payloadBytes).digest('hex');
+
+    // User denies export -> USER_DENIED
+    mocks.answer.mockResolvedValueOnce(false);
+    const send = vi.fn();
+    invokeDevicePersonalTool(request(7, { relativePath: 'docs/note.txt', uploadUrl: 'https://broker.example.test/put/1' }), send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.mock.calls.at(-1)).toMatchObject(['tool.error', { code: 'USER_DENIED' }]);
+
+    // Path traversal blocked
+    mocks.answer.mockResolvedValueOnce(true);
+    invokeDevicePersonalTool(request(7, { relativePath: '../secret.txt', uploadUrl: 'https://broker.example.test/put/1' }), send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.mock.calls.at(-1)).toMatchObject(['tool.result', { content: [{ value: { ok: false, error: 'ARTIFACT_PATH_DENIED' } }] }]);
+
+    // Successful export
+    mocks.answer.mockResolvedValueOnce(true);
+    mocks.artifactRead.mockResolvedValueOnce({ ok: true, bytes: new Uint8Array(payloadBytes), mimeType: 'text/plain' });
+    mocks.upload.mockResolvedValueOnce({ responseCode: 201, result: '' });
+    invokeDevicePersonalTool(request(7, { relativePath: 'docs/note.txt', uploadUrl: 'https://broker.example.test/put/1' }), send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.upload).toHaveBeenCalledWith('https://broker.example.test/put/1', expect.objectContaining({
+      method: 'PUT',
+      header: { 'Content-Type': 'text/plain', 'X-Artifact-Sha256': digest },
+    }));
+    expect(send.mock.calls.at(-1)).toMatchObject(['tool.result', {
+      content: [{ value: { ok: true, result: { artifactUri: `artifact://sha256/${digest}`, sha256: digest, size: payloadBytes.byteLength } } }],
+    }]);
+
+    // Tampered import bytes -> ARTIFACT_INTEGRITY_FAILED before disk write
+    const tampered = new TextEncoder().encode('tampered-bytes!');
+    mocks.answer.mockResolvedValueOnce(true);
+    mocks.upload.mockResolvedValueOnce({ responseCode: 200, result: tampered.buffer.slice(tampered.byteOffset, tampered.byteOffset + tampered.byteLength) });
+    invokeDevicePersonalTool(request(8, {
+      artifactUri: `artifact://sha256/${digest}`,
+      downloadUrl: 'https://broker.example.test/get/1',
+      expectedSha256: digest,
+      relativePath: 'inbox/note.txt',
+    }), send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.artifactWrite).not.toHaveBeenCalled();
+    expect(send.mock.calls.at(-1)).toMatchObject(['tool.result', { content: [{ value: { ok: false, error: 'ARTIFACT_INTEGRITY_FAILED' } }] }]);
+
+    // Valid import -> verified and written
+    mocks.answer.mockResolvedValueOnce(true);
+    mocks.artifactWrite.mockResolvedValueOnce({ ok: true });
+    mocks.upload.mockResolvedValueOnce({ responseCode: 200, result: payloadBytes.buffer.slice(payloadBytes.byteOffset, payloadBytes.byteOffset + payloadBytes.byteLength) });
+    invokeDevicePersonalTool(request(8, {
+      artifactUri: `artifact://sha256/${digest}`,
+      downloadUrl: 'https://broker.example.test/get/1',
+      expectedSha256: digest,
+      expectedSize: payloadBytes.byteLength,
+      relativePath: 'inbox/note.txt',
+    }), send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.artifactWrite).toHaveBeenCalledOnce();
+    expect(send.mock.calls.at(-1)).toMatchObject(['tool.result', {
+      content: [{ value: { ok: true, result: { relativePath: 'inbox/note.txt', sha256: digest, size: payloadBytes.byteLength } } }],
+    }]);
   });
 });

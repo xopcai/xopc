@@ -1222,4 +1222,21 @@
     <string name="chat_switch_conversation">Switch conversation</string>
     <string name="tab_bar_description">Main navigation</string>
     <string name="notes_pending_recording_indicator">Pending recording</string>
+    <string name="secret_request_badge">Secret required</string>
+    <string name="secret_request_open_host">Open %1$s</string>
+    <string name="secret_request_mode_value">Value</string>
+    <string name="secret_request_mode_one_password">1Password</string>
+    <string name="secret_request_placeholder">Enter secret value</string>
+    <string name="secret_request_reference_placeholder">op://vault/item/field</string>
+    <string name="secret_request_invalid_reference">Enter a valid 1Password reference (op://vault/item/field).</string>
+    <string name="secret_request_show">Show secret</string>
+    <string name="secret_request_hide">Hide secret</string>
+    <string name="secret_request_save">Save securely</string>
+    <string name="secret_request_decline">Decline</string>
+    <string name="secret_request_privacy_tool">Delivered directly to the tool. Never enters chat history or AI memory.</string>
+    <string name="secret_request_privacy_file">Saved to a 24-hour temporary private file. Never enters chat history or AI memory.</string>
+    <string name="secret_request_status_saved">Saved securely</string>
+    <string name="secret_request_status_declined">Declined</string>
+    <string name="secret_request_status_cancelled">Cancelled</string>
+    <string name="secret_request_submit_failed">Could not save secret. Try again.</string>
 </resources>

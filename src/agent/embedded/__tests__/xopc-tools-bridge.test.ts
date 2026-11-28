@@ -128,4 +128,16 @@ describe('xopcToolsToDefinitions apply_patch guard', () => {
 
     expect(execute).toHaveBeenCalledWith('call-2', params, undefined, undefined);
   });
+
+  it('forwards executionMode: sequential onto ToolDefinition', () => {
+    const [definition] = xopcToolsToDefinitions([{
+      name: 'request_secret',
+      label: 'Request Secret',
+      description: 'Request secret',
+      parameters: {},
+      executionMode: 'sequential',
+      execute: vi.fn(),
+    } as never]);
+    expect(definition?.executionMode).toBe('sequential');
+  });
 });

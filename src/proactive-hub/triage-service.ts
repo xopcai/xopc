@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto';
-
 import { PERSONAL_PROACTIVE_MESSAGE_TYPE, PersonalProactiveMessageSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
 import { listKnowledgeItems } from '../knowledge-memory/index.js';
@@ -43,6 +42,11 @@ import {
   type Gate1AdmissionResult,
 } from './repository.js';
 import { hasCoveringOneShotFollowUp } from '../personal-agent/proactivity/one-shot-follow-up.js';
+import {
+  computeProactiveDisruptionPenalty,
+  preTriageSignalDeterministically,
+  routeProactiveSignalTier,
+} from '../tasks/attention-governor.js';
 import type {
   CoalescedSignal,
   PreparedScoutPackage,
@@ -264,12 +268,17 @@ export class ProactiveHubService {
         return await this.deps.callModel(operation, prompt, controller.signal);
       }
       const personal = getPersonalAgent(ownerId);
-      const modelRef = personal
-        ? new AgentCatalogRepository().get(personal.agentId)?.models?.chat?.primary
-        : undefined;
-      if (!modelRef) throw new Error('Proactive model is unavailable');
+      const targetAgentId = personal && new AgentCatalogRepository().get(personal.agentId)
+        ? personal.agentId
+        : 'main';
+      const route = resolveModelRouteForRole(
+        this.deps.getConfig(),
+        targetAgentId,
+        operation === 'proactive.fast_triage' ? 'foreground' : 'background',
+      );
+      if (!route.primary) throw new Error('Proactive model is unavailable');
       const response = await completeWithResolvedCredentials(
-        resolveModel(modelRef),
+        resolveModel(route.primary),
         { messages: [{ role: 'user', content: prompt, timestamp: this.now() }] },
         { signal: controller.signal, maxTokens: operation === 'proactive.fast_triage' ? 400 : 1_400, temperature: 0 },
         undefined,
@@ -308,38 +317,21 @@ export class ProactiveHubService {
 
   private computeDisruptionPenalty(ownerId: string, now: number): number {
     const settings = getProactivitySettings(ownerId);
-    let penalty = 0;
-    if (isQuiet(now, settings)) penalty += 5;
-
     const personal = getPersonalAgent(ownerId);
-    if (personal && (!personalConversationState(personal.conversationId).idle || !this.deps.isConversationAvailable(personal.conversationId))) {
-      penalty += 2;
-    }
-
-    const usedToday = getUsedInferredDailyMessages(ownerId, now, settings);
-    if (settings.mode === 'follow_up' || usedToday >= settings.dailyMessages) {
-      penalty += 4;
-    }
-    return penalty;
+    const conversationBusy = Boolean(
+      personal && (!personalConversationState(personal.conversationId).idle || !this.deps.isConversationAvailable(personal.conversationId)),
+    );
+    return computeProactiveDisruptionPenalty({
+      quietHours: isQuiet(now, settings),
+      conversationBusy,
+      followUpOnlyMode: settings.mode === 'follow_up',
+      usedDailyMessages: getUsedInferredDailyMessages(ownerId, now, settings),
+      dailyMessageLimit: settings.dailyMessages,
+    });
   }
 
   private routeTier(score: ProactiveTriageScore, forceEscalation: boolean, quietNow: boolean): ProactiveTier {
-    if (score.actionability === 0 && score.novelty === 0) {
-      return 'tier_c_silent';
-    }
-    if (
-      !quietNow
-      && (forceEscalation || (score.actionability === 3 && score.urgency === 3 && score.netScore >= 6))
-    ) {
-      return 'tier_s_chat';
-    }
-    if (score.actionability >= 2 && score.preparedness >= 1 && score.netScore >= 3) {
-      return 'tier_a_inbox';
-    }
-    if (score.novelty >= 1 || score.actionability >= 1) {
-      return 'tier_b_digest';
-    }
-    return 'tier_c_silent';
+    return routeProactiveSignalTier(score, { forceEscalation, quietHours: quietNow });
   }
 
   private async processSignal(signal: CoalescedSignal): Promise<void> {
@@ -364,8 +356,22 @@ export class ProactiveHubService {
     const anchor = findActiveEntityAnchor(ownerId, syntheticEnvelope);
 
     try {
-      // Shortcut: explicit digest_only subscriptions bypass heavy Scout and buffer directly into Pulse Digest.
-      if (signal.routeHint === 'digest_only') {
+      const settings = getProactivitySettings(ownerId);
+      const hasEntityAnchor = Boolean(anchor.projectId || signal.subjectId);
+      const preTriage = preTriageSignalDeterministically({
+        mode: settings.mode,
+        hasSubscription: Boolean(signal.subscriptionId),
+        hasEntityAnchor,
+        routeHint: signal.routeHint,
+        source: signal.source,
+        allowHeuristicDigestShortcut: !this.deps.callModel,
+      });
+      if (preTriage === 'drop') {
+        if (signal.leaseToken) finalizeCoalescedSignal(ownerId, signal.coalesceKey, signal.leaseToken, 'dropped', now);
+        return;
+      }
+      // Shortcut: digest_only signals bypass Fast Triage + Scout LLMs and buffer directly into Pulse Digest.
+      if (preTriage === 'digest_only') {
         const title = String(signal.payload.title ?? signal.payload.subject ?? signal.payload.repositoryName ?? signal.payload.folderName ?? signal.eventType).slice(0, 160);
         const summary = String(signal.payload.summary ?? `收到 ${signal.eventCount} 次变更信号（${signal.source}）`).slice(0, 600);
         saveProactiveItem({
@@ -503,7 +509,6 @@ export class ProactiveHubService {
         netScore: rawUtility - disruptionPenalty,
       };
 
-      const settings = getProactivitySettings(ownerId);
       const quietNow = isQuiet(now, settings);
       const forceEscalation = signal.eventType === 'temporal.meeting.upcoming' && scout.urgency === 3 && scout.actionability >= 2;
       const tier = this.routeTier(score, forceEscalation, quietNow);

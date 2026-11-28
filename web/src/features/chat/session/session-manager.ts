@@ -164,6 +164,54 @@ export type SessionTimelineItem = {
 
 const _timelineInflight = new Map<string, Promise<SessionTimelineItem[]>>();
 
+export type ToolCallDetail = {
+  toolCallId: string;
+  name: string;
+  result?: string;
+  details?: unknown;
+  isError?: boolean;
+};
+
+const TOOL_CALL_DETAIL_CACHE_MAX = 200;
+const _toolCallDetailCache = new Map<string, ToolCallDetail>();
+const _toolCallDetailInflight = new Map<string, Promise<ToolCallDetail>>();
+
+function toolCallDetailKey(conversationId: string, toolCallId: string): string {
+  return `${conversationId}\0${toolCallId}`;
+}
+
+export function getCachedToolCallDetail(
+  conversationId: string,
+  toolCallId: string,
+): ToolCallDetail | undefined {
+  const key = toolCallDetailKey(conversationId, toolCallId);
+  const hit = _toolCallDetailCache.get(key);
+  if (!hit) return undefined;
+  _toolCallDetailCache.delete(key);
+  _toolCallDetailCache.set(key, hit);
+  return hit;
+}
+
+export function seedToolCallDetailCache(
+  conversationId: string,
+  detail: ToolCallDetail,
+): void {
+  const key = toolCallDetailKey(conversationId, detail.toolCallId);
+  _toolCallDetailCache.delete(key);
+  _toolCallDetailCache.set(key, detail);
+  if (_toolCallDetailCache.size > TOOL_CALL_DETAIL_CACHE_MAX) {
+    const oldest = _toolCallDetailCache.keys().next();
+    if (!oldest.done) {
+      _toolCallDetailCache.delete(oldest.value);
+    }
+  }
+}
+
+export function clearToolCallDetailCache(): void {
+  _toolCallDetailCache.clear();
+  _toolCallDetailInflight.clear();
+}
+
 async function readErrorMessage(res: Response): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as {
     error?: string | { message?: string };
@@ -372,6 +420,66 @@ export class SessionManager {
   /** Gateway read-only active webchat run (`GET /api/sessions/:key/run`). */
   fetchSessionActiveRun(conversationId: string) {
     return fetchSessionActiveRun(conversationId);
+  }
+
+  async loadToolCallDetail(
+    conversationId: string,
+    toolCallId: string,
+    signal?: AbortSignal,
+  ): Promise<ToolCallDetail> {
+    signal?.throwIfAborted();
+    const cached = getCachedToolCallDetail(conversationId, toolCallId);
+    if (cached) return cached;
+
+    const key = toolCallDetailKey(conversationId, toolCallId);
+    let pending = _toolCallDetailInflight.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const res = await apiFetch(
+          apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/tool-calls/${encodeURIComponent(toolCallId)}`),
+        );
+        if (!res.ok) throw new Error(await readErrorMessage(res));
+        const json = (await res.json()) as Record<string, unknown>;
+        const raw =
+          json && typeof json === 'object' && 'payload' in json && json.payload && typeof json.payload === 'object'
+            ? (json.payload as Record<string, unknown>)
+            : json;
+        const detail: ToolCallDetail = {
+          toolCallId: typeof raw.toolCallId === 'string' ? raw.toolCallId : toolCallId,
+          name: typeof raw.name === 'string' ? raw.name : 'tool',
+          ...(typeof raw.result === 'string' ? { result: raw.result } : {}),
+          ...(raw.details !== undefined ? { details: raw.details } : {}),
+          ...(typeof raw.isError === 'boolean' ? { isError: raw.isError } : {}),
+        };
+        seedToolCallDetailCache(conversationId, detail);
+        return detail;
+      })().finally(() => {
+        if (_toolCallDetailInflight.get(key) === pending) {
+          _toolCallDetailInflight.delete(key);
+        }
+      });
+      _toolCallDetailInflight.set(key, pending);
+    }
+
+    if (!signal) return pending;
+    return new Promise<ToolCallDetail>((resolve, reject) => {
+      const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      pending.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
   }
 
   async loadSession(

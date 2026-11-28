@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { RealtimeBroker } from '../broker.js';
+import { ToolOutputHub, type ToolOutputFrame } from '../tool-output-hub.js';
 
 describe('RealtimeBroker', () => {
   it('multicasts one ordered event to every subscriber', () => {
@@ -83,5 +84,43 @@ describe('RealtimeBroker', () => {
       kind: 'realtime.gap',
       payload: { requestedSeq: 42, earliestSeq: 1 },
     }]);
+  });
+
+  it('routes non-exec_command tool_update with details.kind=command_output_delta to ToolOutputHub without dropping', async () => {
+    const hub = new ToolOutputHub();
+    const broker = new RealtimeBroker(undefined, undefined, hub);
+    const runEvents: string[] = [];
+    broker.subscribe('run:r-delta', 0, (ev) => runEvents.push(ev.payload.event));
+
+    const frames: ToolOutputFrame[] = [];
+    hub.subscribe({ runId: 'r-delta', toolCallId: 'tc-custom' }, (f) => frames.push(f));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    broker.publish('run:r-delta', 'tool_update', {
+      type: 'tool_update',
+      runId: 'r-delta',
+      payload: {
+        toolCallId: 'tc-custom',
+        toolName: 'custom_runner',
+        details: { kind: 'command_output_delta', delta: 'SHOULD_NOT_BE_DROPPED\n' },
+      },
+    });
+    broker.publish('run:r-delta', 'tool_end', {
+      type: 'tool_end',
+      runId: 'r-delta',
+      payload: {
+        toolCallId: 'tc-custom',
+        toolName: 'custom_runner',
+        status: 'success',
+        result: { text: 'SHOULD_NOT_BE_DROPPED\n' },
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    expect(runEvents).toEqual(['tool_end']);
+    expect(frames.some((f) => f.text.includes('SHOULD_NOT_BE_DROPPED'))).toBe(true);
+    expect(frames.at(-1)?.running).toBe(false);
+    hub.close();
   });
 });

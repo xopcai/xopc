@@ -82,28 +82,28 @@ describe('Personal AI unread replies', () => {
       expect(db.prepare('SELECT decision, status FROM task_main_update_deliveries WHERE entry_id = ?')
         .get(failure.id)).toMatchObject({ decision: recovered ? 'silent' : 'notify', status: 'delivered' });
       if (!recovered) expect(submitAndConfirm).toHaveBeenCalledWith(expect.objectContaining({
-        content: expect.stringContaining('A failure entry requires private handling, not necessarily a user notification'),
+        content: expect.stringContaining('If recovery is confirmed and no user action or final failure remains, return NO_REPLY'),
       }));
     },
   );
 
-  it.each([false, true])('evaluates Personal progress for significant delay (notify: %s)', async notify => {
+  it('evaluates Personal progress deterministically without invoking an LLM', async () => {
     const task = new TaskRepository().create({ title: 'Shanghai weather', objective: 'Look up weather' });
-    const entry = new TaskCollaborationRepository().append({ taskId: task.id,
+    getSqliteDatabase().prepare('INSERT INTO task_origin_links (task_id, conversation_id, created_at) VALUES (?, ?, ?)')
+      .run(task.id, conversationId, Date.now());
+    const complete = vi.spyOn(modelCall, 'completeWithResolvedCredentials');
+    const service = new TaskMainUpdateDecisionService();
+
+    const routine = new TaskCollaborationRepository().append({ taskId: task.id,
       authorKind: 'worker_agent', authorId: 'worker', kind: 'progress',
-      body: notify ? 'Weather provider remains unavailable after ten minutes; deadline missed.' : 'Query started.',
-      idempotencyKey: 'progress' });
-    vi.spyOn(providers, 'resolveModel').mockReturnValue({} as never);
-    const complete = vi.spyOn(modelCall, 'completeWithResolvedCredentials').mockResolvedValue({
-      content: [{ type: 'text', text: JSON.stringify({ notify, userPreference: 'unspecified',
-        reason: notify ? 'Significant delay' : 'Routine progress' }) }], stopReason: 'stop',
-    } as never);
-    const service = new TaskMainUpdateDecisionService({ getModelRef: () => 'test', loadHistory: async () => [] });
-    expect(await service.decide({ conversationId, entry })).toMatchObject({ notify });
-    expect(complete).toHaveBeenCalledOnce();
-    expect(complete.mock.calls[0][1].messages[0].content).toContain('significant delays supported by actual timing evidence');
-    expect(complete.mock.calls[0][1].messages[0].content).toContain('Keep routine progress and recoverable internal failures private');
-    expect(complete.mock.calls[0][1].messages[0].content).toContain('meaningful new milestones the user explicitly asked to receive');
+      body: 'Query started.', idempotencyKey: 'progress-routine' });
+    expect(await service.decide({ conversationId, entry: routine })).toMatchObject({ notify: false });
+
+    const blocker = new TaskCollaborationRepository().append({ taskId: task.id,
+      authorKind: 'worker_agent', authorId: 'worker', kind: 'question',
+      body: 'Which district in Shanghai should I check?', idempotencyKey: 'progress-question' });
+    expect(await service.decide({ conversationId, entry: blocker })).toMatchObject({ notify: true });
+    expect(complete).not.toHaveBeenCalled();
   });
 
   it('counts replies rather than tool activity or artifact cards', () => {
