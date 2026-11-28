@@ -15,6 +15,7 @@ const INTERNAL_CONTROL_TOOLS = new Set<string>([
 const MAX_CONTEXT_CAPABILITIES = 24;
 
 const KIND_KEYWORDS: Record<EndpointKind, string> = {
+  sandbox: 'sandbox cloud workspace vm linux 云端 沙箱 工作空间 虚拟环境',
   mobile: 'phone mobile 手机 移动端',
   desktop: 'desktop computer mac pc 电脑 桌面',
   web: 'web browser tab 网页 浏览器',
@@ -43,6 +44,9 @@ const TOOL_KEYWORD_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\.notification\.show$/, 'notification alert remind 通知 提醒'],
   [/^desktop\.folder\./, 'folder files directory local workspace 文件夹 本地文件 目录'],
   [/^desktop\.(?:command\.run|terminal\.)/, 'command terminal shell run 终端 命令'],
+  [/^sandbox\.workspace\./, 'sandbox workspace files read write list 云端文件 工作区 读写 目录'],
+  [/^sandbox\.command\.run$/, 'sandbox command shell python node git 云端命令 脚本 运行 沙箱'],
+  [/\.artifact\.(?:import|export)$/, 'artifact transfer upload download handoff 跨端文件 传输 导入 导出'],
   [/\.app\.open_/, 'open url app link 打开链接 打开应用'],
 ];
 

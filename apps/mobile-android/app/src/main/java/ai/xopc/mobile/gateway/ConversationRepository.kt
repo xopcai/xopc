@@ -705,6 +705,16 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     )
   }
 
+  fun listSecretRequests(conversationId: String): List<SecretRequestView> =
+    listSecretRequestsWith(conversationId, isDraft = { draft(it) != null }) { path ->
+      gateway.request(path)
+    }
+
+  fun respondToSecretRequest(requestId: String, submission: SecretSubmission): SecretRequestView =
+    respondToSecretRequestWith(requestId, submission) { path, method, body ->
+      gateway.request(path, method, body)
+    }
+
   fun context(conversationId: String): ConversationContext {
     require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
     draft(conversationId)?.let { local ->

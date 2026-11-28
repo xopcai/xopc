@@ -302,6 +302,7 @@
     },
     "status": {
       "online": "在线",
+      "wakeable": "休眠可唤醒",
       "offline": "离线",
       "revoked": "已撤销",
       "foreground": "前台",

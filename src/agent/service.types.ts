@@ -10,6 +10,7 @@ import type { ProjectService } from '../projects/index.js';
 import type { LocalAppService } from '../local-apps/index.js';
 import type { ChatPreviewService } from '../chat-previews/index.js';
 import type { GatewayClarifyRequestFn } from './tools/clarify-tool.js';
+import type { GatewaySecretRequestFn } from './tools/request-secret-tool.js';
 import type { AgentSourceContextResolver } from './source-context/types.js';
 import type { EndpointToolRuntime } from '../endpoint-tools/index.js';
 
@@ -30,6 +31,17 @@ export interface AgentServiceConfig {
    */
   gatewayClarify?: {
     requestClarification: GatewayClarifyRequestFn;
+  };
+  /**
+   * Gateway-only: pauses or resolves `request_secret` via the secret staging runtime.
+   */
+  gatewaySecretRequest?: {
+    requestSecret: GatewaySecretRequestFn;
+    savePastedSecret?: (
+      context: { conversationId: string; runId: string; toolCallId: string },
+      input: { label: string; value: string },
+    ) => Promise<{ file: string }>;
+    consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
   };
   getAutomationService?: () => AutomationService | undefined;
   getProactiveHubService?: () => import('../proactive-hub/triage-service.js').ProactiveHubService | undefined;

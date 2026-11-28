@@ -209,6 +209,7 @@ export class AgentService {
   private onSessionMetadataUpdated?: (conversationId: string, patch?: { name?: string }) => void;
   private onSessionTranscriptUpdated?: (conversationId: string) => void;
   private stopSessionTranscriptUpdates?: () => void;
+  private signalDisposeHandler?: () => void;
 
   private effectiveAppConfig(): Config | undefined {
     const base = this.config.config;
@@ -293,6 +294,7 @@ export class AgentService {
       reasoningLevel: config.reasoningLevel,
       verboseLevel: config.verboseLevel,
       gatewayClarify: config.gatewayClarify,
+      gatewaySecretRequest: config.gatewaySecretRequest,
       getAutomationService: config.getAutomationService,
       getProactiveHubService: config.getProactiveHubService,
       getMatterInvestigator: config.getMatterInvestigator,
@@ -514,8 +516,9 @@ export class AgentService {
     // In Electron, the parent process manages the lifecycle and signals should not trigger disposal.
     const isElectronSubprocess = !!process.env.ELECTRON_RUN_AS_NODE;
     if (!isElectronSubprocess) {
-      process.on('SIGINT', () => this.dispose());
-      process.on('SIGTERM', () => this.dispose());
+      this.signalDisposeHandler = () => this.dispose();
+      process.once('SIGINT', this.signalDisposeHandler);
+      process.once('SIGTERM', this.signalDisposeHandler);
     }
 
     log.info('AgentService initialized');
@@ -814,7 +817,7 @@ export class AgentService {
         abortSignal: params.abortSignal,
         onEvent: params.onEvent,
         images: llmTurn.images,
-      }), params.runId,
+      }), params.runId, { consumeSecretRef: this.agentManager.getSecretRefConsumer() },
     );
   }
 
@@ -1193,6 +1196,11 @@ export class AgentService {
   }
 
   private dispose(): void {
+    if (this.signalDisposeHandler) {
+      process.off('SIGINT', this.signalDisposeHandler);
+      process.off('SIGTERM', this.signalDisposeHandler);
+      this.signalDisposeHandler = undefined;
+    }
     this.stopSessionTranscriptUpdates?.();
     this.stopSessionTranscriptUpdates = undefined;
     this.sessionStore.idleCompaction.dispose();

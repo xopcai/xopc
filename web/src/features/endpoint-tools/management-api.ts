@@ -2,8 +2,10 @@ import type {
   EndpointAvailability,
   EndpointEffect,
   EndpointKind,
+  EndpointLifecycle,
   EndpointToolDescriptor,
   EndpointToolErrorCode,
+  EndpointWorkspaceSummary,
 } from '@xopcai/endpoint-tools-protocol';
 
 import { apiFetch } from '@/lib/fetch';
@@ -18,6 +20,8 @@ export interface ManagedEndpoint {
   platform: string;
   appVersion: string;
   availability: EndpointAvailability;
+  lifecycle?: EndpointLifecycle;
+  workspaceSummary?: EndpointWorkspaceSummary;
   lastHeartbeatAt: number;
   tools: Array<{ descriptor: EndpointToolDescriptor; revision: string }>;
 }

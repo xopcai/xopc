@@ -1,5 +1,9 @@
 import { useCallback, useMemo, useRef, type MutableRefObject, type RefObject } from 'react';
 import { contextRefWireToken } from '@xopcai/gateway-contract';
+import { mutate } from 'swr';
+
+import { executionTargetPath } from '@/features/endpoint-tools/execution-device-picker';
+import { fetchJson } from '@/lib/fetch';
 
 import {
   applyPaletteItem,
@@ -254,6 +258,27 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
         const next = replaceRange(valueRef.current, range.start, range.end, '');
         resetEditor({ nextText: next, caretOffset: range.start, focus: true });
         onChatAgentChange?.(item.agentId);
+        return;
+      }
+
+      if (item.kind === 'endpoint') {
+        const insert = `@${item.name} `;
+        const next = replaceRange(valueRef.current, range.start, range.end, insert);
+        resetEditor({ nextText: next, caretOffset: range.start + insert.length, focus: true });
+        void (async () => {
+          const targetSessionId = conversationId?.trim() || (await prepareSession?.()) || '';
+          const targetUrl = executionTargetPath(targetSessionId);
+          if (!targetUrl) return;
+          try {
+            await fetchJson(targetUrl, {
+              method: 'PUT',
+              body: JSON.stringify({ endpointId: item.endpointId }),
+            });
+            await mutate(targetUrl);
+          } catch {
+            // Keep composer text intact even if endpoint becomes unavailable mid-selection.
+          }
+        })();
         return;
       }
 

@@ -67,6 +67,15 @@ describe('persistent memory learning', () => {
     expect(enqueueConversationLearning(config, id, '/workspace', false, now + 60_002)).toBeUndefined();
   });
 
+  it('skips queueing LLM extraction jobs for trivial one-word acknowledgement turns', () => {
+    ensureSessionRecord(id, '', { agentId: 'main', sourceChannel: 'webchat', sourceChatId: 'owner', sessionType: 'chat',
+      routing: { agentId: 'main', source: 'webchat', accountId: 'default', peerKind: 'direct', peerId: 'owner' } });
+    appendTranscriptEntry(id, { role: 'user', content: '好的，收到！', timestamp: Date.now() });
+    appendTranscriptEntry(id, { role: 'assistant', content: '随时找我。', timestamp: Date.now(), stopReason: 'stop' } as never);
+    expect(enqueueConversationLearning(config, id, '/workspace', false, Date.now())).toBeUndefined();
+    expect(getSqliteDatabase().prepare('SELECT processed_seq FROM memory_learning_cursors').get()).toMatchObject({ processed_seq: 2 });
+  });
+
   it('recovers work directly from persisted rows during the service scan', async () => {
     seed();
     getSqliteDatabase().prepare('UPDATE transcript_entries SET created_at = ?').run(Date.now() - 61_000);

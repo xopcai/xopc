@@ -1,4 +1,4 @@
-import { parseUserTurnDocument, renderUserTurnDocument, type SessionInputControlCommand } from '@xopcai/gateway-contract';
+import { parseUserTurnDocument, renderUserTurnDocument, type SecretRequestView, type SessionInputControlCommand } from '@xopcai/gateway-contract';
 import crypto from 'node:crypto';
 import { consumePhoneAssistance, finishPhoneAssistance, phoneAssistance, queuePhoneAssistance, reconcilePhoneAssistance, type PhoneAssistance } from '../../phone/assistance.js';
 import { consumeBrowserAssistance, finishBrowserAssistance, queueBrowserAssistance, reconcileBrowserAssistance } from '../../browser/assistance.js';
@@ -21,6 +21,10 @@ import {
   getActiveClarification,
   supersedeActiveClarification,
 } from '../../storage/sqlite/clarification-wait-repository.js';
+import {
+  cancelActiveSecretRequests,
+  consumeSecretResume,
+} from '../../storage/sqlite/secret-request-repository.js';
 import { SessionInstanceChangedError } from '../../storage/sqlite/session-input-repository.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
 import {
@@ -166,6 +170,7 @@ export class SessionInputCoordinator {
     continueConnection?: (wait: ConnectionWait, idempotencyKey: string) => Promise<void>;
     cancelConnection?: (wait: ConnectionWait) => void;
     completePhone?: (wait: PhoneAssistance) => Promise<void>;
+    onSecretRequestsUpdated?: (requests: SecretRequestView[]) => void;
     sessionExists: (conversationId: string) => Promise<boolean>;
     execute: (input: {
       inputReceivedAtMs?: number;
@@ -214,7 +219,13 @@ export class SessionInputCoordinator {
     if (command.action === 'steer') {
       if (!accepted.replay && row) {
         try {
-          if (!await this.steerInput(row, accepted.runId)) {
+          if (await this.steerInput(row, accepted.runId)) {
+            supersedeActiveClarification(conversationId);
+            const cancelledSecrets = cancelActiveSecretRequests(conversationId);
+            if (cancelledSecrets.length > 0) {
+              this.deps.onSecretRequestsUpdated?.(cancelledSecrets);
+            }
+          } else {
             setSessionInputStatus(row.id, 'interrupted', { effectiveDelivery: 'next', targetRunId: null, error: 'Current reply ended before steering' });
           }
         } catch (err) {
@@ -539,6 +550,8 @@ export class SessionInputCoordinator {
     if (result.idempotent) return;
     cancelConnectionObjective(input.conversationId);
     supersedeActiveClarification(input.conversationId);
+    const cancelledSecrets = cancelActiveSecretRequests(input.conversationId);
+    if (cancelledSecrets.length > 0) this.deps.onSecretRequestsUpdated?.(cancelledSecrets);
     await deleteMediaUrisNoLongerReferenced({
       removed: result.removedMessages,
       remaining: [...result.remainingMessages, { role: 'user', content: input.content, media: input.attachments } as unknown as AgentMessage],
@@ -659,6 +672,8 @@ export class SessionInputCoordinator {
     if (control === 'cancel') this.completeConnectionCancellation(row);
     this.requestConnectionStop(row);
     supersedeActiveClarification(conversationId);
+    const cancelledSecrets = cancelActiveSecretRequests(conversationId);
+    if (cancelledSecrets.length > 0) this.deps.onSecretRequestsUpdated?.(cancelledSecrets);
     if (priority) {
       this.prioritizeAcceptedInput(row, runtime);
       return { ok: true, effectiveDelivery: 'next', state: this.publish(conversationId) };
@@ -755,7 +770,7 @@ export class SessionInputCoordinator {
             continue;
           }
           allowed = allowed && readSessionInputControl(conversationId).phase !== 'stopping';
-          allowed = allowed && consumeConnectionResume(input) && consumeClarificationResume(input) && consumePhoneAssistance(input) && consumeBrowserAssistance(input);
+          allowed = allowed && consumeConnectionResume(input) && consumeClarificationResume(input) && consumeSecretResume(input) && consumePhoneAssistance(input) && consumeBrowserAssistance(input);
         } catch (err) {
           log.warn({ err, conversationId, runId, inputId: input.id }, 'Session input preflight failed');
           finishPhoneAssistance(input, false);

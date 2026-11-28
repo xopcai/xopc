@@ -61,7 +61,7 @@ function buildProgram(ctx: CLIContext): Command {
     const parent = actionCommand?.parent?.name();
     const localMcp = parent === 'mcp' && ['serve', 'grant', 'revoke'].includes(action);
     const remoteMcp = parent === 'remote' && actionCommand?.parent?.parent?.name() === 'mcp';
-    if (localMcp || remoteMcp || ['backup', 'device-host'].includes(action) || parent === 'backup') return;
+    if (localMcp || remoteMcp || ['backup', 'device-host', 'sandbox-host'].includes(action) || parent === 'backup') return;
     try {
       bootstrapApplicationStateSync();
     } catch (error) {

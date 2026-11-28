@@ -97,11 +97,13 @@ export function drainPersonalRequestResults(notify?: (conversationId: string, re
           AND idempotency_key LIKE ? ORDER BY sequence DESC LIMIT 1`)
           .get(request.taskId!, run.id, `personal-request-result:${request.requestId}:${run.id}:%`) as { sequence: number } | undefined;
         const outdated = latestDirection > (publication?.sequence ?? 0);
-        const unverifiedDirections = latestDirection > 0 && !db.prepare(`SELECT 1 FROM task_results
-          WHERE run_id = ? AND assignment_epoch = ? AND instruction_sequence = ? AND finalized_at IS NOT NULL`)
-          .get(run.id, state?.assignmentEpoch ?? 0, latestDirection);
         const parsed = !outdated && stored.result_json && stored.result_run_id === run.id
           ? PersonalRequestResultSchema.safeParse(JSON.parse(stored.result_json)) : undefined;
+        const unverifiedDirections = latestDirection > 0
+          && !parsed?.success
+          && !db.prepare(`SELECT 1 FROM task_results
+            WHERE run_id = ? AND assignment_epoch = ? AND instruction_sequence = ? AND finalized_at IS NOT NULL`)
+            .get(run.id, state?.assignmentEpoch ?? 0, latestDirection);
         const messages = run.conversationId ? loadLlmMessagesForSession(run.conversationId) : [];
         const assistant = messages.filter(message => message.role === 'assistant').at(-1);
         const fallback = assistant?.role === 'assistant'

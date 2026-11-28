@@ -500,3 +500,24 @@
 "sidebar_section_workspace" = "工作与工具";
 "切换对话" = "切换对话";
 "全部对话" = "全部对话";
+
+"secret_input_mode_value" = "直接输入";
+"secret_input_mode_one_password" = "1Password";
+"secret_input_mode_label" = "凭据来源";
+"secret_privacy_tool" = "安全保存，不会发送给助手";
+"secret_privacy_file_single" = "不进入对话记录，保存在仅助手命令可读的私密文件中（24 小时）";
+"secret_privacy_file_multi" = "不进入对话记录，保存在仅助手命令可读的私密文件中（24 小时）";
+"打开 %@" = "打开 %@";
+"%@ 1Password 引用" = "%@ 1Password 引用";
+"可选" = "可选";
+"粘贴凭据" = "粘贴凭据";
+"安全保存" = "安全保存";
+"显示凭据" = "显示凭据";
+"隐藏凭据" = "隐藏凭据";
+"已安全保存并保持私密" = "已安全保存并保持私密";
+"已拒绝" = "已拒绝";
+"请求已结束" = "请求已结束";
+"请填写必填凭据" = "请填写必填凭据";
+"请输入有效的 1Password 引用，例如 op://vault/item/field" = "请输入有效的 1Password 引用，例如 op://vault/item/field";
+"当前请求不支持引用输入" = "当前请求不支持引用输入";
+"无法提交凭据，请重试" = "无法提交凭据，请重试";

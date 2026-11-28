@@ -137,6 +137,8 @@ describe('supported installed database upgrades', () => {
       expect(tables.map(table => db.prepare(`SELECT * FROM ${table}`).all())).toEqual(before);
       db.exec(`INSERT INTO endpoint_principals(id,kind,display_name,platform,public_key,created_at)
         VALUES ('new-bridge','bridge','Sensors','linux','key',4)`);
+      db.exec(`INSERT INTO endpoint_principals(id,kind,display_name,platform,public_key,created_at)
+        VALUES ('cloud-sandbox','sandbox','Cloud Workspace','linux','key',5)`);
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     } finally { db.close(); }
   });

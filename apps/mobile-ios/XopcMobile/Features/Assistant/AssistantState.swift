@@ -44,11 +44,26 @@ final class AssistantState {
     private(set) var clarification: ClarificationRequest?
     private(set) var clarificationError: String?
     private(set) var isRespondingToClarification = false
+    private(set) var secretRequests: [SecretRequestView] = []
+    private(set) var secretRequestErrors: [String: String] = [:]
+    private(set) var submittingSecretRequestIDs: Set<String> = []
     private var loadedConversationID: String?
     private var loadedTranscriptID: String?
     private(set) var loadedHistorySeq: Int?
     private(set) var handoffFrom: SessionHandoffFromMeta?
     private(set) var handoffs: [SessionHandoffLinkMeta] = []
+
+    var pendingSecretRequests: [SecretRequestView] {
+        secretRequests.filter(\.isPending)
+    }
+
+    var activePendingSecretRequest: SecretRequestView? {
+        pendingSecretRequests.first
+    }
+
+    var answeredSecretRequests: [SecretRequestView] {
+        secretRequests.filter { !$0.isPending }
+    }
     private struct SendDraft: Equatable {
         let conversationID: String
         let content: String
@@ -64,12 +79,24 @@ final class AssistantState {
 
     private var historyGeneration = 0
     private var contextGeneration = 0
+    @ObservationIgnored private var secretRequestGeneration = 0
+    @ObservationIgnored nonisolated(unsafe) private var secretRequestPollTask: Task<Void, Never>?
+    @ObservationIgnored private var secretRequestPollConversationID: String?
+    @ObservationIgnored private var secretRequestPollNonce = 0
+    @ObservationIgnored nonisolated(unsafe) private var secretRequestReconcileTask: Task<Void, Never>?
+    @ObservationIgnored private var secretRequestReconcileNonce = 0
+    @ObservationIgnored var secretRequestPollInterval: Duration = .milliseconds(3500)
     private var runObservation: Task<Void, Never>?
     private var runGeneration = 0
     private var isForeground = true
     @ObservationIgnored private let streamBuffer = ChatStreamBuffer()
     @ObservationIgnored private var streamCommit: Task<Void, Never>?
     @ObservationIgnored private var streamGap = false
+
+    deinit {
+        secretRequestPollTask?.cancel()
+        secretRequestReconcileTask?.cancel()
+    }
 
     func load(using gateway: any GatewayServing) async {
         isLoading = true
@@ -94,6 +121,7 @@ final class AssistantState {
 
     private func prepareConversation(_ conversation: ConversationSelection?) {
         runID = nil
+        isSending = false
         loadedConversationID = conversation?.id
         loadedTranscriptID = conversation?.transcriptId
         loadedHistorySeq = nil
@@ -118,6 +146,12 @@ final class AssistantState {
         contextError = nil
         clarification = nil
         clarificationError = nil
+        cancelSecretRequestPolling()
+        cancelSecretRequestReconciliation()
+        secretRequestGeneration += 1
+        secretRequests = []
+        secretRequestErrors = [:]
+        submittingSecretRequestIDs = []
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
@@ -139,6 +173,7 @@ final class AssistantState {
             guard generation == historyGeneration, !Task.isCancelled, unavailableConversationID == nil else { return }
             await loadContext(for: conversation, using: gateway)
             await refreshClarification(for: conversation, using: gateway)
+            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
             return
         }
         cancelRunObservation()
@@ -176,6 +211,7 @@ final class AssistantState {
             }
             await loadContext(for: conversation, using: gateway)
             await refreshClarification(for: conversation, using: gateway)
+            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
         } catch is CancellationError {
             return
         } catch {
@@ -219,6 +255,7 @@ final class AssistantState {
         if runID != nil, runObservation != nil {
             // The active stream owns its replay cursor through a reconnect.
             await refreshHistory(conversation, using: gateway, retainLive: true)
+            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
         } else {
             await resumeConversation(conversation, using: gateway)
         }
@@ -285,6 +322,7 @@ final class AssistantState {
             onMaterialized?(materialized)
             let activeRunID = result.inputState.activeRunId
             if let activeRunID, activeRunID == runID, runObservation != nil {
+                await refreshSecretRequests(for: materialized, using: gateway, reconcileTransition: false)
                 return materialized
             }
             runID = activeRunID
@@ -315,6 +353,8 @@ final class AssistantState {
 
     func pauseConversation() {
         isForeground = false
+        cancelSecretRequestPolling()
+        cancelSecretRequestReconciliation()
         cancelRunObservation()
     }
 
@@ -339,6 +379,7 @@ final class AssistantState {
             runID = run.active ? run.runId : nil
             await refreshHistory(conversation, using: gateway, retainLive: run.active)
             guard loadedConversationID == conversation.id, generation == runGeneration, !Task.isCancelled else { return }
+            await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
             if runID != nil {
                 startFollowing(conversation, using: gateway)
             } else {
@@ -427,6 +468,9 @@ final class AssistantState {
             }
             if event.name == "clarify_request" {
                 await refreshClarification(for: conversation, using: gateway)
+            }
+            if event.name == "secret_request" {
+                await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
             }
             if event.isTerminal {
                 await reload(conversation, using: gateway); return true
@@ -535,6 +579,7 @@ final class AssistantState {
         runID = nil
         activityLabel = nil
         await refreshClarification(for: conversation, using: gateway)
+        await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
     }
 
     func stop(using gateway: any GatewayServing) async {
@@ -555,6 +600,9 @@ final class AssistantState {
                 activityLabel = nil
                 isSending = false
                 isStopping = false
+                if let currentID = loadedConversationID {
+                    await refreshSecretRequests(conversationID: currentID, using: gateway)
+                }
             }
         } catch {
             if runID == targetRunID || runID == nil {
@@ -715,6 +763,290 @@ extension AssistantState {
             isSending = false
         }
         isRespondingToClarification = false
+    }
+
+    func refreshSecretRequests(
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing,
+        reconcileTransition: Bool = true
+    ) async {
+        guard !conversation.isDraft else {
+            cancelSecretRequestPolling()
+            secretRequests = []
+            secretRequestErrors = [:]
+            return
+        }
+        let resolvedPendingIDs = await applyFetchedSecretRequests(conversationID: conversation.id, using: gateway)
+        guard loadedConversationID == conversation.id, !Task.isCancelled else {
+            return
+        }
+        if reconcileTransition,
+           let resolvedPendingIDs,
+           !resolvedPendingIDs.isEmpty,
+           runID == nil,
+           isForeground
+        {
+            scheduleResolvedSecretRequestReconciliation(in: conversation, using: gateway)
+        }
+        syncSecretRequestPolling(for: conversation, using: gateway)
+    }
+
+    func refreshSecretRequests(
+        conversationID: String,
+        using gateway: any GatewayServing
+    ) async {
+        _ = await applyFetchedSecretRequests(conversationID: conversationID, using: gateway)
+    }
+
+    private func applyFetchedSecretRequests(
+        conversationID: String,
+        using gateway: any GatewayServing
+    ) async -> Set<String>? {
+        guard loadedConversationID == conversationID else { return nil }
+        let generation = secretRequestGeneration
+        do {
+            let fetched = try await gateway.fetchSecretRequests(conversationID: conversationID)
+            guard loadedConversationID == conversationID,
+                  generation == secretRequestGeneration,
+                  !Task.isCancelled else { return nil }
+            let previouslyPendingIDs = Set(pendingSecretRequests.map(\.requestId))
+            secretRequests = fetched
+            let pendingIDs = Set(fetched.filter(\.isPending).map(\.requestId))
+            secretRequestErrors = secretRequestErrors.filter { pendingIDs.contains($0.key) }
+            return previouslyPendingIDs.subtracting(pendingIDs)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            // Keep existing requests on transient refresh failure.
+            return nil
+        }
+    }
+
+    private static let maxSecretRequestPollIterations = 1024
+
+    private func cancelSecretRequestPolling() {
+        secretRequestPollNonce += 1
+        secretRequestPollTask?.cancel()
+        secretRequestPollTask = nil
+        secretRequestPollConversationID = nil
+    }
+
+    private func shouldPollSecretRequests(for conversationID: String) -> Bool {
+        isForeground
+            && loadedConversationID == conversationID
+            && activePendingSecretRequest != nil
+            && (runID == nil || runObservation == nil)
+    }
+
+    private func syncSecretRequestPolling(
+        for conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) {
+        guard !conversation.isDraft, shouldPollSecretRequests(for: conversation.id) else {
+            cancelSecretRequestPolling()
+            return
+        }
+        if secretRequestPollTask != nil,
+           secretRequestPollConversationID == conversation.id
+        {
+            return
+        }
+        cancelSecretRequestPolling()
+        let generation = secretRequestGeneration
+        let interval = secretRequestPollInterval
+        let nonce = secretRequestPollNonce
+        secretRequestPollConversationID = conversation.id
+        secretRequestPollTask = Task { [weak self] in
+            defer {
+                if let self, self.secretRequestPollNonce == nonce {
+                    self.secretRequestPollTask = nil
+                    self.secretRequestPollConversationID = nil
+                }
+            }
+            for _ in 0 ..< Self.maxSecretRequestPollIterations {
+                do {
+                    try await Task.sleep(for: interval)
+                } catch {
+                    return
+                }
+                guard let self,
+                      !Task.isCancelled,
+                      self.secretRequestGeneration == generation,
+                      self.shouldPollSecretRequests(for: conversation.id)
+                else {
+                    return
+                }
+                await self.refreshSecretRequests(for: conversation, using: gateway)
+            }
+        }
+    }
+
+    private func cancelSecretRequestReconciliation() {
+        secretRequestReconcileNonce += 1
+        secretRequestReconcileTask?.cancel()
+        secretRequestReconcileTask = nil
+    }
+
+    private func scheduleResolvedSecretRequestReconciliation(
+        in conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) {
+        cancelSecretRequestReconciliation()
+        let generation = secretRequestGeneration
+        let nonce = secretRequestReconcileNonce
+        secretRequestReconcileTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.secretRequestReconcileNonce == nonce {
+                    self.secretRequestReconcileTask = nil
+                }
+            }
+            await self.reconcileResolvedSecretRequests(
+                in: conversation,
+                generation: generation,
+                using: gateway
+            )
+        }
+    }
+
+    private func reconcileResolvedSecretRequests(
+        in conversation: ConversationSelection,
+        generation: Int,
+        using gateway: any GatewayServing
+    ) async {
+        guard loadedConversationID == conversation.id,
+              secretRequestGeneration == generation,
+              !conversation.isDraft,
+              runID == nil,
+              isForeground,
+              !Task.isCancelled else { return }
+        let activeRunID = await findActiveRun(in: conversation, using: gateway)
+        guard loadedConversationID == conversation.id,
+              secretRequestGeneration == generation,
+              !Task.isCancelled,
+              isForeground,
+              runID == nil else { return }
+        if let activeRunID {
+            runID = activeRunID
+            await refreshHistory(conversation, using: gateway, retainLive: true)
+            guard loadedConversationID == conversation.id,
+                  secretRequestGeneration == generation,
+                  !Task.isCancelled,
+                  isForeground,
+                  runID != nil else { return }
+            startFollowing(conversation, using: gateway)
+        } else {
+            await reload(conversation, using: gateway)
+        }
+    }
+
+    @discardableResult
+    func respondToSecretRequest(
+        _ request: SecretRequestView,
+        submission: SecretSubmissionPayload,
+        in conversation: ConversationSelection,
+        using gateway: any GatewayServing
+    ) async -> Bool {
+        guard loadedConversationID == conversation.id,
+              request.isPending,
+              !submittingSecretRequestIDs.contains(request.requestId)
+        else {
+            return false
+        }
+        let generation = secretRequestGeneration
+        submittingSecretRequestIDs.insert(request.requestId)
+        secretRequestErrors.removeValue(forKey: request.requestId)
+        defer {
+            if secretRequestGeneration == generation {
+                submittingSecretRequestIDs.remove(request.requestId)
+            }
+        }
+
+        do {
+            let updated = try await gateway.respondToSecretRequest(
+                requestID: request.requestId,
+                submission: submission
+            )
+            guard loadedConversationID == conversation.id,
+                  secretRequestGeneration == generation else { return false }
+            upsertSecretRequest(updated)
+            secretRequestErrors.removeValue(forKey: request.requestId)
+            syncSecretRequestPolling(for: conversation, using: gateway)
+            if pendingSecretRequests.isEmpty, clarification == nil {
+                await resumeAfterSecretResponse(in: conversation, generation: generation, using: gateway)
+            }
+            return true
+        } catch is CancellationError {
+            if loadedConversationID == conversation.id, secretRequestGeneration == generation {
+                isSending = false
+            }
+            return false
+        } catch {
+            return await handleSecretResponseError(
+                error,
+                for: request,
+                in: conversation,
+                generation: generation,
+                using: gateway
+            )
+        }
+    }
+
+    private func resumeAfterSecretResponse(
+        in conversation: ConversationSelection,
+        generation: Int,
+        using gateway: any GatewayServing
+    ) async {
+        isSending = true
+        activityLabel = AppLocalization.resolve("正在继续")
+        let activeRunID = await findActiveRun(in: conversation, using: gateway)
+        guard loadedConversationID == conversation.id,
+              secretRequestGeneration == generation else { return }
+        runID = activeRunID
+        await followRun(of: conversation, using: gateway)
+        if loadedConversationID == conversation.id, secretRequestGeneration == generation {
+            isSending = false
+        }
+    }
+
+    private func handleSecretResponseError(
+        _ error: Error,
+        for request: SecretRequestView,
+        in conversation: ConversationSelection,
+        generation: Int,
+        using gateway: any GatewayServing
+    ) async -> Bool {
+        guard loadedConversationID == conversation.id,
+              secretRequestGeneration == generation else { return false }
+        isSending = false
+        let safeMessage = SecretRequestClientError.safeFailureMessage(for: error)
+        if case let .api(_, code, _) = error as? SecretRequestClientError,
+           ["already_answered", "agent_stopped", "not_found", "forbidden"].contains(code ?? "")
+        {
+            await refreshSecretRequests(for: conversation, using: gateway)
+            guard loadedConversationID == conversation.id,
+                  secretRequestGeneration == generation else { return false }
+            if let refreshed = secretRequests.first(where: { $0.requestId == request.requestId }),
+               !refreshed.isPending
+            {
+                return true
+            }
+            if code == "not_found", !secretRequests.contains(where: { $0.requestId == request.requestId }) {
+                return true
+            }
+        }
+        if secretRequests.contains(where: { $0.requestId == request.requestId && $0.isPending }) {
+            secretRequestErrors[request.requestId] = safeMessage
+        }
+        return false
+    }
+
+    private func upsertSecretRequest(_ updated: SecretRequestView) {
+        if let index = secretRequests.firstIndex(where: { $0.requestId == updated.requestId }) {
+            secretRequests[index] = updated
+        } else {
+            secretRequests.append(updated)
+        }
     }
 }
 

@@ -120,6 +120,20 @@ export {
   type ResolveClarificationResult,
 } from './clarification-wait-repository.js';
 export {
+  cancelActiveSecretRequests,
+  consumeSecretResume,
+  createSecretRequest,
+  getSecretRequest,
+  getSecretResumeInput,
+  isSecretRequestSuspended,
+  listSecretRequests,
+  resolveSecretRequest,
+  type CreateSecretRequestInput,
+  type ResolveSecretRequestInput,
+  type ResolveSecretRequestResult,
+  type SecretRequestRecord,
+} from './secret-request-repository.js';
+export {
   replaceLatestSessionTurnAndQueueInput,
   validateLatestSessionTurnTarget,
   type ReplaceLatestSessionTurnInput,

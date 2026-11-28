@@ -1,9 +1,14 @@
 import {
   RealtimeClient,
   RealtimeConnectionError,
+  type ConnectionWakeupReason,
+  type NetworkStatus,
   type RealtimeConnectionState,
   type RealtimeEndpointBinding,
   type RealtimeWebSocket,
+  type SubscriptionState,
+  type TransportBlockedReason,
+  type TransportState,
 } from '@xopcai/realtime-client';
 import type { ClientEndpointMessage } from '@xopcai/endpoint-tools-protocol';
 import { REALTIME_PROTOCOL_VERSION, type BrowserPreviewClientMessage, type BrowserPreviewServerMessage, type RealtimeEventPayload } from '@xopcai/realtime-protocol';
@@ -13,7 +18,7 @@ import { apiUrl } from '@/lib/url';
 import { setRealtimeConnectionState } from '@/stores/gateway-realtime-store';
 
 type TopicListener = {
-  onEvent: (event: RealtimeEventPayload) => void;
+  onEvent: (event: RealtimeEventPayload) => void | boolean;
   onGap?: (gap: { topic: string; requestedSeq: number; earliestSeq: number; recoverable: boolean }) => void | Promise<void>;
 };
 
@@ -24,6 +29,7 @@ type TopicListenerRegistration = {
 
 const listeners = new Map<string, Set<TopicListenerRegistration>>();
 const topicCursors = new Map<string, number | undefined>();
+const subscriptionStates = new Map<string, SubscriptionState>();
 const browserPreviewListeners = new Set<(message: BrowserPreviewServerMessage) => void>();
 let activeClient: RealtimeClient | undefined;
 let endpointBinding: RealtimeEndpointBinding | undefined;
@@ -43,13 +49,40 @@ function websocketUrl(): string {
   return url.toString();
 }
 
+function blockedReasonForTicketStatus(status: number, message?: string): TransportBlockedReason | undefined {
+  if (status === 401 || status === 403) return 'authentication';
+  if (status === 426) return 'unsupported';
+  if (message && (message.includes('CLIENT_UPDATE_REQUIRED') || message.includes('GATEWAY_UPDATE_REQUIRED'))) {
+    return 'unsupported';
+  }
+  return undefined;
+}
+
 export function startGatewayRealtime(): () => void {
   const id = resolveClientId();
   const kind = window.electronAPI ? 'desktop' as const : 'web' as const;
+  const initialNetworkStatus: NetworkStatus = typeof navigator !== 'undefined' && navigator.onLine === false
+    ? 'offline'
+    : 'unknown';
+
   const client = new RealtimeClient({
     clientId: id,
     clientKind: kind,
+    initialNetworkStatus,
     getWebSocketUrl: websocketUrl,
+    checkHost: async (signal) => {
+      try {
+        // Raw fetch avoids apiFetch's 401 -> onUnauthorized() side effect during probes.
+        const response = await fetch(apiUrl('/api/health'), {
+          method: 'GET',
+          cache: 'no-store',
+          signal,
+        });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    },
     issueTicket: async (signal) => {
       const response = await fetch(apiUrl('/api/realtime/tickets'), {
         method: 'POST',
@@ -59,63 +92,116 @@ export function startGatewayRealtime(): () => void {
         body: JSON.stringify({ clientId: id, clientKind: kind, protocolVersion: REALTIME_PROTOCOL_VERSION }),
         signal,
       });
-      const body = await response.json().catch(() => null) as { payload?: { ticket?: string; realtime?: { minVersion: number; maxVersion: number; capabilities: string[] } }; error?: { message?: string; retryable?: boolean } } | null;
+      const body = await response.json().catch(() => null) as {
+        payload?: { ticket?: string; realtime?: { minVersion: number; maxVersion: number; capabilities: string[] } };
+        error?: { message?: string; retryable?: boolean };
+      } | null;
       if (!response.ok || !body?.payload?.ticket || !body.payload.realtime) {
         const retryable = ![401, 403, 426].includes(response.status) && body?.error?.retryable !== false;
-        throw new RealtimeConnectionError(body?.error?.message ?? `Realtime ticket failed (${response.status})`, retryable);
+        const blockedReason = retryable
+          ? undefined
+          : (blockedReasonForTicketStatus(response.status, body?.error?.message) ?? 'configuration');
+        throw new RealtimeConnectionError(
+          body?.error?.message ?? `Realtime ticket failed (${response.status})`,
+          retryable,
+          blockedReason,
+        );
       }
       return { ticket: body.payload.ticket, realtime: body.payload.realtime };
     },
     createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
     onStateChange: (state: RealtimeConnectionState, error?: string) => {
+      if (activeClient !== client) return;
       setRealtimeConnectionState({ connectionState: state, error: error ?? null });
       if (state === 'connected') window.dispatchEvent(new CustomEvent('gateway-realtime-connected'));
     },
-    onBrowserPreview: message => { for (const listener of browserPreviewListeners) listener(message); },
+    onSubscriptionStateChange: (topic, state) => {
+      if (activeClient !== client) return;
+      subscriptionStates.set(topic, state);
+    },
+    onBrowserPreview: (message) => {
+      if (activeClient !== client) return;
+      for (const listener of browserPreviewListeners) listener(message);
+    },
     onEvent: (event) => {
+      if (activeClient !== client) return false;
       if (event.topic === 'gateway' || event.topic === 'sessions') {
         dispatchGatewayRealtimeEvent(event.event, event.data);
       }
-      const previousTopicCursor = topicCursors.get(event.topic);
-      if (previousTopicCursor === undefined || event.seq > previousTopicCursor) {
-        topicCursors.set(event.topic, event.seq);
+      const topicListeners = listeners.get(event.topic);
+      if (!topicListeners || topicListeners.size === 0) {
+        const previousTopicCursor = topicCursors.get(event.topic);
+        if (previousTopicCursor === undefined || event.seq > previousTopicCursor) {
+          topicCursors.set(event.topic, event.seq);
+        }
+        return true;
       }
-      for (const registration of listeners.get(event.topic) ?? []) {
+      let allSucceeded = true;
+      for (const registration of [...topicListeners]) {
         if (registration.cursor !== undefined && event.seq <= registration.cursor) continue;
         try {
-          registration.listener.onEvent(event);
+          const applied = registration.listener.onEvent(event);
+          if (applied === false) {
+            allSucceeded = false;
+            continue;
+          }
+          if (activeClient === client && topicListeners.has(registration)) {
+            registration.cursor = Math.max(registration.cursor ?? 0, event.seq);
+          }
         } catch (error) {
+          allSucceeded = false;
           console.error('[realtime] topic listener failed:', error);
-        } finally {
-          registration.cursor = Math.max(registration.cursor ?? 0, event.seq);
         }
       }
+      if (allSucceeded && activeClient === client && listeners.has(event.topic)) {
+        const previousTopicCursor = topicCursors.get(event.topic);
+        if (previousTopicCursor === undefined || event.seq > previousTopicCursor) {
+          topicCursors.set(event.topic, event.seq);
+        }
+      }
+      return allSucceeded;
     },
     onGap: async (gap) => {
-      const affected = [...listeners.get(gap.topic) ?? []].filter(
+      if (activeClient !== client) return;
+      const topicListeners = listeners.get(gap.topic);
+      const affected = [...(topicListeners ?? [])].filter(
         (registration) =>
           !gap.recoverable
           || registration.cursor === undefined
           || registration.cursor < gap.earliestSeq - 1,
       );
-      if (!gap.recoverable) {
-        // The Gateway may have restarted with a new sequence range for this topic.
-        topicCursors.set(gap.topic, gap.earliestSeq - 1);
-        for (const registration of affected) registration.cursor = gap.earliestSeq - 1;
-      }
       window.dispatchEvent(new CustomEvent('realtime-gap', { detail: gap }));
       const results = await Promise.allSettled(
         affected.map((registration) => registration.listener.onGap?.(gap)),
       );
-      for (const result of results) {
+      if (activeClient !== client) return;
+      let firstRejection: unknown;
+      let hasFailure = false;
+      results.forEach((result, index) => {
+        const registration = affected[index];
+        if (!registration) return;
         if (result.status === 'rejected') {
+          hasFailure = true;
+          if (firstRejection === undefined) firstRejection = result.reason;
           console.error('[realtime] topic gap handler failed:', result.reason);
+        } else if (!gap.recoverable && topicListeners?.has(registration)) {
+          // The Gateway may have restarted with a new sequence range for this topic.
+          registration.cursor = gap.earliestSeq - 1;
         }
+      });
+      if (!gap.recoverable && !hasFailure && listeners.has(gap.topic)) {
+        topicCursors.set(gap.topic, gap.earliestSeq - 1);
+      }
+      if (hasFailure) {
+        throw firstRejection instanceof Error
+          ? firstRejection
+          : new Error(`Realtime gap reconciliation failed for ${gap.topic}`);
       }
     },
   });
   activeClient?.disconnect();
   activeClient = client;
+  subscriptionStates.clear();
   if (endpointBinding) client.setEndpoint(endpointBinding);
   client.subscribe('gateway', topicCursors.get('gateway'));
   client.subscribe('sessions', topicCursors.get('sessions'));
@@ -126,6 +212,7 @@ export function startGatewayRealtime(): () => void {
     if (activeClient !== client) return;
     client.disconnect();
     activeClient = undefined;
+    subscriptionStates.clear();
   };
 }
 
@@ -156,15 +243,45 @@ export function sendGatewayBrowserPreview(message: BrowserPreviewClientMessage):
 export function stopGatewayRealtime(): void {
   activeClient?.disconnect();
   activeClient = undefined;
+  subscriptionStates.clear();
   setRealtimeConnectionState({ connectionState: 'disconnected', error: null });
 }
 
 export function reconnectGatewayRealtime(): void {
-  activeClient?.reconnect();
+  retryGatewayRealtime();
+}
+
+export function retryGatewayRealtime(): void {
+  if (!activeClient) return;
+  if (typeof activeClient.retryNow === 'function') {
+    activeClient.retryNow();
+    return;
+  }
+  activeClient.reconnect();
 }
 
 export function resumeGatewayRealtime(): void {
   activeClient?.resume();
+}
+
+export function wakeupGatewayRealtime(reason: ConnectionWakeupReason): void {
+  activeClient?.wakeup?.(reason);
+}
+
+export function setGatewayNetworkStatus(status: NetworkStatus): void {
+  activeClient?.setNetworkStatus?.(status);
+}
+
+export function getGatewayTransportState(): TransportState | undefined {
+  return activeClient?.getTransportState?.();
+}
+
+export function getGatewaySubscriptionState(topic: string): SubscriptionState | undefined {
+  return activeClient?.getSubscriptionState?.(topic) ?? subscriptionStates.get(topic);
+}
+
+export function isGatewayRealtimeActive(): boolean {
+  return activeClient !== undefined;
 }
 
 export function subscribeRealtimeTopic(topic: string, listener: TopicListener, afterSeq?: number): () => void {
@@ -195,6 +312,7 @@ export function subscribeRealtimeTopic(topic: string, listener: TopicListener, a
     if (!current || current.size === 0) {
       listeners.delete(topic);
       topicCursors.delete(topic);
+      subscriptionStates.delete(topic);
       activeClient?.unsubscribe(topic);
     }
   };

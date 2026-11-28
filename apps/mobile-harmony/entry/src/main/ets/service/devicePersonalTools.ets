@@ -12,9 +12,23 @@ import { layoutState } from './layoutState';
 import { gatewaySession } from './gatewaySession';
 import { pickChatAttachment } from './chatAttachmentPicker';
 import { pickChatPhoto } from './chatPhotoPicker';
+import { normalizeArtifactSegments, readMobileArtifactFile, sha256Hex, writeMobileArtifactFile } from './deviceArtifactFs';
 import { openDeviceLocationConsent, XopcLocationConsentHandle } from './deviceLocationConsent';
 
-interface XopcPersonalArgs { field?: string; startAt?: number; endAt?: number; title?: string; }
+interface XopcPersonalArgs {
+  field?: string;
+  startAt?: number;
+  endAt?: number;
+  title?: string;
+  workspaceId?: string;
+  relativePath?: string;
+  uploadUrl?: string;
+  maxBytes?: number;
+  artifactUri?: string;
+  downloadUrl?: string;
+  expectedSha256?: string;
+  expectedSize?: number;
+}
 interface XopcPersonalGrant { path: string; token: string; maxBytes: number; expiresAt: number; }
 interface XopcPersonalInvocation { invocationId: string; toolName: string; arguments: XopcPersonalArgs; descriptorRevision: string; confirmationRequired: boolean; gatewayCapabilityAuthorized?: boolean; deadlineAt: number; uploadGrant?: XopcPersonalGrant; }
 interface XopcPersonalStatus { invocationId: string; code?: string; message?: string; }
@@ -22,7 +36,10 @@ interface XopcPersonalContact { id: string; name: string; phones: string[]; emai
 interface XopcPersonalEvent { startAt: number; endAt: number; allDay: boolean; busy: boolean; title?: string; }
 interface XopcPersonalCalendar { capturedAt: number; startAt: number; endAt: number; timeZone: string; accessScope: string; truncated: boolean; events: XopcPersonalEvent[]; }
 interface XopcCreatedEvent { id: string; }
-interface XopcPersonalJson { type: string; value: XopcPersonalContact | XopcPersonalCalendar | XopcCreatedEvent; }
+interface XopcArtifactExportPayload { artifactUri: string; sha256: string; size: number; mimeType: string; }
+interface XopcArtifactImportPayload { relativePath: string; sha256: string; size: number; }
+interface XopcArtifactEnvelope { ok: boolean; error?: string; result?: XopcArtifactExportPayload | XopcArtifactImportPayload; }
+interface XopcPersonalJson { type: string; value: XopcPersonalContact | XopcPersonalCalendar | XopcCreatedEvent | XopcArtifactEnvelope; }
 interface XopcPersonalFile { type: string; fileId: string; name: string; mimeType: string; size: number; sha256: string; }
 interface XopcPersonalFileEnvelope { ok: boolean; payload?: XopcPersonalFile; }
 interface XopcPersonalResult { invocationId: string; content: (XopcPersonalJson | XopcPersonalFile)[]; }
@@ -68,7 +85,7 @@ export async function prepareDeviceCapabilityPermission(name: string): Promise<v
 
 export function invokeDevicePersonalTool(payload: Object, send: (kind: string, body: Object) => void): void {
   const request = payload as XopcPersonalInvocation;
-  const names: string[] = ['mobile.file.pick', 'mobile.media.pick', 'mobile.camera.capture', 'mobile.contacts.pick', 'mobile.calendar.query_events', 'mobile.calendar.query_free_busy', 'mobile.calendar.create_event'];
+  const names: string[] = ['mobile.file.pick', 'mobile.media.pick', 'mobile.camera.capture', 'mobile.contacts.pick', 'mobile.calendar.query_events', 'mobile.calendar.query_free_busy', 'mobile.calendar.create_event', 'mobile.artifact.export', 'mobile.artifact.import'];
   const index: number = names.indexOf(request.toolName);
   const fail = (code: string): void => { const status: XopcPersonalStatus = { invocationId: request.invocationId, code, message: 'Personal device request failed: ' + code }; send('tool.error', status); };
   if (index < 0) { fail('TOOL_NOT_FOUND'); return; }
@@ -76,12 +93,28 @@ export function invokeDevicePersonalTool(payload: Object, send: (kind: string, b
   const calendar: boolean = index === 4 || index === 5;
   const create: boolean = index === 6;
   const contactPick: boolean = index === 3;
+  const artifactExport: boolean = index === 7;
+  const artifactImport: boolean = index === 8;
+  const artifact: boolean = artifactExport || artifactImport;
   const args: XopcPersonalArgs = request.arguments;
-  if (!args || request.confirmationRequired !== create
-    || ((calendar || create) && (Object.keys(args).length !== (create ? 3 : 2) || !Number.isSafeInteger(args.startAt) || !Number.isSafeInteger(args.endAt) || args.startAt! < 0 || args.endAt! <= args.startAt! || args.endAt! - args.startAt! > 7 * 86400000))
-    || (contactPick && (Object.keys(args).length !== 1 || ['phone', 'email'].indexOf(args.field ?? '') < 0))
+  const argKeys: string[] = args ? Object.keys(args) : [];
+  const validArtifactExport: boolean = artifactExport
+    && typeof args?.relativePath === 'string' && args.relativePath.length >= 1 && args.relativePath.length <= 4096
+    && typeof args?.uploadUrl === 'string' && args.uploadUrl.length >= 8 && args.uploadUrl.length <= 2048
+    && argKeys.every((k: string): boolean => ['relativePath', 'uploadUrl', 'workspaceId', 'maxBytes'].includes(k));
+  const validArtifactImport: boolean = artifactImport
+    && typeof args?.artifactUri === 'string' && args.artifactUri.length >= 16
+    && typeof args?.downloadUrl === 'string' && args.downloadUrl.length >= 8 && args.downloadUrl.length <= 2048
+    && typeof args?.expectedSha256 === 'string' && args.expectedSha256.length === 64
+    && typeof args?.relativePath === 'string' && args.relativePath.length >= 1 && args.relativePath.length <= 4096
+    && argKeys.every((k: string): boolean => ['artifactUri', 'downloadUrl', 'expectedSha256', 'expectedSize', 'relativePath', 'workspaceId'].includes(k));
+  if (!args || request.confirmationRequired !== (create || artifact)
+    || ((calendar || create) && (argKeys.length !== (create ? 3 : 2) || !Number.isSafeInteger(args.startAt) || !Number.isSafeInteger(args.endAt) || args.startAt! < 0 || args.endAt! <= args.startAt! || args.endAt! - args.startAt! > 7 * 86400000))
+    || (contactPick && (argKeys.length !== 1 || ['phone', 'email'].indexOf(args.field ?? '') < 0))
     || (create && (typeof args.title !== 'string' || !args.title.trim() || args.title.length > 500))
-    || (!create && !calendar && !contactPick && Object.keys(args).length !== 0)) { fail('INVALID_ARGUMENTS'); return; }
+    || (artifactExport && !validArtifactExport)
+    || (artifactImport && !validArtifactImport)
+    || (!create && !calendar && !contactPick && !artifact && argKeys.length !== 0)) { fail('INVALID_ARGUMENTS'); return; }
   if (request.deadlineAt <= Date.now()) { fail('TOOL_TIMEOUT'); return; }
   const allowBackground: boolean = calendar;
   if (!xopcPersonalContext || (!allowBackground && (!layoutState.foreground || !xopcPersonalUi))) { fail('ENDPOINT_NOT_FOREGROUND'); return; }
@@ -178,6 +211,145 @@ export function invokeDevicePersonalTool(payload: Object, send: (kind: string, b
         const emails: string[] = args.field === 'email' ? (chosen.emails ?? []).slice(0, 1).map((email: contact.Email): string => email.email.slice(0, 320)) : [];
         const value: XopcPersonalContact = { id: request.invocationId, name: (chosen.name?.fullName || 'Selected contact').slice(0, 500), phones, emails };
         content = { type: 'json', value };
+      } else if (artifactExport) {
+        const promptTitle: string = '允许导出手机中转文件？';
+        const promptBody: string = '确认从手机中转目录导出「' + args.relativePath!.slice(0, 120) + '」到跨端中转站。';
+        consent = openDeviceLocationConsent(xopcPersonalUi!, promptBody, promptTitle);
+        if (!await consent.answer) { if (alive) { finish(); fail('USER_DENIED'); } return; }
+        assertActive();
+        if (!/^https?:\/\//i.test(args.uploadUrl!)) {
+          content = { type: 'json', value: { ok: false, error: 'ARTIFACT_INVALID_UPLOAD_URL' } };
+        } else {
+          const segments: string[] | undefined = normalizeArtifactSegments(args.relativePath!);
+          if (!segments) {
+            content = { type: 'json', value: { ok: false, error: 'ARTIFACT_PATH_DENIED' } };
+          } else {
+            const limit: number = typeof args.maxBytes === 'number' && args.maxBytes > 0
+              ? Math.min(Math.trunc(args.maxBytes), 50 * 1024 * 1024)
+              : 50 * 1024 * 1024;
+            const readRes = await readMobileArtifactFile(xopcPersonalContext!, segments, limit);
+            assertActive();
+            if (!readRes.ok || !readRes.bytes) {
+              content = { type: 'json', value: { ok: false, error: readRes.error ?? 'ARTIFACT_NOT_FOUND' } };
+            } else {
+              const bytes: Uint8Array = readRes.bytes;
+              const mimeType: string = readRes.mimeType ?? 'application/octet-stream';
+              upload = http.createHttp();
+              try {
+                const digest: string = await sha256Hex(bytes);
+                const putHeaders: Record<string, string> = { 'Content-Type': mimeType, 'X-Artifact-Sha256': digest };
+                const response = await upload.request(args.uploadUrl!, {
+                  method: http.RequestMethod.PUT,
+                  header: putHeaders,
+                  extraData: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+                  maxRedirects: 0,
+                  readTimeout: 60000,
+                  expectDataType: http.HttpDataType.STRING,
+                  usingCache: false,
+                });
+                assertActive();
+                if (response.responseCode < 200 || response.responseCode >= 300) {
+                  content = { type: 'json', value: { ok: false, error: 'ARTIFACT_UPLOAD_FAILED' } };
+                } else {
+                  content = {
+                    type: 'json',
+                    value: {
+                      ok: true,
+                      result: {
+                        artifactUri: 'artifact://sha256/' + digest,
+                        sha256: digest,
+                        size: bytes.byteLength,
+                        mimeType,
+                      },
+                    },
+                  };
+                }
+              } finally {
+                bytes.fill(0);
+                upload.destroy();
+                upload = undefined;
+              }
+            }
+          }
+        }
+      } else if (artifactImport) {
+        const promptTitle: string = '允许保存跨端产物到手机？';
+        const promptBody: string = '确认校验并保存跨端文件到「' + args.relativePath!.slice(0, 120) + '」。';
+        consent = openDeviceLocationConsent(xopcPersonalUi!, promptBody, promptTitle);
+        if (!await consent.answer) { if (alive) { finish(); fail('USER_DENIED'); } return; }
+        assertActive();
+        const expectedSha256: string = args.expectedSha256!.trim();
+        if (!/^[a-f0-9]{64}$/.test(expectedSha256) || args.artifactUri!.trim() !== 'artifact://sha256/' + expectedSha256) {
+          content = { type: 'json', value: { ok: false, error: 'ARTIFACT_INVALID_DIGEST' } };
+        } else if (!/^https?:\/\//i.test(args.downloadUrl!)) {
+          content = { type: 'json', value: { ok: false, error: 'ARTIFACT_INVALID_DOWNLOAD_URL' } };
+        } else {
+          const segments: string[] | undefined = normalizeArtifactSegments(args.relativePath!);
+          if (!segments) {
+            content = { type: 'json', value: { ok: false, error: 'ARTIFACT_PATH_DENIED' } };
+          } else {
+            const mobileMax: number = 50 * 1024 * 1024;
+            const expectedSize: number | undefined = typeof args.expectedSize === 'number' && args.expectedSize >= 0
+              ? Math.trunc(args.expectedSize)
+              : undefined;
+            if (expectedSize !== undefined && expectedSize > mobileMax) {
+              content = { type: 'json', value: { ok: false, error: 'ARTIFACT_TOO_LARGE' } };
+            } else {
+              upload = http.createHttp();
+              try {
+                const response = await upload.request(args.downloadUrl!, {
+                  method: http.RequestMethod.GET,
+                  maxRedirects: 0,
+                  readTimeout: 60000,
+                  expectDataType: http.HttpDataType.ARRAY_BUFFER,
+                  usingCache: false,
+                });
+                assertActive();
+                if (response.responseCode < 200 || response.responseCode >= 300 || !(response.result instanceof ArrayBuffer)) {
+                  content = { type: 'json', value: { ok: false, error: 'ARTIFACT_DOWNLOAD_FAILED' } };
+                } else {
+                  const bytes: Uint8Array = new Uint8Array(response.result);
+                  try {
+                    const limit: number = expectedSize !== undefined ? Math.min(expectedSize, mobileMax) : mobileMax;
+                    if (bytes.byteLength > limit) {
+                      content = { type: 'json', value: { ok: false, error: 'ARTIFACT_TOO_LARGE' } };
+                    } else if (expectedSize !== undefined && bytes.byteLength !== expectedSize) {
+                      content = { type: 'json', value: { ok: false, error: 'ARTIFACT_INTEGRITY_FAILED' } };
+                    } else {
+                      const actualSha256: string = await sha256Hex(bytes);
+                      if (actualSha256 !== expectedSha256) {
+                        content = { type: 'json', value: { ok: false, error: 'ARTIFACT_INTEGRITY_FAILED' } };
+                      } else {
+                        const written = await writeMobileArtifactFile(xopcPersonalContext!, segments, bytes);
+                        assertActive();
+                        if (!written.ok) {
+                          content = { type: 'json', value: { ok: false, error: written.error ?? 'ARTIFACT_IMPORT_FAILED' } };
+                        } else {
+                          content = {
+                            type: 'json',
+                            value: {
+                              ok: true,
+                              result: {
+                                relativePath: segments.join('/'),
+                                sha256: actualSha256,
+                                size: bytes.byteLength,
+                              },
+                            },
+                          };
+                        }
+                      }
+                    }
+                  } finally {
+                    bytes.fill(0);
+                  }
+                }
+              } finally {
+                upload.destroy();
+                upload = undefined;
+              }
+            }
+          }
+        }
       } else {
         xopcPersonalPicker = true;
         const file: XopcChatAttachment | undefined = index === 0 ? await pickChatAttachment(xopcPersonalContext!, []) : await pickChatPhoto(xopcPersonalContext!, [], index === 2);

@@ -2,6 +2,7 @@ import { patchChatModelConfig } from './chat-model-config.js';
 
 import { createHash } from 'node:crypto';
 import type { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { SessionDiscoveryQuerySchema } from '@xopcai/gateway-contract';
 
 import { getSessionContextSummary } from '../../session-context-summary.js';
@@ -9,7 +10,13 @@ import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { createGatewayRouteLogger, logRouteError } from '../lib/route-logger.js';
-import { messagesToClientHistory, type ClientHistoryMessage } from '../../../session/client-history.js';
+import {
+  findToolCallDetailInMessages,
+  findToolCallDetailInTranscriptRows,
+  messagesToClientHistory,
+  stripToolDetailsFromClientHistory,
+  type ClientHistoryMessage,
+} from '../../../session/client-history.js';
 import { activeExternalTurnReplacements } from '../../../storage/sqlite/session-turn-replace-repository.js';
 import { readAgentReactions } from '../../../storage/sqlite/agent-reaction-repository.js';
 import { getPersonalAgentByConversation, isPersonalConversation, resolveMessageReactionsEnabled } from '../../../personal-agent/repository.js';
@@ -80,6 +87,38 @@ function parseOffset(value: string | undefined): number {
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
 }
 
+function parseIfNoneMatchTags(header: string): string[] {
+  const tags: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < header.length; i += 1) {
+    const ch = header[i]!;
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+      current += ch;
+    } else if (ch === ',' && !inQuotes) {
+      const trimmed = current.trim();
+      if (trimmed) tags.push(trimmed);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  const trailing = current.trim();
+  if (trailing) tags.push(trailing);
+  return tags;
+}
+
+function matchesIfNoneMatch(header: string | undefined, currentEtag: string): boolean {
+  if (!header) return false;
+  const normalizedTarget = currentEtag.replace(/^W\//, '');
+  for (const tag of parseIfNoneMatchTags(header)) {
+    if (tag === '*') return true;
+    if (tag.replace(/^W\//, '') === normalizedTarget) return true;
+  }
+  return false;
+}
+
 function listAllSidebarProjects(
   service: AuthenticatedRouteDeps['service'],
   options: { updatedAfter?: number; includePinned?: boolean; includeConversationId?: string } = {},
@@ -107,6 +146,10 @@ function isHistoryCursor(value: string): boolean {
 export function registerSessionsRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
   const environments = new SessionEnvironmentService();
+  const sessionCompress = compress();
+  authenticated.use('/api/sessions/:key/messages', sessionCompress);
+  authenticated.use('/api/sessions/:key/history', sessionCompress);
+  authenticated.use('/api/sessions/:key/tool-calls/:toolCallId', sessionCompress);
 
   // ========== Session REST API (/api/sessions) ==========
 
@@ -476,15 +519,23 @@ export function registerSessionsRoutes(authenticated: Hono, deps: AuthenticatedR
       return c.json({ ok: false, error: 'Session not found' }, 404);
     }
 
-    const messages = messagesToClientHistory(result.session.messages, { limit });
-    return c.json({
+    const includeToolDetailsRaw = c.req.query('includeToolDetails');
+    const includeToolDetails = includeToolDetailsRaw === '1' || includeToolDetailsRaw === 'true';
+    const messages = messagesToClientHistory(result.session.messages, { limit, includeToolDetails });
+    const responseBody = {
       ok: true,
       payload: {
         messages,
         ...(result.session.transcriptId ? { transcriptId: result.session.transcriptId } : {}),
       },
       pagination: result.pagination,
-    });
+    };
+    const revision = result.pagination.revision ?? result.pagination.total;
+    const contentHash = createHash('sha256').update(JSON.stringify(responseBody)).digest('base64url');
+    const etag = `"messages:${result.session.transcriptId ?? key}:${revision}:${includeToolDetails ? 'details' : 'stripped'}:${before ?? offset}:${limit ?? 'all'}:${contentHash}"`;
+    c.header('ETag', etag);
+    if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304);
+    return c.json(responseBody);
   });
 
   // GET /api/sessions/:key/execution-detail — public steps for one assistant turn.
@@ -498,6 +549,56 @@ export function registerSessionsRoutes(authenticated: Hono, deps: AuthenticatedR
     return detail ? c.json({ detail }) : c.json({ error: 'Execution detail not found' }, 404);
   });
 
+  // GET /api/sessions/:key/tool-calls/:toolCallId — lazy detail for one tool call.
+  authenticated.get('/api/sessions/:key/tool-calls/:toolCallId', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.history');
+    if (blocked) return blocked;
+    const key = c.req.param('key')?.trim();
+    const toolCallId = c.req.param('toolCallId')?.trim();
+    if (!key || !toolCallId || toolCallId.length > 256) {
+      return c.json({ error: 'Invalid tool call id' }, 400);
+    }
+
+    const sessionMeta = service.sessions.getSessionMetadata
+      ? await service.sessions.getSessionMetadata(key)
+      : await service.sessions.getSession?.(key);
+    if (!sessionMeta) {
+      return c.json({ error: 'Session not found' }, 404);
+    }
+
+    let detail = null;
+    const sessionWithRows = sessionMeta as { transcriptRows?: unknown[]; messages?: unknown[] };
+    if (Array.isArray(sessionWithRows.transcriptRows)) {
+      detail = findToolCallDetailInTranscriptRows(sessionWithRows.transcriptRows as never, toolCallId);
+    } else {
+      try {
+        const rows = loadTranscriptRowsForSession(key);
+        if (rows.length > 0) {
+          detail = findToolCallDetailInTranscriptRows(rows, toolCallId);
+        }
+      } catch {
+        // Fallback for minimal unit mocks without an initialized SQLite handle.
+      }
+      if (!detail) {
+        const fullSession = await service.sessions.getSession?.(key, { includeTranscriptRows: true });
+        if (Array.isArray(fullSession?.transcriptRows)) {
+          detail = findToolCallDetailInTranscriptRows(fullSession.transcriptRows as never, toolCallId);
+        } else if (Array.isArray(fullSession?.messages)) {
+          detail = findToolCallDetailInMessages(fullSession.messages as never, toolCallId);
+        } else if (Array.isArray(sessionWithRows.messages)) {
+          detail = findToolCallDetailInMessages(sessionWithRows.messages as never, toolCallId);
+        }
+      }
+    }
+
+    if (!detail) {
+      return c.json({ error: 'Tool call not found' }, 404);
+    }
+
+    c.header('Cache-Control', 'no-store');
+    return c.json(detail);
+  });
+
   // GET /api/sessions/:key/history — UI chat history page from the newest tail.
   authenticated.get('/api/sessions/:key/history', async (c) => {
     const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.history');
@@ -506,6 +607,8 @@ export function registerSessionsRoutes(authenticated: Hono, deps: AuthenticatedR
     }
     const key = c.req.param('key');
     const compact = c.req.query('view') === 'compact';
+    const includeToolDetailsRaw = c.req.query('includeToolDetails');
+    const includeToolDetails = includeToolDetailsRaw === '1' || includeToolDetailsRaw === 'true';
     const offsetRaw = c.req.query('offset');
     const limitRaw = c.req.query('limit');
     const beforeRaw = c.req.query('before');
@@ -548,12 +651,18 @@ export function registerSessionsRoutes(authenticated: Hono, deps: AuthenticatedR
       }
     }
 
+    if (!compact && !includeToolDetails) {
+      result.session.messages = stripToolDetailsFromClientHistory(
+        result.session.messages as unknown as ClientHistoryMessage[],
+      ) as unknown as typeof result.session.messages;
+    }
+
     const revision = result.pagination.revision;
     if (typeof revision === 'number') {
       const contentHash = createHash('sha256').update(JSON.stringify(result)).digest('base64url');
-      const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : 'full'}:${before ?? offset}:${limit}:${contentHash}"`;
+      const etag = `"${result.session.transcriptId ?? key}:${revision}:${compact ? 'compact' : includeToolDetails ? 'full:details' : 'full:stripped'}:${before ?? offset}:${limit}:${contentHash}"`;
       c.header('ETag', etag);
-      if (c.req.header('If-None-Match') === etag) return c.body(null, 304);
+      if (matchesIfNoneMatch(c.req.header('If-None-Match'), etag)) return c.body(null, 304);
     }
 
     return c.json(result);

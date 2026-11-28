@@ -25,7 +25,7 @@ export function invokeDeviceTool(payload: Object, send: (kind: string, body: Obj
     send('tool.error', error);
   };
   if (request.toolName === 'mobile.device.get_location') { invokeDeviceLocation(payload, send); return; }
-  if (request.toolName.startsWith('mobile.calendar.') || ['mobile.file.pick', 'mobile.media.pick', 'mobile.camera.capture', 'mobile.contacts.pick'].includes(request.toolName)) { invokeDevicePersonalTool(payload, send); return; }
+  if (request.toolName.startsWith('mobile.calendar.') || request.toolName.startsWith('mobile.artifact.') || ['mobile.file.pick', 'mobile.media.pick', 'mobile.camera.capture', 'mobile.contacts.pick'].includes(request.toolName)) { invokeDevicePersonalTool(payload, send); return; }
   const index = request.toolName === 'mobile.device.get_state' ? 0 : request.toolName === 'mobile.device.get_power' ? 1 : request.toolName === APP_TOOL_NAME ? 2 : -1;
   if (index < 0) { fail('TOOL_NOT_FOUND'); return; }
   if (index === 2 && !appProviderReady) { fail('ENDPOINT_NOT_FOREGROUND'); return; }

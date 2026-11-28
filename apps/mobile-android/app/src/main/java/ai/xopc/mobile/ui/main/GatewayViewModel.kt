@@ -22,6 +22,9 @@ import ai.xopc.mobile.gateway.voiceConversationRequest
 import ai.xopc.mobile.gateway.ClarificationRepository
 import ai.xopc.mobile.gateway.ClarificationRequest
 import ai.xopc.mobile.gateway.ClarificationCommand
+import ai.xopc.mobile.gateway.SecretRequestSubmitException
+import ai.xopc.mobile.gateway.SecretRequestView
+import ai.xopc.mobile.gateway.SecretSubmission
 import ai.xopc.mobile.gateway.ConversationRepository
 import ai.xopc.mobile.gateway.NextTurnSuggestion
 import ai.xopc.mobile.gateway.ConversationSummary
@@ -85,7 +88,14 @@ import ai.xopc.mobile.gateway.PersonalVoicePreference
 import ai.xopc.mobile.gateway.PersonalSummary
 import ai.xopc.mobile.gateway.PersonalAssertion
 import ai.xopc.mobile.gateway.PersonalProfile
+import ai.xopc.mobile.gateway.BackoffPolicy
+import ai.xopc.mobile.gateway.BlockedReason
+import ai.xopc.mobile.gateway.NetworkStatus
 import ai.xopc.mobile.gateway.RealtimeClient
+import ai.xopc.mobile.gateway.SubscriptionSyncState
+import ai.xopc.mobile.gateway.TopicSubscriptionState
+import ai.xopc.mobile.gateway.TransportPhase
+import ai.xopc.mobile.gateway.WakeupReason
 import ai.xopc.mobile.gateway.defaultNetworkChanges
 import ai.xopc.mobile.gateway.RealtimeKeepAliveController
 import ai.xopc.mobile.gateway.RunStreamEvent
@@ -302,6 +312,7 @@ data class ChatSessionSnapshot(
   val selectedAgentId: String = "",
   val context: ConversationContext? = null,
   val clarification: ClarificationRequest? = null,
+  val secretRequests: List<SecretRequestView> = emptyList(),
   val connectionWait: ConnectionWaitUiState = ConnectionWaitUiState(),
   val taskWelcome: TaskWelcomeInfo? = null,
   val projectWelcome: ProjectWelcomeInfo? = null,
@@ -315,6 +326,9 @@ data class ConnectionUiState(
   val clarification: ClarificationRequest? = null,
   val clarificationBusy: Boolean = false,
   val clarificationError: String? = null,
+  val secretRequests: List<SecretRequestView> = emptyList(),
+  val secretRequestBusy: Boolean = false,
+  val secretRequestError: String? = null,
   val profile: GatewayProfile? = null,
   val gatewayProfiles: List<GatewayProfile> = emptyList(),
   val gatewayProbes: Map<String, GatewayProbeUiState> = emptyMap(),
@@ -387,6 +401,9 @@ data class ConnectionUiState(
   val chatSyncError: Boolean = false,
   val realtimeStatus: String = "offline",
   val realtimeNoticeStage: Int = 0,
+  val transportPhase: TransportPhase = TransportPhase.AVAILABLE,
+  val blockedReason: BlockedReason? = null,
+  val subscriptionSyncState: SubscriptionSyncState = SubscriptionSyncState.EMPTY,
   val sending: Boolean = false,
   val optimisticText: String = "",
   val chatSendSequence: Long = 0,
@@ -444,6 +461,9 @@ data class ConnectionUiState(
   val unavailableConversationId: String? = null,
   val unavailableConversationRevision: Int = 0,
 ) {
+  val activeSecretRequest: SecretRequestView?
+    get() = secretRequests.firstOrNull { it.status == "pending" }
+
   val liveText: String = liveMessages.joinToString("\n\n") { it.text }
 
   internal fun conversationSummary(id: String?): ConversationSummary? =
@@ -478,6 +498,7 @@ data class ConnectionUiState(
       selectedAgentId = selectedAgentId,
       context = context,
       clarification = clarification,
+      secretRequests = secretRequests,
       connectionWait = connectionWait,
       taskWelcome = taskWelcome,
       projectWelcome = projectWelcome,
@@ -528,6 +549,9 @@ data class ConnectionUiState(
         selectedAgentId = snap.selectedAgentId,
         context = snap.context,
         clarification = snap.clarification,
+        secretRequests = snap.secretRequests,
+        secretRequestBusy = false,
+        secretRequestError = null,
         handoffFrom = snap.handoffFrom,
         handoffs = snap.handoffs,
         connectionWait = snap.connectionWait,
@@ -554,6 +578,9 @@ data class ConnectionUiState(
         pendingInput = null,
         sending = false,
         optimisticText = "",
+        secretRequests = emptyList(),
+        secretRequestBusy = false,
+        secretRequestError = null,
         chatError = false,
       )
     }
@@ -564,7 +591,7 @@ internal fun ConnectionUiState.canSuggestNextTurn(): Boolean =
   historyTranscriptId != null && selectedConversationId != null && realtimeStatus == "connected" &&
     !historyLoading && !sending && draftModelReady && !modelSaving && !attachmentLoading &&
     draftText.isEmpty() && draftRefs.isEmpty() && draftAttachments.isEmpty() && pendingInput == null &&
-    activeRunId == null && clarification == null && connectionWait.snapshot?.wait == null
+    activeRunId == null && clarification == null && activeSecretRequest == null && connectionWait.snapshot?.wait == null
 
 data class ConnectionWaitUiState(val gatewayId: String? = null, val conversationId: String? = null,
   val snapshot: ConnectionWaitSnapshot? = null, val loading: Boolean = false, val error: Boolean = false)
@@ -618,6 +645,9 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val clarificationRepository = ClarificationRepository(session)
   private var clarificationJob: Job? = null
   private var clarificationAttempt: Triple<String, ClarificationCommand, String>? = null
+  private var secretRequestJob: Job? = null
+  private var secretRequestPollJob: Job? = null
+  private var secretRequestRevision: Int = 0
   private val connectionWaitRepository = ConnectionWaitRepository(session)
   private val progressRepository = ProgressRepository(session)
   private val automationRepository = AutomationRepository(session)
@@ -702,21 +732,22 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var createTaskSignature = ""
   private var createTaskKey = ""
   private var realtimeJob: Job? = null
-  private var realtimeRecoveryJob: Job? = null
   private var realtimeNoticeJob: Job? = null
   private var realtimeReadyRevision = 0
   private var realtimeEnabled = false
   private var phoneOffline = false
   private var returnedFromBackground = false
+  private var backgroundedAtMs: Long? = null
 
   init {
     application.getSystemService(ConnectivityManager::class.java)?.let { connectivity ->
       viewModelScope.launch {
         var previous = connectivity.activeNetwork
         phoneOffline = previous == null
+        realtime.onNetworkChanged(if (previous == null) NetworkStatus.OFFLINE else NetworkStatus.ONLINE)
         connectivity.defaultNetworkChanges().catch {
           phoneOffline = false
-          if (realtimeEnabled && mutableState.value.realtimeStatus == "network_offline") recoverRealtime()
+          if (realtimeEnabled) realtime.onNetworkChanged(NetworkStatus.UNKNOWN)
         }.collectLatest { event ->
           val network = if (event == null) {
             delay(400)
@@ -725,7 +756,9 @@ class GatewayViewModel internal constructor(application: Application, private va
           val changed = network != previous
           previous = network
           phoneOffline = network == null
-          if (changed && realtimeEnabled) recoverRealtime(probe = network != null)
+          if (changed && realtimeEnabled) {
+            realtime.onNetworkChanged(if (network == null) NetworkStatus.OFFLINE else NetworkStatus.ONLINE)
+          }
         }
       }
     }
@@ -2802,6 +2835,7 @@ class GatewayViewModel internal constructor(application: Application, private va
 
   fun onBackground() {
     returnedFromBackground = true
+    backgroundedAtMs = System.currentTimeMillis()
     realtime.notifyBackground()
     if (mutableState.value.profile != null && mutableState.value.activeRunId != null) {
       RealtimeKeepAliveController.start(getApplication())
@@ -2812,35 +2846,36 @@ class GatewayViewModel internal constructor(application: Application, private va
     RealtimeKeepAliveController.stop(getApplication())
     if (!returnedFromBackground) return
     returnedFromBackground = false
-    if (realtimeEnabled) recoverRealtime(probe = true, refreshIfAlive = true)
+    val backgroundDurationMs = backgroundedAtMs?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) } ?: 0L
+    backgroundedAtMs = null
+    if (realtimeEnabled) {
+      val reason = if (backgroundDurationMs >= BackoffPolicy.BACKOFF_RESET_AFTER_MS) {
+        WakeupReason.APPLICATION_ACTIVE_LONG
+      } else {
+        WakeupReason.APPLICATION_ACTIVE
+      }
+      realtime.onWakeup(reason)
+    }
   }
 
   fun retryChatNetwork() {
     val current = mutableState.value
+    if (!realtimeEnabled) return
+    if (current.realtimeStatus != "connected") {
+      showRealtimeNotice(startVisible = true)
+    }
+    realtime.retryNow()
     if (current.realtimeStatus == "connected") {
       current.selectedConversationId?.let(::refreshChatAfterConnection)
-    } else if (!phoneOffline && realtimeEnabled) {
-      showRealtimeNotice(startVisible = true)
-      recoverRealtime()
     }
   }
 
-  private fun recoverRealtime(probe: Boolean = false, refreshIfAlive: Boolean = false) {
-    if (!realtimeEnabled) return
-    val previousRecovery = realtimeRecoveryJob
-    previousRecovery?.cancel()
-    realtimeRecoveryJob = viewModelScope.launch {
-      previousRecovery?.join()
-      if (!realtimeEnabled) return@launch
-      if (!phoneOffline && probe && realtime.probeOrReconnect(2_500L, !returnedFromBackground)) {
-        if (refreshIfAlive) mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
-        return@launch
-      }
-      if (refreshIfAlive && ai.xopc.mobile.gateway.DevicePersonalTools.hasActiveInvocation()) return@launch
-      updateRealtimeStatus(if (phoneOffline) "network_offline" else "reconnecting")
-      realtimeJob?.cancelAndJoin()
-      realtimeJob = null
-      if (realtimeEnabled && !phoneOffline) connectRealtime(recovering = true)
+  private fun wakeRealtimeIfAuthBlocked() {
+    val current = mutableState.value
+    if (realtimeEnabled &&
+      current.transportPhase == TransportPhase.BLOCKED &&
+      current.blockedReason == BlockedReason.AUTHENTICATION) {
+      realtime.onWakeup(WakeupReason.CREDENTIALS_CHANGED)
     }
   }
 
@@ -2849,16 +2884,52 @@ class GatewayViewModel internal constructor(application: Application, private va
       val current = mutableState.value
       val resuming = current.realtimeStatus == "network_offline" && status == "reconnecting" &&
         current.realtimeNoticeStage > 0
-      mutableState.update { it.copy(realtimeStatus = status,
-        realtimeNoticeStage = if (resuming) 1 else it.realtimeNoticeStage) }
+      mutableState.update { state ->
+        val updated = state.copy(
+          realtimeStatus = status,
+          realtimeNoticeStage = if (resuming) 1 else state.realtimeNoticeStage,
+        )
+        updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
+      }
       if (resuming || realtimeNoticeJob == null) showRealtimeNotice(startVisible = resuming)
     } else {
       realtimeNoticeJob?.cancel()
       realtimeNoticeJob = null
-      mutableState.update {
-        it.copy(realtimeStatus = status, realtimeNoticeStage = 0)
+      mutableState.update { state ->
+        val updated = state.copy(realtimeStatus = status, realtimeNoticeStage = 0)
+        updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
       }
     }
+  }
+
+  private fun computeSubscriptionSyncState(
+    state: ConnectionUiState,
+    topics: Map<String, TopicSubscriptionState> = realtime.subscriptionStates(),
+  ): SubscriptionSyncState {
+    val hasCached = state.messages.isNotEmpty() || state.historyTranscriptId != null
+    if (state.historyLoading) return SubscriptionSyncState.SYNCHRONIZING
+    if (state.chatSyncError || state.chatError) {
+      return if (hasCached) SubscriptionSyncState.CACHED else SubscriptionSyncState.EMPTY
+    }
+    if (state.realtimeStatus != "connected") {
+      return if (hasCached) SubscriptionSyncState.CACHED else SubscriptionSyncState.EMPTY
+    }
+    val runTopic = state.activeRunId?.let { "run:$it" }
+    val runState = runTopic?.let { topics[it]?.syncState }
+    val sessionsState = topics["sessions"]?.syncState
+    if (runState == SubscriptionSyncState.SYNCHRONIZING || sessionsState == SubscriptionSyncState.SYNCHRONIZING) {
+      return SubscriptionSyncState.SYNCHRONIZING
+    }
+    if (runTopic != null && (runState == SubscriptionSyncState.CACHED || runState == SubscriptionSyncState.EMPTY)) {
+      return if (hasCached) SubscriptionSyncState.CACHED else runState
+    }
+    if (sessionsState == SubscriptionSyncState.CACHED || sessionsState == SubscriptionSyncState.EMPTY) {
+      return if (hasCached) SubscriptionSyncState.CACHED else sessionsState
+    }
+    if (sessionsState == SubscriptionSyncState.LIVE && (runState == null || runState == SubscriptionSyncState.LIVE)) {
+      return SubscriptionSyncState.LIVE
+    }
+    return if (hasCached) SubscriptionSyncState.CACHED else SubscriptionSyncState.EMPTY
   }
 
   private fun showRealtimeNotice(startVisible: Boolean = false) {
@@ -2881,12 +2952,15 @@ class GatewayViewModel internal constructor(application: Application, private va
     refreshSelectedHistory(id)
     refreshRunState(id)
     refreshClarification()
+    refreshSecretRequests()
   }
 
   private fun connectRealtime(recovering: Boolean = false) {
     realtimeEnabled = true
-    if (phoneOffline) { updateRealtimeStatus("network_offline"); return }
-    if (realtimeJob?.isCompleted == false) return
+    if (realtimeJob?.isCompleted == false) {
+      realtime.connect(recovering)
+      return
+    }
     realtimeJob = viewModelScope.launch {
       realtime.run(
         onState = { status ->
@@ -2896,13 +2970,37 @@ class GatewayViewModel internal constructor(application: Application, private va
             mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
           }
         },
+        onTransportState = { snapshot ->
+          mutableState.update {
+            it.copy(transportPhase = snapshot.phase, blockedReason = snapshot.blockedReason)
+          }
+        },
+        onSubscriptionState = { topics ->
+          mutableState.update { state ->
+            state.copy(subscriptionSyncState = computeSubscriptionSyncState(state, topics))
+          }
+        },
+        onConnectionVerified = {
+          mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
+        },
+        hasCachedData = { topic ->
+          val current = mutableState.value
+          if (topic.startsWith("run:") || topic == "sessions") {
+            current.messages.isNotEmpty() || current.historyTranscriptId != null
+          } else false
+        },
         onInvalidation = { topic ->
           if (topic == "sessions") {
             if (searchJob?.isActive != true) loadConversations()
             mutableState.value.selectedConversationId?.let { id ->
               refreshSelectedHistory(id)
               refreshRunState(id)
-            refreshClarification()
+              refreshClarification()
+              refreshSecretRequests()
+            }
+          } else if (topic == "gateway") {
+            if (mutableState.value.selectedConversationId != null) {
+              refreshSecretRequests()
             }
           } else if (topic.startsWith("run:")) {
             val current = mutableState.value
@@ -2911,7 +3009,8 @@ class GatewayViewModel internal constructor(application: Application, private va
               current.selectedConversationId?.let { id ->
                 refreshSelectedHistory(id)
                 refreshRunState(id)
-            refreshClarification()
+                refreshClarification()
+                refreshSecretRequests()
               }
             }
           }
@@ -2922,7 +3021,9 @@ class GatewayViewModel internal constructor(application: Application, private va
         },
         onSuggestionChanged = { conversationId ->
           if (conversationId == null || mutableState.value.selectedConversationId == conversationId) refreshNextTurnSuggestion()
-        }, recovering = recovering)
+        },
+        recovering = recovering,
+      )
     }
   }
 
@@ -2942,26 +3043,26 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  private fun handleRunEvent(event: RunStreamEvent) {
+  private fun handleRunEvent(event: RunStreamEvent): Boolean {
     val current = mutableState.value
-    if (event.runId != current.activeRunId || event.conversationId != current.selectedConversationId) return
+    if (event.runId != current.activeRunId || event.conversationId != current.selectedConversationId) return false
     if (event.type == "tool_end") {
       mutableState.update { it.copy(musicJobsRevision = it.musicJobsRevision + 1) }
-      return
+      return true
     }
     if (event.type != "assistant_delta") flushStream()
     mutableState.update { it.copy(runProgress = it.runProgress.forRun(event.runId)) }
     when (event.type) {
       "assistant_delta" -> {
-        val delta = event.delta ?: return
+        val delta = event.delta ?: return false
         val id = event.messageId ?: "live:${event.runId}"
-        if (id in closedNarrations || current.messages.any { id in it.sourceIds }) return
+        if (id in closedNarrations || current.messages.any { id in it.sourceIds }) return false
         if (!streamBuffer.append(id, event.runId, current.liveMessages, delta, event.offset)) {
           flushStream()
           realtime.watchRun(null)
           realtime.watchRun(event.runId)
           refreshSelectedHistory(current.selectedConversationId)
-          return
+          return false
         }
         if (current.liveMessages.isEmpty()) flushStream()
         else if (streamCommitJob == null) streamCommitJob = viewModelScope.launch {
@@ -2969,8 +3070,12 @@ class GatewayViewModel internal constructor(application: Application, private va
           streamCommitJob = null
           flushStream()
         }
+        return true
       }
-      "clarify_request" -> refreshClarification()
+      "clarify_request" -> {
+        refreshClarification()
+        return true
+      }
       "run_end" -> {
         refreshClarification()
         realtime.watchRun(null)
@@ -2978,22 +3083,30 @@ class GatewayViewModel internal constructor(application: Application, private va
           runProgress = it.runProgress.copy(status = event.status ?: "success")) }
         refreshSelectedHistory(current.selectedConversationId)
         refreshRunState(current.selectedConversationId)
+        refreshSecretRequests()
+        return true
       }
-      "assistant_message_end" -> if (event.presentation == "narration") {
-        val id = event.messageId ?: "live:${event.runId}"
-        closedNarrations += id
-        mutableState.update { state -> state.copy(
-          runProgress = state.runProgress.record(id, state.liveMessages.firstOrNull { it.id == id }?.text.orEmpty()),
-          liveMessages = state.liveMessages.filterNot { it.id == id }) }
+      "assistant_message_end" -> {
+        if (event.presentation == "narration") {
+          val id = event.messageId ?: "live:${event.runId}"
+          closedNarrations += id
+          mutableState.update { state -> state.copy(
+            runProgress = state.runProgress.record(id, state.liveMessages.firstOrNull { it.id == id }?.text.orEmpty()),
+            liveMessages = state.liveMessages.filterNot { it.id == id }) }
+        } else if (event.presentation == "answer") {
+          val id = event.messageId ?: "live:${event.runId}"
+          mutableState.update { state -> state.copy(liveMessages = state.liveMessages.map { message ->
+            if (message.id == id) message.copy(answerConfirmed = true) else message
+          }) }
+        }
+        return true
       }
-      else if (event.presentation == "answer") {
-        val id = event.messageId ?: "live:${event.runId}"
-        mutableState.update { state -> state.copy(liveMessages = state.liveMessages.map { message ->
-          if (message.id == id) message.copy(answerConfirmed = true) else message
-        }) }
+      "error" -> {
+        mutableState.update { it.copy(runError = true, activeRunId = null,
+          runProgress = it.runProgress.copy(status = "error")) }
+        return true
       }
-      "error" -> mutableState.update { it.copy(runError = true, activeRunId = null,
-        runProgress = it.runProgress.copy(status = "error")) }
+      else -> return false
     }
   }
 
@@ -3030,16 +3143,16 @@ class GatewayViewModel internal constructor(application: Application, private va
       }
     }
     val readers = listOf(searchJob, recentConversationsJob, historyJob, desktopTargetJob, olderHistoryJob, executionJob, runStateJob, modelJob, agentJob,
-      contextJob, contextPanelJob, connectionWaitJob, clarificationJob, referenceJob, suggestionJob,
+      contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
       progressJob, progressHomeJob, progressMetricsJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
       noteSnapshotJob, noteRestoreJob, personalJob, personalAgentJob, personalListJob, personalDetailJob, deleteJob)
     clarificationAttempt = null
+    secretRequestRevision++
     readers.forEach { it?.cancel() }
     readers.forEach { it?.join() }
     deleteJob = null
-    realtimeRecoveryJob?.cancelAndJoin()
-    realtimeRecoveryJob = null
+    realtime.disconnect()
     realtimeJob?.cancelAndJoin()
     realtimeJob = null
     realtime.watchRun(null)
@@ -3546,6 +3659,9 @@ class GatewayViewModel internal constructor(application: Application, private va
     connectionWaitRevision++
     clarificationJob?.cancel()
     clarificationAttempt = null
+    secretRequestJob?.cancel()
+    secretRequestPollJob?.cancel()
+    secretRequestRevision++
     referenceJob?.cancel()
     referenceRevision++
     realtime.watchRun(null)
@@ -3558,6 +3674,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       automationConfigurationChat = automationConfiguration,
       projectChatOriginId = projectChatOriginId ?: it.projectChatOriginId.takeIf { taskId != null || automationConfiguration },
       clarification = cached?.clarification, clarificationBusy = false, clarificationError = null,
+      secretRequests = cached?.secretRequests.orEmpty(), secretRequestBusy = false, secretRequestError = null,
       taskScopeLoading = taskId == null && !hasCachedContent,
       messages = cached?.messages.orEmpty(),
       handoffFrom = cached?.handoffFrom,
@@ -3620,34 +3737,49 @@ class GatewayViewModel internal constructor(application: Application, private va
             draftModelLoading = local.model.isBlank(), draftModelReady = local.model.isNotBlank()) }
           if (local.model.isBlank()) {
             runInterruptible(Dispatchers.IO) { conversations.prepareDraftModel(id) }
-            if (revision == historyRevision) mutableState.update { it.copy(draftModelLoading = false, draftModelReady = true) }
+            if (revision == historyRevision) {
+              wakeRealtimeIfAuthBlocked()
+              mutableState.update { it.copy(draftModelLoading = false, draftModelReady = true) }
+            }
           }
           if (revision == historyRevision) loadModels(id)
           if (revision == historyRevision) loadAgents(id)
         } else {
           val history = runInterruptible(Dispatchers.IO) { conversations.history(id) }
-          if (revision == historyRevision) mutableState.update { it.copy(messages = history.messages,
-            handoffFrom = history.handoffFrom,
-            handoffs = history.handoffs,
-            historyLoading = false, draftModelReady = true,
-            historyTranscriptId = history.transcriptId,
-            historyLastSeq = history.lastSeq,
-            historyBefore = history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null },
-            selectedAgentId = history.agentId ?: it.conversationSummary(id)?.agentId.orEmpty()) }
+          if (revision == historyRevision) {
+            wakeRealtimeIfAuthBlocked()
+            mutableState.update { it.copy(messages = history.messages,
+              handoffFrom = history.handoffFrom,
+              handoffs = history.handoffs,
+              historyLoading = false, draftModelReady = true,
+              historyTranscriptId = history.transcriptId,
+              historyLastSeq = history.lastSeq,
+              historyBefore = history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null },
+              selectedAgentId = history.agentId ?: it.conversationSummary(id)?.agentId.orEmpty()) }
+          }
           if (revision == historyRevision) refreshRunState(id)
           if (revision == historyRevision) loadModels(id)
           if (revision == historyRevision) loadAgents(id)
           if (revision == historyRevision) loadContext()
           if (revision == historyRevision) refreshConnectionWait()
           if (revision == historyRevision) refreshClarification()
+          if (revision == historyRevision) refreshSecretRequests()
         }
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
         if (revision != historyRevision) return@launch
         val networkError = error.isChatConnectionError()
-        mutableState.update { it.copy(historyLoading = false,
-          draftModelLoading = false, taskScopeLoading = false, chatError = !networkError, chatSyncError = networkError) }
+        mutableState.update { state ->
+          val updated = state.copy(
+            historyLoading = false,
+            draftModelLoading = false,
+            taskScopeLoading = false,
+            chatError = !networkError,
+            chatSyncError = networkError,
+          )
+          updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
+        }
         if (networkError && realtimeReadyRevision != connectionRevision && mutableState.value.realtimeStatus == "connected") {
           refreshChatAfterConnection(id)
         }
@@ -3982,6 +4114,162 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
+  fun clearSecretRequestError() {
+    if (mutableState.value.secretRequestError != null) {
+      mutableState.update { it.copy(secretRequestError = null) }
+    }
+  }
+
+  fun refreshSecretRequests() {
+    val current = mutableState.value
+    val id = current.selectedConversationId ?: return
+    val gatewayId = current.profile?.gatewayId ?: return
+    if (current.historyLoading || current.secretRequestBusy) return
+    secretRequestJob?.cancel()
+    val revision = ++secretRequestRevision
+    secretRequestJob = viewModelScope.launch {
+      try {
+        val requests = runInterruptible(Dispatchers.IO) {
+          conversations.listSecretRequests(id)
+        }
+        if (revision == secretRequestRevision &&
+          mutableState.value.selectedConversationId == id &&
+          mutableState.value.profile?.gatewayId == gatewayId
+        ) {
+          mutableState.update { state ->
+            val pendingStillPresent = requests.any { it.status == "pending" }
+            state.copy(
+              secretRequests = requests,
+              secretRequestError = if (pendingStillPresent) state.secretRequestError else null,
+            )
+          }
+          syncSecretRequestPolling()
+        }
+      } catch (failure: CancellationException) {
+        throw failure
+      } catch (_: Exception) {
+        // Keep current secret request list on transient sync failures.
+      }
+    }
+  }
+
+  private fun syncSecretRequestPolling() {
+    val current = mutableState.value
+    val id = current.selectedConversationId
+    val gatewayId = current.profile?.gatewayId
+    val shouldPoll = id != null &&
+      gatewayId != null &&
+      current.realtimeStatus != "offline" &&
+      (current.activeSecretRequest != null || current.activeRunId != null)
+    if (!shouldPoll) {
+      secretRequestPollJob?.cancel()
+      secretRequestPollJob = null
+      return
+    }
+    if (secretRequestPollJob?.isActive == true) return
+    secretRequestPollJob = viewModelScope.launch {
+      while (true) {
+        delay(3_500)
+        val latest = mutableState.value
+        val activeId = latest.selectedConversationId
+        val activeGatewayId = latest.profile?.gatewayId
+        if (activeId == null ||
+          activeGatewayId == null ||
+          (latest.activeSecretRequest == null && latest.activeRunId == null)
+        ) {
+          break
+        }
+        if (!latest.historyLoading && !latest.secretRequestBusy) {
+          val revision = secretRequestRevision
+          try {
+            val requests = runInterruptible(Dispatchers.IO) {
+              conversations.listSecretRequests(activeId)
+            }
+            if (revision == secretRequestRevision &&
+              mutableState.value.selectedConversationId == activeId &&
+              mutableState.value.profile?.gatewayId == activeGatewayId
+            ) {
+              mutableState.update { state ->
+                val pendingStillPresent = requests.any { it.status == "pending" }
+                state.copy(
+                  secretRequests = requests,
+                  secretRequestError = if (pendingStillPresent) state.secretRequestError else null,
+                )
+              }
+            }
+          } catch (failure: CancellationException) {
+            throw failure
+          } catch (_: Exception) {
+            // Continue polling while pending/running.
+          }
+        }
+      }
+      secretRequestPollJob = null
+    }
+  }
+
+  suspend fun respondToSecretRequest(requestId: String, submission: SecretSubmission): Boolean {
+    val current = mutableState.value
+    val target = current.secretRequests.firstOrNull { it.requestId == requestId && it.status == "pending" }
+      ?: return false
+    val gatewayId = current.profile?.gatewayId ?: return false
+    if (current.secretRequestBusy) return false
+    mutableState.update { it.copy(secretRequestBusy = true, secretRequestError = null) }
+    return try {
+      val updated = runInterruptible(Dispatchers.IO) {
+        conversations.respondToSecretRequest(requestId, submission)
+      }
+      cachedChatSnapshots[target.conversationId]?.let { snap ->
+        val updatedSnapList = if (snap.secretRequests.any { it.requestId == updated.requestId }) {
+          snap.secretRequests.map { if (it.requestId == updated.requestId) updated else it }
+        } else {
+          snap.secretRequests + updated
+        }
+        cachedChatSnapshots[target.conversationId] = snap.copy(secretRequests = updatedSnapList)
+      }
+      if (mutableState.value.profile?.gatewayId == gatewayId &&
+        mutableState.value.selectedConversationId == target.conversationId
+      ) {
+        mutableState.update { state ->
+          val replaced = if (state.secretRequests.any { it.requestId == updated.requestId }) {
+            state.secretRequests.map { if (it.requestId == updated.requestId) updated else it }
+          } else {
+            state.secretRequests + updated
+          }
+          state.copy(
+            secretRequests = replaced,
+            secretRequestBusy = false,
+            secretRequestError = null,
+          )
+        }
+        syncSecretRequestPolling()
+        refreshRunState(target.conversationId)
+        refreshSelectedHistory(target.conversationId)
+      }
+      true
+    } catch (failure: CancellationException) {
+      if (mutableState.value.profile?.gatewayId == gatewayId &&
+        mutableState.value.selectedConversationId == target.conversationId
+      ) {
+        mutableState.update { it.copy(secretRequestBusy = false) }
+      }
+      throw failure
+    } catch (failure: Exception) {
+      val submitError = failure as? SecretRequestSubmitException
+      val errorText = submitError?.message?.takeIf(String::isNotBlank)
+        ?: "Could not save secret. Try again."
+      if (mutableState.value.profile?.gatewayId == gatewayId &&
+        mutableState.value.selectedConversationId == target.conversationId
+      ) {
+        mutableState.update { it.copy(secretRequestBusy = false, secretRequestError = errorText) }
+        if (submitError?.status == 409) {
+          refreshSecretRequests()
+        }
+      }
+      false
+    }
+  }
+
   fun refreshConnectionWait() {
     val current = mutableState.value
     val gatewayId = current.profile?.gatewayId ?: return
@@ -4186,6 +4474,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         val (history, pending) = runInterruptible(Dispatchers.IO) {
           (if (conversations.draft(id) != null) null else conversations.history(id)) to conversations.pendingInput(id)
         }
+        if (revision == historyRevision && history != null) wakeRealtimeIfAuthBlocked()
         if (revision == historyRevision) flushStream()
         if (revision == historyRevision) mutableState.update { state ->
           val overlap = history?.messages?.firstNotNullOfOrNull { latest ->
@@ -4210,7 +4499,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             (latestUser.renderId == state.chatSendMessageId || latestUser.renderId == latestUser.id &&
               latestUser.id != state.optimisticPreviousUserId && latestUser.text == state.optimisticText)
           val retainedLive = state.liveMessages.filterNot { live -> nextMessages.any { live.id in it.sourceIds } }
-          state.copy(messages = nextMessages, pendingInput = pending,
+          val updated = state.copy(messages = nextMessages, pendingInput = pending,
             handoffFrom = history?.handoffFrom ?: state.handoffFrom,
             handoffs = history?.handoffs ?: state.handoffs,
             runProgress = state.runProgress.restore(nextMessages),
@@ -4224,13 +4513,15 @@ class GatewayViewModel internal constructor(application: Application, private va
               else -> history.nextBeforeCursor?.takeIf { _ -> history.transcriptId != null }
             }, historyLoadingOlder = false, historyOlderError = false,
             historyLoading = false, chatError = false)
+          updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
         }
       } catch (error: CancellationException) {
         throw error
       } catch (error: Exception) {
-        if (revision == historyRevision) mutableState.update {
+        if (revision == historyRevision) mutableState.update { state ->
           val networkError = error.isChatConnectionError()
-          it.copy(historyLoading = false, chatError = !networkError, chatSyncError = networkError)
+          val updated = state.copy(historyLoading = false, chatError = !networkError, chatSyncError = networkError)
+          updated.copy(subscriptionSyncState = computeSubscriptionSyncState(updated))
         }
       }
     }
@@ -4243,6 +4534,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       try {
         val previousRunId = mutableState.value.activeRunId
         val runId = runInterruptible(Dispatchers.IO) { conversations.activeRun(id) }
+        wakeRealtimeIfAuthBlocked()
         if (mutableState.value.selectedConversationId == id && mutableState.value.activeRunId == previousRunId) {
           mutableState.update {
             it.copy(activeRunId = runId, stoppingRun = false, stopError = false,
@@ -4251,7 +4543,12 @@ class GatewayViewModel internal constructor(application: Application, private va
               liveMessages = if (runId == null || runId == it.activeRunId) it.liveMessages else emptyList())
           }
           realtime.watchRun(runId)
-          if (runId != previousRunId) refreshSelectedHistory(id)
+          if (runId != previousRunId) {
+            refreshSelectedHistory(id)
+            refreshSecretRequests()
+          } else {
+            syncSecretRequestPolling()
+          }
         }
       } catch (error: CancellationException) {
         throw error
@@ -4872,11 +5169,16 @@ class GatewayViewModel internal constructor(application: Application, private va
           modelJob?.cancel()
           agentJob?.cancel()
           contextJob?.cancel()
+          secretRequestJob?.cancel()
+          secretRequestPollJob?.cancel()
+          secretRequestRevision++
           contextRevision++
           realtime.watchRun(null)
           mutableState.update { it.copy(selectedConversationId = null, messages = emptyList(), draftText = "",
             historyLoading = false, draftModelLoading = false, draftModelReady = true,
             activeRunId = null, liveMessages = emptyList(), pendingInput = null,
+            clarification = null, clarificationBusy = false, clarificationError = null,
+            secretRequests = emptyList(), secretRequestBusy = false, secretRequestError = null,
             runProgress = AssistantRunProgress(),
             models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(), selectedAgentId = "",
             context = null, contextLoading = false, taskWelcome = null, projectWelcome = null,
@@ -5033,10 +5335,15 @@ class GatewayViewModel internal constructor(application: Application, private va
           if (action == "delete" && mutableState.value.selectedConversationId in completed) {
             val selectedId = mutableState.value.selectedConversationId!!
             runCatching { runInterruptible(Dispatchers.IO) { session.clearMainConversationId(selectedId) } }
+            secretRequestJob?.cancel()
+            secretRequestPollJob?.cancel()
+            secretRequestRevision++
             realtime.watchRun(null)
             mutableState.update { it.copy(selectedConversationId = null, messages = emptyList(),
               draftText = "", draftRefs = emptyList(), draftAttachments = emptyList(),
               activeRunId = null, liveMessages = emptyList(), pendingInput = null,
+              clarification = null, clarificationBusy = false, clarificationError = null,
+              secretRequests = emptyList(), secretRequestBusy = false, secretRequestError = null,
               runProgress = AssistantRunProgress(),
               unavailableConversationId = selectedId,
               unavailableConversationRevision = it.unavailableConversationRevision + 1) }
@@ -5105,12 +5412,17 @@ class GatewayViewModel internal constructor(application: Application, private va
           modelJob?.cancel()
           agentJob?.cancel()
           contextJob?.cancel()
+          secretRequestJob?.cancel()
+          secretRequestPollJob?.cancel()
+          secretRequestRevision++
           historyRevision++
           contextRevision++
           realtime.watchRun(null)
           mutableState.update { it.copy(selectedConversationId = null, messages = emptyList(), draftText = "",
             executionMessageId = null, executionDetail = null, executionLoading = false, executionError = false,
             historyLoading = false, activeRunId = null, liveMessages = emptyList(),
+            clarification = null, clarificationBusy = false, clarificationError = null,
+            secretRequests = emptyList(), secretRequestBusy = false, secretRequestError = null,
             runProgress = AssistantRunProgress(),
             pendingInput = null, models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(),
             selectedAgentId = "", context = null, contextLoading = false,

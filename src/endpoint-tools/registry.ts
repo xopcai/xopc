@@ -8,7 +8,9 @@ import {
   type EndpointAvailability,
   type EndpointHelloPayload,
   type EndpointKind,
+  type EndpointLifecycle,
   type EndpointToolDescriptor,
+  type EndpointWorkspaceSummary,
   type ServerEndpointMessage,
 } from '@xopcai/endpoint-tools-protocol';
 import { EndpointToolPolicy } from './policy.js';
@@ -33,9 +35,11 @@ export interface EndpointConnectionSnapshot {
   kind: EndpointKind;
   platform: string;
   appVersion: string;
+  lifecycle: EndpointLifecycle;
   availability: EndpointAvailability;
   lastHeartbeatAt: number;
   tools: RegisteredEndpointTool[];
+  workspaceSummary?: EndpointWorkspaceSummary;
   executionAuthority?: EndpointDesktopExecutionAuthority;
   terminalVersion?: 1;
   mobileMcpSetupCard?: true;
@@ -67,9 +71,11 @@ function snapshot(connection: EndpointConnection): EndpointConnectionSnapshot {
     kind: connection.kind,
     platform: connection.platform,
     appVersion: connection.appVersion,
+    lifecycle: connection.lifecycle,
     availability: connection.availability,
     lastHeartbeatAt: connection.lastHeartbeatAt,
     tools: [...connection.toolByName.values()],
+    ...(connection.workspaceSummary ? { workspaceSummary: structuredClone(connection.workspaceSummary) } : {}),
     ...(connection.executionAuthority ? { executionAuthority: { ...connection.executionAuthority } } : {}),
     ...(connection.terminalVersion ? { terminalVersion: connection.terminalVersion } : {}),
     ...(connection.mobileMcpSetupCard ? { mobileMcpSetupCard: true as const } : {}),
@@ -146,12 +152,14 @@ export class EndpointRegistry {
       kind: hello.kind,
       platform: hello.platform,
       appVersion: hello.appVersion,
+      lifecycle: 'online',
       availability: hello.availability,
       lastHeartbeatAt: now,
       tools: [],
       transport,
       turnToken: crypto.randomBytes(32).toString('base64url'),
       toolByName,
+      ...(hello.workspaceSummary ? { workspaceSummary: structuredClone(hello.workspaceSummary) } : {}),
       ...(authority ? { executionAuthority: authority } : {}),
       ...(hello.terminal && authority ? { terminalVersion: 1 as const } : {}),
       ...(hello.kind === 'mobile' && mobileMcpSetupCard ? { mobileMcpSetupCard: true as const } : {}),
@@ -180,6 +188,18 @@ export class EndpointRegistry {
     const connection = this.requireConnection(endpointId, connectionId);
     connection.availability = availability;
     connection.lastHeartbeatAt = now;
+  }
+
+  updateWorkspaceSummary(
+    endpointId: string,
+    connectionId: string,
+    workspaceSummary: EndpointWorkspaceSummary,
+    now = Date.now(),
+  ): void {
+    const connection = this.requireConnection(endpointId, connectionId);
+    connection.workspaceSummary = structuredClone(workspaceSummary);
+    connection.lastHeartbeatAt = now;
+    for (const listener of this.changeListeners) listener(endpointId, 'catalog');
   }
 
   get(endpointId: string): EndpointConnectionSnapshot | undefined {

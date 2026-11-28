@@ -1,17 +1,49 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
-import { PersonalFeedbackSchema, PersonalProactivitySettingsSchema, type PersonalFeedback,
-  PersonalStrategyRollbackSchema, type PersonalProactivitySettings, type PersonalProvenanceDetail,
-  type PersonalOneShotDestination, type PersonalOneShotTerminalReason } from '@xopcai/gateway-contract';
+import { PersonalFeedbackSchema, type PersonalFeedback,
+  PersonalStrategyRollbackSchema, type PersonalProvenanceDetail } from '@xopcai/gateway-contract';
 
-import { DurableState } from '../../storage/sqlite/durable-state.js';
 import { createContextEvidence } from '../../storage/sqlite/context-evidence-repository.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 import { getPersonalAgentByConversation } from '../repository.js';
-import { getUserProfileSnapshot } from '../../user-model/profile.js';
 import { isExplicitFollowUp, requestedCheckTime } from './follow-up-request.js';
 import { getOneShotFollowUpDto } from './one-shot-follow-up.js';
+import {
+  getAttention,
+  getAttentionSources,
+  listAttention,
+  sourceFingerprint,
+  userText,
+  type AttentionSource,
+  type AttentionThread,
+  type Outreach,
+  type Wakeup,
+} from './attention-sources.js';
+import {
+  getProactivitySettings,
+  isQuiet,
+  localDay,
+  patchProactivitySettings,
+  reserveModelCall,
+} from './settings.js';
+
+export {
+  getAttention,
+  getAttentionSources,
+  getProactivitySettings,
+  isQuiet,
+  listAttention,
+  localDay,
+  patchProactivitySettings,
+  reserveModelCall,
+  sourceFingerprint,
+  userText,
+  type AttentionSource,
+  type AttentionThread,
+  type Outreach,
+  type Wakeup,
+};
 export {
   getRemainingInferredDailyMessages,
   getUsedInferredDailyMessages,
@@ -21,105 +53,6 @@ export {
   ProactiveDeliveryGovernor,
   proactiveDeliveryGovernor,
 } from './delivery-governor.js';
-
-export interface AttentionThread {
-  id: string; owner_id: string; agent_id: string; conversation_id: string;
-  subject: string; summary: string; kind: 'outcome' | 'discussion' | 'interest';
-  status: 'candidate' | 'active' | 'paused' | 'completed' | 'expired';
-  authority: 'user_explicit' | 'inferred'; task_id: string | null; project_id: string | null;
-  next_check_at: number | null; pause_until: number | null; expires_at: number;
-  last_meaningful_at: number; revision: number; created_at: number; updated_at: number;
-  follow_up_mode: 'recurring' | 'one_shot';
-  wait_id: string | null;
-  destination: PersonalOneShotDestination | null;
-  check_at: number | null;
-  valid_until: number | null;
-  timezone: string | null;
-  contract_key: string | null;
-  session_input_id: string | null;
-  last_checked_at: number | null;
-  last_check_error: string | null;
-  terminal_reason: PersonalOneShotTerminalReason | null;
-}
-export interface AttentionSource {
-  entryId: string; transcriptId: string; conversationId: string; excerpt: string;
-  processingPolicy: string | null; version: string;
-}
-export interface Wakeup {
-  id: string; thread_id: string; trigger_kind: string; source_event_id: string | null;
-  thread_revision: number; lease_token: string | null; attempts: number; expires_at: number;
-}
-export interface Outreach {
-  id: string; wakeup_id: string; thread_id: string; conversation_id: string; origin_transcript_id: string;
-  thread_revision: number; context_revision: number; policy_revision: number; decision: string;
-  reason: string; state: string; text: string | null; provenance_json: string; valid_until: number;
-  message_entry_id: string | null; notified_at: number | null; created_at: number; published_at: number | null;
-  destination: PersonalOneShotDestination; acknowledged_at: number | null;
-}
-
-export function getProactivitySettings(ownerId: string): PersonalProactivitySettings {
-  const saved = new DurableState('personal-proactivity', ownerId).get('settings');
-  const timezone = getUserProfileSnapshot().timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return PersonalProactivitySettingsSchema.parse(saved ?? { timezone });
-}
-export function patchProactivitySettings(ownerId: string, input: PersonalProactivitySettings): PersonalProactivitySettings {
-  return runSqliteWriteTransaction(() => {
-    const current = getProactivitySettings(ownerId);
-    if (input.revision !== current.revision) throw new Error('Proactivity settings changed');
-    const next = PersonalProactivitySettingsSchema.parse({ ...input, revision: current.revision + 1 });
-    new DurableState('personal-proactivity', ownerId).set('settings', next);
-    return next;
-  });
-}
-export function localDay(now: number, timezone: string): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
-}
-export function isQuiet(now: number, settings: PersonalProactivitySettings): boolean {
-  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: settings.timezone, hour: '2-digit', hourCycle: 'h23' }).format(now));
-  const { quietStart: start, quietEnd: end } = settings;
-  return start === end ? false : start < end ? hour >= start && hour < end : hour >= start || hour < end;
-}
-export function reserveModelCall(ownerId: string, now: number): boolean {
-  return runSqliteWriteTransaction(() => {
-    const settings = getProactivitySettings(ownerId);
-    const state = new DurableState<number>('personal-proactivity-budget', ownerId);
-    const key = localDay(now, settings.timezone);
-    const calls = state.get(key) ?? 0;
-    if (calls >= settings.dailyModelCalls) return false;
-    state.set(key, calls + 1);
-    for (const [old] of state.entries()) if (old !== key) state.delete(old);
-    return true;
-  });
-}
-export function getAttention(id: string, ownerId?: string): AttentionThread | undefined {
-  const row = getSqliteDatabase().prepare('SELECT * FROM personal_attention_threads WHERE id = ?').get(id) as unknown as AttentionThread | undefined;
-  return row && (!ownerId || row.owner_id === ownerId) ? row : undefined;
-}
-export function listAttention(conversationId: string): AttentionThread[] {
-  return getSqliteDatabase().prepare('SELECT * FROM personal_attention_threads WHERE conversation_id = ? ORDER BY updated_at DESC LIMIT 30')
-    .all(conversationId) as unknown as AttentionThread[];
-}
-export function getAttentionSources(threadId: string, entryIds?: string[]): AttentionSource[] {
-  if (entryIds && (!entryIds.length || entryIds.length > 12)) return [];
-  return (getSqliteDatabase().prepare(`SELECT s.entry_id, s.transcript_id, s.conversation_id, t.payload_json, e.processing_policy
-    FROM personal_attention_sources s JOIN transcript_entries t ON t.entry_id = s.entry_id
-    JOIN context_evidence e ON e.evidence_id = s.evidence_id
-    JOIN sessions c ON c.conversation_id = s.conversation_id
-    WHERE s.thread_id = ? AND c.active_transcript_id = s.transcript_id AND t.role = 'user'
-      AND COALESCE(json_extract(t.payload_json, '$.metadata.hiddenFromClient'), 0) = 0
-      ${entryIds ? `AND s.entry_id IN (${entryIds.map(() => '?').join(',')})` : ''} ORDER BY t.seq DESC LIMIT 12`)
-    .all(threadId, ...(entryIds ?? [])) as Array<{ entry_id: string; transcript_id: string; conversation_id: string; payload_json: string; processing_policy: string | null }>).
-    map(row => ({ entryId: row.entry_id, transcriptId: row.transcript_id, conversationId: row.conversation_id,
-      excerpt: userText(JSON.parse(row.payload_json)).slice(0, 600), processingPolicy: row.processing_policy,
-      version: createHash('sha256').update(row.payload_json).digest('hex') }));
-}
-export function userText(payload: { content?: unknown }): string {
-  if (typeof payload.content === 'string') return payload.content;
-  return Array.isArray(payload.content) ? payload.content.map(part => part?.type === 'text' ? part.text : '').join('\n') : '';
-}
-export function sourceFingerprint(sources: AttentionSource[]): string {
-  return createHash('sha256').update(JSON.stringify(sources)).digest('hex');
-}
 
 /** Only user transcript rows can establish attention; inferred attention never grants work authorization. */
 export function saveAttention(input: {

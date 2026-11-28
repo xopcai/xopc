@@ -15,5 +15,6 @@ This directory contains long-lived architectural decisions for xopc. ADRs descri
 |---|---|---|
 | [0002](./0002-local-app-platform.md) | Proposed | Model user-created Local Apps as Projects with immutable releases and capability-scoped runtimes |
 | [0003](./0003-execution-environments.md) | Accepted | Use durable execution environments and exclusive bindings for local checkouts and managed Git worktrees |
+| [0004](./0004-cloud-brain-multi-endpoint.md) | Accepted | Decouple the Agent Brain from unified Execution Endpoints across cloud sandboxes, personal devices, and standalone hosts |
 
 ADR number 0001 was used by a historical AgentService decomposition record that is no longer part of the active documentation set. Its number is not reused.

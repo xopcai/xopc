@@ -3,7 +3,7 @@ import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import { resolveStateDir } from '../../config/paths.js';
-import { recordRsiSkillRead } from '../../rsi/telemetry.js';
+import { emitCapabilitySkillRead } from '../../infra/capability-telemetry-hooks.js';
 import { createSkillConfigManager, isSkillEnabled, resolveSkillConfig } from '../skills/config.js';
 import { resolveSkillReadablePath } from '../skills/skill-view-path.js';
 import type { SkillManager } from '../skills/skill-manager.js';
@@ -257,7 +257,7 @@ export function createSkillViewTool(deps: SkillsToolsDeps): AgentTool {
         }
 
         if (truncation.content.trim() && !truncation.firstLineExceedsLimit) {
-          recordRsiSkillRead(skill.name, resolved.absolutePath, raw);
+          emitCapabilitySkillRead(skill.name, resolved.absolutePath, raw);
         }
         return { content: [{ type: 'text', text: outputText }], details: {} };
       } catch (e) {

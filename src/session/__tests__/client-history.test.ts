@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { flattenMessageContent, messagesToClientHistory, transcriptRowsToClientHistory } from '../client-history.js';
+import {
+  findToolCallDetailInMessages,
+  findToolCallDetailInTranscriptRows,
+  flattenMessageContent,
+  messagesToClientHistory,
+  stripToolDetailsFromClientHistory,
+  transcriptRowsToClientHistory,
+} from '../client-history.js';
 import type { TranscriptStoredRow } from '../session-context-for-llm.js';
 import type { Message } from '../types.js';
 
@@ -267,7 +274,7 @@ describe('messagesToClientHistory', () => {
     ]);
   });
 
-  it('merges tool results into assistant toolCalls', () => {
+  it('omits inline tool results/details by default and includes them with includeToolDetails: true', () => {
     const messages: Message[] = [
       {
         role: 'assistant',
@@ -284,14 +291,26 @@ describe('messagesToClientHistory', () => {
         role: 'tool',
         content: [{ type: 'text', text: 'done' }],
         tool_call_id: 'call_1',
+        details: { raw: 'large-body' },
+        isError: false,
       },
     ];
-    const out = messagesToClientHistory(messages);
-    expect(out).toHaveLength(1);
-    expect(out[0]!.role).toBe('assistant');
-    expect(out[0]!.toolCalls?.[0]?.name).toBe('demo');
-    expect(out[0]!.toolCalls?.[0]?.args).toEqual({ x: 1 });
-    expect(out[0]!.toolCalls?.[0]?.result).toBe('done');
+    const stripped = messagesToClientHistory(messages);
+    expect(stripped).toHaveLength(1);
+    expect(stripped[0]!.role).toBe('assistant');
+    expect(stripped[0]!.toolCalls?.[0]).toEqual({
+      id: 'call_1',
+      name: 'demo',
+      args: { x: 1 },
+      hasResult: true,
+      isError: false,
+    });
+    expect('result' in stripped[0]!.toolCalls![0]!).toBe(false);
+    expect('details' in stripped[0]!.toolCalls![0]!).toBe(false);
+
+    const detailed = messagesToClientHistory(messages, { includeToolDetails: true });
+    expect(detailed[0]!.toolCalls?.[0]?.result).toBe('done');
+    expect(detailed[0]!.toolCalls?.[0]?.details).toEqual({ raw: 'large-body' });
   });
 
   it('respects limit on raw messages', () => {
@@ -745,5 +764,93 @@ describe('flattenMessageContent', () => {
     expect(flattenMessageContent([{ type: 'text', text: 'x' }, { type: 'text', text: 'y' }])).toBe(
       'xy',
     );
+  });
+});
+
+describe('stripToolDetailsFromClientHistory and tool call detail lookups', () => {
+  it('strips result and details while preserving hasResult, isError, and sessionHandoff metadata', () => {
+    const rows = [
+      {
+        kind: 'context',
+        text: 'Handed off from main',
+        createdAt: '2026-06-17T00:00:00.000Z',
+        data: {
+          type: 'session_handoff',
+          direction: 'incoming',
+          sourceConversationId: 'src-1',
+          sourceAgentId: 'main',
+          targetConversationId: 'dst-1',
+          targetAgentId: 'reviewer',
+        },
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'tc-1', name: 'exec_command', input: { cmd: 'ls' } }],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'tc-1',
+        toolName: 'exec_command',
+        content: [{ type: 'text', text: 'big-output' }],
+        details: { aggregatedOutput: 'big-output', exitCode: 0 },
+        isError: false,
+      },
+    ] as unknown as TranscriptStoredRow[];
+
+    const full = transcriptRowsToClientHistory(rows);
+    expect(full[0]!.metadata?.sessionHandoff?.sourceAgentId).toBe('main');
+    expect(full[1]!.toolCalls?.[0]?.result).toBe('big-output');
+
+    const stripped = stripToolDetailsFromClientHistory(full);
+    expect(stripped[0]!.metadata?.sessionHandoff?.sourceAgentId).toBe('main');
+    expect(stripped[1]!.toolCalls?.[0]).toEqual({
+      id: 'tc-1',
+      name: 'exec_command',
+      args: { cmd: 'ls' },
+      hasResult: true,
+      isError: false,
+    });
+
+    const viaOpt = transcriptRowsToClientHistory(rows, { includeToolDetails: false });
+    expect(viaOpt[1]!.toolCalls?.[0]).toEqual({
+      id: 'tc-1',
+      name: 'exec_command',
+      args: { cmd: 'ls' },
+      hasResult: true,
+      isError: false,
+    });
+
+    expect(findToolCallDetailInTranscriptRows(rows, 'tc-1')).toEqual({
+      toolCallId: 'tc-1',
+      name: 'exec_command',
+      result: 'big-output',
+      details: { aggregatedOutput: 'big-output', exitCode: 0 },
+      isError: false,
+    });
+    expect(findToolCallDetailInTranscriptRows(rows, 'missing')).toBeNull();
+  });
+
+  it('finds tool call detail in Message[]', () => {
+    const messages: Message[] = [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'tc-msg', name: 'read_file', input: { path: 'a.ts' } }],
+      },
+      {
+        role: 'tool',
+        tool_call_id: 'tc-msg',
+        content: [{ type: 'text', text: 'file body' }],
+        details: { lines: 10 },
+        isError: true,
+      },
+    ];
+    expect(findToolCallDetailInMessages(messages, 'tc-msg')).toEqual({
+      toolCallId: 'tc-msg',
+      name: 'read_file',
+      result: 'file body',
+      details: { lines: 10 },
+      isError: true,
+    });
+    expect(findToolCallDetailInMessages(messages, 'non-existent')).toBeNull();
   });
 });

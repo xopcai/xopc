@@ -7,7 +7,7 @@ import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { personalConversationState } from '../conversation-state.js';
 import { getPersonalAgentByConversation } from '../repository.js';
-import { getProactivitySettings, isQuiet, localDay } from './repository.js';
+import { getProactivitySettings, isQuiet, localDay } from './settings.js';
 
 export const INFERRED_PROACTIVE_MESSAGES_NAMESPACE = 'personal-proactivity-messages';
 

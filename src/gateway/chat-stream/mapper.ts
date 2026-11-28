@@ -1,4 +1,4 @@
-import { readClarificationPresentation } from '@xopcai/gateway-contract';
+import { readClarificationPresentation, secretRequestViewSchema } from '@xopcai/gateway-contract';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { isUserTurnDocument, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
 
@@ -9,6 +9,7 @@ import { stripRuntimeContextFromUserContent } from '../../session/user-message-d
 import { createPetFeedback } from './pet-feedback.js';
 import type { ChatStreamEvent, ChatStreamStatus } from './protocol.js';
 import type { TaskUpdateTrigger } from '../../storage/sqlite/session-input-repository.js';
+import type { ToolOutputHub } from '../../realtime/tool-output-hub.js';
 
 export type RuntimeStreamEvent = EmbeddedStreamEvent | { type: string; [key: string]: unknown };
 
@@ -20,6 +21,8 @@ export interface ChatStreamMapperOptions {
   taskTrigger?: TaskUpdateTrigger;
   /** Public text is visible immediately, independently of tool-call classification. */
   textSurface?: 'conversation';
+  /** Optional bypass hub for high-frequency streaming tool output. */
+  toolOutputHub?: Pick<ToolOutputHub, 'append' | 'finish'>;
 }
 
 type ToolResultEnvelope = { content?: unknown[]; details?: unknown; text?: string };
@@ -150,6 +153,32 @@ export class ChatStreamMapper {
             petFeedback: createPetFeedback('clarify'),
           }),
         ];
+      case 'secret_request': {
+        const parsed = secretRequestViewSchema.safeParse({
+          requestId: event.requestId,
+          conversationId: event.conversationId ?? this.opts.conversationId,
+          runId: event.runId ?? this.opts.runId,
+          toolCallId: event.toolCallId,
+          label: event.label,
+          reason: event.reason,
+          ...(event.url !== undefined ? { url: event.url } : {}),
+          ...(event.placeholder !== undefined ? { placeholder: event.placeholder } : {}),
+          delivery: event.delivery,
+          ...(event.fields !== undefined ? { fields: event.fields } : {}),
+          status: event.status,
+          supportsReference: Boolean(event.supportsReference),
+          createdAt: event.createdAt,
+          updatedAt: event.updatedAt,
+          ...(event.expiresAt !== undefined ? { expiresAt: event.expiresAt } : {}),
+        });
+        if (!parsed.success) return [];
+        return [
+          this.make('secret_request', {
+            ...parsed.data,
+            petFeedback: createPetFeedback('clarify'),
+          }),
+        ];
+      }
       case 'turn_outcome': {
         const outcome = parseTurnOutcome(event.outcome);
         return outcome ? [this.make('turn_outcome', outcome)] : [];
@@ -338,9 +367,23 @@ export class ChatStreamMapper {
     if (!toolCallId) return [];
     const messageId = this.toolCallToMessageId.get(toolCallId) ?? this.ensureAssistantMessageId();
     const partial = event.partialResult;
+    const partialRec = asRecord(partial);
     const details = extractDetails(partial);
-    const textDelta = extractText(partial);
+    const textDelta = extractText(partial)
+      ?? (partialRec
+        ? extractText(partialRec.content) ?? (typeof partialRec.text === 'string' ? partialRec.text : undefined)
+        : undefined);
     const toolName = String(event.toolName ?? 'unknown');
+    if (this.opts.toolOutputHub) {
+      const rec = asRecord(details);
+      const chunk = toolName === 'exec_command' && rec?.kind === 'command_output_delta'
+        ? (typeof rec.delta === 'string' ? rec.delta : '')
+        : (textDelta ?? (typeof rec?.delta === 'string' ? rec.delta : typeof rec?.text === 'string' ? rec.text : ''));
+      if (chunk) {
+        this.opts.toolOutputHub.append({ runId: this.opts.runId, toolCallId, chunk });
+      }
+      return [];
+    }
     const events: ChatStreamEvent[] = [
       this.make('tool_update', {
         ...toolExecutionMetadata(event),
@@ -371,6 +414,19 @@ export class ChatStreamMapper {
     const fullResult = normalizeToolResult(event.result);
     const result = boundRealtimeToolResult(fullResult);
     const toolName = String(event.toolName ?? 'unknown');
+    if (this.opts.toolOutputHub) {
+      const resultDetails = asRecord(fullResult?.details);
+      const finalOutput = fullResult?.text
+        ?? (typeof resultDetails?.aggregatedOutput === 'string' ? resultDetails.aggregatedOutput : undefined)
+        ?? extractText(fullResult?.content);
+      this.opts.toolOutputHub.finish({
+        runId: this.opts.runId,
+        toolCallId,
+        finalOutput,
+        truncated: resultDetails?.truncated === true,
+        isError: Boolean(event.isError),
+      });
+    }
     const events: ChatStreamEvent[] = [
       this.make('tool_end', {
         ...toolExecutionMetadata(event),

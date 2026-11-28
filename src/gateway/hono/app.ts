@@ -48,6 +48,8 @@ import { registerPublicGatewayRoutes } from './routes/public-gateway.js';
 import { registerPublicLocalAppPreviewRoutes } from './routes/local-apps.js';
 import { registerPublicHtmlPreviewRoute } from './routes/html-preview.js';
 import { registerDeviceAuthPublicRoutes } from './routes/devices.js';
+import { registerPublicEndpointArtifactRoutes } from './routes/endpoint-artifacts.js';
+import { SANDBOX_ARTIFACT_MAX_BYTES } from '../../endpoint-tools/artifact-broker.js';
 import { resetLazyRouteBundlesForTests } from './routes/lazy-fallback.js';
 import { prewarmStaticUiCache } from './lib/static-ui.js';
 import { registerSiteShareMiddleware } from '../../share/site-share-router.js';
@@ -313,10 +315,14 @@ export function createHonoApp(config: HonoAppConfig): Hono {
       || (c.req.method === 'PATCH' && /^\/api\/sessions\/[^/]+\/inputs\/[^/]+$/.test(c.req.path));
     const isEndpointUpload = c.req.method === 'POST'
       && /^\/api\/endpoint-tools\/invocations\/[^/]+\/files$/.test(c.req.path);
+    const isPresignedArtifactUpload = c.req.method === 'PUT'
+      && /^\/api\/endpoint-artifacts\/presigned\/[^/]+$/.test(c.req.path);
     const isVideoUpload = c.req.method === 'POST' && /^\/api\/video-generation\/sessions\/[^/]+\/jobs$/.test(c.req.path);
     const maxSize = c.req.path === MCP_BRIDGE_PATH
       // A 2M-character note can occupy 12MB after JSON escaping.
       ? 16 * 1024 * 1024
+      : isPresignedArtifactUpload
+      ? SANDBOX_ARTIFACT_MAX_BYTES
       : isVideoUpload
       ? VIDEO_IMAGE_MAX_BYTES + 64 * 1024
       : isEndpointUpload
@@ -347,6 +353,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
 
   registerPublicGatewayRoutes(app, service);
   registerPublicHtmlPreviewRoute(app);
+  registerPublicEndpointArtifactRoutes(app, service);
   registerDeviceAuthPublicRoutes(app, {
     onDesktopExecutionStopped: deviceId => service.realtime.disconnectPrincipal(deviceId),
     getTrustedProxyContext: () => ({

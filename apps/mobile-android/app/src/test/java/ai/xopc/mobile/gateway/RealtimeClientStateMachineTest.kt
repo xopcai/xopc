@@ -1,0 +1,850 @@
+package ai.xopc.mobile.gateway
+
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RealtimeClientStateMachineTest {
+  private class FakeWebSocket(
+    private val request: Request,
+    private val listener: WebSocketListener,
+  ) : WebSocket {
+    val sentFrames = CopyOnWriteArrayList<JSONObject>()
+    @Volatile var closed = false
+    @Volatile var closeCode: Int? = null
+    @Volatile var closeReason: String? = null
+
+    override fun request(): Request = request
+    override fun queueSize(): Long = 0L
+    override fun send(text: String): Boolean {
+      if (closed) return false
+      sentFrames.add(JSONObject(text))
+      return true
+    }
+    override fun send(bytes: ByteString): Boolean = !closed
+    override fun close(code: Int, reason: String?): Boolean {
+      if (closed) return false
+      closed = true
+      closeCode = code
+      closeReason = reason
+      listener.onClosed(this, code, reason ?: "")
+      return true
+    }
+    override fun cancel() {
+      closed = true
+    }
+
+    fun emitOpen() {
+      listener.onOpen(this, mockResponse(request))
+    }
+
+    fun emitServerFrame(kind: String, payload: JSONObject) {
+      val frame = JSONObject()
+        .put("protocolVersion", 2)
+        .put("messageId", UUID.randomUUID().toString())
+        .put("kind", kind)
+        .put("sentAt", 1000L)
+        .put("payload", payload)
+      listener.onMessage(this, frame.toString())
+    }
+
+    fun emitReady(
+      endpointId: String = "android:dev-1",
+      foregroundTimeoutMs: Long = 45_000L,
+      backgroundTimeoutMs: Long = 120_000L,
+    ) {
+      emitServerFrame(
+        "realtime.ready",
+        JSONObject()
+          .put("connectionId", UUID.randomUUID().toString())
+          .put("heartbeatIntervalMs", 15_000)
+          .put("heartbeatTimeoutMs", foregroundTimeoutMs)
+          .put("backgroundHeartbeatTimeoutMs", backgroundTimeoutMs)
+          .put("negotiatedCapabilities", JSONArray().put("endpoint.tools.v3"))
+          .put(
+            "endpoint",
+            JSONObject()
+              .put("endpointId", endpointId)
+              .put("turnToken", "t".repeat(32)),
+          ),
+      )
+    }
+
+    fun emitPong() {
+      emitServerFrame("realtime.pong", JSONObject())
+    }
+
+    fun emitSubscribed(topic: String, cursor: Long) {
+      emitServerFrame("realtime.subscribed", JSONObject().put("topic", topic).put("cursor", cursor))
+    }
+
+    fun emitError(code: String, message: String, topic: String? = null) {
+      val payload = JSONObject().put("code", code).put("message", message)
+      if (topic != null) payload.put("topic", topic)
+      emitServerFrame("realtime.error", payload)
+    }
+
+    fun emitGap(topic: String, requestedSeq: Long, earliestSeq: Long, recoverable: Boolean) {
+      emitServerFrame(
+        "realtime.gap",
+        JSONObject()
+          .put("topic", topic)
+          .put("requestedSeq", requestedSeq)
+          .put("earliestSeq", earliestSeq)
+          .put("recoverable", recoverable),
+      )
+    }
+
+    fun emitRunDelta(
+      runId: String,
+      conversationId: String,
+      seq: Long,
+      delta: String,
+      offset: Int = 0,
+      messageId: String = "msg-1",
+    ) {
+      emitServerFrame(
+        "realtime.event",
+        JSONObject()
+          .put("topic", "run:$runId")
+          .put("seq", seq)
+          .put("event", "assistant_delta")
+          .put(
+            "data",
+            JSONObject()
+              .put("runId", runId)
+              .put("conversationId", conversationId)
+              .put(
+                "payload",
+                JSONObject()
+                  .put("messageId", messageId)
+                  .put("delta", delta)
+                  .put("offset", offset),
+              ),
+          ),
+      )
+    }
+
+    fun emitSessionInvalidation(seq: Long) {
+      emitServerFrame(
+        "realtime.event",
+        JSONObject()
+          .put("topic", "sessions")
+          .put("seq", seq)
+          .put("event", "session.updated")
+          .put("data", JSONObject()),
+      )
+    }
+
+    fun simulateDrop(code: Int = 1006, reason: String = "drop") {
+      closed = true
+      listener.onClosed(this, code, reason)
+    }
+
+    fun simulateFailure(t: Throwable = IOException("reset")) {
+      closed = true
+      listener.onFailure(this, t, null)
+    }
+
+    fun countSent(kind: String): Int = sentFrames.count { it.optString("kind") == kind }
+
+    companion object {
+      private fun mockResponse(request: Request): Response = Response.Builder()
+        .request(request)
+        .protocol(okhttp3.Protocol.HTTP_1_1)
+        .code(101)
+        .message("Switching Protocols")
+        .build()
+    }
+  }
+
+  private class FakeGatewayAdapter(
+    var origin: String = "https://gw.xopc.ai",
+  ) : RealtimeGatewayAdapter {
+    var profile: GatewayProfile? = GatewayProfile(
+      gatewayId = "11111111-1111-1111-1111-111111111111",
+      name = "Test GW",
+      gatewayPublicKey = "pub",
+      deviceId = "dev-1",
+      routes = listOf(GatewayRoute("r1", "custom-https", origin)),
+      activeRouteId = "r1",
+    )
+    var healthError: Throwable? = null
+    var healthCallCount = 0
+    var ticketError: Throwable? = null
+    var ticketPayloadOverride: JSONObject? = null
+    var compatError: Throwable? = null
+
+    override fun currentProfile(): GatewayProfile? = profile
+    override fun activeVerifiedOrigin(): String = origin
+    override fun connectionProof(origin: String, path: String, ticket: String): String = "proof"
+    override fun request(path: String, method: String, body: String, expectedGatewayId: String?): String {
+      return when {
+        path == "/api/health" -> {
+          healthCallCount++
+          healthError?.let { throw it }
+          JSONObject().put("ok", true).put("clarificationVersions", JSONArray().put(2)).toString()
+        }
+        path == "/api/endpoint-tools/compatibility" -> {
+          compatError?.let { throw it }
+          JSONObject().put("ok", true).put("payload", JSONObject()).toString()
+        }
+        path == "/api/endpoint-tools/principals" -> {
+          JSONObject().put("ok", true).toString()
+        }
+        path == "/api/realtime/tickets" -> {
+          ticketError?.let { throw it }
+          val payload = ticketPayloadOverride ?: JSONObject()
+            .put("ticket", "t".repeat(40))
+            .put(
+              "realtime",
+              JSONObject()
+                .put("minVersion", 2)
+                .put("maxVersion", 2)
+                .put("capabilities", JSONArray().put("endpoint.tools.v3")),
+            )
+          JSONObject().put("ok", true).put("payload", payload).toString()
+        }
+        else -> JSONObject().put("ok", true).toString()
+      }
+    }
+  }
+
+  private class TestHarness(
+    scope: TestScope,
+    origin: String = "https://gw.xopc.ai",
+    var randomValue: Double = 0.0,
+  ) {
+    val dispatcher = StandardTestDispatcher(scope.testScheduler)
+    val gateway = FakeGatewayAdapter(origin)
+    val sockets = CopyOnWriteArrayList<FakeWebSocket>()
+    val statusLog = CopyOnWriteArrayList<String>()
+    val transportLog = CopyOnWriteArrayList<TransportStateSnapshot>()
+    val subscriptionLog = CopyOnWriteArrayList<Map<String, TopicSubscriptionState>>()
+    var verifiedCount = 0
+
+    val client = RealtimeClient(
+      hostGateway = gateway,
+      webSocketFactory = WebSocket.Factory { request, listener ->
+        FakeWebSocket(request, listener).also { sockets.add(it) }
+      },
+      deviceTools = null,
+      identityPublicKeyDer = { "der" },
+      signPayload = { "sig" },
+      ioDispatcher = dispatcher,
+      clockMs = { scope.testScheduler.currentTime },
+      randomUnit = { randomValue },
+      isAppForeground = { true },
+      cancelDeviceInvocations = {},
+      helloTimeoutMs = 5_000L,
+      publishEnvironmentEnabled = false,
+    )
+
+    fun start(
+      scope: TestScope,
+      onRunEvent: (RunStreamEvent) -> Boolean = { true },
+      onTopicEventApplied: (String, String, JSONObject?) -> Boolean = { _, _, _ -> true },
+      hasCachedData: (String) -> Boolean = { false },
+    ) = scope.launch(dispatcher) {
+      client.run(
+        onState = { statusLog.add(it) },
+        onInvalidation = {},
+        onRunEvent = onRunEvent,
+        onTransportState = { transportLog.add(it) },
+        onSubscriptionState = { subscriptionLog.add(it) },
+        onConnectionVerified = { verifiedCount++ },
+        onTopicEventApplied = onTopicEventApplied,
+        hasCachedData = hasCachedData,
+      )
+    }
+
+    fun latestSocket(): FakeWebSocket = sockets.last()
+  }
+
+  @Test
+  fun firstEstablishedSessionLossRetriesIn125To250MsThenBacksOffWithJitter() = runTest {
+    val h = TestHarness(this, randomValue = 0.0)
+    val job = h.start(this)
+    runCurrent()
+
+    assertEquals(1, h.sockets.size)
+    val gen1 = h.client.generation()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+
+    // Drop quickly (< 30s): first loss uses 125..250ms (randomValue = 0.0 -> 125ms).
+    h.latestSocket().simulateDrop()
+    runCurrent()
+    val firstBackoff = h.transportLog.last { it.phase == TransportPhase.BACKOFF }
+    assertEquals(125L, firstBackoff.retryAtMs!! - testScheduler.currentTime)
+
+    advanceTimeBy(124L)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+
+    advanceTimeBy(1L)
+    runCurrent()
+    assertEquals(2, h.sockets.size)
+    assertTrue(h.client.generation() > gen1)
+
+    // Fail before ready (failureCount = 1, randomValue = 1.0 -> ceiling 4_000ms).
+    h.randomValue = 1.0
+    h.latestSocket().simulateFailure()
+    runCurrent()
+    val secondBackoff = h.transportLog.last { it.phase == TransportPhase.BACKOFF }
+    assertEquals(4_000L, secondBackoff.retryAtMs!! - testScheduler.currentTime)
+
+    job.cancel()
+  }
+
+  @Test
+  fun backoffResetsOnlyAfter30SecondsContinuousConnectedUptime() = runTest {
+    val h = TestHarness(this, randomValue = 0.0)
+    val job = h.start(this)
+    runCurrent()
+
+    // Attempt 1 connects, drops at 10s (NOT stable -> failureCount becomes 1).
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    advanceTimeBy(10_000L)
+    h.latestSocket().simulateDrop()
+    runCurrent()
+    assertEquals(125L, h.transportLog.last { it.phase == TransportPhase.BACKOFF }.retryAtMs!! - testScheduler.currentTime)
+
+    advanceTimeBy(125L)
+    runCurrent()
+
+    // Attempt 2 connects, drops at 29s (< 30s -> failureCount is still 1, NOT reset).
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    advanceTimeBy(29_000L)
+    h.latestSocket().simulateDrop()
+    runCurrent()
+    val backoffAt29s = h.transportLog.last { it.phase == TransportPhase.BACKOFF }
+    assertEquals(2_000L, backoffAt29s.retryAtMs!! - testScheduler.currentTime)
+
+    advanceTimeBy(2_000L)
+    runCurrent()
+
+    // Attempt 3 connects and stays connected >= 30s -> stability reset triggers!
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    advanceTimeBy(30_000L)
+    runCurrent()
+    h.latestSocket().simulateDrop()
+    runCurrent()
+    val backoffAfter30s = h.transportLog.last { it.phase == TransportPhase.BACKOFF }
+    assertEquals(125L, backoffAfter30s.retryAtMs!! - testScheduler.currentTime)
+
+    job.cancel()
+  }
+
+  @Test
+  fun parksInBlockedOnAuthAndUpdateErrorsUntilExplicitWakeup() = runTest {
+    val h = TestHarness(this)
+    h.gateway.compatError = GatewayHttpException(401, "UNAUTHORIZED")
+    val job = h.start(this)
+    runCurrent()
+
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.AUTHENTICATION, h.client.transportState().blockedReason)
+    assertEquals(0, h.sockets.size)
+
+    // No retry timers fire even after a long wait or APPLICATION_ACTIVE.
+    advanceTimeBy(600_000L)
+    runCurrent()
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE)
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(0, h.sockets.size)
+
+    // CREDENTIALS_CHANGED wakes BLOCKED and connects.
+    h.gateway.compatError = null
+    h.client.onWakeup(WakeupReason.CREDENTIALS_CHANGED)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+
+    // WS close 4409 parks in BLOCKED(UNSUPPORTED) until RetryNow.
+    h.latestSocket().simulateDrop(code = 4409, reason = "upgrade")
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.UNSUPPORTED, h.client.transportState().blockedReason)
+
+    advanceTimeBy(600_000L)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+
+    h.client.retryNow()
+    runCurrent()
+    assertEquals(2, h.sockets.size)
+
+    job.cancel()
+  }
+
+  @Test
+  fun remoteOfflineParksWhileLoopbackOfflineMapsToUnknownAndProbes() = runTest {
+    // Remote offline parks without connecting.
+    val remote = TestHarness(this, origin = "https://gw.xopc.ai")
+    remote.client.onNetworkChanged(NetworkStatus.OFFLINE)
+    val remoteJob = remote.start(this)
+    runCurrent()
+    assertEquals(TransportPhase.OFFLINE, remote.client.transportState().phase)
+    assertEquals("network_offline", remote.statusLog.last())
+    assertEquals(0, remote.sockets.size)
+    remoteJob.cancel()
+
+    // Loopback offline maps to UNKNOWN and connects.
+    val loopback = TestHarness(this, origin = "https://127.0.0.1:8443")
+    loopback.client.onNetworkChanged(NetworkStatus.OFFLINE)
+    val loopbackJob = loopback.start(this)
+    runCurrent()
+    assertEquals(1, loopback.sockets.size)
+    assertEquals(NetworkStatus.UNKNOWN, loopback.client.transportState().network)
+    loopback.latestSocket().emitOpen()
+    loopback.latestSocket().emitReady()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, loopback.client.transportState().phase)
+    loopbackJob.cancel()
+  }
+
+  @Test
+  fun applicationActiveProbe15sToleratesOneMissAndReplacesOnSecondMiss() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    val gen1 = h.client.generation()
+
+    // Send APPLICATION_ACTIVE -> sends ping #1, waits 15s, tolerates 1 miss and sends ping #2.
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE)
+    runCurrent()
+    assertEquals(1, h.latestSocket().countSent("realtime.ping"))
+
+    advanceTimeBy(15_000L)
+    runCurrent()
+    // Still same socket & generation; retry ping sent (alongside optional periodic heartbeat)!
+    assertEquals(gen1, h.client.generation())
+    assertTrue(h.client.isSocketOpen())
+    assertTrue(h.latestSocket().countSent("realtime.ping") >= 2)
+
+    // Pong arrives on retry -> stays connected on same socket!
+    h.latestSocket().emitPong()
+    runCurrent()
+    assertEquals(gen1, h.client.generation())
+    assertEquals(1, h.verifiedCount)
+    assertEquals(1, h.sockets.size)
+
+    // Now probe again and miss BOTH pings -> replaces socket after 2 * 15s = 30s.
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE)
+    runCurrent()
+    advanceTimeBy(15_000L)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+    advanceTimeBy(15_000L)
+    runCurrent()
+    assertEquals(2, h.sockets.size)
+    assertTrue(h.client.generation() > gen1)
+
+    job.cancel()
+  }
+
+  @Test
+  fun applicationActiveLongUses1500msProbeTimeoutAndSilentSocketCheck() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    val gen1 = h.client.generation()
+
+    // Host health fails during the probe so silent-socket check doesn't short-circuit before 1500ms.
+    h.gateway.healthError = IOException("timeout")
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE_LONG)
+    runCurrent()
+    advanceTimeBy(1_499L)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+    assertEquals(gen1, h.client.generation())
+
+    // Allow the replacement connection's /api/health to succeed right at the 1500ms timeout.
+    h.gateway.healthError = null
+    advanceTimeBy(1L)
+    runCurrent()
+    assertEquals(2, h.sockets.size)
+    assertTrue(h.client.generation() > gen1)
+
+    job.cancel()
+  }
+
+  @Test
+  fun silentSocketCheckReplacesDeadSocketAt500msOnLanAndEnforces2500msFloorOnRemote() = runTest {
+    // LAN: replaces at 500ms when /api/health answers and WS has 0 inbound frames.
+    val lan = TestHarness(this, origin = "https://192.168.1.10:8443")
+    val lanJob = lan.start(this)
+    runCurrent()
+    lan.latestSocket().emitOpen()
+    lan.latestSocket().emitReady()
+    runCurrent()
+
+    lan.client.retryNow()
+    runCurrent()
+    advanceTimeBy(499L)
+    runCurrent()
+    assertEquals(1, lan.sockets.size)
+    advanceTimeBy(1L)
+    runCurrent()
+    assertEquals(2, lan.sockets.size)
+    lanJob.cancel()
+
+    // Remote: enforces 2500ms silence floor even when /api/health answers at 500ms.
+    val remote = TestHarness(this, origin = "https://gw.xopc.ai")
+    val remoteJob = remote.start(this)
+    runCurrent()
+    remote.latestSocket().emitOpen()
+    remote.latestSocket().emitReady()
+    runCurrent()
+
+    remote.client.retryNow()
+    runCurrent()
+    advanceTimeBy(500L)
+    runCurrent()
+    assertEquals(1, remote.sockets.size)
+    advanceTimeBy(1_999L)
+    runCurrent()
+    assertEquals(1, remote.sockets.size)
+    advanceTimeBy(1L)
+    runCurrent()
+    assertEquals(2, remote.sockets.size)
+    remoteJob.cancel()
+  }
+
+  @Test
+  fun networkOfflineProbesLiveSocketAndFailedHealthCheckNeverTearsDownHealthySocket() = runTest {
+    val h = TestHarness(this, origin = "https://192.168.1.10:8443")
+    val job = h.start(this)
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    val gen1 = h.client.generation()
+
+    // /api/health fails while probing on NetworkChanged(OFFLINE).
+    h.gateway.healthError = IOException("health failed")
+    h.client.onNetworkChanged(NetworkStatus.OFFLINE)
+    runCurrent()
+    advanceTimeBy(1_000L)
+    runCurrent()
+    // Healthy socket is STILL open despite /api/health failure!
+    assertEquals(gen1, h.client.generation())
+    assertTrue(h.client.isSocketOpen())
+
+    // Pong arrives -> probe succeeds -> healthy socket remains open!
+    h.latestSocket().emitPong()
+    runCurrent()
+    assertEquals(gen1, h.client.generation())
+    assertEquals(1, h.sockets.size)
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+
+    // HTTP credentials-changed wakeup also leaves healthy WS open.
+    h.client.onWakeup(WakeupReason.CREDENTIALS_CHANGED)
+    runCurrent()
+    assertEquals(gen1, h.client.generation())
+    assertEquals(1, h.sockets.size)
+
+    job.cancel()
+  }
+
+  @Test
+  fun transportConnectedSeparatesFromSubscriptionSyncStateOnSubscribedErrorAndGap() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this, hasCachedData = { it == "sessions" })
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertEquals(SubscriptionSyncState.SYNCHRONIZING, h.client.topicState("sessions")?.syncState)
+
+    h.latestSocket().emitSubscribed("sessions", cursor = 12L)
+    runCurrent()
+    assertEquals(SubscriptionSyncState.LIVE, h.client.topicState("sessions")?.syncState)
+    assertEquals(12L, h.client.topicState("sessions")?.cursor)
+
+    // Topic error transitions topic to CACHED without tearing down healthy transport!
+    h.latestSocket().emitError("FORBIDDEN_TOPIC", "Topic is not available: sessions", topic = "sessions")
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertEquals("connected", h.statusLog.last())
+    assertTrue(h.client.isSocketOpen())
+    assertEquals(SubscriptionSyncState.CACHED, h.client.topicState("sessions")?.syncState)
+    assertEquals("FORBIDDEN_TOPIC", h.client.topicState("sessions")?.lastError)
+
+    // Unrecoverable gap on run topic without cache transitions to EMPTY while transport stays CONNECTED.
+    h.client.watchRun("run-1")
+    h.latestSocket().emitSubscribed("run:run-1", cursor = 4L)
+    runCurrent()
+    assertEquals(SubscriptionSyncState.LIVE, h.client.topicState("run:run-1")?.syncState)
+
+    h.latestSocket().emitGap("run:run-1", requestedSeq = 4L, earliestSeq = 10L, recoverable = false)
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+    assertEquals(SubscriptionSyncState.EMPTY, h.client.topicState("run:run-1")?.syncState)
+    assertEquals("REALTIME_GAP", h.client.topicState("run:run-1")?.lastError)
+
+    job.cancel()
+  }
+
+  @Test
+  fun atomicCursorCommitAdvancesOnlyWhenApplyReturnsTrueForActiveOwner() = runTest {
+    var acceptRunEvent = false
+    var throwOnRunEvent = false
+    var acceptTopicEvent = false
+    lateinit var clientRef: RealtimeClient
+
+    val h = TestHarness(this)
+    clientRef = h.client
+    val job = h.start(
+      this,
+      onRunEvent = { event ->
+        if (throwOnRunEvent) throw IllegalStateException("apply failed")
+        if (event.delta == "supersede") {
+          clientRef.watchRun("run-other")
+        }
+        acceptRunEvent
+      },
+      onTopicEventApplied = { _, _, _ -> acceptTopicEvent },
+    )
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    h.latestSocket().emitSubscribed("sessions", cursor = 1L)
+    h.client.watchRun("run-1")
+    h.latestSocket().emitSubscribed("run:run-1", cursor = 1L)
+    runCurrent()
+
+    // 1. Parse failure -> does NOT advance cursor.
+    h.latestSocket().emitServerFrame(
+      "realtime.event",
+      JSONObject()
+        .put("topic", "run:run-1")
+        .put("seq", 2L)
+        .put("event", "assistant_delta")
+        .put("data", JSONObject().put("runId", "wrong-run").put("conversationId", "c1").put("payload", JSONObject())),
+    )
+    runCurrent()
+    assertEquals(1L, h.client.watchedRunSequence())
+    assertEquals(1L, h.client.topicState("run:run-1")?.cursor)
+
+    // 2. onRunEvent returns false -> does NOT advance cursor.
+    acceptRunEvent = false
+    h.latestSocket().emitRunDelta("run-1", "c1", seq = 2L, delta = "hello")
+    runCurrent()
+    assertEquals(1L, h.client.watchedRunSequence())
+    assertEquals(1L, h.client.topicState("run:run-1")?.cursor)
+
+    // 3. onRunEvent throws -> does NOT advance cursor and keeps socket open.
+    throwOnRunEvent = true
+    h.latestSocket().emitRunDelta("run-1", "c1", seq = 3L, delta = "boom")
+    runCurrent()
+    assertEquals(1L, h.client.watchedRunSequence())
+    assertEquals(1L, h.client.topicState("run:run-1")?.cursor)
+    assertTrue(h.client.isSocketOpen())
+
+    // 4. Superseded subscription generation during onRunEvent -> does NOT advance old or new cursor!
+    throwOnRunEvent = false
+    acceptRunEvent = true
+    h.latestSocket().emitRunDelta("run-1", "c1", seq = 4L, delta = "supersede")
+    runCurrent()
+    assertEquals(0L, h.client.watchedRunSequence())
+    assertEquals(0L, h.client.topicState("run:run-other")?.cursor)
+
+    // 5. Accepted event for active owner commits atomically.
+    h.client.watchRun("run-2")
+    h.latestSocket().emitSubscribed("run:run-2", cursor = 1L)
+    runCurrent()
+    h.latestSocket().emitRunDelta("run-2", "c1", seq = 5L, delta = "ok")
+    runCurrent()
+    assertEquals(5L, h.client.watchedRunSequence())
+    assertEquals(5L, h.client.topicState("run:run-2")?.cursor)
+
+    // 6. Sessions topic cursor also respects atomic commit.
+    acceptTopicEvent = false
+    h.latestSocket().emitSessionInvalidation(seq = 10L)
+    runCurrent()
+    assertEquals(1L, h.client.topicState("sessions")?.cursor)
+
+    acceptTopicEvent = true
+    h.latestSocket().emitSessionInvalidation(seq = 10L)
+    runCurrent()
+    assertEquals(10L, h.client.topicState("sessions")?.cursor)
+
+    job.cancel()
+  }
+
+  @Test
+  fun blockedAuthenticationStaysParkedAcrossNetworkChangedOnlineUntilCredentialsChanged() = runTest {
+    val h = TestHarness(this)
+    h.gateway.compatError = GatewayHttpException(401, "UNAUTHORIZED")
+    val job = h.start(this)
+    runCurrent()
+
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.AUTHENTICATION, h.client.transportState().blockedReason)
+    assertEquals(0, h.sockets.size)
+
+    // Passive NetworkChanged(ONLINE) updates reported network but keeps BLOCKED(AUTHENTICATION) parked.
+    h.gateway.compatError = null
+    h.client.onNetworkChanged(NetworkStatus.ONLINE)
+    runCurrent()
+    advanceTimeBy(60_000L)
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.AUTHENTICATION, h.client.transportState().blockedReason)
+    assertEquals(NetworkStatus.ONLINE, h.client.transportState().network)
+    assertEquals(0, h.sockets.size)
+
+    // CREDENTIALS_CHANGED wakes BLOCKED(AUTHENTICATION) and connects.
+    h.client.onWakeup(WakeupReason.CREDENTIALS_CHANGED)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+
+    job.cancel()
+  }
+
+  @Test
+  fun blockedUnsupportedAndConfigurationStayParkedOnCredentialsChanged() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+
+    // WS close 4409 -> BLOCKED(UNSUPPORTED).
+    h.latestSocket().simulateDrop(code = 4409, reason = "upgrade")
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.UNSUPPORTED, h.client.transportState().blockedReason)
+
+    h.client.onWakeup(WakeupReason.CREDENTIALS_CHANGED)
+    h.client.onNetworkChanged(NetworkStatus.ONLINE)
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.UNSUPPORTED, h.client.transportState().blockedReason)
+    assertEquals(1, h.sockets.size)
+
+    // RetryNow clears UNSUPPORTED and connects socket 2.
+    h.client.retryNow()
+    runCurrent()
+    assertEquals(2, h.sockets.size)
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+
+    // WS close 4400 -> BLOCKED(CONFIGURATION).
+    h.latestSocket().simulateDrop(code = 4400, reason = "bad config")
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.CONFIGURATION, h.client.transportState().blockedReason)
+
+    h.client.onWakeup(WakeupReason.CREDENTIALS_CHANGED)
+    runCurrent()
+    assertEquals(TransportPhase.BLOCKED, h.client.transportState().phase)
+    assertEquals(BlockedReason.CONFIGURATION, h.client.transportState().blockedReason)
+    assertEquals(2, h.sockets.size)
+
+    job.cancel()
+  }
+
+  @Test
+  fun applicationActiveEscalatedByNetworkOfflineAndSilentHealth200ReplacesSocket() = runTest {
+    val h = TestHarness(this, origin = "https://gw.xopc.ai")
+    val job = h.start(this)
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    val gen1 = h.client.generation()
+
+    // Start APPLICATION_ACTIVE probe, then escalate with NetworkChanged(OFFLINE).
+    h.client.onWakeup(WakeupReason.APPLICATION_ACTIVE)
+    runCurrent()
+    h.client.onNetworkChanged(NetworkStatus.OFFLINE)
+    runCurrent()
+
+    // Advance past SILENT_SOCKET_CHECK_AFTER_MS (500ms) + REMOTE_SILENT_SOCKET_AFTER_MS (2500ms).
+    advanceTimeBy(2_499L)
+    runCurrent()
+    assertEquals(1, h.sockets.size)
+
+    advanceTimeBy(1L)
+    runCurrent()
+    // /api/health returned 200 with 0 WS frames -> SILENT -> replaces socket immediately (not OFFLINE).
+    assertEquals(2, h.sockets.size)
+    assertTrue(h.client.generation() > gen1)
+
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+    assertEquals(TransportPhase.CONNECTED, h.client.transportState().phase)
+
+    job.cancel()
+  }
+
+  @Test
+  fun staleSubscribedAfterUnsubscribeDoesNotResurrectZombieTopic() = runTest {
+    val h = TestHarness(this)
+    val job = h.start(this)
+    runCurrent()
+    h.latestSocket().emitOpen()
+    h.latestSocket().emitReady()
+    runCurrent()
+
+    h.client.watchRun("run-zombie")
+    h.client.watchRun(null)
+    h.latestSocket().emitSubscribed("run:run-zombie", cursor = 50L)
+    runCurrent()
+
+    assertNull(h.client.topicState("run:run-zombie"))
+
+    job.cancel()
+  }
+}

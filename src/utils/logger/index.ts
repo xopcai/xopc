@@ -8,6 +8,7 @@
  * - Graceful shutdown
  */
 
+import { format } from 'node:util';
 import pino from 'pino';
 import type { Logger as PinoLogger } from 'pino';
 import type { LogLevel, LogContext, ContextualLogger } from './types.js';
@@ -19,7 +20,12 @@ import { incrementStats, getRuntimeLogStats } from './stats.js';
 import { isLoggerShuttingDown, flushAndClose, setShuttingDown } from './shutdown.js';
 import { rotateLogs, cleanOldLogs } from './rotation.js';
 import { getAsyncLogContext, getAsyncLogCorrelationKeys, mergeContext } from './context.js';
-import { redactLogRecord } from './redact.js';
+import {
+  isLogRedactionEnabled,
+  redactLogRecord,
+  redactObject,
+  redactSensitiveInfo,
+} from './redact.js';
 import { PACKAGE_VERSION } from '../../package-version.js';
 
 // ============================================
@@ -90,6 +96,36 @@ const pinoOptions: pino.LoggerOptions = {
       return redactLogRecord(object as Record<string, unknown>);
     },
   },
+  hooks: {
+    logMethod(args, method) {
+      if (!isLogRedactionEnabled() || args.length === 0) {
+        return method.apply(this, args as Parameters<pino.LogFn>);
+      }
+      const [first, second, ...rest] = args;
+      if (typeof first === 'string') {
+        const formatted = args.length > 1 ? format(first, ...args.slice(1)) : first;
+        return method.call(this, redactSensitiveInfo(formatted));
+      }
+      if (first instanceof Error && (args.length === 1 || second === undefined)) {
+        return method.call(this, first, redactSensitiveInfo(first.message));
+      }
+      if (args.length >= 2 && typeof second === 'string') {
+        const formatted = args.length > 2 ? format(second, ...rest) : second;
+        return method.call(this, first, redactSensitiveInfo(formatted));
+      }
+      if (args.length === 1) {
+        return method.call(this, first);
+      }
+      const sanitizedRest = args.slice(1).map((arg) =>
+        typeof arg === 'string'
+          ? redactSensitiveInfo(arg)
+          : arg && typeof arg === 'object'
+            ? redactObject(arg)
+            : arg,
+      );
+      return method.apply(this, [first, ...sanitizedRest] as Parameters<pino.LogFn>);
+    },
+  },
   customLevels,
 };
 
@@ -113,18 +149,18 @@ const baseLogger = pino(pinoOptions, pino.multistream(streams));
 // ============================================
 
 function wrapLogMethod(method: Function, defaultContext: LogContext, level: LogLevel) {
-  return function (data: unknown, msg?: string) {
+  return function (...args: unknown[]) {
     // During shutdown, only allow error and fatal logs
     if (isLoggerShuttingDown()) {
       if (level !== 'error' && level !== 'fatal') {
         return;
       }
     }
-    
+
     const module = defaultContext.module as string | undefined;
     incrementStats(level, module);
-    
-    return msg !== undefined ? method.call(this, data, msg) : method.call(this, data);
+
+    return method.apply(this, args);
   };
 }
 
@@ -132,10 +168,18 @@ function createProxyLogger(logger: PinoLogger, defaultContext: LogContext = {}):
   const proxy = new Proxy(logger, {
     get(target, prop) {
       const propKey = prop as string;
-      
+
       if (prop === 'withContext') {
         return (context: LogContext) => {
-          return createProxyLogger(target.child({ ...context }), mergeContext(defaultContext, context));
+          const redacted = (isLogRedactionEnabled() ? redactObject(context) : context) as LogContext;
+          return createProxyLogger(target.child({ ...redacted }), mergeContext(defaultContext, redacted));
+        };
+      }
+
+      if (prop === 'child') {
+        return (bindings: LogContext, options?: pino.ChildLoggerOptions) => {
+          const redacted = (isLogRedactionEnabled() ? redactObject(bindings) : bindings) as LogContext;
+          return createProxyLogger(target.child(redacted, options), mergeContext(defaultContext, redacted));
         };
       }
       

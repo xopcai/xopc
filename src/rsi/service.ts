@@ -135,11 +135,21 @@ function normalizePatternStem(title: string): string {
     .slice(0, 80);
 }
 
+export function isRsiSkillSynthesisEnabled(config?: Config): boolean {
+  if (process.env.XOPC_RSI_ENABLED === 'false') return false;
+  if (config?.userContext?.userModel?.processingPolicy === 'local_only') return false;
+  return true;
+}
+
 export class RsiCapabilityService {
   private readonly learnedRuns = new DurableState<number>('rsi.learned-task-runs');
   private readonly learnedPatternClusters = new DurableState<number>('rsi.learned-pattern-clusters');
 
   constructor(private readonly deps: RsiServiceDeps) {}
+
+  private skillSynthesisEnabled(): boolean {
+    return isRsiSkillSynthesisEnabled(this.deps.getConfig());
+  }
 
   private ownerId(): string {
     return resolvePersonalOwnerId(this.deps.ownerId);
@@ -185,7 +195,8 @@ export class RsiCapabilityService {
     }
 
     if (
-      resolution.action === 'edit_and_approve'
+      this.skillSynthesisEnabled()
+      && resolution.action === 'edit_and_approve'
       && resolution.originalDraft
       && resolution.editedDraft
       && resolution.originalDraft.trim() !== resolution.editedDraft.trim()
@@ -329,6 +340,7 @@ export class RsiCapabilityService {
    * and extracts reusable troubleshooting / execution Skills.
    */
   async scanRecoveredTaskFailures(limit = 5): Promise<RsiCapabilityCandidate[]> {
+    if (!this.skillSynthesisEnabled()) return [];
     const db = getSqliteDatabase();
     const now = this.now();
     const ownerId = this.ownerId();
@@ -441,6 +453,7 @@ export class RsiCapabilityService {
    * and synthesizes a reusable standard Skill candidate.
    */
   async scanRepeatedPatterns(minOccurrences = 3): Promise<RsiCapabilityCandidate[]> {
+    if (!this.skillSynthesisEnabled()) return [];
     const db = getSqliteDatabase();
     const now = this.now();
     const ownerId = this.ownerId();

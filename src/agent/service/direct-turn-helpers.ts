@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 
 import { getConnectionResumeInput } from '../../storage/sqlite/connection-wait-repository.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
+import { getSecretResumeInput } from '../../storage/sqlite/secret-request-repository.js';
 import { getTaskContinuation } from '../../tasks/task-continuation.js';
 
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
@@ -182,7 +183,8 @@ export async function runDirectAgentTurn(
   const turnId = input.runId ?? crypto.randomUUID();
   const isConnectionResume = Boolean(getConnectionResumeInput(input.conversationId, turnId));
   const isClarificationResume = Boolean(getClarificationResumeInput(input.conversationId, turnId));
-  const isResume = Boolean(phoneResumeForRun(input.conversationId, turnId)) || isConnectionResume || isClarificationResume || Boolean(getTaskContinuation(input.conversationId, turnId))
+  const isSecretResume = Boolean(getSecretResumeInput(input.conversationId, turnId));
+  const isResume = Boolean(phoneResumeForRun(input.conversationId, turnId)) || isConnectionResume || isClarificationResume || isSecretResume || Boolean(getTaskContinuation(input.conversationId, turnId))
     || Boolean(getMcpSetupResumeInput(input.conversationId, turnId));
   const modelRef = deps.modelManager.getModelForSession(input.conversationId);
   // Media hydration does not depend on memory retrieval. Settle both before
@@ -235,7 +237,7 @@ export async function runDirectAgentTurn(
     onEvent: input.onEvent,
   });
 
-  if (!isResume && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required' && result.stopReason !== 'phone_assistance_required' && result.stopReason !== 'browser_assistance_required') {
+  if (!isResume && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required' && result.stopReason !== 'secret_request_required' && result.stopReason !== 'phone_assistance_required' && result.stopReason !== 'browser_assistance_required') {
     deps.agentManager.scheduleBackgroundReviewAfterUserTurn(input.conversationId);
   }
 

@@ -18,7 +18,8 @@ import { chatDraftIntake, XopcChatDraftIntake } from '../service/chatDraftIntake
 import { XopcChatViewModel } from '../viewmodel/chatViewModel';
 import { XopcConversationMcpAction } from './ConversationMcpAction';
 import { XopcChatRow, XopcChatAttachment, XopcChatBlock, XopcContextRef, XopcReferenceItem,
-  XopcHistoryMedia, XopcArtifact, XopcChatAgent, XopcHostDirectory, XopcExecutionDetail } from '../model/chat';
+  XopcHistoryMedia, XopcArtifact, XopcChatAgent, XopcHostDirectory, XopcExecutionDetail,
+  XopcSecretRequestView, XopcSecretSubmission } from '../model/chat';
 import { XopcChatMessageContent } from './ChatMessageContent';
 import { XopcChatStepsView } from './ChatStepsView';
 import { chatStageStatus } from '../common/chatLiveActivity';
@@ -55,6 +56,7 @@ import { pickChatPhoto } from '../service/chatPhotoPicker';
 import { XopcChatPromptViewModel } from '../viewmodel/chatPromptViewModel';
 import { XopcConnectionWaitViewModel } from '../viewmodel/connectionWaitViewModel';
 import { XopcChatPrompt } from './ChatPrompt';
+import { XopcSecretRequestCard } from './SecretRequestCard';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
 import { chatReadAloud, XopcChatReadAloud } from '../service/chatReadAloud';
 import { XopcChatDrafts } from '../service/chatDrafts';
@@ -252,7 +254,7 @@ export struct XopcChatView {
       && this.draft.length === 0 && !this.draftComposing && !this.attachments.length && !this.refs.length
       && !this.pickingAttachment && !this.showVoice && this.voice.state === 'idle'
       && !this.editingTurnId
-      && !this.prompt.prompt && !this.connectionWait.snapshot?.wait;
+      && !this.prompt.prompt && !this.chat.activeSecretRequest && !this.connectionWait.snapshot?.wait;
   }
   @Computed get nextTurnLocale(): string { return appSettings.effectiveLanguage().startsWith('zh') ? 'zh' : 'en'; }
   @Computed get nextTurnPrompt(): string {
@@ -1715,7 +1717,7 @@ export struct XopcChatView {
     Stack({ alignContent: Alignment.Bottom }) {
     Column() {
     if (this.chat.loading && !this.chat.rows.length && !this.generatedMediaGroups.size) { this.skeleton() }
-    if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size && this.automationSetup) {
+    if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length && this.automationSetup) {
       Column({ space: 8 }) {
         Text($r('app.string.automation_setup_heading')).fontSize(22).fontWeight(FontWeight.Bold)
           .fontColor(this.colors.foreground).textAlign(TextAlign.Center)
@@ -1723,7 +1725,7 @@ export struct XopcChatView {
           .fontColor(this.colors.secondary).textAlign(TextAlign.Center)
       }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
         .padding({ left: 28, right: 28, bottom: this.bottomRegionHeight })
-    } else if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size) {
+    } else if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length) {
       Column() {
         if (!this.personalConversation && this.chat.handoffFrom) {
           Column() {
@@ -1819,7 +1821,7 @@ export struct XopcChatView {
             }.width('100%').alignItems(HorizontalAlign.End)
           } else if (item.item.role === 'assistant') {
             Column({ space: 2 }) {
-              if (this.personalConversation && item.item.live && !chatAnswerStarted(item.item) && !this.prompt.prompt) {
+              if (this.personalConversation && item.item.live && !chatAnswerStarted(item.item) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
                 XopcChatStepsView({ row: item.item,
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
                     && this.layout.foreground && !this.layout.reduceMotion })
@@ -1864,7 +1866,7 @@ export struct XopcChatView {
               }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
               }
               if (!this.personalConversation && (item.item.live || !!chatStageStatus(item.item))) {
-                XopcChatStepsView({ row: item.item, staged: true, paused: !!item.item.live && !!this.prompt.prompt,
+                XopcChatStepsView({ row: item.item, staged: true, paused: !!item.item.live && (!!this.prompt.prompt || !!this.chat.activeSecretRequest),
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
                     && this.layout.foreground && !this.layout.reduceMotion })
               }
@@ -1886,6 +1888,17 @@ export struct XopcChatView {
           Column() {
             this.generatedMediaRows({ replyId: '' })
           }.width('100%')
+          if (this.chat.answeredSecretRequests.length > 0) {
+            Column({ space: 6 }) {
+              ForEach(this.chat.answeredSecretRequests, (secretItem: XopcSecretRequestView) => {
+                XopcSecretRequestCard({
+                  request: secretItem,
+                  zh: this.generatedMediaChinese,
+                })
+              }, (secretItem: XopcSecretRequestView): string =>
+                secretItem.requestId + ':' + secretItem.status + ':' + secretItem.updatedAt.toString())
+            }.width('100%').padding({ top: 6 })
+          }
           this.handoffOutgoingBanner()
           Column().id('chat-bottom-clearance').width('100%')
             .height(this.bottomRegionHeight + 12)
@@ -1969,8 +1982,24 @@ export struct XopcChatView {
     Column() {
     Column() {
     if (this.networkNotice) { this.chatNetworkNotice() }
-    if (this.connectionWait.snapshot?.wait) { XopcChatConnectionWait({ model: this.connectionWait }) }
+    if (this.connectionWait.snapshot?.wait && !this.prompt.prompt && !this.chat.activeSecretRequest) { XopcChatConnectionWait({ model: this.connectionWait }) }
     if (this.prompt.prompt) { XopcChatPrompt({ model: this.prompt }) }
+    else if (this.chat.activeSecretRequest) {
+      Column() {
+        XopcSecretRequestCard({
+          request: this.chat.activeSecretRequest,
+          submitting: this.chat.secretRequestBusy,
+          errorMessage: this.chat.secretRequestError,
+          zh: this.generatedMediaChinese,
+          onSubmit: async (requestId: string, submission: XopcSecretSubmission): Promise<boolean> => {
+            return this.chat.respondSecret(requestId, submission, this.generatedMediaChinese);
+          },
+          onClearError: (): void => {
+            this.chat.clearSecretRequestError();
+          },
+        })
+      }.width('calc(100% - 24vp)').margin({ top: 4, bottom: 8 })
+    }
     if (this.options.preparationError) {
       Button($r('app.string.chat_project_preparation_title'))
         .onClick((): void => { this.openSheet('preparation'); })
@@ -2057,7 +2086,7 @@ export struct XopcChatView {
           this.onNavigate({ page: 'task-detail', itemId: this.taskId });
         })
     }
-    if (!this.prompt.prompt) {
+    if (!this.prompt.prompt && !this.chat.activeSecretRequest) {
     Column() {
     Column() {
       if (this.editingTurnId) {
@@ -2747,7 +2776,7 @@ export struct XopcChatView {
           Button({ type: ButtonType.Circle }) {
             XopcPersonalAgentAvatar({ extent: 62,
               activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
-              moodOverride: this.prompt.prompt ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
+              moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
               agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
               revision: this.personalAgent?.revision ?? 0 })
           }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.chat.card)

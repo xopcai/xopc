@@ -8,6 +8,7 @@ import { REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract'
 import {
   ENDPOINT_INVOCATION_RECEIPT_TIMEOUT_MS,
   ENDPOINT_MAX_CONCURRENT_INVOCATIONS,
+  ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS,
   canonicalJson,
   assertProviderSchemaBudget,
   DESKTOP_COMMAND_ARGV_BYTES,
@@ -35,6 +36,7 @@ import { EndpointRegistry, endpointToolRevision } from './registry.js';
 import { deviceCapabilityAllowed, mobileToolAllowsBackground } from './device-capability-grants.js';
 import { EndpointToolPolicy, EndpointToolPolicyError } from './policy.js';
 import type { EndpointInvocationScope, EndpointUploadService } from './upload-service.js';
+import type { EndpointWakeProvider } from './wake-provider.js';
 
 const log = createLogger('EndpointInvocations');
 
@@ -106,6 +108,7 @@ export interface EndpointInvocationServiceOptions {
   audit?: EndpointInvocationAuditSink;
   uploads?: EndpointUploadService;
   policy?: EndpointToolPolicy;
+  wakeProvider?: EndpointWakeProvider;
   authorizeInteractionRecovery?: (origin: InteractionOrigin, endpointId: string) => boolean;
 }
 
@@ -171,7 +174,7 @@ export class EndpointInvocationService {
       : 'Invalid endpoint tool arguments';
   }
 
-  invoke(params: {
+  async invoke(params: {
     endpointId: string;
     toolCallId: string;
     toolName: string;
@@ -186,10 +189,28 @@ export class EndpointInvocationService {
     onTerminal?: PendingInvocation['onTerminal'];
   }): Promise<EndpointInvocationResult> {
     if (params.operationId !== undefined && !z.uuid().safeParse(params.operationId).success) {
-      return Promise.reject(new EndpointToolExecutionError('INVALID_ARGUMENTS', 'Invalid stable operation identity', true));
+      throw new EndpointToolExecutionError('INVALID_ARGUMENTS', 'Invalid stable operation identity', true);
     }
-    const endpoint = this.registry.get(params.endpointId);
-    if (!endpoint) return Promise.reject(new EndpointToolExecutionError('ENDPOINT_OFFLINE', 'Endpoint is offline', true));
+    let endpoint = this.registry.get(params.endpointId);
+    if (!endpoint && this.options.wakeProvider?.getWakeable(params.endpointId)) {
+      if (params.signal?.aborted) {
+        throw new EndpointToolExecutionError('TOOL_CANCELLED', 'Endpoint tool call was cancelled', true);
+      }
+      try {
+        await this.options.wakeProvider.ensureAwake(params.endpointId, params.signal);
+      } catch (error) {
+        if (params.signal?.aborted) {
+          throw new EndpointToolExecutionError('TOOL_CANCELLED', 'Endpoint tool call was cancelled', true);
+        }
+        throw new EndpointToolExecutionError(
+          'ENDPOINT_OFFLINE',
+          error instanceof Error ? error.message : 'Sandbox endpoint failed to wake',
+          true,
+        );
+      }
+      endpoint = this.registry.get(params.endpointId);
+    }
+    if (!endpoint) throw new EndpointToolExecutionError('ENDPOINT_OFFLINE', 'Endpoint is offline', true);
     if (params.gatewayCapability && !deviceCapabilityAllowed(endpoint, params.toolName)) {
       return Promise.reject(new EndpointToolExecutionError('PERMISSION_DENIED', 'The device capability is not authorized for Gateway. Ask the user to enable this capability for the Gateway in the device settings.', true));
     }
@@ -239,7 +260,10 @@ export class EndpointInvocationService {
       && endpointPending.some(item => item.descriptor.sensitivity === 'personal' && item.descriptor.requiresForeground)) {
       return Promise.reject(new EndpointToolExecutionError('TOOL_BUSY', 'A personal device request is already awaiting user participation', true));
     }
-    if (endpointPending.length >= ENDPOINT_MAX_CONCURRENT_INVOCATIONS) {
+    const maxEndpointConcurrency = endpoint.kind === 'sandbox'
+      ? ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS
+      : ENDPOINT_MAX_CONCURRENT_INVOCATIONS;
+    if (endpointPending.length >= maxEndpointConcurrency) {
       return Promise.reject(new EndpointToolExecutionError('TOOL_BUSY', 'Endpoint has reached its invocation limit', true));
     }
     if (endpointPending.filter((item) => item.toolName === params.toolName).length >= tool.descriptor.maxConcurrency) {

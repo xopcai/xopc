@@ -40,7 +40,7 @@ export function compactRunEvent(message: RealtimeDelivery): RealtimeDelivery | n
       break;
     case 'user_message': payload = {}; break;
     case 'run_start': case 'run_end': case 'assistant_delta': case 'assistant_message_end':
-    case 'error': case 'clarify_request': case 'session_config_updated': case 'tts_audio': case 'review': break;
+    case 'error': case 'clarify_request': case 'secret_request': case 'session_config_updated': case 'tts_audio': case 'review': break;
     default: return null;
   }
   return { ...message, payload: { ...message.payload, data: { ...event, payload } } };

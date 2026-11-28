@@ -14,7 +14,9 @@ import {
   XopcRun, XopcAbort, XopcRename, XopcChatAttachment,
   XopcChatModels, XopcChatAgents, XopcAgentConfig, XopcInputState, XopcContextRef,
   XopcInputResult, XopcExecutionDetail, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
-  XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup
+  XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup,
+  XopcSecretRequestView, XopcSecretSubmission, XopcSecretRequestsListResponse,
+  XopcSecretRequestResponseResult
 } from '../model/chat';
 import { XopcProjectResult } from '../model/workspace';
 
@@ -584,6 +586,30 @@ export class XopcChatRepository {
       { items, total: Math.max(0, page.total - 1), hasMore: page.hasMore }).catch((): void => {});
   }
 
+  async listSecretRequests(conversationId: string): Promise<XopcSecretRequestView[]> {
+    if (!conversationId || await this.draft(conversationId)) return [];
+    const connection = gatewaySession.connectionRevision();
+    const result = JSON.parse(await gatewaySession.request(
+      '/api/sessions/' + encodeURIComponent(conversationId) + '/secret-requests',
+    )) as XopcSecretRequestsListResponse;
+    gatewaySession.assertConnection(connection);
+    if (!result || !Array.isArray(result.requests)) throw new Error('INVALID_SECRET_REQUESTS');
+    return result.requests;
+  }
+  async respondToSecretRequest(requestId: string, submission: XopcSecretSubmission): Promise<XopcSecretRequestView> {
+    const connection = gatewaySession.connectionRevision();
+    const raw = await gatewaySession.request(
+      '/api/secret-requests/' + encodeURIComponent(requestId) + '/responses',
+      'POST',
+      JSON.stringify(submission),
+    );
+    gatewaySession.assertConnection(connection);
+    const result = JSON.parse(raw) as XopcSecretRequestResponseResult;
+    if (!result.ok || !result.request) {
+      throw new Error(result.error?.message || 'INVALID_SECRET_RESPONSE');
+    }
+    return result.request;
+  }
   async rename(id: string, name: string): Promise<void> {
     const body: XopcRename = { name };
     const connection = gatewaySession.connectionRevision();

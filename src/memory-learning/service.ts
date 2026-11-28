@@ -21,7 +21,7 @@ export class MemoryLearningService {
   }) {}
 
   start(): void {
-    this.timer = setInterval(() => { void this.runNow(); }, 10_000);
+    this.timer = setInterval(() => { void this.runNow(); }, 30_000);
     this.timer.unref();
   }
 

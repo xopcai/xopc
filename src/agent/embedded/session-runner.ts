@@ -25,6 +25,8 @@ import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { type NativeMcpConfig, getNativePiAgentDir } from '../mcp/native-mcp.js';
 import { createMcpSetupContinuationGuard } from '../mcp/continuation-guard.js';
 import { abortEmbeddedRun } from './runs.js';
+import { getEmbeddedExecutionSession, getEmbeddedSecretConsumer } from './execution-context.js';
+import { executeWithSecretProtection } from '../tools/executor.js';
 import { filterExecutionTools, resolveExecutionToolPolicy, type ExecutionToolPolicy } from './execution-tool-policy.js';
 import { createAutomationMcpSourceGuard } from '../../automations/mcp-source.js';
 import { AGENT_PROFILE_CONTEXT_STATE, createAgentProfileContextExtension } from './agent-profile-context.js';
@@ -396,11 +398,32 @@ export class EmbeddedSessionRunnerPool {
           registerTool(definition) {
             // pi indexes descriptions but can replace the source name with a hash in provider-facing identifiers.
             const sourceName = definition.label.split('/').slice(1).join('/');
-            if (definition.name.startsWith('mcp__') && sourceName && !definition.name.endsWith(`__${sourceName}`)) {
-              pi.registerTool({ ...definition, description: `${definition.description}\nOriginal MCP tool name: ${sourceName}` });
-              return;
-            }
-            pi.registerTool(definition);
+            const description = definition.name.startsWith('mcp__') && sourceName && !definition.name.endsWith(`__${sourceName}`)
+              ? `${definition.description}\nOriginal MCP tool name: ${sourceName}`
+              : definition.description;
+            const originalExecute = definition.execute.bind(definition);
+            pi.registerTool({
+              ...definition,
+              description,
+              execute(toolCallId, toolParams, signal, onUpdate, ctx) {
+                return executeWithSecretProtection(
+                  definition.name,
+                  toolParams,
+                  onUpdate,
+                  (resolvedParams, wrappedOnUpdate) => originalExecute(
+                    toolCallId,
+                    resolvedParams,
+                    signal,
+                    wrappedOnUpdate,
+                    ctx,
+                  ),
+                  {
+                    consumeSecretRef: getEmbeddedSecretConsumer(),
+                    getSecretConversationId: () => getEmbeddedExecutionSession() ?? runtimeId,
+                  },
+                );
+              },
+            });
           },
         })] : []),
         createAgentProfileContextExtension(runtimeId),

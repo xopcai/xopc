@@ -108,6 +108,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'secret-requests',
+    match: path => /^\/api\/sessions\/[^/]+\/secret-requests$/.test(path)
+      || /^\/api\/secret-requests\/[^/]+\/responses$/.test(path),
+    load: async () => {
+      const { registerSecretRequestRoutes } = await import('./secret-requests.js');
+      return { register: registerSecretRequestRoutes };
+    },
+  },
+  {
     id: 'next-turn-suggestions',
     match: path => /^\/api\/sessions\/[^/]+\/(?:next-turn-suggestion|next-turn-suggestion-feedback)$/.test(path),
     load: async () => {

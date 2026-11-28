@@ -1365,6 +1365,27 @@ CREATE TABLE session_clarification_waits (
   UNIQUE("transcript_id", origin_run_id, origin_tool_call_id)
 );
 
+CREATE TABLE session_secret_requests (
+  id TEXT PRIMARY KEY,
+  principal_id TEXT NOT NULL,
+  "conversation_id" TEXT NOT NULL,
+  "transcript_id" TEXT NOT NULL,
+  origin_run_id TEXT NOT NULL,
+  origin_tool_call_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'saved', 'declined', 'cancelled')),
+  label TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  url TEXT,
+  placeholder TEXT,
+  delivery TEXT NOT NULL CHECK (delivery IN ('tool', 'file')),
+  fields_json TEXT,
+  supports_reference INTEGER NOT NULL DEFAULT 0 CHECK (supports_reference IN (0, 1)),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  expires_at INTEGER,
+  UNIQUE("transcript_id", origin_run_id, origin_tool_call_id)
+);
+
 CREATE TABLE "session_inputs" (
   id TEXT PRIMARY KEY,
   "conversation_id" TEXT NOT NULL,
@@ -1390,7 +1411,7 @@ CREATE TABLE "session_inputs" (
   context_refs_json TEXT,
   context_snapshots_json TEXT,
   kind TEXT NOT NULL DEFAULT 'message' CHECK (
-    kind IN ('message', 'connection_resume', 'clarification_resume')
+    kind IN ('message', 'connection_resume', 'clarification_resume', 'secret_resume')
   ),
   payload_json TEXT,
   task_run_id TEXT, interrupt_requested INTEGER NOT NULL DEFAULT 0 CHECK(interrupt_requested IN (0, 1)),
@@ -1434,7 +1455,7 @@ CREATE TABLE browser_tab_bindings (
 
 CREATE TABLE endpoint_principals (
   id           TEXT PRIMARY KEY,
-  kind         TEXT NOT NULL CHECK(kind IN ('web', 'desktop', 'mobile', 'browser', 'bridge')),
+  kind         TEXT NOT NULL CHECK(kind IN ('sandbox', 'web', 'desktop', 'mobile', 'browser', 'bridge')),
   display_name TEXT NOT NULL,
   platform     TEXT NOT NULL,
   public_key   TEXT NOT NULL,
@@ -3264,6 +3285,9 @@ CREATE UNIQUE INDEX idx_clarification_wait_active
 
 CREATE INDEX idx_clarification_wait_session
   ON session_clarification_waits("conversation_id", "transcript_id", status);
+
+CREATE INDEX idx_secret_requests_session
+  ON session_secret_requests("conversation_id", "transcript_id", status, created_at);
 
 CREATE INDEX idx_session_inputs_pending
   ON session_inputs("conversation_id",status,position,created_at_ms);

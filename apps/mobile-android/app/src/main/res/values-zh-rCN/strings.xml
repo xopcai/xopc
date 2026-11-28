@@ -1221,4 +1221,21 @@
     <string name="chat_switch_conversation">切换对话</string>
     <string name="tab_bar_description">主导航栏</string>
     <string name="notes_pending_recording_indicator">有待恢复录音</string>
+    <string name="secret_request_badge">需要凭据</string>
+    <string name="secret_request_open_host">打开 %1$s</string>
+    <string name="secret_request_mode_value">直接输入</string>
+    <string name="secret_request_mode_one_password">1Password</string>
+    <string name="secret_request_placeholder">输入凭据内容</string>
+    <string name="secret_request_reference_placeholder">op://vault/item/field</string>
+    <string name="secret_request_invalid_reference">请输入有效的 1Password 引用（op://vault/item/field）。</string>
+    <string name="secret_request_show">显示内容</string>
+    <string name="secret_request_hide">隐藏内容</string>
+    <string name="secret_request_save">安全保存</string>
+    <string name="secret_request_decline">拒绝</string>
+    <string name="secret_request_privacy_tool">直接注入请求工具，不会进入对话记录或 AI 记忆。</string>
+    <string name="secret_request_privacy_file">保存为 24 小时有效的临时私密文件，不会进入对话记录或 AI 记忆。</string>
+    <string name="secret_request_status_saved">已安全保存</string>
+    <string name="secret_request_status_declined">已拒绝</string>
+    <string name="secret_request_status_cancelled">已取消</string>
+    <string name="secret_request_submit_failed">无法保存凭据，请重试。</string>
 </resources>

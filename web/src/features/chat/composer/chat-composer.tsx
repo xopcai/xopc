@@ -904,6 +904,7 @@ export const ChatComposer = memo(function ChatComposer({
             recentLabel={m.chat.atMention.recentBadge}
             sectionLabels={{
               file: m.chat.atMention.files,
+              endpoint: m.chat.atMention.endpoints,
               note: m.chat.atMention.notes,
               session: m.chat.atMention.chats,
               skill: m.chat.atMention.skills,

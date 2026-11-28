@@ -103,13 +103,15 @@ const PersonalTaskSchema = Type.Object({
 
 const REQUEST_COORDINATION_COMMANDS = ['get', 'cancel', 'collaboration', 'notifications', 'entry', 'instruct', 'answer'];
 const PERSONAL_MODEL_COMMANDS = [
-  'follow_up', 'capabilities', 'revise', 'submit', 'list', 'get', 'collaboration', 'entry',
-  'instruct', 'answer', 'retry', 'retry_allocation', 'selection', 'cancel', 'notifications',
+  'submit', 'follow_up', 'get', 'list', 'capabilities', 'cancel',
 ] as const;
 
-// Keep historical commands executable for internal replay callers, while exposing unified submit + follow_up + capabilities.
+// Keep historical commands executable for internal replay callers, while exposing only 6 clean model primitives.
 const PersonalTaskModelSchema = Type.Object({
-  command: Type.String({ enum: [...PERSONAL_MODEL_COMMANDS], description: 'Required. submit=new task or connected-app request; follow_up=append direction, steer running work, unblock waiting question, or continue completed work in its warm worker session; capabilities=check supported app connectors and account status; get=check status/details; retry=resume/rerun failed work; cancel=stop work.' }),
+  command: Type.String({
+    enum: [...PERSONAL_MODEL_COMMANDS],
+    description: 'Required. submit=new task or connected-app request; follow_up=steer running work, answer worker questions, revise completed work in its warm worker session, or update notification preference; get=check live status/details; list=locate tasks; capabilities=check supported app connectors; cancel=stop work.',
+  }),
   sourceRefs: Type.Optional(Type.Array(Type.Object({
     kind: Type.Union(['result', 'note', 'task', 'file'].map(kind => Type.Literal(kind))),
     sourceId: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })), resultId: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })), expectedVersion: Type.Optional(Type.String({ maxLength: 500 })),
@@ -121,23 +123,21 @@ const PersonalTaskModelSchema = Type.Object({
     entryId: Type.String({ minLength: 1, maxLength: 100 }),
     quote: Type.String({ minLength: 1, maxLength: 800 }),
   }, { additionalProperties: false }), { maxItems: 3, description: 'Only for submit that depends on prior decisions. Exact visible quotes and entry IDs from session_recall in this chat. Select only task-relevant passages that can be shared with its executor.' })),
-  ...Type.Omit(PersonalTaskSchema, ['command', 'agentId', 'selectionReason', 'selectionSource', 'previousSelectionId', 'matchId', 'cursor', 'requiredTools', 'acceptanceCriteria']).properties,
+  ...Type.Omit(PersonalTaskSchema, [
+    'command', 'agentId', 'selectionReason', 'selectionSource', 'previousSelectionId', 'matchId', 'cursor',
+    'requiredTools', 'acceptanceCriteria', 'baselineResultId', 'baselineVersion', 'expectedVersion',
+    'supersedesEntryIds', 'questionId', 'entryId', 'afterSequence', 'bodyOffset',
+  ]).properties,
   requirements: Type.Optional(Type.Omit(PersonalTaskSchema.properties.requirements, ['requiredTools', 'requiredSkills'], { additionalProperties: false })),
 }, { additionalProperties: false, anyOf: [
   { properties: { command: { const: 'follow_up' } }, required: ['command', 'instruction'] },
   { properties: { command: { const: 'capabilities' } }, required: ['command', 'query'] },
-  { properties: { command: { const: 'revise' } }, required: ['taskId', 'instruction', 'baselineResultId', 'baselineVersion', 'expectedVersion'] },
   { properties: { command: { const: 'submit' } }, required: ['command', 'objective', 'description'] },
   { properties: { command: { const: 'submit' }, useOriginalRequest: { const: true } }, required: ['command', 'objective', 'useOriginalRequest'] },
-  { properties: { command: { enum: ['list', 'selection'] } } },
-  { properties: { command: { const: 'retry_allocation' } }, required: ['taskId'] },
-  ...['taskId', 'requestId'].flatMap(id => [
-    { properties: { command: { enum: ['get', 'collaboration', 'cancel', 'retry'] } }, required: [id] },
-    { properties: { command: { const: 'notifications' } }, required: [id, 'notificationPreference'] },
-    { properties: { command: { const: 'entry' } }, required: [id, 'entryId'] },
-    { properties: { command: { const: 'instruct' } }, required: [id, 'instruction'] },
-    { properties: { command: { const: 'answer' } }, required: [id, 'instruction', 'questionId'] },
-  ]),
+  { properties: { command: { const: 'list' } } },
+  ...['taskId', 'requestId'].map(id => (
+    { properties: { command: { enum: ['get', 'cancel'] } }, required: [id] }
+  )),
 ] });
 
 export interface PersonalTaskToolDeps extends XopcUseToolDeps {
@@ -177,7 +177,7 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
   return {
     name: 'personal_task',
     label: 'Personal Task',
-    description: 'Unified tool to coordinate Tasks, follow-ups, and connected-app requests.\n- NEW TASK OR CONNECTED-APP REQUEST: command="submit" with objective and either useOriginalRequest=true (copies active user message verbatim) or a concise complete description. Pass connectorId (e.g. "Slack", "Gmail", "Outlook", "Google Calendar", "Google Drive"), optional accountId, and optional timeRange when reading from a connected app; the host validates access, shows OAuth/account selection in this chat when needed, and continues automatically. Pass requirements.requestedAgentId only when the user explicitly names the specialist for the work. Otherwise let the host match automatically. Pass sourceRefs for workspace/result inputs and requiredSkills when explicitly requested.\n- CHECK APP CONNECTIONS: command="capabilities" with query (and optional accountId) to inspect supported connectors and account readiness.\n- FOLLOW UP / APPEND / STEER / ANSWER / CONTINUE: command="follow_up" with instruction (and taskId or requestId; omit ID only when unambiguous). Handles ALL states automatically: updates pending connection requests, updates allocating tasks, steers running workers in real time, unblocks waiting worker questions, and wakes completed tasks in their existing warm worker session with full prior context.\n- STATUS & CONTROL: get(section="status") for live progress including current tool step; list(query) to locate tasks/requests; collaboration/entry to inspect board messages; retry to rerun failed work; cancel on explicit user request; notifications to set final_only/updates/default.',
+    description: 'Coordinate delegated Tasks and connected-app requests.\n- submit: Create a new Task or connected-app request with objective and either useOriginalRequest=true or a complete description. Pass connectorId/accountId/timeRange for connected apps, sourceRefs for pinned inputs, and requirements.requestedAgentId only when the user explicitly names the specialist for the work.\n- follow_up: Unified continuation for an existing Task or Request (omit ID when unambiguous). Automatically steers running workers, answers pending questions, unblocks allocation, or revises/continues completed work in its warm worker session.\n- get / list / capabilities / cancel: Inspect live status (section="status"), search tasks, check connected-app readiness, or stop work on explicit request.',
     parameters: PersonalTaskModelSchema,
     mutatesWorkspace: true,
     mutationScope: 'external',
@@ -194,7 +194,7 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
       if (modelInput.conversationExcerpts?.length && modelInput.command !== 'submit') throw new Error('conversationExcerpts are supported only by submit; use instruct or answer for a running Task');
       const input = modelInput as Static<typeof PersonalTaskSchema>;
       if (input.notificationPreference !== undefined && (!isTaskNotificationPreference(input.notificationPreference)
-        || !['submit', 'notifications'].includes(input.command))) throw new Error('Invalid Task notification preference');
+        || !['submit', 'follow_up', 'notifications'].includes(input.command))) throw new Error('Invalid Task notification preference');
       if (input.dueAt !== undefined && input.command !== 'submit') throw new Error('dueAt is supported only by submit');
       if (input.taskReference !== undefined && !['instruct', 'follow_up'].includes(input.command)) throw new Error('taskReference is supported only by instruct or follow_up');
       if (modelInput.sourceRefs?.length && !['submit', 'follow_up', 'revise', 'retry_allocation'].includes(input.command)) {
@@ -301,6 +301,9 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
         const resolvedTaskId = targetTaskId ?? linkedRequest?.taskId;
         if (!resolvedTaskId || !directory.owns(resolvedTaskId, conversationId)) {
           throw new Error('Task does not belong to this personal conversation');
+        }
+        if (input.notificationPreference) {
+          setTaskNotificationPreference(resolvedTaskId, conversationId, input.notificationPreference);
         }
         const activeInputId = getSessionInputState(conversationId).activeInputId ?? toolCallId;
         const requestedAgentId = input.requirements?.requestedAgentId?.trim() || undefined;

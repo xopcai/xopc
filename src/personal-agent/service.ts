@@ -3,6 +3,7 @@ import type { VoiceCallPreferencesPatch } from '@xopcai/realtime-protocol/voice'
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { AgentCatalogService } from '../agent-catalog/service.js';
+import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { getAvailableModels } from '../providers/index.js';
 import { getModelThinking } from '../providers/model-thinking.js';
 import { createConversation } from '../storage/sqlite/conversation-repository.js';
@@ -111,10 +112,10 @@ async function provisionPersonalAgent(
   const existing = new AgentCatalogRepository().get(agentId);
   const available = await availableModels();
   const preferredModel = requestedModel ?? existing?.models?.chat?.primary;
-  const fastModel = preferredModel ? undefined : new AgentCatalogRepository().getSettings().defaults.models.intents.fast?.primary;
+  const foregroundModel = preferredModel ? undefined : resolveModelRouteForRole(undefined, existing?.id, 'foreground').primary;
   const chosen = preferredModel
     ? available.find(model => model.id === preferredModel)
-    : available.find(model => model.id === fastModel) ?? available[0];
+    : available.find(model => model.id === foregroundModel) ?? available[0];
   if (!chosen) throw new Error('Choose a configured model that supports thinking off');
   const catalog = new AgentCatalogService();
   if (!existing) {

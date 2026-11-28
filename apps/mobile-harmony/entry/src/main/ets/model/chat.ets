@@ -190,3 +190,330 @@ export interface XopcNextTurnSuggestionResponse {
   status: string;
   suggestion?: XopcNextTurnSuggestion;
 }
+
+export interface XopcSecretRequestField {
+  id: string;
+  label: string;
+  placeholder?: string;
+  required?: boolean;
+  secret?: boolean;
+}
+
+export interface XopcSecretRequestView {
+  requestId: string;
+  conversationId: string;
+  runId: string;
+  toolCallId: string;
+  label: string;
+  reason: string;
+  url?: string;
+  placeholder?: string;
+  delivery: string;
+  fields?: XopcSecretRequestField[];
+  status: string;
+  supportsReference: boolean;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt?: number;
+}
+
+export interface XopcSecretReference {
+  provider: string;
+  reference: string;
+}
+
+export interface XopcSecretSubmission {
+  action: string;
+  value?: string;
+  values?: Record<string, string>;
+  reference?: XopcSecretReference;
+}
+
+export interface XopcSecretRequestsListResponse {
+  requests: XopcSecretRequestView[];
+}
+
+export interface XopcSecretRequestErrorBody {
+  code: string;
+  message: string;
+}
+
+export interface XopcSecretRequestResponseResult {
+  ok?: boolean;
+  request?: XopcSecretRequestView;
+  error?: XopcSecretRequestErrorBody;
+}
+
+export interface XopcValidatedSecretUrl {
+  href: string;
+  host: string;
+}
+
+export interface XopcSecretStreamPayload extends XopcStreamPayload {
+  requestId?: string;
+  conversationId?: string;
+  runId?: string;
+  label?: string;
+  reason?: string;
+  url?: string;
+  placeholder?: string;
+  delivery?: string;
+  fields?: XopcSecretRequestField[];
+  supportsReference?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+  expiresAt?: number;
+}
+
+interface XopcSecretHttpErrorLike {
+  status?: number;
+  body?: string;
+  message?: string;
+}
+
+export const SECRET_REQUEST_SINGLE_KEY: string = '__single__';
+export const SECRET_REQUEST_MAX_VALUE_LENGTH: number = 32768;
+export const SECRET_REQUEST_MAX_REFERENCE_LENGTH: number = 1024;
+export const ONE_PASSWORD_PROVIDER_ID: string = 'one_password';
+
+const ONE_PASSWORD_REF_PATTERN: RegExp = new RegExp('^op://[^/\\r\\n]+(?:/[^/\\r\\n]+){2,3}(?:\\?[a-z-]+=[A-Za-z0-9_-]+)?$');
+const IPV4_OR_HOSTNAME_PATTERN: RegExp = new RegExp('^[A-Za-z0-9.-]+$');
+const DIGITS_PATTERN: RegExp = new RegExp('^\\d{1,5}$');
+const IPV6_CHARS_PATTERN: RegExp = new RegExp('^[0-9A-Fa-f:]+$');
+
+export function validateSecretPageUrl(raw?: string): XopcValidatedSecretUrl | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\r\n\u0000-\u001f]/.test(trimmed)) return undefined;
+  const lower = trimmed.toLowerCase();
+  let prefixLength = 0;
+  if (lower.startsWith('https://')) prefixLength = 8;
+  else if (lower.startsWith('http://')) prefixLength = 7;
+  else return undefined;
+
+  let authority = trimmed.slice(prefixLength);
+  const slashIndex = authority.indexOf('/');
+  const queryIndex = authority.indexOf('?');
+  const hashIndex = authority.indexOf('#');
+  let cutIndex = authority.length;
+  if (slashIndex >= 0 && slashIndex < cutIndex) cutIndex = slashIndex;
+  if (queryIndex >= 0 && queryIndex < cutIndex) cutIndex = queryIndex;
+  if (hashIndex >= 0 && hashIndex < cutIndex) cutIndex = hashIndex;
+  authority = authority.slice(0, cutIndex);
+
+  if (!authority || authority.includes('@')) return undefined;
+
+  let hostname = '';
+  if (authority.startsWith('[')) {
+    const closeIndex = authority.indexOf(']');
+    if (closeIndex <= 1) return undefined;
+    const inner = authority.slice(1, closeIndex);
+    if (!IPV6_CHARS_PATTERN.test(inner) || !inner.includes(':')) return undefined;
+    const remainder = authority.slice(closeIndex + 1);
+    if (remainder.length > 0) {
+      if (!remainder.startsWith(':')) return undefined;
+      const portText = remainder.slice(1);
+      if (!DIGITS_PATTERN.test(portText)) return undefined;
+      const port = Number.parseInt(portText, 10);
+      if (port < 1 || port > 65535) return undefined;
+    }
+    hostname = '[' + inner.toLowerCase() + ']';
+  } else {
+    const firstColon = authority.indexOf(':');
+    const lastColon = authority.lastIndexOf(':');
+    if (firstColon !== lastColon) return undefined;
+    const hostPart = firstColon >= 0 ? authority.slice(0, firstColon) : authority;
+    if (firstColon >= 0) {
+      const portText = authority.slice(firstColon + 1);
+      if (!DIGITS_PATTERN.test(portText)) return undefined;
+      const port = Number.parseInt(portText, 10);
+      if (port < 1 || port > 65535) return undefined;
+    }
+    if (!hostPart || hostPart.startsWith('.') || hostPart.endsWith('.') || hostPart.includes('..')
+      || hostPart.startsWith('-') || hostPart.endsWith('-') || !IPV4_OR_HOSTNAME_PATTERN.test(hostPart)) {
+      return undefined;
+    }
+    hostname = hostPart.toLowerCase();
+  }
+
+  return { href: trimmed, host: hostname };
+}
+
+export function canUseSecretReference(request: XopcSecretRequestView): boolean {
+  return request.supportsReference === true && (!request.fields || request.fields.length === 0);
+}
+
+export function validateSecretReference(reference: string): boolean {
+  const trimmed = reference.trim();
+  if (!trimmed || trimmed.length > SECRET_REQUEST_MAX_REFERENCE_LENGTH) return false;
+  if (trimmed.includes('\r') || trimmed.includes('\n')) return false;
+  return ONE_PASSWORD_REF_PATTERN.test(trimmed);
+}
+
+export function hasOwnSecretValue(values: Record<string, string>, key: string): boolean {
+  return Object.keys(values).includes(key);
+}
+
+export function readOwnSecretValue(values: Record<string, string>, key: string): string {
+  const keys = Object.keys(values);
+  const index = keys.indexOf(key);
+  if (index < 0) return '';
+  const allValues = Object.values(values);
+  return index < allValues.length ? (allValues[index] ?? '') : '';
+}
+
+export function secretValuesFromMap(source: Map<string, string>): Record<string, string> {
+  const pairs: string[] = [];
+  source.forEach((value: string, key: string): void => {
+    pairs.push(JSON.stringify(key) + ':' + JSON.stringify(value));
+  });
+  if (pairs.length === 0) return {};
+  return JSON.parse('{' + pairs.join(',') + '}') as Record<string, string>;
+}
+
+export function withOwnSecretValue(target: Record<string, string>, key: string, value: string): Record<string, string> {
+  const next = new Map<string, string>();
+  const keys = Object.keys(target);
+  const vals = Object.values(target);
+  for (let i = 0; i < keys.length; i++) {
+    next.set(keys[i], vals[i] ?? '');
+  }
+  next.set(key, value);
+  return secretValuesFromMap(next);
+}
+
+export function canSaveSecretRequest(
+  request: XopcSecretRequestView,
+  useReference: boolean,
+  values: Record<string, string>,
+  reference: string,
+): boolean {
+  if (request.status !== 'pending') return false;
+  if (useReference && canUseSecretReference(request)) {
+    return validateSecretReference(reference);
+  }
+  if (request.fields && request.fields.length > 0) {
+    let nonBlankCount = 0;
+    for (let i = 0; i < request.fields.length; i++) {
+      const field = request.fields[i];
+      const raw = readOwnSecretValue(values, field.id);
+      if (raw.length > SECRET_REQUEST_MAX_VALUE_LENGTH) return false;
+      if (raw.trim().length === 0) {
+        if (field.required !== false) return false;
+      } else {
+        nonBlankCount++;
+      }
+    }
+    return nonBlankCount > 0;
+  }
+  const single = readOwnSecretValue(values, SECRET_REQUEST_SINGLE_KEY);
+  return single.trim().length > 0 && single.length <= SECRET_REQUEST_MAX_VALUE_LENGTH;
+}
+
+export function buildSecretSubmission(
+  request: XopcSecretRequestView,
+  useReference: boolean,
+  values: Record<string, string>,
+  reference: string,
+): XopcSecretSubmission | undefined {
+  if (!canSaveSecretRequest(request, useReference, values, reference)) return undefined;
+  if (useReference && canUseSecretReference(request)) {
+    const refObj: XopcSecretReference = {
+      provider: ONE_PASSWORD_PROVIDER_ID,
+      reference: reference.trim(),
+    };
+    return { action: 'save', reference: refObj };
+  }
+  if (request.fields && request.fields.length > 0) {
+    const mapped = new Map<string, string>();
+    for (let i = 0; i < request.fields.length; i++) {
+      const field = request.fields[i];
+      const raw = readOwnSecretValue(values, field.id);
+      if (raw.trim().length > 0) {
+        mapped.set(field.id, raw);
+      }
+    }
+    return { action: 'save', values: secretValuesFromMap(mapped) };
+  }
+  return { action: 'save', value: readOwnSecretValue(values, SECRET_REQUEST_SINGLE_KEY) };
+}
+
+export function extractSecretRequestErrorMessage(error: Error, zh: boolean = false): string {
+  const failure = error as XopcSecretHttpErrorLike;
+  if (typeof failure.body === 'string' && failure.body.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(failure.body) as XopcSecretRequestResponseResult;
+      const serverMessage = parsed.error?.message?.trim() ?? '';
+      if (serverMessage.length > 0) return serverMessage;
+    } catch (_) {
+      // Ignore non-JSON error body and fall through to status mapping.
+    }
+  }
+  if (failure.status === 422) {
+    return zh
+      ? '无法从密码管理器读取该密钥，请解锁后重试或改用直接输入。'
+      : 'Could not read the secret from the secret provider. Unlock it and try again, or enter the value.';
+  }
+  if (failure.status === 403) {
+    return zh
+      ? '当前设备没有使用密码管理器引用的权限，请改用直接输入。'
+      : 'This device does not have permission to use password manager references.';
+  }
+  if (failure.status === 409) {
+    return zh
+      ? '该密钥请求已处理或已取消。'
+      : 'This secret request is no longer pending.';
+  }
+  if (failure.status === 400) {
+    return zh
+      ? '输入内容无效，请检查后重试。'
+      : 'Invalid secret input. Please check and try again.';
+  }
+  const msg = failure.message?.trim() ?? '';
+  if (msg && !msg.startsWith('HTTP_')) return msg;
+  return zh ? '安全保存失败，请重试。' : 'Failed to save secret. Please try again.';
+}
+
+export function sanitizeSecretRequestView(item: XopcSecretRequestView, forcedSupportsReference?: boolean): XopcSecretRequestView {
+  const safeUrl = validateSecretPageUrl(item.url);
+  return {
+    requestId: item.requestId,
+    conversationId: item.conversationId,
+    runId: item.runId,
+    toolCallId: item.toolCallId,
+    label: item.label,
+    reason: item.reason,
+    url: safeUrl ? safeUrl.href : undefined,
+    placeholder: item.placeholder,
+    delivery: item.delivery === 'file' ? 'file' : 'tool',
+    fields: item.fields ? item.fields.map((field: XopcSecretRequestField): XopcSecretRequestField => ({
+      id: field.id,
+      label: field.label,
+      placeholder: field.placeholder,
+      required: field.required,
+      secret: field.secret,
+    })) : undefined,
+    status: item.status,
+    supportsReference: forcedSupportsReference !== undefined ? forcedSupportsReference : item.supportsReference === true,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    expiresAt: item.expiresAt,
+  };
+}
+
+export function upsertSecretRequest(
+  current: XopcSecretRequestView[],
+  incoming: XopcSecretRequestView,
+  fromRealtime: boolean,
+): XopcSecretRequestView[] {
+  const index = current.findIndex((entry: XopcSecretRequestView): boolean => entry.requestId === incoming.requestId);
+  const existing = index >= 0 ? current[index] : undefined;
+  const authoritativeSupportsRef = fromRealtime
+    ? (existing ? existing.supportsReference : false)
+    : incoming.supportsReference === true;
+  const sanitized = sanitizeSecretRequestView(incoming, authoritativeSupportsRef);
+  if (index < 0) {
+    return current.concat([sanitized]);
+  }
+  return current.map((entry: XopcSecretRequestView, i: number): XopcSecretRequestView => i === index ? sanitized : entry);
+}
