@@ -1,5 +1,5 @@
 import { AudioLines, Plus, Send, Square } from 'lucide-react';
-import { memo, type HTMLAttributes } from 'react';
+import { memo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
@@ -43,6 +43,7 @@ export interface ComposerToolbarProps {
   showModelSelector: boolean;
   onModelChange: (modelId: string, thinkingLevel?: string) => void | Promise<void>;
   modelDisabled: boolean;
+  agentSelector?: ReactNode;
   externalAgentId?: string;
   serviceTier?: string;
   onServiceTierChange?: (tier: string) => void | Promise<void>;
@@ -186,6 +187,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   showModelSelector,
   onModelChange,
   modelDisabled,
+  agentSelector,
   externalAgentId,
   serviceTier,
   onServiceTierChange,
@@ -203,7 +205,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         addActions={addActions}
       />
 
-      <div className="ml-auto flex min-w-0 items-center gap-2">
+      <div className="ml-auto flex min-w-0 items-center gap-1.5">
+        {agentSelector}
         {showModelSelector ? (
           <ComposerModelConfigControl
             chat={m}
@@ -218,7 +221,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             onServiceTierChange={onServiceTierChange}
           />
         ) : null}
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-0.5 flex shrink-0 items-center gap-1">
           {!voiceActive ? (
             <>
               <ComposerVoiceInputButton

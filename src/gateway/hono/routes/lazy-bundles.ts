@@ -100,6 +100,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'session-handoff',
+    match: path => /^\/api\/sessions\/[^/]+\/handoff$/.test(path),
+    load: async () => {
+      const { registerSessionHandoffRoutes } = await import('./session-handoff.js');
+      return { register: registerSessionHandoffRoutes };
+    },
+  },
+  {
     id: 'next-turn-suggestions',
     match: path => /^\/api\/sessions\/[^/]+\/(?:next-turn-suggestion|next-turn-suggestion-feedback)$/.test(path),
     load: async () => {

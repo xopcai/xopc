@@ -40,6 +40,8 @@ import ai.xopc.mobile.gateway.ConversationModel
 import ai.xopc.mobile.gateway.ModelSelection
 import ai.xopc.mobile.gateway.ConversationAgent
 import ai.xopc.mobile.gateway.ConversationContext
+import ai.xopc.mobile.gateway.SessionHandoffFromMeta
+import ai.xopc.mobile.gateway.SessionHandoffLinkMeta
 import ai.xopc.mobile.gateway.ContextEnvironmentOptions
 import ai.xopc.mobile.gateway.ContextDirectoryPage
 import ai.xopc.mobile.gateway.ConnectionWaitRepository
@@ -305,6 +307,8 @@ data class ChatSessionSnapshot(
   val projectWelcome: ProjectWelcomeInfo? = null,
   val desktopChatTarget: DesktopChatTarget? = null,
   val draftModelReady: Boolean = true,
+  val handoffFrom: SessionHandoffFromMeta? = null,
+  val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
 )
 
 data class ConnectionUiState(
@@ -330,6 +334,10 @@ data class ConnectionUiState(
   val automationConfigurationChat: Boolean = false,
   val taskScopeLoading: Boolean = false,
   val messages: List<ConversationMessage> = emptyList(),
+  val handoffFrom: SessionHandoffFromMeta? = null,
+  val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
+  val handoffSubmitting: Boolean = false,
+  val handoffError: String? = null,
   val executionMessageId: String? = null,
   val executionDetail: ExecutionDetail? = null,
   val executionLoading: Boolean = false,
@@ -475,6 +483,8 @@ data class ConnectionUiState(
       projectWelcome = projectWelcome,
       desktopChatTarget = desktopChatTarget,
       draftModelReady = draftModelReady,
+      handoffFrom = handoffFrom,
+      handoffs = handoffs,
     )
   }
 
@@ -518,6 +528,8 @@ data class ConnectionUiState(
         selectedAgentId = snap.selectedAgentId,
         context = snap.context,
         clarification = snap.clarification,
+        handoffFrom = snap.handoffFrom,
+        handoffs = snap.handoffs,
         connectionWait = snap.connectionWait,
         taskWelcome = null,
         projectWelcome = null,
@@ -3548,6 +3560,9 @@ class GatewayViewModel internal constructor(application: Application, private va
       clarification = cached?.clarification, clarificationBusy = false, clarificationError = null,
       taskScopeLoading = taskId == null && !hasCachedContent,
       messages = cached?.messages.orEmpty(),
+      handoffFrom = cached?.handoffFrom,
+      handoffs = cached?.handoffs.orEmpty(),
+      handoffError = null,
       draftText = if (initialDraft.isNotBlank()) initialDraft else cached?.draftText.orEmpty(),
       draftRefs = cached?.draftRefs.orEmpty(),
       draftAttachments = cached?.draftAttachments.orEmpty(),
@@ -3612,6 +3627,8 @@ class GatewayViewModel internal constructor(application: Application, private va
         } else {
           val history = runInterruptible(Dispatchers.IO) { conversations.history(id) }
           if (revision == historyRevision) mutableState.update { it.copy(messages = history.messages,
+            handoffFrom = history.handoffFrom,
+            handoffs = history.handoffs,
             historyLoading = false, draftModelReady = true,
             historyTranscriptId = history.transcriptId,
             historyLastSeq = history.lastSeq,
@@ -4194,6 +4211,8 @@ class GatewayViewModel internal constructor(application: Application, private va
               latestUser.id != state.optimisticPreviousUserId && latestUser.text == state.optimisticText)
           val retainedLive = state.liveMessages.filterNot { live -> nextMessages.any { live.id in it.sourceIds } }
           state.copy(messages = nextMessages, pendingInput = pending,
+            handoffFrom = history?.handoffFrom ?: state.handoffFrom,
+            handoffs = history?.handoffs ?: state.handoffs,
             runProgress = state.runProgress.restore(nextMessages),
             liveMessages = retainedLive,
             optimisticText = if (optimisticConfirmed) "" else state.optimisticText,
@@ -5133,6 +5152,55 @@ class GatewayViewModel internal constructor(application: Application, private va
     val current = mutableState.value
     if (current.agents.none { it.id == agentId }) return
     createConversationFor(agentId, discardCurrentDraft, projectId = projectId, executionMode = "local_checkout")
+  }
+
+  fun clearHandoffError() {
+    mutableState.update { it.copy(handoffError = null) }
+  }
+
+  fun handoffAgent(targetAgentId: String) {
+    val source = mutableState.value
+    val profile = source.profile ?: return
+    val sourceId = source.selectedConversationId ?: return
+    if (source.creatingConversation || source.handoffSubmitting || source.sending || source.activeRunId != null) return
+    if (source.agents.none { it.id == targetAgentId }) return
+    val projectChatOriginId = source.projectChatOriginId
+    mutableState.update { it.copy(handoffSubmitting = true, handoffError = null) }
+    viewModelScope.launch {
+      try {
+        draftWriteJob?.join()
+        val result = runInterruptible(Dispatchers.IO) {
+          val active = session.currentProfile()
+          check(active?.gatewayId == profile.gatewayId && active.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
+          val handoff = conversations.handoffToAgent(sourceId, targetAgentId, confirmRestrictedContext = true)
+          val unsentDraft = source.draftText.ifBlank { conversations.composerDraft(sourceId) }
+          if (unsentDraft.isNotBlank()) {
+            conversations.saveComposerDraft(handoff.conversationId, unsentDraft)
+            conversations.saveComposerDraft(sourceId, "")
+          }
+          handoff
+        }
+        val active = mutableState.value.profile
+        if (active?.gatewayId != profile.gatewayId || active.deviceId != profile.deviceId) return@launch
+        mutableState.update { it.copy(handoffSubmitting = false, handoffError = null) }
+        if (projectChatOriginId != null) {
+          selectProjectConversation(result.conversationId, projectChatOriginId)
+        } else {
+          selectConversation(result.conversationId)
+          mutableState.update { it.copy(chatNavigationId = result.conversationId) }
+        }
+        loadConversations()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        mutableState.update {
+          it.copy(
+            handoffSubmitting = false,
+            handoffError = error.message?.takeIf(String::isNotBlank) ?: "HANDOFF_FAILED",
+          )
+        }
+      }
+    }
   }
 
   private fun createConversationFor(agentId: String, discardCurrentDraft: Boolean,

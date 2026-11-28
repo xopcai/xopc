@@ -88,8 +88,33 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val narrations: List<ConversationNarration> = emptyList(), val generatedMediaIds: List<String> = emptyList(),
   val agentReaction: AgentMessageReaction? = null)
 data class ConversationNarration(val id: String, val text: String)
+data class SessionHandoffFromMeta(
+  val conversationId: String,
+  val agentId: String,
+  val agentName: String? = null,
+  val name: String? = null,
+  val contextPreview: String? = null,
+  val createdAt: String = "",
+  val selectedCount: Int = 0,
+  val omittedCount: Int = 0,
+)
+data class SessionHandoffLinkMeta(
+  val conversationId: String,
+  val targetAgentId: String,
+  val targetAgentName: String? = null,
+  val createdAt: String = "",
+)
+data class SessionHandoffResult(
+  val conversationId: String,
+  val sourceConversationId: String,
+  val sourceAgentId: String,
+  val targetAgentId: String,
+  val selectedCount: Int,
+  val omittedCount: Int,
+)
 data class ConversationHistory(val conversationId: String, val transcriptId: String?, val messages: List<ConversationMessage>,
-  val agentId: String? = null, val nextBeforeCursor: String? = null, val lastSeq: Long? = null)
+  val agentId: String? = null, val nextBeforeCursor: String? = null, val lastSeq: Long? = null,
+  val handoffFrom: SessionHandoffFromMeta? = null, val handoffs: List<SessionHandoffLinkMeta> = emptyList())
 data class ExecutionStep(val id: String, val kind: String, val category: String, val text: String,
   val preview: String, val failure: String, val status: String)
 data class ExecutionDetail(val turnId: String, val steps: List<ExecutionStep>)
@@ -653,6 +678,31 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     require(pendingInput(conversationId) == null) { "INPUT_PENDING" }
     val response = JSONObject(gateway.request("/api/sessions/$conversationId", "DELETE"))
     require(response.optBoolean("deleted")) { "DELETE_FAILED" }
+  }
+
+  fun handoffToAgent(
+    conversationId: String,
+    targetAgentId: String,
+    confirmRestrictedContext: Boolean = true,
+  ): SessionHandoffResult {
+    require(conversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_CONVERSATION_ID" }
+    require(targetAgentId.isNotBlank()) { "INVALID_AGENT_ID" }
+    require(draft(conversationId) == null) { "LOCAL_DRAFT" }
+    val body = JSONObject()
+      .put("targetAgentId", targetAgentId.trim())
+      .put("confirmRestrictedContext", confirmRestrictedContext)
+    val response = JSONObject(gateway.request("/api/sessions/$conversationId/handoff", "POST", body.toString()))
+    require(response.optBoolean("ok")) { response.optString("error").ifBlank { "HANDOFF_FAILED" } }
+    val targetConversationId = response.getString("conversationId")
+    require(targetConversationId.matches(Regex("[0-9a-fA-F-]{36}"))) { "INVALID_HANDOFF_RESPONSE" }
+    return SessionHandoffResult(
+      conversationId = targetConversationId,
+      sourceConversationId = response.optString("sourceConversationId").ifBlank { conversationId },
+      sourceAgentId = response.optString("sourceAgentId"),
+      targetAgentId = response.optString("targetAgentId").ifBlank { targetAgentId.trim() },
+      selectedCount = response.optInt("selectedCount", 0),
+      omittedCount = response.optInt("omittedCount", 0),
+    )
   }
 
   fun context(conversationId: String): ConversationContext {
@@ -1344,9 +1394,41 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       require(!hasMore || cursor?.matches(Regex("[1-9][0-9]{0,15}")) == true) {
         "INVALID_SESSION_HISTORY_CURSOR"
       }
+      val customData = session.optJSONObject("customData")
+      val handoffFrom = customData?.optJSONObject("handoffFrom")?.let { hf ->
+        val srcId = hf.optString("conversationId").trim()
+        val srcAgent = hf.optString("agentId").trim()
+        if (srcId.isNotEmpty() && srcAgent.isNotEmpty()) {
+          SessionHandoffFromMeta(
+            conversationId = srcId,
+            agentId = srcAgent,
+            agentName = hf.optString("agentName").takeIf(String::isNotBlank),
+            name = hf.optString("name").takeIf(String::isNotBlank),
+            contextPreview = hf.optString("contextPreview").takeIf(String::isNotBlank),
+            createdAt = hf.optString("createdAt"),
+            selectedCount = hf.optInt("selectedCount", 0),
+            omittedCount = hf.optInt("omittedCount", 0),
+          )
+        } else null
+      }
+      val handoffsArray = customData?.optJSONArray("handoffs")
+      val handoffs = if (handoffsArray != null) {
+        (0 until handoffsArray.length()).mapNotNull { idx ->
+          val item = handoffsArray.optJSONObject(idx) ?: return@mapNotNull null
+          val targetId = item.optString("conversationId").trim()
+          val targetAgent = item.optString("targetAgentId").trim()
+          if (targetId.isEmpty() || targetAgent.isEmpty()) null else SessionHandoffLinkMeta(
+            conversationId = targetId,
+            targetAgentId = targetAgent,
+            targetAgentName = item.optString("targetAgentName").takeIf(String::isNotBlank),
+            createdAt = item.optString("createdAt"),
+          )
+        }
+      } else emptyList()
       return ConversationHistory(conversationId, session.optString("transcriptId").takeIf(String::isNotBlank),
         parseMessages(messages), session.optString("agentId").takeIf(String::isNotBlank),
-        if (hasMore) cursor else null, pagination?.optLong("revision", -1)?.takeIf { it >= 0 })
+        if (hasMore) cursor else null, pagination?.optLong("revision", -1)?.takeIf { it >= 0 },
+        handoffFrom = handoffFrom, handoffs = handoffs)
     }
 
     fun parseExecutionDetail(turnId: String, raw: String): ExecutionDetail {

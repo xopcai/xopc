@@ -507,6 +507,8 @@ internal fun MainScreen(
   onReloadAgents: () -> Unit = {},
   onSwitchAgent: (String, Boolean) -> Unit = { _, _ -> },
   onSwitchAgentInProject: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  onHandoffAgent: (String) -> Unit = {},
+  onClearHandoffError: () -> Unit = {},
   onReloadContext: () -> Unit = {},
   onLoadContextPanel: (String, String, String) -> Unit = { _, _, _ -> },
   onSetContextDirectory: () -> Unit = {},
@@ -856,6 +858,7 @@ internal fun MainScreen(
     onSelectThinking = onSelectThinking, onSelectServiceTier = onSelectServiceTier,
     onReloadAgents = onReloadAgents, onSwitchAgent = onSwitchAgent,
     onSwitchAgentInProject = onSwitchAgentInProject,
+    onHandoffAgent = onHandoffAgent, onClearHandoffError = onClearHandoffError,
     onReloadContext = onReloadContext, onLoadContextPanel = onLoadContextPanel,
     onSetContextDirectory = onSetContextDirectory, onAddContextFile = onAddContextFile,
     onCreateContextConversation = onCreateContextConversation,
@@ -1069,6 +1072,8 @@ internal fun MainContent(
   onReloadAgents: () -> Unit = {},
   onSwitchAgent: (String, Boolean) -> Unit = { _, _ -> },
   onSwitchAgentInProject: (String, String, Boolean) -> Unit = { _, _, _ -> },
+  onHandoffAgent: (String) -> Unit = {},
+  onClearHandoffError: () -> Unit = {},
   onReloadContext: () -> Unit = {},
   onLoadContextPanel: (String, String, String) -> Unit = { _, _, _ -> },
   onSetContextDirectory: () -> Unit = {},
@@ -2108,6 +2113,8 @@ internal fun MainContent(
                 onReloadAgents = onReloadAgents,
                 onSwitchAgent = onSwitchAgent,
                 onSwitchAgentInProject = onSwitchAgentInProject,
+                onHandoffAgent = onHandoffAgent,
+                onClearHandoffError = onClearHandoffError,
                 onReloadContext = onReloadContext,
                 onLoadContextPanel = onLoadContextPanel,
                 onSetContextDirectory = onSetContextDirectory,
@@ -3597,6 +3604,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onSelectThinking: (String) -> Unit, onSelectServiceTier: (String) -> Unit,
   onReloadAgents: () -> Unit, onSwitchAgent: (String, Boolean) -> Unit,
   onSwitchAgentInProject: (String, String, Boolean) -> Unit,
+  onHandoffAgent: (String) -> Unit = {},
+  onClearHandoffError: () -> Unit = {},
   onReloadContext: () -> Unit,
   onLoadContextPanel: (String, String, String) -> Unit,
   onSetContextDirectory: () -> Unit,
@@ -3701,6 +3710,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     }
   }
   var pendingAgentId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
+  var pendingHandoffAgentId by remember(connection.selectedConversationId) { mutableStateOf<String?>(null) }
   var contextOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
   var sessionFilesOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
   var contextInitialMode by remember(connection.selectedConversationId) { mutableStateOf("context") }
@@ -4049,6 +4059,71 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         connection.liveText.isBlank() && connection.optimisticText.isBlank() && !showStagedProgress) {
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()
           .padding(top = headerClearance, bottom = bottomChromeHeight).testTag("assistant-welcome-viewport")) {
+          val viewportMaxHeight = maxHeight
+          Column(modifier = Modifier.fillMaxSize()) {
+            if (!isPersonalChat && connection.handoffFrom != null) {
+              val handoffFrom = connection.handoffFrom
+              val sourceAgent = connection.agents.firstOrNull { it.id == handoffFrom.agentId }
+              val sourceLabel = sourceAgent?.let { agentDisplayName(it) }
+                ?: handoffFrom.agentName?.takeIf(String::isNotBlank)
+                ?: handoffFrom.agentId
+              val isZh = modelLanguage == "zh"
+              val headingText = when {
+                handoffFrom.selectedCount > 0 -> if (isZh) "已承接来自 $sourceLabel 的 ${handoffFrom.selectedCount} 条上下文"
+                  else "Carried ${handoffFrom.selectedCount} turns from $sourceLabel"
+                !handoffFrom.name.isNullOrBlank() -> if (isZh) "承接自 $sourceLabel · ${handoffFrom.name}"
+                  else "Context carried over from $sourceLabel · ${handoffFrom.name}"
+                else -> if (isZh) "承接自 $sourceLabel 的对话上下文"
+                  else "Context carried over from $sourceLabel"
+              }
+              Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("assistant-handoff-incoming"),
+                shape = themedCorners(12),
+                color = LocalChatColors.current.card,
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(
+                      headingText,
+                      style = MaterialTheme.typography.labelLarge,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                      onClick = {
+                        onOpenMessageTarget(ConversationTarget(
+                          kind = "session",
+                          id = handoffFrom.conversationId,
+                          title = handoffFrom.name ?: sourceLabel,
+                        ))
+                      },
+                      modifier = Modifier.testTag("assistant-handoff-open-source"),
+                    ) {
+                      Text(if (isZh) "查看原对话" else "Original chat", style = MaterialTheme.typography.labelMedium)
+                    }
+                  }
+                  handoffFrom.contextPreview?.takeIf(String::isNotBlank)?.let { preview ->
+                    Text(
+                      preview,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
           if (connection.automationConfigurationChat) AutomationConfigurationWelcome()
           else {
             val activeAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
@@ -4070,7 +4145,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               ?: connection.projectWelcome?.projectName?.takeIf(String::isNotBlank)
             val isStandaloneDraft = selected?.isLocalDraft == true && !isPersonalChat &&
               !isTaskChat(connection) && connection.projectWelcome == null
-            AssistantWelcome(maxHeight, if (connection.contextLoading || isPersonalChat) null else
+            AssistantWelcome(viewportMaxHeight, if (connection.contextLoading || isPersonalChat) null else
               taskRecommendation(connection.taskWelcome) ?: projectRecommendation(connection.projectWelcome),
               personalName = connection.personal.agent?.displayName.takeIf { isPersonalChat },
               standaloneDraft = isStandaloneDraft,
@@ -4094,6 +4169,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               onFocusDraft()
             }
           }
+            }
+          }
         }
       } else LazyColumn(modifier = Modifier.weight(1f).testTag("assistant-message-list")
         .floatingTabBottomEdgeFade(enabled = bottomChromeHeight > 0.dp, bottomClearance = bottomChromeHeight)
@@ -4101,6 +4178,53 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         state = messageListState,
         contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Top)) {
+        if (!isPersonalChat && connection.handoffFrom != null) {
+          val handoffFrom = connection.handoffFrom
+          item(key = "assistant-handoff-incoming") {
+            val sourceAgent = connection.agents.firstOrNull { it.id == handoffFrom.agentId }
+            val sourceLabel = sourceAgent?.let { agentDisplayName(it) }
+              ?: handoffFrom.agentName?.takeIf(String::isNotBlank)
+              ?: handoffFrom.agentId
+            val isZh = modelLanguage == "zh"
+            val summaryText = if (!handoffFrom.name.isNullOrBlank()) {
+              if (isZh) "承接自 $sourceLabel · ${handoffFrom.name}" else "Context carried over from $sourceLabel · ${handoffFrom.name}"
+            } else {
+              if (isZh) "承接自 $sourceLabel 的对话上下文" else "Context carried over from $sourceLabel"
+            }
+            Surface(
+              modifier = Modifier.fillMaxWidth().testTag("assistant-handoff-incoming"),
+              shape = themedCorners(12),
+              color = LocalChatColors.current.card,
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  summaryText,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                  onClick = {
+                    onOpenMessageTarget(ConversationTarget(
+                      kind = "session",
+                      id = handoffFrom.conversationId,
+                      title = handoffFrom.name ?: sourceLabel,
+                    ))
+                  },
+                  modifier = Modifier.testTag("assistant-handoff-open-source"),
+                ) {
+                  Text(if (isZh) "查看原对话" else "Original chat", style = MaterialTheme.typography.labelMedium)
+                }
+              }
+            }
+          }
+        }
         if (connection.historyBefore != null) item(key = "assistant-older") {
           Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (connection.historyLoadingOlder) BrandLoadingIndicator(extent = 20.dp)
@@ -4240,6 +4364,48 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         } else if (showPersonalWaiting) {
           item(key = "assistant-waiting") {
             AssistantWaitingBubble(connected = connection.realtimeStatus == "connected")
+          }
+        }
+        if (!isPersonalChat && connection.handoffs.isNotEmpty()) {
+          val latestHandoff = connection.handoffs.last()
+          item(key = "assistant-handoff-outgoing") {
+            val targetAgent = connection.agents.firstOrNull { it.id == latestHandoff.targetAgentId }
+            val targetLabel = targetAgent?.let { agentDisplayName(it) }
+              ?: latestHandoff.targetAgentName?.takeIf(String::isNotBlank)
+              ?: latestHandoff.targetAgentId
+            val isZh = modelLanguage == "zh"
+            Surface(
+              modifier = Modifier.fillMaxWidth().testTag("assistant-handoff-outgoing"),
+              shape = themedCorners(12),
+              color = LocalChatColors.current.card,
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  if (isZh) "已携上下文转交至 $targetLabel 继续推进" else "Continued with $targetLabel in a linked session",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                  onClick = {
+                    onOpenMessageTarget(ConversationTarget(
+                      kind = "session",
+                      id = latestHandoff.conversationId,
+                      title = targetLabel,
+                    ))
+                  },
+                  modifier = Modifier.testTag("assistant-handoff-open-target"),
+                ) {
+                  Text(if (isZh) "打开会话" else "Open session", style = MaterialTheme.typography.labelMedium)
+                }
+              }
+            }
           }
         }
         item(key = "assistant-latest") { Spacer(Modifier.height(1.dp)) }
@@ -4861,10 +5027,17 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           items(agentRows, key = { it.first.id }) { (agent, name, description) ->
             val personal = connection.personal.agent?.takeIf { it.agentId == agent.id }
             val selectedHere = agent.id == connection.selectedAgentId
+            val canHandoffSession = !isPersonalChat && !isTaskChat(connection) &&
+              !connection.automationConfigurationChat && selected?.isLocalDraft != true &&
+              connection.selectedConversationId != null &&
+              connection.messages.any { it.role == "user" || it.role == "assistant" }
             Surface(onClick = {
               when {
                 selectedHere -> closeOptions()
                 personal != null -> { closeOptions(); onRetryHomeChat() }
+                canHandoffSession -> {
+                  pendingHandoffAgentId = agent.id
+                }
                 agent.isExternalRuntime && (connection.context?.project?.id == null || connection.context.environment == null) -> {
                   externalProjectAgentId = agent.id
                   onLoadContextPanel("projects", "", "")
@@ -4873,7 +5046,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                   pendingAgentId = agent.id
                 else -> { closeOptions(); onSwitchAgent(agent.id, false) }
               }
-            }, enabled = !connection.creatingConversation, modifier = Modifier.fillMaxWidth().testTag("agent-${agent.id}"),
+            }, enabled = !connection.creatingConversation && !connection.handoffSubmitting, modifier = Modifier.fillMaxWidth().testTag("agent-${agent.id}"),
               shape = themedCorners(14), color = LocalChatColors.current.card) {
               Row(Modifier.heightIn(min = 60.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -5107,6 +5280,86 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       cancelLabel = stringResource(R.string.assistant_discard_draft_cancel),
       destructive = true,
       confirmTag = "external-project-discard-confirm",
+    )
+  }
+  pendingHandoffAgentId?.let { targetAgentId ->
+    val targetAgent = connection.agents.firstOrNull { it.id == targetAgentId }
+    val targetName = targetAgent?.let { agentDisplayName(it) } ?: targetAgentId
+    val sourceAgent = connection.agents.firstOrNull { it.id == connection.selectedAgentId }
+    val sourceName = sourceAgent?.let { agentDisplayName(it) } ?: connection.selectedAgentId.ifBlank { "Main" }
+    val isZh = modelLanguage == "zh"
+    val sessionBusy = connection.sending || connection.activeRunId != null
+    val bodyText = when {
+      sessionBusy -> if (isZh) "请等待当前回复完成或先停止生成，再携上下文切换。"
+        else "Wait for the current reply to finish or stop it before carrying context over."
+      targetAgent?.externalRuntimeBadge != null -> if (isZh)
+        "首条消息将把本对话摘要提供给外部 ${targetAgent.externalRuntimeBadge} 运行时。"
+        else "A summary of this conversation will be shared with ${targetAgent.externalRuntimeBadge} on your first message."
+      else -> if (isZh) "将与 $sourceName 的上下文带入 $targetName 继续，或开启空白对话。"
+        else "Carry context from $sourceName to $targetName, or start a blank chat."
+    }
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { if (!connection.handoffSubmitting) pendingHandoffAgentId = null },
+      title = {
+        Text(if (isZh) "切换到 $targetName" else "Switch to $targetName")
+      },
+      text = {
+        Text(bodyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      },
+      confirmButton = {
+        TextButton(
+          enabled = !sessionBusy && !connection.handoffSubmitting,
+          onClick = {
+            pendingHandoffAgentId = null
+            closeOptions()
+            onHandoffAgent(targetAgentId)
+          },
+          modifier = Modifier.testTag("agent-handoff-confirm"),
+        ) {
+          Text(if (isZh) "携上下文切换" else "Carry context")
+        }
+      },
+      dismissButton = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          TextButton(
+            enabled = !connection.handoffSubmitting,
+            onClick = { pendingHandoffAgentId = null },
+          ) {
+            Text(if (isZh) "取消" else "Cancel")
+          }
+          TextButton(
+            enabled = !connection.handoffSubmitting,
+            onClick = {
+              pendingHandoffAgentId = null
+              if (targetAgent?.isExternalRuntime == true && (connection.context?.project?.id == null || connection.context.environment == null)) {
+                externalProjectAgentId = targetAgentId
+                onLoadContextPanel("projects", "", "")
+              } else if (connection.draftText.isNotBlank() || connection.draftAttachments.isNotEmpty() || connection.draftRefs.isNotEmpty()) {
+                pendingAgentId = targetAgentId
+              } else {
+                closeOptions()
+                onSwitchAgent(targetAgentId, false)
+              }
+            },
+            modifier = Modifier.testTag("agent-handoff-blank"),
+          ) {
+            Text(if (isZh) "空白新对话" else "Blank chat")
+          }
+        }
+      },
+    )
+  }
+  connection.handoffError?.let { errorText ->
+    val isZh = modelLanguage == "zh"
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = onClearHandoffError,
+      title = { Text(if (isZh) "携上下文切换失败" else "Handoff failed") },
+      text = { Text(errorText) },
+      confirmButton = {
+        TextButton(onClick = onClearHandoffError) {
+          Text(if (isZh) "好" else "OK")
+        }
+      },
     )
   }
 }

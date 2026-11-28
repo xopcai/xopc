@@ -192,6 +192,31 @@ extension GatewayClient {
     func deleteConversation(id: String) async throws {
         let _: IgnoredResponse = try await request(path: "/api/sessions/\(id)", method: "DELETE")
     }
+
+    func handoffConversation(
+        id: String,
+        targetAgentID: String,
+        confirmRestrictedContext: Bool = true
+    ) async throws -> SessionHandoffResponse {
+        let body = try encoder.encode(SessionHandoffCommand(
+            targetAgentId: targetAgentID,
+            confirmRestrictedContext: confirmRestrictedContext
+        ))
+        let response: SessionHandoffResponse = try await request(
+            path: "/api/sessions/\(id)/handoff",
+            method: "POST",
+            body: body
+        )
+        guard response.ok else {
+            throw GatewayClientError.invalidResponse
+        }
+        return response
+    }
+}
+
+private struct SessionHandoffCommand: Encodable {
+    let targetAgentId: String
+    let confirmRestrictedContext: Bool
 }
 
 private struct TaskConversationCreation: Decodable {
