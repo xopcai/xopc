@@ -31,12 +31,7 @@ import { resolveAvailableTaskModels, resolveTurnModelRefs } from './models/turn-
 import { withModelUsageOrigin } from '../providers/model-usage.js';
 import { initializeCommands } from '../chat-commands/index.js';
 import { HookHandler } from './lifecycle/hook-handler.js';
-import { ToolErrorTracker } from './tools/error-tracker.js';
 import { RequestLimiter } from './models/request-limiter.js';
-import { SystemReminder } from './prompt/system-reminder.js';
-import { ToolUsageAnalyzer } from './tools/usage-analyzer.js';
-import { ToolChainTracker } from './tools/chain-tracker.js';
-import { ErrorPatternMatcher } from './tools/error-pattern-matcher.js';
 import { ContextMiddleware } from './middleware/index.js';
 import { LifecycleManager } from './lifecycle/index.js';
 import { resolveCompactionPolicy } from './memory/compaction-policy.js';
@@ -147,12 +142,7 @@ export class AgentService {
   private modelManager: ModelManager;
   private hookHandler: HookHandler;
   private lifecycleManager: LifecycleManager;
-  private errorTracker: ToolErrorTracker;
   private requestLimiter: RequestLimiter;
-  private systemReminder: SystemReminder;
-  private toolUsageAnalyzer: ToolUsageAnalyzer;
-  private toolChainTracker: ToolChainTracker;
-  private errorPatternMatcher: ErrorPatternMatcher;
   private contextMiddleware: ContextMiddleware;
 
   private messageRouter: MessageRouter;
@@ -324,13 +314,8 @@ export class AgentService {
     });
 
     this.agentEventHandler = new AgentEventHandler({
-      errorTracker: this.errorTracker,
       requestLimiter: this.requestLimiter,
       lifecycleManager: this.lifecycleManager,
-      toolChainTracker: this.toolChainTracker,
-      systemReminder: this.systemReminder,
-      toolUsageAnalyzer: this.toolUsageAnalyzer,
-      errorPatternMatcher: this.errorPatternMatcher,
     });
     this.agentEventHandler.registerListener('message_end', (event, context) => {
       const message = (event as Extract<AgentEvent, { type: 'message_end' }>).message;
@@ -557,49 +542,11 @@ export class AgentService {
   }
 
   private initializeReliabilityModules(): void {
-    this.errorTracker = new ToolErrorTracker({
-      maxFailuresPerTool: 3,
-      maxTotalFailures: 5,
-      resetOnTurnEnd: true,
-    });
-
-
     this.requestLimiter = new RequestLimiter({
       maxRequestsPerTurn: 50,
       warnThreshold: 0.8,
       softLimit: false,
     });
-
-    this.systemReminder = new SystemReminder({
-      enabled: true,
-      appendToToolResults: true,
-      maxRemindersPerTurn: 3,
-    });
-
-    this.toolUsageAnalyzer = new ToolUsageAnalyzer({
-      enabled: true,
-      lowUsageThreshold: 5,
-      veryLowUsageThreshold: 1,
-      minCallsForAnalysis: 100,
-      reportIntervalMs: 60 * 60 * 1000,
-    });
-
-    this.toolChainTracker = new ToolChainTracker({
-      enabled: true,
-      maxChainsPerSession: 10,
-      maxNodesPerChain: 100,
-      trackParams: true,
-      trackResults: true,
-      autoPrune: true,
-    });
-
-    this.errorPatternMatcher = new ErrorPatternMatcher({
-      enabled: true,
-      defaultMaxRetries: 1,
-      logMatches: true,
-    });
-
-    // Initialize context middleware for automatic request tracking
     this.contextMiddleware = new ContextMiddleware();
   }
 
