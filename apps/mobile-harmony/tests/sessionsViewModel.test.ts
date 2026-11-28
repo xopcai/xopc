@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mock = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined });
-  return { list: vi.fn(), cachedRecent: vi.fn(), restoreRecent: vi.fn(), refreshRecent: vi.fn(), recentPage: vi.fn(),
+  return { list: vi.fn(), pinnedList: vi.fn(), cachedRecent: vi.fn(), restoreRecent: vi.fn(), refreshRecent: vi.fn(), recentPage: vi.fn(),
     action: vi.fn(), rename: vi.fn(), create: vi.fn(), gatewayId: 'gateway-a' };
 });
 vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChatRepository: class {
-  historyList = mock.list; action = mock.action; rename = mock.rename; create = mock.create;
+  historyList = mock.list; pinnedHistoryList = mock.pinnedList; action = mock.action; rename = mock.rename; create = mock.create;
   cachedRecent = mock.cachedRecent; restoreRecent = mock.restoreRecent;
   refreshRecent = mock.refreshRecent; recentPage = mock.recentPage;
 } }));
@@ -26,7 +26,8 @@ const deferred = <T>() => {
 describe('native conversation manager', () => {
   beforeEach(() => {
     vi.resetAllMocks(); vi.useFakeTimers(); mock.gatewayId = 'gateway-a';
-    mock.list.mockResolvedValue(page(['a', 'b'])); mock.action.mockResolvedValue(undefined); mock.rename.mockResolvedValue(undefined);
+    mock.list.mockResolvedValue(page(['a', 'b'])); mock.pinnedList.mockResolvedValue({ items: [], total: 0, hasMore: false });
+    mock.action.mockResolvedValue(undefined); mock.rename.mockResolvedValue(undefined);
   });
   afterEach(() => vi.useRealTimers());
   it('refreshes existing rows silently on activation and animates only a manual pull', async () => {
@@ -65,6 +66,19 @@ describe('native conversation manager', () => {
     const vm = new XopcSessionsViewModel(); await vm.load(); await vm.load(true); await vm.load(true);
     expect(mock.list.mock.calls).toEqual([['', 0, {}], ['', 2, {}], ['', 4, {}]]);
     expect(vm.items.map(x => x.key)).toEqual(['a', 'b', 'c', 'd']); expect(vm.hasMore).toBe(false);
+  });
+  it('prepends pinned conversations on page one without corrupting pagination offsets', async () => {
+    mock.pinnedList.mockResolvedValueOnce({ items: [item('older-pinned', 'pinned')], total: 1, hasMore: false });
+    mock.list.mockResolvedValueOnce(page(['recent-1'], true))
+      .mockResolvedValueOnce({ items: [item('older-pinned', 'pinned'), item('older-2')], total: 3, hasMore: false });
+    const vm = new XopcSessionsViewModel();
+    await vm.load();
+    expect(vm.items.map(x => x.key)).toEqual(['older-pinned', 'recent-1']);
+    expect(vm.hasMore).toBe(true);
+    await vm.load(true);
+    expect(mock.list).toHaveBeenLastCalledWith('', 1, {});
+    expect(vm.items.map(x => x.key)).toEqual(['older-pinned', 'recent-1', 'older-2']);
+    expect(vm.hasMore).toBe(false);
   });
   it('uses the sidebar cache and raw pagination cursor through session operations', async () => {
     mock.cachedRecent.mockReturnValue(page(['cached']));

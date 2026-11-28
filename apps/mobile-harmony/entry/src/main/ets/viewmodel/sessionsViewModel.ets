@@ -77,13 +77,24 @@ export class XopcSessionsViewModel {
         if (cached) { this.items = cached.items; this.hasSnapshot = true; }
       }
       let page: XopcSessionList;
+      let pinnedPage: XopcSessionList | undefined;
       let nextOffset: number | null;
       if (this.sidebar) {
         const recent = more ? await this.repository.recentPage(offset) : await this.repository.refreshRecent();
         page = recent;
         nextOffset = recent.nextOffset;
       } else {
-        page = await this.repository.historyList(this.search.trim(), offset, this.scope);
+        const query = this.search.trim();
+        if (!more && !query) {
+          const pages = await Promise.all([
+            this.repository.historyList('', offset, this.scope),
+            this.repository.pinnedHistoryList(this.scope),
+          ]);
+          page = pages[0];
+          pinnedPage = pages[1];
+        } else {
+          page = await this.repository.historyList(query, offset, this.scope);
+        }
         nextOffset = page.hasMore && page.items.length > 0 ? offset + page.items.length : null;
       }
       if (generation !== this.generation || !this.current()) return;
@@ -91,13 +102,19 @@ export class XopcSessionsViewModel {
       this.hasMore = nextOffset !== null;
       const retained = more ? [] : this.selectedItems();
       const seen: Set<string> = new Set<string>();
-      this.items = (more ? this.items.concat(page.items) : page.items.concat(retained)).filter((item: XopcSessionItem): boolean => {
+      const pinnedItems = pinnedPage ? pinnedPage.items : [];
+      this.items = (more ? this.items.concat(page.items) : pinnedItems.concat(page.items, retained)).filter((item: XopcSessionItem): boolean => {
         if (seen.has(item.key) || (this.scope.expertId && item.customData?.agentSetup === true)) return false;
         seen.add(item.key); return true;
       });
       const groups: Record<string, XopcSidebarTaskGroup> = {};
       if (more) {
         for (const key of Object.keys(this.taskGroups)) groups[key] = this.taskGroups[key];
+      }
+      if (pinnedPage?.childrenByConversationId) {
+        for (const key of Object.keys(pinnedPage.childrenByConversationId)) {
+          groups[key] = pinnedPage.childrenByConversationId[key];
+        }
       }
       if (page.childrenByConversationId) {
         for (const key of Object.keys(page.childrenByConversationId)) {

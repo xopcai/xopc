@@ -58,6 +58,7 @@ function xopcTaskStatus(task: XopcSidebarTaskChild): string {
 
 function sessionGroupLabel(label: string): ResourceStr {
   switch (label) {
+    case 'pinned': return $r('app.string.sessions_pinned');
     case 'today': return $r('app.string.chat_today');
     case 'yesterday': return $r('app.string.chat_yesterday');
     case 'this_week': return $r('app.string.chat_this_week');
@@ -128,13 +129,18 @@ struct XopcSessionManagerRow {
             .fontSize(24).fontColor([this.selected ? this.colors.accent : this.colors.tertiary])
         }
         Column({ space: 4 }) {
-          Text(this.entry.session.displayName || this.entry.session.name || this.entry.session.title || $r('app.string.untitled'))
-            .fontSize(16).fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.light && (this.selected || this.current) ? this.colors.accent
-              : this.entry.session.status === 'archived' ? this.colors.secondary : this.colors.foreground)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.entry.session.status === 'pinned' || this.entry.session.status === 'archived') {
-            Text(this.entry.session.status === 'pinned' ? $r('app.string.sessions_pinned') : $r('app.string.sessions_archived'))
+          Row({ space: 6 }) {
+            if (this.entry.session.status === 'pinned') {
+              SymbolGlyph($r('sys.symbol.pin')).fontSize(13).fontColor([this.colors.accent])
+            }
+            Text(this.entry.session.displayName || this.entry.session.name || this.entry.session.title || $r('app.string.untitled'))
+              .fontSize(16).fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.light && (this.selected || this.current) ? this.colors.accent
+                : this.entry.session.status === 'archived' ? this.colors.secondary : this.colors.foreground)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          }.width('100%').alignItems(VerticalAlign.Center)
+          if (this.entry.session.status === 'archived') {
+            Text($r('app.string.sessions_archived'))
               .fontSize(12).fontColor(this.colors.secondary)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)

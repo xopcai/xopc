@@ -22,7 +22,9 @@ object ConversationGroups {
     val previousWeek = week.minusWeeks(1)
     val month = today.withDayOfMonth(1)
     val groups = linkedMapOf<String, MutableList<ConversationSummary>>()
-    items.forEach { item ->
+    val pinned = items.filter { it.status == "pinned" }
+    if (pinned.isNotEmpty()) groups["pinned"] = pinned.toMutableList()
+    items.filter { it.status != "pinned" }.forEach { item ->
       val date = timestamp(item.updatedAt)?.atZone(zone)?.toLocalDate()
       val id = when {
         date == null -> "earlier"

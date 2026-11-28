@@ -69,6 +69,36 @@ struct FeatureStateTests {
             == "3 transcribed, 1 processing")
     }
 
+    @Test func conversationsGroupPinnedAheadOfCalendarSections() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-10-04T12:00:00Z"))
+        func conversation(_ id: String, _ updatedAt: String, status: String = "active") -> ConversationSummary {
+            ConversationSummary(
+                key: id,
+                agentId: "main",
+                name: id,
+                status: status,
+                updatedAt: updatedAt,
+                messageCount: 1,
+                projectId: nil,
+                transcriptId: nil
+            )
+        }
+
+        let rows = [
+            conversation("today", "2026-10-04T08:00:00Z"),
+            conversation("old-pinned", "2026-09-20T08:00:00Z", status: "pinned"),
+            conversation("yesterday", "2026-10-03T23:00:00Z")
+        ]
+        let sections = ConversationDateSection.group(rows, now: now, calendar: calendar, locale: Locale(identifier: "en"),
+                                                     bundle: Bundle(for: AppState.self))
+
+        #expect(sections.map(\.id).first == "pinned")
+        #expect(sections.map(\.title) == ["Pinned", "Today", "Yesterday"])
+        #expect(sections.map { $0.conversations.map(\.id) } == [["old-pinned"], ["today"], ["yesterday"]])
+    }
+
     @Test func sidebarRecentsPullOlderPagesAfterFiltering() async throws {
         func row(_ id: String, messageCount: Int = 1, status: String = "active") -> ConversationSummary {
             ConversationSummary(key: id, agentId: "main", name: id, status: status,
