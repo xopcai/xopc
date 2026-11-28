@@ -202,12 +202,14 @@ describe('buildSystemPrompt response language', () => {
       expect(prompt).not.toContain(`Write all user-facing prose in ${displayName}.`);
       expect(prompt).toContain('Infer language each turn from the user’s request.');
       expect(prompt).toContain('Ignore runtime metadata, quotations and sources.');
+      expect(prompt).toContain(`On system triggers, ignore their language and follow the latest actual user message (or ${displayName}).`);
       expect(prompt).toContain('Explicit user language instructions override the default: use a current-turn override first');
     });
 
     it('follows the current user message without an Agent primary language', () => {
       const prompt = buildSystemPrompt('/ws', { promptMode });
       expect(prompt).toContain('Write user-facing prose in the language of the current user request.');
+      expect(prompt).toContain('On system triggers, ignore their language and follow the latest actual user message.');
       expect(prompt).not.toContain('fall back to the Agent primary language');
     });
   });

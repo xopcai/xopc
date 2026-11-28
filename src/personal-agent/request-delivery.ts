@@ -135,8 +135,9 @@ export function drainPersonalRequestResults(notify?: (conversationId: string, re
         // The result/composition outbox owns the final reply instead of a second main Agent turn.
         db.prepare(`UPDATE task_main_update_deliveries SET status = 'delivered', decision = 'silent',
           decision_reason = 'Personal request result delivered', updated_at = ? WHERE entry_id IN
-          (SELECT entry_id FROM task_collaboration_entries WHERE task_run_id = ? AND kind = 'result')`)
-          .run(now, run.id);
+          (SELECT entry_id FROM task_collaboration_entries WHERE task_run_id = ?
+            AND (kind = 'result' OR (? = 0 AND kind = 'failure' AND author_id = 'task-run')))`)
+          .run(now, run.id, receipt?.needsUser ? 1 : 0);
       });
       const delivered = db.prepare('SELECT delivery_entry_id, notified_at FROM personal_requests WHERE request_id = ?')
         .get(request.requestId) as { delivery_entry_id: string | null; notified_at: number | null };

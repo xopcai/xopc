@@ -1370,4 +1370,36 @@ describe('background task result delivery', () => {
     expect(await new TaskResultDeliveryService().drain(vi.fn())).toBe(0);
     expect(loadTranscriptRowsForSession(main.key)).toHaveLength(0);
   });
+
+  it('suppresses duplicate personal task-run failure updates when result delivery owns the run', async () => {
+    const { main, coordinator, runId } = task([], 'manual');
+    markPersonal(main.key);
+    coordinator.captureOutcome(await image(runId));
+    coordinator.finalize({ status: 'failed', summary: 'Execution failed', assistantText: '执行失败，无法访问 Slack。' });
+    expect(new TaskResultDeliveryRepository().hasForRun(runId)).toBe(true);
+    const submitSuppressed = vi.fn(async () => true);
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm: submitSuppressed });
+    expect(submitSuppressed).not.toHaveBeenCalled();
+  });
+
+  it('notifies the main agent with the active response language rule when a failed personal run needs user input', async () => {
+    const { main, runId } = task([], 'manual');
+    markPersonal(main.key);
+    const runs = new TaskRunRepository();
+    const needsUserRun = runs.require(runId);
+    new TaskApplicationService().completeRun({
+      runId: needsUserRun.id,
+      expectedRunVersion: needsUserRun.version,
+      receipt: {
+        status: 'failed', summary: 'Tool effect unconfirmed', changes: [], evidence: [], remainingWork: [],
+        needsUser: true, nextAction: 'Confirm whether Slack was modified.',
+        verification: { status: 'unverified', checks: [] },
+        failure: { code: 'tool_outcome_unconfirmed', phase: 'execution', recoveryAction: 'Confirm before retrying' },
+      },
+    });
+    const submitNotified = vi.fn(async (_msg: { conversationId: string; clientMessageId: string; content: string }) => true);
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm: submitNotified });
+    expect(submitNotified).toHaveBeenCalledTimes(1);
+    expect(submitNotified.mock.calls[0]?.[0].content).toContain('follow the active Response Language (matching the latest actual user message, never this internal English trigger)');
+  });
 });

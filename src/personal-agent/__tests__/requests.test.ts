@@ -914,6 +914,24 @@ describe('Personal connected-app requests', () => {
     expect(JSON.stringify(buildSessionContextForLlm(rows))).toContain('有一封邮件值得先看');
   });
 
+  it('suppresses duplicate main-agent failure updates when a failed connected request is delivered via PersonalReplyComposer', async () => {
+    const { request, coordinator } = worker();
+    coordinator.finalize({ status: 'failed', summary: 'Slack lookup failed', assistantText: '未能读取 Slack 消息。' });
+    const submitAndConfirm = vi.fn(async () => true);
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).not.toHaveBeenCalled();
+
+    finishSessionInputRun(conversationId, 'main-run', 'completed');
+    drainPersonalRequestResults();
+    const compose = vi.fn(async () => '未能读取 Slack 消息，也没有修改任何内容。');
+    await new PersonalReplyComposer(compose).drain(vi.fn());
+    expect(compose).toHaveBeenCalledTimes(1);
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).not.toHaveBeenCalled();
+    expect(getPersonalRequest(request.requestId)?.state).toBe('failed');
+    expect(loadTranscriptRowsForSession(conversationId).filter(row => 'customType' in row && row.customType === 'task_result_delivery')).toHaveLength(1);
+  });
+
   it('shares a connected request reply and its artifacts in the same outbox row', async () => {
     const { request, worker: chat, coordinator } = worker();
     const run = new TaskRunRepository().getLatestRoot(request.taskId!)!;
