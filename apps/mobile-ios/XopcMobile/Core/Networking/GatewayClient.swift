@@ -8,11 +8,16 @@ extension GatewayServing {
     func fetchConversationHistory(search: String, offset: Int, scope _: ConversationHistoryScope) async throws -> ConversationPage {
         try await fetchConversations(search: search, offset: offset)
     }
+
+    func fetchPinnedConversationHistory(offset _: Int, scope _: ConversationHistoryScope) async throws -> ConversationPage {
+        ConversationPage(items: [], total: 0, hasMore: false)
+    }
 }
 
 protocol GatewayServing: Sendable {
     func fetchAgents() async throws -> AgentCatalog
     func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage
+    func fetchPinnedConversationHistory(offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage
     func fetchConversations(search: String, offset: Int) async throws -> ConversationPage
     func fetchHistory(conversationID: String) async throws -> ConversationHistory
     func fetchContext(conversationID: String) async throws -> ConversationContextSummary
@@ -237,8 +242,8 @@ struct GatewayClient: GatewayServing, Sendable {
         try await fetchConversationHistory(search: search, offset: offset, scope: scope, pinnedOnly: false)
     }
 
-    func fetchPinnedSidebarConversations(offset: Int) async throws -> ConversationPage {
-        try await fetchConversationHistory(search: "", offset: offset, scope: .recent, pinnedOnly: true)
+    func fetchPinnedConversationHistory(offset: Int, scope: ConversationHistoryScope) async throws -> ConversationPage {
+        try await fetchConversationHistory(search: "", offset: offset, scope: scope, pinnedOnly: true)
     }
 
     private func fetchConversationHistory(search: String, offset: Int, scope: ConversationHistoryScope,

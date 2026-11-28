@@ -43,4 +43,15 @@ class ConversationGroupsTest {
     assertEquals(listOf(started), ConversationGroups.visibleHistory(listOf(draft, empty, started)))
   }
 
+  @Test fun pinnedConversationsAppearInTopPinnedGroupAheadOfDateBuckets() {
+    val today = item("today", "2026-10-22T11:00:00Z")
+    val oldPinned = item("old-pinned", "2026-09-10T11:00:00Z").copy(status = "pinned")
+    val yesterday = item("yesterday", "2026-10-21T11:00:00Z")
+    val groups = ConversationGroups.group(listOf(today, oldPinned, yesterday), now, zone)
+    assertEquals(listOf("pinned", "today", "yesterday"), groups.map { it.id })
+    assertEquals(listOf("old-pinned"), groups[0].items.map { it.id })
+    assertEquals(listOf("today"), groups[1].items.map { it.id })
+    assertEquals(listOf("yesterday"), groups[2].items.map { it.id })
+  }
+
 }

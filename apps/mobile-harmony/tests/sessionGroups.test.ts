@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { groupChatSessions, sessionAge } from '../entry/src/main/ets/common/sessionGroups.ets';
 
-const item = (key: string, updatedAt = '2026-09-17T10:00:00') => ({ key, updatedAt, messageCount: 1 });
+const item = (key: string, updatedAt = '2026-09-17T10:00:00', status = 'active') => ({ key, updatedAt, messageCount: 1, status });
 
 describe('conversation grouping', () => {
   it('uses mobile relative-time boundaries and tolerates invalid or future timestamps', () => {
@@ -19,5 +19,16 @@ describe('conversation grouping', () => {
       item('last', '2026-09-07'), item('month', '2026-09-01'), item('old', '2026-08-01'), item('bad', 'bad')];
     expect(groupChatSessions(rows, new Date('2026-09-17T12:00:00')).map(group => group.id))
       .toEqual(['today', 'yesterday', 'this_week', 'last_week', 'this_month', '2026-08', 'earlier']);
+  });
+
+  it('places pinned conversations in a top pinned group ahead of date groups', () => {
+    const rows = [
+      item('today', '2026-09-17T10:00:00'),
+      item('old-pinned', '2026-08-01T10:00:00', 'pinned'),
+      item('yesterday', '2026-09-16T10:00:00'),
+    ];
+    const groups = groupChatSessions(rows, new Date('2026-09-17T12:00:00'));
+    expect(groups.map(group => group.id)).toEqual(['pinned', 'today', 'yesterday']);
+    expect(groups[0].items.map(row => row.key)).toEqual(['old-pinned']);
   });
 });

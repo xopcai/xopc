@@ -5770,6 +5770,9 @@ private fun ConversationCard(conversation: ConversationSummary, showTime: Boolea
             }
           }
         }
+        if (conversation.status == "pinned") {
+          ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
+        }
         Text(if (conversation.isLocalDraft) stringResource(R.string.assistant_new_conversation) else conversation.title,
           style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f))
@@ -5778,8 +5781,6 @@ private fun ConversationCard(conversation: ConversationSummary, showTime: Boolea
       }
       if (!showTime) Text(stringResource(R.string.conversations_message_count, conversation.messageCount),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (conversation.status == "pinned") Text(stringResource(R.string.conversations_pinned),
-        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
       if (conversation.status == "archived") Text(stringResource(R.string.conversations_archived),
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       if (onDiscard != null) TextButton(onClick = onDiscard, enabled = discardEnabled,
@@ -5819,6 +5820,7 @@ private fun ConversationTaskRow(child: ConversationTaskChild, onOpen: (String) -
 private fun conversationGroupLabel(id: String): String {
   val locale = LocalConfiguration.current.locales[0]
   return when (id) {
+  "pinned" -> stringResource(R.string.conversations_pinned)
   "today" -> stringResource(R.string.conversations_today)
   "yesterday" -> stringResource(R.string.conversations_yesterday)
   "this_week" -> stringResource(R.string.conversations_this_week)

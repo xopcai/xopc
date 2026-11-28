@@ -23,8 +23,10 @@ export function groupChatSessions(items: XopcSessionItem[], now: Date = new Date
   const previousWeek = new Date(week); previousWeek.setDate(previousWeek.getDate() - 7);
   const month = new Date(now.getFullYear(), now.getMonth(), 1);
   const groups: XopcSessionGroup[] = [];
+  const pinned = items.filter((item: XopcSessionItem): boolean => item.status === 'pinned');
+  if (pinned.length > 0) groups.push({ id: 'pinned', label: 'pinned', items: pinned });
   const date = new Date();
-  items.forEach((item: XopcSessionItem): void => {
+  items.filter((item: XopcSessionItem): boolean => item.status !== 'pinned').forEach((item: XopcSessionItem): void => {
     const time = Date.parse(item.updatedAt); date.setTime(time);
     const label = !Number.isFinite(time) ? 'earlier' : time >= today.getTime() ? 'today'
       : time >= yesterday.getTime() ? 'yesterday' : time >= week.getTime() ? 'this_week'

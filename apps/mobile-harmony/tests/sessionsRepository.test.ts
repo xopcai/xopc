@@ -72,6 +72,22 @@ describe('session manager Gateway requests', () => {
     expect(expert).toMatchObject({ agentId: 'expert', sources: 'workbench', purposes: 'chat',
       activity: 'manual', excludeArchived: 'true', rootConversationsOnly: 'true', search: 'term' });
   });
+  it('fetches all pinned conversations for the active history scope', async () => {
+    const row = (key: string, status = 'pinned') => ({ key, messageCount: 2, status, updatedAt: '2026-11-17T00:00:00Z' });
+    mock.request
+      .mockResolvedValueOnce(JSON.stringify({ items: [row('p1')], total: 2, hasMore: true }))
+      .mockResolvedValueOnce(JSON.stringify({ items: [row('p2')], total: 2, hasMore: false }));
+    const repo = new XopcChatRepository();
+    const pinned = await repo.pinnedHistoryList({ projectId: 'proj-1' });
+    expect(pinned.items.map(item => item.key)).toEqual(['p1', 'p2']);
+    expect(mock.request.mock.calls.map(([path]) =>
+      Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams))).toEqual([
+      { limit: '20', offset: '0', rootConversationsOnly: 'true', excludeArchived: 'true',
+        excludeAutomationRuns: 'true', projectId: 'proj-1', status: 'pinned', sortBy: 'updatedAt', sortOrder: 'desc', search: '' },
+      { limit: '20', offset: '1', rootConversationsOnly: 'true', excludeArchived: 'true',
+        excludeAutomationRuns: 'true', projectId: 'proj-1', status: 'pinned', sortBy: 'updatedAt', sortOrder: 'desc', search: '' },
+    ]);
+  });
   it('rejects malformed pages before the list accesses row properties', async () => {
     for (const payload of [{}, { items: [null], hasMore: false }, { items: [{ key: 'a' }], hasMore: true }]) {
       mock.request.mockResolvedValueOnce(JSON.stringify(payload));
