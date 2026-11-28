@@ -91,6 +91,7 @@ struct ConversationsView: View {
                 }
             }
             .accessibilityIdentifier("sessions-mode-pager")
+            .mobileBottomEdgeFade()
         }
         .background(mobileTheme.canvas)
         .mobilePageTitle(Text("对话")) {
@@ -218,6 +219,7 @@ struct ConversationsView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .contentMargins(.bottom, 24, for: .scrollContent)
             .background(mobileTheme.canvas)
             .refreshable {
                 guard page == mode else { return }
@@ -325,6 +327,7 @@ struct ConversationsView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .contentMargins(.bottom, 24, for: .scrollContent)
             }
         }
     }

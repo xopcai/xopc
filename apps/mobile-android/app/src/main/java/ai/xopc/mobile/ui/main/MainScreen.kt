@@ -2035,9 +2035,7 @@ internal fun MainContent(
           }
       } else if (showBottomTabBar) {
         Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background),
+          modifier = Modifier.fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           if (showMusicMini && !showOverview) {
@@ -4099,6 +4097,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           }
         }
       } else LazyColumn(modifier = Modifier.weight(1f).testTag("assistant-message-list")
+        .floatingTabBottomEdgeFade(enabled = bottomChromeHeight > 0.dp, bottomClearance = bottomChromeHeight)
         .nestedScroll(messageScrollDirection),
         state = messageListState,
         contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
@@ -5589,7 +5588,7 @@ private fun ConversationsScreen(
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
     androidx.compose.foundation.pager.HorizontalPager(
       state = modePager,
-      modifier = Modifier.fillMaxWidth().weight(1f).testTag("sessions-mode-pager"),
+      modifier = Modifier.fillMaxWidth().weight(1f).floatingTabBottomEdgeFade(enabled = onOpenSidebar != null).testTag("sessions-mode-pager"),
       key = { historyModes[it].value },
       userScrollEnabled = false,
       flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(modePager, snapPositionalThreshold = 0.33f),
@@ -5702,7 +5701,7 @@ private fun ConversationsScreen(
         modifier = Modifier.fillMaxSize().testTag("conversations-refresh-gesture"),
       ) {
       LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("conversations-list"),
-        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 20.dp),
+        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
           .filterNot { it.id == connection.pendingDeleteId || it.id == connection.personal.agent?.conversationId }).forEach { group ->

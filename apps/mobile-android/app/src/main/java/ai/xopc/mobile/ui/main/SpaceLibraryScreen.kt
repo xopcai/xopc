@@ -210,7 +210,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   ) { headerTopPadding ->
     androidx.compose.foundation.pager.HorizontalPager(
       state = scopePager,
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.fillMaxSize().floatingTabBottomEdgeFade(enabled = isLibraryRoot && undo == null),
       key = { scopes[it].value },
       userScrollEnabled = false,
       flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(scopePager, snapPositionalThreshold = 0.33f),
@@ -233,7 +233,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
         start = XopcDesignTokens.PagePaddingX,
         end = XopcDesignTokens.PagePaddingX,
         top = headerTopPadding,
-        bottom = if (isLibraryRoot) bottomChromeInset + 16.dp else 16.dp,
+        bottom = if (isLibraryRoot) bottomChromeInset + 24.dp else 16.dp,
       ),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

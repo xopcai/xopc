@@ -37,10 +37,9 @@ struct FloatingTabBar: View {
         .background(mobileTheme.panel, in: Capsule())
         .frame(maxWidth: 440)
         .padding(.horizontal, 12)
-        .padding(.top, 4)
+        .padding(.top, 2)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
-        .background(mobileTheme.canvas.ignoresSafeArea(edges: .bottom))
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: selectedTab)
         .sensoryFeedback(.selection, trigger: selectedTab)
         .accessibilityElement(children: .contain)
@@ -210,6 +209,31 @@ struct FloatingTabBar: View {
             return Text("")
         case .conversations, .library, .pinnedSpace:
             return Text("")
+        }
+    }
+}
+
+extension View {
+    func mobileBottomEdgeFade(height: CGFloat = 24, active: Bool = true) -> some View {
+        mask {
+            if active {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black.opacity(0.72), location: 0.45),
+                            .init(color: .black.opacity(0.16), location: 0.85),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: height)
+                }
+            } else {
+                Color.black
+            }
         }
     }
 }

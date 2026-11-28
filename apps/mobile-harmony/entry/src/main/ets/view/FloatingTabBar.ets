@@ -156,8 +156,7 @@ export struct XopcFloatingTabBar {
       top: FLOATING_TAB_BAR_TOP_PADDING_VP,
       bottom: FLOATING_TAB_BAR_MARGIN_BOTTOM_VP,
     })
-    .backgroundColor(this.colors.surface)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+    .backgroundColor(Color.Transparent)
     .justifyContent(FlexAlign.Center)
   }
 }

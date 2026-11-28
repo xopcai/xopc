@@ -59,6 +59,7 @@ struct WorkPagesView: View {
                 .accessibilityHidden(page != .projects)
         }
         .accessibilityIdentifier("work-page-pager")
+        .mobileBottomEdgeFade()
         .onChange(of: retapToken) {
             guard retapToken > 0 else { return }
             if page != .progress {
@@ -189,7 +190,7 @@ private struct ProgressHubView: View {
                         ContentUnavailableView("暂无进展", systemImage: "checklist")
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 24)
             }
             .onChange(of: scrollToTopToken) {
                 guard scrollToTopToken > 0, isActive else { return }

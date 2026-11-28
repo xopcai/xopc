@@ -21,6 +21,7 @@ import { activeListScope, XopcListSnapshots } from '../service/listSnapshots';
 import { XopcChatMediaView } from './ChatMediaView';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
+  XopcBottomEdgeFade,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
@@ -607,23 +608,28 @@ export struct XopcSpaceLibraryView {
         }
       }.id('space-list-' + page.scope).height('100%').width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X })
         .contentStartOffset(XOPC_PAGE_HEADER_HEIGHT_VP + 52)
-        .contentEndOffset(this.bottomChromeInset + 12).cachedCount(5)
+        .contentEndOffset(this.bottomChromeInset + 24).cachedCount(5)
     }.layoutWeight(1).width('100%').pullToRefresh(!page.loading && !this.busy).onRefreshing((): void => { void this.load(); })
   }
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
-        Swiper(this.pager) {
-          ForEach(this.pages, (page: XopcLibraryScopeState) => {
-            Column() {
-              this.fileList(page)
-            }.width('100%').height('100%').accessibilityLevel(page.scope === this.scope ? 'auto' : 'no-hide-descendants')
-          }, (page: XopcLibraryScopeState): string => page.scope)
-        }.id('space-library-pager').index(this.scopeIndex).loop(false).indicator(false).cachedCount(2)
-          .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
-          .onChange((index: number): void => { this.commitScope(index); })
-          .width('100%').layoutWeight(1).clip(true)
+        Stack({ alignContent: Alignment.Bottom }) {
+          Swiper(this.pager) {
+            ForEach(this.pages, (page: XopcLibraryScopeState) => {
+              Column() {
+                this.fileList(page)
+              }.width('100%').height('100%').accessibilityLevel(page.scope === this.scope ? 'auto' : 'no-hide-descendants')
+            }, (page: XopcLibraryScopeState): string => page.scope)
+          }.id('space-library-pager').index(this.scopeIndex).loop(false).indicator(false).cachedCount(2)
+            .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
+            .onChange((index: number): void => { this.commitScope(index); })
+            .width('100%').height('100%').clip(true)
+          if (this.rootTab && !this.undo && !(!this.detailOpen && this.error)) {
+            XopcBottomEdgeFade()
+          }
+        }.width('100%').layoutWeight(1)
         if (this.undo) {
           Column() {
             XopcUndoBar({

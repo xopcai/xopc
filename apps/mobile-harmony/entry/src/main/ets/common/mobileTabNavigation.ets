@@ -8,7 +8,7 @@ export const CORE_MOBILE_TABS: XopcCoreMobileTab[] = ['ada', 'conversations', 'w
 export const PINNED_SPACE_TAB_PREFIX: string = 'pinnedSpace:';
 
 export const FLOATING_TAB_BAR_HEIGHT_VP: number = 54;
-export const FLOATING_TAB_BAR_TOP_PADDING_VP: number = 4;
+export const FLOATING_TAB_BAR_TOP_PADDING_VP: number = 2;
 export const FLOATING_TAB_BAR_MARGIN_BOTTOM_VP: number = 0;
 export const FLOATING_TAB_BAR_COMPOSER_GAP_VP: number = 4;
 

@@ -10,6 +10,7 @@ import { groupChatSessions, sessionAge } from '../common/sessionGroups';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBatchActionBar,
+  XopcBottomEdgeFade,
   XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
@@ -324,7 +325,7 @@ export struct XopcSessionsView {
         }
       }
     }.width('100%').layoutWeight(1).padding({ left: 20, right: 20 })
-      .contentEndOffset(this.bottomChromeInset + 12)
+      .contentEndOffset(this.bottomChromeInset + 24)
   }
 
   @Computed
@@ -533,7 +534,8 @@ export struct XopcSessionsView {
   content() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
-        Swiper(this.pager) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Swiper(this.pager) {
           ForEach(this.historyOptions, (option: XopcPageTitleOption) => {
             Column() {
               if (option.key !== this.historyMode) {
@@ -586,7 +588,7 @@ export struct XopcSessionsView {
                     }
                   }.id('sessions-list').width('100%').height('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).cachedCount(5)
                     .contentStartOffset((this.sessions.error || this.sessions.actionError) && this.sessions.items.length ? 0 : this.headerClearance())
-                    .contentEndOffset(this.bottomChromeInset + 12)
+                    .contentEndOffset(this.bottomChromeInset + 24)
                 }.layoutWeight(1).pullToRefresh(!this.sessions.busy).onRefreshing((): void => { this.sessions.load(false, true); })
               }
             }.width('100%').height('100%')
@@ -596,7 +598,11 @@ export struct XopcSessionsView {
           .duration(xopcPagerDuration(this.layout.reduceMotion))
           .disableSwipe(true)
           .onChange((index: number): void => { this.commitMode(index); })
-          .layoutWeight(1).width('100%')
+          .width('100%').height('100%')
+          if (this.rootTab && !this.sessions.selecting && !this.sessions.undoId) {
+            XopcBottomEdgeFade()
+          }
+        }.layoutWeight(1).width('100%')
         if (this.sessions.undoId) {
           Column() {
             XopcUndoBar({

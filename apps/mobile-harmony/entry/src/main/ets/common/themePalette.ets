@@ -187,6 +187,15 @@ export function normalizeXopcColorScheme(value: string | undefined): XopcColorSc
   return XOPC_COLOR_SCHEMES.includes(value as XopcColorScheme) ? value as XopcColorScheme : 'default';
 }
 
+export function xopcSurfaceBackgroundHex(scheme: XopcColorScheme, dark: boolean): string {
+  switch (scheme) {
+    case 'porcelain': return dark ? '#211C19' : '#F6F0E7';
+    case 'emerald': return dark ? '#000000' : '#E8F5ED';
+    case 'clay': return dark ? '#0A1A1A' : '#F5EDE1';
+    default: return dark ? '#14171C' : '#E9EDF3';
+  }
+}
+
 function xopcThemeTokens(scheme: XopcColorScheme, dark: boolean): XopcThemeTokens {
   if (scheme === 'default' && !dark) return new XopcThemeTokens(
     $r('app.color.theme_default_surface_light'),

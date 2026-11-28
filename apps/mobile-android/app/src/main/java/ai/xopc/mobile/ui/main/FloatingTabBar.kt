@@ -30,7 +30,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -48,10 +55,48 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal val FLOATING_TAB_BAR_HEIGHT: Dp = 54.dp
-internal val FLOATING_TAB_BAR_TOP_PADDING: Dp = 4.dp
-internal val FLOATING_TAB_BAR_COMPOSER_GAP: Dp = 4.dp
+internal val FLOATING_TAB_BAR_TOP_PADDING: Dp = 2.dp
+internal val FLOATING_TAB_BAR_COMPOSER_GAP: Dp = 6.dp
 internal val FLOATING_TAB_BAR_BOTTOM_MARGIN: Dp = 0.dp
+internal val FLOATING_TAB_BAR_FADE_HEIGHT: Dp = 24.dp
 internal val FLOATING_TAB_BAR_TOTAL_INSET: Dp = FLOATING_TAB_BAR_HEIGHT + FLOATING_TAB_BAR_TOP_PADDING + FLOATING_TAB_BAR_BOTTOM_MARGIN + FLOATING_TAB_BAR_COMPOSER_GAP
+
+/** Smoothly dissolves scrollable content at its bottom edge into the floating tab bar without a solid backdrop block. */
+internal fun Modifier.floatingTabBottomEdgeFade(
+  enabled: Boolean = true,
+  fadeHeight: Dp = FLOATING_TAB_BAR_FADE_HEIGHT,
+  bottomClearance: Dp = 0.dp,
+): Modifier = if (!enabled) this else this
+  .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+  .drawWithContent {
+    drawContent()
+    val clearancePx = bottomClearance.toPx().coerceIn(0f, size.height)
+    val fadeEndY = (size.height - clearancePx).coerceAtLeast(0f)
+    val fadeStartY = (fadeEndY - fadeHeight.toPx()).coerceAtLeast(0f)
+    if (fadeEndY > fadeStartY) {
+      drawRect(
+        brush = Brush.verticalGradient(
+          0f to Color.Black,
+          0.45f to Color.Black.copy(alpha = 0.72f),
+          0.85f to Color.Black.copy(alpha = 0.16f),
+          1f to Color.Transparent,
+          startY = fadeStartY,
+          endY = fadeEndY,
+        ),
+        topLeft = Offset(0f, fadeStartY),
+        size = Size(size.width, fadeEndY - fadeStartY),
+        blendMode = BlendMode.DstIn,
+      )
+    }
+    if (clearancePx > 0f) {
+      drawRect(
+        color = Color.Transparent,
+        topLeft = Offset(0f, fadeEndY),
+        size = Size(size.width, size.height - fadeEndY),
+        blendMode = BlendMode.DstIn,
+      )
+    }
+  }
 
 internal fun floatingPillSurfaceColor(scheme: ColorScheme): Color = scheme.surface
 
@@ -90,7 +135,6 @@ internal fun FloatingTabBar(
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .background(scheme.background)
       .navigationBarsPadding()
       .padding(horizontal = 12.dp)
       .padding(top = FLOATING_TAB_BAR_TOP_PADDING, bottom = FLOATING_TAB_BAR_BOTTOM_MARGIN),

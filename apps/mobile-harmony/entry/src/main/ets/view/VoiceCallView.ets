@@ -166,7 +166,8 @@ export struct XopcVoiceCallView {
               Text($r('app.string.voice_call_end')).fontSize(12).fontColor(this.colors.secondary)
             }.width(78)
           }.width('100%').justifyContent(FlexAlign.Center).padding({ bottom: 26 })
-        }.width('100%').height('100%').padding({ top: 16, left: 16, right: 16 }).backgroundColor(this.colors.surface).zIndex(60)
+        }.width('100%').height('100%').padding({ top: 16, left: 16, right: 16 }).backgroundColor(this.colors.surface)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]).zIndex(60)
       } else {
         XopcFloatingAudioCard({ cardId: 'voice-call-mini', viewportWidth: this.viewportWidth,
           viewportHeight: this.viewportHeight, topClearance: 58, bottomClearance: 52, dragPosition: this.miniPosition,
