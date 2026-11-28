@@ -734,6 +734,7 @@ export struct XopcNotesView {
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
       .bindSheet($$this.sheetOpen, this.activeSheetContent, xopcSheetOptions('medium', {
         height: this.sheetHeight(),
+        backgroundColor: this.colors.surface,
         onDisappear: (): void => {
           if (this.activeSheet === 'voice') void this.voice.cancel();
           if (this.activeSheet === 'reading') this.jumpToReadingResult();

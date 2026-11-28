@@ -2963,6 +2963,7 @@ export struct XopcChatView {
         }.width('100%')
       }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 })
     }.id('chat-message-search-screen').width('100%').height('100%').padding({ top: this.chatTopInset }).backgroundColor(this.colors.surface)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       .onAppear((): void => {
         setTimeout((): void => { if (this.searchOpen) this.getUIContext().getFocusController().requestFocus('chat-message-search-input'); }, 50);
       })

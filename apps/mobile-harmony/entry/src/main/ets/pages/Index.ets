@@ -229,6 +229,7 @@ struct XopcIndex {
         XopcGatewayProfilesView()
       }
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
   @Builder
@@ -251,13 +252,15 @@ struct XopcIndex {
         this.pairingContent()
       }
     }.width('100%').height('100%').backgroundColor(this.colors.surface)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .bindSheet(this.music.expanded, this.musicPlayerSheet, xopcSheetOptions('large', {
         height: '88%',
         backgroundColor: this.colors.chat.canvas,
         onDisappear: (): void => { this.music.closePreview(); },
       }))
     XopcVoiceCallView({ call: this.call, viewportWidth: this.viewportWidth, viewportHeight: this.viewportHeight })
-    }.width('100%').height('100%')
+    }.width('100%').height('100%').backgroundColor(this.colors.surface)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .bindContentCover(this.connection.gatewayPage !== 'hidden', this.gatewayFlow, {
         enableSafeArea: true,
         onWillDismiss: (_action: DismissContentCoverAction): void => { this.backFromGatewayFlow(); }

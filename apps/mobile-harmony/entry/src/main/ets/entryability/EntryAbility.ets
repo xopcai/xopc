@@ -8,6 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { realtimeClient } from '../service/realtimeClient';
 import { gatewaySession } from '../service/gatewaySession';
 import { appSettings } from '../service/settings';
+import { xopcSurfaceBackgroundHex } from '../common/themePalette';
 import { voiceCapture } from '../service/voiceCapture';
 import { pushNotifications } from '../service/pushNotifications';
 import { notificationNavigation } from '../service/notificationNavigation';
@@ -144,11 +145,20 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(stage: window.WindowStage): void {
     this.restoreAndLoad(stage);
   }
-  private updateStatusBar(dark: boolean): void {
+  private updateWindowAppearance(dark: boolean): void {
+    const surfaceColor = xopcSurfaceBackgroundHex(appSettings.colorScheme, dark);
+    try {
+      this.mainWindow?.setWindowBackgroundColor(surfaceColor);
+    } catch (_error) {
+      hilog.warn(0x0000, 'XopcApp', 'Window background color update failed');
+    }
+    const barContentColor = dark ? '#FFFFFFFF' : '#FF1B1B1F';
     void this.mainWindow?.setWindowSystemBarProperties({
       statusBarColor: '#00000000',
-      statusBarContentColor: dark ? '#FFFFFFFF' : '#FF1B1B1F',
-    }).catch((): void => { hilog.warn(0x0000, 'XopcApp', 'Status bar color update failed'); });
+      statusBarContentColor: barContentColor,
+      navigationBarColor: '#00000000',
+      navigationBarContentColor: barContentColor,
+    }).catch((): void => { hilog.warn(0x0000, 'XopcApp', 'System bar color update failed'); });
   }
   private async restoreAndLoad(stage: window.WindowStage): Promise<void> {
     await localSessionStore.initialize(this.context);
@@ -169,8 +179,8 @@ export default class EntryAbility extends UIAbility {
           layoutState.systemTopInsetPx = this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height;
           layoutState.systemBottomInsetPx = this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect.height;
           layoutState.keyboardHeightPx = this.mainWindow.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect.height;
-          appSettings.onColorModeChanged = (dark: boolean): void => { this.updateStatusBar(dark); };
-          this.updateStatusBar(appSettings.isDark(this.context));
+          appSettings.onColorModeChanged = (dark: boolean): void => { this.updateWindowAppearance(dark); };
+          this.updateWindowAppearance(appSettings.isDark(this.context));
         } catch (_error) { hilog.warn(0x0000, 'XopcApp', 'Keyboard layout initialization failed'); }
         pushNotifications.onWindowReady();
       }

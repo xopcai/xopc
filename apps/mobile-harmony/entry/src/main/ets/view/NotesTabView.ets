@@ -13,6 +13,7 @@ import { XopcNoteViewModel } from '../viewmodel/noteViewModel';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBatchActionBar,
+  XopcBottomEdgeFade,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
@@ -473,6 +474,9 @@ export struct XopcNotesTabView {
             .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
             .onChange((index: number): void => { this.commitStatus(index); })
             .width('100%').height('100%')
+          if (this.rootTab && !this.model.selecting && !(this.activePage && this.music.track)) {
+            XopcBottomEdgeFade()
+          }
           if (!this.model.selecting || this.recordingAvailable) this.captureActions()
         }.layoutWeight(1).width('100%')
         if (this.model.selecting) {

@@ -203,7 +203,7 @@ export struct XopcProgressView {
           }
         }.width('100%').height('100%').padding({ left: 20, right: 20 })
           .contentStartOffset(this.model.actionError ? 0 : XOPC_PAGE_HEADER_HEIGHT_VP)
-          .contentEndOffset(this.bottomChromeInset + 12).scrollBar(BarState.Off)
+          .contentEndOffset(this.bottomChromeInset + 24).scrollBar(BarState.Off)
       }.layoutWeight(1).onRefreshing((): void => {
         this.pulling = true; this.model.refresh().finally((): void => { this.pulling = false; });
       })

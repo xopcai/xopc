@@ -88,4 +88,32 @@ describe('color-based visual hierarchy', () => {
     }
     expect(missing).toEqual([]);
   });
+
+  it('syncs the HarmonyOS window and root containers to the active theme surface across safe areas', () => {
+    const colorResources = JSON.parse(
+      readFileSync(new URL('../entry/src/main/resources/base/element/color.json', import.meta.url), 'utf8'),
+    ) as { color: Array<{ name: string; value: string }> };
+    const colorByName = new Map(colorResources.color.map((entry) => [entry.name, entry.value]));
+    const palette = readFileSync(new URL('../entry/src/main/ets/common/themePalette.ets', import.meta.url), 'utf8');
+    const ability = readFileSync(new URL('../entry/src/main/ets/entryability/EntryAbility.ets', import.meta.url), 'utf8');
+    const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+    const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
+    const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
+
+    for (const scheme of ['default', 'porcelain', 'emerald', 'clay']) {
+      for (const mode of ['light', 'dark']) {
+        const expectedHex = colorByName.get(`theme_${scheme}_surface_${mode}`);
+        expect(expectedHex, `theme_${scheme}_surface_${mode}`).toBeTruthy();
+        expect(palette).toContain(expectedHex);
+      }
+    }
+
+    expect(ability).toContain('this.mainWindow?.setWindowBackgroundColor(surfaceColor)');
+    expect(ability).toContain("navigationBarColor: '#00000000'");
+    expect(ability).toContain('navigationBarContentColor: barContentColor');
+    expect(index.match(/\.backgroundColor\(this\.colors\.surface\)\s*\n\s*\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/g)).toHaveLength(3);
+    expect(home).toMatch(/\.backgroundColor\(this\.colors\.surface\)\s*\n\s*\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/);
+    expect(home).toContain(".width('100%').layoutWeight(1).clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)");
+    expect(notes).toContain('backgroundColor: this.colors.surface,');
+  });
 });
