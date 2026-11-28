@@ -351,4 +351,84 @@ describe('HomeIntelligenceHost', () => {
     host.stop();
     db.close();
   });
+
+  it('suppresses ambient opportunity push notifications when proactivity is follow_up or off', async () => {
+    const db = database();
+    const now = Date.parse('2026-11-29T14:00:00+08:00');
+    const notifyOpportunity = vi.fn();
+    db.prepare(`INSERT INTO durable_state(namespace, scope, key, payload) VALUES (?, ?, ?, ?)`).run(
+      'personal-proactivity',
+      'owner',
+      'settings',
+      JSON.stringify({
+        mode: 'follow_up',
+        timezone: 'Asia/Shanghai',
+        quietStart: 23,
+        quietEnd: 8,
+        dailyMessages: 5,
+        dailyModelCalls: 20,
+        revision: 1,
+      }),
+    );
+    const snapshot = {
+      build: () => ({
+        generatedAt: now,
+        locale: 'zh' as const,
+        projects: [],
+        tasks: [],
+        knowledge: [],
+        recentSessions: [],
+        successfulPatterns: [],
+        evidence: [{
+          id: 'calendar:ev1:v1',
+          sourceType: 'calendar' as const,
+          sourceRef: 'ev1',
+          revision: 'v1',
+          observation: '10 分钟后开始客户评审会',
+          observedAt: now,
+          freshUntil: now + 3_600_000,
+        }],
+        hash: 'snap-cal-1',
+      }),
+    } as unknown as HomeSnapshotBuilder;
+    const host = new HomeIntelligenceHost(db, {
+      principal: { ownerId: 'owner', workspaceId: 'workspace' },
+      snapshot,
+      generator: {
+        generate: vi.fn(async () => ({
+          modelRef: 'test/background',
+          usage: {},
+          result: {
+            state: 'ready' as const,
+            candidates: [{
+              kind: 'meeting_prep' as const,
+              title: '准备客户评审会提纲',
+              outcome: '会前完成要点核对',
+              rationale: '评审会即将开始',
+              evidenceIds: ['calendar:ev1:v1'],
+              confidence: 'high' as const,
+              urgency: 'now' as const,
+              risk: 'analysis' as const,
+              proposedSteps: ['整理议程'],
+              requiredCapabilities: [],
+              verification: ['议程完整'],
+              actionPrompt: '整理客户评审会议程。',
+            }],
+          },
+        })),
+      },
+      capabilities: () => ({ agentId: 'main', connectors: new Set(), skills: new Set() }),
+      resolveCapabilities: resolveReady,
+      notifyOpportunity,
+      publish: vi.fn(),
+      locale: () => 'zh',
+      now: () => now,
+    });
+
+    host.requestRefresh('connector_changed', 'cal:1', 'zh');
+    await vi.waitFor(() => expect(host.getAdvisor()).toMatchObject({ state: 'ready' }));
+    expect(notifyOpportunity).not.toHaveBeenCalled();
+    host.stop();
+    db.close();
+  });
 });

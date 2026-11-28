@@ -8,7 +8,8 @@ vi.mock('../../agent/agent-scope.js', () => ({
 }));
 
 vi.mock('../../config/agent-model-intents.js', () => ({
-  resolveModelSelector: vi.fn(() => 'test/reasoning'),
+  resolveModelIntentRef: vi.fn(() => 'test/reasoning'),
+  resolveModelRouteForRole: vi.fn(() => ({ primary: 'test/background', fallbacks: [] })),
 }));
 
 vi.mock('../../providers/index.js', () => ({

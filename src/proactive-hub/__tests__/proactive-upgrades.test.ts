@@ -229,6 +229,8 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       getConfig: () => config,
       onMatterMutated,
     });
+    expect((tool.parameters as { anyOf?: unknown; properties: { command: { anyOf: Array<{ const: string }> } } }).properties.command.anyOf.map(item => item.const))
+      .toEqual(['follow', 'update', 'check', 'stop', 'list', 'settings']);
 
     appendTranscriptEntry(conversationId, {
       role: 'user',
@@ -237,7 +239,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     });
 
     const createRes = await tool.execute('tc-1', {
-      command: 'matter_create',
+      command: 'follow',
       title: '试点发布阻塞',
       goal: '跟踪试点发布前 GitHub 上的 release-blocker 状态',
       notifyWhen: '出现新增或解除的 release-blocker',
@@ -253,12 +255,20 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
 
     // Duplicate create reuses the existing active matter
     const dupRes = await tool.execute('tc-2', {
-      command: 'matter_create',
+      command: 'follow',
       title: '试点发布阻塞',
       goal: '跟踪试点发布前 GitHub 上的 release-blocker 状态',
       notifyWhen: '出现新增或解除的 release-blocker',
     });
     expect(JSON.parse((dupRes.content[0] as { text: string }).text).outcome).toBe('reused_active');
+
+    // Update adds a timeline note via unified update command
+    const updateRes = await tool.execute('tc-update', {
+      command: 'update',
+      id: created.matterId,
+      userNote: '优先关注 P0 标签问题',
+    });
+    expect(JSON.parse((updateRes.content[0] as { text: string }).text).saved).toBe(true);
 
     // Unified list exposes active matters
     const listRes = await tool.execute('tc-3', { command: 'list' });
@@ -266,14 +276,14 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     expect(listPayload.matters).toHaveLength(1);
     expect(listPayload.matters[0].matterId).toBe(created.matterId);
 
-    // Explicit resolve stops the matter and its paired bindings
+    // Explicit stop resolves the matter and its paired bindings
     appendTranscriptEntry(conversationId, {
       role: 'user',
       content: '试点发布已经搞定了，不用跟了',
       timestamp: now + 1000,
     });
     const resolveRes = await tool.execute('tc-4', {
-      command: 'matter_resolve',
+      command: 'stop',
       id: created.matterId,
     });
     const resolvePayload = JSON.parse((resolveRes.content[0] as { text: string }).text);
@@ -381,7 +391,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       timestamp: now + 1000,
     });
     await tool.execute('tc-m1', {
-      command: 'matter_create',
+      command: 'follow',
       title: 'Sarah Q4 预算确认',
       goal: '确保拿到 Sarah 对 Q4 预算的确认回复',
       notifyWhen: 'Sarah 回复或周四前未回复',

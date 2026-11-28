@@ -6,6 +6,10 @@ import { OBSERVATION_STARTER_COPY, type ObservationPrepareRequest } from '@xopca
 import type { HomeAdviceMetrics, HomeAdvisor, HomeOpportunityHistoryItem } from '@xopcai/gateway-contract';
 import type { HomeOpportunityActionRequest, HomeOpportunityActionResponse, HomeOpportunityFeedbackRequest, ObservationCommandRequest, ObservationTrialRequest } from '@xopcai/gateway-contract';
 
+import { PersonalProactivitySettingsSchema } from '@xopcai/gateway-contract';
+
+import { isQuiet } from '../personal-agent/proactivity/settings.js';
+import { canNotifyAmbientOpportunity } from '../tasks/attention-governor.js';
 import { TaskApplicationService } from '../tasks/task-application-service.js';
 import { TaskRepository } from '../tasks/task-repository.js';
 import { HomeFollowUps } from './follow-ups.js';
@@ -35,7 +39,7 @@ import { ObservationRoutines } from './routines.js';
 import type { AutomationService } from '../automations/service/automation-service.js';
 
 const log = createLogger('HomeIntelligence');
-const POLL_INTERVAL_MS = 5_000;
+const POLL_INTERVAL_MS = 60_000;
 const GENERATION_LEASE_MS = 5 * 60_000;
 export const HOME_CONTEXT_REFRESH_COOLDOWN_MS = 30 * 60_000;
 export const DAILY_HOME_PROVIDER_CALL_BUDGET = 12;
@@ -511,7 +515,9 @@ export class HomeIntelligenceHost {
           claim.reasons,
           result.placement ?? 'primary',
         );
-        if (notification) this.deps.notifyOpportunity(notification);
+        if (notification && this.canNotifyOpportunity(completedAt)) {
+          this.deps.notifyOpportunity(notification);
+        }
       }
       if (completion.dirty) this.requestRefresh('conversation_changed', `dirty:${claim.generationId}:${completedAt}`);
     } catch (error) {
@@ -553,6 +559,23 @@ export class HomeIntelligenceHost {
       const retryAt = this.now() + (claim.attempt <= 1 ? 60_000 : 5 * 60_000);
       this.repository.fail(claim, this.now(), 'generation_failed', retryAt);
       log.warn({ err: error, generationId: claim.generationId, attempt: claim.attempt }, `Home advice generation failed: ${message}`);
+    }
+  }
+
+  private canNotifyOpportunity(now: number): boolean {
+    try {
+      const row = this.db.prepare(
+        `SELECT payload FROM durable_state WHERE namespace = 'personal-proactivity' AND scope = ? AND key = 'settings'`,
+      ).get(this.deps.principal.ownerId) as { payload: string } | undefined;
+      if (!row?.payload) return true;
+      const parsed = PersonalProactivitySettingsSchema.safeParse(JSON.parse(row.payload));
+      if (!parsed.success) return true;
+      return canNotifyAmbientOpportunity({
+        mode: parsed.data.mode,
+        quietHours: isQuiet(now, parsed.data),
+      });
+    } catch {
+      return true;
     }
   }
 

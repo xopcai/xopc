@@ -71,7 +71,11 @@ import { createSqliteTranscriptRuntime } from './transcript-runtime.js';
 import { projectContextForModel } from '../memory/context-budget.js';
 import { projectVoiceHistory, voiceHistoryNotice } from '../prompt/voice-history.js';
 import { assessContext, recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
-import { resolveCompactionPolicy, type ResolvedCompactionPolicy } from '../memory/compaction-policy.js';
+import {
+  resolveCompactionModelSelection,
+  resolveCompactionPolicy,
+  type ResolvedCompactionPolicy,
+} from '../memory/compaction-policy.js';
 import { isContextOverflowError } from '../orchestration/context-overflow.js';
 import {
   buildPromptCacheSnapshot,
@@ -266,9 +270,11 @@ async function recoverRunContext(params: {
   discardedAttempt?: CompactionDiscardedAttempt;
 }): Promise<Awaited<ReturnType<typeof recoverContext>>> {
   let started = false;
-  const summaryModel = params.policy.model
-    ? (await import('../../providers/index.js')).resolveModel(params.policy.model) as Model<Api>
-    : params.model;
+  const { summaryModel, fallbackModels } = resolveCompactionModelSelection({
+    policy: params.policy,
+    conversationId: params.conversationId,
+    activeModel: params.model,
+  });
   try {
     const recovered = await recoverContext({
       conversationId: params.conversationId,
@@ -283,7 +289,7 @@ async function recoverRunContext(params: {
         minToolResultKeepChars: params.policy.minToolResultKeepChars,
       },
       summaryModel,
-      fallbackModels: summaryModel === params.model ? [] : [params.model],
+      fallbackModels,
       signal: params.abortSignal,
       providerRejected: params.providerRejected,
       forceOnTrigger: true,

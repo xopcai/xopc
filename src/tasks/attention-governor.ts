@@ -107,6 +107,13 @@ export function preTriageSignalDeterministically(input: {
   return 'continue';
 }
 
+export function canNotifyAmbientOpportunity(input: {
+  mode: string;
+  quietHours: boolean;
+}): boolean {
+  return input.mode !== 'off' && input.mode !== 'follow_up' && !input.quietHours;
+}
+
 export class AttentionGovernor {
   project(input: {
     decisions: HomeDecision[];

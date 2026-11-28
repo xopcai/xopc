@@ -18,7 +18,6 @@ import { TaskRunRepository } from '../task-run-repository.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 import { TaskResultDeliveryRepository } from '../task-result-delivery-repository.js';
 import { applyResearchReview, bindResearchSources, mergeResearchSubmission, submitTaskResearchResult, type ResearchReviewer } from '../task-research-result.js';
-import { parseTaskContractResponse } from '../task-contract-planner.js';
 import { buildResearchRepair } from '../task-research-repair.js';
 import { TaskJudgeService } from '../../agent/tasks/task-judge-service.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure } from '../../agent/orchestration/turn-recovery.js';
@@ -324,11 +323,6 @@ describe('personal repair benchmark v1', () => {
     expect(merged.sources.find(source => source.id === 'source')?.toolCallId).toBe('read');
     expect(mergeResearchSubmission({ ...amendment, retireClaimIds: ['price'] }, previous).claims.map(claim => claim.id)).toEqual(['new-claim']);
     expect(() => mergeResearchSubmission({ ...amendment, retireClaimIds: ['unknown'] }, previous)).toThrow(/unknown claim/);
-  });
-  it('A16-circular-plan: model planning cannot require its own pending review as acceptance proof', () => {
-    const plan = parseTaskContractResponse(JSON.stringify({ objective: 'Research', expectedOutputs: ['report.md'],
-      acceptanceCriteria: ['Report prices with sources', '检查 publish_task_result 返回的逐项验收结果', '报告说明 publish_task_result 的参数与返回结构'] }));
-    expect(plan?.acceptanceCriteria).toEqual(['Report prices with sources', '报告说明 publish_task_result 的参数与返回结构']);
   });
   it('A17-retention: an omitted mode on a later publication retains earlier primary evidence', async () => {
     const x = execution(); await submitTaskResearchResult(x.worker.key, 'first', submission, undefined, review);

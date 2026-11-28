@@ -5,7 +5,7 @@ import { HomeEvidenceGroupSchema } from '@xopcai/gateway-contract';
 
 import type { Config } from '../config/schema.js';
 import { resolveDefaultAgentId } from '../agent/agent-scope.js';
-import { resolveModelSelector } from '../config/agent-model-intents.js';
+import { resolveModelIntentRef, resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import { completeWithResolvedCredentials, isLocalModelBaseUrl } from '../providers/model-call.js';
 import { extractAssistantText, getAssistantMessageErrorReason } from '../providers/model-response.js';
 import { resolveModel } from '../providers/index.js';
@@ -217,7 +217,9 @@ export class HomeAdviceGenerator {
     budget?: HomeProviderCallBudget,
   ): Promise<HomeModelGeneration> {
     const config = this.config();
-    const modelRef = resolveModelSelector(config, resolveDefaultAgentId(), '@reasoning');
+    const defaultAgentId = resolveDefaultAgentId();
+    const modelRef = resolveModelIntentRef(config, defaultAgentId, 'reasoning')
+      ?? resolveModelRouteForRole(config, defaultAgentId, 'background').primary;
     const model = resolveModel(modelRef);
     if (config.userContext.userModel.processingPolicy === 'local_only' && !isLocalModelBaseUrl(model.baseUrl)) {
       throw new Error('A local model is required by the user context processing policy');

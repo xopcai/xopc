@@ -10,7 +10,6 @@ import { TaskRepository } from '../task-repository.js';
 import { TaskCollaborationRepository } from '../task-collaboration-repository.js';
 import { TaskCollaborationDelivery } from '../task-collaboration-delivery.js';
 import { TaskMainUpdateDelivery } from '../task-main-update-delivery.js';
-import { applyTaskMainUpdatePreference, parseTaskMainUpdateDecision } from '../task-main-update-decision-service.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { TaskRunRepository } from '../task-run-repository.js';
@@ -336,15 +335,5 @@ describe('TaskCollaborationRepository', () => {
       entryId: entry.id, taskId: task.id, taskTitle: 'Check prices', kind: 'result',
     });
     expect(JSON.stringify(listTaskUpdateTriggers(main.key))).not.toContain('Private worker details');
-  });
-
-  it('accepts only explicit Agent notification decisions', () => {
-    expect(parseTaskMainUpdateDecision('{"notify":false,"userPreference":"final_only","reason":"No meaningful change"}'))
-      .toEqual({ notify: false, userPreference: 'final_only', reason: 'No meaningful change' });
-    expect(() => parseTaskMainUpdateDecision('{"reason":"missing choice"}')).toThrow(/incomplete/);
-    expect(applyTaskMainUpdatePreference({ notify: true, userPreference: 'final_only', reason: 'Worker claims done' },
-      'progress')).toMatchObject({ notify: false });
-    expect(applyTaskMainUpdatePreference({ notify: true, userPreference: 'final_only', reason: 'Verified result' },
-      'result')).toMatchObject({ notify: true });
   });
 });

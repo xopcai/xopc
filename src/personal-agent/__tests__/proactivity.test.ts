@@ -424,12 +424,12 @@ describe('Personal proactive participation', () => {
     const thread = follow();
     const tool = createPersonalAttentionTool({ getConversationId: () => conversationId, getConfig: () => config });
     appendTranscriptEntry(conversationId, { role: 'user', content: '这个主题以后先准备完整再告诉我' });
-    await tool.execute('adjust-topic', { command: 'feedback', id: thread.id, feedback: 'adjust', preparation: 'thorough' });
+    await tool.execute('adjust-topic', { command: 'update', id: thread.id, feedback: 'adjust', preparation: 'thorough' });
     expect(preparationStrategy(thread.id)).toBe('thorough');
     const version = strategyState(thread.id).versions[0];
-    await expect(tool.execute('unrequested-undo', { command: 'rollback', id: thread.id, versionId: version.id })).rejects.toThrow('explicit undo');
+    await expect(tool.execute('unrequested-undo', { command: 'update', id: thread.id, versionId: version.id })).rejects.toThrow('explicit undo');
     appendTranscriptEntry(conversationId, { role: 'user', content: '撤销刚才这个主题的准备方式调整' });
-    await tool.execute('undo-topic', { command: 'rollback', id: thread.id, versionId: version.id });
+    await tool.execute('undo-topic', { command: 'update', id: thread.id, versionId: version.id });
     expect(preparationStrategy(thread.id)).toBeNull();
     expect(strategyState(thread.id).versions[0].kind).toBe('rollback');
   });
