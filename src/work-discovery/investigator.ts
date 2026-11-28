@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { UserMessage } from '@earendil-works/pi-ai/compat';
 
 import type { Config } from '../config/schema.js';
-import { getAgentDefaultModelRef } from '../config/schema.js';
+import { resolveWorkDiscoveryModelRef } from './model-target.js';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
 import { resolveModel } from '../providers/index.js';
 import { createLogger } from '../utils/logger.js';
@@ -149,7 +149,7 @@ async function chooseAction(input: {
   contentCharsRemaining: number;
   signal?: AbortSignal;
 }): Promise<InvestigationDecision | null> {
-  const modelRef = getAgentDefaultModelRef();
+  const modelRef = resolveWorkDiscoveryModelRef(input.config);
   if (!modelRef) throw new Error('No default model configured');
   const evidence = input.runtimeEvidence.slice(-16).map((item) => ({
     evidenceId: item.record.id,

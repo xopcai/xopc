@@ -20,7 +20,7 @@ import { TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { hasUnlocalizedTaskText, resolveTaskLocale } from './task-language.js';
 import { defineTaskContract, inferFastTaskCapabilities } from './task-contract-definition.js';
-import { ModelTaskContractPlanner, type TaskContractPlanner } from './task-contract-planner.js';
+import { DeterministicTaskContractPlanner, type TaskContractPlanner } from './task-contract-planner.js';
 
 import { taskJsonAcceptance } from './task-json-acceptance.js';
 import { getTaskHandoff, resolveTaskHandoffReferences } from './task-handoff.js';
@@ -203,7 +203,7 @@ export class TaskAllocationDispatcher {
       // Expand the built-in fallback off the foreground path. Preserve all authority and explicit constraints.
       const planned = useJsonAcceptance
         ? { ...fallback, expectedOutputs: [jsonAcceptance.file], acceptanceCriteria: jsonAcceptance.criteria, requiredCapabilities: ['publish_files' as const] }
-        : await (this.deps.planner ?? new ModelTaskContractPlanner()).plan({
+        : await (this.deps.planner ?? new DeterministicTaskContractPlanner()).plan({
         objective: task.contract.objective, taskContext, locale: resolveTaskLocale(task), signal });
       if (planned.capabilityPlanning === 'unavailable') {
         const retry = row.attempts < 3 && isPersonalConversation(row.origin_conversation_id);

@@ -27,8 +27,8 @@ export function buildProblemSolvingSection(toolNames: string[] = []): string {
     tools.has('data_batch') ? `- Batch independent reads with ${tools.get('data_batch')}; inspect partial failures.` : '',
     '- Reuse facts and successful tool receipts. Follow-ups change affected files only; do not reread unchanged inputs.',
     ...(hasWriteOrExec ? [
-      '- Use tests for executable behavior, content or layout inspection for documents. Finish changes before verification. Extend existing tests; use the existing runner as a standalone command, with no chains, pipes or suffixes. Reuse passing checks until edits invalidate them; do not create assertion scripts for simple prose edits.',
-      '- Preserve JSON keys, types, units and root shape; replacement root fields supersede old arrays/envelopes. Read public samples/callers before inferring fields; disclose ambiguity. Percentage change is (new-old)/old*100 once (handle zero explicitly). Derive test expectations from source facts, not generated output.',
+      '- Use tests for executable behavior, content or layout inspection for documents. Finish changes before verification; reuse passing checks until edits invalidate them; do not create assertion scripts for simple prose edits.',
+      '- Preserve JSON keys, types, units and root shape; derive test expectations from source facts, not generated output.',
     ] : []),
     '- Create only requested deliverables; keep small data reports to results, method and check command. Do not reprint inputs or superseded results.',
   ].filter(Boolean).join('\n');

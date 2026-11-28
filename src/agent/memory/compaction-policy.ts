@@ -1,5 +1,12 @@
-import { DEFAULT_PERSONAL_IDLE_COMPACTION } from '../../user-context/config.js';
+import type { Api, Model } from '@earendil-works/pi-ai';
+
+import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
+import { normalizeAgentId } from '../../agent-catalog/id.js';
+import { extractProfileAgentId, resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import type { Config } from '../../config/schema.js';
+import { isProviderConfiguredSync, resolveModel } from '../../providers/index.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
+import { DEFAULT_PERSONAL_IDLE_COMPACTION } from '../../user-context/config.js';
 import {
   DEFAULT_COMPACTION_CONFIG,
   type CompactionConfig,
@@ -32,4 +39,53 @@ export function resolveCompactionPolicy(config?: Config): ResolvedCompactionPoli
     accumulateUsage: true,
     postCompactionSections: [...configured.postCompactionSections],
   };
+}
+
+/**
+ * Selects the compaction summary model:
+ * 1. Explicit `userContext.contextPlanning.compaction.model` when configured.
+ * 2. Configured agent/default `background` or `@fast` model when its provider credentials are ready.
+ * 3. Active turn model as primary or automatic fallback.
+ */
+export function resolveCompactionModelSelection(params: {
+  policy: ResolvedCompactionPolicy;
+  conversationId: string;
+  activeModel: Model<Api>;
+}): { summaryModel: Model<Api>; fallbackModels: Model<Api>[] } {
+  const activeRef = `${params.activeModel.provider}/${params.activeModel.id}`;
+  if (params.policy.model) {
+    const explicit = resolveModel(params.policy.model) as Model<Api>;
+    const same = `${explicit.provider}/${explicit.id}` === activeRef;
+    return {
+      summaryModel: explicit,
+      fallbackModels: same ? [] : [params.activeModel],
+    };
+  }
+
+  if (isXopcDatabaseOpen()) {
+    try {
+      const catalog = new AgentCatalogRepository();
+      const agentId = extractProfileAgentId(params.conversationId);
+      const hasAgent = catalog.snapshot().agents.some(
+        entry => entry.enabled !== false && normalizeAgentId(entry.id) === normalizeAgentId(agentId),
+      );
+      const models = hasAgent
+        ? resolveEffectiveAgentConfigForAgent(agentId).config.models
+        : catalog.getSettings().defaults.models;
+      const candidateRef = models.background?.primary ?? models.intents.fast?.primary;
+      if (candidateRef && candidateRef !== activeRef) {
+        const candidateModel = resolveModel(candidateRef) as Model<Api>;
+        if (isProviderConfiguredSync(candidateModel.provider)) {
+          return {
+            summaryModel: candidateModel,
+            fallbackModels: [params.activeModel],
+          };
+        }
+      }
+    } catch {
+      // Fall back to active turn model when catalog or model lookup is unavailable.
+    }
+  }
+
+  return { summaryModel: params.activeModel, fallbackModels: [] };
 }

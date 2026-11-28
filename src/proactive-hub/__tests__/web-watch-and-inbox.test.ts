@@ -214,7 +214,7 @@ describe('Unified FollowUpMatter Loop, Web Sensor Engine, and personal_inbox Too
       timestamp: now,
     });
     const createdRes = await tool.execute('m-1', {
-      command: 'matter_create',
+      command: 'follow',
       title: 'v2.1 发布动态',
       goal: '持续关注 v2.1 是否发布',
       notifyWhen: '出现 v2.1 发布说明',

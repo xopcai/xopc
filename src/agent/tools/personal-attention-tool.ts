@@ -51,7 +51,7 @@ import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 
-const EXPLICIT_MATTER_RE = /跟进|盯|监控|监听|关注|留意|帮我.*(?:看|查|追|催|了解|注意)|(?:有|出现|如果|要是).*(?:变动|变化|进展|新|补位|名额|降价|回复|更新|阻塞|消息).*(?:告诉|通知|提醒|起草|放工作台|找我)|follow[ -]up|keep (?:an eye|track|watching)|watch|monitor|track|let me know|notify me/iu;
+const NEGATED_FOLLOW_UP_RE = /^(?:请)?(?:不要|别|不用|无需|不必).*(?:跟进|关注|盯|监控|提醒)|^(?:please\s+)?(?:don't|do\s+not|never)\s+(?:follow|watch|monitor|track|remind)/iu;
 
 const EventSourceSchema = Type.Object({
   source: Type.Union([
@@ -70,23 +70,16 @@ const EventSourceSchema = Type.Object({
 
 const schema = Type.Object({
   command: Type.Union([
-    Type.Literal('list'),
-    Type.Literal('matter_create'),
-    Type.Literal('matter_update'),
-    Type.Literal('matter_check'),
-    Type.Literal('matter_resolve'),
     Type.Literal('follow'),
+    Type.Literal('update'),
+    Type.Literal('check'),
     Type.Literal('stop'),
-    Type.Literal('pause'),
-    Type.Literal('end'),
-    Type.Literal('resume'),
+    Type.Literal('list'),
     Type.Literal('settings'),
-    Type.Literal('interests'),
-    Type.Literal('feedback'),
-    Type.Literal('rollback'),
   ]),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+  includeInterests: Type.Optional(Type.Boolean({ description: 'When true with command="list", return silent recurring interest candidates instead of active items.' })),
   id: Type.Optional(Type.String()),
   title: Type.Optional(Type.String({ maxLength: 140, description: 'Concise title of the follow-up matter.' })),
   goal: Type.Optional(Type.String({ maxLength: 800, description: 'What the user wants tracked or followed up on.' })),
@@ -95,34 +88,28 @@ const schema = Type.Object({
   deadlineLocal: Type.Optional(Type.String({ description: 'Optional deadline YYYY-MM-DDTHH:mm in the user configured timezone.' })),
   deliveryPreference: Type.Optional(Type.Union([Type.Literal('auto'), Type.Literal('chat'), Type.Literal('inbox')])),
   checkIntervalMinutes: Type.Optional(Type.Integer({ minimum: 15, maximum: 10080, description: 'Check interval in minutes (min 15).' })),
-  urls: Type.Optional(Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 4, description: 'Optional public http/https URLs to bind and monitor for this matter.' })),
-  eventSources: Type.Optional(Type.Array(EventSourceSchema, { maxItems: 4, description: 'Optional external/local event sources (gmail, github, calendar, linear, local_folder, etc.) to bind to this matter.' })),
-  searchQueries: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 3, description: 'Optional read-only web search queries to run on periodic checks for this matter.' })),
+  urls: Type.Optional(Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 4, description: 'Optional public http/https URLs to bind and monitor.' })),
+  eventSources: Type.Optional(Type.Array(EventSourceSchema, { maxItems: 4, description: 'Optional external/local event sources to bind.' })),
+  searchQueries: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 3, description: 'Optional read-only web search queries for periodic checks.' })),
   matterStatus: Type.Optional(Type.Union([Type.Literal('active'), Type.Literal('paused'), Type.Literal('resolved')])),
-  userNote: Type.Optional(Type.String({ maxLength: 600, description: 'Optional supplemental user note or context update for the matter timeline.' })),
+  userNote: Type.Optional(Type.String({ maxLength: 600, description: 'Optional note or context update for the matter timeline.' })),
   subject: Type.Optional(Type.String({ maxLength: 160 })),
   summary: Type.Optional(Type.String({ maxLength: 1600 })),
   nextCheckAt: Type.Optional(Type.Number()),
-  nextCheckLocal: Type.Optional(Type.String({ description: 'Preferred check time: YYYY-MM-DDTHH:mm in the user configured timezone. Use this instead of calculating epoch milliseconds. For vague tomorrow afternoon, use 15:00.' })),
+  nextCheckLocal: Type.Optional(Type.String({ description: 'Preferred check time YYYY-MM-DDTHH:mm in the user timezone (use 15:00 for vague afternoon).' })),
   validUntil: Type.Optional(Type.Number()),
-  validUntilLocal: Type.Optional(Type.String({ description: 'Optional end deadline YYYY-MM-DDTHH:mm in the user configured timezone for a one-shot conditional follow-up.' })),
-  oneShot: Type.Optional(Type.Boolean({ description: 'Set true for a one-shot conditional reminder tied to a Task pending item (user_input or approval).' })),
+  validUntilLocal: Type.Optional(Type.String({ description: 'Optional end deadline YYYY-MM-DDTHH:mm for a one-shot conditional follow-up.' })),
+  oneShot: Type.Optional(Type.Boolean({ description: 'Set true for a one-shot reminder tied to a Task pending item (user_input or approval).' })),
   taskId: Type.Optional(Type.String()),
   waitId: Type.Optional(Type.String({ description: 'Specific TaskWait ID when following up on a pending user_input or approval item.' })),
   destination: Type.Optional(Type.Union([Type.Literal('personal'), Type.Literal('workbench')])),
-  confirmReplace: Type.Optional(Type.Boolean({ description: 'Set true only after the user explicitly confirms replacing an existing active follow-up with different timing or destination.' })),
+  confirmReplace: Type.Optional(Type.Boolean({ description: 'Set true only after explicit confirmation to replace an existing active follow-up.' })),
   projectId: Type.Optional(Type.String()),
   mode: Type.Optional(Type.Union([Type.Literal('off'), Type.Literal('follow_up'), Type.Literal('balanced')])),
   feedback: Type.Optional(Type.Union([Type.Literal('stop'), Type.Literal('defer'), Type.Literal('adjust')])),
   preparation: Type.Optional(Type.Union([Type.Literal('brief'), Type.Literal('thorough')])),
-  versionId: Type.Optional(Type.String({ description: 'Latest strategy version ID returned by list; required for rollback.' })),
-}, { additionalProperties: false, anyOf: [
-  { properties: { command: { enum: ['list', 'settings', 'interests', 'stop', 'matter_create', 'matter_update', 'matter_check', 'matter_resolve'] } } },
-  { properties: { command: { const: 'follow' } } },
-  { properties: { command: { enum: ['pause', 'end', 'resume'] } }, required: ['id'] },
-  { properties: { command: { const: 'feedback' } }, required: ['id', 'feedback'] },
-  { properties: { command: { const: 'rollback' } }, required: ['id', 'versionId'] },
-] });
+  versionId: Type.Optional(Type.String({ description: 'Latest strategy version ID returned by list when undoing a thread strategy adjustment.' })),
+}, { additionalProperties: false });
 
 function followUpDeliveryEnvelope(
   followUp: PersonalOneShotFollowUpDto,
@@ -273,21 +260,22 @@ export function createPersonalAttentionTool(deps: {
   return {
     name: 'personal_attention',
     label: 'Personal follow-up',
-    description: 'Create, inspect, check, update, or resolve user Follow-Up Matters and conditional follow-ups. Prefer command="matter_create" whenever the user asks to follow up on an ongoing matter/thing (e.g. waiting for a reply, tracking release blockers, monitoring a webpage or topic with search queries, or combining multiple sources until done). Use command="matter_check" to investigate current progress immediately, command="matter_update" to add sources/notes/pause/resume, and command="matter_resolve" or "stop" when finished. Use command="follow" with oneShot=true specifically for a one-shot reminder tied to an active Task pending item.',
+    description: 'Create, inspect, check, update, or stop user Follow-Up Matters and conditional follow-ups using 6 orthogonal commands: follow (ongoing matter with title/goal/notifyWhen/urls/eventSources/searchQueries, one-shot pending-item reminder with oneShot=true, or timed topic check with subject/nextCheckLocal), check (investigate live progress now), update (add sources/notes, pause/resume, adjust preparation, or undo via versionId), stop (resolve or cancel an active matter/follow-up), list (inspect active matters/follow-ups or includeInterests=true), and settings (read/update proactivity mode).',
     parameters: schema,
     async execute(_toolId, input: Static<typeof schema>) {
       const conversationId = deps.getConversationId();
       const personal = conversationId ? getPersonalAgentByConversation(conversationId) : null;
       const config = deps.getConfig();
       if (!personal || !conversationId || !config) throw new Error('Personal attention is unavailable');
-      if ((input.command === 'follow' || input.command === 'matter_create' || input.command === 'matter_update' || input.command === 'resume')
+      if ((input.command === 'follow' || input.command === 'update')
         && (!resolveUserContextSessionAccess(config, conversationId).userModel || config.userContext.userModel.writePolicy === 'deny')) {
         throw new Error('Personal attention is unavailable');
       }
       if (input.command === 'settings' && !input.mode) return { content: [{ type: 'text', text: JSON.stringify(getProactivitySettings(personal.ownerId)) }], details: {} };
-      if (input.command === 'interests' || input.command === 'list') {
-        if (input.command === 'interests' && !resolveUserContextSessionAccess(config, conversationId).userModel) throw new Error('Interest access is unavailable');
-        const rows = input.command === 'interests' ? listInterestCandidates(conversationId)
+      if (input.command === 'list') {
+        const wantsInterests = input.includeInterests === true;
+        if (wantsInterests && !resolveUserContextSessionAccess(config, conversationId).userModel) throw new Error('Interest access is unavailable');
+        const rows = wantsInterests ? listInterestCandidates(conversationId)
           : listAttention(conversationId).map(thread => {
               if (thread.follow_up_mode === 'one_shot') {
                 const dto = getOneShotFollowUpDto(thread.id, personal.ownerId, { canReadTask: deps.canReadTask });
@@ -319,7 +307,7 @@ export function createPersonalAttentionTool(deps: {
               };
             });
         const offset = input.offset ?? 0;
-        const matters = input.command === 'list'
+        const matters = !wantsInterests
           ? listMatters(personal.ownerId, { includeClosed: false }).map(m => ({
               matterId: m.id,
               title: m.title,
@@ -359,8 +347,20 @@ export function createPersonalAttentionTool(deps: {
         return { content: [{ type: 'text', text: JSON.stringify(updatedSettings) }], details: {} };
       }
 
-      if (input.command === 'matter_create') {
-        if (!EXPLICIT_MATTER_RE.test(sourceText)) {
+      const isMatterPayload = Boolean(
+        input.title
+        || input.goal
+        || input.notifyWhen
+        || input.doneCriteria
+        || input.deadlineLocal
+        || input.checkIntervalMinutes !== undefined
+        || input.urls?.length
+        || input.eventSources?.length
+        || input.searchQueries?.length,
+      );
+
+      if (input.command === 'follow' && isMatterPayload && input.oneShot !== true && !input.waitId) {
+        if (!sourceText.trim() || NEGATED_FOLLOW_UP_RE.test(sourceText)) {
           throw new Error('An explicit follow-up instruction from the user is required');
         }
         const title = input.title?.trim() || input.subject?.trim();
@@ -438,7 +438,8 @@ export function createPersonalAttentionTool(deps: {
         }
       }
 
-      if (input.command === 'matter_update') {
+      const targetAttentionThread = input.id ? getAttention(input.id, personal.ownerId) : undefined;
+      if (input.command === 'update' && !targetAttentionThread && !input.feedback && !input.versionId) {
         const resolved = resolveTargetMatter(personal.ownerId, input.id, sourceText);
         if (resolved.ambiguous) {
           return {
@@ -495,7 +496,7 @@ export function createPersonalAttentionTool(deps: {
         };
       }
 
-      if (input.command === 'matter_check') {
+      if (input.command === 'check') {
         const resolved = resolveTargetMatter(personal.ownerId, input.id, sourceText);
         if (resolved.ambiguous) {
           return {
@@ -541,7 +542,7 @@ export function createPersonalAttentionTool(deps: {
         };
       }
 
-      if (input.command === 'matter_resolve') {
+      if (input.command === 'stop' && input.id && Boolean(getMatter(personal.ownerId, input.id))) {
         if (!isExplicitStopFollowUp(sourceText) && !/搞定|完成|解决|结束|报上了|已确认|done|resolved|finished|completed/iu.test(sourceText)) {
           throw new Error('An explicit completion or stop instruction from the user is required');
         }
@@ -587,10 +588,31 @@ export function createPersonalAttentionTool(deps: {
         };
       }
 
-      // Explicit stop branch for one-shot follow-ups or follow-up matters
+      // Explicit stop branch for one-shot follow-ups, attention threads, or follow-up matters
       if (input.command === 'stop') {
-        if (!isExplicitStopFollowUp(sourceText)) {
+        if (!isExplicitStopFollowUp(sourceText) && !/搞定|完成|解决|结束|报上了|已确认|done|resolved|finished|completed/iu.test(sourceText)) {
           throw new Error('An explicit stop instruction from the user is required');
+        }
+        if (targetAttentionThread && targetAttentionThread.conversation_id === conversationId && targetAttentionThread.follow_up_mode !== 'one_shot') {
+          const ended = applyThreadFeedback(personal.ownerId, targetAttentionThread.id, targetAttentionThread.revision, {
+            idempotencyKey: `input:${source.entryId}:${targetAttentionThread.id}`,
+            kind: 'stop',
+            scope: 'thread',
+          }, { entryId: source.entryId });
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                id: ended.id,
+                status: ended.status,
+                nextCheckAt: ended.next_check_at,
+                strategy: strategyState(ended.id),
+                timezone: settings.timezone,
+                nextCheckLocal: null,
+              }),
+            }],
+            details: {},
+          };
         }
         const db = getSqliteDatabase();
         let targetId = input.id;
@@ -630,6 +652,7 @@ export function createPersonalAttentionTool(deps: {
                 content: [{
                   type: 'text',
                   text: JSON.stringify({
+                    resolved: true,
                     outcome: 'stopped',
                     matterId: matter.id,
                     title: matter.title,
@@ -949,10 +972,12 @@ export function createPersonalAttentionTool(deps: {
       }
 
       let thread;
-      if (input.command === 'feedback' || input.command === 'rollback') {
-        const current = input.id ? getAttention(input.id, personal.ownerId) : undefined;
+      const isRollback = Boolean(input.versionId);
+      const isFeedback = Boolean(input.feedback);
+      if (isFeedback || isRollback) {
+        const current = targetAttentionThread;
         if (!current || current.conversation_id !== conversationId) throw new Error('Attention is unavailable');
-        if (input.command === 'rollback') {
+        if (isRollback) {
           if (!/撤销|撤回|回滚|恢复.*(?:之前|原来)|undo|roll\s?back/iu.test(sourceText) || !input.versionId) {
             throw new Error('An explicit undo instruction and latest version ID are required');
           }
@@ -999,15 +1024,20 @@ export function createPersonalAttentionTool(deps: {
           }, { entryId: source.entryId });
         }
       } else {
-        const current = input.id ? getAttention(input.id, personal.ownerId) : undefined;
+        const current = targetAttentionThread;
         if (!current || current.conversation_id !== conversationId) throw new Error('Attention is unavailable');
+        const effectiveAction: 'pause' | 'end' | 'resume' = input.matterStatus === 'paused'
+          ? 'pause'
+          : input.matterStatus === 'resolved'
+            ? 'end'
+            : 'resume';
         const patterns = {
           pause: /暂停|晚点|再说|下周|明天|pause|later|next week/iu,
           end: /停止|结束|别再|不用.*(?:跟进|关注|提醒|盯)|stop|end|don't.*(?:follow|remind)/iu,
           resume: /恢复|继续|重新|resume|continue/iu,
         };
-        if (!patterns[input.command].test(sourceText)) throw new Error('An explicit instruction is required');
-        if (current.follow_up_mode === 'one_shot' && input.command === 'end') {
+        if (!patterns[effectiveAction].test(sourceText)) throw new Error('An explicit instruction is required');
+        if (current.follow_up_mode === 'one_shot' && effectiveAction === 'end') {
           const stopped = stopOneShotFollowUp({
             ownerId: personal.ownerId,
             followUpId: current.id,
@@ -1027,14 +1057,14 @@ export function createPersonalAttentionTool(deps: {
             details: { delivery, followUp: stopped.followUp },
           };
         }
-        thread = input.command === 'end'
+        thread = effectiveAction === 'end'
           ? applyThreadFeedback(personal.ownerId, current.id, current.revision, {
               idempotencyKey: `input:${source.entryId}:${current.id}`,
               kind: 'stop',
               scope: 'thread',
             }, { entryId: source.entryId })
           : patchAttention(personal.ownerId, current.id, current.revision, {
-              status: input.command === 'pause' ? 'paused' : 'active',
+              status: effectiveAction === 'pause' ? 'paused' : 'active',
               nextCheckAt,
             });
       }

@@ -1,8 +1,8 @@
 import type { Hono } from 'hono';
 
-import { getAgentDefaultModelRef } from '../../../config/schema.js';
 import { isLocalModelBaseUrl } from '../../../providers/model-call.js';
 import { resolveModel } from '../../../providers/index.js';
+import { resolveWorkDiscoveryModelRef } from '../../../work-discovery/model-target.js';
 import { previewWorkDiscoveryRoot, WORK_DISCOVERY_SCAN_POLICY_VERSION } from '../../../work-discovery/probe.js';
 import type { WorkDiscoveryRecognitionDecision, WorkDiscoverySource } from '../../../work-discovery/types.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -37,7 +37,7 @@ export function registerWorkDiscoveryRoutes(authenticated: Hono, deps: Authentic
     if (!rootPath) return c.json({ ok: false, error: 'Missing rootPath' }, 400);
     try {
       const preview = await previewWorkDiscoveryRoot(rootPath);
-      const modelRef = getAgentDefaultModelRef();
+      const modelRef = resolveWorkDiscoveryModelRef(deps.service.currentConfig);
       if (!modelRef) return c.json({ ok: false, error: 'No default model configured' }, 409);
       const model = resolveModel(modelRef);
       return c.json({

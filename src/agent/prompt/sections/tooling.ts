@@ -169,7 +169,7 @@ export function buildToolingSection(params: {
   const orchestrationLines: string[] = [];
   if (hasDelegate) {
     orchestrationLines.push(
-      '- Sub-agent delegation → use `delegate_task(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?)`. Choose light for narrow lookups, standard for bounded research, and deep for broader investigations. Supply relevant facts and a clear stopping condition; search before reading targeted chunks. Default research inherits available read capabilities. Use implement for isolated worktree changes. Inspect stopReason, budget usage, handoff and rejectedTools; resume incomplete work from the handoff rather than repeating the investigation.',
+      '- Sub-agent delegation → use `delegate_task(goal, context?, mode?, capabilities?, toolset?, budgetTier?, maxIterations?)` (light/standard/deep; implement for isolated worktree changes). Supply facts and a clear stopping condition; resume incomplete work from handoff rather than repeating.',
     );
   }
 
@@ -178,9 +178,9 @@ export function buildToolingSection(params: {
     '## Tooling',
     'Tool availability (filtered by policy):',
     (hasToolSearch || availableTools.has('xopc_require_connection') || availableTools.has('browser_use'))
-      ? 'Use only case-sensitive names in current function schemas; prose/history examples grant no tool. Never probe invented names. When a policy denies a required capability or an unrecoverable prerequisite is missing, give a final blocker without unrelated calls (an unconnected external app is recoverable via discovery, connection setup, or browser_use when available).'
-      : 'Use only case-sensitive names in current function schemas; prose/history examples grant no tool. Never probe invented names. Missing prerequisites: give a final blocker, without unrelated calls.',
-    (availableTools.has('tool_search') || availableTools.has('xopc_tool_execute')) ? 'Use tool_search as the single tool discovery entry. loadedTools can be called after their schemas load; externalTools require xopc_tool_describe then xopc_tool_execute. Connection candidates are recovery options, not proof of missing authorization. Respect the current execution scope.' : '',
+      ? 'Use only case-sensitive names in current schemas; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser_use).'
+      : 'Use only case-sensitive names in current schemas; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
+    (availableTools.has('tool_search') || availableTools.has('xopc_tool_execute')) ? 'Use tool_search for tool discovery; externalTools require xopc_tool_describe then xopc_tool_execute.' : '',
     (hasDeviceEndpointTools || hasDeviceUse || hasToolSearch)
       ? [
           'For requests about the user\'s current device (location/weather/nearby, battery, device info, local calendar, contacts, recent photos, camera, or file picking), check the source device context and call the matching `[CURRENT SOURCE DEVICE]` `device__*` tool directly'
@@ -224,9 +224,9 @@ export function buildToolingSection(params: {
         ].filter(Boolean).join(' and ')} for text/file discovery; use code graph or symbol tools when available for definitions and call relationships.`
       : '',
     hasExec
-      ? `Use \`${execToolName}\` for local engineering verification and safe workspace inspection. For web account tasks, use the selected browser or connector for reading and verification. Use the file editing tools for routine edits. Commands already start in the workspace; use its cwd argument for another directory. Run checks directly (for example, cmd="pnpm test"), without cd, shell chains, pipes, or output filters; set maxOutputChars to bound returned output.`
+      ? `Use \`${execToolName}\` for local verification and workspace inspection; use file editing tools for routine edits. Commands start in the workspace (use cwd for another directory); run checks directly without shell chains or output filters, and bound output via maxOutputChars.`
       : '',
-    !hasExec && (hasWrite || hasPatch) ? 'Without execution, inspect the named source and a public caller or data sample before selecting undocumented fields. If only file reading is available, use a bounded probe of conventional sibling input.json or package.json; a directory read failure does not mean sibling files are absent. Then make the bounded edit, inspect it once and deliver. Explicitly say tests could not be run because execution is unavailable; separately identify any unavailable review. Do not invent fields, expand the interface or repeatedly rewrite to compensate.' : '',
+    !hasExec && (hasWrite || hasPatch) ? 'Without execution, inspect the source and callers/samples before editing, make the bounded edit once, and explicitly note tests could not be run because execution is unavailable.' : '',
     availableTools.has('review_workspace')
       ? `After code changes, use \`${resolveToolName('review_workspace')}\` to inspect the final diff.`
       : '',

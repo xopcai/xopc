@@ -1,6 +1,3 @@
-import type { AgentMessage } from '@earendil-works/pi-agent-core';
-
-import { stripCodeFences } from '../providers/model-response.js';
 import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
 import { TaskCollaborationRepository, type TaskCollaborationEntry } from './task-collaboration-repository.js';
 import { taskConversationSummary } from './task-conversation-summary.js';
@@ -12,52 +9,12 @@ export interface TaskMainUpdateDecision {
   userPreference: 'final_only' | 'updates' | 'unspecified';
 }
 
-export function parseTaskMainUpdateDecision(raw: string): TaskMainUpdateDecision {
-  const text = stripCodeFences(raw);
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('Task update decision was not JSON');
-  const value = JSON.parse(text.slice(start, end + 1)) as unknown;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Task update decision was not an object');
-  }
-  const decision = value as Record<string, unknown>;
-  if (typeof decision.notify !== 'boolean' || typeof decision.reason !== 'string' || !decision.reason.trim()
-    || !['final_only', 'updates', 'unspecified'].includes(String(decision.userPreference))) {
-    throw new Error('Task update decision was incomplete');
-  }
-  return {
-    notify: decision.notify,
-    reason: decision.reason.trim().slice(0, 500),
-    userPreference: decision.userPreference as TaskMainUpdateDecision['userPreference'],
-  };
-}
-
-export function applyTaskMainUpdatePreference(
-  decision: TaskMainUpdateDecision,
-  entryKind: TaskCollaborationEntry['kind'],
-): TaskMainUpdateDecision {
-  if (decision.userPreference === 'final_only' && entryKind === 'progress') {
-    return {
-      ...decision,
-      notify: false,
-      reason: 'User requested final-only updates; this progress entry is not a terminal TaskRun result',
-    };
-  }
-  return decision;
-}
-
 /**
  * Deterministic zero-LLM attention gate for delegated worker collaboration entries.
  * Routine progress stays on the live Task card unless the user explicitly requested progress updates.
  */
 export class TaskMainUpdateDecisionService {
   readonly #entries = new TaskCollaborationRepository();
-
-  constructor(_deps?: {
-    getModelRef?: (conversationId: string) => string;
-    loadHistory?: (conversationId: string) => Promise<AgentMessage[]>;
-  }) {}
 
   async decide(input: { conversationId: string; entry: TaskCollaborationEntry }): Promise<TaskMainUpdateDecision> {
     const task = taskConversationSummary(input.entry.taskId, input.conversationId);

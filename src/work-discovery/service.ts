@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
 import type { Config } from '../config/schema.js';
-import { getAgentDefaultModelRef } from '../config/schema.js';
 import { resolveEffectiveAgentProfile } from '../config/agent-profile.js';
 import { isLocalModelBaseUrl } from '../providers/model-call.js';
 import { resolveModel } from '../providers/index.js';
@@ -58,6 +57,7 @@ import {
 import { createLogger } from '../utils/logger.js';
 
 import { analyzeUnderstandingSources, analyzeWorkContext, workDiscoveryResultMarkdown } from './analyzer.js';
+import { resolveWorkDiscoveryModelRef } from './model-target.js';
 import { discoverRecentDocumentClues, discoverWorkCandidates } from './candidate-discovery.js';
 import { workDiscoveryFingerprintsEqual } from './incremental.js';
 import {
@@ -121,8 +121,8 @@ const PII_PATTERN = /(?:\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b(?:sk|pk|ghp
 
 export type ModelProcessingPolicy = 'local_only' | 'remote_allowed';
 
-function modelProcessingTarget(_config: Config): { provider: string; remoteModel: boolean } {
-  const modelRef = getAgentDefaultModelRef();
+function modelProcessingTarget(config: Config): { provider: string; remoteModel: boolean } {
+  const modelRef = resolveWorkDiscoveryModelRef(config);
   if (!modelRef) throw new Error('No default model configured');
   const model = resolveModel(modelRef);
   return { provider: model.provider, remoteModel: !isLocalModelBaseUrl(model.baseUrl) };
@@ -499,7 +499,7 @@ export class WorkDiscoveryService {
     const run = createWorkDiscoveryRun({
       id, idempotencyKey: id, source: 'manual_selected_directory', mode: 'background',
       status: 'queued', rootPath, projectId, conversationId, agentId,
-      modelRef: getAgentDefaultModelRef() ?? '',
+      modelRef: resolveWorkDiscoveryModelRef(this.options.getConfig(), agentId) ?? '',
       scanPolicyVersion: WORK_DISCOVERY_SCAN_POLICY_VERSION, createdAt: Date.now(),
     });
     afterSqliteCommit(() => this.scheduleProjectUnderstanding(run));
@@ -1461,7 +1461,7 @@ export class WorkDiscoveryService {
     const existing = getWorkDiscoveryRunByIdempotencyKey(input.idempotencyKey);
     if (existing) return existing;
     const config = this.options.getConfig();
-    const modelRef = getAgentDefaultModelRef();
+    const modelRef = resolveWorkDiscoveryModelRef(config);
     if (!modelRef) throw new Error('No default model configured');
 
     const preview = await previewWorkDiscoveryRoot(input.rootPath);

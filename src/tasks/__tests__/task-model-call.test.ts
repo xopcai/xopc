@@ -8,7 +8,7 @@ vi.mock('../../config/schema.js', async (importOriginal) => ({
   getAgentDefaultChatModelConfig: () => ({ primary: 'primary', fallbacks: ['backup'] }),
 }));
 import { completeTaskModelCall } from '../task-model-call.js';
-import { ModelTaskContractPlanner } from '../task-contract-planner.js';
+import { DeterministicTaskContractPlanner } from '../task-contract-planner.js';
 import { resolveAvailableTaskModels } from '../../agent/models/turn-candidates.js';
 
 const success = (text = 'ok') => ({ role: 'assistant', content: [{ type: 'text', text }], stopReason: 'stop' });
@@ -61,7 +61,7 @@ describe('task background model recovery', () => {
     expect(complete.mock.calls.every(args => args[2].signal === signal)).toBe(true);
   });
   it('plans contracts deterministically without invoking background LLM calls', async () => {
-    const contract = await new ModelTaskContractPlanner().plan({
+    const contract = await new DeterministicTaskContractPlanner().plan({
       objective: '生成 report.md 汇总表',
       taskContext: 'Read sales.csv, run reproduce.mjs, and search https://example.com for official rates',
     });
@@ -72,7 +72,7 @@ describe('task background model recovery', () => {
   });
 
   it('marks capability planning unavailable when task context exceeds the deterministic budget', async () => {
-    const planned = await new ModelTaskContractPlanner().plan({
+    const planned = await new DeterministicTaskContractPlanner().plan({
       objective: 'Deliver summary',
       taskContext: 'x'.repeat(96_001),
     });

@@ -18,7 +18,6 @@ import {
   appendProductDeliveryText,
   ChatPreviewCreateInputSchema,
   ChatPreviewReviseInputSchema,
-  PRODUCT_DELIVERY_VERSION,
   AutomationMutationOutputSchema,
   AutomationRunMutationOutputSchema,
   AutomationCancelOutputSchema,
@@ -42,7 +41,6 @@ import {
   ProjectResolveWorkspaceInputSchema, ProjectResolveWorkspaceOutputSchema,
   type TaskPriority,
   type ProductDeliveryEnvelope,
-  type ProductReference,
 } from '@xopcai/gateway-contract';
 
 import { isTaskNotificationPreference, taskNotificationContext } from '../../tasks/task-notification-preference.js';
@@ -82,6 +80,7 @@ import {
   type UnifiedSetupSceneService,
 } from '../../self-config/index.js';
 import { deliveryForSelfConfigReceipt } from './personal-self-config-tool.js';
+import { deliveryForXopcResult, deliveryText } from './xopc-use-delivery.js';
 
 const XopcUseToolSchema = Type.Object({
   mode: Type.Union([
@@ -102,14 +101,19 @@ const XopcUseToolSchema = Type.Object({
   ]),
   command: Type.String({
     description:
-      'HTTP MCP configuration: mode mcp_setup inspect/start/get/advance/cancel/set_enabled/remove; load tool_manual topic mcp. Never pass credentials or OAuth callbacks as tool arguments. ' +
-      'Context resolve takes an explicit AppContextEnvelope; never guess a current page. Automation draft/repair_draft accept prompt/id, agentId?, language?, idempotencyKey?; simulate explains an automation without running it. Local_app record_acceptance records supplied checks and sourceHash, not proof that checks were executed. ' +
-      'Agent profile-only changes: patch_profile {id, expectedRevision, patch:{name?,description?,style?,language?,...}, idempotencyKey?} preserves omitted fields. Agent commands: list, get {id}, create {id, profile, workspace?, models?, skills?, tools?, runtime?, idempotencyKey?}, update {id, expectedRevision, patch, idempotencyKey?}, set_default {id, expectedRevision, idempotencyKey?}, disable/delete/purge {id, expectedRevision, idempotencyKey?}. Purge also removes on-disk data. ' +
-      'Project create accepts idempotencyKey; update/pin/unpin/delete accepts {projectId, expectedVersion?, idempotencyKey?}; stable retries require the original expectedVersion. Delete preserves workspace files and does not confirm external execution stopped. ' +
-      'Project milestone writes support idempotencyKey; update_milestone/delete_milestone require original expectedRevision for stable retries, and create_update requires original expectedVersion. TaskRun cancel accepts idempotencyKey and expectedVersion, and does not confirm external execution stopped. ' +
-      'Automation diagnostics: get_run/run_events {runId}, metrics {}, events {eventType?, source?, limit?}, deliveries {runId?, limit?}, product_events {eventType, source?, payloadKey?, payloadValue?, limit?}; payload filters require both key and value. Recovery commands: replay_event {eventId, reason, idempotencyKey}, retry_delivery {runId, destinationKey, reason, idempotencyKey}. ' +
-      'Automation also supports cancel/read {runId, idempotencyKey?} and read_all {projectId?, idempotencyKey?}; omitted projectId means all projects. Cancel acceptance is not confirmation of stopping. ' +
-      'Object command. Supports project list/get/create/update/resolve_workspace/list_milestones/create_milestone/update_milestone/list_updates/create_update, automation list/get/create/update/delete/run/rerun/pause/resume/history (rerun takes runId; run/rerun accept idempotencyKey), note list/get/project_summaries/history {noteId}/snapshot {noteId, timestamp}/create/append/update/preview_edit/delete, task list/get/create/update_dependencies/add_context/remove_context/command/delete, task_run list/get/cancel, chat_preview create/revise/get, local_app list/get/create/validate, settings open/inspect/patch/set_avatar/delete_avatar/rollback/changes, and setup inspect/start/get/recheck/verify/cancel {scene: models|web_search|voice|channels|computer|browser|phone|mcp, resumeObjective?}.',
+      'Subcommand for mode: ' +
+      'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update), ' +
+      'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all), ' +
+      'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete), ' +
+      'task (list|get|create|update_dependencies|add_context|remove_context|command|delete), ' +
+      'task_run (list|get|cancel|feedback), ' +
+      'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge), ' +
+      'local_app (list|get|create|validate|record_acceptance), ' +
+      'chat_preview (create|revise|get), ' +
+      'settings (open|inspect|patch|set_avatar|delete_avatar|rollback|changes), ' +
+      'setup (inspect|start|get|recheck|verify|cancel), ' +
+      'mcp_setup (inspect|start|get|advance|cancel|set_enabled|remove; never pass raw credentials—load tool_manual topic="mcp"), ' +
+      'context (resolve). Mutating updates take expectedRevision/expectedVersion and optional idempotencyKey.',
   }),
   args: Type.Optional(Type.Record(Type.String(), Type.Any())),
   dryRun: Type.Optional(Type.Boolean({
@@ -238,241 +242,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined;
-}
-
-function deliveryText(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function deliveryRevision(value: unknown): string | undefined {
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return deliveryText(value);
-}
-
-function deliverySummary(...values: unknown[]): string | undefined {
-  const value = values.map(deliveryText).find(Boolean);
-  if (!value) return undefined;
-  return value.length > 180 ? `${value.slice(0, 177)}…` : value;
-}
-
-function deliveryForXopcResult(
-  mode: XopcUseMode,
-  command: string,
-  result: unknown,
-  dryRun: boolean,
-): ProductDeliveryEnvelope | undefined {
-  if (dryRun || command === 'delete') return undefined;
-  const resultRecord = record(result);
-  if (!resultRecord || resultRecord.ok === false) return undefined;
-  if (command === 'list') {
-    const rows = resultRecord.items ?? resultRecord.activations ?? resultRecord.apps;
-    if (!Array.isArray(rows) || !['task', 'note', 'project', 'automation', 'local_app'].includes(mode)) return undefined;
-    const field = mode === 'local_app' ? 'app' : mode;
-    const items = rows.slice(0, 50).flatMap(row => {
-      const reference = deliveryForXopcResult(mode, 'get', { [field]: row }, false)?.primary;
-      return reference ? [{ ...reference, capabilities: ['open' as const] }] : [];
-    });
-    return { version: PRODUCT_DELIVERY_VERSION, operation: 'opened', presentation: { kind: 'table', items,
-      truncated: rows.length > 50 || Boolean(resultRecord.nextCursor) || (typeof resultRecord.total === 'number' && resultRecord.total > items.length) } };
-  }
-  if (mode === 'note' && command === 'preview_edit') {
-    const patch = record(resultRecord.patch);
-    if (!patch || !Array.isArray(patch.operations)) return undefined;
-    let remaining = 16000;
-    let truncated = patch.operations.length > 20;
-    const edits = patch.operations.slice(0, 20).flatMap(value => {
-      const edit = record(value);
-      if (!edit || edit.type !== 'replaceRange' || !Number.isSafeInteger(edit.from) || !Number.isSafeInteger(edit.to)
-        || (edit.from as number) < 0 || (edit.to as number) < (edit.from as number) || typeof edit.markdown !== 'string') return [];
-      const text = edit.markdown.slice(0, remaining);
-      truncated ||= text.length < edit.markdown.length;
-      remaining -= text.length;
-      return [{ from: edit.from as number, to: edit.to as number, text }];
-    });
-    return { version: PRODUCT_DELIVERY_VERSION, operation: 'opened', presentation: { kind: 'diff',
-      title: String(patch.summary ?? '').slice(0, 2000), edits, truncated } };
-  }
-
-  let source: Record<string, unknown> | undefined;
-  let primary: ProductReference | undefined;
-  if (mode === 'agent' && command === 'create' && resultRecord.ok === true) {
-    source = record(resultRecord.agent);
-    const id = deliveryText(source?.id);
-    const profile = record(source?.profile);
-    if (id) {
-      primary = {
-        kind: 'agent',
-        id,
-        title: deliveryText(profile?.name) ?? id,
-        summary: deliverySummary(profile?.description),
-        capabilities: ['open', 'edit'],
-      };
-    }
-  } else if (mode === 'project') {
-    const match = record(resultRecord.match);
-    source = record(resultRecord.project) ?? record(match?.project) ?? match;
-    const id = deliveryText(source?.id);
-    if (id) {
-      primary = {
-        kind: 'project',
-        id,
-        title: deliveryText(source?.name) ?? 'Project',
-        summary: deliverySummary(source?.description, source?.brief),
-        status: deliveryText(source?.status),
-        revision: deliveryRevision(source?.version),
-        capabilities: ['open', 'edit', 'continue_in_chat'],
-      };
-    }
-  } else if (mode === 'automation') {
-    source = record(resultRecord.automation);
-    const id = deliveryText(source?.id);
-    if (id) {
-      const enabled = source?.enabled === true;
-      primary = {
-        kind: 'automation',
-        id,
-        title: deliveryText(source?.name) ?? 'Automation',
-        runId: deliveryText(record(resultRecord.run)?.id),
-        summary: deliverySummary(source?.description),
-        status: enabled ? 'enabled' : 'paused',
-        revision: deliveryRevision(source?.updatedAtMs),
-        projectId: deliveryText(source?.projectId),
-        capabilities: ['open', 'edit', 'continue_in_chat', 'run', enabled ? 'pause' : 'resume'],
-      };
-    }
-  } else if (mode === 'note') {
-    source = record(resultRecord.note);
-    const id = deliveryText(source?.id);
-    if (id) {
-      primary = {
-        kind: 'note',
-        id,
-        title: deliveryText(source?.title) ?? 'Untitled note',
-        summary: deliverySummary(source?.markdown),
-        status: deliveryText(source?.status),
-        revision: deliveryRevision(source?.remoteVersion ?? 1),
-        projectId: deliveryText(resultRecord.projectId),
-        capabilities: ['open', 'preview', 'edit', 'continue_in_chat', 'share'],
-      };
-    }
-  } else if (mode === 'task') {
-    source = record(resultRecord.task);
-    const id = deliveryText(source?.id);
-    if (id) {
-      const phase = deliveryText(source?.phase);
-      const operationalState = deliveryText(resultRecord.operationalState);
-      const runCapability: ProductReference['capabilities'][number] | undefined =
-        phase === 'ready' && (!operationalState || operationalState === 'idle') ? 'run' : undefined;
-      primary = {
-        kind: 'task',
-        id,
-        title: deliveryText(source?.title) ?? 'Task',
-        status: operationalState ? `${phase}/${operationalState}` : phase,
-        revision: deliveryRevision(source?.version) ?? deliveryRevision(source?.updatedAt),
-        projectId: deliveryText(source?.projectId),
-        capabilities: ['open', 'edit', 'continue_in_chat', ...(runCapability ? [runCapability] : [])],
-      };
-    }
-  } else if (mode === 'task_run') {
-    const run = record(resultRecord.run);
-    const model = record(resultRecord.model);
-    source = record(model?.task);
-    const taskId = deliveryText(source?.id) ?? deliveryText(run?.taskId);
-    if (taskId) {
-      primary = {
-        kind: 'task',
-        id: taskId,
-        title: deliveryText(source?.title) ?? 'Task',
-        status: deliveryText(run?.status),
-        revision: deliveryRevision(run?.version),
-        projectId: deliveryText(source?.projectId),
-        capabilities: ['open', 'continue_in_chat'],
-      };
-    }
-  } else if (mode === 'local_app') {
-    source = record(resultRecord.app);
-    const snapshot = record(resultRecord.snapshot);
-    const id = deliveryText(source?.id);
-    if (id) {
-      primary = {
-        kind: 'local_app',
-        id,
-        title: deliveryText(source?.name) ?? 'Local app',
-        summary: deliverySummary(source?.description, source?.idea),
-        status: deliveryText(source?.installationState) ?? deliveryText(source?.status),
-        revision: deliveryText(snapshot?.sourceHash),
-        projectId: deliveryText(source?.projectId),
-        capabilities: ['open', 'preview', 'edit', 'continue_in_chat', 'fix', 'run'],
-      };
-    }
-  } else if (mode === 'chat_preview') {
-    source = record(resultRecord.preview);
-    const revision = record(resultRecord.revision);
-    const id = deliveryText(source?.id);
-    const sourceHash = deliveryText(revision?.sourceHash) ?? deliveryText(source?.latestRevision);
-    if (id && sourceHash) {
-      primary = {
-        kind: 'chat_preview',
-        id,
-        title: deliveryText(source?.title) ?? 'Preview',
-        status: 'preview_ready',
-        revision: sourceHash,
-        capabilities: ['preview', 'edit', 'continue_in_chat', 'fix'],
-      };
-    }
-  } else if (mode === 'settings') {
-    source = record(resultRecord.settings);
-    const id = deliveryText(source?.section);
-    if (id) {
-      primary = {
-        kind: 'settings',
-        id,
-        title: deliveryText(source?.title) ?? 'Settings',
-        summary: deliverySummary(source?.summary),
-        capabilities: ['open', 'configure', 'continue_in_chat'],
-      };
-    }
-  }
-
-  if (!primary) return undefined;
-  const localAppSnapshotHash = mode === 'local_app'
-    ? deliveryText(record(resultRecord.snapshot)?.sourceHash)
-    : undefined;
-  if (mode === 'local_app' && !localAppSnapshotHash) return undefined;
-  const chatPreviewSourceHash = mode === 'chat_preview'
-    ? deliveryText(record(resultRecord.revision)?.sourceHash) ?? deliveryText(record(resultRecord.preview)?.latestRevision)
-    : undefined;
-  if (mode === 'chat_preview' && !chatPreviewSourceHash) return undefined;
-  return {
-    version: PRODUCT_DELIVERY_VERSION,
-    operation: (mode === 'task' && deliveryText(resultRecord.runId))
-      || (mode === 'automation' && (command === 'run' || command === 'rerun'))
-      ? 'started'
-      : command === 'create'
-      ? 'created'
-      : command === 'get' || command === 'resolve_workspace' || mode === 'settings'
-        ? 'opened'
-        : command === 'validate'
-          ? 'completed'
-        : 'updated',
-    primary,
-    ...(mode === 'local_app' ? {
-      presentation: {
-        kind: 'inline_app' as const,
-        reference: primary,
-        snapshot: { sourceHash: localAppSnapshotHash! },
-        preferredHeight: 480,
-      },
-    } : {}),
-    ...(mode === 'chat_preview' ? {
-      presentation: {
-        kind: 'inline_preview' as const,
-        reference: primary,
-        sourceHash: chatPreviewSourceHash!,
-        preferredHeight: Number(source?.preferredHeight) || 480,
-      },
-    } : {}),
-  };
 }
 
 function currentProjectId(args: Record<string, unknown>, deps: XopcUseToolDeps): string | undefined {

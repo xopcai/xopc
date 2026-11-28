@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { UserMessage } from '@earendil-works/pi-ai/compat';
 
 import type { Config } from '../config/schema.js';
-import { getAgentDefaultModelRef } from '../config/schema.js';
+import { resolveWorkDiscoveryModelRef } from './model-target.js';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
 import { resolveModel } from '../providers/index.js';
 import { USER_FACING_UNDERSTANDING_WRITING_GUIDANCE } from '../user-context/understanding-writing.js';
@@ -399,7 +399,7 @@ export async function analyzeWorkContext(input: {
   locale?: string;
   signal?: AbortSignal;
 }): Promise<{ modelRef: string; result: WorkDiscoveryResult }> {
-  const modelRef = getAgentDefaultModelRef();
+  const modelRef = resolveWorkDiscoveryModelRef(input.config);
   if (!modelRef) throw new Error('No default model configured');
   if (input.snapshot.documents.length === 0 && !input.snapshot.git?.changedPaths.length) {
     return { modelRef, result: lowConfidenceResult(input.snapshot, undefined, undefined, input.locale) };
@@ -787,7 +787,7 @@ async function analyzeUnderstandingBatch(input: {
   locale?: string;
   signal?: AbortSignal;
 }): Promise<UnderstandingBatchAnalysis> {
-  const modelRef = getAgentDefaultModelRef();
+  const modelRef = resolveWorkDiscoveryModelRef();
   if (!modelRef) throw new Error('No default model configured');
   const prompt = [
     'Analyze one bounded batch of local/connected source items the user explicitly chose to share.',
@@ -1001,7 +1001,7 @@ export async function analyzeUnderstandingSources(input: {
   calibrationQuestions: CalibrationQuestion[];
   sourceStatuses: UnderstandingSourceAnalysisStatus[];
 }> {
-  const modelRef = getAgentDefaultModelRef();
+  const modelRef = resolveWorkDiscoveryModelRef(input.config);
   if (!modelRef) throw new Error('No default model configured');
   const model = resolveModel(modelRef);
   const budget = resolveUnderstandingBudgets(model.contextWindow);

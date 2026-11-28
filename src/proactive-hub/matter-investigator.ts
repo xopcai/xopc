@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { PERSONAL_PROACTIVE_MESSAGE_TYPE, PersonalProactiveMessageSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
-import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { createWebSearchTool } from '../agent/tools/web.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
+import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { Config } from '../config/schema.js';
 import { listKnowledgeItems } from '../knowledge-memory/index.js';
 import { proactiveDeliveryGovernor } from '../personal-agent/proactivity/delivery-governor.js';
@@ -174,9 +174,7 @@ export class MatterInvestigatorService {
         return await this.deps.callModel('proactive.matter_investigate', prompt, controller.signal);
       }
       const personal = getPersonalAgent(ownerId);
-      const modelRef = personal
-        ? new AgentCatalogRepository().get(personal.agentId)?.models?.chat?.primary
-        : undefined;
+      const modelRef = resolveModelRouteForRole(this.deps.getConfig(), personal?.agentId, 'background').primary;
       if (!modelRef) throw new Error('Personal model is unavailable');
       const response = await completeWithResolvedCredentials(
         resolveModel(modelRef),
