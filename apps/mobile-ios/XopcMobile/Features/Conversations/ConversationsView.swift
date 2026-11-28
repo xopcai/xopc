@@ -529,7 +529,7 @@ private struct ConversationSearchKey: Hashable {
 }
 
 struct ConversationDateSection: Identifiable {
-    let id: Date
+    let id: String
     let title: String
     let conversations: [ConversationSummary]
 
@@ -540,18 +540,28 @@ struct ConversationDateSection: Identifiable {
         locale: Locale = .current,
         bundle: Bundle = .main
     ) -> [ConversationDateSection] {
+        let pinned = conversations.filter { $0.status == "pinned" }
+        let unpinned = conversations.filter { $0.status != "pinned" }
         let standard = ISO8601DateFormatter()
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let unknownDate = Date.distantPast
         var groups: [Date: [ConversationSummary]] = [:]
-        for conversation in conversations {
+        for conversation in unpinned {
             let date = fractional.date(from: conversation.updatedAt)
                 ?? standard.date(from: conversation.updatedAt)
                 ?? unknownDate
             groups[calendar.startOfDay(for: date), default: []].append(conversation)
         }
-        return groups.keys.sorted(by: >).map { day in
+        var sections: [ConversationDateSection] = []
+        if !pinned.isEmpty {
+            sections.append(ConversationDateSection(
+                id: "pinned",
+                title: AppLocalization.string("已置顶", locale: locale, bundle: bundle),
+                conversations: pinned
+            ))
+        }
+        sections += groups.keys.sorted(by: >).map { day in
             let title: String
             let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))
             if day == calendar.startOfDay(for: now) {
@@ -563,20 +573,30 @@ struct ConversationDateSection: Identifiable {
             } else {
                 title = day.formatted(.dateTime.year().month().day().locale(locale))
             }
-            return ConversationDateSection(id: day, title: title, conversations: groups[day] ?? [])
+            return ConversationDateSection(id: String(day.timeIntervalSince1970), title: title, conversations: groups[day] ?? [])
         }
+        return sections
     }
 }
 
 private struct ConversationRow: View {
+    @Environment(\.mobileTheme) private var mobileTheme
     let conversation: ConversationSummary
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(conversation.displayName)
-                    .mobileTextStyle(.rowTitle)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    if conversation.status == "pinned" {
+                        Image(systemName: "pin.fill")
+                            .font(.caption)
+                            .foregroundStyle(mobileTheme.action)
+                            .accessibilityHidden(true)
+                    }
+                    Text(conversation.displayName)
+                        .mobileTextStyle(.rowTitle)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
             Text(conversation.updatedAtDate, style: .relative)

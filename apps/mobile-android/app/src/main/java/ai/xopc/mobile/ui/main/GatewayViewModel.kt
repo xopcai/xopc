@@ -3282,10 +3282,19 @@ class GatewayViewModel internal constructor(application: Application, private va
       conversationsHasMore = false, conversationsMoreError = false, conversationsError = false) }
     viewModelScope.launch {
       try {
-        val result = runInterruptible(Dispatchers.IO) { conversations.list(search = query, scope = scope) }
+        val (result, pinned) = runInterruptible(Dispatchers.IO) {
+          val page = conversations.list(search = query, scope = scope)
+          val pinnedPage = if (query.isBlank()) conversations.pinnedHistory(scope) else null
+          page to pinnedPage
+        }
         if (revision == listRevision) {
           remoteConversationOffset = result.remoteCount
-          mutableState.update { it.copy(conversations = result.items, conversationTaskGroups = result.taskGroups,
+          val combinedItems = if (pinned != null) {
+            val seen = pinned.items.mapTo(mutableSetOf()) { it.id }
+            pinned.items + result.items.filter { seen.add(it.id) }
+          } else result.items
+          val combinedTaskGroups = if (pinned != null) pinned.taskGroups + result.taskGroups else result.taskGroups
+          mutableState.update { it.copy(conversations = combinedItems, conversationTaskGroups = combinedTaskGroups,
             conversationResultsQuery = query,
             conversationsLoading = false,
             conversationsHasMore = result.hasMore) }

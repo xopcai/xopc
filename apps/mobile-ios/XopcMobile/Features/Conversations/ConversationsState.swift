@@ -80,25 +80,19 @@ final class ConversationsState {
         }
 
         do {
-            var rows: [ConversationSummary] = []
-            var groups: [String: SidebarTaskGroup] = [:]
-            var offset = 0
-            var more = false
-            repeat {
-                let page = try await gateway.fetchConversationHistory(search: query, offset: offset, scope: requestedScope)
+            var batch = LoadedHistoryBatch()
+            if query.isEmpty {
+                try await fetchPinnedRows(scope: requestedScope, current: current, into: &batch, using: gateway)
                 guard current == generation, !Task.isCancelled else { return }
-                if query.isEmpty, requestedScope == .recent, offset == 0, let cacheScope {
-                    MobileListCache.shared.write(page, to: .conversations, scope: cacheScope, requestedAt: requestedAt)
-                }
-                rows.append(contentsOf: page.items)
-                groups.merge(page.childrenByConversationId ?? [:]) { _, new in new }
-                offset += page.items.count
-                more = page.hasMore && !page.items.isEmpty
-            } while more && !rows.contains(where: isVisible)
+            }
+            try await fetchRegularPages(query: query, scope: requestedScope, current: current, into: &batch, using: gateway)
+            guard current == generation, !Task.isCancelled else { return }
+            let rows = batch.pinned + batch.regular
+            cacheInitialSnapshot(rows: rows, batch: batch, query: query, scope: requestedScope, requestedAt: requestedAt)
             conversations = rows
-            childrenByConversationID = groups
-            nextOffset = offset
-            hasMore = more
+            childrenByConversationID = batch.groups
+            nextOffset = batch.offset
+            hasMore = batch.hasMore
         } catch is CancellationError {
             return
         } catch {
@@ -166,8 +160,16 @@ final class ConversationsState {
 
     func togglePin(_ conversation: ConversationSummary, using gateway: any GatewayServing) async {
         let action: ConversationMutation = conversation.status == "pinned" ? .unpin : .pin
+        let nextStatus = action == .pin ? "pinned" : "active"
         await perform(on: conversation.id) {
             try await gateway.mutateConversation(id: conversation.id, action: action)
+            if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
+                conversations[index].status = nextStatus
+            }
+            if let cacheScope {
+                MobileListCache.shared.remove(.conversations, scope: cacheScope)
+                await RecentConversationsStore.shared.remove(scope: cacheScope)
+            }
             await load(using: gateway)
         }
     }
@@ -199,5 +201,75 @@ final class ConversationsState {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+}
+
+private struct LoadedHistoryBatch {
+    var pinned: [ConversationSummary] = []
+    var regular: [ConversationSummary] = []
+    var seen: Set<String> = []
+    var groups: [String: SidebarTaskGroup] = [:]
+    var offset = 0
+    var hasMore = false
+    var total = 0
+}
+
+private extension ConversationsState {
+    func fetchPinnedRows(
+        scope: ConversationHistoryScope,
+        current: Int,
+        into batch: inout LoadedHistoryBatch,
+        using gateway: any GatewayServing
+    ) async throws {
+        var offset = 0
+        while true {
+            let page = try await gateway.fetchPinnedConversationHistory(offset: offset, scope: scope)
+            guard current == generation, !Task.isCancelled else { return }
+            for item in page.items where item.status == "pinned" && batch.seen.insert(item.id).inserted {
+                batch.pinned.append(item)
+            }
+            batch.groups.merge(page.childrenByConversationId ?? [:]) { _, new in new }
+            offset += page.items.count
+            guard page.hasMore, !page.items.isEmpty else { break }
+        }
+    }
+
+    func fetchRegularPages(
+        query: String,
+        scope: ConversationHistoryScope,
+        current: Int,
+        into batch: inout LoadedHistoryBatch,
+        using gateway: any GatewayServing
+    ) async throws {
+        repeat {
+            let page = try await gateway.fetchConversationHistory(search: query, offset: batch.offset, scope: scope)
+            guard current == generation, !Task.isCancelled else { return }
+            if batch.offset == 0 {
+                batch.total = page.total
+            }
+            for item in page.items where batch.seen.insert(item.id).inserted {
+                batch.regular.append(item)
+            }
+            batch.groups.merge(page.childrenByConversationId ?? [:]) { _, new in new }
+            batch.offset += page.items.count
+            batch.hasMore = page.hasMore && !page.items.isEmpty
+        } while batch.hasMore && !batch.regular.contains(where: isVisible)
+    }
+
+    func cacheInitialSnapshot(
+        rows: [ConversationSummary],
+        batch: LoadedHistoryBatch,
+        query: String,
+        scope: ConversationHistoryScope,
+        requestedAt: Date
+    ) {
+        guard query.isEmpty, scope == .recent, let cacheScope else { return }
+        let snapshot = ConversationPage(
+            items: rows,
+            total: max(batch.total, rows.count),
+            hasMore: batch.hasMore,
+            childrenByConversationId: batch.groups.isEmpty ? nil : batch.groups
+        )
+        MobileListCache.shared.write(snapshot, to: .conversations, scope: cacheScope, requestedAt: requestedAt)
     }
 }

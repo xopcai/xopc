@@ -494,6 +494,20 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     return RecentConversationPage((pinned + recent).distinctBy { it.id }, offset.takeIf { hasMore })
   }
 
+  fun pinnedHistory(scope: ConversationHistoryScope? = null): ConversationPage {
+    val pinned = mutableListOf<ConversationSummary>()
+    val seen = mutableSetOf<String>()
+    val taskGroups = mutableMapOf<String, ConversationTaskGroup>()
+    var offset = 0
+    do {
+      val page = list(offset = offset, scope = scope, pinnedOnly = true)
+      pinned += page.items.filter { it.status == "pinned" && seen.add(it.id) }
+      taskGroups.putAll(page.taskGroups)
+      offset += page.remoteCount
+    } while (page.hasMore && page.remoteCount > 0)
+    return ConversationPage(pinned, pinned.size, hasMore = false, taskGroups = taskGroups)
+  }
+
   private suspend fun pinnedRecents(): List<ConversationSummary> {
     val pinned = mutableListOf<ConversationSummary>()
     var offset = 0

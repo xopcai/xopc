@@ -169,13 +169,43 @@ export class XopcChatRepository {
     return { items, total: page.total, hasMore, nextOffset: hasMore ? offset : null };
   }
 
-  async historyList(search: string, offset: number, scope: XopcSessionHistoryScope): Promise<XopcSessionList> {
-    const filters = '&excludeArchived=true'
+  private historyScopeFilters(scope: XopcSessionHistoryScope): string {
+    return '&excludeArchived=true'
       + (scope.expertId ? '&sources=workbench&purposes=chat&activity=manual&agentId=' + encodeURIComponent(scope.expertId)
         : '&excludeAutomationRuns=true')
       + (scope.projectId ? '&projectId=' + encodeURIComponent(scope.projectId) : '')
       + (scope.unassigned ? '&unassigned=true' : '');
-    return this.list(search, offset, 20, '', !search || !!scope.expertId, filters);
+  }
+
+  async historyList(search: string, offset: number, scope: XopcSessionHistoryScope): Promise<XopcSessionList> {
+    return this.list(search, offset, 20, '', !search || !!scope.expertId, this.historyScopeFilters(scope));
+  }
+
+  async pinnedHistoryList(scope: XopcSessionHistoryScope): Promise<XopcSessionList> {
+    const connection = gatewaySession.connectionRevision();
+    const items: XopcSessionItem[] = [];
+    const seen = new Set<string>();
+    const childrenByConversationId: Record<string, XopcSidebarTaskGroup> = {};
+    const filters = this.historyScopeFilters(scope) + '&status=pinned';
+    let offset = 0;
+    let page: XopcSessionList;
+    do {
+      page = await this.list('', offset, 20, '', true, filters);
+      gatewaySession.assertConnection(connection);
+      for (const item of page.items) {
+        if (item.status === 'pinned' && item.messageCount > 0 && !seen.has(item.key)) {
+          seen.add(item.key);
+          items.push(item);
+        }
+      }
+      if (page.childrenByConversationId) {
+        for (const key of Object.keys(page.childrenByConversationId)) {
+          childrenByConversationId[key] = page.childrenByConversationId[key];
+        }
+      }
+      offset += page.items.length;
+    } while (page.hasMore && page.items.length > 0);
+    return { items, total: items.length, hasMore: false, childrenByConversationId };
   }
 
   async list(search: string = '', offset: number = 0, limit: number = 30, channel: string = 'webchat', roots: boolean = false, filters: string = ''): Promise<XopcSessionList> {

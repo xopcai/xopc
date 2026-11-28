@@ -32,7 +32,7 @@ extension GatewayClient {
         var offset = 0
         while true {
             try Task.checkCancellation()
-            let page = try await fetchPinnedSidebarConversations(offset: offset)
+            let page = try await fetchPinnedConversationHistory(offset: offset, scope: .recent)
             pinned += page.items.filter { $0.status == "pinned" && $0.isRecentSidebarCandidate && seen.insert($0.id).inserted }
             guard page.hasMore, !page.items.isEmpty else { break }
             offset += page.items.count

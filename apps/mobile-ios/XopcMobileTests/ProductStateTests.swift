@@ -377,6 +377,36 @@ extension ProductStateTests {
         #expect(state.childrenByConversationID["parent"] == group)
     }
 
+    @Test func conversationHistoryPrependsPinnedAcrossPagesWithoutCorruptingOffset() async {
+        func row(_ id: String, status: String = "active") -> ConversationSummary {
+            ConversationSummary(key: id, agentId: "main", name: id, status: status,
+                                updatedAt: "2026-10-09T00:00:00Z", messageCount: 2, projectId: nil, transcriptId: nil)
+        }
+        let pinned = row("older-pinned", status: "pinned")
+        let pinnedGroup = SidebarTaskGroup(total: 1, activeCount: 1,
+                                           items: [SidebarTask(taskId: "task-p", title: "Pinned Task", phase: "active",
+                                                               runStatus: "running", activeConversationId: "child-p")])
+        var gateway = GatewayStub()
+        gateway.pinnedConversationPages = [
+            ConversationPage(items: [pinned], total: 1, hasMore: false,
+                             childrenByConversationId: ["older-pinned": pinnedGroup])
+        ]
+        gateway.conversationPages = [
+            ConversationPage(items: [row("recent-1")], total: 3, hasMore: true),
+            ConversationPage(items: [pinned, row("older-2")], total: 3, hasMore: false)
+        ]
+
+        let state = ConversationsState()
+        await state.load(using: gateway)
+        #expect(state.visibleConversations.map(\.id) == ["older-pinned", "recent-1"])
+        #expect(state.childrenByConversationID["older-pinned"] == pinnedGroup)
+        #expect(state.hasMore)
+
+        await state.loadMore(using: gateway)
+        #expect(state.visibleConversations.map(\.id) == ["older-pinned", "recent-1", "older-2"])
+        #expect(!state.hasMore)
+    }
+
     @Test func sessionOptionSaveFailurePreservesSelectionAndAllowsRetry() async {
         let summary = ConversationSummary(key: "session", agentId: "main", name: "Options", status: "active",
                                           updatedAt: "", messageCount: 1, projectId: nil, transcriptId: nil)

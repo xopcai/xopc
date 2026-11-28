@@ -46,6 +46,7 @@ struct GatewayStub: GatewayServing {
     var serviceTierSaveFails = false
     var modelServiceTiers: [ChatModelServiceTier]?
     var conversationPages: [ConversationPage]?
+    var pinnedConversationPages: [ConversationPage]?
     var clarification: ClarificationRequest?
     var activeRun: ActiveRun
     var historyMessages: [WireMessage] = []
@@ -119,6 +120,20 @@ struct GatewayStub: GatewayServing {
         let filtered = items.filter { search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search) }
         let page = Array(filtered.dropFirst(offset).prefix(1))
         return ConversationPage(items: page, total: filtered.count, hasMore: offset + page.count < filtered.count)
+    }
+
+    func fetchPinnedConversationHistory(offset: Int, scope _: ConversationHistoryScope) async throws -> ConversationPage {
+        guard let pages = pinnedConversationPages else {
+            return ConversationPage(items: [], total: 0, hasMore: false)
+        }
+        var position = 0
+        for page in pages {
+            if position == offset {
+                return page
+            }
+            position += page.items.count
+        }
+        return ConversationPage(items: [], total: position, hasMore: false)
     }
 
     func fetchHistory(conversationID: String) async throws -> ConversationHistory {
