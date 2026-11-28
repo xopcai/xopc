@@ -256,7 +256,6 @@ struct AppRootView: View {
                         )
                     }
                 }
-                .background(mobileTheme.canvas.ignoresSafeArea(edges: .bottom))
             }
         }
         .ignoresSafeArea(.container, edges: showBottomTabBar ? .bottom : [])
@@ -364,7 +363,7 @@ struct AppRootView: View {
                     composerFocused = focused
                 }
             },
-            bottomComposerSpacing: showBottomTabBar ? 6 : 4,
+            bottomComposerSpacing: showBottomTabBar ? 8 : 4,
             scrollToLatestToken: appState.retapRevision(for: .ada),
             onRunningStateChanged: { personalWorking = $0 },
             onOpenSidebar: { setSidebar(true) },

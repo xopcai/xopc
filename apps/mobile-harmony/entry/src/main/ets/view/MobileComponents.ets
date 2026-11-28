@@ -64,6 +64,36 @@ export struct XopcBrandLoading {
 }
 
 export const XOPC_PAGE_HEADER_HEIGHT_VP: number = 60;
+export const XOPC_BOTTOM_EDGE_FADE_HEIGHT_VP: number = 24;
+
+@ComponentV2
+export struct XopcBottomEdgeFade {
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Param heightVp: number = XOPC_BOTTOM_EDGE_FADE_HEIGHT_VP;
+
+  private surfaceFadeColor(alpha: string): string {
+    const color = this.getUIContext().getHostContext()?.resourceManager.getColorSync(this.colors.surface) ?? 0xFFE9EDF3;
+    return '#' + alpha + (color >>> 0).toString(16).padStart(8, '0').slice(2);
+  }
+
+  build() {
+    Column() {}
+      .id('bottom-edge-fade')
+      .width('100%')
+      .height(this.heightVp)
+      .linearGradient({
+        direction: GradientDirection.Bottom,
+        colors: [
+          [this.surfaceFadeColor('00'), 0],
+          [this.surfaceFadeColor('48'), 0.45],
+          [this.surfaceFadeColor('D8'), 0.85],
+          [this.surfaceFadeColor('FF'), 1],
+        ],
+      })
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
+  }
+}
 
 @ComponentV2
 export struct XopcPageTitleMenu {

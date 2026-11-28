@@ -239,6 +239,7 @@ export struct XopcPersonalAgentSettings {
         }
       }
     }.id('personal-agent-profile-sheet').width('100%').height('100%').backgroundColor(this.colors.panel)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .bindSheet($$this.shareOpen, this.shareSheet, xopcSheetOptions('immersive', { backgroundColor: this.colors.panel }))
   }
 }
