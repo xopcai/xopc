@@ -1540,10 +1540,6 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
-    private var compactPersonalHeader: Bool {
-        isPersonalConversation && !state.messages.isEmpty && positionedTimeline && ((!followingBottom && !isAtBottom) || composerFocused)
-    }
-
     private var chatHeaderIdentity: ChatHeaderIdentityModel {
         ChatHeaderPresentation.headerIdentity(.init(
             conversationTitle: showsSessionConversationTitle ? conversation?.title : nil,
@@ -1620,77 +1616,46 @@ struct AssistantView<Dock: View>: View {
                 }
             }
         }
-        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: compactPersonalHeader)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-floating-header")
     }
 
-    @ViewBuilder
     private var personalFloatingCenterHeader: some View {
-        if compactPersonalHeader {
+        VStack(spacing: 4) {
             Button {
                 onOpenPersonalOverview(conversation?.isDraft == false && !state.messages.isEmpty)
             } label: {
-                HStack(spacing: 8) {
-                    PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 28,
+                VStack(spacing: 4) {
+                    PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 62,
                                         active: isActive && !showingMessageSearch,
                                         working: state.isRunActive || state.isSending)
+                        .background(mobileTheme.card, in: Circle())
                         .accessibilityHidden(true)
-                    Text(verbatim: currentAgentName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                    if pendingAttention > 0 {
-                        Circle()
-                            .fill(mobileTheme.onAttention)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                    }
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(mobileTheme.card, in: Capsule())
+                .frame(maxWidth: 120)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("助理概览")
             .accessibilityIdentifier("chat-header-personal")
-        } else {
-            VStack(spacing: 4) {
-                Button {
-                    onOpenPersonalOverview(conversation?.isDraft == false && !state.messages.isEmpty)
-                } label: {
-                    VStack(spacing: 4) {
-                        PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 62,
-                                            active: isActive && !showingMessageSearch,
-                                            working: state.isRunActive || state.isSending)
-                            .background(mobileTheme.card, in: Circle())
-                            .accessibilityHidden(true)
+            if pendingAttention > 0 {
+                Button(action: onOpenProgress) {
+                    VStack(spacing: 2) {
+                        Text(verbatim: currentAgentName).font(.headline).lineLimit(1)
+                        Label {
+                            Text("有 \(pendingAttention) 项待你处理").lineLimit(1)
+                        } icon: { Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6) }
+                            .font(.caption).foregroundStyle(mobileTheme.onAttention)
                     }
-                    .frame(maxWidth: 120)
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .background(mobileTheme.attention, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("助理概览")
-                .accessibilityIdentifier("chat-header-personal")
-                if pendingAttention > 0 {
-                    Button(action: onOpenProgress) {
-                        VStack(spacing: 2) {
-                            Text(verbatim: currentAgentName).font(.headline).lineLimit(1)
-                            Label {
-                                Text("有 \(pendingAttention) 项待你处理").lineLimit(1)
-                            } icon: { Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6) }
-                                .font(.caption).foregroundStyle(mobileTheme.onAttention)
-                        }
-                        .padding(.horizontal, 14).frame(minHeight: 44)
-                        .background(mobileTheme.attention, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-header-attention")
-                } else {
-                    Text(verbatim: currentAgentName).font(.headline).lineLimit(1)
-                        .foregroundStyle(mobileTheme.foreground)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(mobileTheme.card, in: Capsule())
-                }
+                .accessibilityIdentifier("chat-header-attention")
+            } else {
+                Text(verbatim: currentAgentName).font(.headline).lineLimit(1)
+                    .foregroundStyle(mobileTheme.foreground)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(mobileTheme.card, in: Capsule())
             }
         }
     }

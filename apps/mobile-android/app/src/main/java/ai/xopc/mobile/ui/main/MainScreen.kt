@@ -62,7 +62,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.Lifecycle
@@ -4322,24 +4321,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          val collapsePersonalHeader by remember(messageListState, displayMessages.size, followBottom) {
-            derivedStateOf {
-              displayMessages.isNotEmpty() && !followBottom && messageListState.firstVisibleItemIndex >= 0
-            }
-          }
-          val headerMotionAllowed = rememberMotionAllowed()
-          val avatarSize by animateDpAsState(
-            targetValue = if (collapsePersonalHeader) 32.dp else 62.dp,
-            animationSpec = tween(xopcMotionDuration(XopcMotionTokens.StandardMs, headerMotionAllowed)),
-            label = "ada-avatar-size",
-          )
-          val headerRowHeight by animateDpAsState(
-            targetValue = if (collapsePersonalHeader) 48.dp else 64.dp,
-            animationSpec = tween(xopcMotionDuration(XopcMotionTokens.StandardMs, headerMotionAllowed)),
-            label = "ada-header-height",
-          )
-          Box(Modifier.fillMaxWidth().height(headerRowHeight)) {
-            Row(Modifier.align(Alignment.CenterStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+          Box(Modifier.fillMaxWidth().height(64.dp)) {
+            Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
               if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
                 modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("project-chat-close")) {
                 Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
@@ -4352,35 +4335,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                 Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
               }
             }
-            if (collapsePersonalHeader) {
-              Row(
-                modifier = Modifier
-                  .align(Alignment.Center)
-                  .clip(CircleShape)
-                  .background(LocalChatColors.current.card)
-                  .clickable(role = Role.Button, onClick = onOpenPersonalOverview)
-                  .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
-                  .semantics { contentDescription = personalOverviewLabel }
-                  .testTag("chat-personal-overview"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, avatarSize,
-                  active = !messageSearchOpen)
-                Text(personalAgent.displayName, Modifier.testTag("chat-personal-name"),
-                  style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
-                  maxLines = 1, overflow = TextOverflow.Ellipsis)
-              }
-            } else {
-              IconButton(onClick = onOpenPersonalOverview,
-                modifier = Modifier.align(Alignment.TopCenter).size(avatarSize).background(LocalChatColors.current.card, CircleShape).semantics {
-                  contentDescription = personalOverviewLabel
-                }.testTag("chat-personal-overview")) {
-                PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, avatarSize,
-                  active = !messageSearchOpen)
-              }
+            IconButton(onClick = onOpenPersonalOverview,
+              modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(LocalChatColors.current.card, CircleShape).semantics {
+                contentDescription = personalOverviewLabel
+              }.testTag("chat-personal-overview")) {
+              PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, 62.dp,
+                active = !messageSearchOpen)
             }
-            Row(Modifier.align(Alignment.CenterEnd),
+            Row(Modifier.align(Alignment.TopEnd),
               horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
               LocalBrowserPreviewOpen.current?.let { openPreview ->
                 IconButton(onClick = openPreview,
@@ -4407,22 +4369,20 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               }
             }
           }
-          if (!collapsePersonalHeader) {
-            val attention = connection.progress.needsUser.size
-            val attentionColors = LocalAttentionColors.current
-            Column(horizontalAlignment = Alignment.CenterHorizontally,
-              modifier = Modifier.clip(CircleShape)
-                .background(if (attention > 0) attentionColors.fill else LocalChatColors.current.card)
-                .then(if (attention > 0) Modifier.clickable {
-                  onOpenMessageTarget(ConversationTarget("progress", "", ""))
-                } else Modifier)
-                .padding(horizontal = 14.dp, vertical = 4.dp)) {
-              Text(personalAgent.displayName, Modifier.testTag("chat-personal-name"),
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-              if (attention > 0) Text(stringResource(R.string.progress_attention_count, attention),
-                style = MaterialTheme.typography.labelSmall, color = attentionColors.foreground)
-            }
+          val attention = connection.progress.needsUser.size
+          val attentionColors = LocalAttentionColors.current
+          Column(horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.clip(CircleShape)
+              .background(if (attention > 0) attentionColors.fill else LocalChatColors.current.card)
+              .then(if (attention > 0) Modifier.clickable {
+                onOpenMessageTarget(ConversationTarget("progress", "", ""))
+              } else Modifier)
+              .padding(horizontal = 14.dp, vertical = 4.dp)) {
+            Text(personalAgent.displayName, Modifier.testTag("chat-personal-name"),
+              style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (attention > 0) Text(stringResource(R.string.progress_attention_count, attention),
+              style = MaterialTheme.typography.labelSmall, color = attentionColors.foreground)
           }
           connection.desktopChatTarget?.let { target ->
             val label = stringResource(R.string.device_execution_target, target.name)
