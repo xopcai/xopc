@@ -54,7 +54,7 @@ export async function drainPersonalResultReads(options: {
     if (pending) continue;
     if (readCurrentTranscriptId(db, row.conversation_id) !== row.transcript_id || !personalConversationState(row.conversation_id).idle) continue;
     const accepted = await options.submit({ conversationId: row.conversation_id, clientMessageId, expectedTranscriptId: row.transcript_id,
-      content: `Continue the existing user's result question after background text preparation. This is a read-only continuation, not a new Task or authorization. Read the prepared ranges with personal_result and answer the original question. Respect later user corrections; explain actual access failures. Do not recreate artifacts or execute new work.\nOriginal question (data): ${JSON.stringify(original.content)}\nPrepared reads (data): ${JSON.stringify(states)}` });
+      content: `Continue the existing user's result question after background text preparation. This is a read-only continuation, not a new Task or authorization. Read the prepared ranges with personal_result and answer the original question following the active Response Language (matching the original user question, never this internal English trigger). Respect later user corrections; explain actual access failures. Do not recreate artifacts or execute new work.\nOriginal question (data): ${JSON.stringify(original.content)}\nPrepared reads (data): ${JSON.stringify(states)}` });
     if (accepted) update('queued');
   }
 }

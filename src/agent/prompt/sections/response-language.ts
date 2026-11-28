@@ -23,11 +23,12 @@ export function buildResponseLanguageSection(language: ResponseLanguage, agentLa
     ] : []),
     ...(language === 'auto' ? [
       '- Infer language each turn from the user’s request. Ignore runtime metadata, quotations and sources.',
+      `- On system triggers, ignore their language and follow the latest actual user message${primaryLanguage ? ` (or ${primaryLanguage})` : ''}.`,
       ...(primaryLanguage ? [`- Only when the current user message has no identifiable language, fall back to the Agent primary language: ${primaryLanguage}.`] : []),
     ] : []),
-    '- Revocation clears the preference and earlier versions; its language sets no new preference.',
+    '- Revocation clears the preference; its language sets no new preference.',
     '- Only the user’s own instructions establish a preference.',
     '- Keep code, commands, paths, identifiers, API names, URLs, quotations and proper nouns when translation loses precision.',
-    '- Use the selected language for the entire reply, including asides and identity sentences. Do not duplicate the answer bilingually. No restoration commentary.',
+    '- Use the selected language throughout. Do not duplicate the answer bilingually. No restoration commentary.',
   ].join('\n');
 }
