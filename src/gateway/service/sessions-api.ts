@@ -30,6 +30,10 @@ import { abortExternalTurn, forkExternalSession, getExternalConversationAgent } 
 import { resolveAgentIdFromConversationId } from '../../routing/agent-session-key.js';
 import type { ActiveExecution } from './active-execution.js';
 import { isPersonalConversation } from '../../personal-agent/repository.js';
+import type { GatewayPrincipal } from '../security/gateway-principal.js';
+import { performSessionHandoff, SessionHandoffError } from './session-handoff.js';
+
+export { SessionHandoffError };
 
 function clampWindowSpan(value: number | undefined, fallback: number): number {
   const parsed = Math.trunc(value ?? fallback);
@@ -461,6 +465,37 @@ export class GatewaySessionsApi {
     const session = await this.getSession(result.conversationId);
     if (!session) throw new Error(`Forked session not found: ${result.conversationId}`);
     return { ...result, lastTurnId: normalizedTurnId, session };
+  }
+
+  async handoffToAgent(
+    sourceKey: string,
+    options: {
+      targetAgentId: string;
+      confirmRestrictedContext?: boolean;
+      throughTurnId?: string;
+      principal?: GatewayPrincipal;
+    },
+  ): Promise<{
+    conversationId: string;
+    sourceConversationId: string;
+    sourceAgentId: string;
+    targetAgentId: string;
+    selectedCount: number;
+    omittedCount: number;
+    session: NonNullable<Awaited<ReturnType<GatewaySessionsApi['getSession']>>>;
+  }> {
+    const result = await performSessionHandoff({
+      sessionIndex: this.opts.sessionIndex,
+      sourceConversationId: sourceKey,
+      targetAgentId: options.targetAgentId,
+      confirmRestrictedContext: options.confirmRestrictedContext,
+      throughTurnId: options.throughTurnId,
+      principal: options.principal,
+      getActiveWebchatRunId: this.opts.getActiveWebchatRunId,
+    });
+    const session = await this.getSession(result.conversationId);
+    if (!session) throw new Error(`Handoff session not found: ${result.conversationId}`);
+    return { ...result, session };
   }
 
   btwQuery(conversationId: string, question: string, options?: import('../../chat-commands/types.js').BtwQueryOptions): Promise<{ text: string; error?: string }> {

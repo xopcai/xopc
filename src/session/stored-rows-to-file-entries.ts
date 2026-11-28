@@ -13,6 +13,7 @@ import {
 import type { TranscriptCompactionRecord } from './transcript-format.js';
 import { VOICE_CALL_TYPE, VOICE_CHAT_MESSAGE_TYPE, VOICE_TRANSCRIPT_TYPE, voiceTranscriptMessage } from './voice-transcript.js';
 import {
+  ensureAssistantRuntimeFields,
   isTranscriptContextEntry,
   isTranscriptCustomMessageEntry,
   isTranscriptCustomStateEntry,
@@ -123,7 +124,7 @@ function agentMessageToEntry(
     id: generateShortId(byId),
     parentId,
     timestamp: new Date().toISOString(),
-    message: msg,
+    message: ensureAssistantRuntimeFields(msg),
   };
 }
 

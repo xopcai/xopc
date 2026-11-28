@@ -1,16 +1,20 @@
 import { beginJourney } from '@/lib/performance/diagnostics';
 import {
   buildSessionForkAtTurnPath,
+  buildSessionHandoffPath,
   buildSessionHistoryPath,
   chooseModelThinking,
   modelPreferenceForAgent,
   parseSessionForkAtTurnResponse,
+  parseSessionHandoffResponse,
   parseSessionMessagePage,
   parseSessionResetResponse,
   sessionPreparationViewSchema,
   type LocalSessionOptions,
   type SessionCreation,
   type SessionForkAtTurnResponse,
+  type SessionHandoffRequest,
+  type SessionHandoffResponse,
   type SessionInitialAgentConfig,
   type SessionResetResponse,
 } from '@xopcai/gateway-contract';
@@ -180,6 +184,19 @@ export class SessionManager {
     });
     if (!res.ok) throw new Error(await readErrorMessage(res));
     return parseSessionForkAtTurnResponse(await res.json());
+  }
+
+  async handoffSessionToAgent(
+    sourceConversationId: string,
+    request: SessionHandoffRequest,
+  ): Promise<SessionHandoffResponse> {
+    const res = await apiFetch(apiUrl(buildSessionHandoffPath(sourceConversationId)), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    if (!res.ok) throw new Error(await readErrorMessage(res));
+    return parseSessionHandoffResponse(await res.json());
   }
 
   /** All webchat sessions, paginated by source channel. */

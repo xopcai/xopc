@@ -26,11 +26,21 @@ export function useChatSessionAgents(opts: {
   conversationIdRef: RefObject<string | null>;
   conversationId: string | null;
   isNewRoute: boolean;
+  hasMessages?: boolean;
   locationState: unknown;
   locationSearch: string;
   personal?: boolean;
 }) {
-  const { navigate, conversationIdRef, conversationId, isNewRoute, locationState, locationSearch, personal = false } = opts;
+  const {
+    navigate,
+    conversationIdRef,
+    conversationId,
+    isNewRoute,
+    hasMessages = false,
+    locationState,
+    locationSearch,
+    personal = false,
+  } = opts;
   const token = useGatewayStore((s) => s.conversationId);
 
   const { data: chatAgentsData, mutate: mutateChatAgents } = useSWR(
@@ -92,11 +102,63 @@ export function useChatSessionAgents(opts: {
     return agents.defaultId;
   }, [currentSessionAgentId, conversationIdRef]);
 
+  const [pendingHandoffTargetAgentId, setPendingHandoffTargetAgentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingHandoffTargetAgentId(null);
+  }, [conversationId]);
+
+  const cancelPendingHandoff = useCallback(() => {
+    setPendingHandoffTargetAgentId(null);
+  }, []);
+
+  const startBlankChatWithAgent = useCallback((id: string) => {
+    const next = id.trim().toLowerCase();
+    if (!next) return;
+    setPendingHandoffTargetAgentId(null);
+    preferredAgentIdRef.current = next;
+    setPreferredAgentId(next);
+    rememberSelectedAgent(next);
+    navigate(newChatHrefForProject(currentSessionContext?.projectId), {
+      replace: false,
+      state: {
+        agentId: next,
+        forceNewChat: true,
+      },
+    });
+  }, [currentSessionContext?.projectId, navigate]);
+
+  const startBlankChatWithPendingAgent = useCallback(() => {
+    if (!pendingHandoffTargetAgentId) return;
+    startBlankChatWithAgent(pendingHandoffTargetAgentId);
+  }, [pendingHandoffTargetAgentId, startBlankChatWithAgent]);
+
+  const completePendingHandoffNavigation = useCallback(
+    (targetConversationId: string, targetAgentId: string) => {
+      const normalized = targetAgentId.trim().toLowerCase();
+      setPendingHandoffTargetAgentId(null);
+      preferredAgentIdRef.current = normalized;
+      setPreferredAgentId(normalized);
+      rememberSelectedAgent(normalized);
+      navigate(`/chat/${encodeURIComponent(targetConversationId)}`);
+    },
+    [navigate],
+  );
+
   const onChatAgentChange = useCallback(
     (id: string) => {
       const next = id.trim().toLowerCase();
+      if (!next) return;
       const curKey = conversationIdRef.current;
-      const curAgent = curKey ? currentSessionAgentId || preferredAgentIdRef.current : null;
+      const curAgent = curKey
+        ? (currentSessionAgentId || preferredAgentIdRef.current)
+        : preferredAgentIdRef.current;
+
+      if (curKey && !isNewRoute && hasMessages && curAgent && curAgent !== next) {
+        setPendingHandoffTargetAgentId(next);
+        return;
+      }
+
       preferredAgentIdRef.current = next;
       setPreferredAgentId(next);
       rememberSelectedAgent(next);
@@ -111,7 +173,7 @@ export function useChatSessionAgents(opts: {
         });
       }
     },
-    [currentSessionContext?.projectId, currentSessionAgentId, isNewRoute, locationSearch, locationState, navigate, conversationIdRef],
+    [currentSessionContext?.projectId, currentSessionAgentId, hasMessages, isNewRoute, locationSearch, locationState, navigate, conversationIdRef],
   );
 
   useEffect(() => {
@@ -165,6 +227,11 @@ export function useChatSessionAgents(opts: {
     chatAgentsData,
     resolveAgentIdForPost,
     onChatAgentChange,
+    pendingHandoffTargetAgentId,
+    cancelPendingHandoff,
+    startBlankChatWithAgent,
+    startBlankChatWithPendingAgent,
+    completePendingHandoffNavigation,
     displayAgentId,
     showChatAgentSelector,
     selectableAgents,

@@ -49,6 +49,7 @@ export struct XopcChatOptions {
   @Event onAgent: (id: string) => void = (_id: string): void => {};
   @Event onAgentInProject: (agentId: string, projectId: string) => void = (_agentId: string, _projectId: string): void => {};
   @Param hasProjectWorkspace: boolean = false;
+  @Param canHandoff: boolean = false;
   @Event onFiles: () => void = (): void => {};
   @Event onNewChat: () => void = (): void => {};
   @Event onClose: () => void = (): void => {};
@@ -149,7 +150,7 @@ export struct XopcChatOptions {
       .borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14)).backgroundColor(this.colors.chat.card)
       .onClick((): void => {
         if (agent.id === this.model.agentId) { this.onClose(); return; }
-        if (isExternalAgent(agent) && !this.hasProjectWorkspace) {
+        if (isExternalAgent(agent) && !this.hasProjectWorkspace && !this.canHandoff) {
           this.pendingExternalAgent = agent;
           void this.model.loadWorkspaceProjects();
           return;

@@ -40,6 +40,7 @@ type ChatPageHeaderRegistrationProps = {
   showChatAgentSelector: boolean;
   chatAgentId: string;
   onChatAgentChange: (agentId: string) => void;
+  onStartBlankChatWithAgent?: (agentId: string) => void;
   chatAgentDisabled: boolean;
   conversationId?: string | null;
   hasMessages?: boolean;
@@ -67,6 +68,7 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   showChatAgentSelector,
   chatAgentId,
   onChatAgentChange,
+  onStartBlankChatWithAgent,
   chatAgentDisabled,
   conversationId,
   hasMessages = false,
@@ -203,7 +205,23 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
       ),
       end: (
         <div className="flex min-w-0 max-w-[min(32rem,calc(100vw-8rem))] shrink-0 items-center justify-end gap-2">
-          {showChatAgentSelector ? <ChatAgentSelector items={chatAgents} value={chatAgentId} disabled={chatAgentDisabled} placeholder={m.chat.agentPlaceholder} newChatLabel={activeConversationId ? m.chat.agentStartNewChat : undefined} searchPlaceholder={m.chat.agentSearchPlaceholder} noMatches={m.chat.agentNoMatches} compact contentSide="bottom" contentAlign="end" onChange={onChatAgentChange} /> : null}
+          {showChatAgentSelector ? (
+            <ChatAgentSelector
+              items={chatAgents}
+              value={chatAgentId}
+              disabled={chatAgentDisabled}
+              placeholder={m.chat.agentPlaceholder}
+              newChatLabel={activeConversationId ? (hasMessages ? m.chat.handoffSelectorHint : m.chat.agentStartNewChat) : undefined}
+              searchPlaceholder={m.chat.agentSearchPlaceholder}
+              noMatches={m.chat.agentNoMatches}
+              compact
+              contentSide="bottom"
+              contentAlign="end"
+              onChange={onChatAgentChange}
+              onStartBlankChat={hasMessages ? onStartBlankChatWithAgent : undefined}
+              blankChatLabel={m.chat.handoffBlankChatTooltip}
+            />
+          ) : null}
           {showContextControls ? <SessionContextPanel
             key={`context:${activeConversationId ?? context?.project?.id ?? 'new'}`}
             {...context}
@@ -247,9 +265,13 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
     showChatAgentSelector,
     chatAgentId,
     onChatAgentChange,
+    onStartBlankChatWithAgent,
     chatAgentDisabled,
     showNewChatLink,
     m.chat.agentPlaceholder,
+    m.chat.agentStartNewChat,
+    m.chat.handoffSelectorHint,
+    m.chat.handoffBlankChatTooltip,
     m.chat.agentSearchPlaceholder,
     m.chat.agentNoMatches,
     m.chat.terminal.open,

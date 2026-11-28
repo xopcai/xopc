@@ -13,6 +13,7 @@ struct AssistantView<Dock: View>: View {
     let onStartConversation: (String) -> Void
     let onStartScopedConversation: (ProjectRecord?, String?, String) -> Void
     let onConversationUpdated: (ConversationSelection) -> Void
+    var onOpenConversation: ((ConversationSelection) -> Void)?
     let onOpenSettings: () -> Void
     let onInputFocusChanged: (Bool) -> Void
     var showsFloatingHeader = true
@@ -85,6 +86,9 @@ struct AssistantView<Dock: View>: View {
     @State private var voiceMaterializationIDs: [String: String] = [:]
     @State private var isAtBottom = true
     @State private var pendingStart: PendingConversationStart?
+    @State private var pendingHandoffAgentID: String?
+    @State private var handoffSubmitting = false
+    @State private var handoffError: String?
     @State private var timelineHeight: CGFloat = 0
     @State private var chatTopInset: CGFloat = 0
     @State private var personalHeaderHeight: CGFloat = 0
@@ -341,7 +345,7 @@ struct AssistantView<Dock: View>: View {
                     currentID: conversation?.agentId,
                     personal: personalAgent,
                     select: { selectedPickerAgent = $0 },
-                    onSelectProjectAgent: { project, agentID in
+                    onSelectProjectAgent: canHandoffCurrentConversation || hasProjectWorkspace ? nil : { project, agentID in
                         selectedPickerProjectAgent = (project, agentID)
                     }
                 )
@@ -679,6 +683,50 @@ struct AssistantView<Dock: View>: View {
                 }
                 Button("取消", role: .cancel) { pendingStart = nil }
             } message: { Text("当前未发送的文字、附件和引用会保存在原会话。") }
+            .confirmationDialog(
+                handoffDialogTitle,
+                isPresented: Binding(
+                    get: { pendingHandoffAgentID != nil },
+                    set: {
+                        if !$0 {
+                            pendingHandoffAgentID = nil
+                        }
+                    }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let targetID = pendingHandoffAgentID {
+                    let targetName = localizedAgentName(for: targetID)
+                    let busy = state.isRunActive || state.isSending || handoffSubmitting
+                    Button(isChineseLocale ? "携上下文切换至 \(targetName)" : "Carry context to \(targetName)") {
+                        pendingHandoffAgentID = nil
+                        Task { await performAgentHandoff(to: targetID) }
+                    }
+                    .disabled(busy)
+                    Button(isChineseLocale ? "空白新对话" : "Blank new chat") {
+                        pendingHandoffAgentID = nil
+                        requestStart(.agent(targetID))
+                    }
+                    .disabled(handoffSubmitting)
+                }
+                Button(isChineseLocale ? "取消" : "Cancel", role: .cancel) {
+                    pendingHandoffAgentID = nil
+                }
+            } message: {
+                Text(handoffDialogMessage)
+            }
+            .alert(isChineseLocale ? "携上下文切换失败" : "Handoff failed", isPresented: Binding(
+                get: { handoffError != nil },
+                set: {
+                    if !$0 {
+                        handoffError = nil
+                    }
+                }
+            )) {
+                Button(isChineseLocale ? "好" : "OK") { handoffError = nil }
+            } message: {
+                Text(handoffError ?? (isChineseLocale ? "请稍后重试" : "Please try again"))
+            }
             .alert("无法开始语音", isPresented: Binding(
                 get: { voiceStartError != nil },
                 set: {
@@ -753,6 +801,7 @@ struct AssistantView<Dock: View>: View {
                             .frame(minHeight: 44)
                         }
                         personalConnectionCard
+                        handoffIncomingBanner
                         if automationSetup {
                             ContentUnavailableView("用对话创建定时任务", systemImage: "clock",
                                                    description: Text("告诉助理何时运行、要做什么。发送前可以编辑。"))
@@ -972,6 +1021,7 @@ struct AssistantView<Dock: View>: View {
             ErrorBanner(message: errorMessage)
         }
         personalConnectionCard
+        handoffIncomingBanner
         ForEach(state.messages.filter { $0.role != "assistant" || $0.answerConfirmed }, id: \.scrollID) { message in
             timelineMessageRow(message, media: cards[message.id] ?? [], layout: layout, readingScope: readingScope)
         }
@@ -990,6 +1040,7 @@ struct AssistantView<Dock: View>: View {
             AssistantActivityView(connected: canSendOnChatConnection)
                 .id(state.runID ?? "sending")
         }
+        handoffOutgoingBanner
         timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
     }
 
@@ -1517,7 +1568,206 @@ struct AssistantView<Dock: View>: View {
         }
     }
 
+    private var isChineseLocale: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var hasProjectWorkspace: Bool {
+        state.contextSummary?.work.project?.id != nil && state.contextSummary?.environment != nil
+    }
+
+    private var canHandoffCurrentConversation: Bool {
+        guard onOpenConversation != nil, !isPersonalConversation, showsFloatingHeader,
+              let conversation, !conversation.isDraft else { return false }
+        return state.messages.contains { $0.role == "user" || $0.role == "assistant" }
+    }
+
+    private func localizedAgentName(for id: String, fallback: String? = nil) -> String {
+        if let agent = state.agents.first(where: { $0.id == id }) {
+            return agent.localizedName(locale)
+        }
+        let trimmed = fallback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? id : trimmed
+    }
+
+    private var handoffDialogTitle: String {
+        guard let targetID = pendingHandoffAgentID else { return "" }
+        let targetName = localizedAgentName(for: targetID)
+        return isChineseLocale ? "切换到 \(targetName)" : "Switch to \(targetName)"
+    }
+
+    private var handoffDialogMessage: String {
+        guard let targetID = pendingHandoffAgentID else { return "" }
+        let sourceName = currentAgentName
+        let targetAgent = state.agents.first(where: { $0.id == targetID })
+        let targetName = localizedAgentName(for: targetID)
+        if state.isRunActive || state.isSending {
+            return isChineseLocale
+                ? "请等待当前回复完成或先停止生成，再携上下文切换。"
+                : "Wait for the current reply to finish or stop it before carrying context over."
+        }
+        if let badge = targetAgent?.externalRuntimeBadge {
+            return isChineseLocale
+                ? "首条消息将把本对话摘要提供给外部 \(badge) 运行时。"
+                : "A summary of this conversation will be shared with \(badge) on your first message."
+        }
+        return isChineseLocale
+            ? "将与 \(sourceName) 的上下文带入 \(targetName) 继续，或开启空白对话。"
+            : "Carry context from \(sourceName) to \(targetName), or start a blank chat."
+    }
+
+    @ViewBuilder
+    private var handoffIncomingBanner: some View {
+        if let handoff = state.handoffFrom, !isPersonalConversation {
+            let sourceName = localizedAgentName(for: handoff.agentId, fallback: handoff.agentName)
+            let sourceTitle = handoff.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let preview = handoff.contextPreview?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = handoff.selectedCount ?? 0
+            let labelText: String = {
+                if count > 0 {
+                    return isChineseLocale
+                        ? "已承接来自 \(sourceName) 的 \(count) 条上下文"
+                        : "Carried \(count) turns from \(sourceName)"
+                }
+                if let sourceTitle, !sourceTitle.isEmpty {
+                    return isChineseLocale
+                        ? "承接自 \(sourceName) · \(sourceTitle)"
+                        : "Context carried over from \(sourceName) · \(sourceTitle)"
+                }
+                return isChineseLocale
+                    ? "承接自 \(sourceName) 的对话上下文"
+                    : "Context carried over from \(sourceName)"
+            }()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Text(labelText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let onOpenConversation {
+                        Button {
+                            onOpenConversation(.existing(
+                                id: handoff.conversationId,
+                                title: sourceTitle ?? (isChineseLocale ? "原对话" : "Original chat"),
+                                agentId: handoff.agentId,
+                                projectId: conversation?.projectId
+                            ))
+                        } label: {
+                            Label(isChineseLocale ? "查看原对话" : "Original chat", systemImage: "arrow.left")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(mobileTheme.action)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat-handoff-open-source")
+                    }
+                }
+                if state.messages.isEmpty, let preview, !preview.isEmpty {
+                    Text(preview)
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(2)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(mobileTheme.card, in: .rect(cornerRadius: mobileTheme.corner(12)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("chat-handoff-incoming-banner")
+        }
+    }
+
+    @ViewBuilder
+    private var handoffOutgoingBanner: some View {
+        if let latest = state.handoffs.last, !isPersonalConversation {
+            let targetName = localizedAgentName(for: latest.targetAgentId, fallback: latest.targetAgentName)
+            HStack(spacing: 10) {
+                Text(isChineseLocale
+                    ? "已携上下文转交至 \(targetName) 继续推进"
+                    : "Continued with \(targetName) in a linked session")
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let onOpenConversation {
+                    Button {
+                        onOpenConversation(.existing(
+                            id: latest.conversationId,
+                            title: conversation?.title ?? targetName,
+                            agentId: latest.targetAgentId,
+                            projectId: conversation?.projectId
+                        ))
+                    } label: {
+                        Label(isChineseLocale ? "打开会话" : "Open session", systemImage: "arrow.up.right")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.action)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat-handoff-open-target")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(mobileTheme.card, in: .rect(cornerRadius: mobileTheme.corner(12)))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("chat-handoff-outgoing-banner")
+        }
+    }
+
+    private func performAgentHandoff(to targetAgentID: String) async {
+        guard let conversation, !conversation.isDraft, !handoffSubmitting else { return }
+        handoffSubmitting = true
+        handoffError = nil
+        defer { handoffSubmitting = false }
+        do {
+            let response = try await GatewayClient(configuration: configuration).handoffConversation(
+                id: conversation.id,
+                targetAgentID: targetAgentID,
+                confirmRestrictedContext: true
+            )
+            guard !Task.isCancelled else { return }
+            let hasUnsentDraft = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !attachments.isEmpty || !references.isEmpty
+            if hasUnsentDraft {
+                let carried = SavedComposerDraft(
+                    text: draft,
+                    attachments: attachments,
+                    references: references,
+                    intakeReceipts: intakeReceipts
+                )
+                let targetScope = ComposerDraftStore.scope(configuration, conversationID: response.conversationId)
+                try? ComposerDraftStore().save(carried, scope: targetScope)
+                draft = ""
+                attachments = []
+                references = []
+                intakeReceipts = []
+                saveComposerDraft()
+            }
+            if let agent = state.agents.first(where: { $0.id == targetAgentID }) {
+                state.select(agent)
+            }
+            let title = response.session?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle = (title?.isEmpty == false ? title! : conversation.title)
+            let targetSelection = ConversationSelection.existing(
+                id: response.conversationId,
+                title: resolvedTitle,
+                agentId: targetAgentID,
+                projectId: response.session?.projectId ?? conversation.projectId
+            )
+            onOpenConversation?(targetSelection)
+        } catch is CancellationError {
+            return
+        } catch {
+            handoffError = error.localizedDescription
+        }
+    }
+
     private func requestConversation(_ agentID: String) {
+        let currentID = conversation?.agentId ?? state.selectedAgentID
+        if canHandoffCurrentConversation, currentID != agentID {
+            pendingHandoffAgentID = agentID
+            return
+        }
         requestStart(.agent(agentID))
     }
 

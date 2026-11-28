@@ -9,7 +9,7 @@ import { updateSessionConfig } from '../../../storage/sqlite/config-repository.j
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { ProjectStore } from '../../../projects/project-store.js';
-import { initializeTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { initializeTestAgentCatalog, seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
 import { setSessionInteractionPolicy } from '../../session/interaction-policy.js';
 import {
   appendExternalTranscriptEntry,
@@ -1089,4 +1089,69 @@ it('skips native thread/rollback when a failed Codex turn never started, and tag
     caught = err;
   }
   expect(isExternalRollbackNotAppliedError(caught)).toBe(true);
+});
+
+it('injects side_chat_origin handoffPrompt on Turn 1 without polluting stored user row or duplicating on Turn 2', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-external-handoff-'));
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  seedTestAgentCatalog({
+    agents: [{
+      id: 'codex-handoff',
+      enabled: true,
+      profile: { name: 'Codex Handoff', description: 'External Codex' },
+      execution: { kind: 'codex' },
+    }],
+  });
+  const project = new ProjectStore().create({ name: 'Handoff Repo', workspaceRoot: root });
+  const session = createConversation({ agentId: 'codex-handoff', projectId: project.id }, root);
+
+  const { replaceTranscriptRows, loadTranscriptRowsForSession } = await import('../../../storage/sqlite/transcript-repository.js');
+  replaceTranscriptRows(session.key, [
+    {
+      type: 'side_chat_origin',
+      version: 1,
+      parentConversationId: 'conv-parent-1',
+      parentTranscriptId: 'tx-parent-1',
+      createdAt: new Date().toISOString(),
+      contentHash: 'abc123',
+      handoffPrompt: '<conversation_handoff>\nPrior architectural notes from Main Assistant\n</conversation_handoff>',
+      contextMessages: [
+        { role: 'user', content: [{ type: 'text', text: 'Prior architectural notes' }], timestamp: Date.now() },
+        { role: 'assistant', content: [{ type: 'text', text: 'Understood.' }], timestamp: Date.now() },
+      ],
+    } as never,
+  ]);
+
+  const runTurn = async (runId: string, prompt: string) => {
+    await Array.fromAsync(runExternalProjectTurn({
+      conversationId: session.key,
+      transcriptId: session.transcriptId!,
+      agentId: 'codex-handoff',
+      execution: { kind: 'codex' },
+      runId,
+      content: prompt,
+      hasAttachmentsOrContext: false,
+      signal: new AbortController().signal,
+    }));
+  };
+
+  await runTurn('handoff-run-1', 'Implement step 1');
+  const turn1Start = requests.mock.calls.find(([m]) => m === 'turn/start')?.[1] as { input?: Array<{ text?: string }> } | undefined;
+  const turn1WireText = JSON.stringify(turn1Start);
+  expect(turn1WireText).toContain('<conversation_handoff>');
+  expect(turn1WireText).toContain('Prior architectural notes from Main Assistant');
+  expect(turn1WireText).toContain('Implement step 1');
+
+  // Persisted user row in SQLite stays clean (no raw <conversation_handoff> dump in UI)
+  const storedRowsAfterTurn1 = loadTranscriptRowsForSession(session.key);
+  const persistedUserRow = storedRowsAfterTurn1.find((r) => (r as { role?: string }).role === 'user') as { content?: unknown };
+  expect(JSON.stringify(persistedUserRow?.content)).toBe(JSON.stringify('Implement step 1'));
+
+  // Turn 2 reuses native thread binding and does NOT re-send <conversation_handoff>
+  requests.mockClear();
+  await runTurn('handoff-run-2', 'Now add unit tests');
+  const turn2Start = requests.mock.calls.find(([m]) => m === 'turn/start')?.[1];
+  const turn2WireText = JSON.stringify(turn2Start);
+  expect(turn2WireText).toContain('Now add unit tests');
+  expect(turn2WireText).not.toContain('<conversation_handoff>');
 });

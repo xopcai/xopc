@@ -8,7 +8,11 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import type { UserTurnAttachment } from '../../gateway/user-turn-input.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import { getExternalTurnReplacement } from '../../storage/sqlite/session-turn-replace-repository.js';
-import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
+import { loadTranscriptRowsForSession } from '../../storage/sqlite/transcript-repository.js';
+import {
+  isTranscriptSideChatOriginEntry,
+  type TranscriptStoredRow,
+} from '../../session/session-context-for-llm.js';
 import { getSessionInteractionPolicy } from '../session/interaction-policy-state.js';
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
@@ -63,6 +67,39 @@ export type SteerExternalTurnOptions = {
   userTurnDocument?: UserTurnDocument;
   onHandled?: () => void;
 };
+
+function resolveInitialExternalHandoffPrompt(conversationId: string): string | undefined {
+  const rows = loadTranscriptRowsForSession(conversationId);
+  let latestOriginPrompt: string | undefined;
+  for (const row of rows) {
+    if (!isTranscriptSideChatOriginEntry(row)) continue;
+    const direct = row.handoffPrompt?.trim();
+    if (direct) {
+      latestOriginPrompt = direct;
+      continue;
+    }
+    const fallback = row.contextMessages
+      .filter((msg) => msg.role === 'user')
+      .map((msg) => {
+        const raw = (msg as { content?: unknown }).content;
+        if (typeof raw === 'string') return raw.trim();
+        if (!Array.isArray(raw)) return '';
+        return raw
+          .filter((part): part is { type: 'text'; text: string } => (
+            Boolean(part && typeof part === 'object' && (part as { type?: unknown }).type === 'text'
+              && typeof (part as { text?: unknown }).text === 'string')
+          ))
+          .map((part) => part.text.trim())
+          .filter(Boolean)
+          .join('\n');
+      })
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    if (fallback) latestOriginPrompt = fallback;
+  }
+  return latestOriginPrompt;
+}
 
 function mergeSourceContextPayload(
   rawText: string,
@@ -638,6 +675,9 @@ export async function* runExternalProjectTurn(
       attachmentCleanups.push(preparedAttachments.cleanup);
       signal.throwIfAborted();
       let existingBinding = readExternalSessionBinding(identity);
+      const initialHandoffPrompt = !existingBinding
+        ? resolveInitialExternalHandoffPrompt(conversationId)
+        : undefined;
       const userMetadata = {
         ...(document ? { userTurnDocument: document } : {}),
         ...(initialContextMerged.summaryMetadata?.length ? { sourceContexts: initialContextMerged.summaryMetadata } : {}),
@@ -688,6 +728,9 @@ export async function* runExternalProjectTurn(
         let attemptFailure: string | undefined;
 
         try {
+          const promptForAttempt = !existingBinding && initialHandoffPrompt
+            ? `${initialHandoffPrompt}\n\n<current_user_request>\n${activeContent}\n</current_user_request>`
+            : activeContent;
           await driver.runTurn({
             conversationId,
             transcriptId,
@@ -701,7 +744,7 @@ export async function* runExternalProjectTurn(
             runId,
             clientMessageId: activeClientMessageId,
             cwd,
-            content: activeContent,
+            content: promptForAttempt,
             attachments: activeAttachments,
             ...(mcpServers.length > 0 ? { mcpServers } : {}),
             instructions: effectiveInstructions,

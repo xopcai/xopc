@@ -247,7 +247,7 @@ struct ConversationSelection: Codable, Hashable, Identifiable, Sendable {
         )
     }
 
-    static func existing(id: String, title: String, agentId: String, taskID: String? = nil) -> ConversationSelection {
+    static func existing(id: String, title: String, agentId: String, projectId: String? = nil, taskID: String? = nil) -> ConversationSelection {
         ConversationSelection(
             id: id,
             title: title,
@@ -256,7 +256,7 @@ struct ConversationSelection: Codable, Hashable, Identifiable, Sendable {
             isDraft: false,
             model: nil,
             thinkingLevel: nil,
-            projectId: nil,
+            projectId: projectId,
             executionMode: nil,
             taskID: taskID
         )
@@ -403,11 +403,66 @@ struct ChatEnvironment: Decodable, Equatable, Sendable {
     let headSha: String?
 }
 
+struct SessionHandoffFromMeta: Codable, Equatable, Sendable {
+    let conversationId: String
+    let agentId: String
+    let agentName: String?
+    let name: String?
+    let contextPreview: String?
+    let createdAt: String?
+    let selectedCount: Int?
+    let omittedCount: Int?
+}
+
+struct SessionHandoffLinkMeta: Codable, Equatable, Sendable {
+    let conversationId: String
+    let targetAgentId: String
+    let targetAgentName: String?
+    let createdAt: String?
+}
+
+struct ConversationCustomData: Decodable, Equatable, Sendable {
+    let handoffFrom: SessionHandoffFromMeta?
+    let handoffs: [SessionHandoffLinkMeta]?
+}
+
+struct SessionHandoffResponse: Decodable, Sendable {
+    let ok: Bool
+    let conversationId: String
+    let sourceConversationId: String
+    let sourceAgentId: String
+    let targetAgentId: String
+    let selectedCount: Int
+    let omittedCount: Int
+    let session: ConversationDetail?
+}
+
 struct ConversationDetail: Decodable, Sendable {
     let key: String
     let transcriptId: String?
     let agentId: String?
+    let name: String?
+    let projectId: String?
+    let customData: ConversationCustomData?
     let messages: [WireMessage]
+
+    init(
+        key: String,
+        transcriptId: String?,
+        agentId: String?,
+        name: String? = nil,
+        projectId: String? = nil,
+        customData: ConversationCustomData? = nil,
+        messages: [WireMessage]
+    ) {
+        self.key = key
+        self.transcriptId = transcriptId
+        self.agentId = agentId
+        self.name = name
+        self.projectId = projectId
+        self.customData = customData
+        self.messages = messages
+    }
 }
 
 struct HistoryPagination: Decodable, Sendable {

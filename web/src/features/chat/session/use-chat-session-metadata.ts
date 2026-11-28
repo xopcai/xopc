@@ -1,6 +1,10 @@
 import { useEffect } from 'react';
 import useSWR from 'swr';
-import type { SessionIdentityInput } from '@xopcai/gateway-contract';
+import type {
+  SessionHandoffFromMeta,
+  SessionHandoffLinkMeta,
+  SessionIdentityInput,
+} from '@xopcai/gateway-contract';
 
 import { getSessionDetail } from '@/features/sessions/session-api';
 import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
@@ -16,6 +20,47 @@ export interface ChatSessionMetadata {
   sourceNoteTitle: string | null;
   parentConversationId: string | null;
   forkedFromSessionName: string | null;
+  handoffFrom: SessionHandoffFromMeta | null;
+  handoffs: SessionHandoffLinkMeta[];
+}
+
+function parseHandoffFrom(raw: unknown): SessionHandoffFromMeta | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.conversationId !== 'string' || !rec.conversationId.trim()) return null;
+  if (typeof rec.agentId !== 'string' || !rec.agentId.trim()) return null;
+  return {
+    conversationId: rec.conversationId.trim(),
+    agentId: rec.agentId.trim(),
+    ...(typeof rec.agentName === 'string' && rec.agentName.trim() ? { agentName: rec.agentName.trim() } : {}),
+    ...(typeof rec.name === 'string' && rec.name.trim() ? { name: rec.name.trim() } : {}),
+    ...(typeof rec.contextPreview === 'string' && rec.contextPreview.trim()
+      ? { contextPreview: rec.contextPreview.trim() }
+      : {}),
+    createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : '',
+    selectedCount: typeof rec.selectedCount === 'number' ? rec.selectedCount : 0,
+    omittedCount: typeof rec.omittedCount === 'number' ? rec.omittedCount : 0,
+  };
+}
+
+function parseHandoffs(raw: unknown): SessionHandoffLinkMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SessionHandoffLinkMeta[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.conversationId !== 'string' || !rec.conversationId.trim()) continue;
+    if (typeof rec.targetAgentId !== 'string' || !rec.targetAgentId.trim()) continue;
+    out.push({
+      conversationId: rec.conversationId.trim(),
+      targetAgentId: rec.targetAgentId.trim(),
+      ...(typeof rec.targetAgentName === 'string' && rec.targetAgentName.trim()
+        ? { targetAgentName: rec.targetAgentName.trim() }
+        : {}),
+      createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : '',
+    });
+  }
+  return out;
 }
 
 /** Read execution bindings from the session's authoritative metadata. */
@@ -62,6 +107,8 @@ export function useChatSessionMetadata(conversationId: string | null | undefined
           typeof rawForkedFromSessionName === 'string' && rawForkedFromSessionName.trim()
             ? rawForkedFromSessionName.trim()
             : null,
+        handoffFrom: parseHandoffFrom(detail.customData?.handoffFrom),
+        handoffs: parseHandoffs(detail.customData?.handoffs),
       };
     },
     { revalidateOnFocus: false },
@@ -71,8 +118,13 @@ export function useChatSessionMetadata(conversationId: string | null | undefined
   useEffect(() => {
     if (!trimmedKey) return;
     const onSessionUpdated = (event: Event) => {
-      const detail = (event as CustomEvent<{ key?: string; pinned?: boolean }>).detail;
-      if (detail?.key !== trimmedKey || typeof detail.pinned !== 'boolean') return;
+      const detail = (event as CustomEvent<{ key?: string; pinned?: boolean; handoffUpdated?: boolean }>).detail;
+      if (detail?.key !== trimmedKey) return;
+      if (detail.handoffUpdated) {
+        void mutate();
+        return;
+      }
+      if (typeof detail.pinned !== 'boolean') return;
       const { pinned } = detail;
       void mutate(current => current ? { ...current, pinned } : current, { revalidate: current => !current });
     };

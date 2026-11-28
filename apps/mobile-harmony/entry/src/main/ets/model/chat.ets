@@ -5,7 +5,41 @@ export interface XopcSessionItem {
   updatedAt: string; status?: string; projectId?: string; agentId?: string;
   customData?: XopcSessionCustomData;
 }
-export interface XopcSessionCustomData { origin?: string; agentSetup?: boolean; }
+export interface XopcSessionHandoffFromMeta {
+  conversationId: string;
+  agentId: string;
+  agentName?: string;
+  name?: string;
+  contextPreview?: string;
+  createdAt?: string;
+  selectedCount?: number;
+  omittedCount?: number;
+}
+export interface XopcSessionHandoffLinkMeta {
+  conversationId: string;
+  targetAgentId: string;
+  targetAgentName?: string;
+  createdAt?: string;
+}
+export interface XopcSessionHandoffRequest {
+  targetAgentId: string;
+  confirmRestrictedContext: boolean;
+}
+export interface XopcSessionHandoffResponse {
+  ok: boolean;
+  conversationId: string;
+  sourceConversationId: string;
+  sourceAgentId: string;
+  targetAgentId: string;
+  selectedCount: number;
+  omittedCount: number;
+}
+export interface XopcSessionCustomData {
+  origin?: string;
+  agentSetup?: boolean;
+  handoffFrom?: XopcSessionHandoffFromMeta;
+  handoffs?: XopcSessionHandoffLinkMeta[];
+}
 export interface XopcSidebarTaskChild {
   taskId: string; title: string; phase: string; runStatus?: string; activeConversationId?: string;
 }
@@ -67,6 +101,7 @@ export interface XopcMessage { display?: boolean; id?: string; messageId?: strin
 export interface XopcAgentReactionSettings { available: boolean; enabled: boolean; }
 export interface XopcSessionDetail { key: string; transcriptId?: string; name?: string; status?: string; agentId?: string; projectId?: string; messages: XopcMessage[];
   agentReactions?: XopcAgentReactionSettings;
+  customData?: XopcSessionCustomData;
 }
 export interface XopcHistoryPagination { hasMore: boolean; nextBeforeCursor?: string; revision?: number; }
 export interface XopcHistory { session: XopcSessionDetail; pagination: XopcHistoryPagination; localDraft?: boolean; }

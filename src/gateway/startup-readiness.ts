@@ -8,6 +8,7 @@ export const STARTUP_UNAVAILABLE_GATEWAY_METHODS = [
   'sessions.list',
   'sessions.run',
   'sessions.reset',
+  'sessions.handoff',
   'models.list',
 ] as const;
 

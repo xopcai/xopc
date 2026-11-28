@@ -34,7 +34,15 @@ import type {
 } from '@/features/chat/composer/composer.types';
 import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scope';
 import { ChatPageHeaderRegistration } from '@/features/chat/chat-page-header-registration';
+import { AgentHandoffDialog } from '@/features/chat/agent-selection/agent-handoff-dialog';
+import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { ChatRealtimeStatus } from '@/features/chat/agent-selection/chat-realtime-status';
+import {
+  SessionHandoffIncomingBanner,
+  SessionHandoffOutgoingStrip,
+  SessionHandoffWelcomeCard,
+} from '@/features/chat/agent-selection/session-handoff-banner';
+import { transferComposerDraft } from '@/features/chat/composer/use-persisted-composer';
 import { ConversationPlanDock } from '@/features/chat/messages/conversation-plan-dock';
 import { TaskSessionBanner } from '@/features/chat/task/task-session-banner';
 import {
@@ -83,6 +91,7 @@ import { AgentRunErrorBanner } from '@/features/chat/messages/agent-run-error-ba
 import { AgentSetupWelcome } from '@/features/chat/agent-setup-welcome';
 import { parseAgentRunError } from '@/features/chat/messages/agent-run-error-parser';
 import { agentsAppDetailPath } from '@/features/settings/agents/agents-app-path';
+import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { showActivity } from '@/stores/activity-store';
 import { Button } from '@/components/ui/button';
@@ -150,6 +159,8 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
   const [sourceNoteSaveDraft, setSourceNoteSaveDraft] = useState<SourceNoteSaveDraft | null>(null);
   const [sourceNoteSaveSubmitting, setSourceNoteSaveSubmitting] = useState(false);
   const [sourceNoteSaveError, setSourceNoteSaveError] = useState<string | null>(null);
+  const [handoffSubmitting, setHandoffSubmitting] = useState(false);
+  const [handoffError, setHandoffError] = useState<string | null>(null);
 
 
   const taskId = boundTaskId?.trim() || null;
@@ -257,6 +268,64 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
       throw err;
     }
   }, [chatConversationId, m.chat.messageForkCreated, m.chat.messageForkFailed, navigate, session.sessionManager]);
+
+  useEffect(() => {
+    setHandoffError(null);
+  }, [agents.pendingHandoffTargetAgentId]);
+
+  const executeAgentHandoff = useCallback(async (targetAgentId: string, options?: { fromDialog?: boolean }) => {
+    if (!chatConversationId || !targetAgentId || handoffSubmitting) return;
+    setHandoffSubmitting(true);
+    setHandoffError(null);
+    try {
+      const res = await session.sessionManager.handoffSessionToAgent(chatConversationId, {
+        targetAgentId,
+        confirmRestrictedContext: true,
+      });
+      await transferComposerDraft(chatConversationId, res.conversationId).catch(() => false);
+      window.dispatchEvent(new CustomEvent('session-created', {
+        detail: { key: res.conversationId, conversationId: res.conversationId },
+      }));
+      window.dispatchEvent(new CustomEvent('session-updated', {
+        detail: { key: chatConversationId, handoffUpdated: true },
+      }));
+      const targetOpt = agents.selectableAgents.find((a) => a.id === targetAgentId);
+      const targetName = targetOpt
+        ? agentListDisplayName(targetOpt, m.agentsSettings)
+        : targetAgentId;
+      const toastText = res.selectedCount > 0
+        ? m.chat.handoffCreatedWithCountToast
+            .replace('{{count}}', String(res.selectedCount))
+            .replace('{{target}}', targetName)
+        : m.chat.handoffCreatedToast.replace('{{target}}', targetName);
+      showComposerNotification('success', toastText);
+      agents.completePendingHandoffNavigation(res.conversationId, targetAgentId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : m.chat.handoffFailedToast;
+      if (options?.fromDialog) {
+        setHandoffError(message);
+      } else {
+        showComposerNotification('error', message);
+      }
+    } finally {
+      setHandoffSubmitting(false);
+    }
+  }, [
+    agents,
+    chatConversationId,
+    handoffSubmitting,
+    m.agentsSettings,
+    m.chat.handoffCreatedToast,
+    m.chat.handoffCreatedWithCountToast,
+    m.chat.handoffFailedToast,
+    session.sessionManager,
+  ]);
+
+  const handleConfirmAgentHandoff = useCallback(async () => {
+    const targetAgentId = agents.pendingHandoffTargetAgentId;
+    if (!targetAgentId) return;
+    await executeAgentHandoff(targetAgentId, { fromDialog: true });
+  }, [agents.pendingHandoffTargetAgentId, executeAgentHandoff]);
   const latestMessage = msgSlice.items.at(-1);
   const showPersonalCalibration = personal && !personalCalibrationDismissed && !stream.streaming && !stream.sending
     && latestMessage?.role === 'assistant'
@@ -575,6 +644,39 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
   const isLoadingHistory = session.conversationPhase === 'loading-history';
   usePersonalUnread(personal && !isLoadingHistory ? chatConversationId : null, personal);
   const isSessionTransitioning = isCreatingSession || isLoadingHistory;
+  const handleChatAgentSelect = useCallback((nextAgentId: string) => {
+    const next = nextAgentId.trim().toLowerCase();
+    if (!next) return;
+    const hasConversationMessages = Boolean(
+      chatConversationId && !isSessionTransitioning && msgSlice.items.length > 0,
+    );
+    if (!hasConversationMessages || next === agents.displayAgentId) {
+      agents.onChatAgentChange(next);
+      return;
+    }
+    const targetOpt = agents.selectableAgents.find((a) => a.id === next);
+    const needsConfirmation = Boolean(
+      targetOpt?.execution
+      || session.userContextMode === 'temporary'
+      || session.userContextMode === 'off'
+      || stream.streaming
+      || stream.sending,
+    );
+    if (needsConfirmation) {
+      agents.onChatAgentChange(next);
+      return;
+    }
+    void executeAgentHandoff(next, { fromDialog: false });
+  }, [
+    agents,
+    chatConversationId,
+    executeAgentHandoff,
+    isSessionTransitioning,
+    msgSlice.items.length,
+    session.userContextMode,
+    stream.sending,
+    stream.streaming,
+  ]);
   /** Match `MessageList` empty welcome: tighter vertical padding so the first screen fits without scrolling. */
   const showConversationLoading = isLoadingHistory;
   const compactWelcomeLayout =
@@ -1112,10 +1214,11 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
         inline={automationWorkspace}
         chatHeadline={agentSetup ? m.agentsSettings.setupTitle : skillDiscovery && msgSlice.items.length === 0 ? m.skills.findTitle : chatHeadline}
         chatAgents={agents.selectableAgents}
-        showChatAgentSelector={!automationWorkspace && !agentSetup && agents.showChatAgentSelector}
+        showChatAgentSelector={false}
         chatAgentId={agents.displayAgentId}
-        onChatAgentChange={agents.onChatAgentChange}
-        chatAgentDisabled={projectComposer.busy || updatingContext || (isSessionTransitioning && !session.projectPreparation)}
+        onChatAgentChange={handleChatAgentSelect}
+        onStartBlankChatWithAgent={agents.startBlankChatWithAgent}
+        chatAgentDisabled={handoffSubmitting || projectComposer.busy || updatingContext || (isSessionTransitioning && !session.projectPreparation)}
         conversationId={session.conversationId}
         hasMessages={!isSessionTransitioning && msgSlice.items.length > 0}
         pinned={!readOnly && session.conversationId === chatConversationId ? sessionMetadata?.pinned : undefined}
@@ -1211,7 +1314,12 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
             data-chat-find-open={chatFind.open ? '' : undefined}
           >
             {usesHeaderOverlay ? <ChatRealtimeStatus /> : null}
-            {!embedded && sessionMetadata?.parentConversationId ? (
+            {!embedded && sessionMetadata?.handoffFrom && msgSlice.items.length > 0 ? (
+              <SessionHandoffIncomingBanner
+                handoffFrom={sessionMetadata.handoffFrom}
+                agents={agents.selectableAgents}
+              />
+            ) : !embedded && !sessionMetadata?.handoffFrom && sessionMetadata?.parentConversationId ? (
               <div className="shrink-0 border-b border-edge-subtle bg-surface-panel/80 px-3 py-2 text-xs text-fg-muted sm:px-5 xl:px-6">
                 <Link
                   to={`/chat/${encodeURIComponent(sessionMetadata.parentConversationId)}`}
@@ -1339,6 +1447,12 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
                             welcomeDraftSeq.current += 1;
                             setWelcomeDraftSeed({ id: welcomeDraftSeq.current, text: buildComposerDraftSeed('find-skills', text)! });
                           }} />
+                      ) : !embedded && sessionMetadata?.handoffFrom ? (
+                        <SessionHandoffWelcomeCard
+                          handoffFrom={sessionMetadata.handoffFrom}
+                          targetAgentId={agents.displayAgentId}
+                          agents={agents.selectableAgents}
+                        />
                       ) : undefined
                     }
                     compactWelcome={embedded}
@@ -1367,6 +1481,11 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
                           <button type="button" onClick={() => dismissPersonalCalibration()} className="rounded-full px-3 py-1.5 text-xs text-fg-muted transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{language === 'zh' ? '这样就好' : 'Looks good'}</button>
                         </div>
                       </div>
+                    ) : !embedded && sessionMetadata?.handoffs.length ? (
+                      <SessionHandoffOutgoingStrip
+                        handoffs={sessionMetadata.handoffs}
+                        agents={agents.selectableAgents}
+                      />
                     ) : null}
                   />
                 </>
@@ -1565,6 +1684,29 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
                 sessionModel={session.sessionModel}
                 showModelSelector={!personal}
                 onModelChange={session.onSessionModelChange}
+                agentSelector={
+                  !embedded && !personal && !automationWorkspace && !agentSetup && !taskId && agents.showChatAgentSelector ? (
+                    <ChatAgentSelector
+                      items={agents.selectableAgents}
+                      value={agents.displayAgentId}
+                      disabled={handoffSubmitting || projectComposer.busy || updatingContext || (isSessionTransitioning && !session.projectPreparation)}
+                      placeholder={m.chat.agentPlaceholder}
+                      newChatLabel={
+                        session.conversationId
+                          ? (!isSessionTransitioning && msgSlice.items.length > 0 ? m.chat.handoffSelectorHint : m.chat.agentStartNewChat)
+                          : undefined
+                      }
+                      searchPlaceholder={m.chat.agentSearchPlaceholder}
+                      noMatches={m.chat.agentNoMatches}
+                      variant="composer"
+                      contentSide="top"
+                      contentAlign="start"
+                      onChange={handleChatAgentSelect}
+                      onStartBlankChat={!isSessionTransitioning && msgSlice.items.length > 0 ? agents.startBlankChatWithAgent : undefined}
+                      blankChatLabel={m.chat.handoffBlankChatTooltip}
+                    />
+                  ) : undefined
+                }
                 externalAgentId={welcomeAgent.execution ? agents.displayAgentId : undefined}
                 serviceTier={session.serviceTier}
                 onServiceTierChange={
@@ -1576,7 +1718,7 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
                   (isSessionTransitioning && !session.projectPreparation) || projectComposer.busy || session.modelConfigSaving
                 }
                 onChatAgentChange={
-                  !personal && !agentSetup && !taskId && agents.showChatAgentSelector ? agents.onChatAgentChange : undefined
+                  !personal && !agentSetup && !taskId && agents.showChatAgentSelector ? handleChatAgentSelect : undefined
                 }
                 currentAgentId={agents.displayAgentId}
                 voiceAgentName={personal && personalWelcome ? personalWelcome.name : welcomeAgent.name}
@@ -1664,6 +1806,26 @@ export function ChatPage({ beforeSend, prepareSendContext, onRunSettled, compose
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <AgentHandoffDialog
+        open={agents.pendingHandoffTargetAgentId !== null}
+        sourceAgentId={agents.displayAgentId}
+        targetAgentId={agents.pendingHandoffTargetAgentId}
+        agents={agents.selectableAgents}
+        sessionBusy={stream.streaming || stream.sending}
+        userContextMode={session.userContextMode}
+        submitting={handoffSubmitting}
+        error={handoffError}
+        onCancel={() => {
+          setHandoffError(null);
+          agents.cancelPendingHandoff();
+        }}
+        onStartBlankChat={() => {
+          setHandoffError(null);
+          agents.startBlankChatWithPendingAgent();
+        }}
+        onConfirmHandoff={() => void handleConfirmAgentHandoff()}
+      />
 
     </div>
     </AutomationConfigurationContext>

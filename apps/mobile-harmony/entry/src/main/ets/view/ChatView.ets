@@ -2,7 +2,7 @@ import { capabilityText, capabilityDisplayOffset, capabilityWireOffset, editCapa
 import { loadDesktopChatTarget, reselectDesktopChatTarget, XopcDesktopChatTarget } from '../repository/deviceConnectionsRepository';
 import { XopcConversationShare } from './ConversationShare';
 import { LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
-import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import { xopcWithMotion } from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcTaskChatHeader } from './TaskChatHeader';
@@ -1108,10 +1108,90 @@ export struct XopcChatView {
   }
   aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.phone.dispose(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
+  private canHandoffConversation(): boolean {
+    if (this.personalConversation || this.automationSetup || !!this.taskId) return false;
+    if (!this.chat.selectedId || this.chat.localDraft) return false;
+    return this.chat.rows.some((row: XopcChatRow): boolean => row.role === 'user' || row.role === 'assistant');
+  }
+
+  private resolveAgentDisplayLabel(agentId: string, fallback?: string): string {
+    const matched = this.options.agents.find((agent: XopcChatAgent): boolean => agent.id === agentId);
+    if (matched) {
+      const display = agentDisplayName(matched);
+      if (typeof display === 'string') return display;
+      try {
+        const resolved = this.getUIContext().getHostContext()?.resourceManager.getStringSync(display.id);
+        if (resolved) return resolved;
+      } catch (_) {}
+      if (matched.name?.trim()) return matched.name.trim();
+    }
+    const trimmed = fallback?.trim() || '';
+    return trimmed || agentId;
+  }
+
+  private openLinkedConversation(conversationId: string): void {
+    if (!conversationId || conversationId === this.chat.selectedId) return;
+    this.saveDraft();
+    this.dismissComposer();
+    this.onLocalChatCreated(conversationId);
+    void this.chat.open(conversationId);
+  }
+
   private async switchAgent(agentId: string): Promise<void> {
-    if (this.chat.loading || this.chat.sending || this.restoringDraft) return;
+    if (this.chat.loading || this.chat.handoffSubmitting || this.restoringDraft) return;
     this.sheetOpen = false;
     this.dismissComposer();
+
+    const currentAgentId = this.options.agentId || this.chat.agentId || 'main';
+    if (this.canHandoffConversation() && agentId !== currentAgentId) {
+      const zh = appSettings.effectiveLanguage().startsWith('zh');
+      const targetAgent = this.options.agents.find((agent: XopcChatAgent): boolean => agent.id === agentId);
+      const targetName = this.resolveAgentDisplayLabel(agentId);
+      const sourceName = this.resolveAgentDisplayLabel(currentAgentId);
+      const busy = this.chat.sending || !!this.chat.runId;
+      const runtimeBadge = targetAgent ? agentExternalRuntimeBadge(targetAgent) : '';
+      const message = busy
+        ? (zh ? '请等待当前回复完成或先停止生成，再携上下文切换。'
+          : 'Wait for the current reply to finish or stop it before carrying context over.')
+        : runtimeBadge
+          ? (zh
+            ? `首条消息将把本对话摘要提供给外部 ${runtimeBadge} 运行时。`
+            : `A summary of this conversation will be shared with ${runtimeBadge} on your first message.`)
+          : (zh
+            ? `将与 ${sourceName} 的上下文带入 ${targetName} 继续，或开启空白对话。`
+            : `Carry context from ${sourceName} to ${targetName}, or start a blank chat.`);
+
+      const choice = await xopcHandoffDialog(this.getUIContext(), {
+        title: zh ? `切换到 ${targetName}` : `Switch to ${targetName}`,
+        message,
+        cancelLabel: zh ? '取消' : 'Cancel',
+        blankLabel: zh ? '空白新对话' : 'Blank chat',
+        handoffLabel: zh ? '携上下文切换' : 'Carry context',
+        allowHandoff: !busy,
+      });
+      if (choice === 'cancel') return;
+      if (choice === 'handoff') {
+        const carriedText = this.draft;
+        const carriedAttachments = this.attachments.slice();
+        const carriedRefs = this.refs.slice();
+        const hasCarriedDraft = !!carriedText.trim() || carriedAttachments.length > 0 || carriedRefs.length > 0;
+        const ok = await this.chat.handoff(agentId, this.onLocalChatCreated);
+        if (ok) {
+          if (hasCarriedDraft) {
+            this.draft = carriedText;
+            this.attachments = carriedAttachments;
+            this.refs = carriedRefs;
+            this.saveDraft();
+          }
+          xopcToast(this.getUIContext(), zh ? `已携上下文切换至 ${targetName}` : `Carried context to ${targetName}`);
+        } else {
+          xopcToast(this.getUIContext(), zh ? '携上下文切换失败' : 'Failed to carry context to agent');
+        }
+        return;
+      }
+    }
+
+    if (this.chat.sending) return;
     await this.chat.create(agentId, this.chat.projectId || null, undefined, this.onLocalChatCreated);
   }
 
@@ -1542,6 +1622,95 @@ export struct XopcChatView {
   }
 
   @Builder
+  handoffIncomingBanner() {
+    if (!this.personalConversation && this.chat.handoffFrom) {
+      Column({ space: 6 }) {
+        Row({ space: 10 }) {
+          Text(
+            (this.chat.handoffFrom.selectedCount ?? 0) > 0
+              ? (appSettings.effectiveLanguage().startsWith('zh')
+                ? `已承接来自 ${this.resolveAgentDisplayLabel(this.chat.handoffFrom.agentId, this.chat.handoffFrom.agentName)} 的 ${this.chat.handoffFrom.selectedCount} 条上下文`
+                : `Carried ${this.chat.handoffFrom.selectedCount} turns from ${this.resolveAgentDisplayLabel(this.chat.handoffFrom.agentId, this.chat.handoffFrom.agentName)}`)
+              : this.chat.handoffFrom.name?.trim()
+                ? (appSettings.effectiveLanguage().startsWith('zh')
+                  ? `承接自 ${this.resolveAgentDisplayLabel(this.chat.handoffFrom.agentId, this.chat.handoffFrom.agentName)} · ${this.chat.handoffFrom.name.trim()}`
+                  : `Context carried over from ${this.resolveAgentDisplayLabel(this.chat.handoffFrom.agentId, this.chat.handoffFrom.agentName)} · ${this.chat.handoffFrom.name.trim()}`)
+                : (appSettings.effectiveLanguage().startsWith('zh')
+                  ? `承接自 ${this.resolveAgentDisplayLabel(this.chat.handoffFrom.agentId, this.chat.handoffFrom.agentName)} 的对话上下文`
+                  : `Context carried over from ${this.resolveAgentDisplayLabel(this.chat.handoffFrom.agentId, this.chat.handoffFrom.agentName)}`)
+          )
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .lineHeight(18)
+            .fontColor(this.colors.foreground)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Button(appSettings.effectiveLanguage().startsWith('zh') ? '查看原对话' : 'Original chat')
+            .height(30)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accent)
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 8, right: 4 })
+            .onClick((): void => {
+              const sourceId = this.chat.handoffFrom?.conversationId || '';
+              if (sourceId) this.openLinkedConversation(sourceId);
+            })
+        }.width('100%')
+        if (!this.chat.rows.length && this.chat.handoffFrom.contextPreview?.trim()) {
+          Text(this.chat.handoffFrom.contextPreview.trim())
+            .fontSize(12)
+            .lineHeight(17)
+            .fontColor(this.colors.secondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+      }
+      .id('chat-handoff-incoming-banner')
+      .width('100%')
+      .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+      .borderRadius(this.colors.corner(12))
+      .backgroundColor(this.colors.chat.card)
+    }
+  }
+
+  @Builder
+  handoffOutgoingBanner() {
+    if (!this.personalConversation && this.chat.handoffs.length > 0) {
+      Row({ space: 10 }) {
+        Text(appSettings.effectiveLanguage().startsWith('zh')
+          ? `已携上下文转交至 ${this.resolveAgentDisplayLabel(this.chat.handoffs[this.chat.handoffs.length - 1].targetAgentId, this.chat.handoffs[this.chat.handoffs.length - 1].targetAgentName)} 继续推进`
+          : `Continued with ${this.resolveAgentDisplayLabel(this.chat.handoffs[this.chat.handoffs.length - 1].targetAgentId, this.chat.handoffs[this.chat.handoffs.length - 1].targetAgentName)} in a linked session`)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(this.colors.secondary)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Button(appSettings.effectiveLanguage().startsWith('zh') ? '打开会话' : 'Open session')
+          .height(30)
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.accent)
+          .backgroundColor(Color.Transparent)
+          .padding({ left: 8, right: 4 })
+          .onClick((): void => {
+            const latest = this.chat.handoffs[this.chat.handoffs.length - 1];
+            if (latest?.conversationId) this.openLinkedConversation(latest.conversationId);
+          })
+      }
+      .id('chat-handoff-outgoing-banner')
+      .width('100%')
+      .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+      .margin({ top: 10 })
+      .borderRadius(this.colors.corner(12))
+      .backgroundColor(this.colors.chat.card)
+    }
+  }
+
+  @Builder
   conversation() {
     Stack({ alignContent: Alignment.Bottom }) {
     Column() {
@@ -1555,26 +1724,41 @@ export struct XopcChatView {
       }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
         .padding({ left: 28, right: 28, bottom: this.bottomRegionHeight })
     } else if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size) {
-      XopcChatWelcome({ activePage: this.activePage, showPersonalAvatar: this.embedded || !!this.taskId, standaloneDraft: this.isStandaloneDraft(), projectName: this.scopedProjectName, scope: this.context.summary, language: appSettings.effectiveLanguage(),
-        contextPending: this.context.loading || this.options.loading,
-        personal: this.personalConversation, personalName: this.personalAgent?.displayName ?? 'Ada',
-        personalAgentId: this.personalAgent?.agentId ?? '', personalAppearance: this.personalAgent?.appearance ?? 'loopi',
-        showQuickSetup: !this.personalConversation && !this.embedded && !this.taskId && !this.automationSetup,
-        agentId: this.currentChatAgent()?.id ?? (this.options.agentId || this.chat.agentId || 'main'),
-        agentName: this.currentChatAgentName(),
-        agentAppearance: this.currentChatAgentAppearance(),
-        agentAvatar: this.currentChatAgent()?.avatar ?? '',
-        modelLabel: this.currentChatModelSubtitle(),
-        projectLabel: this.context.summary?.work.project?.title || this.scopedProjectName || '',
-        onSelectAgent: (): void => { this.dismissComposer(); this.openSheet('agent'); },
-        onSelectModel: (): void => { this.dismissComposer(); this.openSheet('model'); },
-        onSelectProject: (): void => { this.dismissComposer(); this.openSheet('project'); },
-        onDismissComposer: (): void => { this.dismissComposer(); },
-        onChoose: (text: string): void => { void this.fillProductDraft(text); }
-      }).layoutWeight(1).width('100%').padding({ top: this.overlayHeaderHeight, bottom: this.bottomRegionHeight })
+      Column() {
+        if (!this.personalConversation && this.chat.handoffFrom) {
+          Column() {
+            this.handoffIncomingBanner()
+          }.width('100%').padding({ left: 20, right: 20, top: this.overlayHeaderHeight + 8 })
+        }
+        XopcChatWelcome({ activePage: this.activePage, showPersonalAvatar: this.embedded || !!this.taskId, standaloneDraft: this.isStandaloneDraft(), projectName: this.scopedProjectName, scope: this.context.summary, language: appSettings.effectiveLanguage(),
+          contextPending: this.context.loading || this.options.loading,
+          personal: this.personalConversation, personalName: this.personalAgent?.displayName ?? 'Ada',
+          personalAgentId: this.personalAgent?.agentId ?? '', personalAppearance: this.personalAgent?.appearance ?? 'loopi',
+          showQuickSetup: !this.personalConversation && !this.embedded && !this.taskId && !this.automationSetup,
+          agentId: this.currentChatAgent()?.id ?? (this.options.agentId || this.chat.agentId || 'main'),
+          agentName: this.currentChatAgentName(),
+          agentAppearance: this.currentChatAgentAppearance(),
+          agentAvatar: this.currentChatAgent()?.avatar ?? '',
+          modelLabel: this.currentChatModelSubtitle(),
+          projectLabel: this.context.summary?.work.project?.title || this.scopedProjectName || '',
+          onSelectAgent: (): void => { this.dismissComposer(); this.openSheet('agent'); },
+          onSelectModel: (): void => { this.dismissComposer(); this.openSheet('model'); },
+          onSelectProject: (): void => { this.dismissComposer(); this.openSheet('project'); },
+          onDismissComposer: (): void => { this.dismissComposer(); },
+          onChoose: (text: string): void => { void this.fillProductDraft(text); }
+        }).layoutWeight(1).width('100%').padding({
+          top: (!this.personalConversation && this.chat.handoffFrom) ? 0 : this.overlayHeaderHeight,
+          bottom: this.bottomRegionHeight,
+        })
+      }.layoutWeight(1).width('100%')
     } else {
     Stack({ alignContent: Alignment.Bottom }) {
     List({ space: 20, scroller: this.messagesScroller }) {
+      if (!this.personalConversation && this.chat.handoffFrom) {
+        ListItem() {
+          this.handoffIncomingBanner()
+        }
+      }
       if (this.chat.hasOlder) {
         ListItem() {
           Row() {
@@ -1702,6 +1886,7 @@ export struct XopcChatView {
           Column() {
             this.generatedMediaRows({ replyId: '' })
           }.width('100%')
+          this.handoffOutgoingBanner()
           Column().id('chat-bottom-clearance').width('100%')
             .height(this.bottomRegionHeight + 12)
         }.width('100%')
@@ -2965,6 +3150,7 @@ export struct XopcChatView {
       onMode: (mode: string): void => { this.sheetMode = mode; }, onClose: (): void => { this.sheetOpen = false; },
       onRetry: (): void => { this.options.load(this.chat.selectedId, this.chat.agentId); },
       hasProjectWorkspace: !!(this.context.summary?.work.project?.id && this.context.summary?.environment),
+      canHandoff: this.canHandoffConversation(),
       onAgentInProject: (agentId: string, projectId: string): void => {
         this.saveDraft();
         this.sheetOpen = false;

@@ -31,7 +31,7 @@ export interface XopcTranscriptContextEntry {
   createdAt?: string;
 }
 
-/** Immutable hidden context captured when an ephemeral side chat becomes a session. */
+/** Immutable hidden context captured when an ephemeral side chat or cross-agent handoff becomes a session. */
 export interface XopcTranscriptSideChatOriginEntry {
   type: 'side_chat_origin';
   version: 1;
@@ -40,6 +40,8 @@ export interface XopcTranscriptSideChatOriginEntry {
   createdAt: string;
   contentHash: string;
   contextMessages: AgentMessage[];
+  /** Optional rendered handoff prompt consumed on turn 1 by external coding runtimes. */
+  handoffPrompt?: string;
 }
 
 /** Persisted-only row for replaying local shell executions in clients. */
@@ -185,6 +187,7 @@ export function isTranscriptSideChatOriginEntry(x: unknown): x is XopcTranscript
     && typeof row.parentTranscriptId === 'string'
     && typeof row.createdAt === 'string'
     && typeof row.contentHash === 'string'
+    && (row.handoffPrompt === undefined || typeof row.handoffPrompt === 'string')
     && Array.isArray(row.contextMessages)
     && row.contextMessages.every(isLikelyAgentMessage);
 }
@@ -248,6 +251,81 @@ export function isTranscriptMetadataEntry(
 }
 
 const LLM_ROLES = new Set(['user', 'assistant', 'system', 'tool', 'toolResult']);
+
+const ZERO_ASSISTANT_COST = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  total: 0,
+};
+
+function finiteNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * pi-ai's `estimateContextTokens` and pi-coding-agent's `addUsageToTotals` read
+ * `assistant.usage.totalTokens` and `assistant.usage.cost.total` directly.
+ * Ensure synthetic or legacy assistant messages always satisfy the runtime contract.
+ */
+export function ensureAssistantRuntimeFields(message: AgentMessage): AgentMessage {
+  if (!message || typeof message !== 'object' || message.role !== 'assistant') {
+    return message;
+  }
+  const rec = message as unknown as Record<string, unknown>;
+  const rawUsage = asRecord(rec.usage);
+  const rawCost = rawUsage ? asRecord(rawUsage.cost) : null;
+  const hasValidUsage = Boolean(
+    rawUsage
+    && typeof rawUsage.input === 'number'
+    && typeof rawUsage.output === 'number'
+    && typeof rawUsage.cacheRead === 'number'
+    && typeof rawUsage.cacheWrite === 'number'
+    && typeof rawUsage.totalTokens === 'number'
+    && rawCost
+    && typeof rawCost.input === 'number'
+    && typeof rawCost.output === 'number'
+    && typeof rawCost.cacheRead === 'number'
+    && typeof rawCost.cacheWrite === 'number'
+    && typeof rawCost.total === 'number',
+  );
+  const hasMetadata = typeof rec.api === 'string'
+    && typeof rec.provider === 'string'
+    && typeof rec.model === 'string'
+    && typeof rec.stopReason === 'string';
+  if (hasValidUsage && hasMetadata) {
+    return message;
+  }
+  const usage = hasValidUsage
+    ? rawUsage
+    : {
+        ...(rawUsage ?? {}),
+        input: finiteNumber(rawUsage?.input),
+        output: finiteNumber(rawUsage?.output),
+        cacheRead: finiteNumber(rawUsage?.cacheRead),
+        cacheWrite: finiteNumber(rawUsage?.cacheWrite),
+        totalTokens: finiteNumber(rawUsage?.totalTokens),
+        cost: rawCost
+          ? {
+              ...rawCost,
+              input: finiteNumber(rawCost.input),
+              output: finiteNumber(rawCost.output),
+              cacheRead: finiteNumber(rawCost.cacheRead),
+              cacheWrite: finiteNumber(rawCost.cacheWrite),
+              total: finiteNumber(rawCost.total),
+            }
+          : { ...ZERO_ASSISTANT_COST },
+      };
+  return {
+    ...rec,
+    api: typeof rec.api === 'string' ? rec.api : 'openai-completions',
+    provider: typeof rec.provider === 'string' ? rec.provider : 'xopc-synthetic',
+    model: typeof rec.model === 'string' ? rec.model : 'synthetic',
+    stopReason: typeof rec.stopReason === 'string' ? rec.stopReason : 'stop',
+    usage,
+  } as unknown as AgentMessage;
+}
 
 function isLikelyAgentMessage(x: unknown): x is AgentMessage {
   if (!x || typeof x !== 'object') return false;
@@ -550,7 +628,7 @@ export function buildSessionContextForLlm(rows: TranscriptStoredRow[]): AgentMes
   for (const r of rows) {
     if (isTranscriptSideChatOriginEntry(r)) {
       out.length = 0;
-      out.push(...r.contextMessages);
+      out.push(...r.contextMessages.map(ensureAssistantRuntimeFields));
       continue;
     }
     if (isTranscriptCompactionEntry(r)) {
@@ -577,7 +655,15 @@ export function buildSessionContextForLlm(rows: TranscriptStoredRow[]): AgentMes
       if (r.customType === 'personal_request_status' || r.customType === 'connection_control_status') continue;
       if (r.customType === PERSONAL_PROACTIVE_MESSAGE_TYPE) {
         const message = parsePersonalProactiveMessage(r.details);
-        if (message) out.push({ role: 'assistant', content: [{ type: 'text', text: message.text }], timestamp: message.createdAt } as AgentMessage);
+        if (message) {
+          out.push(ensureAssistantRuntimeFields({
+            role: 'assistant',
+            content: [{ type: 'text', text: message.text }],
+            provider: 'xopc-proactive',
+            model: 'proactive-message',
+            timestamp: message.createdAt,
+          } as AgentMessage));
+        }
         continue;
       }
       if (r.customType === TASK_RESULT_DELIVERY_TYPE) {

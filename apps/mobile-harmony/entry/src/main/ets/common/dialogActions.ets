@@ -21,6 +21,17 @@ export interface XopcConfirmDialogOptions {
   destructive?: boolean;
 }
 
+export interface XopcHandoffDialogOptions {
+  title: ResourceStr;
+  message: ResourceStr;
+  cancelLabel: ResourceStr;
+  blankLabel: ResourceStr;
+  handoffLabel: ResourceStr;
+  allowHandoff: boolean;
+}
+
+export type XopcHandoffDialogAction = 'handoff' | 'blank' | 'cancel';
+
 export function xopcSheetOptions(preset: XopcSheetPreset, overrides?: XopcSheetOverrides): SheetOptions {
   let height: SheetSize | Length = SheetSize.LARGE;
   let dragBar: boolean = true;
@@ -77,4 +88,37 @@ export function xopcToast(uiContext: UIContext, message: ResourceStr): void {
   try {
     uiContext.getPromptAction().showToast({ message });
   } catch (_) {}
+}
+
+export async function xopcHandoffDialog(
+  uiContext: UIContext,
+  options: XopcHandoffDialogOptions,
+): Promise<XopcHandoffDialogAction> {
+  try {
+    if (options.allowHandoff) {
+      const result = await uiContext.getPromptAction().showDialog({
+        title: options.title,
+        message: options.message,
+        buttons: [
+          { text: options.cancelLabel, color: appThemeColors.secondary },
+          { text: options.blankLabel, color: appThemeColors.foreground },
+          { text: options.handoffLabel, color: appThemeColors.accent },
+        ],
+      });
+      if (result.index === 2) return 'handoff';
+      if (result.index === 1) return 'blank';
+      return 'cancel';
+    }
+    const result = await uiContext.getPromptAction().showDialog({
+      title: options.title,
+      message: options.message,
+      buttons: [
+        { text: options.cancelLabel, color: appThemeColors.secondary },
+        { text: options.blankLabel, color: appThemeColors.accent },
+      ],
+    });
+    return result.index === 1 ? 'blank' : 'cancel';
+  } catch (_) {
+    return 'cancel';
+  }
 }

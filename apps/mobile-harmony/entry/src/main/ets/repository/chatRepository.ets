@@ -13,7 +13,8 @@ import {
   XopcSessionList, XopcSessionItem, XopcHistory, XopcCreateSession,
   XopcRun, XopcAbort, XopcRename, XopcChatAttachment,
   XopcChatModels, XopcChatAgents, XopcAgentConfig, XopcInputState, XopcContextRef,
-  XopcInputResult, XopcExecutionDetail, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse
+  XopcInputResult, XopcExecutionDetail, XopcNextTurnSuggestion, XopcNextTurnSuggestionResponse,
+  XopcSessionHandoffRequest, XopcSessionHandoffResponse, XopcSidebarTaskGroup
 } from '../model/chat';
 import { XopcProjectResult } from '../model/workspace';
 
@@ -251,6 +252,25 @@ export class XopcChatRepository {
     }
     await localSessionStore.save({ conversationId: id, creation, createdAt: new Date().toISOString() }, scope);
     return id;
+  }
+  async handoff(
+    conversationId: string,
+    targetAgentId: string,
+    confirmRestrictedContext: boolean = true,
+  ): Promise<XopcSessionHandoffResponse> {
+    const body: XopcSessionHandoffRequest = {
+      targetAgentId: targetAgentId.trim(),
+      confirmRestrictedContext,
+    };
+    const result = JSON.parse(await gatewaySession.request(
+      '/api/sessions/' + encodeURIComponent(conversationId) + '/handoff',
+      'POST',
+      JSON.stringify(body),
+    )) as XopcSessionHandoffResponse;
+    if (!result.ok || !result.conversationId) {
+      throw new Error('HANDOFF_FAILED');
+    }
+    return result;
   }
   async draft(id: string): Promise<XopcLocalSession | undefined> { return localSessionStore.read(id); }
   async pendingInput(id: string): Promise<XopcSessionCommand | undefined> {
