@@ -47,9 +47,30 @@ import { registerSpeechProvider as registerSpeechProviderInRegistry } from '../v
 import type { SpeechProviderPlugin } from '../voice/tts/speech-provider-types.js';
 import { registerMediaUnderstandingProvider as registerMediaUnderstandingProviderInRegistry } from '../media-understanding/registry.js';
 import type { MediaUnderstandingProvider } from '../media-understanding/types.js';
-import { registerMigration as registerRuntimeMigration } from '../migrations/registry.js';
+import { registerMigration as registerRuntimeMigration, unregisterMigrationsForSource } from '../migrations/registry.js';
 import type { Migration } from '../migrations/types.js';
 import { getProviderRegistry } from '../providers/plugin-registry.js';
+
+const EXTENSION_COMMAND_TIMEOUT_MS = 30_000;
+
+function runCommandWithTimeout<T>(promise: Promise<T>, commandName: string): Promise<T> {
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      rejectPromise(new Error(`Extension command "/${commandName}" timed out after ${EXTENSION_COMMAND_TIMEOUT_MS}ms`));
+    }, EXTENSION_COMMAND_TIMEOUT_MS);
+    timer.unref?.();
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolvePromise(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        rejectPromise(err);
+      },
+    );
+  });
+}
 
 export class ExtensionApiImpl implements ExtensionApi {
   private _tools: Map<string, AgentTool> = new Map();
@@ -89,6 +110,7 @@ export class ExtensionApiImpl implements ExtensionApi {
     this._typedEventBus = new TypedEventBus({
       logger: _logger,
     });
+    this._attachSafeErrorListener();
     
     this._registry = _coreRegistry ?? new ExtensionRegistryImpl();
     this._runtime =
@@ -97,6 +119,14 @@ export class ExtensionApiImpl implements ExtensionApi {
         config: this.config,
         log: this._logger,
       } as ExtensionRuntime);
+  }
+
+  private _attachSafeErrorListener(): void {
+    this._eventBus.on('error', (err: unknown) => {
+      this._logger.error(
+        `Unhandled eventBus error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
   }
 
   get logger(): ExtensionLogger {
@@ -127,6 +157,9 @@ export class ExtensionApiImpl implements ExtensionApi {
   }
 
   registerTool(tool: AgentTool): void {
+    if (!tool?.name?.trim() || typeof tool.execute !== 'function') {
+      throw new Error(`Extension ${this.id} attempted to register an invalid tool definition`);
+    }
     this._assertContract('tools', tool.name);
     if (this._tools.has(tool.name)) {
       this._logger.warn(`Tool ${tool.name} already registered, overwriting`);
@@ -239,15 +272,25 @@ export class ExtensionApiImpl implements ExtensionApi {
           reply: (text: string) => ctx.reply(text),
         };
 
-        const result = await command.handler(args, extensionCtx);
+        try {
+          const result = await runCommandWithTimeout(
+            Promise.resolve().then(() => command.handler(args, extensionCtx)),
+            command.name,
+          );
 
-        if (!result) {
-          return { content: '', success: true };
+          if (!result) {
+            return { content: '', success: true };
+          }
+          return {
+            content: result.content,
+            success: result.success ?? true,
+          };
+        } catch (err) {
+          this._logger.error(
+            `Command /${command.name} failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          throw err;
         }
-        return {
-          content: result.content,
-          success: result.success ?? true,
-        };
       },
     };
 
@@ -474,6 +517,7 @@ export class ExtensionApiImpl implements ExtensionApi {
     this._manifestCommands.clear();
 
     this._registry.removeReloadRegistration(this.id);
+    unregisterMigrationsForSource(`extension:${this.id}`);
 
     for (const adapterId of this._registeredMarketplaceAdapterIds) {
       _unregisterMarketplaceAdapter(adapterId);
@@ -482,8 +526,12 @@ export class ExtensionApiImpl implements ExtensionApi {
 
     for (const cleanup of this._providerCleanup.splice(0).reverse()) cleanup();
 
+    this._tools.clear();
+    this._registeredSpeechProviderIds = [];
+    this._registeredMediaUnderstandingProviderIds = [];
     this._typedEventBus.cleanupAll();
     this._eventBus.removeAllListeners();
+    this._attachSafeErrorListener();
     this._hooks.clear();
     this._typedHooks.clear();
   }

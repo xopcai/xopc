@@ -174,6 +174,17 @@ export class EndpointTaskTargetService {
     return false;
   }
 
+  hasActiveResourcesForEndpoint(endpointId: string): boolean {
+    const target = endpointId.trim();
+    if (!target) return false;
+    for (const byEndpoint of this.resources.values()) {
+      if (byEndpoint.get(target)?.size || byEndpoint.get(DEFAULT_LEASE_SCOPE)?.size) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private assertReleased(key: string, endpointId?: string): void {
     if (this.hasActiveResources(key, endpointId)) {
       throw new Error('TARGET_RESOURCE_BUSY: Close the active device resources before changing target');

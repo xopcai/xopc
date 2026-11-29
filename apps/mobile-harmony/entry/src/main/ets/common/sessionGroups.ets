@@ -37,3 +37,11 @@ export function groupChatSessions(items: XopcSessionItem[], now: Date = new Date
   });
   return groups;
 }
+
+export function secondarySessionAgentName(agentId: string | undefined, defaultAgentId: string, displayName: string): string {
+  const normalizedAgent = (agentId ?? '').trim().toLowerCase();
+  if (!normalizedAgent) return '';
+  const normalizedDefault = defaultAgentId.trim().toLowerCase() || 'main';
+  if (normalizedAgent === normalizedDefault || normalizedAgent === 'main') return '';
+  return displayName.trim();
+}

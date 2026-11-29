@@ -7,7 +7,6 @@ import { createWebSearchTool } from '../agent/tools/web.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { Config } from '../config/schema.js';
-import { listKnowledgeItems } from '../knowledge-memory/index.js';
 import { proactiveDeliveryGovernor } from '../personal-agent/proactivity/delivery-governor.js';
 import { getProactivitySettings, reserveModelCall } from '../personal-agent/proactivity/repository.js';
 import { getPersonalAgent, resolvePersonalOwnerId } from '../personal-agent/repository.js';
@@ -16,11 +15,11 @@ import { completeWithResolvedCredentials } from '../providers/model-call.js';
 import { extractAssistantText, getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { createLogger } from '../utils/logger.js';
-import { readProjectSnapshot, readTaskSnapshot } from './context-probe.js';
+import { collectFollowUpReadOnlyEvidence } from './context-probe.js';
 import {
   findMattersMatchingBinding,
   getMatter,
@@ -225,20 +224,14 @@ export class MatterInvestigatorService {
 
     let searchCount = 0;
     const subscriptionIds = new Set<string>();
-    const projectIds = new Set<string>();
+    const projectIds: string[] = [];
+    const taskIds: string[] = [];
 
     for (const binding of matter.bindings) {
       if (binding.kind === 'task') {
-        const snap = readTaskSnapshot(binding.taskId);
-        if (snap) {
-          evidence.push({ ref: `task:${binding.taskId}`, kind: 'task_state', excerpt: snap.excerpt });
-        }
+        taskIds.push(binding.taskId);
       } else if (binding.kind === 'project') {
-        projectIds.add(binding.projectId);
-        const snap = readProjectSnapshot(binding.projectId);
-        if (snap) {
-          evidence.push({ ref: `project:${binding.projectId}`, kind: 'project_state', excerpt: snap.excerpt });
-        }
+        projectIds.push(binding.projectId);
       } else if (binding.kind === 'web_url') {
         if (this.deps.webWatchProducer) {
           await this.deps.webWatchProducer.checkOne(binding.watchId, matter.ownerId).catch(() => 'error');
@@ -274,74 +267,25 @@ export class MatterInvestigatorService {
       }
     }
 
-    // Pull recent authorized external/local proactive signals relevant to this matter.
-    const db = getSqliteDatabase();
-    const recentSignals = db.prepare(`
-      SELECT id, category, title, summary, provenance_json, state, updated_at
-      FROM proactive_items
-      WHERE owner_id = ?
-        AND category != 'pulse_digest'
-        AND state IN ('ready', 'delivered', 'buffered_digest', 'acted')
-        AND updated_at >= ?
-      ORDER BY updated_at DESC
-      LIMIT 25
-    `).all(matter.ownerId, now - 7 * 86_400_000) as Array<{
-      id: string;
-      category: string;
-      title: string;
-      summary: string;
-      provenance_json: string;
-      state: string;
-      updated_at: number;
-    }>;
-
-    const keywords = `${matter.title} ${matter.goal}`
-      .toLocaleLowerCase()
-      .split(/[\s,，。！？!?：:；;()（）[\]【】/\\\-_·]+/u)
-      .filter(tok => tok.length >= 2)
-      .slice(0, 10);
-
-    const matchedSignals = recentSignals
-      .filter(row => {
-        try {
-          const prov = JSON.parse(row.provenance_json) as { subscriptionId?: string; matchedProjectId?: string };
-          if (prov.subscriptionId && subscriptionIds.has(prov.subscriptionId)) return true;
-          if (prov.matchedProjectId && projectIds.has(prov.matchedProjectId)) return true;
-        } catch {
-          // Ignore malformed provenance JSON.
-        }
-        const text = `${row.title} ${row.summary}`.toLocaleLowerCase();
-        return keywords.some(kw => text.includes(kw));
-      })
-      .slice(0, 4);
-
-    for (const row of matchedSignals) {
+    const sharedItems = collectFollowUpReadOnlyEvidence({
+      ownerId: matter.ownerId,
+      conversationId: matter.conversationId,
+      queryText: `${matter.title} ${matter.goal}`,
+      taskIds,
+      projectIds,
+      subscriptionIds,
+      config,
+      now,
+      maxSignals: 4,
+      maxMemories: 3,
+    });
+    for (const item of sharedItems) {
       evidence.push({
-        ref: `signal:${row.id}`,
-        kind: 'proactive_signal',
-        excerpt: `[${row.category}/${row.state}] ${row.title} — ${row.summary.slice(0, 320)}`,
-        untrusted: true,
+        ref: item.ref,
+        kind: item.kind,
+        excerpt: item.excerpt,
+        ...(item.kind === 'proactive_signal' ? { untrusted: true } : {}),
       });
-    }
-
-    // Pull bounded normal-sensitivity knowledge memory scoped to linked projects or matching keywords.
-    const access = resolveUserContextSessionAccess(config, matter.conversationId);
-    if (config.userContext.enabled && config.userContext.knowledgeMemory.enabled && access.knowledge) {
-      const memories = listKnowledgeItems({ recordClass: 'memory', statuses: ['active'], limit: 15 })
-        .filter(item => item.sensitivity === 'normal')
-        .filter(item => {
-          if (item.scope.type === 'project') return projectIds.has(item.scope.id);
-          const lower = item.content.toLocaleLowerCase();
-          return keywords.some(kw => lower.includes(kw));
-        })
-        .slice(0, 3);
-      for (const mem of memories) {
-        evidence.push({
-          ref: `knowledge:${mem.id}`,
-          kind: 'knowledge_memory',
-          excerpt: mem.content.slice(0, 400),
-        });
-      }
     }
 
     return evidence;
@@ -366,10 +310,13 @@ export class MatterInvestigatorService {
       if (!transcriptId) return null;
 
       const outreachId = randomUUID();
+      const validThreadId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(matter.id)
+        ? matter.id
+        : randomUUID();
       const message = PersonalProactiveMessageSchema.parse({
         version: 1,
         outreachId,
-        threadId: randomUUID(),
+        threadId: validThreadId,
         conversationId: personal.conversationId,
         originTranscriptId: transcriptId,
         text: text.slice(0, 12_000),
@@ -494,12 +441,13 @@ export class MatterInvestigatorService {
 
       if (parsed.decision === 'resolved') {
         const closingText = parsed.message || `「${matter.title}」已完成：${parsed.statusSummary}`;
-        this.deliverPersonalChatMessage(matter, closingText, now);
+        const outreachId = this.deliverPersonalChatMessage(matter, closingText, now) ?? undefined;
         const updated = recordMatterInvestigationOutcome(ownerId, matter.id, {
           status: 'resolved',
           logKind: 'resolved',
           summary: parsed.statusSummary,
           evidenceRefs: parsed.evidenceRefs,
+          outreachId,
           nextCheckAt: null,
           lastError: null,
         }, now);
@@ -512,15 +460,17 @@ export class MatterInvestigatorService {
 
       if (parsed.decision === 'blocked') {
         const shouldNotify = matter.errorNotifiedAt === null;
+        let outreachId: string | undefined;
         if (shouldNotify) {
           const blockedText = parsed.message || `跟进「${matter.title}」暂时受阻：${parsed.statusSummary}`;
-          this.deliverPersonalChatMessage(matter, blockedText, now);
+          outreachId = this.deliverPersonalChatMessage(matter, blockedText, now) ?? undefined;
         }
         const updated = recordMatterInvestigationOutcome(ownerId, matter.id, {
           status: 'active',
           logKind: 'blocked',
           summary: parsed.statusSummary,
           evidenceRefs: parsed.evidenceRefs,
+          outreachId,
           nextCheckAt: computedNextCheck,
           lastError: parsed.statusSummary,
           errorNotifiedAt: shouldNotify ? now : matter.errorNotifiedAt,
@@ -578,12 +528,13 @@ export class MatterInvestigatorService {
         this.deps.onPublishEvent?.('proactive.inbox.updated', { itemId: createdItem.id, state: createdItem.state });
       }
 
+      let deliveredOutreachId: string | undefined;
       if (matter.deliveryPreference !== 'inbox') {
         const chatBody = [
           parsed.message || parsed.statusSummary,
           parsed.preparedDraft ? `\n---\n${parsed.preparedDraft}` : '',
         ].filter(Boolean).join('\n');
-        this.deliverPersonalChatMessage(matter, chatBody, now);
+        deliveredOutreachId = this.deliverPersonalChatMessage(matter, chatBody, now) ?? undefined;
       }
 
       const updated = recordMatterInvestigationOutcome(ownerId, matter.id, {
@@ -593,6 +544,7 @@ export class MatterInvestigatorService {
         evidenceRefs: parsed.evidenceRefs,
         preparedDraft: parsed.preparedDraft,
         inboxItemId,
+        outreachId: deliveredOutreachId,
         nextCheckAt: computedNextCheck,
         lastError: null,
       }, now);

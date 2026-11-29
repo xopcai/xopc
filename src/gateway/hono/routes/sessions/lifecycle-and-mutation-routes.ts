@@ -1,0 +1,442 @@
+import type { Hono } from 'hono';
+
+import type { AuthenticatedRouteDeps } from '../deps.js';
+import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../../security/gateway-scopes.js';
+import { activeExternalTurnReplacements } from '../../../../storage/sqlite/session-turn-replace-repository.js';
+import { isPersonalConversation } from '../../../../personal-agent/repository.js';
+import { deleteMediaUrisNoLongerReferenced } from '../../../../media/session-references.js';
+import { evictEmbeddedSessionRunner } from '../../../../agent/embedded/session-runner.js';
+import {
+  getExternalAgentDriver,
+  getExternalConversationAgent,
+  getSessionTurnCheckpointDiff,
+  hasActiveExternalTurn,
+  hasExternalSessionBinding,
+  restoreSessionTurnCheckpoint,
+  rollbackExternalSession,
+} from '../../../../agent/external/index.js';
+import { computeTranscriptUserRoundDeleteRange } from '../../../../session/user-round-delete.js';
+import {
+  isRuntimeOnlyTranscriptMessage,
+  isTranscriptCompactionEntry,
+} from '../../../../session/session-context-for-llm.js';
+import { loadTranscriptRowsForSession } from '../../../../storage/sqlite/transcript-repository.js';
+import { SessionEnvironmentService } from '../../../../execution-environments/session-environment-service.js';
+import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
+import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
+
+export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
+  const { service } = deps;
+  const environments = new SessionEnvironmentService();
+
+  // GET /api/sessions/:key/export - Export session (must be before /:key)
+  authenticated.get('/api/sessions/:key/export', async (c) => {
+    const key = c.req.param('key');
+    const format = c.req.query('format') as any || 'json';
+    const result = await service.sessions.export(key, format);
+    return c.json(result);
+  });
+
+  // GET /api/sessions/:key - Get single session (must be after /stats and /chat-ids)
+  authenticated.get('/api/sessions/:key', async (c) => {
+    const key = c.req.param('key');
+    const includeRaw = c.req.query('include') ?? '';
+    const includeSet = new Set(
+      includeRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const includeTranscript = includeSet.has('transcript');
+    const includeTranscriptRows = includeSet.has('transcriptRows');
+    const offsetRaw = c.req.query('offset');
+    const limitRaw = c.req.query('limit');
+    const hasPagingQuery = offsetRaw !== undefined || limitRaw !== undefined;
+
+    if (hasPagingQuery) {
+      const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.history');
+      if (blocked) {
+        return blocked;
+      }
+      const parsedOffset = offsetRaw ? Number.parseInt(offsetRaw, 10) : 0;
+      const parsedLimit = limitRaw ? Number.parseInt(limitRaw, 10) : 50;
+      const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
+      const limit = Number.isFinite(parsedLimit) ? Math.min(200, Math.max(1, parsedLimit)) : 50;
+      const result = await service.sessions.getMessagePage(key, {
+        offset,
+        limit,
+        includeTranscriptSummary: includeTranscript,
+        includeTranscriptRows,
+      });
+      if (!result) {
+        return c.json({ error: 'Session not found' }, 404);
+      }
+      return c.json(result);
+    }
+
+    const session = await service.sessions.getSession(key, {
+      includeTranscriptSummary: includeTranscript,
+      includeTranscriptRows,
+    });
+    if (!session) {
+      return c.json({ error: 'Session not found' }, 404);
+    }
+    return c.json({ session });
+  });
+
+  // PATCH /api/sessions/:key - Partial metadata (name, tags, customData); OpenClaw-style patch subset
+  authenticated.patch('/api/sessions/:key', async (c) => {
+    const key = c.req.param('key');
+    const body = await c.req.json().catch(() => ({}));
+    const patch: {
+      name?: string;
+      tags?: string[];
+      replaceTags?: boolean;
+      customData?: Record<string, unknown>;
+    } = {};
+    if (typeof body.name === 'string') {
+      patch.name = body.name;
+    }
+    if (Array.isArray(body.tags)) {
+      patch.tags = body.tags;
+    }
+    if (typeof body.replaceTags === 'boolean') {
+      patch.replaceTags = body.replaceTags;
+    }
+    if (body.customData !== undefined && typeof body.customData === 'object' && body.customData !== null) {
+      if (Object.hasOwn(body.customData, 'automationSetup')) {
+        return c.json({ ok: false, error: 'Automation configuration metadata is managed by the gateway' }, 400);
+      }
+      patch.customData = body.customData as Record<string, unknown>;
+    }
+    let requestedProjectId: string | null | undefined;
+    if ('projectId' in body) {
+      requestedProjectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : null;
+      if (requestedProjectId && !service.projects.get(requestedProjectId)) {
+        return c.json({ ok: false, error: 'Project not found' }, 404);
+      }
+      const currentProjectId = (await service.sessions.getSession(key))?.projectId ?? null;
+      if (requestedProjectId !== currentProjectId) {
+        const external = getExternalConversationAgent(key);
+        if (external) {
+          const driver = getExternalAgentDriver(external.execution.kind);
+          if (hasExternalSessionBinding(key)) {
+            return c.json({ ok: false, error: `Cannot change the project of an active ${driver.label} session. Reset or start a new session instead.` }, 409);
+          }
+        }
+        if (environments.get(key)) {
+          return c.json({
+            ok: false,
+            code: 'execution_environment_active',
+            error: 'Release the session execution environment before changing its project',
+          }, 409);
+        }
+      }
+    }
+    const result = await service.sessions.patch(key, patch);
+    if (result.ok === false) {
+      return c.json({ ok: false, error: result.error }, 404);
+    }
+    deleteBrowserTabBinding(key);
+    if (requestedProjectId !== undefined) {
+      try {
+        if (requestedProjectId) {
+          service.projects.attachSession(key, requestedProjectId);
+        } else {
+          service.projects.detachSession(key);
+        }
+      } catch (error) {
+        return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 404);
+      }
+    }
+
+    const session = await service.sessions.getSession(key);
+    return c.json({ ok: true, session });
+  });
+
+  authenticated.post('/api/sessions/:key/btw', async (c) => {
+    const key = c.req.param('key');
+    const body = await c.req.json().catch(() => ({}));
+    const question = typeof body.question === 'string' ? body.question : '';
+    const result = await service.sessions.btwQuery(key, question);
+    return c.json(result);
+  });
+
+  authenticated.get('/api/sessions/:key/checkpoints/:turnId/diff', async (c) => {
+    const key = c.req.param('key');
+    const turnId = c.req.param('turnId');
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.read')) {
+      return c.json({ ok: false, error: 'Reading workspace checkpoints requires workspace access' }, 403);
+    }
+    try {
+      const payload = await getSessionTurnCheckpointDiff(key, turnId);
+      return c.json({ ok: true, payload });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ ok: false, error: msg }, 400);
+    }
+  });
+
+  authenticated.post('/api/sessions/:key/checkpoints/:turnId/restore', async (c) => {
+    const key = c.req.param('key');
+    const turnId = c.req.param('turnId');
+    if (!hasGatewayScope(getGatewayPrincipal(c).scopes, 'workspace.write')) {
+      return c.json({ ok: false, error: 'Restoring workspace checkpoints requires workspace write access' }, 403);
+    }
+    if (activeExternalTurnReplacements.has(key) || hasActiveExternalTurn(key) || service.getActiveWebchatRunId(key)) {
+      return c.json({ ok: false, error: 'Stop the active run before restoring workspace files' }, 409);
+    }
+    const body = await c.req.json().catch(() => ({})) as { stage?: unknown };
+    const stage = body.stage === 'after' ? 'after' : 'before';
+    try {
+      const result = await restoreSessionTurnCheckpoint(key, turnId, stage);
+      return c.json({ ok: true, payload: result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return c.json({ ok: false, error: msg }, 400);
+    }
+  });
+
+  authenticated.post('/api/sessions/:key/fork', async (c) => {
+    const key = c.req.param('key');
+    const external = getExternalConversationAgent(key);
+    if (external) {
+      const driver = getExternalAgentDriver(external.execution.kind);
+      if (!driver.forkSession) {
+        return c.json({ ok: false, error: `${driver.label} sessions cannot be forked. Start a new session instead.` }, 400);
+      }
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const targetKey = typeof body.targetKey === 'string' ? body.targetKey : '';
+    if (!targetKey.trim()) {
+      return c.json({ ok: false, error: 'targetKey is required' }, 400);
+    }
+    try {
+      const result = await service.sessions.fork(key, targetKey);
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      return c.json({ ok: false, error: errorMessage }, 400);
+    }
+  });
+
+  // POST /api/sessions/:key/fork-at-turn — server-generated chat session fork.
+  authenticated.post('/api/sessions/:key/fork-at-turn', async (c) => {
+    const key = c.req.param('key');
+    const external = getExternalConversationAgent(key);
+    if (external) {
+      const driver = getExternalAgentDriver(external.execution.kind);
+      if (!driver.forkSession) {
+        return c.json({ ok: false, error: `${driver.label} sessions cannot be forked. Start a new session instead.` }, 400);
+      }
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const lastTurnId = typeof body.lastTurnId === 'string' ? body.lastTurnId.trim() : '';
+    if (!lastTurnId) {
+      return c.json({ ok: false, error: 'lastTurnId is required' }, 400);
+    }
+    try {
+      const result = await service.sessions.forkAtTurn(key, lastTurnId);
+      return c.json({ ok: true, ...result }, 201);
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      const status = errorMessage.startsWith('Session not found:') ? 404 : 409;
+      return c.json({ ok: false, error: errorMessage }, status);
+    }
+  });
+
+  authenticated.post('/api/sessions/:key/fork-row', async (c) => {
+    const key = c.req.param('key');
+    const external = getExternalConversationAgent(key);
+    if (external) {
+      const driver = getExternalAgentDriver(external.execution.kind);
+      return c.json({ ok: false, error: `${driver.label} sessions cannot be forked. Start a new session instead.` }, 400);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const targetKey = typeof body.targetKey === 'string' ? body.targetKey : '';
+    const throughRow = typeof body.throughRow === 'number' ? Math.trunc(body.throughRow) : NaN;
+    if (!targetKey.trim()) {
+      return c.json({ ok: false, error: 'targetKey is required' }, 400);
+    }
+    if (!Number.isFinite(throughRow) || throughRow < 1) {
+      return c.json({ ok: false, error: 'throughRow must be a positive integer' }, 400);
+    }
+    try {
+      const result = await service.sessions.forkRows(key, targetKey, { throughRow });
+      return c.json({ ok: true, ...result });
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      return c.json({ ok: false, error: errorMessage }, 400);
+    }
+  });
+
+  // DELETE /api/sessions/:key/messages — atomically delete one visible user turn from raw rows.
+  authenticated.delete('/api/sessions/:key/messages', async (c) => {
+    const key = c.req.param('key');
+    const external = getExternalConversationAgent(key);
+    if (external) {
+      const driver = getExternalAgentDriver(external.execution.kind);
+      if (!driver.rollbackSession) {
+        return c.json({ error: `${driver.label} sessions cannot delete individual turns. Reset or start a new session instead.` }, 400);
+      }
+    }
+    if (service.voiceRealtime?.hasConversation(key)) return c.json({ error: 'End the voice call before editing its history' }, 409);
+    const body = await c.req.json().catch(() => ({}));
+    const userRoundIndex =
+      typeof body.userRoundIndex === 'number' ? body.userRoundIndex : undefined;
+    const steerId = typeof body.steerId === 'string' ? body.steerId.trim() : '';
+    if (steerId && (steerId.length > 128 || body.userRoundIndex !== undefined)) {
+      return c.json({ error: 'Specify one valid message target' }, 400);
+    }
+    const target = steerId ? { steerId } : userRoundIndex;
+    if (target === undefined || (typeof target === 'number' && (!Number.isInteger(target) || target < 0))) {
+      return c.json({ error: 'userRoundIndex must be a non-negative integer' }, 400);
+    }
+
+    if (external) {
+      const driver = getExternalAgentDriver(external.execution.kind);
+      const rows = loadTranscriptRowsForSession(key);
+      const canonicalRows = rows.filter(
+        (row) => !isTranscriptCompactionEntry(row) && !isRuntimeOnlyTranscriptMessage(row),
+      );
+      const range = computeTranscriptUserRoundDeleteRange(canonicalRows, target);
+      if (!range) {
+        return c.json({ error: 'User round index out of range' }, 400);
+      }
+      if (range.startIndex + range.count !== canonicalRows.length) {
+        return c.json({ error: `Only the latest turn can be deleted in ${driver.label} sessions.` }, 400);
+      }
+      try {
+        await rollbackExternalSession(key, 1);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return c.json({ error: msg }, 500);
+      }
+    }
+
+    const result = await service.sessionIndexInstance.deleteUserRound(key, target);
+    if (!result) {
+      return c.json({ error: 'User round index out of range' }, 400);
+    }
+    await deleteMediaUrisNoLongerReferenced({
+      removed: result.removedMessages,
+      remaining: result.remainingMessages,
+    });
+    evictEmbeddedSessionRunner(key, 'gateway_user_round_deleted');
+    service.agentService.evictSessionAgent(key);
+    return c.json({ ok: true, deleted: result.deleted });
+  });
+
+  // POST /api/sessions/:key/reset - Reset session (archive transcript, new session id; keep key + overrides)
+  authenticated.post('/api/sessions/:key/reset', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.reset');
+    if (blocked) {
+      return blocked;
+    }
+    const key = c.req.param('key');
+    if (service.voiceRealtime?.hasConversation(key)) return c.json({ error: 'End the voice call before resetting the session' }, 409);
+    const result = await service.sessions.reset(key);
+    if (result.ok === false) {
+      const status = result.error === 'Session not found' ? 404 : 400;
+      return c.json({ ok: false, error: result.error }, status);
+    }
+    const session = await service.sessions.getSession(key);
+    return c.json({
+      ok: true,
+      reset: true,
+      transcriptId: result.transcriptId,
+      previousTranscriptId: result.previousTranscriptId,
+      session,
+    });
+  });
+
+  // DELETE /api/sessions/:key - Delete session (removes key from index)
+  authenticated.delete('/api/sessions/:key', async (c) => {
+    const key = c.req.param('key');
+    if (isPersonalConversation(key)) return c.json({ ok: false, error: 'Personal AI conversation cannot be deleted here' }, 409);
+    if (service.voiceRealtime?.hasConversation(key)) return c.json({ error: 'End the voice call before deleting the session' }, 409);
+    if (environments.get(key) && service.getActiveWebchatRunId(key)) {
+      return c.json({ ok: false, error: 'Stop the active session run before deleting its environment' }, 409);
+    }
+    const result = await service.sessions.delete(key);
+    if (result.deleted) {
+      deleteBrowserTabBinding(key);
+      await environments.release(key).catch((error) => {
+        sessionsRouteLog.warn({ err: error, conversationId: key }, 'Session deleted but execution environment cleanup failed');
+      });
+    }
+    return c.json(result);
+  });
+
+  // POST /api/sessions/:key/archive - Archive session
+  authenticated.post('/api/sessions/:key/archive', async (c) => {
+    const key = c.req.param('key');
+    const result = await service.sessions.archive(key);
+    return c.json(result);
+  });
+
+  // POST /api/sessions/:key/unarchive - Unarchive session
+  authenticated.post('/api/sessions/:key/unarchive', async (c) => {
+    const key = c.req.param('key');
+    const result = await service.sessions.unarchive(key);
+    return c.json(result);
+  });
+
+  // POST /api/sessions/:key/pin - Pin session
+  authenticated.post('/api/sessions/:key/pin', async (c) => {
+    const key = c.req.param('key');
+    const result = await service.sessions.pin(key);
+    return c.json(result);
+  });
+
+  // POST /api/sessions/:key/unpin - Unpin session
+  authenticated.post('/api/sessions/:key/unpin', async (c) => {
+    const key = c.req.param('key');
+    const result = await service.sessions.unpin(key);
+    return c.json(result);
+  });
+
+  // POST /api/sessions/:key/rename - Rename session
+  authenticated.post('/api/sessions/:key/rename', async (c) => {
+    const key = c.req.param('key');
+
+    const body = await c.req.json();
+    const { name } = body;
+    const result = await service.sessions.rename(key, name);
+    return c.json(result);
+  });
+
+  // ========== Subagent REST API (/api/subagents) ==========
+
+  // GET /api/subagents - List subagent sessions
+  authenticated.get('/api/subagents', async (c) => {
+    const query = c.req.query();
+    const result = await service.sessions.listSubagents({
+      limit: query.limit ? parseInt(query.limit) : undefined,
+      offset: query.offset ? parseInt(query.offset) : undefined,
+    });
+    return c.json(result);
+  });
+
+  // GET /api/subagents/:key - Get subagent session detail
+  authenticated.get('/api/subagents/:key', async (c) => {
+    const key = c.req.param('key');
+
+    const includeRaw = c.req.query('include') ?? '';
+    const includeSet = new Set(
+      includeRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const session = await service.sessions.getSession(key, {
+      includeTranscriptSummary: includeSet.has('transcript'),
+      includeTranscriptRows: includeSet.has('transcriptRows'),
+    });
+    if (!session) {
+      return c.json({ error: 'Subagent session not found' }, 404);
+    }
+    return c.json({ session });
+  });
+}

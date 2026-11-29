@@ -1,0 +1,230 @@
+import type { Hono } from 'hono';
+
+import type { AuthenticatedRouteDeps } from '../deps.js';
+import { getSessionContextSummary } from '../../../session-context-summary.js';
+import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
+import { SessionStatus } from '../../../../session/types.js';
+import {
+  getSidebarLayout,
+  replaceSidebarLayout,
+  SidebarLayoutConflictError,
+  sortBySidebarLayout,
+} from '../../../../storage/sqlite/sidebar-layout-repository.js';
+import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
+import {
+  DEFAULT_SIDEBAR_STALE_DAYS,
+  ensureGatewayReadyForSessions,
+  listAllSidebarProjects,
+  parseOffset,
+  parsePositiveInt,
+} from './shared.js';
+
+export function registerSessionSidebarRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
+  const { service } = deps;
+
+  authenticated.get('/api/sessions/:key/context-summary', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    c.header('Cache-Control', 'no-store');
+    const summary = await getSessionContextSummary(service.currentConfig, c.req.param('key'), getGatewayPrincipal(c).scopes);
+    return summary ? c.json({ summary }) : c.json({ error: 'Session not found' }, 404);
+  });
+
+  authenticated.get('/api/session-runs', (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    return c.json({ ok: true, payload: { runs: service.sessions.listActiveRuns() } });
+  });
+
+  authenticated.get('/api/runtime/quit-impact', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    c.header('Cache-Control', 'no-store');
+    return c.json({ ok: true, payload: await service.sessions.getQuitImpact() });
+  });
+
+  authenticated.get('/api/sidebar/chat-list', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) {
+      return blocked;
+    }
+
+    const projectLimit = parsePositiveInt(c.req.query('projectLimit'), 12, 50);
+    const projectOffset = parseOffset(c.req.query('projectOffset'));
+    const sessionPreviewLimit = parsePositiveInt(c.req.query('sessionPreviewLimit'), 5, 20);
+    const inboxLimit = parsePositiveInt(c.req.query('inboxLimit'), 20, 100);
+    const inboxOffset = parseOffset(c.req.query('inboxOffset'));
+    const staleDays = parsePositiveInt(c.req.query('staleDays'), DEFAULT_SIDEBAR_STALE_DAYS, 3650);
+    const updatedAfter = Date.now() - staleDays * 24 * 60 * 60 * 1000;
+    const includeConversationId = c.req.query('includeConversationId')?.trim() || undefined;
+
+    const allProjectItems = listAllSidebarProjects(service, {
+      updatedAfter,
+      includePinned: true,
+      includeConversationId,
+    });
+    const projectLayout = getSidebarLayout('projects');
+    const orderedProjects = sortBySidebarLayout(allProjectItems, projectLayout, (project) => project.id);
+    const projects = {
+      items: orderedProjects.slice(projectOffset, projectOffset + projectLimit),
+      total: orderedProjects.length,
+      limit: projectLimit,
+      offset: projectOffset,
+      hasMore: projectOffset + projectLimit < orderedProjects.length,
+    };
+    const projectItems = await Promise.all(
+      projects.items.map(async (project) => {
+        const sessionLayout = getSidebarLayout(`project:${project.id}`);
+        const allSessions = await service.sessions.listSessions({
+          projectId: project.id,
+          limit: 5000,
+          offset: 0,
+          updatedAfter,
+          includePinned: true,
+          includeConversationId,
+          rootConversationsOnly: true,
+          excludeAutomationRuns: true,
+          sortBy: 'updatedAt',
+          sortOrder: 'desc',
+        });
+        const orderedSessions = sortBySidebarLayout(allSessions.items, sessionLayout, (session) => session.key);
+        const sessions = orderedSessions.slice(0, sessionPreviewLimit);
+        return {
+          project,
+          sessions,
+          sessionTotal: allSessions.total,
+          sessionHasMore: sessionPreviewLimit < allSessions.total,
+        };
+      }),
+    );
+    const inboxLayout = getSidebarLayout('inbox');
+    const allInbox = await service.sessions.listSessions({
+      unassigned: true,
+      limit: 5000,
+      offset: 0,
+      updatedAfter,
+      includePinned: true,
+      includeConversationId,
+      rootConversationsOnly: true,
+      excludeAutomationRuns: true,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+    });
+    const orderedInbox = sortBySidebarLayout(allInbox.items, inboxLayout, (session) => session.key);
+    const inbox = {
+      ...allInbox,
+      items: orderedInbox.slice(inboxOffset, inboxOffset + inboxLimit),
+      limit: inboxLimit,
+      offset: inboxOffset,
+      hasMore: inboxOffset + inboxLimit < allInbox.total,
+    };
+    const pinnedLayout = getSidebarLayout('pinned');
+    const pinnedResult = await service.sessions.listSessions({
+      status: SessionStatus.PINNED,
+      limit: 5000,
+      offset: 0,
+      updatedAfter,
+      includePinned: true,
+      includeConversationId,
+      rootConversationsOnly: true,
+      excludeAutomationRuns: true,
+      sortBy: 'updatedAt',
+      sortOrder: 'desc',
+    });
+    const pinned = sortBySidebarLayout(pinnedResult.items, pinnedLayout, (session) => session.key);
+    const layouts = Object.fromEntries([
+      projectLayout,
+      inboxLayout,
+      pinnedLayout,
+      ...projects.items.map((project) => getSidebarLayout(`project:${project.id}`)),
+    ].map((layout) => [layout.containerId, { itemIds: layout.itemIds, revision: layout.revision }]));
+
+    const parentIds = [
+      ...projectItems.flatMap((entry) => entry.sessions.map((session) => session.key)),
+      ...inbox.items.map((session) => session.key),
+      ...pinned.map((session) => session.key),
+    ];
+    return c.json({
+      ok: true,
+      projects: {
+        items: projectItems,
+        total: projects.total,
+        limit: projects.limit,
+        offset: projects.offset,
+        hasMore: projects.hasMore,
+      },
+      inbox,
+      pinned,
+      layouts,
+      childrenByConversationId: listSidebarTaskGroups(parentIds),
+    });
+  });
+
+  authenticated.put('/api/sidebar/layouts/:containerId', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    const containerId = decodeURIComponent(c.req.param('containerId'));
+    if (containerId !== 'projects' && containerId !== 'pinned' && containerId !== 'inbox' && !containerId.startsWith('project:')) {
+      return c.json({ ok: false, error: 'Invalid sidebar container' }, 400);
+    }
+    const body = await c.req.json().catch(() => ({})) as { itemIds?: unknown; expectedRevision?: unknown };
+    if (!Array.isArray(body.itemIds) || body.itemIds.length > 5000 || body.itemIds.some((id) => typeof id !== 'string' || !id.trim())) {
+      return c.json({ ok: false, error: 'itemIds must be an array of non-empty strings' }, 400);
+    }
+    if (!Number.isInteger(body.expectedRevision) || (body.expectedRevision as number) < 0) {
+      return c.json({ ok: false, error: 'expectedRevision must be a non-negative integer' }, 400);
+    }
+    const itemIds = [...new Set(body.itemIds as string[])];
+    if (itemIds.length !== body.itemIds.length) {
+      return c.json({ ok: false, error: 'itemIds must be unique' }, 400);
+    }
+
+    let completeItemIds: string[] = itemIds;
+    if (containerId === 'projects') {
+      if (itemIds.some((id) => !service.projects.get(id))) {
+        return c.json({ ok: false, error: 'Project not found' }, 404);
+      }
+      const allIds = listAllSidebarProjects(service).map((project) => project.id);
+      completeItemIds = [...itemIds, ...allIds.filter((id) => !itemIds.includes(id))];
+    } else {
+      const projectId = containerId.startsWith('project:') ? containerId.slice('project:'.length) : undefined;
+      if (projectId && !service.projects.get(projectId)) {
+        return c.json({ ok: false, error: 'Project not found' }, 404);
+      }
+      const sessions = await Promise.all(itemIds.map((id) => service.sessions.getSession(id)));
+      const invalid = sessions.some((session) => {
+        if (!session || session.status === 'archived') return true;
+        if (containerId === 'pinned') return session.status !== 'pinned';
+        if (session.status === 'pinned') return true;
+        if (containerId === 'inbox') return Boolean(session.projectId);
+        return session.projectId !== projectId;
+      });
+      if (invalid) return c.json({ ok: false, error: 'Sidebar item does not belong to the container' }, 409);
+      const all = await service.sessions.listSessions({
+        ...(containerId === 'pinned'
+          ? { status: SessionStatus.PINNED }
+          : containerId === 'inbox'
+            ? { unassigned: true, excludeArchived: true }
+            : { projectId, excludeArchived: true }),
+        limit: 5000,
+        offset: 0,
+        sortBy: 'updatedAt',
+        sortOrder: 'desc',
+      });
+      const eligibleIds = all.items
+        .filter((session) => containerId === 'pinned' || session.status !== SessionStatus.PINNED)
+        .map((session) => session.key);
+      completeItemIds = [...itemIds, ...eligibleIds.filter((id) => !itemIds.includes(id))];
+    }
+
+    try {
+      const layout = replaceSidebarLayout(containerId, completeItemIds, body.expectedRevision as number);
+      return c.json({ ok: true, layout });
+    } catch (error) {
+      if (error instanceof SidebarLayoutConflictError) {
+        return c.json({ ok: false, error: error.message, layout: error.current }, 409);
+      }
+      throw error;
+    }
+  });
+}

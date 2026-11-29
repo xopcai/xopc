@@ -249,7 +249,7 @@ export class LocalAppService {
       const marker = this.recoveryMarker(id);
       const app = this.store.get(id);
       if (!app) throw new Error(`Pending local app recovery has no database record: ${id}`);
-      if (!/^[a-zA-Z0-9-]+$/.test(app.extensionId)) throw new Error('Invalid local app extension id');
+      if (!/^local-[\p{L}\p{N}-]+$/u.test(app.extensionId)) throw new Error('Invalid local app extension id');
       const extensionsDir = resolveExtensionsDir();
       mkdirSync(extensionsDir, { recursive: true });
       const target = join(extensionsDir, app.extensionId);

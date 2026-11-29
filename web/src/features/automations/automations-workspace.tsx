@@ -1,270 +1,78 @@
-import { AutomationExecutionPanel } from './automation-execution-panel';
-import { AutomationNavigation } from './automation-navigation';
-import { AutomationSplitLayout } from './automation-split-layout';
-import { AutomationConversation } from './automation-conversation';
-import { isCompletedOneTimeTask } from './automation-display';
-import { AutomationDeliveryStatus } from './automation-delivery-status';
-import { AutomationListToolbar } from './automation-list-toolbar';
-import { AutomationContinueButton, AutomationEditDialog } from './automation-task-card';
-import { AutomationDiscovery } from './automation-discovery';
-import { AutomationAssigneeSelect } from './automation-assignee-select';
-import { scheduledRunPreview, SchedulePreview } from './schedule-preview';
-import { FormField as Field } from '@/components/ui/form-field';
-import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
 import * as Dialog from '@radix-ui/react-dialog';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import { CircleAlert, Plus, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  Activity,
-  CalendarClock,
-  ChevronDown,
-  ChevronRight,
-  CheckCircle2,
-  CircleAlert,
-  GitBranch,
-  ListTree,
-  MessageCircle,
-  MoreHorizontal,
-  Pause,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Trash2,
-  X,
-  Zap,
-} from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import useSWR, { mutate as revalidate } from 'swr';
 
-import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { Button } from '@/components/ui/button';
-import { MarkdownView } from '@/components/markdown/markdown-view';
 import { RefreshButton } from '@/components/ui/refresh-button';
-import { Skeleton } from '@/components/ui/skeleton';
-import { TimePicker } from '@/components/ui/time-picker';
-import { DateTimePicker } from '@/components/ui/date-time-picker';
-import { AiTextAssistButton } from '@/features/ai-assist/ai-text-assist-button';
-import { fetchChatAgents, type ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
-import { ModelSelector } from '@/features/chat/model/model-selector';
-import { fetchProjects, type Project } from '@/features/projects/api';
-import { messages, type MessageBundle } from '@/i18n/messages';
+import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import { fetchProjects } from '@/features/projects/api';
+import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
-import type { StoredLanguage } from '@/lib/storage';
-import { RoutineAutomationDetails } from '@/features/tasks/routine-panel';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
+
+import { AutomationActivityView } from './automation-activity-view';
 import {
   automationApi,
   type Automation,
-  type AutomationAction,
+  type AutomationConversationMode,
   type AutomationDraft,
+  type AutomationNotificationPolicy,
   type AutomationRepairDraft,
   type AutomationRun,
-  type AutomationRunEvent,
-  type AutomationSafetyMode,
-  type AutomationConversationMode,
-  type AutomationNotificationPolicy,
-  type AutomationTaskOption,
 } from './automation-api';
-import { isSystemManagedAutomation } from './automation-management';
-import { Select, SelectOption } from '@/components/ui/popover-select';
+import { AutomationConversation } from './automation-conversation';
+import { AutomationDetails } from './automation-details-panel';
+import { AutomationDiscovery } from './automation-discovery';
 import {
   automationIntervalMs,
-  automationLastRunLabel,
-  automationNextRunLabel,
   automationTriggerLabel,
-  convertAutomationIntervalValue,
-  formatAutomationDateTime,
-  formatAutomationDuration,
-  formatAutomationInterval,
-  formatAutomationRelativeDateTime,
-  type AutomationIntervalUnit,
+  isCompletedOneTimeTask,
 } from './automation-display';
+import { DraftPanel } from './automation-draft-panel';
+import { AutomationForm, ManagedScheduleForm } from './automation-editor-form';
+import { AutomationExecutionPanel } from './automation-execution-panel';
 import {
   buildAutomationEditInput,
   buildInput,
   formFromAutomation,
   initialForm,
-  INTERVAL_PRESETS,
   payloadMatchIsValid,
-  type ActionMode,
   type FormState,
-  type TriggerMode,
 } from './automation-form';
-
-import { automationScenarios, type AutomationTemplate } from './automation-scenarios';
+import { AutomationListToolbar } from './automation-list-toolbar';
+import { isSystemManagedAutomation } from './automation-management';
+import { AutomationNavigation } from './automation-navigation';
 import { AutomationQuickCreate } from './automation-quick-create';
 import {
   automationExecutionIssueMarker,
   automationHasExecutionIssue,
-  automationRunFailureSummary,
 } from './automation-result-state';
+import { RunDiagnosticsPanel } from './automation-run-diagnostics-panel';
+import { automationScenarios, type AutomationTemplate } from './automation-scenarios';
+import { AutomationSplitLayout } from './automation-split-layout';
+import { AutomationEditDialog } from './automation-task-card';
+import {
+  automationTaskSummary,
+  DISMISSED_EXECUTION_ISSUES_STORAGE_KEY,
+  isActiveRun,
+  readDismissedExecutionIssues,
+  sortRunsForOperations,
+  visibleAutomationDescription,
+} from './automation-workspace-helpers';
+import type {
+  AutomationFilter,
+  AutomationOwnership,
+  AutomationSourceFilter,
+  AutomationsWorkspaceProps,
+  CreateMode,
+} from './automation-workspace.types';
+import { AutomationsPageSkeleton } from './automations-page-skeleton';
+import { SchedulePreview, scheduledRunPreview } from './schedule-preview';
 
-type CreateMode = 'blank' | 'draft' | 'quick';
-type AutomationFilter = 'all' | 'active' | 'paused' | 'completed' | 'running' | 'attention';
-type AutomationOwnership = 'user' | 'system';
-type AutomationSourceFilter = 'all' | AutomationAction['kind'];
-type AutomationsMessages = MessageBundle['automations'];
-type CronMessages = MessageBundle['cron'];
-type RunEventLabels = AutomationsMessages['events'];
-
-const DISMISSED_EXECUTION_ISSUES_STORAGE_KEY = 'xopc.automations.dismissedExecutionIssues';
-
-function readDismissedExecutionIssues(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(DISMISSED_EXECUTION_ISSUES_STORAGE_KEY) ?? '{}');
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return Object.fromEntries(
-      Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-    );
-  } catch {
-    return {};
-  }
-}
-
-function formatDate(ms: number | undefined, labels: AutomationsMessages, language: StoredLanguage): string {
-  if (!ms) return labels.never;
-  return formatAutomationDateTime(ms, language);
-}
-
-function actionLabel(action: AutomationAction, labels: AutomationsMessages): string {
-  if (action.kind === 'routine') return `Routine · v${action.version}`;
-  if (action.kind === 'system') {
-    if (action.capability === 'home.advisor.refresh') return 'Home AI suggestions refresh';
-    if (action.capability === 'memory.temporal_sweep') return 'Memory temporal sweep';
-    if (action.capability === 'memory.daily_reconciliation') return 'Memory daily reconciliation';
-    return 'Memory weekly knowledge maintenance';
-  }
-
-  if (action.kind === 'task_command') return labels.action.taskWithId.replace('{id}', action.taskId);
-  return action.agentId ? labels.action.agentWithId.replace('{id}', action.agentId) : labels.action.agent;
-}
-
-function actionModeLabel(mode: ActionMode, labels: AutomationsMessages): string {
-
-  if (mode === 'task_command') return labels.action.runTask;
-  return labels.action.runAgent;
-}
-
-function safetyMode(automation: Automation): AutomationSafetyMode {
-  return automation.safety?.mode ?? 'auto_apply';
-}
-
-function statusClass(status?: AutomationRun['status']) {
-  if (status === 'succeeded') return 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-  if (status === 'failed' || status === 'timeout') return 'bg-red-500/10 text-red-700 dark:text-red-300';
-  if (status === 'running' || status === 'queued' || status === 'cancelling') return 'bg-blue-500/10 text-blue-700 dark:text-blue-300';
-  return 'bg-surface-hover text-fg-muted';
-}
-
-function formatDuration(ms: number | undefined, labels: AutomationsMessages): string {
-  if (ms == null) return labels.never;
-  if (ms < 1000) return `${ms}ms`;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${seconds % 60}s`;
-}
-
-function isActiveRun(run: AutomationRun): boolean {
-  return run.status === 'running' || run.status === 'queued' || run.status === 'cancelling';
-}
-
-function needsAttention(run: AutomationRun): boolean {
-  return run.status === 'failed' || run.status === 'timeout';
-}
-
-function automationTaskSummary(automation: Automation, labels: AutomationsMessages): string {
-  if (automation.action.kind === 'system') return actionLabel(automation.action, labels);
-  if (automation.action.kind === 'agent') return automation.action.instruction;
-
-  if (automation.action.kind === 'task_command') return actionLabel(automation.action, labels);
-  return actionLabel(automation.action, labels);
-}
-
-function visibleAutomationDescription(automation: Automation): string {
-  return automation.description?.trim() ?? '';
-}
-
-function runSortWeight(run: AutomationRun): number {
-  if (isActiveRun(run)) return 0;
-  if (needsAttention(run)) return 1;
-  if (run.status === 'succeeded') return 2;
-  return 3;
-}
-
-function sortRunsForOperations(runs: AutomationRun[]): AutomationRun[] {
-  return [...runs].sort((a, b) => {
-    const weight = runSortWeight(a) - runSortWeight(b);
-    if (weight !== 0) return weight;
-    return b.createdAtMs - a.createdAtMs;
-  });
-}
-
-function AutomationsPageSkeleton() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4" aria-hidden="true">
-      <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-edge-subtle bg-edge-subtle xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="flex min-h-12 items-center gap-2.5 bg-surface-base px-3 py-2.5">
-              <Skeleton className="size-4 rounded-full" />
-              <Skeleton className="h-3 w-14" />
-              <Skeleton className="ml-auto h-4 w-10" />
-            </div>
-          ))}
-      </section>
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <section className="rounded-xl bg-surface-inset p-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 space-y-2">
-              <Skeleton className="h-4 w-36" />
-              <Skeleton className="h-3 w-56 max-w-full" />
-            </div>
-            <Skeleton className="h-7 w-20 rounded-full" />
-          </div>
-          <div className="mt-4 grid gap-2">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="rounded-lg p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Skeleton className="size-4 rounded-full" />
-                      <Skeleton className="h-4 w-32" />
-                      <Skeleton className="h-5 w-20 rounded-full" />
-                    </div>
-                    <Skeleton className="mt-3 h-4 w-full" />
-                    <Skeleton className="mt-2 h-4 w-3/5" />
-                  </div>
-                  <Skeleton className="h-8 w-24 rounded-md" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-        <section className="hidden rounded-xl border border-edge-subtle p-4 xl:block">
-          <Skeleton className="h-4 w-32" />
-          <Skeleton className="mt-4 h-24 rounded-lg" />
-          <div className="mt-4 grid gap-2">
-            <Skeleton className="h-12 rounded-lg" />
-            <Skeleton className="h-12 rounded-lg" />
-            <Skeleton className="h-12 rounded-lg" />
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-}
-
-export type AutomationsWorkspaceProps = {
-  projectId?: string;
-  embedded?: boolean;
-  title?: string;
-  subtitle?: string;
-};
+export type { AutomationsWorkspaceProps } from './automation-workspace.types';
 
 export function AutomationsWorkspace({
   projectId,
@@ -448,7 +256,9 @@ export function AutomationsWorkspace({
     [projectIdParam, runs, systemRuns],
   );
   const selectedRun = useMemo(
-    () => exactRunSwr.data?.run?.id === selectedRunId ? exactRunSwr.data.run : availableRuns.find((run) => run.id === selectedRunId) ?? selectedRunsSwr.data?.runs.find((run) => run.id === selectedRunId) ?? null,
+    () => exactRunSwr.data?.run?.id === selectedRunId
+      ? exactRunSwr.data.run
+      : availableRuns.find((run) => run.id === selectedRunId) ?? selectedRunsSwr.data?.runs.find((run) => run.id === selectedRunId) ?? null,
     [availableRuns, selectedRunId, selectedRunsSwr.data, exactRunSwr.data],
   );
   const selectedAutomation = useMemo(
@@ -510,14 +320,18 @@ export function AutomationsWorkspace({
   const baseFormCanSubmit = managedTriggerEdit
     ? managedTriggerValid
     : Boolean(form.name.trim()) &&
-    (form.triggerMode !== 'once' || (Number.isFinite(new Date(form.onceAt).getTime()) && (Boolean(editingAutomation) || new Date(form.onceAt).getTime() > Date.now()))) &&
-    (!['daily', 'weekly'].includes(form.triggerMode) || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(form.time)) &&
-    (form.triggerMode !== 'event' || (Boolean(form.eventType.trim()) && payloadMatchIsValid(form.eventPayloadMatch))) &&
-    (form.actionMode === 'task_command'
-          ? Boolean(form.taskId.trim() && form.agentId.trim())
+      (form.triggerMode !== 'once' || (Number.isFinite(new Date(form.onceAt).getTime()) && (Boolean(editingAutomation) || new Date(form.onceAt).getTime() > Date.now()))) &&
+      (!['daily', 'weekly'].includes(form.triggerMode) || /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(form.time)) &&
+      (form.triggerMode !== 'event' || (Boolean(form.eventType.trim()) && payloadMatchIsValid(form.eventPayloadMatch))) &&
+      (form.actionMode === 'task_command'
+        ? Boolean(form.taskId.trim() && form.agentId.trim())
         : Boolean(form.instruction.trim()));
   let scheduleValid = true;
-  try { if (['daily', 'weekly', 'cron'].includes(form.triggerMode)) scheduledRunPreview(form); } catch { scheduleValid = false; }
+  try {
+    if (['daily', 'weekly', 'cron'].includes(form.triggerMode)) scheduledRunPreview(form);
+  } catch {
+    scheduleValid = false;
+  }
   const formCanSubmit = baseFormCanSubmit && scheduleValid;
   const templates = useMemo(() => automationScenarios(labels), [labels]);
   const executionIssues = useMemo(
@@ -564,11 +378,11 @@ export function AutomationsWorkspace({
       globalRunsSwr.mutate(),
       selectedRunsSwr.mutate(),
       runEventsSwr.mutate(),
-      revalidate(key => Array.isArray(key) && key[0] === 'automation-navigation-runs'),
+      revalidate((key) => Array.isArray(key) && key[0] === 'automation-navigation-runs'),
     ]);
   }, [automationsSwr.mutate, globalAutomationsSwr.mutate, globalRunsSwr.mutate, runEventsSwr.mutate, runsSwr.mutate, selectedRunsSwr.mutate]);
 
-  const selectProject = useCallback((projectId: string) => {
+  const selectProject = useCallback((nextProjectId: string) => {
     if (projectLocked) {
       setSelectedAutomationId(null);
       setSelectedRunId(null);
@@ -576,7 +390,7 @@ export function AutomationsWorkspace({
     }
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
-      if (projectId) next.set('projectId', projectId);
+      if (nextProjectId) next.set('projectId', nextProjectId);
       else next.delete('projectId');
       next.delete('automation');
       next.delete('run');
@@ -652,17 +466,20 @@ export function AutomationsWorkspace({
     try {
       await reload();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setRefreshBusy(false);
     }
-  }, [labels.feedback.actionFailed, reload]);
+  }, [reload]);
 
   useEffect(() => {
     const automation = availableAutomations.find((item) => item.id === automationParam);
     if (!automation || !isSystemManagedAutomation(automation) || ownership === 'system') return;
-    setSearchParams((previous) => { const next = new URLSearchParams(previous); next.set('ownership', 'system'); return next; }, { replace: true });
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set('ownership', 'system');
+      return next;
+    }, { replace: true });
   }, [automationParam, availableAutomations, ownership, setSearchParams]);
 
   useEffect(() => {
@@ -723,9 +540,12 @@ export function AutomationsWorkspace({
     const readAtMs = Date.now();
     void runsSwr.mutate((current) => current ? {
       ...current,
-      runs: current.runs.map((run) => run.id === runId ? { ...run, readAtMs } : run),
+      runs: current.runs.map((item) => item.id === runId ? { ...item, readAtMs } : item),
     } : current, false);
-    void selectedRunsSwr.mutate((current) => current ? { ...current, runs: current.runs.map((item) => item.id === runId ? { ...item, readAtMs } : item) } : current, false);
+    void selectedRunsSwr.mutate((current) => current ? {
+      ...current,
+      runs: current.runs.map((item) => item.id === runId ? { ...item, readAtMs } : item),
+    } : current, false);
     void automationApi.markRunRead(runId).catch((err) => {
       setError(err instanceof Error ? err.message : String(err));
       void runsSwr.mutate();
@@ -748,7 +568,7 @@ export function AutomationsWorkspace({
     setSelectedAutomationId(automationId);
     setSelectedRunId(null);
     setRunDetailOpen(false);
-    setSearchParams(previous => {
+    setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set('automation', automationId);
       for (const key of ['new', 'setupChat', 'chatDraft', 'run', 'view']) next.delete(key);
@@ -758,9 +578,11 @@ export function AutomationsWorkspace({
 
   const openExecution = useCallback((run: AutomationRun) => {
     setRunDetailOpen(false);
-    setSearchParams(previous => {
+    setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
-      next.set('automation', run.automationId); next.set('run', run.id); next.set('view', 'execution');
+      next.set('automation', run.automationId);
+      next.set('run', run.id);
+      next.set('view', 'execution');
       for (const key of ['new', 'setupChat', 'chatDraft']) next.delete(key);
       return next;
     });
@@ -779,6 +601,21 @@ export function AutomationsWorkspace({
     setRepairDraft(null);
     setRepairApproved(false);
   }, [selectedRunId]);
+
+  async function mutateAutomation(actionKey: string, action: () => Promise<unknown>): Promise<boolean> {
+    setError(null);
+    setBusyAction(actionKey);
+    try {
+      await action();
+      await reload();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   async function submitForm() {
     setError(null);
@@ -801,8 +638,7 @@ export function AutomationsWorkspace({
         setEditingDraft(false);
         setCreateMode('draft');
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setError(message);
+        setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusyAction(null);
       }
@@ -833,32 +669,21 @@ export function AutomationsWorkspace({
       setCreateOpen(false);
       setSearchParams((previous) => {
         const next = new URLSearchParams(previous);
-        next.delete('status'); next.delete('q'); next.delete('run'); next.delete('new');
+        next.delete('status');
+        next.delete('q');
+        next.delete('run');
+        next.delete('new');
         next.set('automation', automation.id);
-        if (!projectLocked) { if (automation.projectId) next.set('projectId', automation.projectId); else next.delete('projectId'); }
+        if (!projectLocked) {
+          if (automation.projectId) next.set('projectId', automation.projectId);
+          else next.delete('projectId');
+        }
         return next;
       });
       await reload();
       setSelectedAutomationId(automation.id);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function mutateAutomation(actionKey: string, action: () => Promise<unknown>): Promise<boolean> {
-    setError(null);
-    setBusyAction(actionKey);
-    try {
-      await action();
-      await reload();
-      return true;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(message);
-      return false;
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusyAction(null);
     }
@@ -1015,96 +840,166 @@ export function AutomationsWorkspace({
               onSelectRun={selectRun}
             />
           )
-        ) : <>
-        {!initialLoading && hasUndismissedExecutionIssues && ownership === 'user' ? (
-          <div className="flex items-center rounded-lg border border-red-500/20 bg-red-500/5">
-            <button type="button" onClick={() => setFilter('attention')} className="flex min-w-0 flex-1 items-center gap-3 rounded-l-lg px-4 py-3 text-left focus-visible:ring-2 focus-visible:ring-accent">
-              <CircleAlert className="size-4 shrink-0 text-red-700 dark:text-red-300" aria-hidden />
-              <span className="min-w-0 text-sm text-fg"><span className="font-medium">{labels.experience.executionIssues} · {executionIssues.length}</span><span className="ml-2 text-fg-muted">{labels.experience.issuesDescription}</span></span>
-            </button>
-            <button
-              type="button"
-              onClick={dismissExecutionIssues}
-              className="mr-2 rounded-md p-2 text-fg-muted hover:bg-red-500/10 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
-              aria-label={labels.close}
-              title={labels.close}
-            >
-              <X className="size-4" aria-hidden />
-            </button>
-          </div>
-        ) : null}
-        {initialLoading ? (
-          <AutomationsPageSkeleton />
         ) : (
-          <AutomationSplitLayout language={language} busy={scopeLoading}>
-            <aside className={cn('max-h-[28vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface-inset md:flex md:h-full md:max-h-none', executionView ? 'hidden' : 'flex')}>
-              <div className="shrink-0 p-3">
-                <AutomationListToolbar language={language} labels={labels} filter={filter} ownership={ownership} source={sourceFilter}
-                  projectId={projectIdParam} projects={projects} projectLocked={projectLocked} query={searchQuery}
-                  unreadCount={ownership === 'user' ? unreadRunCount : 0} markReadBusy={busyAction === 'runs:read-all'}
-                  onFilter={setFilter} onOwnership={setOwnership} onSource={setSourceFilter} onProject={selectProject} onQuery={setSearchQuery}
-                  onClear={() => { clearListFilters(); setOwnership('user'); if (!projectLocked) selectProject(''); }} onMarkAllRead={() => void markAllRead()} />
-                <button type="button" onClick={() => setSimpleCreateOpen(true)} className="mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-fg hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"><Plus className="size-4" aria-hidden />{language === 'zh' ? '新建任务' : 'New task'}</button>
+          <>
+            {!initialLoading && hasUndismissedExecutionIssues && ownership === 'user' ? (
+              <div className="flex items-center rounded-lg border border-red-500/20 bg-red-500/5">
+                <button type="button" onClick={() => setFilter('attention')} className="flex min-w-0 flex-1 items-center gap-3 rounded-l-lg px-4 py-3 text-left focus-visible:ring-2 focus-visible:ring-accent">
+                  <CircleAlert className="size-4 shrink-0 text-red-700 dark:text-red-300" aria-hidden />
+                  <span className="min-w-0 text-sm text-fg">
+                    <span className="font-medium">{labels.experience.executionIssues} · {executionIssues.length}</span>
+                    <span className="ml-2 text-fg-muted">{labels.experience.issuesDescription}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissExecutionIssues}
+                  className="mr-2 rounded-md p-2 text-fg-muted hover:bg-red-500/10 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
+                  aria-label={labels.close}
+                  title={labels.close}
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
               </div>
-              {automationParam && !filteredAutomations.some(item => item.id === automationParam) ? <p role="status" className="px-3 pb-2 text-xs text-fg-muted">{language === 'zh' ? '当前自动化不在筛选结果中。' : 'The selected automation is outside these filters.'}<button type="button" className="ml-1 text-accent-fg underline" onClick={clearListFilters}>{language === 'zh' ? '清除筛选' : 'Clear filters'}</button></p> : null}
-              <AutomationNavigation
-                automations={filteredAutomations}
-                runs={ownershipRuns}
-                labels={labels}
-                cronLabels={cronLabels}
-                language={language}
-                selectedAutomationId={newTaskView ? null : selectedAutomationId}
-                selectedRunId={executionView ? runParam : undefined}
-                selectedRun={executionView ? selectedRun : null}
-                projectId={projectIdParam || undefined}
-                executionSummaries={(ownership === 'system' && projectIdParam ? globalAutomationsSwr.data : automationsSwr.data)?.executionSummaries}
-                onSelectRun={openExecution}
-                onOpenDetails={openAutomationDetails}
-                busy={busyAction !== null} onEdit={openAutomationEditor} onAction={mutateAutomation}
-              />
-            </aside>
-            {executionView && automationParam ? (
-              <AutomationExecutionPanel key={`${automationParam}:${runParam}`} automationId={automationParam} runId={runParam} projectId={projectIdParam || undefined} language={language}
-                onBack={() => openAutomationDetails(automationParam)} onDetails={() => setRunDetailOpen(true)}
-                onConfigure={run => { void automationApi.openConfiguration({ automationId: run.automationId, runId: run.id }).then(({ conversationId }) => {
-                  setRunDetailOpen(false);
-                  setSearchParams(previous => { const next = new URLSearchParams(previous); next.set('automation', run.automationId); next.set('setupChat', conversationId); next.delete('run'); next.delete('view'); return next; });
-                }).catch(err => setError(err instanceof Error ? err.message : String(err))); }} />
-            ) : !newTaskView && selectedAutomation && !selectedAutomation.management && selectedAutomation.action.kind !== 'system' ? (
-              <AutomationConversation key={selectedAutomation.id} automation={selectedAutomation} conversationId={setupChat} runs={selectedAutomationRuns} language={language} onSelectRun={selectRun} />
-            ) : setupChat ? (
-              <AutomationConversation key={setupChat} conversationId={setupChat} runs={[]} language={language} onSelectRun={selectRun} onConfigured={openAutomationDetails} />
-            ) : !newTaskView && selectedAutomation ? (
-              <AutomationDetails
-                key={selectedAutomation.id}
-                automation={selectedAutomation}
-                runs={selectedAutomationRuns}
-                runsLoading={selectedRunsSwr.isLoading}
-                runsError={selectedRunsSwr.error ? labels.feedback.actionFailed : undefined}
-                labels={labels}
-                cronLabels={cronLabels}
-                language={language}
-                projects={projects}
-                agentOptions={agentOptions}
-                defaultAgentId={chatAgentsSwr.data?.defaultId}
-                busyAction={busyAction}
-                onEdit={openAutomationEditor}
-                onSelectRun={selectRun}
-                onAction={mutateAutomation}
-              />
+            ) : null}
+            {initialLoading ? (
+              <AutomationsPageSkeleton />
             ) : (
-              <div className="min-h-0 overflow-y-auto"><AutomationDiscovery key={projectIdParam} language={language} projectId={projectIdParam} onOpenConversation={href => {
-                const target = new URL(href, window.location.origin);
-                const id = target.searchParams.get('setupChat')!;
-                setSearchParams(previous => { const next = new URLSearchParams(previous); next.set('new', '1'); next.delete('automation'); next.set('setupChat', id); const prompt = target.searchParams.get('chatDraft'); if (prompt) next.set('chatDraft', prompt); else next.delete('chatDraft'); return next; });
-              }} /></div>
+              <AutomationSplitLayout language={language} busy={scopeLoading}>
+                <aside className={cn('max-h-[28vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface-inset md:flex md:h-full md:max-h-none', executionView ? 'hidden' : 'flex')}>
+                  <div className="shrink-0 p-3">
+                    <AutomationListToolbar
+                      language={language}
+                      labels={labels}
+                      filter={filter}
+                      ownership={ownership}
+                      source={sourceFilter}
+                      projectId={projectIdParam}
+                      projects={projects}
+                      projectLocked={projectLocked}
+                      query={searchQuery}
+                      unreadCount={ownership === 'user' ? unreadRunCount : 0}
+                      markReadBusy={busyAction === 'runs:read-all'}
+                      onFilter={setFilter}
+                      onOwnership={setOwnership}
+                      onSource={setSourceFilter}
+                      onProject={selectProject}
+                      onQuery={setSearchQuery}
+                      onClear={() => { clearListFilters(); setOwnership('user'); if (!projectLocked) selectProject(''); }}
+                      onMarkAllRead={() => void markAllRead()}
+                    />
+                    <button type="button" onClick={() => setSimpleCreateOpen(true)} className="mt-2 flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm text-fg hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent">
+                      <Plus className="size-4" aria-hidden />{language === 'zh' ? '新建任务' : 'New task'}
+                    </button>
+                  </div>
+                  {automationParam && !filteredAutomations.some((item) => item.id === automationParam) ? (
+                    <p role="status" className="px-3 pb-2 text-xs text-fg-muted">
+                      {language === 'zh' ? '当前自动化不在筛选结果中。' : 'The selected automation is outside these filters.'}
+                      <button type="button" className="ml-1 text-accent-fg underline" onClick={clearListFilters}>
+                        {language === 'zh' ? '清除筛选' : 'Clear filters'}
+                      </button>
+                    </p>
+                  ) : null}
+                  <AutomationNavigation
+                    automations={filteredAutomations}
+                    runs={ownershipRuns}
+                    labels={labels}
+                    cronLabels={cronLabels}
+                    language={language}
+                    selectedAutomationId={newTaskView ? null : selectedAutomationId}
+                    selectedRunId={executionView ? runParam : undefined}
+                    selectedRun={executionView ? selectedRun : null}
+                    projectId={projectIdParam || undefined}
+                    executionSummaries={(ownership === 'system' && projectIdParam ? globalAutomationsSwr.data : automationsSwr.data)?.executionSummaries}
+                    onSelectRun={openExecution}
+                    onOpenDetails={openAutomationDetails}
+                    busy={busyAction !== null}
+                    onEdit={openAutomationEditor}
+                    onAction={mutateAutomation}
+                  />
+                </aside>
+                {executionView && automationParam ? (
+                  <AutomationExecutionPanel
+                    key={`${automationParam}:${runParam}`}
+                    automationId={automationParam}
+                    runId={runParam}
+                    projectId={projectIdParam || undefined}
+                    language={language}
+                    onBack={() => openAutomationDetails(automationParam)}
+                    onDetails={() => setRunDetailOpen(true)}
+                    onConfigure={(run) => {
+                      void automationApi.openConfiguration({ automationId: run.automationId, runId: run.id }).then(({ conversationId }) => {
+                        setRunDetailOpen(false);
+                        setSearchParams((previous) => {
+                          const next = new URLSearchParams(previous);
+                          next.set('automation', run.automationId);
+                          next.set('setupChat', conversationId);
+                          next.delete('run');
+                          next.delete('view');
+                          return next;
+                        });
+                      }).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+                    }}
+                  />
+                ) : !newTaskView && selectedAutomation && !selectedAutomation.management && selectedAutomation.action.kind !== 'system' ? (
+                  <AutomationConversation key={selectedAutomation.id} automation={selectedAutomation} conversationId={setupChat} runs={selectedAutomationRuns} language={language} onSelectRun={selectRun} />
+                ) : setupChat ? (
+                  <AutomationConversation key={setupChat} conversationId={setupChat} runs={[]} language={language} onSelectRun={selectRun} onConfigured={openAutomationDetails} />
+                ) : !newTaskView && selectedAutomation ? (
+                  <AutomationDetails
+                    key={selectedAutomation.id}
+                    automation={selectedAutomation}
+                    runs={selectedAutomationRuns}
+                    runsLoading={selectedRunsSwr.isLoading}
+                    runsError={selectedRunsSwr.error ? labels.feedback.actionFailed : undefined}
+                    labels={labels}
+                    cronLabels={cronLabels}
+                    language={language}
+                    projects={projects}
+                    agentOptions={agentOptions}
+                    defaultAgentId={chatAgentsSwr.data?.defaultId}
+                    busyAction={busyAction}
+                    onEdit={openAutomationEditor}
+                    onSelectRun={selectRun}
+                    onAction={mutateAutomation}
+                  />
+                ) : (
+                  <div className="min-h-0 overflow-y-auto">
+                    <AutomationDiscovery
+                      key={projectIdParam}
+                      language={language}
+                      projectId={projectIdParam}
+                      onOpenConversation={(href) => {
+                        const target = new URL(href, window.location.origin);
+                        const id = target.searchParams.get('setupChat')!;
+                        setSearchParams((previous) => {
+                          const next = new URLSearchParams(previous);
+                          next.set('new', '1');
+                          next.delete('automation');
+                          next.set('setupChat', id);
+                          const prompt = target.searchParams.get('chatDraft');
+                          if (prompt) next.set('chatDraft', prompt);
+                          else next.delete('chatDraft');
+                          return next;
+                        });
+                      }}
+                    />
+                  </div>
+                )}
+              </AutomationSplitLayout>
             )}
-          </AutomationSplitLayout>
+          </>
         )}
-        </>}
       </div>
 
-      {simpleCreateOpen ? <AutomationEditDialog language={language} projectId={projectIdParam} onClose={() => setSimpleCreateOpen(false)} onCreated={automation => { setOwnership('user'); clearListFilters(); openAutomationDetails(automation.id); }} /> : null}
+      {simpleCreateOpen ? (
+        <AutomationEditDialog
+          language={language}
+          projectId={projectIdParam}
+          onClose={() => setSimpleCreateOpen(false)}
+          onCreated={(automation) => { setOwnership('user'); clearListFilters(); openAutomationDetails(automation.id); }}
+        />
+      ) : null}
       {simpleEditing ? <AutomationEditDialog automation={simpleEditing} language={language} onClose={() => setSimpleEditing(null)} /> : null}
       <Dialog.Root
         open={createOpen}
@@ -1187,20 +1082,38 @@ export function AutomationsWorkspace({
               </div>
             ) : (
               <>
-                {managedTriggerEdit ? <ManagedScheduleForm form={form} setForm={setForm} labels={labels} /> : createMode === 'quick' && quickTemplate ? <AutomationQuickCreate form={form} setForm={setForm} labels={labels} projects={projects} projectLocked={projectLocked} source={quickTemplate.source} requiresProject={quickTemplate.requiresProject} /> : <AutomationForm
-                  form={form}
-                  labels={labels}
-                  setForm={setForm}
-                  projects={projects}
-                  agentOptions={agentOptions}
-                  agentsLoading={chatAgentsSwr.isLoading}
-                  defaultAgentId={chatAgentsSwr.data?.defaultId ?? ''}
-                  taskOptions={taskOptions}
-                  tasksLoading={tasksSwr.isLoading}
-                  language={language}
-                  projectLocked={projectLocked}
-                />}
-                {managedTriggerEdit || createMode === 'quick' ? <div className="max-h-40 shrink-0 overflow-y-auto px-5 pb-4"><SchedulePreview form={form} onChange={patch => setForm(previous => ({ ...previous, ...patch }))} language={language} /></div> : null}
+                {managedTriggerEdit ? (
+                  <ManagedScheduleForm form={form} setForm={setForm} labels={labels} />
+                ) : createMode === 'quick' && quickTemplate ? (
+                  <AutomationQuickCreate
+                    form={form}
+                    setForm={setForm}
+                    labels={labels}
+                    projects={projects}
+                    projectLocked={projectLocked}
+                    source={quickTemplate.source}
+                    requiresProject={quickTemplate.requiresProject}
+                  />
+                ) : (
+                  <AutomationForm
+                    form={form}
+                    labels={labels}
+                    setForm={setForm}
+                    projects={projects}
+                    agentOptions={agentOptions}
+                    agentsLoading={chatAgentsSwr.isLoading}
+                    defaultAgentId={chatAgentsSwr.data?.defaultId ?? ''}
+                    taskOptions={taskOptions}
+                    tasksLoading={tasksSwr.isLoading}
+                    language={language}
+                    projectLocked={projectLocked}
+                  />
+                )}
+                {managedTriggerEdit || createMode === 'quick' ? (
+                  <div className="max-h-40 shrink-0 overflow-y-auto px-5 pb-4">
+                    <SchedulePreview form={form} onChange={(patch) => setForm((previous) => ({ ...previous, ...patch }))} language={language} />
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap justify-end gap-2 border-t border-edge px-5 py-4">
                   {createMode === 'quick' ? <Button variant="ghost" onClick={() => setCreateMode('blank')}>{labels.draft.advancedCreate}</Button> : null}
                   {editingDraft ? (
@@ -1281,1459 +1194,6 @@ export function AutomationsWorkspace({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-    </div>
-  );
-}
-
-function ManagedScheduleForm({
-  form,
-  setForm,
-  labels,
-}: {
-  form: FormState;
-  setForm: React.Dispatch<React.SetStateAction<FormState>>;
-  labels: AutomationsMessages;
-}) {
-  const update = (patch: Partial<FormState>) => setForm(previous => ({ ...previous, ...patch }));
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-5">
-      <Section title={labels.form.trigger} />
-      <Select aria-label={labels.form.trigger} className={inputClass} value={form.triggerMode} onChange={(event) => update({ triggerMode: event.target.value as TriggerMode })}>
-        <SelectOption value="daily">{labels.trigger.daily}</SelectOption>
-        <SelectOption value="weekly">{labels.trigger.weekly}</SelectOption>
-        <SelectOption value="interval">{labels.trigger.interval}</SelectOption>
-        <SelectOption value="cron">{labels.trigger.customCron}</SelectOption>
-      </Select>
-      {form.triggerMode === 'daily' || form.triggerMode === 'weekly' ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <Field label={labels.form.time}><TimePicker value={form.time} onChange={(time) => update({ time })} ariaLabel={labels.form.time} /></Field>
-          {form.triggerMode === 'weekly' ? (
-            <Field label={labels.form.day}>
-              <Select className={inputClass} value={form.weekday} onChange={(event) => update({ weekday: event.target.value })}>
-                <SelectOption value="1">{labels.weekdays.monday}</SelectOption>
-                <SelectOption value="2">{labels.weekdays.tuesday}</SelectOption>
-                <SelectOption value="3">{labels.weekdays.wednesday}</SelectOption>
-                <SelectOption value="4">{labels.weekdays.thursday}</SelectOption>
-                <SelectOption value="5">{labels.weekdays.friday}</SelectOption>
-                <SelectOption value="6">{labels.weekdays.saturday}</SelectOption>
-                <SelectOption value="0">{labels.weekdays.sunday}</SelectOption>
-              </Select>
-            </Field>
-          ) : null}
-        </div>
-      ) : null}
-      {form.triggerMode === 'interval' ? (
-        <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-          <Field label={labels.form.intervalEvery}>
-            <input className={inputClass} type="number" min="1" value={form.intervalValue} onChange={(event) => update({ intervalValue: event.target.value })} />
-          </Field>
-          <Field label={labels.form.intervalUnits.minute}>
-            <Select className={inputClass} value={form.intervalUnit} onChange={(event) => update({ intervalUnit: event.target.value as AutomationIntervalUnit })}>
-              <SelectOption value="minute">{labels.form.intervalUnits.minute}</SelectOption>
-              <SelectOption value="hour">{labels.form.intervalUnits.hour}</SelectOption>
-              <SelectOption value="day">{labels.form.intervalUnits.day}</SelectOption>
-              <SelectOption value="week">{labels.form.intervalUnits.week}</SelectOption>
-            </Select>
-          </Field>
-        </div>
-      ) : null}
-      {form.triggerMode === 'cron' ? (
-        <div className="mt-4"><Field label={labels.form.expression}><input className={inputClass} value={form.cronExpr} onChange={(event) => update({ cronExpr: event.target.value })} /></Field></div>
-      ) : null}
-    </div>
-  );
-}
-
-function DraftPanel({
-  labels,
-  prompt,
-  draft,
-  loading,
-  approved,
-  publishBusy = false,
-  testBusy = false,
-  templates,
-  projects,
-  projectId,
-  conversationMode,
-  notificationPolicy,
-  onPromptChange,
-  onGenerate,
-  onEdit,
-  onPublish,
-  onTest,
-  onProjectChange,
-  onConversationModeChange,
-  onNotificationPolicyChange,
-  onApprovedChange,
-  onDiscard,
-  onTemplateSelect,
-  onOpenAdvanced,
-  projectLocked = false,
-}: {
-  labels: AutomationsMessages;
-  prompt: string;
-  draft: AutomationDraft | null;
-  loading: boolean;
-  approved: boolean;
-  publishBusy?: boolean;
-  testBusy?: boolean;
-  templates: AutomationTemplate[];
-  projects: Project[];
-  projectId: string;
-  conversationMode: AutomationConversationMode;
-  notificationPolicy: AutomationNotificationPolicy;
-  onPromptChange: (value: string) => void;
-  onGenerate: () => void;
-  onEdit: () => void;
-  onPublish: () => void;
-  onTest: () => void;
-  onProjectChange: (value: string) => void;
-  onConversationModeChange: (value: AutomationConversationMode) => void;
-  onNotificationPolicyChange: (value: AutomationNotificationPolicy) => void;
-  onApprovedChange: (value: boolean) => void;
-  onDiscard: () => void;
-  onTemplateSelect: (template: AutomationTemplate) => void;
-  onOpenAdvanced: () => void;
-  projectLocked?: boolean;
-}) {
-  const requiresApproval = Boolean(draft && draft.simulation.requiredConfirmations.length > 0);
-  return (
-    <section className="rounded-lg bg-surface-base p-4">
-      {!draft ? (
-        <div className="mb-5 border-b border-edge-subtle pb-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-semibold text-fg">{labels.draft.suggestions}</div>
-              <div className="mt-1 text-xs text-fg-muted">{labels.draft.suggestionsDescription}</div>
-            </div>
-            <Button variant="ghost" onClick={onOpenAdvanced}>{labels.draft.advancedCreate}</Button>
-          </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {templates.map((template) => (
-              <button
-                type="button"
-                key={template.name}
-                className="focus-visible:ring-2 focus-visible:ring-accent rounded-lg bg-surface-panel p-3 text-left hover:bg-surface-hover"
-                onClick={() => onTemplateSelect(template)}
-              >
-                <div className="text-sm font-medium text-fg">{template.name}</div>
-                <div className="mt-1 line-clamp-2 text-xs text-fg-muted">{template.description}</div>
-                <div className="mt-2 text-xs text-fg-muted">{labels.experience.source}: {template.source}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm font-semibold text-fg">
-            <Sparkles className="size-4 text-accent" />
-            {labels.draft.title}
-          </div>
-          <div className="mt-1 text-sm text-fg-muted">{labels.draft.subtitle}</div>
-        </div>
-        <Button variant="primary" onClick={onGenerate} disabled={loading || !prompt.trim()}>
-          <Sparkles className="size-4" />
-          {loading ? labels.draft.generating : labels.draft.generate}
-        </Button>
-      </div>
-      <textarea
-        aria-label={labels.draft.title}
-        className="mt-4 min-h-20 w-full resize-y rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg outline-none focus:border-accent"
-        value={prompt}
-        onChange={(event) => onPromptChange(event.target.value)}
-        placeholder={labels.draft.placeholder}
-      />
-      <div className={cn('mt-3 grid gap-3', projectLocked ? 'sm:grid-cols-2' : 'sm:grid-cols-3')}>
-        {!projectLocked ? (
-          <Field label={labels.draft.project}>
-            <Select className={inputClass} value={projectId} onChange={(event) => onProjectChange(event.target.value)}>
-              <SelectOption value="">{labels.draft.noProject}</SelectOption>
-              {projects.map((project) => <SelectOption key={project.id} value={project.id}>{project.name}</SelectOption>)}
-            </Select>
-          </Field>
-        ) : null}
-        <Field label={labels.draft.conversation}>
-          <Select className={inputClass} value={conversationMode} onChange={(event) => onConversationModeChange(event.target.value as AutomationConversationMode)}>
-            <SelectOption value="new_session">{labels.draft.newConversation}</SelectOption>
-            <SelectOption value="continuous">{labels.draft.continuousConversation}</SelectOption>
-          </Select>
-        </Field>
-        <Field label={labels.draft.notifications}>
-          <Select className={inputClass} value={notificationPolicy} onChange={(event) => onNotificationPolicyChange(event.target.value as AutomationNotificationPolicy)}>
-            <SelectOption value="attention">{labels.draft.notifyAttention}</SelectOption>
-            <SelectOption value="all">{labels.draft.notifyAll}</SelectOption>
-            <SelectOption value="none">{labels.draft.notifyNone}</SelectOption>
-          </Select>
-        </Field>
-      </div>
-      {draft ? (
-        <div className="mt-4 grid gap-3 rounded-lg bg-surface-base p-4 lg:grid-cols-[1fr_1fr]">
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-fg">{draft.automation.name}</div>
-            {draft.automation.description ? (
-              <div className="mt-1 text-sm text-fg-muted">{draft.automation.description}</div>
-            ) : null}
-            <div className="mt-3 grid gap-2 text-sm">
-              <Info label={labels.info.when} value={draft.simulation.triggerSummary} />
-              <Info label={labels.info.run} value={draft.simulation.actionSummary} />
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold uppercase text-fg-muted">{labels.draft.review}</div>
-            <ReviewList
-              title={labels.draft.safety}
-              items={[...draft.simulation.safetyNotes, ...draft.simulation.requiredConfirmations]}
-              empty={labels.none}
-            />
-            <ReviewList title={labels.draft.assumptions} items={draft.assumptions} empty={labels.none} />
-            <ReviewList title={labels.draft.risks} items={draft.risks} empty={labels.none} />
-            {requiresApproval ? (
-              <label className="mt-4 flex items-start gap-2 text-sm text-fg">
-                <input
-                  className="mt-1"
-                  type="checkbox"
-                  checked={approved}
-                  onChange={(event) => onApprovedChange(event.target.checked)}
-                />
-                <span>{labels.draft.approval}</span>
-              </label>
-            ) : null}
-            <div className="mt-4 flex justify-end gap-2">
-              <Button variant="ghost" onClick={onDiscard}>{labels.draft.discard}</Button>
-              <Button variant="secondary" onClick={onEdit}>
-                <Pencil className="size-4" />
-                {labels.draft.edit}
-              </Button>
-              <Button variant="secondary" onClick={onTest} disabled={testBusy || publishBusy || (requiresApproval && !approved)}>
-                <Play className="size-4" />
-                {testBusy ? labels.draft.testing : labels.draft.testOnce}
-              </Button>
-              <Button variant="primary" onClick={onPublish} disabled={publishBusy || (requiresApproval && !approved)}>
-                {publishBusy ? labels.feedback.working : labels.draft.publish}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function ReviewList({ title, items, empty }: { title: string; items: string[]; empty: string }) {
-  return (
-    <div className="mt-3">
-      <div className="text-xs font-medium text-fg-muted">{title}</div>
-      <ul className="mt-1 space-y-1 text-sm text-fg">
-        {items.length > 0 ? items.map((item) => <li key={item}>- {item}</li>) : <li className="text-fg-muted">{empty}</li>}
-      </ul>
-    </div>
-  );
-}
-
-function OverviewMetric({
-  icon,
-  label,
-  value,
-  tone = 'default',
-  active,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  tone?: 'default' | 'danger';
-  active?: boolean;
-  onClick?: () => void;
-}) {
-  const content = (
-    <>
-      <span className={cn('shrink-0', tone === 'danger' ? 'text-red-600 dark:text-red-300' : 'text-fg-subtle')}>{icon}</span>
-      <span className="truncate text-xs font-medium text-fg-muted">{label}</span>
-      <span className={cn('ml-auto truncate text-sm font-semibold tabular-nums', tone === 'danger' ? 'text-red-700 dark:text-red-300' : 'text-fg')}>{value}</span>
-    </>
-  );
-  const className = cn(
-    'flex min-h-12 min-w-0 items-center gap-2.5 bg-surface-base px-3 py-2.5 text-left transition-colors',
-    active && 'bg-accent/8',
-    onClick && 'cursor-pointer hover:bg-surface-hover focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
-  );
-  const accessibleLabel = `${label}: ${value}`;
-  return onClick
-    ? <button type="button" className={className} onClick={onClick} aria-label={accessibleLabel} aria-pressed={active}>{content}</button>
-    : <div className={className} aria-label={accessibleLabel}>{content}</div>;
-}
-
-function AutomationActivityView({
-  runs,
-  ownership,
-  labels,
-  language,
-  unreadCount,
-  loading,
-  onOwnershipChange,
-  onRefresh,
-  onSelectRun,
-}: {
-  runs: AutomationRun[];
-  ownership: AutomationOwnership;
-  labels: AutomationsMessages;
-  language: StoredLanguage;
-  unreadCount: number;
-  loading: boolean;
-  onOwnershipChange: (ownership: AutomationOwnership) => void;
-  onRefresh: () => void;
-  onSelectRun: (runId: string) => void;
-}) {
-  const runningCount = runs.filter(isActiveRun).length;
-  const attentionCount = runs.filter(needsAttention).length;
-  return (
-    <section className="overflow-hidden rounded-xl bg-surface-base" aria-labelledby="automation-activity-title">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-edge-subtle px-4 py-3 sm:px-5">
-        <div className="min-w-0">
-          <h2 id="automation-activity-title" className="text-sm font-semibold text-fg">{labels.dashboard.activity}</h2>
-          <p className="mt-1 text-sm leading-6 text-fg-muted">{labels.dashboard.activityDescription}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <SlidingTabList className="flex rounded-lg bg-surface-panel p-0.5" role="group" aria-label={labels.filters.ownership} indicatorClassName="rounded-md bg-surface-base shadow-sm">
-            <button
-              type="button"
-              className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg', ownership === 'user' && 'bg-surface-base text-fg shadow-sm')}
-              onClick={() => onOwnershipChange('user')}
-              aria-pressed={ownership === 'user'}
-            >
-              {labels.filters.userManaged}
-            </button>
-            <button
-              type="button"
-              className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg', ownership === 'system' && 'bg-surface-base text-fg shadow-sm')}
-              onClick={() => onOwnershipChange('system')}
-              aria-pressed={ownership === 'system'}
-            >
-              {labels.system.title}
-            </button>
-          </SlidingTabList>
-          <RefreshButton className="size-9 shrink-0 p-0" loading={loading} label={labels.refresh} onClick={onRefresh} />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-px border-b border-edge-subtle bg-edge-subtle lg:grid-cols-4">
-        <OverviewMetric icon={<Activity className="size-4" aria-hidden />} label={labels.metrics.total} value={String(runs.length)} />
-        <OverviewMetric icon={<Play className="size-4" aria-hidden />} label={labels.metrics.running} value={String(runningCount)} />
-        <OverviewMetric icon={<CircleAlert className="size-4" aria-hidden />} label={labels.dashboard.needsAttention} value={String(attentionCount)} tone={attentionCount > 0 ? 'danger' : 'default'} />
-        <OverviewMetric icon={<CheckCircle2 className="size-4" aria-hidden />} label={labels.filters.unread} value={String(unreadCount)} />
-      </div>
-      {runs.length === 0 ? (
-        <EmptyState className="min-h-64 rounded-none border-0 shadow-none" icon={<Activity className="size-5" />} title={labels.empty.runs} />
-      ) : (
-        <div className="divide-y divide-edge-subtle">
-          {runs.map((run) => (
-            <button
-              key={run.id}
-              type="button"
-              className="flex w-full min-w-0 items-start gap-3 px-4 py-3 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
-              onClick={() => onSelectRun(run.id)}
-            >
-              <span className={cn(
-                'mt-1.5 size-2 shrink-0 rounded-full',
-                isActiveRun(run) ? 'bg-blue-500' : needsAttention(run) ? 'bg-red-500' : 'bg-emerald-500',
-              )} aria-hidden />
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-sm font-medium text-fg">{run.automationName}</span>
-                  {run.readAtMs == null && !isActiveRun(run) ? <span className="size-2 shrink-0 rounded-full bg-blue-500"><span className="sr-only">{labels.filters.unread}</span></span> : null}
-                </span>
-                <span className={cn('mt-1 line-clamp-2 block text-sm text-fg-muted', run.error && 'text-red-700 dark:text-red-300')}>
-                  {run.error || run.summary || labels.status[run.status]}
-                </span>
-                <span className="mt-1 block text-xs text-fg-subtle">{formatDate(run.createdAtMs, labels, language)}</span>
-              </span>
-              <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs', statusClass(run.status))}>
-                {labels.status[run.status]}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function runEventLabel(event: AutomationRunEvent, labels: AutomationsMessages): string {
-  const eventLabels: RunEventLabels = labels.events;
-  const data = event.data && typeof event.data === 'object' ? event.data as Record<string, unknown> : {};
-  const actionKind = typeof data.actionKind === 'string' ? data.actionKind : null;
-  const status = typeof data.status === 'string' && data.status in labels.status
-    ? labels.status[data.status as keyof typeof labels.status]
-    : null;
-
-  switch (event.type) {
-    case 'run.queued':
-      if (event.message.toLowerCase().includes('manual')) return eventLabels.manualQueued;
-      if (event.message.toLowerCase().includes('scheduled')) return eventLabels.scheduledQueued;
-      return eventLabels.eventQueued;
-    case 'run.started':
-      return eventLabels.runStarted;
-    case 'action.started':
-      return actionKind ? eventLabels.actionStarted.replace('{kind}', actionKind) : eventLabels.actionStartedFallback;
-    case 'action.completed':
-      return actionKind ? eventLabels.actionCompleted.replace('{kind}', actionKind) : eventLabels.actionCompletedFallback;
-    case 'action.failed':
-      return actionKind ? eventLabels.actionFailed.replace('{kind}', actionKind) : eventLabels.actionFailedFallback;
-    case 'run.completed':
-      return status ? eventLabels.runCompleted.replace('{status}', status) : eventLabels.runCompletedFallback;
-    default:
-      return event.message;
-  }
-}
-
-function JsonDetails({
-  value,
-  labels,
-  title,
-  defaultExpanded = false,
-}: {
-  value: unknown;
-  labels: AutomationsMessages;
-  title: string;
-  defaultExpanded?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const json = useMemo(() => JSON.stringify(value, null, 2), [value]);
-  const lineCount = useMemo(() => json.split('\n').length, [json]);
-  const isLong = json.length > 720 || lineCount > 18;
-  const preview = isLong ? `${json.split('\n').slice(0, 10).join('\n').trimEnd()}...` : json;
-
-  return (
-    <div className="mt-2 rounded-md bg-surface-inset">
-      {isLong ? (
-        <button
-          type="button"
-          className="flex w-full items-center justify-between gap-3 px-2.5 py-2 text-left text-xs font-medium text-fg-muted hover:bg-surface-hover hover:text-fg"
-          onClick={() => setExpanded((value) => !value)}
-          aria-expanded={expanded}
-        >
-          <span>{title}</span>
-          <span className="inline-flex items-center gap-1 text-accent-fg">
-            {expanded ? labels.details.hideDetails : labels.details.showDetails}
-            <ChevronDown className={cn('size-3.5 transition-transform', expanded && 'rotate-180')} aria-hidden />
-          </span>
-        </button>
-      ) : (
-        <div className="px-2.5 py-2 text-xs font-medium text-fg-muted">{title}</div>
-      )}
-      <pre className="whitespace-pre-wrap break-all px-2.5 pb-2 text-xs leading-relaxed text-fg-muted">
-        {expanded || !isLong ? json : preview}
-      </pre>
-    </div>
-  );
-}
-
-function RunDiagnosticsPanel({
-  className,
-  run,
-  events,
-  labels,
-  cronLabels,
-  language,
-  loading,
-  repairDraft,
-  repairLoading,
-  repairApproved,
-  busyAction,
-  onRepairApprovedChange,
-  onSuggestRepair,
-  onApplyRepair,
-}: {
-  className?: string;
-  run: AutomationRun | null;
-  events: AutomationRunEvent[];
-  labels: AutomationsMessages;
-  cronLabels: CronMessages;
-  language: StoredLanguage;
-  loading: boolean;
-  repairDraft: AutomationRepairDraft | null;
-  repairLoading: boolean;
-  repairApproved: boolean;
-  busyAction: string | null;
-  onRepairApprovedChange: (value: boolean) => void;
-  onSuggestRepair: (run: AutomationRun) => void;
-  onApplyRepair: (run: AutomationRun) => void;
-}) {
-  if (!run) {
-    return (
-      <aside className={cn('flex min-h-64 flex-col justify-center rounded-lg bg-surface-base px-4 text-center text-sm text-fg-muted', className)}>
-        <Activity className="mx-auto size-5" />
-        <div className="mt-2">{labels.selectRun}</div>
-      </aside>
-    );
-  }
-
-  const result = run.error ? automationRunFailureSummary(run, language) : run.summary;
-  const processLink = run.conversationId
-    ? `/chat/${encodeURIComponent(run.conversationId)}`
-    : null;
-  const processLabel = run.conversationId ? labels.runDetail.openConversation : labels.runDetail.openConversation;
-  const ProcessIcon = run.conversationId ? MessageCircle : GitBranch;
-  const ResultIcon = isActiveRun(run) ? Activity : run.status === 'succeeded' ? CheckCircle2 : CircleAlert;
-
-  return (
-    <aside className={cn('rounded-lg bg-surface-base', className)}>
-      <div className="border-b border-edge px-4 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-fg">{run.automationName}</div>
-            <div className="mt-1 text-xs text-fg-muted">{run.id.slice(0, 8)}</div>
-          </div>
-          <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs', statusClass(run.status))}>
-            {labels.status[run.status]}
-          </span>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
-          <span>{formatDate(run.createdAtMs, labels, language)}</span>
-          <span aria-hidden>·</span>
-          <span>{labels.details.duration} {formatDuration(run.durationMs, labels)}</span>
-        </div>
-        {run.status === 'failed' || run.status === 'timeout' || run.status === 'cancelled' ? (
-          <div className="mt-3 flex justify-end">
-            {run.actionSnapshot.kind !== 'system' ? <AutomationContinueButton automationId={run.automationId} runId={run.id} language={language} /> : <Button variant="secondary" onClick={() => onSuggestRepair(run)} disabled={repairLoading}>
-              <Sparkles className="size-4" />
-              {repairLoading ? labels.repair.generating : labels.repair.suggest}
-            </Button>}
-          </div>
-        ) : null}
-      </div>
-
-      <section className="border-b border-edge p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-fg">
-            <ResultIcon className={cn(
-              'size-4',
-              isActiveRun(run) ? 'text-blue-500' : needsAttention(run) ? 'text-red-500' : run.status === 'succeeded' ? 'text-emerald-500' : 'text-fg-muted',
-            )} />
-            {labels.runDetail.resultTitle}
-          </div>
-          {processLink ? (
-            <Button asChild variant="secondary" className="h-8 rounded-md px-2.5 text-xs">
-              <Link to={processLink}>
-                <ProcessIcon className="size-3.5" />
-                {processLabel}
-                <ChevronRight className="size-3.5" />
-              </Link>
-            </Button>
-          ) : null}
-        </div>
-        <div className={cn(
-          'mt-3 max-h-80 overflow-y-auto rounded-lg bg-surface-inset p-3',
-          run.error && 'bg-danger-soft',
-        )}>
-          {result ? (
-            run.error ? (
-              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-red-700 dark:text-red-300">{result}</p>
-            ) : (
-              <MarkdownView content={result} compact className="text-sm" />
-            )
-          ) : (
-            <p className="text-sm leading-relaxed text-fg-muted">
-              {isActiveRun(run) ? labels.runDetail.resultPending : labels.runDetail.noResult}
-            </p>
-          )}
-        </div>
-      </section>
-
-      <section className="border-b border-edge p-4">
-        <div className="text-xs font-semibold uppercase text-fg-muted">{labels.runDetail.runInfo}</div>
-        <div className="mt-3 grid gap-2 text-xs text-fg-muted">
-          <DetailLine
-            label={labels.explain.whyRan}
-            value={run.manual ? labels.trigger.manual : automationTriggerLabel(run.triggerSnapshot, labels, cronLabels, language)}
-          />
-          <DetailLine label={labels.details.started} value={formatDate(run.startedAtMs, labels, language)} />
-          {run.model ? <DetailLine label={labels.details.model} value={run.model} /> : null}
-        </div>
-      </section>
-
-      {repairDraft ? (
-        <div className="border-b border-edge px-4 py-3">
-          <div className="text-xs font-semibold uppercase text-fg-muted">{labels.repair.title}</div>
-          <div className="mt-2 text-sm text-fg">{repairDraft.explanation}</div>
-          {repairDraft.expectedEffect ? (
-            <div className="mt-2 text-sm text-fg-muted">{repairDraft.expectedEffect}</div>
-          ) : null}
-          <ReviewList title={labels.repair.risks} items={repairDraft.risks} empty={labels.none} />
-          <JsonDetails value={repairDraft.patch} labels={labels} title={labels.details.repairPatch} />
-          {repairDraft.requiresApproval ? (
-            <label className="mt-3 flex items-start gap-2 text-sm text-fg">
-              <input
-                className="mt-1"
-                type="checkbox"
-                checked={repairApproved}
-                onChange={(event) => onRepairApprovedChange(event.target.checked)}
-              />
-              <span>{labels.repair.approval}</span>
-            </label>
-          ) : null}
-          <div className="mt-3 flex justify-end">
-            <Button
-              variant="primary"
-              onClick={() => onApplyRepair(run)}
-              disabled={busyAction === `run:${run.id}:repair` || (repairDraft.requiresApproval && !repairApproved)}
-            >
-              {busyAction === `run:${run.id}:repair` ? labels.feedback.working : labels.repair.apply}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      <details className="group px-4 py-3">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">
-          <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-fg-muted">
-            <ListTree className="size-4 shrink-0" />
-            {labels.runDetail.technicalEvents}
-          </span>
-          <span className="flex shrink-0 items-center gap-1 text-xs text-fg-muted">
-            {labels.runDetail.eventCount.replace('{count}', String(events.length))}
-            <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
-          </span>
-        </summary>
-        <p className="mt-2 text-xs leading-relaxed text-fg-muted">{labels.runDetail.technicalEventsDescription}</p>
-        <div className="mt-4">
-          {loading ? (
-            <div className="space-y-3" aria-label={labels.loading}>
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-4/5" />
-              <Skeleton className="h-10 w-11/12" />
-            </div>
-          ) : events.length === 0 ? (
-            <div className="text-sm text-fg-muted">{labels.empty.events}</div>
-          ) : (
-            <ol className="space-y-3">
-              {events.map((event) => (
-                <li key={event.id} className="grid grid-cols-[0.75rem_1fr] gap-3">
-                  <span className={cn('mt-1 size-2 rounded-full', eventTone(event.type))} />
-                  <div className="min-w-0">
-                    <div className="text-sm text-fg">{runEventLabel(event, labels)}</div>
-                    <div className="mt-1 text-xs text-fg-muted">
-                      {formatDate(event.createdAtMs, labels, language)} · {event.type}
-                    </div>
-                    {event.data && typeof event.data === 'object' ? (
-                      <details className="group/event mt-2 rounded-md bg-surface-inset">
-                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium text-fg-muted outline-none hover:text-fg">
-                          {labels.details.eventData}
-                          <ChevronDown className="size-3.5 transition-transform group-open/event:rotate-180" />
-                        </summary>
-                        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all border-t border-edge/70 px-2.5 py-2 text-xs leading-relaxed text-fg-muted">
-                          {JSON.stringify(event.data, null, 2)}
-                        </pre>
-                      </details>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      </details>
-    </aside>
-  );
-}
-
-function AutomationDetails({
-  automation,
-  runs,
-  runsLoading,
-  runsError,
-  labels,
-  cronLabels,
-  language,
-  projects,
-  agentOptions,
-  defaultAgentId,
-  busyAction,
-  onEdit,
-  onSelectRun,
-  onAction,
-}: {
-  automation: Automation;
-  runs: AutomationRun[];
-  runsLoading: boolean;
-  runsError?: string;
-  labels: AutomationsMessages;
-  cronLabels: CronMessages;
-  language: StoredLanguage;
-  projects: Project[];
-  agentOptions: ChatAgentOption[];
-  defaultAgentId?: string;
-  busyAction: string | null;
-  onEdit: (automation: Automation) => void;
-  onSelectRun: (runId: string) => void;
-  onAction: (actionKey: string, action: () => Promise<unknown>, successTitle?: string) => Promise<boolean>;
-}) {
-  const runBusy = busyAction === `automation:${automation.id}:run`;
-  const toggleBusy = busyAction === `automation:${automation.id}:toggle`;
-  const deleteBusy = busyAction === `automation:${automation.id}:delete`;
-  const canToggle = !isCompletedOneTimeTask(automation) && (!automation.management || automation.management.editable.includes('enabled'));
-  const canRun = !automation.management || automation.management.runnable;
-  const canEdit = !automation.management || automation.management.editable.includes('trigger');
-  const canDelete = !automation.management || automation.management.deletable;
-  const actionAgentId = automation.action.kind === 'agent' ? automation.action.agentId : undefined;
-  const assignee = agentOptions.find((agent) => agent.id === (actionAgentId ?? defaultAgentId));
-  const assigneeName = assignee ? agentListDisplayName(assignee, messages(language).agentsSettings) : undefined;
-  const assigneeLabel = actionAgentId
-    ? assigneeName ?? actionAgentId
-    : assigneeName ? labels.form.defaultAgentWithName.replace('{{name}}', assigneeName) : labels.form.defaultAgent;
-
-  return (
-    <article className="min-w-0 overflow-hidden">
-      <header className="flex flex-col items-start gap-3 border-b border-edge px-5 py-4">
-        <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-lg font-semibold text-fg">{automation.name}</h2>
-            <span className={cn(
-              'shrink-0 rounded-full px-2 py-0.5 text-xs',
-              automation.enabled ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-surface-hover text-fg-muted',
-            )}>
-              {isCompletedOneTimeTask(automation) ? (language === 'zh' ? '已完成' : 'Completed') : automation.enabled ? labels.enabled : labels.paused}
-            </span>
-          </div>
-          {visibleAutomationDescription(automation) ? (
-            <p className="mt-1 text-sm text-fg-muted">{visibleAutomationDescription(automation)}</p>
-          ) : null}
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-edge-subtle bg-surface-base px-2 py-1">
-              <CalendarClock className="size-3.5" aria-hidden />
-              {automationTriggerLabel(automation.trigger, labels, cronLabels, language)}
-            </span>
-
-          </div>
-        </div>
-        {canToggle || canRun || canEdit || canDelete ? (
-          <div className="flex w-full flex-wrap items-center gap-2">
-            {canEdit && !isSystemManagedAutomation(automation) ? <AutomationContinueButton automationId={automation.id} language={language} runId={runs[0] && ['failed', 'timeout'].includes(runs[0].status) ? runs[0].id : undefined} /> : null}
-            {canToggle ? <Button
-              variant="secondary"
-              disabled={busyAction !== null}
-              onClick={() => void onAction(
-                `automation:${automation.id}:toggle`,
-                () => automation.enabled ? automationApi.pause(automation.id) : automationApi.resume(automation.id),
-                automation.enabled ? labels.feedback.paused : labels.dashboard.resumed,
-              )}
-            >
-              {toggleBusy ? <RefreshCw className="size-4 animate-spin" /> : automation.enabled ? <Pause className="size-4" /> : <Play className="size-4" />}
-              {automation.enabled ? labels.dashboard.pause : labels.dashboard.resume}
-            </Button> : null}
-            {canRun ? <Button
-              variant="secondary"
-              disabled={busyAction !== null}
-              onClick={() => void onAction(
-                `automation:${automation.id}:run`,
-                () => automationApi.runNow(automation.id),
-                labels.feedback.rerunQueued,
-              )}
-            >
-              {runBusy ? <RefreshCw className="size-4 animate-spin" /> : <Play className="size-4" />}
-              {labels.dashboard.runNow}
-            </Button> : null}
-            {canEdit || canDelete ? <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <Button variant="ghost" className="size-9 p-0" aria-label={labels.details.moreActions}>
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content align="end" className="z-70 min-w-40 rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover">
-                  {canEdit ? <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-fg outline-none hover:bg-surface-hover" onSelect={() => onEdit(automation)}>
-                    <Pencil className="size-4" />{labels.edit}
-                  </DropdownMenu.Item> : null}
-                  {canDelete ? <DropdownMenu.Item
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-red-700 outline-none hover:bg-red-500/10 dark:text-red-300"
-                    disabled={busyAction !== null}
-                    onSelect={() => { if (window.confirm(labels.experience.deleteConfirm)) void onAction(`automation:${automation.id}:delete`, () => automationApi.remove(automation.id), labels.dashboard.deleted); }}
-                  >
-                    {deleteBusy ? <RefreshCw className="size-4 animate-spin" /> : <Trash2 className="size-4" />}{labels.dashboard.delete}
-                  </DropdownMenu.Item> : null}
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root> : null}
-          </div>
-        ) : null}
-      </header>
-
-      <div className="grid gap-5 p-5">
-        {automation.action.kind === 'routine' ? <RoutineAutomationDetails routineId={automation.action.routineId} language={language} /> : null}
-        {automation.action.kind === 'agent' ? <section aria-label={language === 'zh' ? '要做的事' : 'What this task does'}>
-          <h3 className="mb-2 text-sm font-semibold text-fg">{language === 'zh' ? '要做的事' : 'What this task does'}</h3>
-          <div className="max-h-48 overflow-y-auto text-sm leading-6 text-fg-muted"><MarkdownView content={automation.action.instruction} compact /></div>
-        </section> : null}
-        <section>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-fg">{labels.dashboard.latestResult}</h3>
-            {runs[0] ? <Button variant="secondary" onClick={() => onSelectRun(runs[0].id)}>{labels.experience.viewResult}</Button> : null}
-          </div>
-          {runsError ? <p role="alert" className="text-sm text-red-700 dark:text-red-300">{runsError}</p> : runsLoading ? <Skeleton className="h-28 w-full" /> : runs[0] ? <div className="space-y-3 rounded-lg border border-edge-subtle bg-surface-base p-4">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted"><span className={cn('rounded-full px-2 py-0.5', statusClass(runs[0].status))}>{labels.status[runs[0].status]}</span>{formatDate(runs[0].createdAtMs, labels, language)}</div>
-            <MarkdownView content={runs[0].error || runs[0].summary || (isActiveRun(runs[0]) ? labels.runDetail.resultPending : labels.runDetail.noResult)} compact />
-          </div> : <p className="text-sm text-fg-muted">{labels.experience.noRuns}</p>}
-          {runs[0] && !isActiveRun(runs[0]) ? <AutomationDeliveryStatus runId={runs[0].id} language={language} /> : null}
-          <p className="mt-3 text-xs text-fg-muted">{automation.enabled ? `${labels.next}: ${automationNextRunLabel(automation, labels, language)}` : isCompletedOneTimeTask(automation) ? (language === 'zh' ? '已按计划完成' : 'Completed as scheduled') : labels.paused}</p>
-        </section>
-        <div className="grid gap-5">
-          <section className="min-w-0">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-fg">{labels.dashboard.runHistory}</h3>
-                <p className="mt-1 text-sm text-fg-muted">{labels.dashboard.runHistoryDescription}</p>
-              </div>
-              <span className="rounded-full bg-surface-base px-2.5 py-1 text-xs text-fg-muted">{runs.length}</span>
-            </div>
-            {runsLoading ? <Skeleton className="h-24 w-full" /> : runs.length === 0 ? null : (
-              <div className="divide-y divide-edge-subtle overflow-hidden rounded-xl border border-edge-subtle bg-surface-base">
-                {runs.slice(0, 8).map((run) => (
-                  <button key={run.id} type="button" className="block w-full p-3 text-left hover:bg-surface-hover" onClick={() => onSelectRun(run.id)}>
-                    <div className="flex min-w-0 items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2">
-                        {run.status === 'succeeded' ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-300" /> : <Activity className="size-4 shrink-0 text-fg-muted" />}
-                        <span className="truncate text-sm font-medium text-fg">{formatDate(run.createdAtMs, labels, language)}</span>
-                      </div>
-                      <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-xs', statusClass(run.status))}>{labels.status[run.status]}</span>
-                    </div>
-                    <p className={cn('mt-1 line-clamp-2 pl-6 text-sm text-fg-muted', run.error && 'text-red-700 dark:text-red-300')}>
-                      {run.error || run.summary || actionLabel(run.actionSnapshot, labels)}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-          <details className="rounded-lg border border-edge-subtle p-4">
-            <summary className="cursor-pointer text-sm font-medium text-fg">{labels.experience.settings}</summary>
-            <div className="mt-4 space-y-4">
-              <MarkdownView content={automationTaskSummary(automation, labels)} compact />
-              <AutomationOverview automation={automation} labels={labels} cronLabels={cronLabels} language={language} projects={projects} assigneeLabel={assigneeLabel} />
-            </div>
-          </details>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-function safetyDescription(mode: AutomationSafetyMode, labels: AutomationsMessages): string {
-  if (mode === 'suggest_only') return labels.safety.suggestOnlyDescription;
-  if (mode === 'ask_before_apply') return labels.safety.askBeforeApplyDescription;
-  return labels.safety.autoApplyDescription;
-}
-
-function AutomationOverview({
-  automation,
-  labels,
-  cronLabels,
-  language,
-  projects,
-  assigneeLabel,
-}: {
-  automation: Automation;
-  labels: AutomationsMessages;
-  cronLabels: CronMessages;
-  language: StoredLanguage;
-  projects: Project[];
-  assigneeLabel: string;
-}) {
-  const mode = safetyMode(automation);
-  const nextRun = automationNextRunLabel(automation, labels, language);
-  const nextRunExact = automation.state.nextRunAtMs
-    ? formatAutomationDateTime(automation.state.nextRunAtMs, language)
-    : undefined;
-  const technicalRows: Array<{ label: string; value: string }> = [];
-
-  if (automation.trigger.kind === 'schedule') {
-    const schedule = automation.trigger.schedule;
-    technicalRows.push({
-      label: labels.info.scheduleType,
-      value: schedule.kind === 'interval'
-        ? labels.info.fixedInterval
-        : schedule.kind === 'cron'
-          ? labels.info.calendarSchedule
-          : labels.info.oneTimeSchedule,
-    });
-    if (schedule.kind === 'interval') {
-      technicalRows.push({ label: labels.info.rawInterval, value: `${schedule.everyMs} ms` });
-      if (schedule.anchorMs) {
-        technicalRows.push({ label: labels.info.anchor, value: formatAutomationDateTime(schedule.anchorMs, language) });
-      }
-    } else if (schedule.kind === 'cron') {
-      technicalRows.push({ label: labels.info.expression, value: schedule.expr });
-      if (schedule.tz) technicalRows.push({ label: labels.info.timezone, value: schedule.tz });
-    } else {
-      technicalRows.push({ label: labels.info.oneTimeSchedule, value: schedule.at });
-    }
-  } else if (automation.trigger.kind === 'event') {
-    technicalRows.push({ label: labels.info.eventType, value: automation.trigger.eventType });
-    if (automation.trigger.source) {
-      technicalRows.push({ label: labels.info.eventSource, value: automation.trigger.source });
-    }
-  } else if (automation.trigger.kind === 'webhook' && automation.trigger.secretId) {
-    technicalRows.push({ label: labels.info.webhookSecret, value: automation.trigger.secretId });
-  }
-
-  return (
-    <aside className="h-fit overflow-hidden rounded-xl bg-surface-base">
-      <div className="border-b border-edge-subtle px-4 py-3">
-        <h3 className="text-sm font-semibold text-fg">{labels.info.overview}</h3>
-      </div>
-      <div className="grid gap-4 p-4">
-        <OverviewItem
-          icon={<CalendarClock className="size-4" aria-hidden />}
-          label={labels.info.schedule}
-          value={automationTriggerLabel(automation.trigger, labels, cronLabels, language)}
-          description={automation.enabled ? `${labels.info.nextRun}：${nextRun}` : nextRun}
-          descriptionTitle={nextRunExact}
-        />
-        <OverviewItem
-          icon={automation.action.kind === 'task_command'
-                ? <CheckCircle2 className="size-4" aria-hidden />
-              : <Zap className="size-4" aria-hidden />}
-          label={automation.action.kind === 'agent' ? labels.form.agent : labels.info.action}
-          value={automation.action.kind === 'agent' ? assigneeLabel : actionLabel(automation.action, labels)}
-        />
-        <OverviewItem
-          icon={<ShieldCheck className="size-4" aria-hidden />}
-          label={labels.info.permission}
-          value={labels.safety[mode]}
-          description={safetyDescription(mode, labels)}
-        />
-        <OverviewItem
-          icon={<GitBranch className="size-4" aria-hidden />}
-          label={labels.info.project}
-          value={projects.find((project) => project.id === automation.projectId)?.name ?? labels.info.noProject}
-        />
-        <OverviewItem
-          icon={<MessageCircle className="size-4" aria-hidden />}
-          label={labels.info.conversation}
-          value={automation.conversationMode === 'continuous' ? labels.info.continuousConversation : labels.info.newConversation}
-        />
-        <OverviewItem
-          icon={<CircleAlert className="size-4" aria-hidden />}
-          label={labels.info.notifications}
-          value={automation.delivery.notificationPolicy === 'all'
-            ? labels.info.notifyAll
-            : automation.delivery.notificationPolicy === 'none'
-              ? labels.info.notifyNone
-              : labels.info.notifyAttention}
-        />
-        <OverviewItem
-          icon={<Activity className="size-4" aria-hidden />}
-          label={labels.info.lastRun}
-          value={automationLastRunLabel(automation, labels, language)}
-          valueTone={automation.state.lastRunStatus === 'failed' || automation.state.lastRunStatus === 'timeout'
-            ? 'danger'
-            : 'default'}
-        />
-
-        {automation.state.consecutiveFailures ? (
-          <div className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-            {labels.dashboard.failures}：{automation.state.consecutiveFailures}
-            {automation.state.lastError ? <p className="mt-1 break-words text-xs">{automation.state.lastError}</p> : null}
-          </div>
-        ) : automation.state.lastError ? (
-          <p className="break-words text-sm text-red-700 dark:text-red-300">{automation.state.lastError}</p>
-        ) : null}
-
-        {technicalRows.length > 0 ? (
-          <details className="group border-t border-edge-subtle pt-3">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm text-fg-muted outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent">
-              <span>{labels.info.technicalDetails}</span>
-              <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
-            </summary>
-            <div className="mt-3 grid gap-2">
-              {technicalRows.map((row) => (
-                <div key={`${row.label}:${row.value}`} className="grid gap-0.5">
-                  <span className="text-xs text-fg-subtle">{row.label}</span>
-                  <span className="break-all font-mono text-xs text-fg-muted">{row.value}</span>
-                </div>
-              ))}
-            </div>
-          </details>
-        ) : null}
-      </div>
-    </aside>
-  );
-}
-
-function OverviewItem({
-  icon,
-  label,
-  value,
-  description,
-  descriptionTitle,
-  valueTone = 'default',
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  description?: string;
-  descriptionTitle?: string;
-  valueTone?: 'default' | 'danger';
-}) {
-  return (
-    <div className="grid grid-cols-[1.25rem_1fr] gap-2.5">
-      <span className="mt-0.5 text-fg-subtle">{icon}</span>
-      <div className="min-w-0">
-        <div className="text-xs font-medium text-fg-muted">{label}</div>
-        <div className={cn(
-          'mt-1 text-sm font-medium leading-5',
-          valueTone === 'danger' ? 'text-red-700 dark:text-red-300' : 'text-fg',
-        )}>
-          {value}
-        </div>
-        {description ? (
-          <div className="mt-1 text-xs leading-5 text-fg-subtle" title={descriptionTitle}>{description}</div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function DetailLine({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="grid grid-cols-[5rem_1fr] gap-2">
-      <span>{label}</span>
-      <span className="min-w-0 truncate text-fg">{value}</span>
-    </div>
-  );
-}
-
-function eventTone(type: AutomationRunEvent['type']): string {
-  if (type.endsWith('.failed')) return 'bg-red-500';
-  if (type.endsWith('.completed')) return 'bg-emerald-500';
-  if (type.endsWith('.started')) return 'bg-blue-500';
-  return 'bg-fg-muted';
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0">
-      <div className="text-xs font-medium uppercase text-fg-muted">{label}</div>
-      <div className="mt-1 truncate text-sm text-fg">{value}</div>
-    </div>
-  );
-}
-
-function EmptyState({
-  className,
-  icon,
-  title,
-}: {
-  className?: string;
-  icon: React.ReactNode;
-  title: string;
-}) {
-  return (
-    <div className={cn(
-      'flex min-h-48 flex-col items-center justify-center text-fg-muted',
-      className,
-    )}>
-      {icon}
-      <div className="mt-2 text-sm">{title}</div>
-    </div>
-  );
-}
-
-function AutomationForm({
-  form,
-  labels,
-  setForm,
-  projects,
-  agentOptions,
-  agentsLoading,
-  defaultAgentId,
-  taskOptions,
-  tasksLoading,
-  language,
-  projectLocked = false,
-}: {
-  form: FormState;
-  labels: AutomationsMessages;
-  setForm: React.Dispatch<React.SetStateAction<FormState>>;
-  projects: Project[];
-  agentOptions: ChatAgentOption[];
-  agentsLoading: boolean;
-  defaultAgentId: string;
-  taskOptions: AutomationTaskOption[];
-  tasksLoading: boolean;
-  language: StoredLanguage;
-  projectLocked?: boolean;
-}) {
-  const update = (patch: Partial<FormState>) => setForm((prev) => ({ ...prev, ...patch }));
-  const intervalMs = automationIntervalMs(form.intervalValue, form.intervalUnit);
-  const intervalPreviewNow = Date.now();
-  const intervalPreviewTimes = [1, 2, 3].map((step) => (
-    formatAutomationRelativeDateTime(intervalPreviewNow + intervalMs * step, language, intervalPreviewNow)
-  ));
-  const availableTaskOptions = useMemo(
-    () => taskOptions.filter((task) => task.id === form.taskId || (
-      task.phase !== 'closed' && (!form.projectId || task.projectId === form.projectId)
-    )),
-    [form.projectId, form.taskId, taskOptions],
-  );
-
-  useEffect(() => {
-    if (form.actionMode !== 'task_command' || form.agentId.trim() || !defaultAgentId) return;
-    setForm((prev) => ({ ...prev, agentId: defaultAgentId }));
-  }, [defaultAgentId, form.actionMode, form.agentId, setForm]);
-
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-      <div className="grid gap-4">
-        <Field label={labels.form.name}>
-          <input className={inputClass} value={form.name} onChange={(e) => update({ name: e.target.value })} />
-        </Field>
-        {form.actionMode === 'agent' ? (
-            <section aria-label={labels.form.instruction} className="space-y-2">
-              <div><h2 className="text-sm font-semibold text-fg">{labels.form.instruction}</h2><p className="mt-1 text-xs leading-5 text-fg-muted">{language === 'zh' ? '写下希望它完成的事情，以及你期待收到的结果。' : 'Describe what to do and the result you expect.'}</p></div>
-              <div className="flex justify-end">
-                <AiTextAssistButton
-                  value={form.instruction}
-                  onApply={(instruction) => update({ instruction })}
-                  fieldId="automation.instruction"
-                  fieldLabel={labels.form.instruction}
-                  scenario="automation.instruction"
-                  locale={language}
-                  context={{
-                    automationName: form.name,
-                    automationDescription: form.description,
-                    triggerMode: form.triggerMode,
-                    agentId: form.agentId,
-                    model: form.model,
-                  }}
-                  showLabel={false}
-                />
-              </div>
-              <textarea aria-label={labels.form.instruction} className={cn(inputClass, 'min-h-36 resize-y leading-6')} value={form.instruction} onChange={event => update({ instruction: event.target.value })} />
-            </section>
-        ) : null}
-        <section className="grid gap-3 rounded-xl border border-edge p-4">
-        <Section title={labels.form.trigger} />
-        <Select aria-label={labels.form.trigger} className={inputClass} value={form.triggerMode} onChange={(e) => update({ triggerMode: e.target.value as TriggerMode })}>
-          <SelectOption value="manual">{labels.trigger.manual}</SelectOption>
-          <SelectOption value="once">{labels.trigger.once}</SelectOption>
-          <SelectOption value="daily">{labels.trigger.daily}</SelectOption>
-          <SelectOption value="weekly">{labels.trigger.weekly}</SelectOption>
-          <SelectOption value="interval">{labels.trigger.interval}</SelectOption>
-          <SelectOption value="cron">{labels.trigger.customCron}</SelectOption>
-          <SelectOption value="webhook">{labels.trigger.webhook}</SelectOption>
-          <SelectOption value="taskBlocked">{labels.trigger.taskBlocked}</SelectOption>
-          <SelectOption value="noteCreated">{labels.trigger.noteCreated}</SelectOption>
-          <SelectOption value="sessionUpdated">{labels.trigger.sessionUpdated}</SelectOption>
-          <SelectOption value="event">{labels.trigger.customEvent}</SelectOption>
-        </Select>
-        {form.triggerMode === 'once' ? (
-          <DateTimePicker label={labels.form.onceAt} value={form.onceAt} defaultTime={form.time} onChange={onceAt => update({ onceAt })} />
-        ) : null}
-        {form.triggerMode === 'daily' || form.triggerMode === 'weekly' ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={labels.form.time}><TimePicker value={form.time} onChange={(time) => update({ time })} ariaLabel={labels.form.time} /></Field>
-            {form.triggerMode === 'weekly' ? (
-              <Field label={labels.form.day}>
-                <Select className={inputClass} value={form.weekday} onChange={(e) => update({ weekday: e.target.value })}>
-                  <SelectOption value="1">{labels.weekdays.monday}</SelectOption>
-                  <SelectOption value="2">{labels.weekdays.tuesday}</SelectOption>
-                  <SelectOption value="3">{labels.weekdays.wednesday}</SelectOption>
-                  <SelectOption value="4">{labels.weekdays.thursday}</SelectOption>
-                  <SelectOption value="5">{labels.weekdays.friday}</SelectOption>
-                  <SelectOption value="6">{labels.weekdays.saturday}</SelectOption>
-                  <SelectOption value="0">{labels.weekdays.sunday}</SelectOption>
-                </Select>
-              </Field>
-            ) : null}
-          </div>
-        ) : null}
-        {form.triggerMode === 'interval' ? (
-          <div className="grid gap-3 rounded-lg border border-edge-subtle bg-surface-base p-3">
-            <Field label={labels.form.intervalEvery}>
-              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem]">
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={60_000 / automationIntervalMs(1, form.intervalUnit)}
-                  step="any"
-                  inputMode="decimal"
-                  aria-label={labels.form.intervalEvery}
-                  value={form.intervalValue}
-                  onChange={(event) => update({ intervalValue: event.target.value })}
-                />
-                <Select
-                  className={inputClass}
-                  aria-label={language === 'zh' ? '间隔单位' : 'Interval unit'}
-                  value={form.intervalUnit}
-                  onChange={(event) => {
-                    const intervalUnit = event.target.value as AutomationIntervalUnit;
-                    update({
-                      intervalValue: convertAutomationIntervalValue(form.intervalValue, form.intervalUnit, intervalUnit),
-                      intervalUnit,
-                    });
-                  }}
-                >
-                  <SelectOption value="minute">{labels.form.intervalUnits.minute}</SelectOption>
-                  <SelectOption value="hour">{labels.form.intervalUnits.hour}</SelectOption>
-                  <SelectOption value="day">{labels.form.intervalUnits.day}</SelectOption>
-                  <SelectOption value="week">{labels.form.intervalUnits.week}</SelectOption>
-                </Select>
-              </div>
-            </Field>
-            <div>
-              <div className="text-xs font-medium text-fg-muted">{labels.form.commonIntervals}</div>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {INTERVAL_PRESETS.map((preset) => {
-                  const presetMs = automationIntervalMs(preset.value, preset.unit);
-                  const selected = presetMs === intervalMs;
-                  return (
-                    <button
-                      key={`${preset.value}:${preset.unit}`}
-                      type="button"
-                      aria-pressed={selected}
-                      className={cn(
-                        'rounded-full border px-2.5 py-1 text-xs transition-colors',
-                        selected
-                          ? 'border-accent bg-accent/10 text-accent'
-                          : 'border-edge-subtle text-fg-muted hover:border-edge hover:bg-surface-hover hover:text-fg',
-                      )}
-                      onClick={() => update({ intervalValue: preset.value, intervalUnit: preset.unit })}
-                    >
-                      {formatAutomationDuration(presetMs, language)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="rounded-lg bg-surface-panel px-3 py-2.5">
-              <div className="text-sm font-medium text-fg">{formatAutomationInterval(intervalMs, language)}</div>
-              <div className="mt-1 text-xs leading-5 text-fg-muted">
-                {labels.form.nextThreeRuns}：{intervalPreviewTimes.join(language === 'zh' ? '、' : ', ')}
-              </div>
-              <div className="mt-1 text-xs leading-5 text-fg-subtle">{labels.form.fixedIntervalHint}</div>
-            </div>
-          </div>
-        ) : null}
-        {form.triggerMode === 'cron' ? (
-          <Field label={labels.form.expression}>
-            <input className={inputClass} value={form.cronExpr} onChange={(e) => update({ cronExpr: e.target.value })} />
-          </Field>
-        ) : null}
-        {form.triggerMode === 'webhook' ? (
-          <Field label={labels.form.secretId}>
-            <input className={inputClass} value={form.webhookSecretId} onChange={(e) => update({ webhookSecretId: e.target.value })} />
-          </Field>
-        ) : null}
-        {form.triggerMode === 'event' ? (
-          <div className="grid gap-3 rounded-lg border border-edge-subtle bg-surface-base p-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={labels.form.eventType}>
-                <input className={inputClass} value={form.eventType} onChange={(event) => update({ eventType: event.target.value })} />
-              </Field>
-              <Field label={labels.form.eventSource}>
-                <input className={inputClass} value={form.eventSource} onChange={(event) => update({ eventSource: event.target.value })} />
-              </Field>
-            </div>
-            <Field label={labels.form.eventPayloadMatch}>
-              <textarea
-                className={cn(inputClass, 'min-h-24 resize-y font-mono text-xs')}
-                value={form.eventPayloadMatch}
-                onChange={(event) => update({ eventPayloadMatch: event.target.value })}
-                placeholder={'{\n  "status": "blocked"\n}'}
-              />
-              {!payloadMatchIsValid(form.eventPayloadMatch) ? (
-                <span className="text-xs text-red-700 dark:text-red-300">{labels.form.invalidJsonObject}</span>
-              ) : null}
-            </Field>
-          </div>
-        ) : null}
-
-        <SchedulePreview form={form} onChange={update} language={language} />
-        </section>
-        <details className="group rounded-xl border border-edge">
-          <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-fg focus-visible:outline-accent">
-            <span>{language === 'zh' ? '执行设置' : 'Execution settings'}<span className="ml-2 text-xs font-normal text-fg-muted">{actionModeLabel(form.actionMode, labels)}</span></span>
-          </summary>
-          <div className="grid gap-4 border-t border-edge p-4">
-        <Field label={labels.form.description}>
-          <input className={inputClass} value={form.description} onChange={(e) => update({ description: e.target.value })} />
-        </Field>
-        {!projectLocked ? (
-          <Field label={labels.form.project}>
-            <Select className={inputClass} value={form.projectId} onChange={(event) => update({ projectId: event.target.value })}>
-              <SelectOption value="">{labels.form.noProject}</SelectOption>
-              {projects.map((project) => <SelectOption key={project.id} value={project.id}>{project.name}</SelectOption>)}
-            </Select>
-          </Field>
-        ) : null}
-
-        <Select
-          className={inputClass}
-          aria-label={labels.form.action}
-          value={form.actionMode}
-          onChange={(e) => {
-            const actionMode = e.target.value as ActionMode;
-            update({
-              actionMode,
-              ...(actionMode === 'task_command'
-                ? { safetyMode: 'auto_apply' as const }
-                : {}),
-            });
-          }}
-        >
-          <SelectOption value="agent">{labels.action.runAgent}</SelectOption>
-          <SelectOption value="task_command">{labels.action.runTask}</SelectOption>
-        </Select>
-        <AutomationAssigneeSelect
-          language={language}
-          agents={agentOptions}
-          defaultId={defaultAgentId}
-          loading={agentsLoading}
-          value={form.agentId}
-          onChange={(agentId) => update({ agentId })}
-        />
-        {form.actionMode === 'agent' ? (
-          <>
-            <Field label={labels.form.model}>
-              <ModelSelector
-                value={form.model}
-                onChange={(model) => update({ model })}
-                placeholder={labels.form.defaultModel}
-                emptyLabel={labels.form.defaultModel}
-                searchPlaceholder={labels.form.searchModels}
-                noMatches={labels.form.noModels}
-                allowEmpty
-                showProviderSettingsFooter
-                contentAlign="start"
-                className="w-full"
-                ariaLabel={labels.form.model}
-              />
-              <span className="text-xs text-fg-subtle">{labels.form.modelHint}</span>
-            </Field>
-
-          </>
-        ) : form.actionMode === 'task_command' ? (
-          <>
-            <Field label={labels.form.task}>
-              <Select
-                className={inputClass}
-                value={form.taskId}
-                onChange={(event) => update({ taskId: event.target.value })}
-                disabled={tasksLoading || availableTaskOptions.length === 0}
-              >
-                {tasksLoading ? <SelectOption value="">{labels.form.loadingTasks}</SelectOption> : null}
-                {!tasksLoading && availableTaskOptions.length === 0
-                  ? <SelectOption value="">{labels.form.noTasks}</SelectOption>
-                  : null}
-                {availableTaskOptions.map((task) => (
-                  <SelectOption key={task.id} value={task.id} disabled={task.phase === 'closed'}>
-                    {task.title}{task.phase === 'closed' ? ` · ${labels.form.taskClosed}` : ''}
-                  </SelectOption>
-                ))}
-              </Select>
-              <p className="mt-1 text-xs leading-5 text-fg-muted">{labels.form.taskContextHint}</p>
-            </Field>
-          </>
-        ) : null}
-
-          </div>
-        </details>
-
-        <details className="group rounded-xl border border-edge-subtle bg-surface-base">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent">
-            <span className="flex min-w-0 items-center gap-2">
-
-              <span>
-                {labels.form.advanced}
-                <span className="ml-2 text-xs font-normal text-fg-muted">{labels.form.advancedDescription}</span>
-              </span>
-            </span>
-            <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="grid gap-4 border-t border-edge-subtle p-4">
-        {form.actionMode === 'agent' ? <><Section title={labels.form.safety} />
-        <Field label={labels.form.safety}>
-          <Select
-            className={inputClass}
-            value={form.safetyMode}
-            onChange={(e) => {
-              const safetyMode = e.target.value as AutomationSafetyMode;
-              update({ safetyMode });
-            }}
-          >
-            <SelectOption value="suggest_only">{labels.safety.suggest_only}</SelectOption>
-            <SelectOption value="ask_before_apply">{labels.safety.ask_before_apply}</SelectOption>
-            <SelectOption value="auto_apply">{labels.safety.auto_apply}</SelectOption>
-          </Select>
-          <p className="mt-1 text-xs leading-5 text-fg-muted">
-            {form.safetyMode === 'suggest_only'
-              ? labels.safety.suggestOnlyDescription
-              : form.safetyMode === 'ask_before_apply'
-                ? labels.safety.askBeforeApplyDescription
-                : labels.safety.autoApplyDescription}
-          </p>
-        </Field></> : null}
-
-        <Section title={labels.form.results} />
-        <Field label={labels.form.conversation}>
-          <Select className={inputClass} value={form.conversationMode} onChange={(e) => update({ conversationMode: e.target.value as FormState['conversationMode'] })}>
-            <SelectOption value="new_session">{labels.form.newConversation}</SelectOption>
-            <SelectOption value="continuous">{labels.form.continuousConversation}</SelectOption>
-          </Select>
-        </Field>
-        <Field label={labels.form.notifications}>
-          <Select className={inputClass} value={form.notificationPolicy} onChange={(e) => update({ notificationPolicy: e.target.value as FormState['notificationPolicy'] })}>
-            <SelectOption value="attention">{labels.form.notifyAttention}</SelectOption>
-            <SelectOption value="all">{labels.form.notifyAll}</SelectOption>
-            <SelectOption value="none">{labels.form.notifyNone}</SelectOption>
-          </Select>
-        </Field>
-        <Field label={labels.form.resultWebhookEndpoint}>
-          <div className="grid gap-2">
-            <input aria-label={labels.form.resultWebhookEndpoint} className={inputClass} value={form.resultWebhookEndpoint} onChange={(e) => update({ resultWebhookEndpoint: e.target.value })} />
-            <input aria-label={labels.form.resultWebhookSecretId} className={inputClass} value={form.resultWebhookSecretId} onChange={(e) => update({ resultWebhookSecretId: e.target.value })} placeholder={labels.form.resultWebhookSecretId} />
-          </div>
-        </Field>
-
-        <Section title={labels.form.reliability} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={labels.form.timeoutSeconds}>
-            <input className={inputClass} inputMode="numeric" value={form.timeoutSeconds} onChange={(e) => update({ timeoutSeconds: e.target.value })} />
-          </Field>
-          <Field label={labels.form.disableAfterFailures}>
-            <input className={inputClass} inputMode="numeric" value={form.disableAfterFailures} onChange={(e) => update({ disableAfterFailures: e.target.value })} />
-          </Field>
-        </div>
-        <div className="rounded-lg border border-edge bg-surface-inset/40 px-3 py-2.5">
-          <p className="text-xs font-medium text-fg">{labels.form.effectivePolicy}</p>
-          <p className="mt-1 text-xs text-fg-muted">
-            {labels.form.executionDeadline}: {form.timeoutSeconds || '—'}s
-          </p>
-          <p className="mt-0.5 text-xs leading-relaxed text-fg-subtle">
-            {labels.form.downstreamTimeoutHint}
-          </p>
-        </div>
-          </div>
-        </details>
-      </div>
-    </div>
-  );
-}
-
-const inputClass = 'min-h-11 w-full rounded-lg border border-edge bg-surface-base px-3 py-2 text-base sm:min-h-0 sm:text-sm text-fg outline-none focus:border-accent';
-
-
-function Section({ title, step, description }: { title: string; step?: string; description?: string }) {
-  return (
-    <div className="flex items-start gap-2 pt-2">
-      {step ? (
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold text-accent-fg">{step}</span>
-      ) : <GitBranch className="mt-0.5 size-4 text-fg-muted" />}
-      <div>
-        <div className="text-sm font-semibold text-fg">{title}</div>
-        {description ? <p className="mt-0.5 text-xs leading-5 text-fg-muted">{description}</p> : null}
-      </div>
     </div>
   );
 }

@@ -54,6 +54,14 @@ object ConversationGroups {
       else ConversationAge("date", date = time.atZone(zone).toLocalDate())
   }
 
+  fun secondaryAgentName(agentId: String?, defaultAgentId: String?, displayName: String?): String? {
+    val normalizedAgent = agentId?.trim()?.lowercase().orEmpty()
+    if (normalizedAgent.isEmpty()) return null
+    val normalizedDefault = defaultAgentId?.trim()?.lowercase().orEmpty().ifEmpty { "main" }
+    if (normalizedAgent == normalizedDefault || normalizedAgent == "main") return null
+    return displayName?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
   private fun timestamp(value: String): Instant? = try {
     Instant.parse(value)
   } catch (_: DateTimeParseException) {

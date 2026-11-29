@@ -1,0 +1,595 @@
+import { listAgentEntries, resolveDefaultAgentId } from '../../agent/agent-scope.js';
+import { weixinPrivateIdentity } from '../../agent/mcp/weixin-setup-scope.js';
+import type { AgentService } from '../../agent/service.js';
+import type { AutomationAction } from '../../automations/domain/types.js';
+import {
+  type AutomationEvent,
+  type AutomationEventEnvelope,
+  type AutomationRun,
+  type AutomationRunDeliveryContext,
+  type AutomationService,
+} from '../../automations/index.js';
+import type { ChannelManager } from '../../channels/manager.js';
+import type { Config } from '../../config/schema.js';
+import { ManagedComposioEventPoller } from '../../connectors/composio-managed-events.js';
+import { synthesizeConnectedSources } from '../../connectors/cross-source-synthesis.js';
+import {
+  startConnectorLearningCoordinator,
+  type ConnectorLearningCoordinator,
+} from '../../connectors/learning-coordinator.js';
+import { startConnectorSupervisor, type ConnectorSupervisor } from '../../connectors/supervisor.js';
+import { HomeCapabilityPreflightService } from '../../home-intelligence/capability-preflight.js';
+import { HomeAdviceGenerator } from '../../home-intelligence/generator.js';
+import { HomeIntelligenceHost } from '../../home-intelligence/host.js';
+import { HomeSnapshotBuilder } from '../../home-intelligence/snapshot.js';
+import {
+  startConnectedKnowledgeCoordinator,
+  type ConnectedKnowledgeCoordinator,
+} from '../../knowledge/index.js';
+import { listKnowledgeItems } from '../../knowledge-memory/index.js';
+import { runMemoryMaintenance } from '../../memory-maintenance/index.js';
+import type { NotificationService } from '../../notifications/service.js';
+import { reconcilePersonalProactivityAutomation } from '../../personal-agent/proactivity/automation.js';
+import { PersonalProactivityService } from '../../personal-agent/proactivity/service.js';
+import { getPersonalAgent, resolvePersonalOwnerId } from '../../personal-agent/repository.js';
+import {
+  collectSignalReadOnlyContext,
+  LocalEnvironmentSignalProducer,
+  MatterInvestigatorService,
+  ProactiveHubService,
+  reconcileProactivePulseAutomations,
+  WebWatchSignalProducer,
+  type ProactiveItem,
+} from '../../proactive-hub/index.js';
+import type { ProjectService } from '../../projects/index.js';
+import type { RealtimeRuntime } from '../../realtime/runtime.js';
+import { resolveAgentMainConversationId } from '../../routing/agent-session-key.js';
+import { getDefaultAgentId } from '../../routing/resolve-route.js';
+import type { SessionIndex } from '../../session/index.js';
+import { onSessionTranscriptUpdate } from '../../session/transcript-events.js';
+import { getSessionMetadata, listSessionMetadata } from '../../storage/sqlite/session-repository.js';
+import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
+import { TaskApplicationService, TaskRepository } from '../../tasks/index.js';
+import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
+import { resolveKnowledgeReadPolicy } from '../../user-context/config.js';
+import { createLogger } from '../../utils/logger.js';
+import type { VoiceRealtimeRuntime } from '../../voice/realtime/runtime.js';
+import type { WorkDiscoveryService } from '../../work-discovery/service.js';
+import { prepareAutomationAgentSession } from '../automation-agent-session.js';
+import { deliverAutomationCompletion } from '../automation-completion-delivery.js';
+import { reconcileHomeIntelligenceAutomation } from '../home-intelligence-automation-reconciler.js';
+import { reconcileMemoryMaintenanceAutomations } from '../memory-maintenance-automation-reconciler.js';
+import type { GatewayStartupTrace } from '../startup-trace.js';
+import type { GatewayAgentRunner } from './agent-runner.js';
+
+const log = createLogger('Gateway:ProactiveAutomation');
+
+export interface GatewayProactiveAutomationDeps {
+  getConfig: () => Config;
+  saveConfig: (cfg: Config) => Promise<{ saved: boolean; error?: string }>;
+  getWorkspacePath: () => string;
+  isStopping: () => boolean;
+  agentRunner: GatewayAgentRunner;
+  voiceRealtime: VoiceRealtimeRuntime;
+  realtime: RealtimeRuntime;
+  sessionIndex: SessionIndex;
+  projects: ProjectService;
+  channelManager: ChannelManager;
+  automationService: AutomationService;
+  getAgentService: () => AgentService;
+  getWorkDiscovery: () => WorkDiscoveryService | undefined;
+  getNotificationService: () => NotificationService;
+  dispatchTaskRuns: () => void;
+  emit: (type: string, payload: unknown) => void;
+}
+
+export class GatewayProactiveAutomationCoordinator {
+  readonly personalProactivity: PersonalProactivityService;
+  readonly proactiveHub: ProactiveHubService;
+  readonly localSignalProducer: LocalEnvironmentSignalProducer;
+  readonly webWatchProducer: WebWatchSignalProducer;
+  readonly matterInvestigator: MatterInvestigatorService;
+
+  private homeIntelligenceHost: HomeIntelligenceHost | null = null;
+  private connectorSupervisor: ConnectorSupervisor | null = null;
+  private connectorLearningCoordinator: ConnectorLearningCoordinator | null = null;
+  private managedComposioEventPoller?: ManagedComposioEventPoller;
+  private connectedKnowledgeCoordinator: ConnectedKnowledgeCoordinator | null = null;
+  private stopSessionTranscriptAutomationEvents: (() => void) | null = null;
+
+  constructor(private readonly deps: GatewayProactiveAutomationDeps) {
+    const isConversationAvailable = (conversationId: string): boolean =>
+      !this.deps.isStopping()
+      && !this.deps.agentRunner.hasActiveRun(conversationId)
+      && !this.deps.agentRunner.inputs.isAcceptingInput(conversationId)
+      && (!this.deps.voiceRealtime.hasConversation(conversationId)
+        || this.deps.voiceRealtime.canPublishReply(conversationId));
+
+    this.personalProactivity = new PersonalProactivityService({
+      getConfig: () => this.deps.getConfig(),
+      isAvailable: isConversationAvailable,
+      notify: (conversationId, outreachId) => {
+        this.deps.emit('session.transcript_updated', { key: conversationId, outreachId });
+      },
+      onFollowUpUpdated: (change) => {
+        this.deps.emit('personal.follow_up.updated', change);
+        this.deps.emit('task.changed', { taskId: change.taskId });
+      },
+      onBeforePublishOneShot: (info) => {
+        this.proactiveHub.retireCoveredTaskWait(info.taskId, info.waitId, info.now);
+      },
+    });
+
+    this.proactiveHub = new ProactiveHubService({
+      getConfig: () => this.deps.getConfig(),
+      isConversationAvailable,
+      onPublishEvent: (type, payload) => this.deps.emit(type, payload),
+      onConversationEscalated: (conversationId, itemId, item) => {
+        this.deps.emit('session.transcript_updated', { key: conversationId, outreachId: itemId });
+        this.deps.emit('personal.reply.delivered', {
+          conversationId,
+          deliveryId: `reply:${itemId}`,
+          text: `${item.title}\n${item.summary}`,
+        });
+        void this.deliverTierSWeixinAlert(conversationId, item).catch((err) => {
+          log.debug({ err, itemId, phase: 'proactive_weixin_escalation' }, 'Skipped companion Weixin escalation');
+        });
+      },
+      readAuthorizedContext: (signal) => collectSignalReadOnlyContext({
+        ownerId: signal.ownerId || resolvePersonalOwnerId(),
+        signal,
+        config: this.deps.getConfig(),
+      }),
+      executeApprovedAction: async (item, resolution) => {
+        const personal = getPersonalAgent(item.ownerId);
+        const agentId = personal?.agentId ?? getDefaultAgentId();
+        const conversationId = personal?.conversationId ?? resolveAgentMainConversationId({ agentId });
+        const finalizedDraft = resolution.action === 'edit_and_approve'
+          ? resolution.editedDraft
+          : item.preparedPayload?.preparedDraft;
+        const isDraftApproval = item.proposedAction?.kind === 'approve_draft'
+          || resolution.action === 'edit_and_approve'
+          || Boolean(finalizedDraft);
+        const objective = item.proposedAction?.label
+          ? `${item.proposedAction.label}: ${item.title}`
+          : item.title;
+        const bodyParts = [
+          `Approved proactive item (${item.provenance.source} / ${item.provenance.eventType}):`,
+          item.summary,
+          item.preparedPayload?.verifiedFacts?.length
+            ? `Verified facts:\n${item.preparedPayload.verifiedFacts.map((fact) => `- ${fact}`).join('\n')}`
+            : '',
+          finalizedDraft
+            ? `User-approved draft/plan:\n${finalizedDraft}`
+            : '',
+          resolution.action === 'approve' || resolution.action === 'edit_and_approve'
+            ? (resolution.note ? `Owner note: ${resolution.note}` : '')
+            : '',
+        ].filter(Boolean);
+        const created = new TaskApplicationService().create({
+          idempotencyKey: `proactive-approve:${item.id}:${resolution.idempotencyKey}`,
+          title: item.title.slice(0, 500),
+          locale: /[\u4e00-\u9fff]/u.test(`${item.title} ${item.summary}`) ? 'zh' : 'en',
+          originConversationId: conversationId,
+          ...(item.provenance.matchedProjectId ? { projectId: item.provenance.matchedProjectId } : {}),
+          priority: item.tier === 'tier_s_chat' ? 'high' : 'normal',
+          contract: {
+            objective: objective.slice(0, 2000),
+            expectedOutputs: [item.proposedAction?.label || item.title],
+            acceptanceCriteria: ['Execute the approved follow-up step accurately and report verified results back to the owner.'],
+            constraints: ['Act strictly within the user-approved scope and existing permissions.'],
+            approvalRequired: [],
+            assumptions: [],
+            risks: [],
+            acceptancePolicy: 'verified_auto',
+            outputDestinations: [],
+          },
+          dependencies: [],
+          context: [],
+          authorityGrants: [],
+          body: bodyParts.join('\n\n').slice(0, 32_000),
+          activation: { mode: 'start', executor: { kind: 'agent', agentId } },
+        }, { kind: 'user' });
+        if (created.ok === false) {
+          log.warn({ itemId: item.id, reason: created.reason, phase: 'proactive_approve_task' }, 'Could not create task for approved proactive item');
+          return undefined;
+        }
+        this.deps.dispatchTaskRuns();
+        this.deps.emit('task.changed', { taskId: created.model.task.id });
+        return {
+          kind: isDraftApproval ? 'approve_draft' : 'create_task',
+          taskId: created.model.task.id,
+          summary: created.model.task.title,
+          executedAt: Date.now(),
+        };
+      },
+    });
+
+    this.localSignalProducer = new LocalEnvironmentSignalProducer({
+      ingestEvent: (event) => {
+        this.ingestAutomationEvent(event);
+      },
+    });
+
+    this.webWatchProducer = new WebWatchSignalProducer({
+      getConfig: () => this.deps.getConfig(),
+      ingestEvent: (event) => {
+        this.ingestAutomationEvent(event);
+      },
+    });
+
+    this.matterInvestigator = new MatterInvestigatorService({
+      getConfig: () => this.deps.getConfig(),
+      isConversationAvailable,
+      webWatchProducer: this.webWatchProducer,
+      onPublishEvent: (type, payload) => this.deps.emit(type, payload),
+      onChatMessageDelivered: (conversationId, outreachId) => {
+        this.deps.emit('session.transcript_updated', { key: conversationId, outreachId });
+      },
+    });
+  }
+
+  get homeIntelligence(): HomeIntelligenceHost {
+    if (!this.homeIntelligenceHost) throw new Error('Home intelligence is not running');
+    return this.homeIntelligenceHost;
+  }
+
+  get optionalHomeIntelligence(): HomeIntelligenceHost | null {
+    return this.homeIntelligenceHost;
+  }
+
+  initializeHomeIntelligenceHost(): HomeIntelligenceHost {
+    const homeCapabilities = new HomeCapabilityPreflightService({
+      config: () => this.deps.getConfig(),
+      agentId: () => resolveDefaultAgentId(),
+      skills: (agentId) => this.deps.getAgentService().getAgentSkillAvailability(agentId).skills,
+      principalId: 'local-owner',
+    });
+    this.homeIntelligenceHost = new HomeIntelligenceHost(getSqliteDatabase(), {
+      principal: { ownerId: 'local-owner', workspaceId: this.deps.getWorkspacePath() },
+      automations: this.deps.automationService,
+      stopRoutineConversation: async (conversationId) => {
+        const active = this.deps.agentRunner.listActiveRuns().filter((run) => run.conversationId === conversationId);
+        const stopped = await Promise.all(active.map((run) => this.deps.agentRunner.abortAgentRun(run.runId)));
+        return stopped.every((result) => result.idle);
+      },
+      canObserve: (id) => resolveUserContextSessionAccess(this.deps.getConfig(), id).crossSessionHistory,
+      snapshot: new HomeSnapshotBuilder({
+        projects: () => this.deps.projects.list({ limit: 500 }).items,
+        tasks: () => new TaskRepository().list({ limit: 200 }),
+        knowledge: () => listKnowledgeItems({ statuses: ['active'], limit: 200 }),
+        knowledgePolicy: () => {
+          const cfg = this.deps.getConfig();
+          return cfg.userContext.knowledgeMemory.enabled
+            ? resolveKnowledgeReadPolicy(cfg.userContext.knowledgeMemory)
+            : { scopes: [], contentSources: [] };
+        },
+        sessions: () => listSessionMetadata({ limit: 50, excludeArchived: true }).items,
+      }),
+      generator: new HomeAdviceGenerator(() => this.deps.getConfig()),
+      capabilities: () => homeCapabilities.inventory(),
+      resolveCapabilities: (requirements, options) => homeCapabilities.resolve(requirements, options),
+      publish: (type, payload) => this.deps.realtime.broker.publish('gateway', type, payload),
+      notifyOpportunity: (payload) => this.deps.emit('home.opportunity.ready', payload),
+      locale: () => 'en',
+      enabled: () => {
+        const cfg = this.deps.getConfig();
+        return cfg.userContext.enabled && cfg.userContext.homeIntelligence.enabled;
+      },
+      dispatchTaskRuns: () => this.deps.dispatchTaskRuns(),
+    });
+    return this.homeIntelligenceHost;
+  }
+
+  startHomeIntelligenceHost(): void {
+    this.homeIntelligenceHost?.start();
+  }
+
+  stopHomeIntelligenceHost(): void {
+    this.homeIntelligenceHost?.stop();
+    this.homeIntelligenceHost = null;
+  }
+
+  wireAutomationDeps(agentService: AgentService, includeEventProjection: boolean): void {
+    this.deps.automationService.setDeps({
+      getConfig: () => this.deps.getConfig(),
+      agentService,
+      getDefaultAgentId: () => getDefaultAgentId(),
+      isAgentAvailable: (id) => listAgentEntries().some((agent) => agent.id === id && agent.enabled !== false),
+      prepareAgentSession: (input) => prepareAutomationAgentSession(
+        this.deps.sessionIndex.getStore(),
+        this.deps.projects,
+        input,
+      ),
+      executeTaskCommand: ({ taskId, idempotencyKey, command, triggerEvent }) => {
+        const task = new TaskRepository().get(taskId);
+        if (!task) return { ok: false, reason: 'not_found' };
+        const result = new TaskApplicationService().execute({
+          taskId,
+          idempotencyKey,
+          expectedVersion: task.version,
+          command,
+          actor: { kind: 'system', id: 'automation' },
+          ...(triggerEvent ? { triggerContext: { automationTrigger: triggerEvent } } : {}),
+        });
+        if (result.ok && result.runId) this.deps.dispatchTaskRuns();
+        if (result.ok === false) return { ok: false, reason: result.reason };
+        return { ok: true, ...(result.runId ? { runId: result.runId } : {}) };
+      },
+      executeRoutine: (input) => {
+        const routines = this.homeIntelligenceHost?.routines;
+        if (!routines) throw new Error('Routine execution is unavailable');
+        return routines.execute(input);
+      },
+      executeSystemAction: (input) => this.executeSystemAutomationAction(input),
+      onWeixinRunCompleted: (conversationId, principalId, run) => this.deliverWeixinAutomation(conversationId, principalId, run),
+      onRunCompleted: (run, context) => this.handleAutomationRunCompleted(run, context),
+      ...(includeEventProjection
+        ? {
+            onEvent: (event: AutomationEventEnvelope) => this.projectAutomationEvent(event),
+            onReliabilityAttention: (input: unknown) => this.deps.emit('automation.attention.required', input),
+          }
+        : {}),
+    });
+  }
+
+  async initializeAutomationsAndProactivity(trace: GatewayStartupTrace): Promise<void> {
+    this.startSessionTranscriptEventIngestion();
+    await trace.measure('automations.initialize', () => this.deps.automationService.initialize());
+    await trace.measure('homeIntelligence.reconcileAutomation', () =>
+      reconcileHomeIntelligenceAutomation(this.deps.automationService));
+    this.personalProactivity.start();
+    this.proactiveHub.start();
+    await trace.measure('personalProactivity.reconcile', () =>
+      reconcilePersonalProactivityAutomation(this.deps.automationService));
+    await trace.measure('proactivePulse.reconcile', () =>
+      reconcileProactivePulseAutomations(this.deps.automationService));
+    this.personalProactivity.tick();
+    this.proactiveHub.tick();
+    await trace.measure('memoryMaintenance.reconcile', () => this.reconcileMemoryMaintenanceAutomations());
+  }
+
+  startConnectors(): void {
+    this.connectorSupervisor = startConnectorSupervisor({
+      getConfig: () => this.deps.getConfig(),
+      saveConfig: (cfg) => this.deps.saveConfig(cfg),
+    });
+    this.connectorLearningCoordinator = startConnectorLearningCoordinator({
+      getConfig: () => this.deps.getConfig(),
+      resolveAgentId: () => resolveDefaultAgentId(),
+      emit: (type, payload) => this.deps.emit(type, payload),
+    });
+    this.managedComposioEventPoller = new ManagedComposioEventPoller({
+      getConfig: () => this.deps.getConfig(),
+      ingestEvent: (event) => this.ingestAutomationEvent(event),
+      requestLearning: (toolkit) => { this.requestConnectorLearningForToolkit(toolkit); },
+      setLearningPaused: (connectionId, paused) => { this.setConnectorLearningPaused(connectionId, paused); },
+    });
+    this.managedComposioEventPoller.start();
+    this.connectedKnowledgeCoordinator = startConnectedKnowledgeCoordinator({
+      resolvePipelineOptions: () => ({
+        agentId: resolveDefaultAgentId(),
+        workspaceId: this.deps.getWorkspacePath(),
+      }),
+    });
+  }
+
+  stopConnectors(): void {
+    this.connectorSupervisor?.stop();
+    this.connectorSupervisor = null;
+    this.connectorLearningCoordinator?.stop();
+    this.connectorLearningCoordinator = null;
+    this.managedComposioEventPoller?.stop();
+    this.managedComposioEventPoller = undefined;
+    this.connectedKnowledgeCoordinator?.stop();
+    this.connectedKnowledgeCoordinator = null;
+  }
+
+  async stopAutomationsAndProactivity(): Promise<void> {
+    this.proactiveHub.stop();
+    await this.personalProactivity.stop();
+    await this.deps.automationService.stop();
+    this.stopSessionTranscriptAutomationEvents?.();
+    this.stopSessionTranscriptAutomationEvents = null;
+  }
+
+  requestConnectorLearning(
+    connectionId: string,
+    request?: Parameters<ConnectorLearningCoordinator['enqueueConnection']>[1],
+  ): ReturnType<ConnectorLearningCoordinator['enqueueConnection']> {
+    return this.connectorLearningCoordinator?.enqueueConnection(connectionId, request) ?? null;
+  }
+
+  requestConnectorLearningForToolkit(toolkit: string): ReturnType<ConnectorLearningCoordinator['enqueueToolkit']> {
+    return this.connectorLearningCoordinator?.enqueueToolkit(toolkit) ?? [];
+  }
+
+  setConnectorLearningPaused(connectionId: string, paused: boolean): number {
+    return this.connectorLearningCoordinator?.setPaused(connectionId, paused) ?? 0;
+  }
+
+  async reconcileMemoryMaintenanceAutomations(): Promise<void> {
+    await reconcileMemoryMaintenanceAutomations({
+      config: this.deps.getConfig(),
+      automationService: this.deps.automationService,
+    });
+  }
+
+  executeSystemAutomationAction(input: {
+    capability: Extract<AutomationAction, { kind: 'system' }>['capability'];
+    runId: string;
+  }): { summary: string } {
+    if (input.capability === 'personal.proactivity.tick') {
+      this.localSignalProducer.scanOnce();
+      void this.webWatchProducer.scanDue().catch((err) => {
+        log.debug({ err, phase: 'web_watch_scan' }, 'Deferred web watch scan');
+      });
+      void this.matterInvestigator.scanDue().catch((err) => {
+        log.debug({ err, phase: 'matter_scan' }, 'Deferred matter investigation scan');
+      });
+      this.personalProactivity.tick();
+      this.proactiveHub.tick();
+      return { summary: 'Personal attention and proactive hub checks queued' };
+    }
+    if (input.capability === 'proactive.pulse.flush') {
+      const digest = this.proactiveHub.flushDigest();
+      return { summary: digest ? `Pulse digest created: ${digest.id}` : 'Pulse digest buffer was empty' };
+    }
+    if (input.capability === 'home.advisor.refresh') {
+      const generationId = this.homeIntelligence.requestRefresh('scheduled_refresh', `automation:${input.runId}`);
+      return { summary: generationId === 'disabled' ? 'Home AI suggestions are disabled' : `Home advice refresh queued: ${generationId}` };
+    }
+    const config = this.deps.getConfig();
+    const maintenance = config.userContext.userModel.maintenance;
+    if (!config.userContext.enabled || !config.userContext.userModel.enabled || !maintenance.enabled) {
+      return { summary: 'Memory maintenance is disabled' };
+    }
+    const jobType = input.capability.slice('memory.'.length) as 'temporal_sweep' | 'daily_reconciliation' | 'weekly_knowledge';
+    const result = runMemoryMaintenance({
+      jobType,
+      limit: maintenance.limit,
+      staleRetentionDays: maintenance.staleRetentionDays,
+      evidenceThreshold: maintenance.evidenceThreshold,
+    });
+    if ((jobType === 'daily_reconciliation' || jobType === 'weekly_knowledge') && !result.skipped) {
+      void synthesizeConnectedSources({
+        config,
+        agentId: resolveDefaultAgentId(),
+        trigger: 'maintenance',
+      }).then((synthesis) => {
+        if (!synthesis.skipped) {
+          this.deps.emit('understanding.cross_source.completed', synthesis);
+        }
+      }).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn({ err, jobType }, `Scheduled cross-source synthesis failed: ${message}`);
+      });
+    }
+    return { summary: `Memory maintenance completed: ${JSON.stringify(result.metrics)}` };
+  }
+
+  ingestAutomationEvent(event: AutomationEvent, options?: { targetAutomationIds?: string[] }) {
+    return this.deps.automationService.ingestEvent(event, options?.targetAutomationIds);
+  }
+
+  private async deliverTierSWeixinAlert(conversationId: string, item: ProactiveItem): Promise<void> {
+    const destination = weixinPrivateIdentity(conversationId, this.deps.getConfig());
+    if (!destination) return;
+    await this.deps.channelManager.send({
+      channel: 'weixin',
+      chat_id: destination.peerId,
+      content: `【重点关注】${item.title}\n${item.summary}`,
+      type: 'message',
+      metadata: {
+        accountId: destination.accountId,
+        conversationId,
+        proactiveItemId: item.id,
+        strictWeixinIdentity: true,
+      },
+    }, { skipPersist: true, requireDelivery: true });
+  }
+
+  private async deliverWeixinAutomation(conversationId: string, principalId: string, run: AutomationRun): Promise<void> {
+    const destination = weixinPrivateIdentity(conversationId, this.deps.getConfig());
+    if (!destination || destination.principalId !== principalId) {
+      throw new Error('The original Weixin notification identity is unavailable or revoked.');
+    }
+    await this.deps.channelManager.send({
+      channel: 'weixin',
+      chat_id: destination.peerId,
+      content: `${run.automationName} · ${run.status}\n${run.summary ?? run.error ?? '运行结束，无可用结果。'}`,
+      type: 'message',
+      metadata: { accountId: destination.accountId, conversationId, automationRunId: run.id, strictWeixinIdentity: true },
+    }, { skipPersist: true, requireDelivery: true });
+  }
+
+  private async handleAutomationRunCompleted(
+    run: AutomationRun,
+    context: AutomationRunDeliveryContext,
+  ): Promise<void> {
+    deliverAutomationCompletion(run, context, this.deps.getNotificationService(), (type, payload) => this.deps.emit(type, payload));
+  }
+
+  private startSessionTranscriptEventIngestion(): void {
+    this.stopSessionTranscriptAutomationEvents?.();
+    this.stopSessionTranscriptAutomationEvents = onSessionTranscriptUpdate((update) => {
+      if (!update.conversationId || getSessionMetadata(update.conversationId)?.sourceChannel === 'automation') return;
+      this.ingestAutomationEvent({
+        type: 'session.transcript.updated',
+        source: 'sessions',
+        subject: { kind: 'session', id: update.conversationId },
+        correlationId: update.conversationId,
+        dedupeKey: update.messageId ?? `${update.conversationId}:${Date.now()}`,
+        trust: 'system',
+        payload: {
+          conversationId: update.conversationId,
+          messageId: update.messageId,
+          hasMessage: update.message !== undefined,
+        },
+      });
+    });
+  }
+
+  private projectAutomationEvent(event: AutomationEventEnvelope): void {
+    if (event.source === 'tasks' || event.source === 'projects') {
+      this.personalProactivity.ingestEvent(event);
+    } else {
+      this.proactiveHub.ingestEvent(event);
+    }
+    this.matterInvestigator.wakeByEvent(event);
+    if (event.source === 'local_apps') this.deps.emit(event.type, event.payload);
+    if (event.type === 'project.deleted' && typeof event.payload.projectId === 'string') {
+      const runIds = event.payload.deletedUnderstandingRunIds;
+      if (Array.isArray(runIds) && runIds.every((id) => typeof id === 'string')) {
+        this.deps.getWorkDiscovery()?.abortDeletedProjectRuns(event.payload.projectId, runIds);
+      }
+    }
+    if (
+      event.type === 'note.created'
+      || event.type === 'note.updated'
+      || event.type === 'note.deleted'
+      || event.type === 'task.changed.v2'
+      || event.type === 'task.deleted.v1'
+      || event.type === 'project.changed'
+      || event.type === 'project.created'
+      || event.type === 'project.deleted'
+    ) {
+      const note = event.type.startsWith('note.');
+      const project = event.type.startsWith('project.');
+      const payload = event.payload as Record<string, unknown>;
+      if (typeof payload.sourceEventId === 'string') {
+        this.deps.realtime.broker.publish(
+          note ? 'resources:notes' : project ? 'resources:projects' : 'resources:tasks',
+          'resource.changed',
+          {
+            eventId: payload.sourceEventId,
+            kind: note ? 'note' : project ? 'project' : 'task',
+            id: note ? payload.noteId : project ? payload.projectId : payload.taskId,
+            revision: note ? payload.revision : payload.version,
+            operation: event.type === 'task.deleted.v1' || event.type.endsWith('.deleted')
+              ? 'deleted'
+              : event.type.endsWith('.created')
+                ? 'created'
+                : 'updated',
+            ...(typeof payload.operationId === 'string' ? { operationId: payload.operationId } : {}),
+          },
+        );
+      }
+    }
+    if (event.type.startsWith('task.')) this.deps.emit(event.type, event.payload);
+    const config = this.deps.getConfig();
+    if (
+      config.userContext.homeIntelligence.refreshOnContextChange
+      && ((event.type.startsWith('task.') && event.type !== 'task.collaboration_entry_added')
+        || event.type.startsWith('project.'))
+    ) {
+      const payload = event.payload as Record<string, unknown>;
+      const objectId = event.type.startsWith('task.') ? payload.taskId : payload.projectId;
+      const revision = payload.version ?? payload.revision ?? 'unknown';
+      this.homeIntelligenceHost?.requestRefresh(
+        event.type.startsWith('task.') ? 'task_changed' : 'project_changed',
+        `domain:${event.type}:${String(objectId)}:${String(revision)}`,
+      );
+    }
+  }
+}

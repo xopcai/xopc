@@ -25,8 +25,28 @@ export {
 } from './upload-service.js';
 export {
   type EndpointWakeProvider,
+  type EndpointWakeRuntimeBinding,
   type WakeableEndpointSummary,
 } from './wake-provider.js';
+export {
+  ManagedSandboxWakeCoordinator,
+  type ManagedSandboxRecord,
+  type ManagedSandboxWakeCoordinatorOptions,
+  type SandboxInstanceStore,
+  type SandboxUsageWindowEvent,
+  type SandboxWakeDriver,
+} from './wake-coordinator.js';
+export {
+  assertValidSandboxContainerName,
+  buildDockerCreateArgs,
+  createLocalContainerWakeProvider,
+  defaultSandboxToolCatalog,
+  LocalDockerSandboxDriver,
+  toContainerReachableGatewayUrl,
+  type DockerSandboxContainerSpec,
+  type LocalDockerRunner,
+  type LocalDockerSandboxDriverOptions,
+} from './local-docker-wake-provider.js';
 export {
   attachLocalInProcessSandbox,
   collectSandboxWorkspaceSummary,

@@ -1004,7 +1004,6 @@ export const ExtensionSecurityConfigSchema = z.object({
 
 // Slot config for extensions 
 export const ExtensionSlotsConfigSchema = z.object({
-  memory: z.string().optional(),
   tts: z.string().optional(),
   imageGeneration: z.string().optional(),
   webSearch: z.string().optional(),

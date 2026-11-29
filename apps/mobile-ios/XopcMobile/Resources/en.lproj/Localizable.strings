@@ -1460,3 +1460,4 @@
 "请输入有效的 1Password 引用，例如 op://vault/item/field" = "Use a 1Password reference like op://vault/item/field.";
 "当前请求不支持引用输入" = "Secret references are not supported for this request";
 "无法提交凭据，请重试" = "Could not answer the request. Try again.";
+"选专家" = "Experts";

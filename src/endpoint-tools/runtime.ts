@@ -117,6 +117,10 @@ export class EndpointToolRuntime {
       },
     });
     this.terminals = new DesktopTerminalGatewayBroker(this.registry, this.invocations);
+    this.wakeProvider?.attachRuntime?.({
+      registry: this.registry,
+      hasActiveLease: (endpointId) => this.targets.hasActiveResourcesForEndpoint(endpointId),
+    });
     this.registry.onChange((endpointId, reason) => {
       if (reason === 'authorization') this.invocations.invalidateContracts(endpointId);
     });
@@ -243,6 +247,7 @@ export class EndpointToolRuntime {
     this.uploads.close();
     this.contexts.close();
     void this.locations.close();
+    void this.wakeProvider?.close?.();
     this.registry.closeAll();
   }
 }

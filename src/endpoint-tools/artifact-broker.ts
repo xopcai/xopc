@@ -37,12 +37,15 @@ export interface PresignedDownloadGrant {
  * - `xopc-cloud` injects an S3 / R2 / OSS presigned-URL broker without changing Agent tools.
  */
 export interface ArtifactBroker {
-  createUploadSlot(params?: { maxBytes?: number; ttlMs?: number }): Promise<PresignedUploadSlot>;
+  createUploadSlot(params?: { maxBytes?: number; ttlMs?: number; endpointId?: string }): Promise<PresignedUploadSlot>;
   finalizeUpload(
     slotId: string,
     reported: { artifactUri: string; sha256: string; size: number; mimeType: string },
   ): Promise<ArtifactMetadata>;
-  createDownloadGrant(artifactUri: string, params?: { ttlMs?: number }): Promise<PresignedDownloadGrant>;
+  createDownloadGrant(
+    artifactUri: string,
+    params?: { ttlMs?: number; endpointId?: string },
+  ): Promise<PresignedDownloadGrant>;
   getMetadata(artifactUri: string): Promise<ArtifactMetadata | undefined>;
 }
 
@@ -100,7 +103,7 @@ export class LocalGatewayArtifactBroker implements ArtifactBroker {
   constructor(
     private readonly options: {
       rootDir: string;
-      resolveBaseUrl: () => string;
+      resolveBaseUrl: (context?: { endpointId?: string }) => string;
     },
   ) {
     this.casDir = join(options.rootDir, 'cas');
@@ -131,7 +134,7 @@ export class LocalGatewayArtifactBroker implements ArtifactBroker {
     return join(this.metaDir, `${sha256}.json`);
   }
 
-  async createUploadSlot(params?: { maxBytes?: number; ttlMs?: number }): Promise<PresignedUploadSlot> {
+  async createUploadSlot(params?: { maxBytes?: number; ttlMs?: number; endpointId?: string }): Promise<PresignedUploadSlot> {
     const now = Date.now();
     this.pruneExpired(now);
     await mkdir(this.stagingDir, { recursive: true, mode: 0o700 });
@@ -152,7 +155,7 @@ export class LocalGatewayArtifactBroker implements ArtifactBroker {
     this.uploadSlotsById.set(slotId, record);
     this.uploadSlotsByToken.set(token, record);
 
-    const base = this.options.resolveBaseUrl().replace(/\/+$/, '');
+    const base = this.options.resolveBaseUrl({ endpointId: params?.endpointId }).replace(/\/+$/, '');
     return {
       slotId,
       uploadUrl: `${base}/api/endpoint-artifacts/presigned/${encodeURIComponent(token)}`,
@@ -264,7 +267,10 @@ export class LocalGatewayArtifactBroker implements ArtifactBroker {
     }
   }
 
-  async createDownloadGrant(rawUri: string, params?: { ttlMs?: number }): Promise<PresignedDownloadGrant> {
+  async createDownloadGrant(
+    rawUri: string,
+    params?: { ttlMs?: number; endpointId?: string },
+  ): Promise<PresignedDownloadGrant> {
     const now = Date.now();
     this.pruneExpired(now);
     const meta = await this.getMetadata(rawUri);
@@ -279,7 +285,7 @@ export class LocalGatewayArtifactBroker implements ArtifactBroker {
       sha256: meta.sha256,
       expiresAt,
     });
-    const base = this.options.resolveBaseUrl().replace(/\/+$/, '');
+    const base = this.options.resolveBaseUrl({ endpointId: params?.endpointId }).replace(/\/+$/, '');
     return {
       artifactUri: meta.artifactUri,
       downloadUrl: `${base}/api/endpoint-artifacts/presigned/${encodeURIComponent(token)}`,

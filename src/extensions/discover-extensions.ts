@@ -34,7 +34,9 @@ export interface ExtensionLoaderOptions {
   workspaceDir?: string;
   extensionsDir?: string;
   workspaceExtensionsDir?: string;
+  bundledExtensionsDir?: string;
   bundledExtensions?: string[];
+  lifecycleTimeoutMs?: number;
 }
 
 function isRecord(x: unknown): x is Record<string, unknown> {
@@ -162,7 +164,7 @@ function resolveDiscoveryPaths(
   const aid = cfg ? resolveDefaultAgentId() : null;
 
   return {
-    bundledDir: resolveBundledExtensionsDir(),
+    bundledDir: options.bundledExtensionsDir ?? resolveBundledExtensionsDir(),
     globalDir: options.extensionsDir ?? resolveExtensionsDir(),
     workspaceExtensionsDir:
       options.workspaceExtensionsDir ??

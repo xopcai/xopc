@@ -560,5 +560,3 @@ export async function restoreNoteSnapshot(noteId: string, timestamp: number): Pr
 
 export { noteAttachmentRef, formatVoiceMemoLabel } from './note-media';
 export { buildNoteAttachmentRef, parseNoteAttachmentTarget, noteMediaApiPath } from './attachment-ref';
-export { AuthenticatedImage } from './authenticated-image';
-export { NoteMarkdownView } from './note-markdown-view';

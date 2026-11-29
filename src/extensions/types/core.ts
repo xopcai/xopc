@@ -47,7 +47,6 @@ export interface ExtensionDefinition {
 export type ExtensionKind =
   | 'channel'
   | 'provider'
-  | 'memory'
   | 'tool'
   | 'utility'
   | 'tts'

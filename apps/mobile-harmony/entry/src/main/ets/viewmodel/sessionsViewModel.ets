@@ -136,11 +136,11 @@ export class XopcSessionsViewModel {
     this.selected = this.selected.includes(id) ? this.selected.filter((key: string): boolean => key !== id) : this.selected.concat(id);
   }
   cancelSelection(): void { if (!this.busy) { this.selected = []; this.selecting = false; } }
-  async newConversation(): Promise<string> {
+  async newConversation(agentId?: string): Promise<string> {
     if (!this.current() || this.busy) return '';
     this.busy = true; this.actionError = '';
     try {
-      const id = await this.repository.create();
+      const id = await this.repository.create(undefined, agentId?.trim() || undefined);
       return this.current() ? id : '';
     } catch (error) { if (this.current()) this.actionError = (error as Error).message; return ''; }
     finally { this.busy = false; }

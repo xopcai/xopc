@@ -18,6 +18,7 @@ import {
   stopOneShotFollowUp,
 } from './one-shot-follow-up.js';
 import {
+  applyThreadFeedback,
   getAttention,
   getProactivitySettings,
   listAttention,
@@ -209,6 +210,36 @@ export function registerProactivityRoutes(app: Hono, deps: AuthenticatedRouteDep
     if (!input.success) return c.json({ ok: false, error: 'Invalid stop request' }, 400);
     const threadId = c.req.param('threadId');
     const readable = canReadTasks(c);
+    const existingRecurring = getAttention(threadId, ownerId);
+    if (existingRecurring && existingRecurring.follow_up_mode === 'recurring') {
+      if (input.data.expectedRevision !== undefined && existingRecurring.revision !== input.data.expectedRevision) {
+        return c.json({ ok: false, error: 'Follow-up changed; reload before stopping' }, 409);
+      }
+      const ended = existingRecurring.status === 'active' || existingRecurring.status === 'paused'
+        ? applyThreadFeedback(ownerId, existingRecurring.id, existingRecurring.revision, {
+            idempotencyKey: input.data.idempotencyKey,
+            kind: 'stop',
+            scope: 'thread',
+          })
+        : existingRecurring;
+      deps.service.emit?.('personal.follow_up.updated', {
+        followUpId: ended.id,
+        conversationId: ended.conversation_id,
+      });
+      return c.json({
+        ok: true,
+        payload: {
+          outcome: existingRecurring.status === 'completed' ? 'already_ended' : 'stopped',
+          thread: {
+            id: ended.id,
+            followUpMode: ended.follow_up_mode,
+            status: ended.status,
+            revision: ended.revision,
+            nextCheckAt: ended.next_check_at,
+          },
+        },
+      });
+    }
     try {
       const result = stopOneShotFollowUp({
         ownerId,
