@@ -33,7 +33,6 @@ import { buildProactiveDataAccessGuide } from './proactive-data-access.js';
 const log = createLogger('SystemPromptBuilder');
 
 export interface SystemPromptBuildOptions {
-  externalMemoryInstructions?: string;
   workspaceOverride?: string;
   profileMarkdownPathRoot?: string;
   customInstructions?: string;
@@ -101,7 +100,6 @@ export class SystemPromptBuilder {
       toolNames: options.registeredToolNames,
       toolSummaries: options.toolSummaries,
       userTimezone,
-      externalMemoryInstructions: options.externalMemoryInstructions,
       ttsSystemHint,
       extraSystemPrompt: [
         options.extraSystemPrompt,
@@ -131,7 +129,6 @@ export class SystemPromptBuilder {
       runtime: resolved.runtimeInfo,
       agentId: options.agentId,
       channels: resolved.channels,
-      externalMemoryInstructions: resolved.externalMemoryInstructions,
       ttsSystemHint: resolved.ttsSystemHint,
       extraSystemPrompt: resolved.extraSystemPrompt,
       activeProjectContext: resolved.activeProjectContext,
@@ -211,7 +208,6 @@ export class SystemPromptBuilder {
   getBasePrompt(
     contextFiles: EmbeddedContextFile[],
     options?: {
-      externalMemoryInstructions?: string;
       workspaceOverride?: string;
       profileMarkdownPathRoot?: string;
       registeredToolNames?: string[];
@@ -224,7 +220,6 @@ export class SystemPromptBuilder {
       conversationId: options?.conversationId,
       toolNames: options?.registeredToolNames,
       userTimezone: isXopcDatabaseOpen() ? getUserTimezone() : undefined,
-      externalMemoryInstructions: options?.externalMemoryInstructions,
     });
     return buildBaseSystemPrompt(ws, {
       contextFiles,
@@ -234,7 +229,6 @@ export class SystemPromptBuilder {
       userTimezone: resolved.userTimezone,
       runtime: resolved.runtimeInfo,
       channels: resolved.channels,
-      externalMemoryInstructions: resolved.externalMemoryInstructions,
     });
   }
 }

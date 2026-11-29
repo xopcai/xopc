@@ -94,7 +94,6 @@ export {
   type TurnPlanStep,
 } from './update-plan-tool.js';
 export { createSessionStatusTool } from './session-status-tool.js';
-export { createMemoryMaintenanceTool, type MemoryMaintenanceToolDeps } from './memory-maintenance-tool.js';
 export {
   createClarifyTool,
   type ClarifyRequestPayload,

@@ -2,7 +2,6 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import type { Config } from '../../config/schema.js';
 import type { KnowledgeReadPolicy } from '../../knowledge-memory/index.js';
-import type { MemorySearchResult } from '../memory/types.js';
 import { deepenExecutionContext, type RecallQueryPlanner } from './deep-recall.js';
 import type { SessionStore } from '../../session/store.js';
 import { assembleTaskContext } from '../../tasks/task-context-assembler.js';
@@ -37,15 +36,6 @@ export interface ExecutionContextCoordinatorOptions {
   };
   getWorkspaceIdForSession: (conversationId: string) => string;
   getProjectIdForSession: (conversationId: string) => string | undefined;
-  ensureMemoryReady: (conversationId: string) => Promise<void>;
-  searchExternalMemory: (input: {
-    query: string;
-    conversationId: string;
-    agentId: string;
-    workspaceId: string;
-    projectId?: string;
-    maxResults: number;
-  }) => Promise<MemorySearchResult[]>;
 }
 
 export class ExecutionContextCoordinator {
@@ -84,8 +74,6 @@ export class ExecutionContextCoordinator {
     if (!config || !config.userContext.contextPlanning.enabled
       || (!access.userModel && !access.knowledge)) { this.forgetSession(conversationId); return empty(); }
 
-    await this.options.ensureMemoryReady(conversationId);
-
     const query = stripRuntimeContextFromUserMessage(extractAgentUserPlainText(userMessage));
     const agentId = extractProfileAgentId(conversationId);
     const workspaceId = this.options.getWorkspaceIdForSession(conversationId);
@@ -96,55 +84,32 @@ export class ExecutionContextCoordinator {
     const task = assembleTaskContext(conversationId, query.length < 60 ? [...recent, query].join('\n') : query);
     this.queriesBySession.set(conversationId, [...recent, query.slice(0, 1000)].slice(-2));
     const maxKnowledge = Math.min(config.userContext.contextPlanning.maxKnowledge, task.allocation.maxResults);
-    const strategy = config.userContext.knowledgeMemory.searchStrategy;
-    const canSearchExternal = access.knowledge
-      && access.knowledgePolicy.contentSources.includes('connector')
-      && strategy !== 'local-only'
-      && maxKnowledge > 0;
-    const externalResults = canSearchExternal
-      ? await this.options.searchExternalMemory({
-          query: task.retrievalQuery,
-          conversationId,
-          agentId,
-          workspaceId,
-          projectId,
-          maxResults: maxKnowledge,
-        })
-      : [];
-    const externalReserved = strategy === 'external-only' || strategy === 'external-first'
-      ? Math.min(maxKnowledge, externalResults.length)
-      : strategy === 'fanout'
-        ? Math.min(Math.ceil(maxKnowledge / 2), externalResults.length)
-        : 0;
-    const localBudget = strategy === 'external-only' ? 0 : maxKnowledge - externalReserved;
     let context = buildExecutionContext({
       query: task.retrievalQuery,
       agentId,
       workspaceId,
       projectId,
-      conversationId: conversationId,
+      conversationId,
       maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
-      maxKnowledge: localBudget,
+      maxKnowledge,
       includeUserModel: access.userModel,
-      includeKnowledge: access.knowledge && strategy !== 'external-only',
+      includeKnowledge: access.knowledge,
       knowledgePolicy: access.knowledgePolicy,
     });
     if (this.options.getSessionStore && this.options.planRecallQueries) {
       context = await deepenExecutionContext({ config, context, request: {
         query, agentId, workspaceId, projectId, conversationId,
         maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),
-        maxKnowledge: localBudget, knowledgePolicy: access.knowledgePolicy,
+        maxKnowledge, knowledgePolicy: access.knowledgePolicy,
       }, recent, store: this.options.getSessionStore(), planQueries: (q, history, signal) => this.options.planRecallQueries!(conversationId)(q, history, signal) });
     }
-    const remainingKnowledge = Math.max(0, maxKnowledge - context.knowledge.length);
-    context.externalKnowledge = externalResults.slice(0, remainingKnowledge);
     this.currentBySession.set(conversationId, context);
     const maxChars = Math.min(config.userContext.contextPlanning.maxChars, task.allocation.maxChars);
     const fitted = fitExecutionContextToChars(context, maxChars);
     const rendered = fitted.rendered;
     const contextItemCount = fitted.context.rules.length + fitted.context.assertions.length
       + fitted.context.goals.length + fitted.context.priorities.length + fitted.context.knowledge.length
-      + fitted.context.externalKnowledge.length + (fitted.context.recall?.evidence.length ?? 0);
+      + (fitted.context.recall?.evidence.length ?? 0);
     recordExecutionContext(context, {
       turnId,
       conversationId: conversationId,

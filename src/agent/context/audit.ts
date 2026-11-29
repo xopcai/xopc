@@ -46,9 +46,6 @@ export function recordExecutionContext(
   for (const item of selected.goals) included.add(`goal:${item.id}`);
   for (const item of selected.priorities) included.add(`priority:${item.id}`);
   for (const item of selected.knowledge) included.add(`knowledge:${item.id}`);
-  for (const item of selected.externalKnowledge) {
-    included.add(`knowledge:external:${item.citation.providerId}:${item.record.id}`);
-  }
   for (const item of selected.recall?.evidence ?? []) included.add(`knowledge:history:${item.conversationId}:${item.entryId}`);
   const items: ExecutionContextAudit['items'] = [
     ...context.rules.map((item) => ({
@@ -90,27 +87,18 @@ export function recordExecutionContext(
       reasons: ['historical_quote', `citation:${item.id}`, `recorded_at:${item.observedAt}`],
       included: included.has(`knowledge:history:${item.conversationId}:${item.entryId}`),
     })),
-    ...context.externalKnowledge.map((item) => ({
-      objectType: 'knowledge' as const,
-      objectId: `external:${item.citation.providerId}:${item.record.id}`,
-      score: item.score,
-      reasons: ['external_memory', 'task_relevant_knowledge'],
-      included: included.has(`knowledge:external:${item.citation.providerId}:${item.record.id}`),
-    })),
   ];
   const metrics = {
     rules: context.rules.length,
     assertions: context.assertions.length,
     goals: context.goals.length,
     priorities: context.priorities.length,
-    knowledge: context.knowledge.length + context.externalKnowledge.length,
-    externalKnowledge: context.externalKnowledge.length,
+    knowledge: context.knowledge.length,
     includedRules: selected.rules.length,
     includedAssertions: selected.assertions.length,
     includedGoals: selected.goals.length,
     includedPriorities: selected.priorities.length,
-    includedKnowledge: selected.knowledge.length + selected.externalKnowledge.length,
-    includedExternalKnowledge: selected.externalKnowledge.length,
+    includedKnowledge: selected.knowledge.length,
     recallModelCalls: context.recall?.modelCalls ?? 0,
     recallQueryCount: context.recall?.queries.length ?? 0,
     recallSearchedSessions: context.recall?.searchedSessions ?? 0,

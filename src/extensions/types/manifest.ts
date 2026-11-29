@@ -260,7 +260,6 @@ export interface ContractDeclaration {
   speechProviders?: string[];
   imageGenerationProviders?: string[];
   webSearchProviders?: string[];
-  memoryProviders?: string[];
 }
 
 export interface SetupDeclaration {
