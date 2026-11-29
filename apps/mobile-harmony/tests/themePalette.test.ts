@@ -58,10 +58,10 @@ describe('Harmony color schemes', () => {
   it('uses the approved light palette for the canvas, panels, inputs, and emphasis', () => {
     const palette = new Map(colors.color.map((item) => [item.name, item.value]));
     for (const [token, value] of Object.entries({
-      surface: '#E9EDF3', panel: '#FFFFFF', input: '#D8E0EB', foreground: '#142033',
-      secondary: '#46566C', tertiary: '#52627A', accent: '#0054C6', active: '#E5F0FF', border: '#CBD4E1',
+      surface: '#F2F4F7', panel: '#FFFFFF', input: '#E0E6EF', foreground: '#111827',
+      secondary: '#475569', tertiary: '#526074', accent: '#2F5EF6', active: '#DCE3EE', border: '#DCE2EC',
     })) expect(palette.get(`theme_default_${token}_light`)).toBe(value);
-    expect(palette.get('chat_default_bubble_light')).toBe('#C7D5E7');
+    expect(palette.get('chat_default_bubble_light')).toBe('#D3E0F2');
     expect(palette.get('theme_attention_fill_light')).toBe('#FFF2D2');
   });
 
@@ -82,8 +82,8 @@ describe('Harmony color schemes', () => {
           expect(canvas).toBe(appThemeColors.surface);
           expect(bubble).toBe(`app.color.chat_${scheme}_bubble_${mode}`);
           if (scheme === 'default' && !dark) {
-            expect(card).toBe(appThemeColors.panel);
-            expect(action).toBe(appThemeColors.accent);
+            expect(color(card)).toBe(color(appThemeColors.panel));
+            expect(action).toBe('app.color.chat_default_action_light');
           }
           expect(new Set([canvas, card, bubble].map(color)).size).toBe(3);
           for (const surface of [canvas, card, bubble, appThemeColors.assistantBubble]) {

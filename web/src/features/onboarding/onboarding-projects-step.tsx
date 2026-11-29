@@ -142,7 +142,7 @@ export function OnboardingProjectsStep({
             <button
               type="button"
               onClick={onOpenRevealFromPill}
-              className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent-soft px-3 py-1 text-[11px] font-medium text-accent-fg shadow-surface transition-all duration-150 hover:bg-accent-soft/80 active:scale-[0.98]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent-soft px-3 py-1 text-[11px] font-medium text-accent-fg shadow-surface transition-[background-color,transform] duration-150 hover:bg-accent-soft/80 active:scale-[0.98]"
             >
               <Sparkles className="size-3" aria-hidden />
               <span>{zh ? '个人画像已就绪 · 去看看' : 'Profile ready · Review'}</span>
@@ -249,7 +249,7 @@ export function OnboardingProjectsStep({
                           <span className="block truncate text-xs text-fg-subtle">{folder.meta}</span>
                         </span>
                         <span className={cn(
-                          'flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-all duration-200',
+                          'flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors duration-200',
                           selected ? 'xopc-check-pop border-accent bg-accent text-on-accent' : 'border-edge-strong bg-transparent',
                         )}>
                           {selected ? <Check className="size-2.5 stroke-[2.6]" aria-hidden /> : null}
@@ -289,7 +289,7 @@ export function OnboardingProjectsStep({
                       disabled={!item.detected || importBusy}
                       onClick={() => onStartToolImportScan(item.id)}
                       className={cn(
-                        'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-150 active:scale-[0.97] disabled:opacity-50',
+                        'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] disabled:opacity-50',
                         hasImported
                           ? 'border-success/35 bg-success-soft/55 text-fg'
                           : 'border-edge bg-surface-base/60 text-fg hover:border-edge-strong hover:bg-surface-hover/55',
@@ -415,7 +415,7 @@ export function OnboardingProjectsStep({
                         type="button"
                         variant="ghost"
                         onClick={() => onOpenProjectChat(entry.project.id)}
-                        className="h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs font-medium text-fg-muted transition-all duration-150 hover:bg-surface-hover hover:text-fg active:scale-[0.97]"
+                        className="h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs font-medium text-fg-muted transition-[background-color,color,transform] duration-150 hover:bg-surface-hover hover:text-fg active:scale-[0.97]"
                       >
                         <MessageSquare className="size-3.5" aria-hidden />
                         <span>{zh ? '进入对话' : 'Chat'}</span>

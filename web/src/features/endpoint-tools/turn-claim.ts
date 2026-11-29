@@ -5,6 +5,10 @@ const WAIT_TIMEOUT_MS = 10_000;
 let activeClaim: EndpointTurnClaim | undefined;
 const waiters = new Set<(claim: EndpointTurnClaim) => void>();
 
+export function getActiveEndpointId(): string | undefined {
+  return activeClaim?.endpointId;
+}
+
 export function publishEndpointTurnClaim(endpointId: string, token: string): void {
   activeClaim = { type: 'endpoint', endpointId, token };
   for (const resolve of waiters) resolve(activeClaim);

@@ -1,0 +1,400 @@
+/* GENERATED FILE — DO NOT EDIT. Run `pnpm run generate:tokens` from packages/design-tokens. */
+
+@theme {
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, "PingFang SC", "HarmonyOS Sans", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Surfaces — light default (Calm Intelligence) */
+  --color-surface-base: #F2F4F7;
+  --color-surface-rail: #E9EDF3;
+  --color-surface-panel: #FFFFFF;
+  --color-surface-overlay: #FFFFFF;
+  --color-surface-grouped: #F7F9FC;
+  --color-surface-inset: #E0E6EF;
+  --color-surface-terminal: #FFFFFF;
+  --color-surface-hover: #E6EBF2;
+  --color-surface-active: #DCE3EE;
+
+  /* Device hardware preview chrome */
+  --color-phone-shell: #303743;
+  --color-phone-rim: #68758A;
+  --shadow-phone-device: 0 12px 28px rgb(17 24 39 / 0.16), 0 2px 4px rgb(17 24 39 / 0.12);
+
+  /* Foreground text hierarchy */
+  --color-fg: #111827;
+  --color-fg-muted: #475569;
+  --color-fg-subtle: #526074;
+  --color-fg-disabled: #94A3B8;
+
+  /* Borders (used for desktop overlays, popovers, inputs, and dense dividers) */
+  --color-edge-subtle: #ECEFF4;
+  --color-edge: #DCE2EC;
+  --color-edge-strong: #C4CEDC;
+
+  /* Brand accent — Loop Blue */
+  --color-accent: #2F5EF6;
+  --color-accent-hover: #244FE0;
+  --color-accent-active: #1D42C7;
+  --color-accent-soft: #E8F0FF;
+  --color-accent-fg: #224FE0;
+  --color-on-accent: #FFFFFF;
+  --color-loop-indigo: #5B57FF;
+  --color-momentum-cyan: #2ED8FF;
+
+  /* Chat role surfaces */
+  --color-chat-user: #D3E0F2;
+  --color-chat-assistant: #FFFFFF;
+  --color-chat-card: #FFFFFF;
+  --color-chat-reaction: #FFFFFF;
+
+  /* Restrained neutral checkbox fill */
+  --color-checkbox-accent: #3F4856;
+  --checkbox-icon-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2 5 8.7 9.5 3.8' stroke='%23ffffff' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* Semantic status triads (WCAG AA across all themes) */
+  --color-success: #176141;
+  --color-success-fg: #176141;
+  --color-success-solid: #1E8E5A;
+  --color-success-soft: #E6F5EC;
+  --color-warning: #734600;
+  --color-warning-fg: #734600;
+  --color-warning-solid: #D9820B;
+  --color-warning-soft: #FFF2D2;
+  --color-danger: #A12632;
+  --color-danger-fg: #A12632;
+  --color-danger-solid: #D63B47;
+  --color-danger-soft: #FDECEC;
+  --color-info: #224FE0;
+  --color-info-fg: #224FE0;
+  --color-info-solid: #2F5EF6;
+  --color-info-soft: #E8F0FF;
+
+  /* Scrim */
+  --color-scrim: rgb(0 0 0 / 0.38);
+
+  /* Apple-soft desktop radius ladder (scaled uniformly by scheme multiplier) */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.125rem;
+  --radius-composer: 1.375rem;
+  --radius-pill: 9999px;
+
+  /* Elevation — restrained lift for overlays/popovers only */
+  --shadow-surface: 0 1px 2px rgb(17 24 39 / 0.04), 0 4px 14px rgb(17 24 39 / 0.03);
+  --shadow-elevated: 0 2px 10px rgb(17 24 39 / 0.06), 0 8px 26px rgb(17 24 39 / 0.05);
+  --shadow-float: 0 8px 24px rgb(17 24 39 / 0.08), 0 18px 46px rgb(17 24 39 / 0.07);
+  --shadow-popover: 0 10px 30px rgb(17 24 39 / 0.1), 0 2px 10px rgb(17 24 39 / 0.06);
+
+  /* Main layout measures */
+  --max-width-app-main: 72rem;
+  --max-width-chat-frame: 52rem;
+  --max-width-chat-reading: 50rem;
+  --max-width-chat-user: 42rem;
+}
+
+:root {
+  --app-chrome-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+  --app-chrome-sidebar-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+}
+
+/* Dark — lifted workstation gray, restrained rim light */
+html.dark {
+  color-scheme: dark;
+  --color-surface-base: #14171C;
+  --color-surface-rail: #111318;
+  --color-surface-panel: #1B1F26;
+  --color-surface-overlay: #20252D;
+  --color-surface-grouped: #171B21;
+  --color-surface-inset: #242933;
+  --color-surface-terminal: #181818;
+  --color-surface-hover: #262C37;
+  --color-surface-active: #323B4A;
+  --color-phone-shell: #252D39;
+  --color-phone-rim: #7B899E;
+  --shadow-phone-device: 0 6px 16px rgb(0 0 0 / 0.24);
+  --color-fg: #F4F6F8;
+  --color-fg-muted: #B8BEC8;
+  --color-fg-subtle: #9099A8;
+  --color-fg-disabled: #626B78;
+  --color-edge-subtle: #252932;
+  --color-edge: #323844;
+  --color-edge-strong: #465061;
+  --color-accent: #6F91FF;
+  --color-accent-hover: #86A3FF;
+  --color-accent-active: #5A7EF0;
+  --color-accent-soft: #1E2A48;
+  --color-accent-fg: #A8BCFF;
+  --color-on-accent: #0E1320;
+  --color-loop-indigo: #7B78FF;
+  --color-momentum-cyan: #64E3FF;
+  --color-chat-user: #2A364B;
+  --color-chat-assistant: #242933;
+  --color-chat-card: #222730;
+  --color-chat-reaction: #384660;
+  --color-checkbox-accent: #7A8596;
+  --color-success: #66D89A;
+  --color-success-fg: #66D89A;
+  --color-success-solid: #2CCB7F;
+  --color-success-soft: #1A2F24;
+  --color-warning: #FFBC63;
+  --color-warning-fg: #FFBC63;
+  --color-warning-solid: #FFB84D;
+  --color-warning-soft: #352C22;
+  --color-danger: #FF8383;
+  --color-danger-fg: #FF8383;
+  --color-danger-solid: #FF5D5D;
+  --color-danger-soft: #382124;
+  --color-info: #A8BCFF;
+  --color-info-fg: #A8BCFF;
+  --color-info-solid: #6F91FF;
+  --color-info-soft: #1E2A48;
+  --color-scrim: rgb(0 0 0 / 0.48);
+  --shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.045);
+  --shadow-elevated: 0 10px 30px rgb(0 0 0 / 0.32), 0 0 0 1px rgb(255 255 255 / 0.05);
+  --shadow-float: 0 16px 48px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.055);
+  --shadow-popover: 0 18px 54px rgb(0 0 0 / 0.38), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --app-chrome-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+  --app-chrome-sidebar-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+}
+
+html[data-color-scheme="porcelain"] {
+  --color-surface-base: #F5EFE6;
+  --color-surface-rail: #EDE4D8;
+  --color-surface-panel: #FFFCF7;
+  --color-surface-overlay: #FFFCF7;
+  --color-surface-grouped: #F1EAE0;
+  --color-surface-inset: #E5D9CC;
+  --color-surface-hover: #ECE2D6;
+  --color-surface-active: #E3D4C6;
+  --color-fg: #352E2A;
+  --color-fg-muted: #5F544D;
+  --color-fg-subtle: #63554B;
+  --color-fg-disabled: #A3958B;
+  --color-edge-subtle: #EDE5DC;
+  --color-edge: #DFD5CA;
+  --color-edge-strong: #CCBCAE;
+  --color-accent: #8C4D3B;
+  --color-accent-hover: #7A4131;
+  --color-accent-active: #683527;
+  --color-accent-soft: #EFE1D7;
+  --color-accent-fg: #7D4231;
+  --color-on-accent: #FFFCF7;
+  --color-info: #7D4231;
+  --color-info-fg: #7D4231;
+  --color-info-solid: #8C4D3B;
+  --color-info-soft: #EFE1D7;
+  --color-loop-indigo: #98777D;
+  --color-momentum-cyan: #526D80;
+  --color-chat-user: #E7DDD1;
+  --color-chat-assistant: #FFFCF7;
+  --color-chat-card: #F7F1E8;
+  --color-chat-reaction: #FFFCF7;
+  --app-chrome-bg: radial-gradient(circle at 0% 0%, #E9D8C8 0%, transparent 48%), radial-gradient(circle at 100% 0%, #E6D3D0 0%, transparent 44%), #F5EFE6;
+  --app-chrome-sidebar-bg: radial-gradient(circle at 0% 0%, #E9D8C8 0%, transparent 56%), #EDE4D8;
+}
+
+html.dark[data-color-scheme="porcelain"] {
+  --color-surface-base: #211C19;
+  --color-surface-rail: #1C1815;
+  --color-surface-panel: #2B2420;
+  --color-surface-overlay: #332B26;
+  --color-surface-grouped: #251F1B;
+  --color-surface-inset: #3A3029;
+  --color-surface-hover: #3D322B;
+  --color-surface-active: #4E3E34;
+  --color-fg: #F3EAE1;
+  --color-fg-muted: #C5B5A8;
+  --color-fg-subtle: #B09F92;
+  --color-fg-disabled: #7E7065;
+  --color-edge-subtle: #372E28;
+  --color-edge: #4A3E35;
+  --color-edge-strong: #685648;
+  --color-accent: #D8A38F;
+  --color-accent-hover: #E5B6A4;
+  --color-accent-active: #C48F7B;
+  --color-accent-soft: #47372F;
+  --color-accent-fg: #E6B4A0;
+  --color-on-accent: #211C19;
+  --color-info: #E6B4A0;
+  --color-info-fg: #E6B4A0;
+  --color-info-solid: #D8A38F;
+  --color-info-soft: #47372F;
+  --color-loop-indigo: #C5A4AB;
+  --color-momentum-cyan: #A1B9CA;
+  --color-chat-user: #4B382D;
+  --color-chat-assistant: #3A3029;
+  --color-chat-card: #302822;
+  --color-chat-reaction: #614A3E;
+  --app-chrome-bg: radial-gradient(circle at 0% 0%, #382B23 0%, transparent 48%), radial-gradient(circle at 100% 0%, #37282C 0%, transparent 44%), #211C19;
+  --app-chrome-sidebar-bg: radial-gradient(circle at 0% 0%, #382B23 0%, transparent 56%), #1C1815;
+}
+
+html[data-color-scheme="emerald"] {
+  --color-surface-base: #EBF6EF;
+  --color-surface-rail: #E0F0E6;
+  --color-surface-panel: #FFFFFF;
+  --color-surface-overlay: #FFFFFF;
+  --color-surface-grouped: #F0FAF3;
+  --color-surface-inset: #D4EBDC;
+  --color-surface-hover: #DCF2E4;
+  --color-surface-active: #C8EAD5;
+  --color-fg: #052E16;
+  --color-fg-muted: #166534;
+  --color-fg-subtle: #2D6A4A;
+  --color-fg-disabled: #7AB893;
+  --color-edge-subtle: #DDF3E4;
+  --color-edge: #B8E4C7;
+  --color-edge-strong: #86D4A3;
+  --color-accent: #087446;
+  --color-accent-hover: #065F39;
+  --color-accent-active: #054E2F;
+  --color-accent-soft: #D3F4E2;
+  --color-accent-fg: #06663D;
+  --color-on-accent: #FFFFFF;
+  --color-info: #06663D;
+  --color-info-fg: #06663D;
+  --color-info-solid: #087446;
+  --color-info-soft: #D3F4E2;
+  --color-loop-indigo: #2B7A69;
+  --color-momentum-cyan: #14B8A6;
+  --color-chat-user: #D8EAE0;
+  --color-chat-assistant: #FFFFFF;
+  --color-chat-card: #F4FBF6;
+  --color-chat-reaction: #FFFFFF;
+  --app-chrome-bg: linear-gradient(160deg, color-mix(in oklab, var(--color-surface-rail), var(--color-accent) 4%) 0%, var(--color-surface-rail) 60%);
+  --app-chrome-sidebar-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+  --radius-sm: 0.3125rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.6875rem;
+  --radius-2xl: 0.875rem;
+  --radius-composer: 1.125rem;
+}
+
+html.dark[data-color-scheme="emerald"] {
+  --color-surface-base: #070D0A;
+  --color-surface-rail: #040806;
+  --color-surface-panel: #121A16;
+  --color-surface-overlay: #17221C;
+  --color-surface-grouped: #0C130F;
+  --color-surface-inset: #1F2B24;
+  --color-surface-hover: #202E26;
+  --color-surface-active: #1A4736;
+  --color-fg: #D8FBE7;
+  --color-fg-muted: #74E3B4;
+  --color-fg-subtle: #59C598;
+  --color-fg-disabled: #2D6B4F;
+  --color-edge-subtle: #162A1F;
+  --color-edge: #1F4230;
+  --color-edge-strong: #2B5C43;
+  --color-accent: #3AD296;
+  --color-accent-hover: #5CE0AC;
+  --color-accent-active: #28BA81;
+  --color-accent-soft: #0E3C2D;
+  --color-accent-fg: #78E4B8;
+  --color-on-accent: #04160E;
+  --color-info: #78E4B8;
+  --color-info-fg: #78E4B8;
+  --color-info-solid: #3AD296;
+  --color-info-soft: #0E3C2D;
+  --color-loop-indigo: #58C4AE;
+  --color-momentum-cyan: #5EEAD4;
+  --color-chat-user: #1E3A2D;
+  --color-chat-assistant: #1F2B24;
+  --color-chat-card: #16241D;
+  --color-chat-reaction: #2A4F3E;
+  --app-chrome-bg: linear-gradient(160deg, color-mix(in oklab, var(--color-surface-rail), var(--color-accent) 8%) 0%, var(--color-surface-rail) 60%);
+  --app-chrome-sidebar-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+  --radius-sm: 0.3125rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.6875rem;
+  --radius-2xl: 0.875rem;
+  --radius-composer: 1.125rem;
+}
+
+html[data-color-scheme="clay"] {
+  --color-surface-base: #F5EDE1;
+  --color-surface-rail: #ECE1D2;
+  --color-surface-panel: #FFFFFF;
+  --color-surface-overlay: #FFFEFB;
+  --color-surface-grouped: #F8F1E7;
+  --color-surface-inset: #E6DBCA;
+  --color-surface-hover: #EFE5D6;
+  --color-surface-active: #E5D8C5;
+  --color-fg: #141210;
+  --color-fg-muted: #544D42;
+  --color-fg-subtle: #5E5549;
+  --color-fg-disabled: #A89F92;
+  --color-edge-subtle: #EEE6DA;
+  --color-edge: #DFD5C7;
+  --color-edge-strong: #C9BDAE;
+  --color-accent: #6E502C;
+  --color-accent-hover: #593F21;
+  --color-accent-active: #483219;
+  --color-accent-soft: #EFE6D6;
+  --color-accent-fg: #634726;
+  --color-on-accent: #FFFFFF;
+  --color-info: #634726;
+  --color-info-fg: #634726;
+  --color-info-solid: #6E502C;
+  --color-info-soft: #EFE6D6;
+  --color-loop-indigo: #8A6A4A;
+  --color-momentum-cyan: #4E827B;
+  --color-chat-user: #E6DDD0;
+  --color-chat-assistant: #FFFFFF;
+  --color-chat-card: #F8F2E8;
+  --color-chat-reaction: #FFFFFF;
+  --app-chrome-bg: linear-gradient(160deg, color-mix(in oklab, var(--color-surface-rail), var(--color-accent) 4%) 0%, var(--color-surface-rail) 60%);
+  --app-chrome-sidebar-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+  --radius-sm: 0.4375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1.0625rem;
+  --radius-2xl: 1.375rem;
+  --radius-composer: 1.625rem;
+}
+
+html.dark[data-color-scheme="clay"] {
+  --color-surface-base: #0C1A1A;
+  --color-surface-rail: #081313;
+  --color-surface-panel: #172828;
+  --color-surface-overlay: #1F3333;
+  --color-surface-grouped: #122121;
+  --color-surface-inset: #233737;
+  --color-surface-hover: #253B3B;
+  --color-surface-active: #335751;
+  --color-fg: #FFF9EE;
+  --color-fg-muted: #A6D4C6;
+  --color-fg-subtle: #8EB8AC;
+  --color-fg-disabled: #4F6B64;
+  --color-edge-subtle: #1D3131;
+  --color-edge: #294040;
+  --color-edge-strong: #3B5757;
+  --color-accent: #FFB084;
+  --color-accent-hover: #FFC4A2;
+  --color-accent-active: #EE9A6B;
+  --color-accent-soft: #223E3D;
+  --color-accent-fg: #FFC29E;
+  --color-on-accent: #0C1A1A;
+  --color-info: #FFC29E;
+  --color-info-fg: #FFC29E;
+  --color-info-solid: #FFB084;
+  --color-info-soft: #223E3D;
+  --color-loop-indigo: #D2A68C;
+  --color-momentum-cyan: #7AC7BA;
+  --color-chat-user: #27433E;
+  --color-chat-assistant: #233737;
+  --color-chat-card: #1B2E2D;
+  --color-chat-reaction: #365C55;
+  --app-chrome-bg: linear-gradient(160deg, color-mix(in oklab, var(--color-surface-rail), var(--color-accent) 7%) 0%, var(--color-surface-rail) 60%);
+  --app-chrome-sidebar-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
+  --radius-sm: 0.4375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1.0625rem;
+  --radius-2xl: 1.375rem;
+  --radius-composer: 1.625rem;
+}

@@ -94,7 +94,7 @@ export function ConfirmDialog({
               variant="secondary"
               className={cn(
                 destructive &&
-                  'border-danger/40 bg-danger text-white hover:bg-danger/90 dark:border-danger/40',
+                  'border-danger-solid/40 bg-danger-solid text-white hover:bg-danger-solid/90 dark:border-danger-solid/40',
               )}
               onClick={onConfirm}
             >

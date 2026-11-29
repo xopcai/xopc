@@ -22,6 +22,7 @@ import { openMacosPrivacyPane, openWinPrivacyPane } from './privacy-deep-links.j
 import { assertTrustedRenderer } from './trusted-renderer.js';
 import { hasSystemTray } from '../tray.js';
 import { normalizeElectronUiLanguage, type ElectronUiLanguage } from '../i18n.js';
+import { normalizeShellColorScheme, type ShellColorScheme } from '../generated/shell-tokens.js';
 import { productNotificationActivationRoute, productNotificationToastXml } from '../product-notification-activation.js';
 
 const execFileAsync = promisify(execFile);
@@ -38,11 +39,13 @@ type ElectronShellPreferences = {
   notifySoundEnabled: boolean;
   language?: ElectronUiLanguage;
   themePreference?: ElectronThemePreference;
+  colorScheme?: ShellColorScheme;
   /** Best-effort macOS UNUserNotificationCenter status after probe / request. */
   notificationAuthStatus?: TccTriState;
 };
 
 export type ElectronThemePreference = 'light' | 'dark' | 'system';
+export type ElectronColorScheme = ShellColorScheme;
 
 type EndpointNotificationInput = { title: string; body: string };
 type ProductNotificationInput = EndpointNotificationInput & { id: string; target: NotificationTarget; allowWhenFocused?: boolean };
@@ -83,6 +86,7 @@ async function readPrefsFile(): Promise<ElectronShellPreferences> {
         j.themePreference === 'light' || j.themePreference === 'dark' || j.themePreference === 'system'
           ? j.themePreference
           : undefined,
+      colorScheme: j.colorScheme ? normalizeShellColorScheme(j.colorScheme) : undefined,
       notificationAuthStatus:
         j.notificationAuthStatus === 'granted' || j.notificationAuthStatus === 'denied' || j.notificationAuthStatus === 'unknown'
           ? j.notificationAuthStatus
@@ -117,6 +121,10 @@ export function getElectronShellThemePreference(): ElectronThemePreference {
   return prefs.themePreference ?? 'system';
 }
 
+export function getElectronShellColorScheme(): ElectronColorScheme {
+  return normalizeShellColorScheme(prefs.colorScheme);
+}
+
 async function setElectronShellLanguage(language: unknown): Promise<ElectronUiLanguage> {
   const next = normalizeElectronUiLanguage(language, app.getLocale());
   if (prefs.language === next) {
@@ -134,6 +142,16 @@ async function setElectronShellThemePreference(theme: unknown): Promise<Electron
     return next;
   }
   prefs = { ...prefs, themePreference: next };
+  await writePrefsFile(prefs);
+  return next;
+}
+
+async function setElectronShellColorScheme(colorScheme: unknown): Promise<ElectronColorScheme> {
+  const next = normalizeShellColorScheme(colorScheme);
+  if (prefs.colorScheme === next) {
+    return next;
+  }
+  prefs = { ...prefs, colorScheme: next };
   await writePrefsFile(prefs);
   return next;
 }
@@ -634,6 +652,7 @@ export function registerSystemSettingsIpc(
   options?: {
     onLanguageChanged?: (language: ElectronUiLanguage) => void;
     onThemeChanged?: (theme: ElectronThemePreference) => void;
+    onColorSchemeChanged?: (colorScheme: ElectronColorScheme) => void;
     isMainWindowFocused?: () => boolean;
     navigateMainWindow?: (route: string) => void;
   },
@@ -669,6 +688,27 @@ export function registerSystemSettingsIpc(
         options?.onThemeChanged?.(next);
       }
       return { ok: true, theme: next };
+    },
+  );
+
+  ipcMain.handle('electron-theme:get-scheme', (event): ElectronColorScheme => {
+    assertTrustedRenderer(event);
+    return getElectronShellColorScheme();
+  });
+
+  ipcMain.handle(
+    'electron-theme:set-scheme',
+    async (
+      event: IpcMainInvokeEvent,
+      colorScheme: unknown,
+    ): Promise<{ ok: true; colorScheme: ElectronColorScheme }> => {
+      assertTrustedRenderer(event);
+      const before = getElectronShellColorScheme();
+      const next = await setElectronShellColorScheme(colorScheme);
+      if (next !== before) {
+        options?.onColorSchemeChanged?.(next);
+      }
+      return { ok: true, colorScheme: next };
     },
   );
 

@@ -141,8 +141,8 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     ) as { color: Array<{ name: string; value: string }> };
     const palette = new Map(rawColors.color.map((item) => [item.name, item.value]));
     const expected: Record<string, string> = {
-      theme_scrim_light: '#66000000',
-      theme_scrim_dark: '#73000000',
+      theme_scrim_light: '#61000000',
+      theme_scrim_dark: '#7A000000',
       theme_warning_fill_light: '#FFF2D2',
       theme_warning_foreground_light: '#734600',
       theme_warning_fill_dark: '#352C22',

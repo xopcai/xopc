@@ -921,7 +921,7 @@ function NoteDetailPanelInner({
           body.focus();
         }}
         placeholder={n.titlePlaceholder}
-        className="block w-full min-w-0 rounded-md bg-transparent text-[clamp(1.75rem,4vw,2.5rem)] font-bold leading-tight tracking-tight text-fg placeholder:text-fg-muted/60 focus:outline-none"
+        className="block w-full min-w-0 rounded-md bg-transparent text-[clamp(1.75rem,4vw,2.5rem)] font-semibold leading-tight tracking-tight text-fg placeholder:text-fg-muted/60 focus:outline-none"
       />
       <NoteTagBar
         noteId={noteId}
@@ -941,7 +941,7 @@ function NoteDetailPanelInner({
             {isPreviewingSnapshot ? (
               <div className="h-full overflow-y-auto px-4 py-4 sm:px-6">
                 {displayTitle && (
-                  <h1 className="mb-4 text-2xl font-bold text-fg/70">{displayTitle}</h1>
+                  <h1 className="mb-4 text-2xl font-semibold text-fg/70">{displayTitle}</h1>
                 )}
                 {displayText ? (
                   <NoteMarkdownView
@@ -1003,7 +1003,7 @@ function NoteDetailPanelInner({
                     }}
                   >
                     {!meeting && title && !displayText.trimStart().startsWith(`# ${title.trim()}\n`) && displayText.trim() !== `# ${title.trim()}` && (
-                      <h1 className="mb-5 break-words text-[clamp(1.75rem,4vw,2.5rem)] font-bold leading-tight tracking-tight text-fg">{title}</h1>
+                      <h1 className="mb-5 break-words text-[clamp(1.75rem,4vw,2.5rem)] font-semibold leading-tight tracking-tight text-fg">{title}</h1>
                     )}
                     {!meeting ? (
                       <NoteTagBar

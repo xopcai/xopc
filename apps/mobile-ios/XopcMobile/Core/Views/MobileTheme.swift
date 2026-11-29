@@ -17,11 +17,7 @@ enum MobileThemePreset: String, CaseIterable, Identifiable {
     }
 
     fileprivate var cornerScale: CGFloat {
-        switch self {
-        case .emerald: 0.8
-        case .clay: 1.2
-        default: 1
-        }
+        GeneratedDesignTokens.cornerScale(for: rawValue)
     }
 }
 
@@ -31,9 +27,11 @@ struct MobileTheme: Sendable {
     let panel: Color
     let foreground: Color
     let secondary: Color
+    let tertiary: Color
     let grouped: Color
     let input: Color
     let active: Color
+    let accentSoft: Color
     let danger: Color
     let dangerSoft: Color
     let attention: Color
@@ -44,6 +42,7 @@ struct MobileTheme: Sendable {
     let assistantBubble: Color
     let reaction: Color
     let action: Color
+    let actionFg: Color
     let onAction: Color
     let bubble: Color
     let card: Color
@@ -58,24 +57,27 @@ struct MobileTheme: Sendable {
 
     init(preset: MobileThemePreset = .default, dark: Bool = false) {
         self.preset = preset
-        let values = Self.colors(preset, dark)
+        let values = GeneratedDesignTokens.palette(schemeId: preset.rawValue, dark: dark)
         canvas = Self.color(values.canvas)
         panel = Self.color(values.panel)
         foreground = Self.color(values.foreground)
         secondary = Self.color(values.secondary)
+        tertiary = Self.color(values.tertiary)
         grouped = Self.color(values.grouped)
         input = Self.color(values.input)
         active = Self.color(values.active)
+        accentSoft = Self.color(values.accentSoft)
         danger = Self.color(values.danger)
-        dangerSoft = Self.color(dark ? 0x382124 : 0xFDECEC)
-        attention = Self.color(dark ? 0x352C22 : 0xFFF2D2)
-        onAttention = Self.color(dark ? 0xFFBC63 : 0x734600)
-        success = Self.color(dark ? 0x66D89A : 0x176141)
-        successSoft = Self.color(dark ? 0x1A2F24 : 0xE6F5EC)
-        scrim = Color.black.opacity(dark ? 0.45 : 0.40)
-        assistantBubble = dark ? input : panel
-        reaction = dark ? active : panel
+        dangerSoft = Self.color(dark ? GeneratedDesignTokens.dangerSoftDark : GeneratedDesignTokens.dangerSoftLight)
+        attention = Self.color(dark ? GeneratedDesignTokens.attentionDark : GeneratedDesignTokens.attentionLight)
+        onAttention = Self.color(dark ? GeneratedDesignTokens.onAttentionDark : GeneratedDesignTokens.onAttentionLight)
+        success = Self.color(dark ? GeneratedDesignTokens.successDark : GeneratedDesignTokens.successLight)
+        successSoft = Self.color(dark ? GeneratedDesignTokens.successSoftDark : GeneratedDesignTokens.successSoftLight)
+        scrim = Color.black.opacity(dark ? GeneratedDesignTokens.scrimDarkAlpha : GeneratedDesignTokens.scrimLightAlpha)
+        assistantBubble = Self.color(values.assistantBubble)
+        reaction = Self.color(values.reaction)
         action = Self.color(values.action)
+        actionFg = Self.color(values.actionFg)
         onAction = Self.color(values.onAction)
         bubble = Self.color(values.bubble)
         card = Self.color(values.card)
@@ -87,40 +89,6 @@ struct MobileTheme: Sendable {
 
     private static func color(_ rgb: UInt32) -> Color {
         Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
-    }
-
-    /// The same semantic roles and preset colors as the HarmonyOS client.
-    private static func colors(_ preset: MobileThemePreset, _ dark: Bool) ->
-        // swiftlint:disable:next large_tuple
-        (canvas: UInt32, panel: UInt32, foreground: UInt32, secondary: UInt32, grouped: UInt32, input: UInt32,
-         active: UInt32, danger: UInt32, action: UInt32, onAction: UInt32, bubble: UInt32, card: UInt32)
-    {
-        switch (preset, dark) {
-        case (.default, false):
-            (0xE9EDF3, 0xFFFFFF, 0x142033, 0x46566C, 0xF2F5F9, 0xD8E0EB,
-             0xE5F0FF, 0xA12632, 0x0054C6, 0xFFFFFF, 0xC7D5E7, 0xFFFFFF)
-        case (.default, true):
-            (0x14171C, 0x1B1F26, 0xF4F6F8, 0xB8BEC8, 0x171B21, 0x242933,
-             0x43516B, 0xFF8383, 0xA8BCFF, 0x14171C, 0x2D394D, 0x222730)
-        case (.porcelain, false):
-            (0xF6F0E7, 0xFFFCF7, 0x352E2A, 0x665B54, 0xF1EAE1, 0xEBDFD4,
-             0xE8D9CF, 0x9C3B3B, 0x844633, 0xFFFFFF, 0xE9E0D5, 0xE8DED3)
-        case (.porcelain, true):
-            (0x211C19, 0x2B2420, 0xF3EAE1, 0xC5B5A8, 0x241E1A, 0x3B3029,
-             0x5E4B40, 0xE8A19A, 0xE4AE98, 0x211C19, 0x4E392E, 0x302822)
-        case (.emerald, false):
-            (0xE8F5ED, 0xFFFFFF, 0x052E16, 0x166534, 0xE8F8ED, 0xCFE9D8,
-             0xBDF2D1, 0xB91C1C, 0x087446, 0xFFFFFF, 0xE0EBE4, 0xDFEBE3)
-        case (.emerald, true):
-            (0x000000, 0x131916, 0xD1FAE5, 0x6EE7B7, 0x080D0A, 0x202A24,
-             0x13513E, 0xFF8080, 0x78DDB0, 0x000000, 0x223D2F, 0x14221B)
-        case (.clay, false):
-            (0xF5EDE1, 0xFFFFFF, 0x0A0A0A, 0x565044, 0xF7F0E4, 0xE7DCCC,
-             0xECE4D3, 0xB42332, 0x705430, 0xFFFFFF, 0xEBE5DB, 0xEAE1D3)
-        case (.clay, true):
-            (0x0A1A1A, 0x1A2A2A, 0xFFFAF0, 0xA4D4C5, 0x142222, 0x243636,
-             0x376058, 0xFF9292, 0xFFB084, 0x0A1A1A, 0x284540, 0x1A2B2A)
-        }
     }
 }
 
@@ -273,7 +241,10 @@ struct MobilePressStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? theme.active : restingBackground, in: .rect(cornerRadius: radius))
+            .background(
+                configuration.isPressed ? theme.active : restingBackground,
+                in: RoundedRectangle(cornerRadius: radius, style: .continuous)
+            )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

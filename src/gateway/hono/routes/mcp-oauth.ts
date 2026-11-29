@@ -19,6 +19,7 @@ import {
   resolveRemoteMcpMode,
 } from '../../../mcp/remote-config.js';
 import { authenticateBrowserSession } from '../../../storage/sqlite/browser-session-repository.js';
+import { renderStandaloneBaseCssVars } from '../../../shared/standalone-html-tokens.js';
 import { readBrowserSessionCookie } from '../../security/browser-session.js';
 import { safeEqualSecret } from '../../security/secret-equal.js';
 import type { GatewayService } from '../../service.js';
@@ -84,19 +85,21 @@ function renderConsentHtml(params: {
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Authorize ${escapeHtml(params.clientName)} — xopc Gateway MCP</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; display: flex; justify-content: center; }
-    .card { width: 100%; max-width: 520px; background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 24px; }
-    h1 { font-size: 18px; margin: 0 0 8px; }
-    p { font-size: 13px; color: #94a3b8; margin: 0 0 16px; line-height: 1.5; }
-    label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin: 12px 0 6px; }
-    input[type=password], select { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-size: 13px; }
-    .meta { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-size: 12px; margin-bottom: 12px; }
+    ${renderStandaloneBaseCssVars()}
+    body { font-family: var(--font-sans); background: var(--canvas); color: var(--text); margin: 0; padding: 24px; display: flex; justify-content: center; }
+    .card { width: 100%; max-width: 520px; background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius-2xl); padding: 24px; box-shadow: var(--shadow-elevated); }
+    h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
+    p { font-size: 13px; color: var(--muted); margin: 0 0 16px; line-height: 1.5; }
+    label { display: block; font-size: 12px; font-weight: 600; color: var(--text); margin: 12px 0 6px; }
+    input[type=password], select { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: var(--radius-lg); border: 1px solid var(--edge); background: var(--panel); color: var(--text); font-size: 13px; }
+    .meta { background: var(--grouped); border-radius: var(--radius-xl); padding: 10px 12px; font-size: 12px; margin-bottom: 12px; }
     .meta div { margin: 4px 0; word-break: break-all; }
-    .error { background: #450a0a; border: 1px solid #dc2626; color: #fecaca; border-radius: 8px; padding: 10px; font-size: 12px; margin-bottom: 12px; }
+    .error { background: var(--danger-soft); color: var(--danger-fg); border-radius: var(--radius-lg); padding: 10px; font-size: 12px; margin-bottom: 12px; }
     .actions { display: flex; gap: 10px; margin-top: 20px; }
-    button { flex: 1; padding: 10px 14px; border-radius: 8px; border: 0; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .approve { background: #2563eb; color: #fff; }
-    .deny { background: #334155; color: #e2e8f0; }
+    button { flex: 1; padding: 10px 14px; border-radius: var(--radius-lg); border: 0; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .approve { background: var(--accent); color: var(--on-accent); }
+    .approve:hover { background: var(--accent-hover); }
+    .deny { background: var(--inset); color: var(--text); }
   </style>
 </head>
 <body>

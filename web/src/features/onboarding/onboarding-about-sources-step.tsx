@@ -143,7 +143,7 @@ export function OnboardingAboutSourcesStep({
                         <span className="shrink-0 text-xs text-fg-subtle">{metric}</span>
                       ) : null}
                       <span className={cn(
-                        'flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-all duration-200',
+                        'flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors duration-200',
                         checked ? 'xopc-check-pop border-accent bg-accent text-on-accent' : 'border-edge-strong bg-transparent',
                       )}>
                         {checked ? <Check className="size-2.5 stroke-[2.6]" aria-hidden /> : null}
@@ -215,7 +215,7 @@ export function OnboardingAboutSourcesStep({
                         onClick={() => onToggleTier2(source.id)}
                         aria-pressed={checked}
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all duration-150 active:scale-[0.97]',
+                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
                           checked
                             ? 'border-accent/60 bg-accent-soft text-accent-fg'
                             : 'border-edge bg-surface-panel text-fg-muted hover:border-edge-strong hover:text-fg',
@@ -261,7 +261,7 @@ export function OnboardingAboutSourcesStep({
                   if (!connected) onOpenInstallConnector(buildInitialDraft(connector));
                 }}
                 className={cn(
-                  'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-150 active:scale-[0.97]',
+                  'inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
                   connected
                     ? 'border-success/35 bg-success-soft/55 text-fg'
                     : 'border-edge bg-surface-base/60 text-fg hover:border-edge-strong hover:bg-surface-hover/55',

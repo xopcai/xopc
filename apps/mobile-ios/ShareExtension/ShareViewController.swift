@@ -16,22 +16,52 @@ final class ShareViewController: UIViewController {
 }
 
 private struct ShareIntakeView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let context: NSExtensionContext?
     @State private var batch = ExternalIntakeStore().newBatch()
     @State private var receiving = true
     @State private var errorMessage: String?
 
+    private var palette: GeneratedMobileColorHexPalette {
+        GeneratedDesignTokens.palette(schemeId: "default", dark: colorScheme == .dark)
+    }
+
+    private func color(_ rgb: UInt32) -> Color {
+        Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 Section("添加到 xopc") {
-                    ForEach(batch.files) { file in Label(file.name, systemImage: file.mimeType.hasPrefix("image/") ? "photo" : "doc") }
-                    ForEach(batch.errors.indices, id: \.self) { index in Text(batch.errors[index]).foregroundStyle(.red) }
-                    if receiving { RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(height: 48).redacted(reason: .placeholder) }
+                    ForEach(batch.files) { file in
+                        Label(file.name, systemImage: file.mimeType.hasPrefix("image/") ? "photo" : "doc")
+                            .foregroundStyle(color(palette.foreground))
+                    }
+                    ForEach(batch.errors.indices, id: \.self) { index in
+                        Text(batch.errors[index]).foregroundStyle(color(palette.danger))
+                    }
+                    if receiving {
+                        RoundedRectangle(cornerRadius: GeneratedDesignTokens.radiusXs, style: .continuous)
+                            .fill(color(palette.input))
+                            .frame(height: 48)
+                            .redacted(reason: .placeholder)
+                    }
                 }
-                Section { Text("保存后，打开 xopc 选择新对话或已有对话。文件会加入输入框，由你确认发送。") }
-                if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
+                .listRowBackground(color(palette.panel))
+                Section {
+                    Text("保存后，打开 xopc 选择新对话或已有对话。文件会加入输入框，由你确认发送。")
+                        .foregroundStyle(color(palette.secondary))
+                }
+                .listRowBackground(color(palette.panel))
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(color(palette.danger))
+                        .listRowBackground(color(palette.panel))
+                }
             }
+            .scrollContentBackground(.hidden)
+            .background(color(palette.canvas))
+            .tint(color(palette.action))
             .navigationTitle("分享到 xopc")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

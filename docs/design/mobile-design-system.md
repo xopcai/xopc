@@ -48,18 +48,18 @@
 ## 2. Design Tokens（三端映射对照表）
 
 ### 2.1 语义色板与无边框层级
-三端严格共用同一套 4 主题预设（`default / porcelain / emerald / clay`）× 深浅模式：
+三端与 Web/Electron/扩展严格共用 `packages/design-tokens` 生成的同一套 4 主题预设（`default / porcelain / emerald / clay`）× 深浅模式（通过 `pnpm run generate:tokens` 生成，CI 执行 `pnpm run check:tokens`）：
 - **层级铁律**：界面靠**背景色阶差**表达层级（`canvas/background` < `panel/surface` < `input/surfaceContainer`），禁止装饰性描边与重阴影。
-- **缺失语义 Token 三端统一**：
+- **统一主色与默认画布**：默认主题浅色画布 `#F2F4F7` / 面板 `#FFFFFF` / 主色 `#2F5EF6`（文字 `#224FE0`）；深色画布 `#14171C` / 面板 `#1B1F26` / 主色 `#6F91FF`（文字 `#A8BCFF`）。三端取消 `primary` 与 `chat.action` 双轨分叉。
+- **跨主题共享语义状态色（全端 WCAG AA 校验）**：
 
 | 语义角色 | iOS (`MobileTheme`) | Android (`XopcTheme` / `Local*`) | 鸿蒙 (`XopcThemeColors`) | Light / Dark 基准（WCAG AA 校验） |
 | --- | --- | --- | --- | --- |
-| 模态遮罩 | `scrim` | `LocalStatusColors.scrim` | `scrim` | `#66000000` / `#73000000` |
+| 模态遮罩 | `scrim` | `LocalStatusColors.scrim` | `scrim` | `#61000000` (38%) / `#7A000000` (48%) |
 | 警告底色 | `warningFill` | `LocalAttentionColors.fill` | `warningFill` | `#FFF2D2` / `#352C22` |
 | 警告前景 | `warningForeground` | `LocalAttentionColors.foreground` | `warningForeground` | `#734600` / `#FFBC63` |
-| 危险柔底 | `dangerSoft` | `LocalStatusColors.dangerSoft` | `dangerSoft` | `#FDECEC` / `#382124` |
-| 成功前景 | `success` | `LocalStatusColors.success` | `success` | `#176141` / `#66D89A` |
-| 成功柔底 | `successSoft` | `LocalStatusColors.successSoft` | `successSoft` | `#E6F5EC` / `#1A2F24` |
+| 危险前景 / 柔底 | `danger` / `dangerSoft` | `error` / `LocalStatusColors.dangerSoft` | `danger` / `dangerSoft` | `#A12632` (`#FDECEC`) / `#FF8383` (`#382124`) |
+| 成功前景 / 柔底 | `success` / `successSoft` | `LocalStatusColors.success` / `successSoft` | `success` / `successSoft` | `#176141` (`#E6F5EC`) / `#66D89A` (`#1A2F24`) |
 
 ### 2.2 空间栅格与圆角（`pt = dp = vp`）
 
@@ -70,7 +70,7 @@
 | `CardPaddingCompact` / `CardPadding` | **14** / **16** | 紧凑 / 标准卡片内边距 |
 | `ItemGap` / `GroupGap` / `SectionGap` | **8** / **12** / **24** | 列表项 / 表单与组内 / 分区间距 |
 | `ButtonHeightSm` / `Md` / `Lg` | **36** / **44** / **48** | 全站按钮高度收敛为 3 档（最小热区 `44`） |
-| `RadiusXs / Sm / Md / Lg / Pill` | **8 / 12 / 16 / 20 / 999** | 均经主题圆角缩放（`emerald ×0.8`, `clay ×1.2`） |
+| `RadiusXs / Sm / Md / Lg / Composer / Pill` | **8 / 12 / 16 / 20 / 24 / 999** | 均经主题圆角缩放（`emerald ×0.8`, `clay ×1.2`）；iOS 统一 `.continuous` 曲率；三端输入容器统一 `24` |
 | `IconHeader / IconRow / IconChevron` | **20 / 18 / 14** | 顶栏图标 / 行内图标 / 箭头尺寸 |
 | `DisabledAlpha` | **0.42** | 全站统一禁用透明度 |
 

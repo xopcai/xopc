@@ -1,19 +1,21 @@
-import { MessageSquarePlus, Plus } from 'lucide-react';
+import { Copy, MessageSquarePlus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { messages as getMessages } from '@/i18n/messages';
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSideChatStore } from '@/stores/side-chat-store';
 import { addSelectionToMainChat } from './side-chat-selection-actions';
 
 const MAX_SELECTION_CHARS = 32_000;
-const POPOVER_WIDTH = 264;
 const VIEWPORT_GUTTER = 10;
+const actionClass = 'inline-flex min-w-0 items-center gap-1 px-2 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent';
 
 type SelectionPopup = {
   text: string;
-  left: number;
+  centerX: number;
   top: number;
   fromSide: boolean;
 };
@@ -22,7 +24,7 @@ type SelectionPopup = {
 export function SideChatSelectionLauncher({ conversationId }: { conversationId: string | null }) {
   const { pathname } = useLocation();
   const language = useLocaleStore((state) => state.language);
-  const m = getMessages(language).sideChat;
+  const { clipboard, sideChat: m } = getMessages(language);
   const requestCreate = useSideChatStore((state) => state.requestCreate);
   const pendingCreate = useSideChatStore((state) => state.pendingCreate);
   const [popup, setPopup] = useState<SelectionPopup | null>(null);
@@ -32,8 +34,9 @@ export function SideChatSelectionLauncher({ conversationId }: { conversationId: 
       return;
     }
     const selection = window.getSelection();
-    const text = selection?.toString().trim() ?? '';
-    if (!selection || selection.rangeCount === 0 || !text || text.length > MAX_SELECTION_CHARS) {
+    const text = selection?.toString() ?? '';
+    const trimmedText = text.trim();
+    if (!selection || selection.rangeCount === 0 || !trimmedText || trimmedText.length > MAX_SELECTION_CHARS) {
       setPopup(null);
       return;
     }
@@ -60,13 +63,10 @@ export function SideChatSelectionLauncher({ conversationId }: { conversationId: 
       setPopup(null);
       return;
     }
-    const left = Math.min(
-      window.innerWidth - POPOVER_WIDTH - VIEWPORT_GUTTER,
-      Math.max(VIEWPORT_GUTTER, rect.left + rect.width / 2 - POPOVER_WIDTH / 2),
-    );
+    const centerX = rect.left + rect.width / 2;
     const preferredTop = rect.bottom + 8;
     const top = preferredTop + 38 < window.innerHeight ? preferredTop : Math.max(VIEWPORT_GUTTER, rect.top - 42);
-    setPopup({ text, left, top, fromSide });
+    setPopup({ text, centerX, top, fromSide });
   }, [pathname, pendingCreate, conversationId]);
 
   useEffect(() => {
@@ -88,42 +88,67 @@ export function SideChatSelectionLauncher({ conversationId }: { conversationId: 
 
   if (!popup || !conversationId || conversationId === 'new') return null;
 
+  const dismissSelection = () => {
+    window.getSelection()?.removeAllRanges();
+    setPopup(null);
+  };
+
+  // The transform percentages use the menu's own rendered width.
+  const minShift = VIEWPORT_GUTTER - popup.centerX;
+  const rightInset = popup.centerX + VIEWPORT_GUTTER;
+
   return (
     <div
       role="group"
       aria-label={m.selectedTextActionsAria}
-      className="fixed z-[70] flex h-9 overflow-hidden rounded-lg border border-edge bg-surface-overlay text-xs font-medium text-fg shadow-popover"
-      style={{ left: popup.left, top: popup.top, width: popup.fromSide ? POPOVER_WIDTH / 2 : POPOVER_WIDTH }}
+      className="fixed z-[70] flex h-9 w-max divide-x divide-edge overflow-hidden rounded-lg border border-edge bg-surface-overlay text-xs font-medium text-fg shadow-popover"
+      style={{
+        left: popup.centerX,
+        top: popup.top,
+        maxWidth: `calc(100vw - ${2 * VIEWPORT_GUTTER}px)`,
+        transform: `translateX(clamp(${minShift}px, -50%, calc(100vw - ${rightInset}px - 100%)))`,
+      }}
       onPointerDown={(event) => event.preventDefault()}
     >
       <button
         type="button"
-        className="inline-flex flex-1 items-center justify-center gap-1.5 px-3 transition-colors hover:bg-surface-hover focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+        className={actionClass}
         onClick={() => {
-          addSelectionToMainChat(popup.text);
-          window.getSelection()?.removeAllRanges();
-          setPopup(null);
+          addSelectionToMainChat(popup.text.trim());
+          dismissSelection();
         }}
       >
-        <Plus className="size-3.5 shrink-0" />
-        <span className="whitespace-nowrap">{m.addToChat}</span>
+        <Plus className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{m.addToChat}</span>
+      </button>
+      <button
+        type="button"
+        className={actionClass}
+        onClick={async () => {
+          const copy = copyTextToClipboard(popup.text);
+          dismissSelection();
+          const copied = await copy;
+          showComposerNotification(copied ? 'success' : 'warning', copied ? clipboard.copied : m.copyFailed);
+        }}
+      >
+        <Copy className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{clipboard.copy}</span>
       </button>
       {!popup.fromSide ? <button
         type="button"
-        className="inline-flex flex-1 items-center justify-center gap-1.5 border-l border-edge px-3 transition-colors hover:bg-surface-hover focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+        className={actionClass}
         onClick={() => {
           requestCreate(conversationId, [{
             id: crypto.randomUUID(),
             type: 'text',
-            text: popup.text,
+            text: popup.text.trim(),
             label: m.selectedText,
           }]);
-          window.getSelection()?.removeAllRanges();
-          setPopup(null);
+          dismissSelection();
         }}
       >
-        <MessageSquarePlus className="size-3.5 shrink-0" />
-        <span className="whitespace-nowrap">{m.askInSideChat}</span>
+        <MessageSquarePlus className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{m.askInSideChat}</span>
       </button> : null}
     </div>
   );

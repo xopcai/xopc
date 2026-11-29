@@ -3161,7 +3161,7 @@ private fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId
 private fun MainBottomSurface(tag: String, expanded: Boolean,
   content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
   Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag(tag)
-    .background(if (expanded) MaterialTheme.colorScheme.surface else Color.Transparent, themedCorners(28)),
+    .background(if (expanded) MaterialTheme.colorScheme.surface else Color.Transparent, themedCorners(XopcDesignTokens.RadiusComposer)),
     content = content)
 }
 
@@ -3367,7 +3367,7 @@ private fun AssistantComposer(connection: ConnectionUiState, composerValue: Text
     val personalAgent = connection.personal.agent?.takeIf { it.conversationId == connection.selectedConversationId }
     val composerScheme = MaterialTheme.colorScheme
     Surface(
-      shape = themedCorners(28),
+      shape = themedCorners(XopcDesignTokens.RadiusComposer),
       color = if (actionsOpen) Color.Transparent else floatingPillSurfaceColor(composerScheme),
       modifier = Modifier.fillMaxWidth().testTag("assistant-composer-shell"),
     ) {

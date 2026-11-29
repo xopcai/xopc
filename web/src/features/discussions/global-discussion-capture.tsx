@@ -878,7 +878,7 @@ export function GlobalDiscussionCaptureHost() {
               aria-checked={activeMode === 'microphone'}
               disabled={switchingAudioMode || finishing}
               onClick={() => void selectAudioMode('microphone')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
                 activeMode === 'microphone'
                   ? 'bg-surface-panel font-medium text-fg shadow-xs'
                   : 'text-fg-muted hover:text-fg'
@@ -894,7 +894,7 @@ export function GlobalDiscussionCaptureHost() {
               disabled={switchingAudioMode || finishing}
               title={!isElectron() ? (zh ? '在浏览器中选择在线会议标签页并勾选分享音频' : 'Share a browser tab with audio') : undefined}
               onClick={() => void selectAudioMode('meeting_mix')}
-              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
+              className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 ${
                 activeMode === 'meeting_mix'
                   ? 'bg-surface-panel font-medium text-accent-fg shadow-xs'
                   : 'text-fg-muted hover:text-fg'

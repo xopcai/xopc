@@ -82,7 +82,9 @@ describe('ChatPageHeaderRegistration', () => {
     act(() => root.render(<MemoryRouter><ChatPageHeaderRegistration inline conversationId="task-chat"
       chatHeadline="Task conversation" chatAgents={[]} showChatAgentSelector={false} chatAgentId="main"
       onChatAgentChange={() => {}} chatAgentDisabled={false} hasMessages /></MemoryRouter>));
-    expect(container.querySelector('header h1 button[aria-haspopup="menu"]')?.textContent).toBe('Task conversation');
+    expect(container.querySelector('header h1')?.textContent).toBe('Task conversation');
+    expect(container.querySelector('header h1 button')).toBeNull();
+    expect(container.querySelector('header [aria-label="Session info"]')?.previousElementSibling?.getAttribute('aria-label')).toBe('Conversation actions');
     expect(container.querySelector('[aria-label="Open workspace tools"]')).not.toBeNull();
     expect(usePageHeaderStore.getState().main).toBe(pageTitle);
     act(() => (container.querySelector('[aria-label="Open workspace tools"]') as HTMLButtonElement).click());
@@ -264,6 +266,7 @@ describe('ChatPageHeaderRegistration', () => {
     });
     const button = container.querySelector<HTMLButtonElement>('[aria-label="Open workspace tools"]');
     expect(button).not.toBeNull();
+    expect(container.querySelector('[aria-label="Conversation actions"]')).toBeNull();
     expect(button?.disabled).toBe(false);
     expect(button?.title).toBe('Open workspace tools');
     act(() => button!.click());
@@ -360,10 +363,13 @@ describe('ChatPageHeaderRegistration', () => {
         chatAgentId="main" onChatAgentChange={() => {}} chatAgentDisabled={false}
         conversationId="session-1" hasMessages onFindOpen={find} />
       <HeaderMain />
+      <HeaderEnd />
     </MemoryRouter>));
-    const menu = container.querySelector<HTMLButtonElement>('h1 button[aria-haspopup="menu"]')!;
-    expect(menu.textContent).toBe('Search');
+    const menu = container.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"][aria-haspopup="menu"]')!;
+    expect(container.querySelector('h1')?.textContent).toBe('Search');
+    expect(container.querySelector('h1 button')).toBeNull();
     await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(document.querySelector('[role="menu"]')?.getAttribute('data-align')).toBe('end');
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.includes('Find in conversation'))!;
     expect(item).toBeDefined();
     await act(async () => item.click());
@@ -381,10 +387,10 @@ describe('ChatPageHeaderRegistration', () => {
       <ChatPageHeaderRegistration chatHeadline="Project planning" chatAgents={[]} showChatAgentSelector={false}
         chatAgentId="main" onChatAgentChange={() => {}} chatAgentDisabled={false}
         conversationId="session-1" pinned={pinned} />
-      <HeaderMain />
+      <HeaderEnd />
     </MemoryRouter>));
 
-    const trigger = container.querySelector<HTMLButtonElement>('h1 button[aria-haspopup="menu"]')!;
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!;
     await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     expect(items.slice(0, -2).map(item => item.textContent)).toEqual(actions);
@@ -392,7 +398,7 @@ describe('ChatPageHeaderRegistration', () => {
     expect(items.at(-1)?.textContent).toBe('Share conversation');
   });
 
-  it('keeps context and tools beside the title menu while retaining the side chat shortcut', () => {
+  it('places conversation actions just before session info while retaining the side chat shortcut', () => {
     const renderHeader = (hasMessages: boolean) => {
       act(() => {
         root.render(
@@ -418,8 +424,9 @@ describe('ChatPageHeaderRegistration', () => {
 
     renderHeader(true);
     expect(container.querySelector('[aria-label="Open side chat"]')).toBeNull();
-    expect(container.querySelectorAll('button')).toHaveLength(2);
-    expect(container.querySelector('[aria-label="Session info"]')).not.toBeNull();
+    expect(container.querySelectorAll('button')).toHaveLength(3);
+    const sessionInfo = container.querySelector('[aria-label="Session info"]');
+    expect(sessionInfo?.previousElementSibling?.getAttribute('aria-label')).toBe('Conversation actions');
     expect(container.querySelector('[aria-label="Open workspace tools"]')).not.toBeNull();
 
     act(() => window.dispatchEvent(new KeyboardEvent('keydown', {
