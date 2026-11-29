@@ -9,6 +9,13 @@ import AdmZip from 'adm-zip';
 import { DOMParser } from 'linkedom';
 import * as XLSX from 'xlsx';
 
+import {
+  markResultDocumentFailed,
+  markResultDocumentUnsupported,
+  ownsResultDocumentLease,
+  persistExtractedResultDocument,
+} from './result-document-repository.js';
+
 export interface ResultSection { id: string; title: string; offset: number; length: number; locator: Record<string, unknown> }
 export interface ResultPreparation {
   database: string; documentId: string; lease: string; file?: string; expectedSha256?: string; title: string; mimeType?: string; text?: string;
@@ -130,44 +137,28 @@ export async function prepareResultDocument(input: ResultPreparation): Promise<v
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 1000');
   try {
     const value = await extractResult(input);
-    const owns = () => db.prepare('SELECT 1 FROM personal_result_documents WHERE document_id = ? AND lease_token = ?')
-      .get(input.documentId, input.lease);
-    if (!owns()) return;
+    if (!ownsResultDocumentLease(db, input.documentId, input.lease)) return;
     if (value.unsupported) {
-      db.prepare("UPDATE personal_result_documents SET status = 'unsupported', error = ?, lease_until = 0 WHERE document_id = ? AND lease_token = ?")
-        .run(value.reason, input.documentId, input.lease);
+      markResultDocumentUnsupported(db, input.documentId, input.lease, value.reason);
       return;
     }
     // Small transactions bound contention with foreground writes; partial indexes are never served.
-    db.prepare('DELETE FROM personal_result_search WHERE document_id = ?').run(input.documentId);
-    db.prepare('DELETE FROM personal_result_sections WHERE document_id = ?').run(input.documentId);
-    const addSection = db.prepare('INSERT INTO personal_result_sections VALUES (?, ?, ?, ?, ?, ?, ?)');
-    for (const [ordinal, section] of value.sections.entries()) {
-      if (!owns()) return;
-      addSection.run(input.documentId, section.id, ordinal, section.title, section.offset, section.length, JSON.stringify(section.locator));
-    }
-    const insert = db.prepare('INSERT INTO personal_result_search(document_id, start_offset, text) VALUES (?, ?, ?)');
-    let characterOffset = 0;
-    for (let offset = 0; offset < value.text.length;) {
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        if (!owns()) { db.exec('ROLLBACK'); return; }
-        const end = Math.min(value.text.length, offset + 24_000);
-        for (; offset < end;) {
-          let next = Math.min(value.text.length, offset + 3000);
-          if (next < value.text.length && /[\uD800-\uDBFF]/.test(value.text[next - 1]!)) next++;
-          insert.run(input.documentId, characterOffset, value.text.slice(offset, next + 512));
-          characterOffset += charLength(value.text.slice(offset, next));
-          offset = next;
-        }
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
-    }
-    db.prepare(`UPDATE personal_result_documents SET status = 'ready', content_revision = ?, content = ?,
-      sections_json = ?, limitations_json = ?, fingerprint = ?, error = NULL, lease_until = 0 WHERE document_id = ? AND lease_token = ?`)
-      .run(value.revision, value.text, '[]', JSON.stringify(value.limitations), value.fingerprint ?? null, input.documentId, input.lease);
+    persistExtractedResultDocument(db, {
+      documentId: input.documentId,
+      lease: input.lease,
+      revision: value.revision,
+      text: value.text,
+      sections: value.sections,
+      limitations: value.limitations,
+      fingerprint: value.fingerprint,
+      charLength,
+    });
   } catch (error) {
-    db.prepare("UPDATE personal_result_documents SET status = 'failed', error = ?, lease_until = 0 WHERE document_id = ? AND lease_token = ?")
-      .run((error instanceof Error ? error.message : String(error)).slice(0, 500), input.documentId, input.lease);
+    markResultDocumentFailed(
+      db,
+      input.documentId,
+      input.lease,
+      (error instanceof Error ? error.message : String(error)).slice(0, 500),
+    );
   } finally { db.close(); }
 }

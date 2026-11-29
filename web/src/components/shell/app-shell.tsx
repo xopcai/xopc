@@ -45,6 +45,7 @@ import {
   closeWorkDiscoveryOverlaySearch,
   isWorkDiscoveryOverlaySearch,
 } from '@/features/work-discovery/work-discovery-navigation';
+import { subscribeAppEvent } from '@/lib/app-events';
 import { isChatPreviewPath } from '@/lib/chat-preview-origin';
 import { cn } from '@/lib/cn';
 import { isElectronDarwin } from '@/lib/electron-window-chrome';
@@ -77,14 +78,11 @@ const SupportReportHost = lazy(() =>
 function NavigateToChatListener() {
   const navigate = useNavigate();
   useEffect(() => {
-    const handler = (e: Event) => {
-      const d = (e as CustomEvent<{ conversationId: string }>).detail;
-      if (d?.conversationId) {
-        navigate(`/chat/${encodeURIComponent(d.conversationId)}`);
+    return subscribeAppEvent('navigate-to-chat', (detail) => {
+      if (detail?.conversationId) {
+        navigate(`/chat/${encodeURIComponent(detail.conversationId)}`);
       }
-    };
-    window.addEventListener('navigate-to-chat', handler);
-    return () => window.removeEventListener('navigate-to-chat', handler);
+    });
   }, [navigate]);
   return null;
 }

@@ -1,12 +1,8 @@
-export type StartupProgressPhase =
-  | 'preparing-workspace'
-  | 'checking-core'
-  | 'starting-core'
-  | 'connecting-assistant'
-  | 'opening-workspace';
+import type {
+  StartupProgressDetail,
+  StartupProgressPhase,
+} from './ipc/electron-api-contract.js';
 
-export interface StartupProgressDetail {
-  phase: StartupProgressPhase;
-}
+export type { StartupProgressDetail, StartupProgressPhase };
 
 export type StartupProgressReporter = (detail: StartupProgressDetail) => void;

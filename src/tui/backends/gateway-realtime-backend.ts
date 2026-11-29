@@ -1,11 +1,21 @@
-import type { ClarificationResponseCommand, ClarificationWaitSnapshot } from '@xopcai/gateway-contract';
+import {
+  appendStreamTextWithOverlap,
+  isChatStreamEventType,
+  isSessionCommandRejected,
+  mergeStreamToolDetails,
+  sessionInputCommandSchema,
+  type ChatStreamEvent,
+  type ClarificationResponseCommand,
+  type ClarificationWaitSnapshot,
+  type SessionCreation,
+  type SessionInputCommand,
+} from '@xopcai/gateway-contract';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, readdir, readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION, type RealtimeEventPayload } from '@xopcai/realtime-protocol';
-import { isSessionCommandRejected, sessionInputCommandSchema, type SessionCreation, type SessionInputCommand } from '@xopcai/gateway-contract';
 
 import type { TuiManagementCommand } from '../tui-management.js';
 import type { TuiCapability, TuiCapabilityKind } from '../tui-capabilities.js';
@@ -102,6 +112,8 @@ export class GatewayRealtimeBackend implements TuiBackend {
   private activeRunId: string | null = null;
   private observedConversationId: string | null = null;
   private chatAbort: AbortController | null = null;
+  private readonly activeRunToolDetails = new Map<string, unknown>();
+  private readonly activeRunReviewText = new Map<string, string>();
   private readonly drafts = new Map<string, SessionCreation>();
   private readonly pendingInputs = new Map<string, SessionInputCommand>();
   private draftDirectory?: string;
@@ -166,6 +178,8 @@ export class GatewayRealtimeBackend implements TuiBackend {
     this.realtime?.disconnect();
     this.realtime = null;
     this.activeRunId = null;
+    this.activeRunToolDetails.clear();
+    this.activeRunReviewText.clear();
     this.observedConversationId = null;
     this.chatAbort?.abort();
     this.chatAbort = null;
@@ -1361,11 +1375,58 @@ export class GatewayRealtimeBackend implements TuiBackend {
     this.realtime.connect();
   }
 
+  private normalizeRunStreamEvent(event: RealtimeEventPayload): unknown {
+    if (!event.data || typeof event.data !== 'object') return event.data;
+    const envelope: Partial<ChatStreamEvent> & Record<string, unknown> = {
+      ...(event.data as Record<string, unknown>),
+      seq: event.seq,
+    };
+    if (!isChatStreamEventType(event.event)) return envelope;
+    const payload = envelope.payload && typeof envelope.payload === 'object' && !Array.isArray(envelope.payload)
+      ? { ...(envelope.payload as Record<string, unknown>) }
+      : null;
+    if (!payload) return envelope;
+
+    if (event.event === 'tool_update') {
+      const key = typeof payload.toolCallId === 'string' && payload.toolCallId
+        ? payload.toolCallId
+        : typeof payload.toolName === 'string' && payload.toolName
+          ? `name:${payload.toolName}`
+          : '';
+      let merged = key ? this.activeRunToolDetails.get(key) : undefined;
+      if (payload.details !== undefined) {
+        merged = mergeStreamToolDetails(merged, payload.details);
+      }
+      if (typeof payload.textDelta === 'string' && payload.textDelta) {
+        merged = mergeStreamToolDetails(merged, { textDelta: payload.textDelta });
+      }
+      if (merged !== undefined) {
+        if (key) this.activeRunToolDetails.set(key, merged);
+        payload.details = merged;
+      }
+      return { ...envelope, payload };
+    }
+
+    if (
+      event.event === 'review_delta'
+      && typeof payload.reviewId === 'string'
+      && payload.reviewId
+      && typeof payload.delta === 'string'
+      && payload.delta
+    ) {
+      const previous = this.activeRunReviewText.get(payload.reviewId) ?? '';
+      const next = appendStreamTextWithOverlap(previous, payload.delta);
+      this.activeRunReviewText.set(payload.reviewId, next);
+      payload.delta = next.slice(previous.length);
+      return { ...envelope, payload };
+    }
+
+    return envelope;
+  }
+
   private handleRealtimeEvent(event: RealtimeEventPayload): void {
     if (event.topic === `run:${this.activeRunId}`) {
-      const data = event.data && typeof event.data === 'object'
-        ? { ...(event.data as Record<string, unknown>), seq: event.seq }
-        : event.data;
+      const data = this.normalizeRunStreamEvent(event);
       this.onEvent?.({ event: event.event, data, source: 'realtime-run' });
       if (event.event === 'run_end' || event.event === 'error') this.unsubscribeActiveRun();
       return;
@@ -1391,5 +1452,7 @@ export class GatewayRealtimeBackend implements TuiBackend {
   private unsubscribeActiveRun(): void {
     if (this.activeRunId) this.realtime?.unsubscribe(`run:${this.activeRunId}`);
     this.activeRunId = null;
+    this.activeRunToolDetails.clear();
+    this.activeRunReviewText.clear();
   }
 }

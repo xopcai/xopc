@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    "noEmit": true,
+    "declaration": false,
+    "sourceMap": false,
+    "allowImportingTsExtensions": true
+  },
+  "include": [
+    "src/types/**/*.d.ts",
+    "src/config/**/__tests__/**/*.test.ts",
+    "src/agent/external/**/__tests__/**/*.test.ts",
+    "extensions/feishu/**/__tests__/**/*.test.ts"
+  ],
+  "exclude": ["node_modules", "dist", "out"]
+}

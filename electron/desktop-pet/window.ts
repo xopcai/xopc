@@ -422,6 +422,10 @@ export function setDesktopPetContentSize(next: DesktopPetContentSize): void {
   }
 }
 
+export function getDesktopPetWindow(): BrowserWindow | null {
+  return petWindow && !petWindow.isDestroyed() ? petWindow : null;
+}
+
 export function destroyDesktopPetWindow(): void {
   clearInterval(mouseTimer);
   mouseTimer = undefined;

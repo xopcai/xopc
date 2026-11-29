@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { TASK_RESULT_DELIVERY_TYPE } from '@xopcai/gateway-contract';
 import type { VoiceCallPreferences } from '@xopcai/realtime-protocol/voice';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
@@ -6,6 +8,7 @@ import type { StoredAgent } from '../agent-catalog/types.js';
 import type { Config } from '../config/schema.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';
+import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { getUserProfileSnapshot } from '../user-model/profile.js';
 
@@ -155,4 +158,166 @@ export function isPersonalDelegatedTask(taskId: string): boolean {
   const origin = getSqliteDatabase().prepare('SELECT conversation_id FROM task_origin_links WHERE task_id = ?')
     .get(taskId)?.conversation_id;
   return typeof origin === 'string' && isPersonalConversation(origin);
+}
+
+export function getCurrentPersonalTranscriptId(
+  conversationId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): string | null {
+  return readCurrentTranscriptId(db, conversationId);
+}
+
+export function readPersonalConversationRuntimeState(
+  conversationId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): { revision: number; idle: boolean } {
+  const runtime = db.prepare(
+    'SELECT revision, active_run_id FROM session_input_runtime WHERE conversation_id = ?',
+  ).get(conversationId) as { revision: number; active_run_id: string | null } | undefined;
+  const pending = db.prepare(
+    `SELECT 1 FROM session_inputs WHERE conversation_id = ?
+     AND status IN ('queued','running','injecting') LIMIT 1`,
+  ).get(conversationId);
+  const preparation = db.prepare(
+    'SELECT state FROM session_preparations WHERE conversation_id = ?',
+  ).get(conversationId) as { state: string } | undefined;
+  return {
+    revision: runtime?.revision ?? 0,
+    idle: !runtime?.active_run_id && !pending && (!preparation || preparation.state === 'ready'),
+  };
+}
+
+export function readPersonalUnreadSnapshotRow(
+  conversationId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): { transcriptId: string; lastSeq: number; unreadCount: number } | null {
+  const session = db.prepare(
+    `SELECT active_transcript_id AS transcriptId,
+      json_extract(custom_data_json, '$.personalRead.transcriptId') AS readTranscriptId,
+      json_extract(custom_data_json, '$.personalRead.lastSeq') AS readSeq
+     FROM sessions WHERE conversation_id = ?`,
+  ).get(conversationId) as
+    | { transcriptId: string; readTranscriptId: string | null; readSeq: number | null }
+    | undefined;
+  if (!session?.transcriptId) return null;
+  const readSeq = session.readTranscriptId === session.transcriptId ? session.readSeq ?? 0 : 0;
+  const result = db.prepare(
+    `SELECT (SELECT COALESCE(MAX(seq), 0) FROM transcript_entries WHERE transcript_id = ?) AS lastSeq,
+      COUNT(*) AS unreadCount FROM transcript_entries
+      WHERE transcript_id = ? AND seq > ? AND (
+        (role = 'assistant' AND COALESCE(json_extract(payload_json, '$.metadata.hiddenFromClient'), 0) != 1
+          AND COALESCE(json_extract(payload_json, '$.stopReason'), '') != 'toolUse'
+          AND EXISTS (SELECT 1 FROM json_each(payload_json, '$.content')
+            WHERE json_extract(value, '$.type') = 'text' AND length(trim(json_extract(value, '$.text'))) > 0))
+        OR (json_extract(payload_json, '$.customType') = 'personal_proactive_message')
+        OR (json_extract(payload_json, '$.customType') = ?
+          AND json_extract(payload_json, '$.details.deliveryId') LIKE 'reply:%')
+      )`,
+  ).get(session.transcriptId, session.transcriptId, readSeq, TASK_RESULT_DELIVERY_TYPE) as {
+    lastSeq: number;
+    unreadCount: number;
+  };
+  return { transcriptId: session.transcriptId, ...result };
+}
+
+export function updatePersonalReadCursor(
+  conversationId: string,
+  transcriptId: string,
+  lastSeq: number,
+  db: DatabaseSync = getSqliteDatabase(),
+): void {
+  db.prepare(
+    `UPDATE sessions SET custom_data_json = json_set(COALESCE(custom_data_json, '{}'),
+      '$.personalRead', json_object('transcriptId', ?, 'lastSeq', ?))
+      WHERE conversation_id = ? AND active_transcript_id = ?
+        AND ? <= (SELECT COALESCE(MAX(seq), 0) FROM transcript_entries WHERE transcript_id = ?)
+        AND (COALESCE(json_extract(custom_data_json, '$.personalRead.transcriptId'), '') != ?
+          OR COALESCE(json_extract(custom_data_json, '$.personalRead.lastSeq'), 0) <= ?)`,
+  ).run(transcriptId, lastSeq, conversationId, transcriptId, lastSeq, transcriptId, transcriptId, lastSeq);
+}
+
+export function isPersonalAgentOriginTask(
+  taskId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): boolean {
+  return Boolean(
+    db.prepare(
+      `SELECT 1 FROM task_origin_links o
+       JOIN sessions s ON s.conversation_id = o.conversation_id
+       WHERE o.task_id = ? AND json_extract(s.custom_data_json, '$.personalAgent') = 1`,
+    ).get(taskId),
+  );
+}
+
+export function hasPersonalWorkerSession(
+  conversationId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): boolean {
+  return Boolean(
+    db.prepare(
+      `SELECT o.task_id FROM task_sessions w
+       JOIN task_origin_links o ON o.task_id = w.task_id
+       JOIN sessions s ON s.conversation_id = o.conversation_id
+       WHERE w.conversation_id = ? AND json_extract(s.custom_data_json, '$.personalAgent') = 1 LIMIT 1`,
+    ).get(conversationId),
+  );
+}
+
+export function findDeliveredPersonalReplyRow(
+  deliveryId: string,
+  conversationId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): { reply_text: string | null; reply_status: string; payload_json: string } | undefined {
+  return db.prepare(
+    `SELECT reply_text, reply_status, payload_json FROM task_result_deliveries
+     WHERE delivery_id = ? AND conversation_id = ?`,
+  ).get(deliveryId, conversationId) as
+    | { reply_text: string | null; reply_status: string; payload_json: string }
+    | undefined;
+}
+
+export function hasDelegatedOriginRun(
+  conversationId: string,
+  runId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): boolean {
+  return Boolean(
+    db.prepare(
+      `SELECT 1 FROM task_origin_links o
+       JOIN session_inputs i ON i.id = o.request_input_id
+       WHERE o.conversation_id = ? AND i.run_id = ? LIMIT 1`,
+    ).get(conversationId, runId),
+  );
+}
+
+export function clearPersonalConversationStateOnReset(
+  conversationId: string,
+  now: number,
+  db: DatabaseSync = getSqliteDatabase(),
+): void {
+  db.prepare(
+    `UPDATE sessions
+     SET custom_data_json = json_remove(COALESCE(custom_data_json, '{}'), '$.personalRead')
+     WHERE conversation_id = ?`,
+  ).run(conversationId);
+  db.prepare(
+    `UPDATE personal_attention_threads
+     SET status = 'expired',
+         terminal_reason = CASE WHEN follow_up_mode = 'one_shot' THEN 'conversation_reset' ELSE terminal_reason END,
+         next_check_at = NULL,
+         revision = revision + 1,
+         updated_at = ?
+     WHERE conversation_id = ? AND status IN ('candidate', 'active', 'paused')`,
+  ).run(now, conversationId);
+  db.prepare(
+    `UPDATE personal_wakeups
+     SET status = 'cancelled', lease_until = 0
+     WHERE thread_id IN (SELECT id FROM personal_attention_threads WHERE conversation_id = ?)
+       AND status IN ('pending', 'evaluating')`,
+  ).run(conversationId);
+  db.prepare(
+    `UPDATE personal_outreach
+     SET state = 'stale', text = NULL
+     WHERE conversation_id = ? AND state IN ('decided', 'ready')`,
+  ).run(conversationId);
 }

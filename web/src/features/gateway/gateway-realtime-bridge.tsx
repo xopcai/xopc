@@ -12,7 +12,9 @@ import { configReloadSection } from '@/features/gateway/config-reload-event';
 import { useGatewayRealtime } from '@/features/gateway/use-gateway-realtime';
 import { subscribeRealtimeTopic } from '@/features/gateway/gateway-realtime';
 import { createResourceChangeConsumer, isResourceCacheKey } from '@/features/gateway/resource-change';
+import { dispatchAppEvent, subscribeAppEvent } from '@/lib/app-events';
 import { fetchJson } from '@/lib/fetch';
+import { queryKeys, type ResourceCacheKind } from '@/lib/query-keys';
 import { apiUrl } from '@/lib/url';
 import { useGatewayStore } from '@/stores/gateway-store';
 
@@ -23,16 +25,66 @@ export function GatewayRealtimeBridge() {
   useEffect(() => startAgentRunStreamEventBridge(), []);
   useEffect(() => startChatRunStateBridge(), [identity]);
   useEffect(() => {
-    const refresh = (kind: 'note' | 'task' | 'project', id?: string) => {
-      void mutate(key => isResourceCacheKey(key, kind));
-      if (kind === 'project') window.dispatchEvent(new CustomEvent('project-resource-changed', { detail: { id } }));
-      if (kind === 'task') window.dispatchEvent(new CustomEvent('task-updated', { detail: { id } }));
+    let disposed = false;
+    let flushScheduled = false;
+    const pendingKinds = new Set<ResourceCacheKind>();
+    let projectWildcard = false;
+    const pendingProjectIds = new Set<string>();
+    let taskWildcard = false;
+    const pendingTaskIds = new Set<string>();
+    const pendingNoteIds = new Set<string>();
+
+    const scheduleFlush = () => {
+      if (flushScheduled) return;
+      flushScheduled = true;
+      queueMicrotask(() => {
+        flushScheduled = false;
+        if (disposed || pendingKinds.size === 0) return;
+        const kinds = [...pendingKinds];
+        const hasProject = pendingKinds.has('project');
+        const hasTask = pendingKinds.has('task');
+        const projectId = !projectWildcard && pendingProjectIds.size === 1
+          ? [...pendingProjectIds][0]
+          : undefined;
+        const taskId = !taskWildcard && pendingTaskIds.size === 1
+          ? [...pendingTaskIds][0]
+          : undefined;
+        const noteIds = [...pendingNoteIds];
+
+        pendingKinds.clear();
+        projectWildcard = false;
+        pendingProjectIds.clear();
+        taskWildcard = false;
+        pendingTaskIds.clear();
+        pendingNoteIds.clear();
+
+        void mutate(key => kinds.some(kind => isResourceCacheKey(key, kind)));
+        if (hasProject) dispatchAppEvent('project-resource-changed', { id: projectId });
+        if (hasTask) dispatchAppEvent('task-updated', { id: taskId });
+        for (const noteId of noteIds) {
+          dispatchAppEvent('note-updated', { noteId });
+        }
+      });
     };
+
+    const refresh = (kind: ResourceCacheKind, id?: string) => {
+      pendingKinds.add(kind);
+      if (kind === 'project') {
+        if (id) pendingProjectIds.add(id);
+        else projectWildcard = true;
+      } else if (kind === 'task') {
+        if (id) pendingTaskIds.add(id);
+        else taskWildcard = true;
+      }
+      scheduleFlush();
+    };
+
     const consume = createResourceChangeConsumer(change => {
       if (change.kind !== 'note' && change.kind !== 'task' && change.kind !== 'project') return;
+      if (change.kind === 'note') pendingNoteIds.add(change.id);
       refresh(change.kind, change.id);
-      if (change.kind === 'note') window.dispatchEvent(new CustomEvent('note-updated', { detail: { noteId: change.id } }));
     });
+
     let generation = 0;
     let unsubscribe: Array<() => void> = [];
     const discover = async () => {
@@ -40,8 +92,10 @@ export function GatewayRealtimeBridge() {
       unsubscribe.forEach(stop => stop());
       unsubscribe = [];
       try {
-        const { capabilities } = await fetchJson<{ capabilities: Array<{ id: string }> }>(apiUrl('/api/capabilities/operations'));
-        if (current !== generation) return;
+        const { capabilities } = await fetchJson<{ capabilities: Array<{ id: string }> }>(
+          apiUrl(queryKeys.capabilities.operations()),
+        );
+        if (current !== generation || disposed) return;
         unsubscribe = (['note', 'task', 'project'] as const)
           .filter(kind => capabilities.some(item => item.id === `xopc.${kind}s.list`))
           .map(kind => {
@@ -54,48 +108,50 @@ export function GatewayRealtimeBridge() {
           });
       } catch { /* Re-discover on the next authenticated connection. */ }
     };
-    const onConnected = () => { void discover(); };
+
     if (identity) void discover();
-    window.addEventListener('gateway-realtime-connected', onConnected);
+    const stopConnected = subscribeAppEvent('gateway-realtime-connected', () => {
+      void discover();
+    });
+
     return () => {
+      disposed = true;
       generation++;
       unsubscribe.forEach(stop => stop());
-      window.removeEventListener('gateway-realtime-connected', onConnected);
+      stopConnected();
     };
   }, [mutate, identity]);
+
   useEffect(() => {
-    const onAgentCatalog = () => {
+    const stopAgentCatalog = subscribeAppEvent('agent-catalog', () => {
       clearChatSkillsCache();
       void mutate(isAgentCatalogCacheKey);
-    };
-    const onConfigReload = (event: Event) => {
+    });
+    const stopConfigReload = subscribeAppEvent('config-reload', detail => {
       clearConnectorPaletteCache();
-      const section = configReloadSection((event as CustomEvent<unknown>).detail);
+      const section = configReloadSection(detail);
       if (section === 'skills') clearSkillPaletteCaches();
       else {
         if (section === 'agents') clearChatSkillsCache();
         void invalidateConfiguredModelsCache();
       }
-    };
-    const onGap = (event: Event) => {
-      const topic = (event as CustomEvent<{ topic?: string }>).detail?.topic;
+    });
+    const stopGap = subscribeAppEvent('realtime-gap', detail => {
+      const topic = detail?.topic;
       if (topic === 'gateway' || topic === 'sessions') void mutate(() => true);
-    };
-    const onAgentAvatarUpdated = (event: Event) => {
-      const agentId = (event as CustomEvent<{ agentId?: string }>).detail?.agentId?.trim();
+    });
+    const stopAgentAvatar = subscribeAppEvent('agent-avatar-updated', detail => {
+      const agentId = detail?.agentId?.trim();
       if (agentId) bumpAgentAvatarCacheRevision(agentId);
       void mutate(isAgentCatalogCacheKey);
-    };
-    window.addEventListener('agent-catalog', onAgentCatalog);
-    window.addEventListener('agent-avatar-updated', onAgentAvatarUpdated);
-    window.addEventListener('config-reload', onConfigReload);
-    window.addEventListener('realtime-gap', onGap);
+    });
     return () => {
-      window.removeEventListener('agent-catalog', onAgentCatalog);
-      window.removeEventListener('agent-avatar-updated', onAgentAvatarUpdated);
-      window.removeEventListener('config-reload', onConfigReload);
-      window.removeEventListener('realtime-gap', onGap);
+      stopAgentCatalog();
+      stopAgentAvatar();
+      stopConfigReload();
+      stopGap();
     };
   }, [mutate]);
+
   return null;
 }

@@ -1,7 +1,7 @@
 import type { TaskWait } from '@xopcai/gateway-contract';
 
-import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { listActiveTaskWaits } from '../../tasks/task-wait-reader.js';
+import { hasCoveringOneShotRecord } from './one-shot-repository.js';
 
 export function isActionableOneShotWait(
   wait: TaskWait | undefined,
@@ -24,31 +24,13 @@ export function hasCoveringOneShotFollowUp(
   waitId?: string,
 ): boolean {
   if (!taskId) return false;
-  const db = getSqliteDatabase();
   if (waitId) {
-    const exact = db
-      .prepare(`
-        SELECT 1 FROM personal_attention_threads
-        WHERE owner_id = ? AND follow_up_mode = 'one_shot' AND task_id = ? AND wait_id = ?
-          AND (status = 'active' OR terminal_reason IN ('delivered', 'stopped', 'expired', 'resolved_before_check', 'task_closed'))
-        LIMIT 1
-      `)
-      .get(ownerId, taskId, waitId);
-    return Boolean(exact);
+    return hasCoveringOneShotRecord(ownerId, taskId, waitId);
   }
   // When an event only carries taskId without waitId, check if the task has a single active actionable wait governed by a one-shot follow-up.
   const activeWaits = listActiveTaskWaits(taskId).filter(isActionableOneShotWait);
   if (activeWaits.length === 1) {
-    const singleWaitId = activeWaits[0]!.id;
-    const matched = db
-      .prepare(`
-        SELECT 1 FROM personal_attention_threads
-        WHERE owner_id = ? AND follow_up_mode = 'one_shot' AND task_id = ? AND wait_id = ?
-          AND (status = 'active' OR terminal_reason IN ('delivered', 'stopped', 'expired', 'resolved_before_check', 'task_closed'))
-        LIMIT 1
-      `)
-      .get(ownerId, taskId, singleWaitId);
-    return Boolean(matched);
+    return hasCoveringOneShotRecord(ownerId, taskId, activeWaits[0]!.id);
   }
   return false;
 }

@@ -9,7 +9,7 @@ import { deleteBrowserTabBinding } from '../storage/sqlite/browser-tab-binding-r
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
-import { getPersonalAgent } from './repository.js';
+import { clearPersonalConversationStateOnReset, getPersonalAgent } from './repository.js';
 
 const log = createLogger('PersonalConversationReset');
 const inFlightResets = new Set<string>();
@@ -90,23 +90,7 @@ export async function resetPersonalConversation(
 
       runSqliteWriteTransaction((db) => {
         const now = Date.now();
-        db.prepare(`UPDATE sessions
-          SET custom_data_json = json_remove(COALESCE(custom_data_json, '{}'), '$.personalRead')
-          WHERE conversation_id = ?`).run(conversationId);
-        db.prepare(`UPDATE personal_attention_threads
-          SET status = 'expired',
-              terminal_reason = CASE WHEN follow_up_mode = 'one_shot' THEN 'conversation_reset' ELSE terminal_reason END,
-              next_check_at = NULL,
-              revision = revision + 1,
-              updated_at = ?
-          WHERE conversation_id = ? AND status IN ('candidate', 'active', 'paused')`).run(now, conversationId);
-        db.prepare(`UPDATE personal_wakeups
-          SET status = 'cancelled', lease_until = 0
-          WHERE thread_id IN (SELECT id FROM personal_attention_threads WHERE conversation_id = ?)
-            AND status IN ('pending', 'evaluating')`).run(conversationId);
-        db.prepare(`UPDATE personal_outreach
-          SET state = 'stale', text = NULL
-          WHERE conversation_id = ? AND state IN ('decided', 'ready')`).run(conversationId);
+        clearPersonalConversationStateOnReset(conversationId, now, db);
         expireConversationMatters(ownerId, conversationId, now);
       });
       deleteBrowserTabBinding(conversationId);

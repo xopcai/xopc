@@ -12,70 +12,24 @@ import {
   type AttentionSource,
   type AttentionThread,
 } from '../attention-sources.js';
+import {
+  listOverdueActiveOneShotThreads,
+  persistSettledOneShotThread,
+  type SettleOneShotSqlOptions,
+} from '../one-shot-repository.js';
 
-export interface SettleOneShotThreadOptions {
-  status: 'completed' | 'expired';
-  terminalReason: PersonalOneShotTerminalReason;
-  now: number;
-  lastCheckedAt?: number;
-  clearLastCheckError?: boolean;
-  outreachMode?: 'cancelled' | 'stale' | 'none';
-  wakeupAction?: { kind: 'cancel_all' } | { kind: 'single'; wakeupId: string; status: 'cancelled' | 'done' } | { kind: 'none' };
-  nextRevision?: number;
-}
+export type SettleOneShotThreadOptions = SettleOneShotSqlOptions;
 
 export function settleOneShotThread(
   db: DatabaseSync,
   threadId: string,
   opts: SettleOneShotThreadOptions,
 ): void {
-  const revisionSql = opts.nextRevision !== undefined ? '?' : 'revision + 1';
-  const checkedSql = opts.lastCheckedAt !== undefined ? 'last_checked_at = ?,' : '';
-  const clearErrSql = opts.clearLastCheckError ? 'last_check_error = NULL,' : '';
-
-  const params: Array<string | number> = [opts.status, opts.terminalReason];
-  if (opts.lastCheckedAt !== undefined) params.push(opts.lastCheckedAt);
-  if (opts.nextRevision !== undefined) params.push(opts.nextRevision);
-  params.push(opts.now, threadId);
-
-  db.prepare(`
-    UPDATE personal_attention_threads
-    SET status = ?,
-        terminal_reason = ?,
-        ${checkedSql}
-        ${clearErrSql}
-        next_check_at = NULL,
-        revision = ${revisionSql},
-        updated_at = ?
-    WHERE id = ?
-  `).run(...params);
-
-  const wakeupAction = opts.wakeupAction ?? { kind: 'cancel_all' };
-  if (wakeupAction.kind === 'cancel_all') {
-    db.prepare(
-      "UPDATE personal_wakeups SET status = 'cancelled', lease_token = NULL, lease_until = 0 WHERE thread_id = ? AND status IN ('pending', 'evaluating')",
-    ).run(threadId);
-  } else if (wakeupAction.kind === 'single') {
-    db.prepare(
-      'UPDATE personal_wakeups SET status = ?, lease_token = NULL, lease_until = 0 WHERE id = ?',
-    ).run(wakeupAction.status, wakeupAction.wakeupId);
-  }
-
-  const outreachMode = opts.outreachMode ?? 'cancelled';
-  if (outreachMode !== 'none') {
-    db.prepare(
-      "UPDATE personal_outreach SET state = ?, text = NULL WHERE thread_id = ? AND state = 'ready'",
-    ).run(outreachMode, threadId);
-  }
+  persistSettledOneShotThread(db, threadId, opts);
 }
 
 export function expireOverdueOneShotThreads(db: DatabaseSync, now: number): AttentionThread[] {
-  const expiredThreads = db
-    .prepare(`
-      SELECT * FROM personal_attention_threads
-      WHERE follow_up_mode = 'one_shot' AND status = 'active' AND valid_until <= ?
-    `)
-    .all(now) as unknown as AttentionThread[];
+  const expiredThreads = listOverdueActiveOneShotThreads(db, now);
   for (const thread of expiredThreads) {
     settleOneShotThread(db, thread.id, {
       status: 'expired',

@@ -38,7 +38,7 @@ export function createFeishuStatusAdapter(getState: (accountId: string) => Feish
         mode: account.connectionMode,
         enabled: account.enabled,
         configured: account.configured,
-        hasConfig: Boolean((cfg.channels?.feishu as any)?.enabled),
+        hasConfig: Boolean((cfg.channels?.feishu as { enabled?: boolean } | undefined)?.enabled),
       };
     },
     buildChannelSummary: async ({ snapshot }) => ({

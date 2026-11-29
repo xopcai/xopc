@@ -148,7 +148,7 @@ export function createFeishuWebhookMonitor(deps: FeishuWebhookMonitorDeps) {
   const host = (account.webhookHost ?? '127.0.0.1').trim() || '127.0.0.1';
   const port = account.webhookPort ?? 3000;
   const path = (account.webhookPath ?? '/feishu/events').trim() || '/feishu/events';
-  const l = loadFeishuLarkSdk() as any;
+  const l = loadFeishuLarkSdk() as unknown as import('../client/feishu-sdk-types.js').FeishuSdkModule;
   const sdkLogger = createFeishuLarkSdkPinoLogger(account.accountId);
 
   const dispatcher = new l.EventDispatcher({
@@ -157,7 +157,7 @@ export function createFeishuWebhookMonitor(deps: FeishuWebhookMonitorDeps) {
     verificationToken,
     logger: sdkLogger,
     loggerLevel: l.LoggerLevel.info,
-  } as any);
+  });
   dispatcher.register({
     'im.message.receive_v1': async (data: unknown) => ingress.accept(data),
   });
@@ -180,14 +180,17 @@ export function createFeishuWebhookMonitor(deps: FeishuWebhookMonitorDeps) {
 
     if (!signatureValid(req.headers, body.body, encryptKey)) return text(res, 401, 'Invalid signature');
 
-    let payload: any;
+    let payload: Record<string, unknown>;
     try {
-      payload = JSON.parse(body.body);
+      const parsed: unknown = JSON.parse(body.body);
+      payload = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
     } catch {
       return text(res, 400, 'Invalid JSON');
     }
 
-    const token = payload?.token ?? payload?.header?.token ?? payload?.event?.token;
+    const headerObj = payload.header && typeof payload.header === 'object' ? (payload.header as Record<string, unknown>) : undefined;
+    const eventObj = payload.event && typeof payload.event === 'object' ? (payload.event as Record<string, unknown>) : undefined;
+    const token = payload.token ?? headerObj?.token ?? eventObj?.token;
     if (typeof token === 'string' && token.trim() && token.trim() !== verificationToken) {
       return text(res, 401, 'Invalid verification token');
     }

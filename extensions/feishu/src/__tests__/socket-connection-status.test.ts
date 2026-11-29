@@ -22,7 +22,7 @@ it.each([
 ])('reports a terminal Feishu endpoint rejection with code %s', async (code, issue) => {
   const config = {
     channels: { feishu: { enabled: true, accounts: { team: { appId: 'fixture', appSecret: 'fixture' } } } },
-  } as Config;
+  } as unknown as Config;
   const { signal } = new AbortController();
   const onState = vi.fn();
   start.mockImplementation(({ onError }) => {

@@ -9,8 +9,12 @@ import type {
   ExternalPermissionMode,
 } from '../../../agent-config/schema.js';
 import { PLAN_MODE_INSTRUCTIONS, type SessionInteractionPolicy } from '../../session/interaction-policy-state.js';
-import { normalizeThinkLevel } from '../../transcript/thinking-types.js';
 import { formatFileAttachmentsContext } from '../attachments.js';
+import {
+  buildThinkingCapabilitiesFromOptions,
+  createExternalTurnStreamSequencer,
+  mapEffortToThinkingValue,
+} from '../core/driver-primitives.js';
 import {
   buildNormalizedApplyPatchResult,
   buildNormalizedExecCommandResult,
@@ -477,27 +481,6 @@ function extractCurrentModel(sessionResult: AcpRecord): string | undefined {
   return undefined;
 }
 
-const ACP_THINKING_ORDER: ReadonlyArray<ModelThinkingValue> = [
-  'off',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-];
-
-function mapAcpEffortValueToThinking(raw: string): ModelThinkingValue | undefined {
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return undefined;
-  if (trimmed === 'none' || trimmed === 'off' || trimmed === 'disabled') return 'off';
-  const normalized = normalizeThinkLevel(trimmed);
-  if (normalized && ACP_THINKING_ORDER.includes(normalized as ModelThinkingValue)) {
-    return normalized as ModelThinkingValue;
-  }
-  return undefined;
-}
-
 function collectSelectOptionValues(opt: AcpRecord): Array<{ value: string; label: string }> {
   const out: Array<{ value: string; label: string }> = [];
   if (!Array.isArray(opt.options)) return out;
@@ -543,21 +526,13 @@ function findAcpThinkingConfigOption(sessionResult: AcpRecord): {
   const rawValues = entries.map((e) => e.value);
   const mapped: ModelThinkingValue[] = [];
   for (const raw of rawValues) {
-    const value = mapAcpEffortValueToThinking(raw);
+    const value = mapEffortToThinkingValue(raw);
     if (value && !mapped.includes(value)) mapped.push(value);
   }
-  if (mapped.length === 0) return undefined;
-  mapped.sort((a, b) => ACP_THINKING_ORDER.indexOf(a) - ACP_THINKING_ORDER.indexOf(b));
   const currentValue = str(candidate.currentValue).trim() || undefined;
-  const currentMapped = currentValue ? mapAcpEffortValueToThinking(currentValue) : undefined;
-  const initialValue = (currentMapped && mapped.includes(currentMapped))
-    ? currentMapped
-    : mapped.includes('medium')
-      ? 'medium'
-      : mapped[0]!;
-  const thinking: ModelThinkingCapabilities = mapped.length === 1
-    ? { mode: mapped[0] === 'off' ? 'none' : 'fixed', options: mapped, initialValue, supportsAdaptive: false }
-    : { mode: 'levels', options: mapped, initialValue, supportsAdaptive: false };
+  const currentMapped = currentValue ? mapEffortToThinkingValue(currentValue) : undefined;
+  const thinking = buildThinkingCapabilitiesFromOptions(mapped, currentMapped);
+  if (!thinking) return undefined;
   return { configId, currentValue, rawValues, thinking };
 }
 
@@ -566,13 +541,13 @@ function matchAcpThinkingRawValue(requestedLevel: string, rawValues: ReadonlyArr
   if (!trimmed) return undefined;
   const exact = rawValues.find((v) => v === trimmed || v.toLowerCase() === trimmed.toLowerCase());
   if (exact) return exact;
-  const normalizedTarget = mapAcpEffortValueToThinking(trimmed);
+  const normalizedTarget = mapEffortToThinkingValue(trimmed);
   if (!normalizedTarget) return undefined;
-  const byNormalized = rawValues.find((v) => mapAcpEffortValueToThinking(v) === normalizedTarget);
+  const byNormalized = rawValues.find((v) => mapEffortToThinkingValue(v) === normalizedTarget);
   if (byNormalized) return byNormalized;
   if (normalizedTarget === 'max') {
-    return rawValues.find((v) => mapAcpEffortValueToThinking(v) === 'xhigh')
-      ?? rawValues.find((v) => mapAcpEffortValueToThinking(v) === 'high');
+    return rawValues.find((v) => mapEffortToThinkingValue(v) === 'xhigh')
+      ?? rawValues.find((v) => mapEffortToThinkingValue(v) === 'high');
   }
   return undefined;
 }
@@ -766,26 +741,11 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
       let client: AcpJsonRpcClient | undefined;
       let sessionId: string | undefined;
       let acceptingPromptUpdates = false;
-      let activeMessageId: string | undefined;
-      let activeThoughtId: string | undefined;
-      let messageSeq = 0;
-      let thoughtSeq = 0;
+      const streamSequencer = createExternalTurnStreamSequencer(emit);
       let cancelSent = false;
       let stopTimer: NodeJS.Timeout | undefined;
       let failed = false;
       const promptAbort = new AbortController();
-
-      const flushActiveMessage = () => {
-        if (!activeMessageId) return;
-        emit({ type: 'text_done', itemId: activeMessageId });
-        activeMessageId = undefined;
-      };
-
-      const flushActiveThought = () => {
-        if (!activeThoughtId) return;
-        emit({ type: 'thinking_done', itemId: activeThoughtId });
-        activeThoughtId = undefined;
-      };
 
       const sendCancel = () => {
         if (!client || !sessionId || !signal.aborted || cancelSent) return;
@@ -820,21 +780,14 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         if (kind === 'agent_message_chunk') {
           const text = contentBlockText(update.content);
           if (!text) return;
-          flushActiveThought();
-          const nextId = str(update.messageId) || activeMessageId || `msg-${++messageSeq}`;
-          if (activeMessageId && activeMessageId !== nextId) {
-            emit({ type: 'text_done', itemId: activeMessageId });
-          }
-          activeMessageId = nextId;
-          emit({ type: 'text_delta', itemId: nextId, delta: text });
+          streamSequencer.emitTextDelta(text, str(update.messageId) || undefined);
           return;
         }
 
         if (kind === 'agent_thought_chunk') {
           const text = contentBlockText(update.content);
           if (!text) return;
-          activeThoughtId ??= `thought-${++thoughtSeq}`;
-          emit({ type: 'thinking_delta', itemId: activeThoughtId, delta: text });
+          streamSequencer.emitThinkingDelta(text);
           return;
         }
 
@@ -878,8 +831,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           }
           if (finishedTools.has(toolCallId)) return;
 
-          flushActiveThought();
-          flushActiveMessage();
+          streamSequencer.flushAll();
           let tracked = tools.get(toolCallId);
           if (!tracked) {
             const normalized = normalizeToolCall(toolCallId, update, cwd);
@@ -1189,8 +1141,7 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           null,
         );
 
-        flushActiveThought();
-        flushActiveMessage();
+        streamSequencer.flushAll();
         const promptUsage = asRecord(promptResult.usage);
         if (promptUsage) {
           const input = typeof promptUsage.inputTokens === 'number' ? promptUsage.inputTokens : 0;

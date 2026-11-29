@@ -3,10 +3,14 @@ import { constants } from 'node:fs';
 import { mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 
+import type {
+  ExternalIntakeBatch,
+  ExternalIntakeItem,
+} from './ipc/electron-api-contract.js';
+
+export type { ExternalIntakeBatch, ExternalIntakeItem };
 export const INTAKE_MAX_BYTES = 32 * 1024 * 1024;
 export const INTAKE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'txt', 'md', 'csv', 'tsv', 'json', 'docx', 'xlsx', 'pptx'];
-export interface ExternalIntakeItem { id: string; name: string; size: number; error?: string }
-export interface ExternalIntakeBatch { id: string; createdAt: number; items: ExternalIntakeItem[]; target?: { scope: string; conversationId: string } }
 
 /** Only OS launch arguments enter this function; renderer paths are never accepted. */
 export function intakePaths(argv: string[], cwd: string): string[] {

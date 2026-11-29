@@ -1,5 +1,4 @@
 import { PERSONAL_DEFAULT_STYLE_RULES } from './default-style.js';
-import { randomUUID } from 'node:crypto';
 
 import { TASK_RESULT_DELIVERY_TYPE, TaskResultDeliverySchema, type TaskResultDelivery } from '@xopcai/gateway-contract';
 import { z } from 'zod';
@@ -9,7 +8,7 @@ import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { appendTranscriptEntry, loadLlmMessagesForSession } from '../storage/sqlite/transcript-repository.js';
 import { recordPersonalPerformance } from './performance.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { taskConversationSummary } from '../tasks/task-conversation-summary.js';
 import { TaskRepository } from '../tasks/task-repository.js';
@@ -20,7 +19,31 @@ import { TaskRunRepository } from '../tasks/task-run-repository.js';
 import { TaskConversationRepository } from '../tasks/task-conversation-repository.js';
 import { archiveSpaceTaskDelivery } from '../space/ingest.js';
 import { createLogger } from '../utils/logger.js';
-import { getPersonalAgentByConversation } from './repository.js';
+import { getCurrentPersonalTranscriptId, getPersonalAgentByConversation } from './repository.js';
+import {
+  acquireReplyLease,
+  extendReplyLease,
+  getPersonalRequestValidationStateForReply,
+  getReplyLeaseState,
+  getTaskValidationStateForReply,
+  getTaskVersionForReply,
+  isReplyStillEligibleForFallback,
+  linkPersonalRequestDeliveryEntry,
+  listCandidateReplyRows,
+  listClaimedGeneratingReplyConversations,
+  listOverduePendingReplies,
+  markPersonalRequestReplyNotified,
+  markReplyDeliveredWithEntry,
+  markReplyNotified,
+  markReplyStale,
+  ownsReplyLease,
+  readOriginalSessionRequestContent,
+  recordReplyFailure,
+  releaseReplyToPending,
+  saveReadyReplyDraft,
+  upsertPendingPersonalReply,
+  type PersonalReplyDeliveryRow,
+} from './reply-composer-repository.js';
 import { PERSONAL_REPLY_EXAMPLES, PERSONAL_REPLY_STYLE_RULES } from './reply-style.js';
 import { personalConversationState } from './conversation-state.js';
 import { PERSONAL_PERSONA_GUIDANCE } from './persona.js';
@@ -60,47 +83,31 @@ export interface PersonalReplyPacket {
   verificationStatus?: 'passed' | 'failed' | 'unverified';
 }
 
-type ReplyRow = {
-  delivery_id: string;
-  payload_json: string;
-  status: string;
-  lease_token: string | null;
-  text: string | null;
-  draft_transcript_id: string | null;
-  context_revision: number | null;
-  message_entry_id: string | null;
-  attempts: number;
-  created_at: number;
-};
-
 /** Enqueue inside the caller's result transaction; model calls never run there. */
 export function enqueuePersonalReply(packet: Omit<PersonalReplyPacket, 'taskVersion'>): void {
-  const db = getSqliteDatabase();
-  const task = db.prepare('SELECT version FROM tasks WHERE task_id = ?').get(packet.delivery.taskId) as { version: number };
+  const taskVersion = getTaskVersionForReply(packet.delivery.taskId);
   const now = Date.now();
-  db.prepare(`INSERT INTO task_result_deliveries
-    (delivery_id, conversation_id, task_run_id, payload_json, status, next_attempt_at, created_at, notified_at,
-      reply_payload_json, reply_status)
-    VALUES (?, ?, ?, ?, 'delivered', ?, ?, ?, ?, 'pending')
-    ON CONFLICT(task_run_id, conversation_id) DO UPDATE SET
-      reply_payload_json = excluded.reply_payload_json, reply_status = 'pending'
-    WHERE task_result_deliveries.reply_payload_json IS NULL`)
-    .run(packet.delivery.deliveryId, packet.delivery.conversationId, packet.delivery.taskRunId,
-      JSON.stringify(packet.delivery), now, now, now, JSON.stringify({
-        ...packet,
-        taskVersion: task.version,
-        verificationStatus: new TaskRunRepository().getReceipt(packet.delivery.taskRunId)?.verification.status ?? 'unverified',
-      }));
+  upsertPendingPersonalReply({
+    deliveryId: packet.delivery.deliveryId,
+    conversationId: packet.delivery.conversationId,
+    taskRunId: packet.delivery.taskRunId,
+    deliveryPayloadJson: JSON.stringify(packet.delivery),
+    replyPayloadJson: JSON.stringify({
+      ...packet,
+      taskVersion,
+      verificationStatus: new TaskRunRepository().getReceipt(packet.delivery.taskRunId)?.verification.status ?? 'unverified',
+    }),
+    now,
+  });
 }
 
 function valid(packet: PersonalReplyPacket): boolean {
-  const db = getSqliteDatabase();
   const d = packet.delivery;
-  if (!readCurrentTranscriptId(db, d.conversationId)) return false;
+  const activeTranscriptId = getCurrentPersonalTranscriptId(d.conversationId);
+  if (!activeTranscriptId) return false;
   const run = new TaskRunRepository().get(d.taskRunId);
   const state = new TaskConversationRepository().getState(d.taskId);
-  const task = db.prepare('SELECT version, resolution, latest_contract_version FROM tasks WHERE task_id = ?').get(d.taskId) as
-    { version: number; resolution: string | null; latest_contract_version: number } | undefined;
+  const task = getTaskValidationStateForReply(d.taskId);
   if (d.instructionSequence !== undefined && d.instructionSequence !== taskInstructionSequence(d.taskId)) return false;
   if (!task || task.version !== packet.taskVersion || (task.resolution && task.resolution !== 'done')
     || (d.contractVersion !== undefined && d.contractVersion !== task.latest_contract_version)
@@ -108,9 +115,8 @@ function valid(packet: PersonalReplyPacket): boolean {
     || new TaskRunRepository().getLatestRoot(d.taskId)?.id !== run.id
     || state?.assignmentEpoch !== d.assignmentEpoch || state.activeConversationId !== run.conversationId) return false;
   if (packet.requestId) {
-    const request = db.prepare('SELECT state, transcript_id FROM personal_requests WHERE request_id = ?')
-      .get(packet.requestId) as { state: string; transcript_id: string } | undefined;
-    if (!request || request.state === 'cancelled' || request.transcript_id !== readCurrentTranscriptId(db, d.conversationId)) return false;
+    const request = getPersonalRequestValidationStateForReply(packet.requestId);
+    if (!request || request.state === 'cancelled' || request.transcript_id !== activeTranscriptId) return false;
   }
   return true;
 }
@@ -171,15 +177,10 @@ export function parsePersonalReplyDraft(raw: string, packet: PersonalReplyPacket
 }
 
 function originalRequest(packet: PersonalReplyPacket): string {
-  const input = packet.delivery.requestInputId
-    ? getSqliteDatabase().prepare('SELECT content, run_id FROM session_inputs WHERE conversation_id = ? AND (id = ? OR client_message_id = ?)')
-      .get(packet.delivery.conversationId, packet.delivery.requestInputId, packet.delivery.requestInputId) as { content: string; run_id: string | null } | undefined
+  const original = packet.delivery.requestInputId
+    ? readOriginalSessionRequestContent(packet.delivery.conversationId, packet.delivery.requestInputId)
     : undefined;
-  if (!input) return packet.objective;
-  const additions = input.run_id ? getSqliteDatabase().prepare(`SELECT content FROM session_inputs
-    WHERE conversation_id = ? AND target_run_id = ? AND interrupt_requested = 1
-    ORDER BY position, created_at_ms, id`).all(packet.delivery.conversationId, input.run_id) as Array<{ content: string }> : [];
-  return [input.content, ...additions.map(row => row.content)].join('\n\n');
+  return original ?? packet.objective;
 }
 
 export function buildPersonalReplyPrompt(packet: PersonalReplyPacket, includeRecentConversation = true): string {
@@ -297,14 +298,11 @@ export class PersonalReplyComposer {
     notify: (conversationId: string, deliveryId: string) => void | Promise<void>,
     isAvailable: (conversationId: string) => boolean = () => true,
   ): Promise<void> {
-    const db = getSqliteDatabase();
     const now = Date.now();
     const hardDeadline = now - Math.max(this.timeoutMs + 5000, 17_000);
     // When using deterministic delivery (!this.compose), busy conversations still rescue overdue rows after 5s;
     // when idle or without custom LLM composition, rows deliver immediately without an extra model round-trip.
-    const overdue = db.prepare(`SELECT delivery_id, conversation_id, created_at, reply_payload_json FROM task_result_deliveries
-      WHERE status = 'delivered' AND reply_status IN ('pending','generating','ready')
-      AND reply_payload_json IS NOT NULL AND created_at <= ? ORDER BY created_at LIMIT 20`).all(now - 5000) as Array<{ delivery_id: string; conversation_id: string; created_at: number; reply_payload_json: string }>;
+    const overdue = listOverduePendingReplies(now - 5000);
     const overduePackets = overdue
       .filter(row => row.created_at <= hardDeadline || !isAvailable(row.conversation_id) || !personalConversationState(row.conversation_id).idle)
       .map(row => ({ id: row.delivery_id, packet: PacketSchema.parse(JSON.parse(row.reply_payload_json)) }));
@@ -315,14 +313,12 @@ export class PersonalReplyComposer {
         ? await preparePersonalReplyResult(packet) : undefined,
     })));
     try {
-      runSqliteWriteTransaction(() => {
-        const eligible = db.prepare(`SELECT 1 FROM task_result_deliveries
-          WHERE delivery_id = ? AND status = 'delivered' AND reply_status IN ('pending','generating','ready')`);
+      runSqliteWriteTransaction((db) => {
         for (const { id, packet, result } of staged) {
-          if (!eligible.get(id)) continue;
+          if (!isReplyStillEligibleForFallback(id, db)) continue;
           composingReplies.get(id)?.abort(new Error('Durable final delivery superseded composition'));
           if (!valid(packet)) {
-            db.prepare("UPDATE task_result_deliveries SET reply_status = 'stale', reply_lease_token = NULL, reply_lease_until = 0 WHERE delivery_id = ?").run(id);
+            markReplyStale(id, { clearLease: true }, db);
             continue;
           }
           const text = selectedReplyText(packet) ?? withResultStatus(packet, fallbackReply(packet, result));
@@ -335,10 +331,9 @@ export class PersonalReplyComposer {
             display: true,
             timestamp: Date.now(),
           });
-          db.prepare(`UPDATE task_result_deliveries SET reply_status = 'delivered', reply_message_entry_id = ?, reply_text = ?,
-            reply_lease_token = NULL, reply_lease_until = 0 WHERE delivery_id = ?`).run(entry.entry_id, text, id);
+          markReplyDeliveredWithEntry(id, entry.entry_id, { replyText: text, clearLease: true }, db);
           archiveSpaceTaskDelivery(db, { ...packet.delivery, text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text) }, entry.entry_id);
-          if (packet.requestId) db.prepare('UPDATE personal_requests SET delivery_entry_id = ? WHERE request_id = ?').run(entry.entry_id, packet.requestId);
+          if (packet.requestId) linkPersonalRequestDeliveryEntry(packet.requestId, entry.entry_id, db);
           recordPersonalPerformance({
             phase: 'busy_fallback',
             conversationId: delivery.conversationId,
@@ -357,19 +352,13 @@ export class PersonalReplyComposer {
       await Promise.all(staged.map(({ result }) => releasePersonalReplyResult(result)));
     }
 
-    const deliveries = runSqliteWriteTransaction(() => {
-      const active = db.prepare("SELECT conversation_id FROM task_result_deliveries WHERE reply_status = 'generating' AND reply_lease_until > ?")
-        .all(Date.now()) as Array<{ conversation_id: string }>;
-      const claimedConversations = new Set(active.map(row => row.conversation_id));
-      const rows = db.prepare(`SELECT delivery_id, reply_payload_json AS payload_json,
-        conversation_id, reply_context_revision AS context_revision, reply_status AS status, reply_lease_token AS lease_token, reply_text AS text,
-        reply_draft_transcript_id AS draft_transcript_id, reply_message_entry_id AS message_entry_id,
-        created_at,
-        reply_attempts AS attempts FROM task_result_deliveries WHERE status = 'delivered' AND reply_attempts < 8 AND reply_next_attempt_at <= ? AND reply_lease_until <= ? AND
-        (reply_status IN ('pending','ready') OR (reply_status = 'generating' AND reply_lease_until <= ?) OR (reply_status = 'delivered' AND reply_notified_at IS NULL))
-        ORDER BY created_at LIMIT ?`).all(Date.now(), Date.now(), Date.now(), 128) as unknown as Array<ReplyRow & { conversation_id: string }>;
-      const available: typeof rows = [];
-      const maxSlots = this.compose ? Math.max(0, 2 - active.length) : 20;
+    const deliveries = runSqliteWriteTransaction((db) => {
+      const claimNow = Date.now();
+      const activeConversations = listClaimedGeneratingReplyConversations(claimNow, db);
+      const claimedConversations = new Set(activeConversations);
+      const rows = listCandidateReplyRows(claimNow, 128, db);
+      const available: PersonalReplyDeliveryRow[] = [];
+      const maxSlots = this.compose ? Math.max(0, 2 - activeConversations.length) : 20;
       for (const row of rows) {
         if (available.length >= maxSlots) break;
         if (row.status !== 'delivered' && (claimedConversations.has(row.conversation_id)
@@ -378,10 +367,7 @@ export class PersonalReplyComposer {
         claimedConversations.add(row.conversation_id);
       }
       for (const row of available) {
-        row.lease_token = randomUUID();
-        db.prepare(`UPDATE task_result_deliveries SET reply_lease_token = ?, reply_lease_until = ?, reply_status = CASE
-          WHEN reply_status IN ('pending','generating') THEN 'generating' ELSE reply_status END WHERE delivery_id = ?`)
-          .run(row.lease_token, Date.now() + this.timeoutMs + 5000, row.delivery_id);
+        row.lease_token = acquireReplyLease(row.delivery_id, Date.now() + this.timeoutMs + 5000, db);
       }
       return available;
     });
@@ -393,24 +379,22 @@ export class PersonalReplyComposer {
         const packet = PacketSchema.parse(JSON.parse(row.payload_json));
         if (row.status !== 'delivered') {
           if (!valid(packet)) {
-            db.prepare("UPDATE task_result_deliveries SET reply_status = 'stale' WHERE delivery_id = ? AND reply_lease_token = ?").run(row.delivery_id, row.lease_token);
+            markReplyStale(row.delivery_id, { leaseToken: row.lease_token });
             return;
           }
           const conversation = personalConversationState(packet.delivery.conversationId);
           if (!conversation.idle || !isAvailable(packet.delivery.conversationId)) {
-            db.prepare("UPDATE task_result_deliveries SET reply_status = 'pending', reply_lease_until = 0 WHERE delivery_id = ? AND reply_lease_token = ?")
-              .run(row.delivery_id, row.lease_token);
+            releaseReplyToPending(row.delivery_id, { leaseToken: row.lease_token });
             return;
           }
-          const transcriptId = readCurrentTranscriptId(db, packet.delivery.conversationId);
+          const transcriptId = getCurrentPersonalTranscriptId(packet.delivery.conversationId);
           let text = row.draft_transcript_id === transcriptId && row.context_revision === conversation.revision ? row.text : null;
           const selectedText = selectedReplyText(packet);
           const preserve = !selectedText && preserveInlineResult(packet);
           const optionalLongReport = !selectedText && !preserve && isLongPersonalReport(packet.report);
           if (optionalLongReport) {
             result = await preparePersonalReplyResult(packet);
-            if (!db.prepare('SELECT 1 FROM task_result_deliveries WHERE delivery_id = ? AND reply_lease_token = ?')
-              .get(row.delivery_id, row.lease_token)) return;
+            if (!ownsReplyLease(row.delivery_id, row.lease_token)) return;
           }
           if (selectedText) {
             text = selectedText;
@@ -444,21 +428,25 @@ export class PersonalReplyComposer {
             }
             text = withResultStatus(packet, text);
           }
-          db.prepare("UPDATE task_result_deliveries SET reply_text = ?, reply_draft_transcript_id = ?, reply_context_revision = ?, reply_status = 'ready' WHERE delivery_id = ? AND reply_lease_token = ?")
-            .run(text, transcriptId, conversation.revision, row.delivery_id, row.lease_token);
-          const persisted = runSqliteWriteTransaction(() => {
-            const current = db.prepare('SELECT reply_status AS status, reply_lease_token AS lease_token FROM task_result_deliveries WHERE delivery_id = ?').get(row.delivery_id) as
-              { status: string; lease_token: string } | undefined;
+          saveReadyReplyDraft({
+            deliveryId: row.delivery_id,
+            leaseToken: row.lease_token,
+            text,
+            transcriptId,
+            contextRevision: conversation.revision,
+          });
+          const persisted = runSqliteWriteTransaction((db) => {
+            const current = getReplyLeaseState(row.delivery_id, db);
             if (!current || current.status !== 'ready' || current.lease_token !== row.lease_token) return false;
             if (!valid(packet)) {
-              db.prepare("UPDATE task_result_deliveries SET reply_status = 'stale' WHERE delivery_id = ?").run(row.delivery_id);
+              markReplyStale(row.delivery_id, undefined, db);
               return false;
             }
             const currentConversation = personalConversationState(packet.delivery.conversationId);
             if (transcriptId !== readCurrentTranscriptId(db, packet.delivery.conversationId)
               || currentConversation.revision !== conversation.revision || !currentConversation.idle
               || !isAvailable(packet.delivery.conversationId)) {
-              db.prepare("UPDATE task_result_deliveries SET reply_status = 'pending', reply_text = NULL, reply_context_revision = NULL, reply_lease_until = 0 WHERE delivery_id = ?").run(row.delivery_id);
+              releaseReplyToPending(row.delivery_id, { clearDraft: true }, db);
               return false;
             }
             const delivery = replyDelivery(packet, text!, result);
@@ -470,9 +458,9 @@ export class PersonalReplyComposer {
               display: true,
               timestamp: Date.now(),
             });
-            db.prepare("UPDATE task_result_deliveries SET reply_status = 'delivered', reply_message_entry_id = ? WHERE delivery_id = ?").run(entry.entry_id, row.delivery_id);
+            markReplyDeliveredWithEntry(row.delivery_id, entry.entry_id, undefined, db);
             archiveSpaceTaskDelivery(db, { ...packet.delivery, text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text!) }, entry.entry_id);
-            if (packet.requestId) db.prepare('UPDATE personal_requests SET delivery_entry_id = ? WHERE request_id = ?').run(entry.entry_id, packet.requestId);
+            if (packet.requestId) linkPersonalRequestDeliveryEntry(packet.requestId, entry.entry_id, db);
             return true;
           });
           if (!persisted) return;
@@ -499,24 +487,20 @@ export class PersonalReplyComposer {
         }
         emitSessionTranscriptUpdate({ conversationId: packet.delivery.conversationId });
         const notificationLease = setInterval(() => {
-          db.prepare('UPDATE task_result_deliveries SET reply_lease_until = ? WHERE delivery_id = ? AND reply_lease_token = ?')
-            .run(Date.now() + this.timeoutMs + 5000, row.delivery_id, row.lease_token);
+          extendReplyLease(row.delivery_id, row.lease_token, Date.now() + this.timeoutMs + 5000);
         }, 5000);
         try { await notify(packet.delivery.conversationId, `reply:${packet.delivery.deliveryId}`); }
         finally { clearInterval(notificationLease); }
-        db.prepare('UPDATE task_result_deliveries SET reply_notified_at = ?, reply_lease_until = 0 WHERE delivery_id = ?').run(Date.now(), row.delivery_id);
+        markReplyNotified(row.delivery_id);
         if (packet.requestId) {
-          db.prepare(`UPDATE personal_requests SET notified_at = ? WHERE request_id = ?
-            AND (json_extract(parameters_json, '$.taskRunId') IS NULL OR json_extract(parameters_json, '$.taskRunId') = ?)`)
-            .run(Date.now(), packet.requestId, packet.delivery.taskRunId);
+          markPersonalRequestReplyNotified(packet.requestId, packet.delivery.taskRunId);
         }
       } catch (err) {
-        db.prepare(`UPDATE task_result_deliveries SET reply_attempts = reply_attempts + 1, reply_next_attempt_at = ?, reply_last_error = ?, reply_lease_until = 0
-          WHERE delivery_id = ? AND reply_lease_token = ?`).run(
-          Date.now() + Math.min(60_000, 1000 * 2 ** Math.min(row.attempts, 6)),
-          (err instanceof Error ? err.message : String(err)).slice(0, 500),
+        recordReplyFailure(
           row.delivery_id,
           row.lease_token,
+          Date.now() + Math.min(60_000, 1000 * 2 ** Math.min(row.attempts, 6)),
+          (err instanceof Error ? err.message : String(err)).slice(0, 500),
         );
         if (row.attempts === 0 || row.attempts === 7) {
           log.warn({ err, replyId: row.delivery_id },

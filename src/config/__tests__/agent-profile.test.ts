@@ -70,6 +70,7 @@ describe('agent profile', () => {
   it('keeps main as the default while conductor speaks directly with the user', () => {
     new AgentCatalogRepository().create({
       id: 'conductor',
+      enabled: true,
       profile: { name: '指挥家', instructions: '你是用户唯一直接交流的主协调 Agent。' },
       skills: { mode: 'replace', include: [] },
       toolAllowlist: ['xopc_use', 'tool_manual'],

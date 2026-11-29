@@ -1,5 +1,7 @@
 import { ResourceChangedSchema, type ResourceChanged } from '@xopcai/gateway-contract';
 
+import { matchesResourceCacheKey, type ResourceCacheKind } from '@/lib/query-keys';
+
 /** Events invalidate cached reads; they never replace newer resource state. */
 export function createResourceChangeConsumer(notify: (change: ResourceChanged) => void) {
   const seen = new Set<string>();
@@ -14,7 +16,6 @@ export function createResourceChangeConsumer(notify: (change: ResourceChanged) =
   };
 }
 
-export function isResourceCacheKey(key: unknown, kind: 'note' | 'task' | 'project'): boolean {
-  const tag = Array.isArray(key) ? key[0] : key;
-  return typeof tag === 'string' && (tag === kind || tag.startsWith(`${kind}-`) || tag.startsWith(`${kind}s`));
+export function isResourceCacheKey(key: unknown, kind: ResourceCacheKind): boolean {
+  return matchesResourceCacheKey(key, kind);
 }

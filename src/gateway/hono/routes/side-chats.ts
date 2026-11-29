@@ -1,205 +1,287 @@
-import { clarificationSubmissionSchema } from '@xopcai/gateway-contract';
+import {
+  chooseModelThinking,
+  clarificationSubmissionSchema,
+  sideChatAbortBodySchema,
+  sideChatConfigPatchBodySchema,
+  sideChatCreateBodySchema,
+  sideChatDisposeClientQuerySchema,
+  sideChatInputsBodySchema,
+} from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
-import { chooseModelThinking } from '@xopcai/gateway-contract';
 
-import { getModelThinking } from '../../../providers/model-thinking.js';
 import { resolveModel } from '../../../providers/index.js';
+import { getModelThinking } from '../../../providers/model-thinking.js';
+import { validateWebchatAttachments, validateWebchatContent } from '../../chat-limits.js';
 import {
   SideChatError,
   parseThinkingLevel,
   validateSideChatSelections,
 } from '../../side-chat/index.js';
-import type { AuthenticatedRouteDeps } from './deps.js';
-import { validateWebchatAttachments, validateWebchatContent } from '../../chat-limits.js';
 import type { UserTurnAttachment } from '../../user-turn-input.js';
 import { createGatewayRouteLogger, logRouteError } from '../lib/route-logger.js';
+import { defineGatewayRoute, type GatewayRouteValidationFailure } from './define-route.js';
+import type { AuthenticatedRouteDeps } from './deps.js';
 
 const CLIENT_HEADER = 'x-xopc-client-instance-id';
 const log = createGatewayRouteLogger('SideChats');
 
+function invalidSideChatRequest(c: Context, failure: GatewayRouteValidationFailure): Response {
+  const message = failure.kind === 'invalid_json'
+    ? failure.message
+    : failure.error.issues[0]?.message ?? failure.message;
+  return respondSideChatError(c, new SideChatError(message, 'INVALID_REQUEST'));
+}
+
 export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
 
-  authenticated.post('/api/sessions/:parentConversationId/side-chats', deps.chatRateLimitMiddleware, async (c) => {
-    try {
-      const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-      const clientInstanceId = readClientInstanceId(c, body.clientInstanceId);
-      if (body.modelRef !== undefined && typeof body.modelRef !== 'string') {
-        throw new SideChatError('modelRef must be a string', 'INVALID_REQUEST');
-      }
-      const modelRef = typeof body.modelRef === 'string' ? body.modelRef : undefined;
-      let selections;
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/sessions/:parentConversationId/side-chats',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatCreateBodySchema,
+    bodyParseMode: 'lenient-json',
+    onInvalidRequest: invalidSideChatRequest,
+    handler: async ({ c, body }) => {
       try {
-        selections = validateSideChatSelections(body.selections);
+        const clientInstanceId = readClientInstanceId(c, body.clientInstanceId);
+        let selections;
+        try {
+          selections = validateSideChatSelections(body.selections);
+        } catch (error) {
+          throw new SideChatError(error instanceof Error ? error.message : 'Invalid selections', 'INVALID_REQUEST');
+        }
+        const sideChat = await service.sideChats.create({
+          parentConversationId: c.req.param('parentConversationId'),
+          clientInstanceId,
+          selections,
+          config: {
+            modelRef: body.modelRef,
+            thinkingLevel: parseThinkingLevel(body.thinkingLevel),
+          },
+        });
+        return c.json({ ok: true, sideChat }, 201);
       } catch (error) {
-        throw new SideChatError(error instanceof Error ? error.message : 'Invalid selections', 'INVALID_REQUEST');
+        return respondSideChatError(c, error);
       }
-      const sideChat = await service.sideChats.create({
-        parentConversationId: c.req.param('parentConversationId'),
-        clientInstanceId,
-        selections,
-        config: {
-          modelRef,
-          thinkingLevel: parseThinkingLevel(body.thinkingLevel),
-        },
-      });
-      return c.json({ ok: true, sideChat }, 201);
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+    },
   });
 
-  authenticated.get('/api/side-chats/:sideChatId', (c) => {
-    try {
-      const sideChat = service.sideChats.get(c.req.param('sideChatId'), readClientInstanceId(c));
-      return c.json({ ok: true, sideChat });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
-  });
-
-  authenticated.get('/api/side-chats/:sideChatId/messages', (c) => {
-    try {
-      const messages = service.sideChats.getMessages(c.req.param('sideChatId'), readClientInstanceId(c));
-      return c.json({ ok: true, messages });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
-  });
-
-  authenticated.patch('/api/side-chats/:sideChatId/config', async (c) => {
-    try {
-      const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-      if (body.modelRef !== undefined && typeof body.modelRef !== 'string') {
-        throw new SideChatError('modelRef must be a string', 'INVALID_REQUEST');
-      }
-      const modelRef = typeof body.modelRef === 'string' ? body.modelRef : undefined;
-      const current = service.sideChats.get(c.req.param('sideChatId'), readClientInstanceId(c, body.clientInstanceId));
-      const nextModelRef = modelRef ?? current.config.modelRef;
-      let thinking;
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/side-chats/:sideChatId',
+    bundleId: null,
+    handler: ({ c }) => {
       try {
-        thinking = getModelThinking(resolveModel(nextModelRef));
-      } catch {
-        throw new SideChatError(`Model unavailable: ${nextModelRef}`, 'INVALID_REQUEST');
+        const sideChat = service.sideChats.get(c.req.param('sideChatId'), readClientInstanceId(c));
+        return c.json({ ok: true, sideChat });
+      } catch (error) {
+        return respondSideChatError(c, error);
       }
-      const requestedThinking = parseThinkingLevel(body.thinkingLevel);
-      const sideChat = service.sideChats.updateConfig(
-        c.req.param('sideChatId'),
-        readClientInstanceId(c, body.clientInstanceId),
-        {
-          modelRef: nextModelRef,
-          thinkingLevel: chooseModelThinking(
-            thinking,
-            requestedThinking ?? current.config.thinkingLevel,
-          ),
-        },
-      );
-      return c.json({ ok: true, sideChat });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+    },
   });
 
-  authenticated.post('/api/side-chats/:sideChatId/heartbeat', (c) => {
-    try {
-      const sideChat = service.sideChats.heartbeat(c.req.param('sideChatId'), readClientInstanceId(c));
-      return c.json({ ok: true, sideChat });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
-  });
-
-  authenticated.post('/api/side-chats/:sideChatId/extend', deps.chatRateLimitMiddleware, (c) => {
-    try {
-      return c.json({ ok: true, sideChat: service.sideChats.extend(c.req.param('sideChatId'), readClientInstanceId(c)) });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
-  });
-
-  authenticated.post('/api/side-chats/:sideChatId/inputs', deps.chatRateLimitMiddleware, async (c) => {
-    try {
-      const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-      const content = typeof body.content === 'string' ? body.content : '';
-      const attachments = Array.isArray(body.attachments) ? body.attachments : undefined;
-      const contentError = validateWebchatContent(content);
-      if (contentError) throw new SideChatError(contentError, 'INVALID_REQUEST');
-      const attachmentError = validateWebchatAttachments(attachments);
-      if (attachmentError) throw new SideChatError(attachmentError, 'INVALID_REQUEST');
-      if (!content.trim() && !attachments?.length) {
-        throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/side-chats/:sideChatId/messages',
+    bundleId: null,
+    handler: ({ c }) => {
+      try {
+        const messages = service.sideChats.getMessages(c.req.param('sideChatId'), readClientInstanceId(c));
+        return c.json({ ok: true, messages });
+      } catch (error) {
+        return respondSideChatError(c, error);
       }
-      const result = service.sideChatRuns.submit(
-        c.req.param('sideChatId'),
-        readClientInstanceId(c, body.clientInstanceId),
-        { content, attachments: attachments as UserTurnAttachment[] | undefined },
-      );
-      return c.json({ ok: true, payload: result }, 202);
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+    },
   });
 
-  authenticated.post('/api/side-chats/:sideChatId/abort', deps.chatRateLimitMiddleware, async (c) => {
-    try {
-      const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-      const aborted = await service.sideChatRuns.abort(
-        c.req.param('sideChatId'),
-        readClientInstanceId(c, body.clientInstanceId),
-        typeof body.runId === 'string' ? body.runId : undefined,
-      );
-      return c.json({ ok: true, payload: { aborted } });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+  defineGatewayRoute(authenticated, {
+    method: 'patch',
+    path: '/api/side-chats/:sideChatId/config',
+    bundleId: null,
+    bodySchema: sideChatConfigPatchBodySchema,
+    bodyParseMode: 'lenient-json',
+    onInvalidRequest: invalidSideChatRequest,
+    handler: ({ c, body }) => {
+      try {
+        const clientId = readClientInstanceId(c, body.clientInstanceId);
+        const current = service.sideChats.get(c.req.param('sideChatId'), clientId);
+        const nextModelRef = body.modelRef ?? current.config.modelRef;
+        let thinking;
+        try {
+          thinking = getModelThinking(resolveModel(nextModelRef));
+        } catch {
+          throw new SideChatError(`Model unavailable: ${nextModelRef}`, 'INVALID_REQUEST');
+        }
+        const requestedThinking = parseThinkingLevel(body.thinkingLevel);
+        const sideChat = service.sideChats.updateConfig(
+          c.req.param('sideChatId'),
+          clientId,
+          {
+            modelRef: nextModelRef,
+            thinkingLevel: chooseModelThinking(
+              thinking,
+              requestedThinking ?? current.config.thinkingLevel,
+            ),
+          },
+        );
+        return c.json({ ok: true, sideChat });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
   });
 
-  authenticated.post('/api/side-chats/:sideChatId/clarify/:requestId', deps.chatRateLimitMiddleware, async (c) => {
-    try {
-      const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
-      const submission = clarificationSubmissionSchema.safeParse(body);
-      if (!submission.success) throw new SideChatError('Invalid clarification response', 'INVALID_REQUEST');
-      const handled = service.sideChatRuns.submitClarification(
-        c.req.param('sideChatId'),
-        readClientInstanceId(c, body.clientInstanceId),
-        c.req.param('requestId'),
-        submission.data,
-      );
-      if (!handled) throw new SideChatError('Clarification request not found', 'NOT_FOUND');
-      return c.json({ ok: true });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/heartbeat',
+    bundleId: null,
+    handler: ({ c }) => {
+      try {
+        const sideChat = service.sideChats.heartbeat(c.req.param('sideChatId'), readClientInstanceId(c));
+        return c.json({ ok: true, sideChat });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
   });
 
-  authenticated.post('/api/side-chats/:sideChatId/promote', deps.chatRateLimitMiddleware, async (c) => {
-    try {
-      const result = await service.sideChatPromotions.promote(
-        c.req.param('sideChatId'),
-        readClientInstanceId(c),
-      );
-      return c.json({ ok: true, ...result }, result.created ? 201 : 200);
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/extend',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    handler: ({ c }) => {
+      try {
+        return c.json({ ok: true, sideChat: service.sideChats.extend(c.req.param('sideChatId'), readClientInstanceId(c)) });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
   });
 
-  authenticated.delete('/api/side-chats/:sideChatId', async (c) => {
-    try {
-      const removed = await service.sideChatRuns.dispose(c.req.param('sideChatId'), readClientInstanceId(c));
-      return removed ? c.json({ ok: true }) : c.json({ ok: false, error: 'Side chat not found', code: 'NOT_FOUND' }, 404);
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/inputs',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatInputsBodySchema,
+    bodyParseMode: 'lenient-json',
+    onInvalidRequest: invalidSideChatRequest,
+    handler: ({ c, body }) => {
+      try {
+        const contentError = validateWebchatContent(body.content);
+        if (contentError) throw new SideChatError(contentError, 'INVALID_REQUEST');
+        const attachmentError = validateWebchatAttachments(body.attachments);
+        if (attachmentError) throw new SideChatError(attachmentError, 'INVALID_REQUEST');
+        if (!body.content.trim() && !body.attachments?.length) {
+          throw new SideChatError('content or attachments are required', 'INVALID_REQUEST');
+        }
+        const result = service.sideChatRuns.submit(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+          { content: body.content, attachments: body.attachments as UserTurnAttachment[] | undefined },
+        );
+        return c.json({ ok: true, payload: result }, 202);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
   });
 
-  authenticated.delete('/api/side-chats', async (c) => {
-    try {
-      const removed = await service.sideChats.disposeClient(readClientInstanceId(c, c.req.query('clientInstanceId')));
-      return c.json({ ok: true, removed });
-    } catch (error) {
-      return respondSideChatError(c, error);
-    }
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/abort',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: sideChatAbortBodySchema,
+    bodyParseMode: 'lenient-json',
+    handler: async ({ c, body }) => {
+      try {
+        const aborted = await service.sideChatRuns.abort(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c, body.clientInstanceId),
+          body.runId,
+        );
+        return c.json({ ok: true, payload: { aborted } });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/clarify/:requestId',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    bodySchema: clarificationSubmissionSchema,
+    bodyParseMode: 'lenient-json',
+    onInvalidRequest: (c) =>
+      respondSideChatError(c, new SideChatError('Invalid clarification response', 'INVALID_REQUEST')),
+    handler: ({ c, body }) => {
+      try {
+        const handled = service.sideChatRuns.submitClarification(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c),
+          c.req.param('requestId'),
+          body,
+        );
+        if (!handled) throw new SideChatError('Clarification request not found', 'NOT_FOUND');
+        return c.json({ ok: true });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/side-chats/:sideChatId/promote',
+    bundleId: null,
+    middleware: deps.chatRateLimitMiddleware,
+    handler: async ({ c }) => {
+      try {
+        const result = await service.sideChatPromotions.promote(
+          c.req.param('sideChatId'),
+          readClientInstanceId(c),
+        );
+        return c.json({ ok: true, ...result }, result.created ? 201 : 200);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'delete',
+    path: '/api/side-chats/:sideChatId',
+    bundleId: null,
+    handler: async ({ c }) => {
+      try {
+        const removed = await service.sideChatRuns.dispose(c.req.param('sideChatId'), readClientInstanceId(c));
+        return removed ? c.json({ ok: true }) : c.json({ ok: false, error: 'Side chat not found', code: 'NOT_FOUND' }, 404);
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'delete',
+    path: '/api/side-chats',
+    bundleId: null,
+    querySchema: sideChatDisposeClientQuerySchema,
+    onInvalidRequest: invalidSideChatRequest,
+    handler: async ({ c, query }) => {
+      try {
+        const removed = await service.sideChats.disposeClient(readClientInstanceId(c, query.clientInstanceId));
+        return c.json({ ok: true, removed });
+      } catch (error) {
+        return respondSideChatError(c, error);
+      }
+    },
   });
 }
 

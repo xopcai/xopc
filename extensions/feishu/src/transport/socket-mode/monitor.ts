@@ -7,7 +7,8 @@ import { generateConversationId } from '@xopcai/xopc/chat-commands/session-key.j
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 
 import type { ResolvedFeishuAccount } from '../../state/accounts.js';
-import { createFeishuClient } from '../client/client.js';
+import { createFeishuClient, type FeishuApiClient } from '../client/client.js';
+import type { FeishuMessageRecord } from '../client/feishu-sdk-types.js';
 import { createFeishuMessageIngress } from '../reliability/message-ingress.js';
 import type { FeishuInboundWork } from '../reliability/inbound-pipeline.js';
 import { computeBackoffMs } from './retry.js';
@@ -52,12 +53,17 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
     });
   }
 
-  async function handleReactionEvent(kind: 'created' | 'deleted', event: any, api: any): Promise<void> {
-    const msgId = event?.event?.message_id ?? event?.message_id ?? '';
-    const emojiType = event?.event?.reaction_type?.emoji_type ?? event?.reaction_type?.emoji_type ?? '';
-    const operatorType = event?.event?.operator_type ?? event?.operator_type ?? '';
+  async function handleReactionEvent(kind: 'created' | 'deleted', rawEvent: unknown, api: FeishuApiClient): Promise<void> {
+    const root = asRecord(rawEvent);
+    const ev = asRecord(root?.event) ?? root;
+    const reactionType = asRecord(ev?.reaction_type);
+    const userObj = asRecord(ev?.user_id);
+    const msgId = typeof ev?.message_id === 'string' ? ev.message_id : '';
+    const emojiType = typeof reactionType?.emoji_type === 'string' ? reactionType.emoji_type : '';
+    const operatorType = typeof ev?.operator_type === 'string' ? ev.operator_type : '';
     const userOpenId =
-      event?.event?.user_id?.open_id ?? event?.user_id?.open_id ?? event?.event?.open_id ?? event?.open_id ?? '';
+      (typeof userObj?.open_id === 'string' ? userObj.open_id : '')
+      || (typeof ev?.open_id === 'string' ? ev.open_id : '');
     if (!msgId || !emojiType) return;
     if (operatorType === 'app') return;
 
@@ -71,7 +77,6 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
 
     const reacted = await fetchFeishuMessageForReaction(api, msgId, 1500);
     if (!reacted && notifMode === 'own') {
-      // In own-mode, we must be sure this is a bot message.
       return;
     }
 
@@ -99,19 +104,21 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
         feishuEventType: `im.message.reaction.${kind}_v1`,
         reactedMessageId: msgId,
         emojiType,
-        raw: event,
+        raw: rawEvent,
         reactedMessage: reacted ?? null,
       },
     });
   }
 
-  async function handleCardAction(event: any): Promise<void> {
-    const ctx = event?.event?.context ?? event?.context ?? {};
-    const operator = event?.event?.operator ?? event?.operator ?? {};
-    const action = event?.event?.action ?? event?.action ?? {};
-    const chatId = (ctx?.chat_id ?? '').trim();
-    const senderId = (operator?.open_id ?? '').trim();
-    const openMessageId = (ctx?.open_message_id ?? '').trim();
+  async function handleCardAction(rawEvent: unknown): Promise<void> {
+    const root = asRecord(rawEvent);
+    const ev = asRecord(root?.event) ?? root;
+    const ctx = asRecord(ev?.context) ?? {};
+    const operator = asRecord(ev?.operator) ?? {};
+    const action = asRecord(ev?.action) ?? {};
+    const chatId = typeof ctx.chat_id === 'string' ? ctx.chat_id.trim() : '';
+    const senderId = typeof operator.open_id === 'string' ? operator.open_id.trim() : '';
+    const openMessageId = typeof ctx.open_message_id === 'string' ? ctx.open_message_id.trim() : '';
     const binding = openMessageId ? getFeishuBindingByMessageId(openMessageId) : null;
 
     if (!senderId || (!chatId && !binding) || (binding && binding.accountId !== account.accountId)) return;
@@ -131,7 +138,7 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
     const extracted = extractCardActionCommand(action);
     const content =
       extracted?.trim() ||
-      `[card action: ${String(action?.tag ?? 'unknown')}]`;
+      `[card action: ${String(action.tag ?? 'unknown')}]`;
 
     await pushInbound('card_action', {
       channel: 'feishu',
@@ -146,15 +153,16 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
         cardActionText: extracted ?? null,
         cardAction: action,
         cardContext: ctx,
-        raw: event,
+        raw: rawEvent,
       },
     });
   }
 
-  async function handleMessageRecalled(event: any): Promise<void> {
-    const e = event?.event ?? event ?? {};
-    const recalledMessageId = (e?.message_id ?? '').trim();
-    const chatId = (e?.chat_id ?? '').trim();
+  async function handleMessageRecalled(rawEvent: unknown): Promise<void> {
+    const root = asRecord(rawEvent);
+    const e = asRecord(root?.event) ?? root ?? {};
+    const recalledMessageId = typeof e.message_id === 'string' ? e.message_id.trim() : '';
+    const chatId = typeof e.chat_id === 'string' ? e.chat_id.trim() : '';
     if (!recalledMessageId) return;
 
     const binding = getFeishuBindingByMessageId(recalledMessageId);
@@ -183,9 +191,9 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
         threadId: binding?.threadId,
         feishuEventType: 'im.message.recalled_v1',
         recalledMessageId,
-        recallTime: e?.recall_time,
-        recallType: e?.recall_type,
-        raw: event,
+        recallTime: e.recall_time,
+        recallType: e.recall_type,
+        raw: rawEvent,
       },
     });
   }
@@ -219,10 +227,10 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
 
         dispatcher.register({
           'im.message.receive_v1': async (data: unknown) => { ingress.accept(data); },
-          'im.message.reaction.created_v1': async (data: any) => handleReactionEvent('created', data, api),
-          'im.message.reaction.deleted_v1': async (data: any) => handleReactionEvent('deleted', data, api),
-          'im.message.recalled_v1': async (data: any) => handleMessageRecalled(data),
-          'card.action.trigger': async (data: any) => handleCardAction(data),
+          'im.message.reaction.created_v1': async (data: unknown) => handleReactionEvent('created', data, api),
+          'im.message.reaction.deleted_v1': async (data: unknown) => handleReactionEvent('deleted', data, api),
+          'im.message.recalled_v1': async (data: unknown) => handleMessageRecalled(data),
+          'card.action.trigger': async (data: unknown) => handleCardAction(data),
         });
 
         const onAbort = () => onError(undefined);
@@ -258,25 +266,33 @@ export function createFeishuSocketModeMonitor(deps: FeishuSocketModeMonitorDeps)
   return { run };
 }
 
-async function fetchFeishuMessageForReaction(api: any, messageId: string, timeoutMs: number): Promise<any | null> {
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+}
+
+async function fetchFeishuMessageForReaction(
+  api: FeishuApiClient,
+  messageId: string,
+  timeoutMs: number,
+): Promise<FeishuMessageRecord | null> {
   const t = messageId.trim();
   if (!t) return null;
   try {
     const result = await Promise.race([
-      (api as any).im.message.get({ path: { message_id: t } }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
+      api.im.message.get({ path: { message_id: t } }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
     ]);
-    return (result as any)?.data ?? result;
+    return result?.data ?? result;
   } catch {
     return null;
   }
 }
 
-function extractFeishuMessagePreview(msg: any): string {
-  const raw = msg?.body?.content ?? msg?.content ?? msg?.message?.content;
+function extractFeishuMessagePreview(msg: FeishuMessageRecord): string {
+  const raw = msg.body?.content ?? msg.content ?? msg.message?.content;
   if (typeof raw !== 'string' || !raw.trim()) return '';
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = asRecord(JSON.parse(raw));
     const t =
       typeof parsed?.text === 'string'
         ? parsed.text
@@ -295,8 +311,8 @@ function summarizeText(text: string, max: number): string {
   return s.slice(0, max - 1) + '…';
 }
 
-function extractCardActionCommand(action: any): string | null {
-  const value = action?.value;
+function extractCardActionCommand(action: Record<string, unknown>): string | null {
+  const value = action.value;
   if (!value || typeof value !== 'object') {
     return null;
   }

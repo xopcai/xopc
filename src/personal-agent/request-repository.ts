@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import type { TaskNotificationPreference } from '../tasks/task-notification-preference.js';
@@ -88,4 +90,77 @@ export function updatePersonalRequest(request: PersonalRequest, patch: Partial<P
     next.updatedAt, request.requestId, request.version);
   if (!result.changes) throw new Error('PERSONAL_REQUEST_CHANGED');
   return next;
+}
+
+export function resetPersonalRequestDeliveryState(
+  requestId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): void {
+  db.prepare(
+    `UPDATE personal_requests SET result_json = NULL, result_run_id = NULL, delivery_entry_id = NULL,
+      notified_at = NULL, delivery_attempts = 0, delivery_next_attempt_at = 0, delivery_error = NULL
+     WHERE request_id = ?`,
+  ).run(requestId);
+}
+
+export function findPersonalRequestByIdempotencyKey(
+  conversationId: string,
+  transcriptId: string,
+  idempotencyKey: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): { requestId: string; requestHash: string } | undefined {
+  const row = db.prepare(
+    `SELECT request_id, request_hash FROM personal_requests
+     WHERE conversation_id = ? AND transcript_id = ? AND idempotency_key = ?`,
+  ).get(conversationId, transcriptId, idempotencyKey) as
+    | { request_id: string; request_hash: string }
+    | undefined;
+  return row ? { requestId: row.request_id, requestHash: row.request_hash } : undefined;
+}
+
+export function insertPersonalRequest(
+  input: {
+    requestId: string;
+    conversationId: string;
+    transcriptId: string;
+    inputId: string;
+    idempotencyKey: string;
+    requestHash: string;
+    objective: string;
+    connectorId: string;
+    executorAgentId: string;
+    accountId?: string;
+    parametersJson: string;
+    now: number;
+  },
+  db: DatabaseSync = getSqliteDatabase(),
+): void {
+  db.prepare(
+    `INSERT INTO personal_requests(request_id, conversation_id, transcript_id, input_id,
+      idempotency_key, request_hash, objective, connector_id, executor_agent_id, account_id, parameters_json,
+      state, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'preflighting',?,?)`,
+  ).run(
+    input.requestId,
+    input.conversationId,
+    input.transcriptId,
+    input.inputId,
+    input.idempotencyKey,
+    input.requestHash,
+    input.objective,
+    input.connectorId,
+    input.executorAgentId,
+    input.accountId ?? null,
+    input.parametersJson,
+    input.now,
+    input.now,
+  );
+}
+
+export function findPersonalRequestStoredResult(
+  requestId: string,
+  db: DatabaseSync = getSqliteDatabase(),
+): { result_json: string | null; result_run_id: string | null } {
+  return db.prepare(
+    'SELECT result_json, result_run_id FROM personal_requests WHERE request_id = ?',
+  ).get(requestId) as { result_json: string | null; result_run_id: string | null };
 }

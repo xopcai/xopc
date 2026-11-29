@@ -47,7 +47,7 @@ describe('existing configuration after Workflow removal', () => {
     'loads and removes retired Workflow settings without changing current values (%j)', (workflows) => {
       const path = configFile({ ...settings, workflows });
       const config = loadConfig(path);
-      expect(config.gateway.auth.token).toBe(settings.gateway.auth.token);
+      expect(config.gateway.auth?.token).toBe(settings.gateway.auth.token);
       expect(config.gateway.port).toBe(settings.gateway.port);
       expect(config.mcp?.servers?.example.command).toBe('example-server');
       expect(config).not.toHaveProperty('workflows');

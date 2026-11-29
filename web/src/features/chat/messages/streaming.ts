@@ -1,4 +1,10 @@
-import { resolveToolActivity, type AgentStreamToolExecutionMetadata, type ToolActivity } from '@xopcai/gateway-contract';
+import {
+  appendStreamTextWithOverlap,
+  mergeStreamToolDetails,
+  resolveToolActivity,
+  type AgentStreamToolExecutionMetadata,
+  type ToolActivity,
+} from '@xopcai/gateway-contract';
 
 import type { Message, MessageContent, ReviewContent, ToolUseContent } from '@/features/chat/messages/messages.types';
 import { inheritPartIdentity } from '@/features/chat/rendering/part-identity';
@@ -97,20 +103,6 @@ export function cloneMessageForRender(msg: Message): Message {
 /** Append a cursor-deduplicated realtime delta without corrupting repeated text. */
 function appendStreamDelta(base: string | undefined, delta: string): string {
   return `${base ?? ''}${delta}`;
-}
-
-/** Auxiliary streams do not carry offsets yet, so retain resume overlap handling there. */
-function appendWithOverlap(base: string, incoming: string): string {
-  if (!incoming) return base;
-  if (!base) return incoming;
-  if (base.endsWith(incoming)) return base;
-  const max = Math.min(base.length, incoming.length, 512);
-  for (let overlap = max; overlap > 0; overlap--) {
-    if (base.slice(-overlap) === incoming.slice(0, overlap)) {
-      return base + incoming.slice(overlap);
-    }
-  }
-  return base + incoming;
 }
 
 /**
@@ -339,7 +331,7 @@ export function appendReviewDelta(content: MessageContent[], reviewId: string, d
   const review = content.find((b): b is ReviewContent => b.type === 'review' && b.reviewId === reviewId);
   if (!review) return;
   review.status = 'reviewing';
-  review.analysisMarkdown = appendWithOverlap(review.analysisMarkdown ?? '', delta);
+  review.analysisMarkdown = appendStreamTextWithOverlap(review.analysisMarkdown ?? '', delta);
 }
 
 export function finishReview(
@@ -446,15 +438,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function mergeToolDetails(previous: unknown, next: unknown): unknown {
   const incoming = asRecord(next);
-  if (typeof incoming?.textDelta === 'string') {
-    const current = asRecord(previous) ?? {};
-    return {
-      ...current,
-      text: appendWithOverlap(String(current.text ?? ''), incoming.textDelta),
-    };
-  }
   if (incoming?.kind !== 'command_output_delta') {
-    return next;
+    return mergeStreamToolDetails(previous, next);
   }
   const current = asRecord(previous) ?? {};
   const stream = incoming.stream === 'stderr' ? 'stderr' : 'stdout';

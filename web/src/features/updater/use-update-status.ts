@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiUrl } from '@/lib/url';
 import { apiFetch } from '@/lib/fetch';
+import type { ElectronUpdateState, ElectronUpdateStatus } from '@/types/electron';
+
+export type { ElectronUpdateState, ElectronUpdateStatus };
 
 const SSE_BLOCK_DELIM = '\n\n';
 const CRLF_RE = /\r\n/g;
@@ -16,26 +19,6 @@ export type NpmUpdateStatus = {
   updateAvailable: boolean;
   latestVersion: string | null;
   channel: string | null;
-};
-
-export type ElectronUpdateState =
-  | 'idle'
-  | 'checking'
-  | 'available'
-  | 'not-available'
-  | 'downloading'
-  | 'downloaded'
-  | 'error';
-
-export type ElectronUpdateStatus = {
-  state: ElectronUpdateState;
-  version?: string;
-  releaseNotes?: string;
-  percent?: number;
-  bytesPerSecond?: number;
-  transferred?: number;
-  total?: number;
-  message?: string;
 };
 
 export type UpdateStatus = {
@@ -77,7 +60,7 @@ export function notifyNpmUpdateInstalled(version: string, automaticRestart: bool
 }
 
 const isElectronEnv =
-  typeof window !== 'undefined' && (window as unknown as { electronAPI?: { updater?: unknown } }).electronAPI?.updater !== undefined;
+  typeof window !== 'undefined' && window.electronAPI?.updater !== undefined;
 const DEV_MOCK_STORAGE_KEY = 'xopc.dev.mockElectron';
 const DEV_MOCK_EVENT = 'xopc:dev:mock-electron-changed';
 
@@ -179,11 +162,8 @@ export function useUpdateStatus(): UpdateStatus & {
   }, [isEffectiveElectron]);
 
   useEffect(() => {
-    if (!isElectronEnv) return;
-    const api = (window as unknown as { electronAPI: { updater: {
-      getStatus: () => Promise<ElectronUpdateStatus>;
-      onStatusChanged: (cb: (s: ElectronUpdateStatus) => void) => () => void;
-    } } }).electronAPI.updater;
+    const api = typeof window !== 'undefined' ? window.electronAPI?.updater : undefined;
+    if (!api) return;
 
     void api.getStatus().then((s) => setElectron(s));
 
@@ -291,7 +271,7 @@ export function useUpdateStatus(): UpdateStatus & {
 
   const electronCheck = useCallback(() => {
     if (isElectronEnv) {
-      void (window as unknown as { electronAPI: { updater: { check: () => void } } }).electronAPI.updater.check();
+      void window.electronAPI?.updater?.check();
       return;
     }
     if (import.meta.env.DEV && devMockElectron !== null) {
@@ -309,7 +289,7 @@ export function useUpdateStatus(): UpdateStatus & {
 
   const electronQuitAndInstall = useCallback(() => {
     if (isElectronEnv) {
-      void (window as unknown as { electronAPI: { updater: { quitAndInstall: () => void } } }).electronAPI.updater.quitAndInstall();
+      void window.electronAPI?.updater?.quitAndInstall();
     }
   }, []);
 

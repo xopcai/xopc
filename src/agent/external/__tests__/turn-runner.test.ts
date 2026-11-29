@@ -785,7 +785,7 @@ it('uses the agent default workspace (and respects agent/session overrides) for 
   requests.mockClear();
   const sessionFolder = join(root, 'picked-session-folder');
   const overrideSession = createConversation({ agentId: 'codex-auto' }, '');
-  updateSessionConfig(overrideSession.key, { workingDirectoryOverride: sessionFolder });
+  updateSessionConfig(overrideSession.key, { workingDirectoryOverride: sessionFolder }, '');
   await Array.fromAsync(runExternalProjectTurn({
     conversationId: overrideSession.key,
     transcriptId: overrideSession.transcriptId!,

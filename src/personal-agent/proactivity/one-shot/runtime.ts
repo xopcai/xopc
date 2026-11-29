@@ -10,16 +10,26 @@ import type { Config } from '../../../config/schema.js';
 import { emitSessionTranscriptUpdate } from '../../../session/transcript-events.js';
 import { readCurrentTranscriptId } from '../../../storage/sqlite/session-instance-repository.js';
 import { appendTranscriptEntry } from '../../../storage/sqlite/transcript-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { createLogger } from '../../../utils/logger.js';
 import { personalConversationState } from '../../conversation-state.js';
+import { sourceFingerprint } from '../attention-sources.js';
 import {
-  sourceFingerprint,
-  type AttentionThread,
-  type Outreach,
-} from '../attention-sources.js';
+  cancelOneShotWakeup,
+  clearOneShotOutreachWithState,
+  findAttentionThreadById,
+  findOutreachById,
+  findOutreachIdByWakeupId,
+  insertReadyOneShotOutreach,
+  listActiveOneShotThreadsForTask,
+  listDueOneShotWakeups,
+  listPublishableOneShotOutreach,
+  markOneShotOutreachNotified,
+  markOneShotOutreachPublished,
+  markOneShotWakeupEvaluated,
+} from '../one-shot-repository.js';
 import { getProactivitySettings, isQuiet } from '../settings.js';
 import { formatOneShotReminderText, isLikelyChinese } from './queries.js';
 import {
@@ -44,10 +54,8 @@ export function reconcileOneShotForTaskEvent(
   eventType: string,
   now = Date.now(),
 ): OneShotStateChange[] {
-  return runSqliteWriteTransaction(db => {
-    const threads = db
-      .prepare("SELECT * FROM personal_attention_threads WHERE follow_up_mode = 'one_shot' AND status = 'active' AND task_id = ?")
-      .all(taskId) as unknown as AttentionThread[];
+  return runSqliteWriteTransaction((db) => {
+    const threads = listActiveOneShotThreadsForTask(db, taskId);
     if (!threads.length) return [];
 
     const tasks = new TaskRepository();
@@ -95,7 +103,7 @@ export function evaluateOneShotWakeups(
   now: number,
   deps: { getConfig: () => Config; canReadTask?: (taskId: string, ownerId: string) => boolean },
 ): OneShotStateChange[] {
-  return runSqliteWriteTransaction(db => {
+  return runSqliteWriteTransaction((db) => {
     const changes: OneShotStateChange[] = [];
 
     for (const thread of expireOverdueOneShotThreads(db, now)) {
@@ -109,22 +117,7 @@ export function evaluateOneShotWakeups(
       }
     }
 
-    const dueWakeups = db
-      .prepare(`
-        SELECT w.id AS wakeup_id, w.thread_id, w.thread_revision
-        FROM personal_wakeups w
-        JOIN personal_attention_threads t ON t.id = w.thread_id
-        WHERE t.follow_up_mode = 'one_shot'
-          AND w.status IN ('pending', 'evaluating')
-          AND w.lease_until <= ?
-          AND w.next_attempt_at <= ?
-          AND w.not_before <= ?
-          AND w.expires_at > ?
-        ORDER BY w.not_before ASC
-        LIMIT 50
-      `)
-      .all(now, now, now, now) as Array<{ wakeup_id: string; thread_id: string; thread_revision: number }>;
-
+    const dueWakeups = listDueOneShotWakeups(db, now);
     if (!dueWakeups.length) return changes;
 
     const config = deps.getConfig();
@@ -132,12 +125,9 @@ export function evaluateOneShotWakeups(
     const runs = new TaskRunRepository();
 
     for (const item of dueWakeups) {
-      const thread = db
-        .prepare('SELECT * FROM personal_attention_threads WHERE id = ?')
-        .get(item.thread_id) as unknown as AttentionThread | undefined;
+      const thread = findAttentionThreadById(db, item.thread_id);
       if (!thread || thread.status !== 'active' || thread.revision !== item.thread_revision || !thread.task_id || !thread.wait_id) {
-        db.prepare("UPDATE personal_wakeups SET status = 'cancelled', lease_token = NULL, lease_until = 0 WHERE id = ?")
-          .run(item.wakeup_id);
+        cancelOneShotWakeup(db, item.wakeup_id);
         continue;
       }
 
@@ -174,11 +164,9 @@ export function evaluateOneShotWakeups(
       }
 
       const { task, wait, transcriptId, sources } = check;
-      const existingOutreach = db
-        .prepare('SELECT id FROM personal_outreach WHERE wakeup_id = ? LIMIT 1')
-        .get(item.wakeup_id) as { id: string } | undefined;
-      const outreachId = existingOutreach?.id ?? randomUUID();
-      if (!existingOutreach) {
+      const existingOutreachId = findOutreachIdByWakeupId(db, item.wakeup_id);
+      const outreachId = existingOutreachId ?? randomUUID();
+      if (!existingOutreachId) {
         const settings = getProactivitySettings(thread.owner_id);
         const context = personalConversationState(thread.conversation_id);
         const zh = isLikelyChinese(`${sources?.[0]?.excerpt ?? ''} ${task.title} ${wait.reason}`);
@@ -195,42 +183,30 @@ export function evaluateOneShotWakeups(
           authority: 'user_explicit' as const,
         };
         const destination: PersonalOneShotDestination = thread.destination ?? 'personal';
-        db.prepare(`
-          INSERT INTO personal_outreach(
-            id, wakeup_id, thread_id, conversation_id, origin_transcript_id, thread_revision,
-            context_revision, policy_revision, decision, reason, state, text, provenance_json,
-            valid_until, created_at, destination
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'contact', ?, 'ready', ?, ?, ?, ?, ?)
-        `).run(
+        insertReadyOneShotOutreach(db, {
           outreachId,
-          item.wakeup_id,
-          thread.id,
-          thread.conversation_id,
-          transcriptId!,
-          thread.revision,
-          context.revision,
-          settings.revision,
-          zh ? '到约定检查时刻，原任务待决项仍未处理' : 'The pending item remained unresolved at the scheduled check time',
+          wakeupId: item.wakeup_id,
+          threadId: thread.id,
+          conversationId: thread.conversation_id,
+          originTranscriptId: transcriptId!,
+          threadRevision: thread.revision,
+          contextRevision: context.revision,
+          policyRevision: settings.revision,
+          reason: zh ? '到约定检查时刻，原任务待决项仍未处理' : 'The pending item remained unresolved at the scheduled check time',
           text,
-          JSON.stringify({
+          provenanceJson: JSON.stringify({
             display,
             fingerprint: sourceFingerprint(sources ?? []),
-            sourceIds: (sources ?? []).map(source => source.entryId),
+            sourceIds: (sources ?? []).map((source) => source.entryId),
             taskId: task.id,
             waitId: wait.id,
           }),
-          thread.valid_until ?? thread.expires_at,
+          validUntil: thread.valid_until ?? thread.expires_at,
           now,
           destination,
-        );
+        });
       }
-      db.prepare(`
-        UPDATE personal_attention_threads
-        SET last_checked_at = ?, last_check_error = NULL, next_check_at = NULL, updated_at = ?
-        WHERE id = ?
-      `).run(now, now, thread.id);
-      db.prepare("UPDATE personal_wakeups SET status = 'done', lease_token = NULL, lease_until = 0 WHERE id = ?")
-        .run(item.wakeup_id);
+      markOneShotWakeupEvaluated(db, thread.id, item.wakeup_id, now);
 
       changes.push({
         followUpId: thread.id,
@@ -256,19 +232,7 @@ export function publishOneShotOutreach(
     canReadTask?: (taskId: string, ownerId: string) => boolean;
   },
 ): OneShotStateChange[] {
-  const db = getSqliteDatabase();
-  const candidates = db
-    .prepare(`
-      SELECT o.*
-      FROM personal_outreach o
-      JOIN personal_attention_threads t ON t.id = o.thread_id
-      WHERE t.follow_up_mode = 'one_shot'
-        AND (o.state = 'ready' OR (o.state = 'published' AND o.notified_at IS NULL))
-      ORDER BY o.created_at ASC
-      LIMIT 30
-    `)
-    .all() as unknown as Outreach[];
-
+  const candidates = listPublishableOneShotOutreach();
   const changes: OneShotStateChange[] = [];
   if (!candidates.length) return changes;
 
@@ -277,14 +241,10 @@ export function publishOneShotOutreach(
   const runs = new TaskRunRepository();
 
   for (const row of candidates) {
-    const txOutcome = runSqliteWriteTransaction(txDb => {
-      const current = txDb
-        .prepare('SELECT * FROM personal_outreach WHERE id = ?')
-        .get(row.id) as unknown as Outreach | undefined;
+    const txOutcome = runSqliteWriteTransaction((txDb) => {
+      const current = findOutreachById(txDb, row.id);
       if (!current) return { kind: 'noop' as const };
-      const thread = txDb
-        .prepare('SELECT * FROM personal_attention_threads WHERE id = ?')
-        .get(current.thread_id) as unknown as AttentionThread | undefined;
+      const thread = findAttentionThreadById(txDb, current.thread_id);
       if (!thread || thread.follow_up_mode !== 'one_shot' || !thread.task_id || !thread.wait_id) {
         return { kind: 'noop' as const };
       }
@@ -304,13 +264,13 @@ export function publishOneShotOutreach(
       }
 
       if (thread.status !== 'active' || thread.revision !== current.thread_revision) {
-        txDb.prepare("UPDATE personal_outreach SET state = 'cancelled', text = NULL WHERE id = ?").run(current.id);
+        clearOneShotOutreachWithState(txDb, current.id, 'cancelled');
         return { kind: 'noop' as const };
       }
 
       const validUntil = Math.min(current.valid_until, thread.valid_until ?? thread.expires_at);
       if (validUntil <= now) {
-        txDb.prepare("UPDATE personal_outreach SET state = 'stale', text = NULL WHERE id = ?").run(current.id);
+        clearOneShotOutreachWithState(txDb, current.id, 'stale');
         settleOneShotThread(txDb, thread.id, {
           status: 'expired',
           terminalReason: 'expired',
@@ -333,7 +293,7 @@ export function publishOneShotOutreach(
         canReadTask: deps.canReadTask,
       });
       if (check.kind === 'settled') {
-        txDb.prepare("UPDATE personal_outreach SET state = 'cancelled', text = NULL WHERE id = ?").run(current.id);
+        clearOneShotOutreachWithState(txDb, current.id, 'cancelled');
         settleOneShotThread(txDb, thread.id, {
           status: check.status,
           terminalReason: check.reason,
@@ -356,7 +316,7 @@ export function publishOneShotOutreach(
       if (current.destination === 'personal') {
         const activeTranscriptId = readCurrentTranscriptId(txDb, current.conversation_id);
         if (activeTranscriptId !== current.origin_transcript_id) {
-          txDb.prepare("UPDATE personal_outreach SET state = 'stale', text = NULL WHERE id = ?").run(current.id);
+          clearOneShotOutreachWithState(txDb, current.id, 'stale');
           settleOneShotThread(txDb, thread.id, {
             status: 'expired',
             terminalReason: 'conversation_reset',
@@ -417,11 +377,7 @@ export function publishOneShotOutreach(
         messageEntryId = entry.entry_id;
       }
 
-      txDb.prepare(`
-        UPDATE personal_outreach
-        SET state = 'published', message_entry_id = ?, published_at = ?
-        WHERE id = ?
-      `).run(messageEntryId, now, current.id);
+      markOneShotOutreachPublished(txDb, current.id, messageEntryId, now);
 
       settleOneShotThread(txDb, thread.id, {
         status: 'completed',
@@ -469,7 +425,7 @@ export function publishOneShotOutreach(
           deps.notifyPersonalTranscript(txOutcome.conversationId, txOutcome.outreachId);
         }
         deps.onFollowUpUpdated?.(change);
-        db.prepare('UPDATE personal_outreach SET notified_at = ? WHERE id = ?').run(now, txOutcome.outreachId);
+        markOneShotOutreachNotified(txOutcome.outreachId, now);
       } catch (err) {
         log.warn({ err, outreachId: txOutcome.outreachId, phase: 'one_shot_notify' }, 'Published one-shot follow-up broadcast will retry');
       }

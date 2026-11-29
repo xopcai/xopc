@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { currentOperationId } from '../infra/operation-context.js';
 
 import type {
@@ -292,6 +293,41 @@ export class TaskRepository {
     return row ? contractFromRow(row) : undefined;
   }
 
+  getInitialObjective(taskId: string, db: DatabaseSync = getSqliteDatabase()): string | undefined {
+    const row = db.prepare(
+      'SELECT objective FROM task_contracts WHERE task_id = ? ORDER BY version LIMIT 1',
+    ).get(taskId) as { objective: string } | undefined;
+    return row?.objective;
+  }
+
+  getResolutionAndContractState(
+    taskId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): { version: number; resolution: TaskResolution | null; latestContractVersion: number } | undefined {
+    const row = db.prepare(
+      'SELECT version, resolution, latest_contract_version FROM tasks WHERE task_id = ?',
+    ).get(taskId) as { version: number; resolution: TaskResolution | null; latest_contract_version: number } | undefined;
+    if (!row) return undefined;
+    return {
+      version: row.version,
+      resolution: row.resolution,
+      latestContractVersion: row.latest_contract_version,
+    };
+  }
+
+  assignDelegateAgent(
+    taskId: string,
+    expectedVersion: number,
+    delegateAgentId: string,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): boolean {
+    const result = db.prepare(
+      'UPDATE tasks SET delegate_agent_id = ?, version = version + 1, updated_at = ? WHERE task_id = ? AND version = ?',
+    ).run(delegateAgentId, now, taskId, expectedVersion);
+    return result.changes > 0;
+  }
+
   update(taskId: string, patch: {
     expectedVersion: number;
     title?: string;
@@ -398,8 +434,8 @@ export class TaskRepository {
   }
 
   /** A new explicit execution authorizes automation for the current manual revision. */
-  authorizeAutomaticPhase(taskId: string): void {
-    getSqliteDatabase().prepare('UPDATE tasks SET automatic_phase_revision = manual_phase_revision WHERE task_id = ?').run(taskId);
+  authorizeAutomaticPhase(taskId: string, db: DatabaseSync = getSqliteDatabase()): void {
+    db.prepare('UPDATE tasks SET automatic_phase_revision = manual_phase_revision WHERE task_id = ?').run(taskId);
   }
 
   automaticStartAllowed(taskId: string): boolean {
