@@ -45,3 +45,53 @@ it('validates the server address without sending a native request', async () => 
   await click('更改连接'); await address('https://gateway.example/private'); await submit();
   expect(container.querySelector('[aria-invalid="true"]')).not.toBeNull(); expect(mocks.switch).not.toHaveBeenCalled();
 });
+it('discovers XOPC Cloud Brain via /.well-known/xopc-platform and connects in 1 click using saved cloud credentials', async () => {
+  const discoverCloud = vi.fn().mockResolvedValue({
+    ok: true,
+    discovery: {
+      platformUrl: 'https://console.xopc.ai',
+      platformId: 'xopc-cloud',
+      displayName: 'XOPC Cloud',
+      region: 'ap-east-1',
+      deploymentMode: 'cloud',
+      managedRuntime: true,
+      brainOrigin: 'https://brain.xopc.ai',
+      consoleLoginUrl: 'https://console.xopc.ai/access/models',
+      hasSavedCloudToken: true,
+    },
+  });
+  const connectCloud = vi.fn().mockResolvedValue({
+    ok: true,
+    brainOrigin: 'https://brain.xopc.ai',
+    displayName: 'XOPC Cloud',
+  });
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    value: {
+      gateway: {
+        connection: vi.fn(),
+        switchConnection: mocks.switch,
+        discoverCloud,
+        connectCloud,
+      },
+    },
+  });
+  await act(async () => root.render(<DesktopGatewayConnection />));
+  await click('更改连接');
+
+  // Open the project PopoverSelect ("连接到") and choose "XOPC Cloud 云端大脑（伴侣模式）"
+  const selectTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="连接到"]')!;
+  await act(async () => selectTrigger.click());
+  const cloudOption = [...document.body.querySelectorAll<HTMLButtonElement>('button')].find(
+    el => el.textContent?.includes('XOPC Cloud 云端大脑（伴侣模式）'),
+  )!;
+  await act(async () => cloudOption.click());
+
+  expect(discoverCloud).toHaveBeenCalledWith({ platformUrl: 'https://console.xopc.ai' });
+  expect(container.textContent).toContain('XOPC Cloud (ap-east-1)');
+  expect(container.textContent).toContain('https://brain.xopc.ai');
+
+  await submit();
+  expect(connectCloud).toHaveBeenCalledWith({ platformUrl: 'https://console.xopc.ai' });
+  expect(mocks.mutate).toHaveBeenCalled();
+});

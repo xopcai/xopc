@@ -1,12 +1,14 @@
-import { Check, Cloud, KeyRound, Loader2, Monitor, Pencil, ShieldCheck } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
+import { Check, Cloud, ExternalLink, KeyRound, Loader2, Monitor, Pencil, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Select, SelectOption } from '@/components/ui/popover-select';
 import { SecretInput } from '@/components/ui/secret-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useDesktopGatewayConnection } from '@/features/gateway/use-desktop-gateway-connection';
+import { openExternalHttpLink } from '@/lib/app-link';
 import { useLocaleStore } from '@/stores/locale-store';
+import type { ElectronCloudCompanionDiscovery } from '@/types/electron';
 
 function originError(value: string, zh: boolean): string {
   try {
@@ -31,22 +33,103 @@ export function DesktopGatewayConnection() {
   const { data, error: loadError, mutate } = useDesktopGatewayConnection();
   const id = useId();
   const [editing, setEditing] = useState(false);
-  const [mode, setMode] = useState<'local' | 'remote' | null>(null);
+  const [mode, setMode] = useState<'local' | 'remote' | 'cloud' | null>(null);
   const [origin, setOrigin] = useState<string | null>(null);
+  const [platformUrl, setPlatformUrl] = useState('https://console.xopc.ai');
+  const [customPlatformOpen, setCustomPlatformOpen] = useState(false);
+  const [cloudDiscovery, setCloudDiscovery] = useState<ElectronCloudCompanionDiscovery | null>(null);
+  const [discovering, setDiscovering] = useState(false);
   const [credential, setCredential] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [addressError, setAddressError] = useState('');
-  if (!api?.connection) return null;
+  const supportsCloudCompanion = Boolean(api?.discoverCloud && api?.connectCloud);
+
   const selected = mode ?? data?.mode ?? 'local';
+
+  const runCloudDiscovery = async (targetPlatformUrl: string) => {
+    if (!api?.discoverCloud) return;
+    const validation = originError(targetPlatformUrl, zh);
+    setAddressError(validation);
+    if (validation) {
+      setCloudDiscovery(null);
+      return;
+    }
+    setDiscovering(true);
+    setError('');
+    try {
+      const res = await api.discoverCloud({ platformUrl: targetPlatformUrl.trim() });
+      if (!res.ok) {
+        setCloudDiscovery(null);
+        setError(res.error);
+        return;
+      }
+      setCloudDiscovery(res.discovery);
+      if (!res.discovery.managedRuntime) {
+        setError(zh ? '该平台未启用托管云端大脑服务（managedRuntime）。' : 'This platform does not have managed Cloud Brain enabled.');
+      }
+    } catch (cause) {
+      setCloudDiscovery(null);
+      setError(connectionError(cause, zh));
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  useEffect(() => {
+    if (selected === 'cloud' && supportsCloudCompanion) {
+      void runCloudDiscovery(platformUrl);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, supportsCloudCompanion]);
+
+  if (!api?.connection) return null;
   const address = origin ?? data?.remoteOrigin ?? '';
   const currentAddress = data?.origin || (data?.mode === 'remote' ? data.remoteOrigin : '');
   const expanded = editing || Boolean(data && (!data.origin || data.error));
   const savedCredential = data?.hasCredential && address.trim().replace(/\/$/, '') === data.remoteOrigin;
-  const changed = selected !== data?.mode || selected === 'remote' && (address.trim().replace(/\/$/, '') !== data?.remoteOrigin || !!credential.trim());
-  const reset = () => { setEditing(false); setMode(null); setOrigin(null); setCredential(''); setError(''); setAddressError(''); };
+  const changed = selected === 'cloud'
+    ? Boolean(cloudDiscovery?.managedRuntime && (cloudDiscovery.hasSavedCloudToken || credential.trim()))
+    : selected !== data?.mode || selected === 'remote' && (address.trim().replace(/\/$/, '') !== data?.remoteOrigin || !!credential.trim());
+  const reset = () => {
+    setEditing(false);
+    setMode(null);
+    setOrigin(null);
+    setCredential('');
+    setError('');
+    setAddressError('');
+    setCustomPlatformOpen(false);
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
+    if (selected === 'cloud') {
+      if (!api.connectCloud) return;
+      const validation = originError(platformUrl, zh);
+      setAddressError(validation);
+      if (validation) return;
+      setBusy(true);
+      setError('');
+      try {
+        const result = await api.connectCloud({
+          platformUrl: platformUrl.trim(),
+          ...(credential.trim() ? { credential: credential.trim() } : {}),
+        });
+        if (!result.ok) {
+          if (result.code === 'AUTH_REQUIRED') {
+            setError(zh ? '请先在云端控制台登录授权，或在下方输入访问令牌。' : 'Sign in via Cloud Console first, or enter an access token below.');
+            return;
+          }
+          throw new Error(result.error);
+        }
+        await mutate();
+        reset();
+      } catch (cause) {
+        setError(connectionError(cause, zh));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (selected === 'remote') {
       const validation = originError(address, zh); setAddressError(validation);
       if (validation) return;
@@ -81,8 +164,112 @@ export function DesktopGatewayConnection() {
     </div>
     {expanded ? <form onSubmit={event => void save(event)} className="space-y-5 border-t border-edge px-5 py-5 sm:px-6">
       <div><h3 className="text-sm font-semibold text-fg">{zh ? '更改 Gateway 连接' : 'Change Gateway connection'}</h3><p className="mt-1 text-xs leading-relaxed text-fg-muted">{zh ? '连接后，聊天和工作数据来自所选服务；本机授权保持不变。' : 'Chats and work come from the selected server. Your local permissions stay in place.'}</p></div>
-      <div className="max-w-xs"><label htmlFor={id + '-mode'} className="mb-2 block text-sm font-medium text-fg">{zh ? '连接到' : 'Connect to'}</label><Select id={id + '-mode'} aria-label={zh ? '连接到' : 'Connect to'} value={selected} onChange={event => { setMode(event.target.value as 'local' | 'remote'); setError(''); }} disabled={busy}><SelectOption value="local">{zh ? '本地 Gateway' : 'Local Gateway'}</SelectOption><SelectOption value="remote">{zh ? '远端 Gateway' : 'Remote Gateway'}</SelectOption></Select></div>
-      {selected === 'remote' ? <div className="grid gap-5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <div className="max-w-xs"><label htmlFor={id + '-mode'} className="mb-2 block text-sm font-medium text-fg">{zh ? '连接到' : 'Connect to'}</label><Select id={id + '-mode'} aria-label={zh ? '连接到' : 'Connect to'} value={selected} onChange={event => { setMode(event.target.value as 'local' | 'remote' | 'cloud'); setError(''); setAddressError(''); }} disabled={busy}><SelectOption value="local">{zh ? '本地 Gateway' : 'Local Gateway'}</SelectOption>{supportsCloudCompanion ? <SelectOption value="cloud">{zh ? 'XOPC Cloud 云端大脑（伴侣模式）' : 'XOPC Cloud Brain (Companion)'}</SelectOption> : null}<SelectOption value="remote">{zh ? '远端 Gateway' : 'Remote Gateway'}</SelectOption></Select></div>
+      {selected === 'cloud' ? (
+        <div className="space-y-4 rounded-xl border border-edge bg-surface-inset/50 p-4" data-cloud-companion-wizard>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium text-fg">
+                {discovering
+                  ? (zh ? '正在通过 /.well-known/xopc-platform 发现云端大脑…' : 'Discovering Cloud Brain via /.well-known/xopc-platform…')
+                  : cloudDiscovery
+                    ? `${cloudDiscovery.displayName} (${cloudDiscovery.region})`
+                    : (zh ? 'XOPC Cloud 云端伴侣模式' : 'XOPC Cloud Companion Mode')}
+              </p>
+              <p className="mt-0.5 text-xs text-fg-muted">
+                {zh
+                  ? '切换后本机不再运行后台 Gateway 进程，仅作为轻量伴侣端按需响应 @本机 授权调用。'
+                  : 'Runs as a lightweight local companion without a background Gateway server.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={discovering || busy}
+              onClick={() => void runCloudDiscovery(platformUrl)}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-2.5 text-xs font-medium text-fg hover:bg-surface-hover disabled:opacity-50"
+            >
+              <RefreshCw className={`size-3.5 ${discovering ? 'animate-spin' : ''}`} aria-hidden />
+              <span>{zh ? '重新检测' : 'Rediscover'}</span>
+            </button>
+          </div>
+
+          {cloudDiscovery?.managedRuntime ? (
+            <div className="rounded-lg border border-edge-subtle bg-surface-panel px-3 py-2.5 text-xs">
+              {cloudDiscovery.hasSavedCloudToken ? (
+                <p className="flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+                  <Check className="size-3.5 shrink-0" aria-hidden />
+                  <span>
+                    {zh
+                      ? `已检测到本机已登录云账号，可直接一键连接至 ${cloudDiscovery.brainOrigin}`
+                      : `Signed-in XOPC Cloud account detected — ready to connect to ${cloudDiscovery.brainOrigin}`}
+                  </span>
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-fg-muted">
+                    {zh ? '尚未检测到本机云账号令牌，可前往控制台登录获取授权：' : 'No local cloud token detected yet. Sign in via Console:'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalHttpLink(cloudDiscovery.consoleLoginUrl)}
+                    className="inline-flex cursor-pointer items-center gap-1 font-medium text-accent-fg hover:underline"
+                  >
+                    <span>{zh ? '打开云端控制台登录' : 'Sign in at Cloud Console'}</span>
+                    <ExternalLink className="size-3" aria-hidden />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              {customPlatformOpen ? (
+                <>
+                  <label htmlFor={id + '-platform-url'} className="mb-1.5 block text-xs font-medium text-fg">
+                    {zh ? '平台服务发现地址' : 'Platform discovery URL'}
+                  </label>
+                  <input
+                    id={id + '-platform-url'}
+                    value={platformUrl}
+                    onChange={e => { setPlatformUrl(e.target.value); setAddressError(''); }}
+                    onBlur={() => void runCloudDiscovery(platformUrl)}
+                    disabled={busy}
+                    placeholder="https://console.xopc.ai"
+                    spellCheck={false}
+                    className="h-9 w-full rounded-lg border border-edge bg-surface-panel px-3 text-xs text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCustomPlatformOpen(true)}
+                  className="mt-1 inline-flex cursor-pointer items-center text-xs text-fg-muted hover:text-fg hover:underline"
+                >
+                  {zh ? '使用私有部署企业平台地址…' : 'Use self-hosted enterprise platform URL…'}
+                </button>
+              )}
+            </div>
+            {(!cloudDiscovery?.hasSavedCloudToken || credential) ? (
+              <div>
+                <label htmlFor={id + '-cloud-token'} className="mb-1.5 block text-xs font-medium text-fg">
+                  {zh ? '云端访问令牌（可选覆盖）' : 'Cloud access token'}
+                </label>
+                <SecretInput
+                  id={id + '-cloud-token'}
+                  value={credential}
+                  onChange={setCredential}
+                  disabled={busy}
+                  hideCopy
+                  autoComplete="new-password"
+                  placeholder={zh ? '粘贴云端授权令牌' : 'Paste cloud access token'}
+                  labels={zh ? { show: '显示令牌', hide: '隐藏令牌', copy: '复制', copied: '已复制' } : { show: 'Show token', hide: 'Hide token', copy: 'Copy', copied: 'Copied' }}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : selected === 'remote' ? <div className="grid gap-5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div><label htmlFor={id + '-origin'} className="mb-2 block text-sm font-medium text-fg">{zh ? '服务地址' : 'Server address'}</label><input id={id + '-origin'} aria-invalid={!!addressError} aria-describedby={id + '-origin-help'} value={address} onBlur={() => setAddressError(originError(address, zh))} onChange={event => { setOrigin(event.target.value); setAddressError(''); }} disabled={busy} placeholder="https://gateway.example.com" autoComplete="url" spellCheck={false} className="h-10 w-full rounded-lg border border-edge bg-surface-inset px-3 text-sm text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent" /><p id={id + '-origin-help'} className={`mt-2 text-xs leading-relaxed ${addressError ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle'}`}>{addressError || (zh ? '使用 HTTPS 地址；SSH 转发可填写本机地址。' : 'Use HTTPS, or a loopback address for an SSH tunnel.')}</p></div>
         <div><label htmlFor={id + '-token'} className="mb-2 block text-sm font-medium text-fg">{zh ? '访问令牌' : 'Access token'}</label><SecretInput id={id + '-token'} value={credential} onChange={setCredential} disabled={busy} hideCopy autoComplete="new-password" placeholder={savedCredential ? (zh ? '已保存，留空继续使用' : 'Saved; leave empty to keep') : (zh ? '输入服务访问令牌' : 'Enter the server access token')} labels={zh ? { show: '显示令牌', hide: '隐藏令牌', copy: '复制', copied: '已复制' } : { show: 'Show token', hide: 'Hide token', copy: 'Copy', copied: 'Copied' }} /><p className="mt-2 flex items-center gap-1.5 text-xs text-fg-subtle"><KeyRound className="size-3" aria-hidden />{zh ? '使用此电脑的系统密钥链加密保存' : 'Encrypted with this computer’s system keychain'}</p></div>
       </div> : <p className="text-sm text-fg-muted">{zh ? '使用此电脑运行的 Gateway 和工作数据。' : 'Use the Gateway and work data on this computer.'}</p>}
