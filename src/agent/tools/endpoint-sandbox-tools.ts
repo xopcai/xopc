@@ -1,7 +1,10 @@
+import { posix as pathPosix } from 'node:path';
+
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import {
+  EndpointToolExecutionError,
   endpointToolRevision,
   type ArtifactBroker,
   type EndpointToolRuntime,
@@ -111,6 +114,26 @@ const ArtifactImportSchema = Type.Object({
   workspaceId: Type.Optional(Type.String({ description: 'Optional authorized folder UUID when importing onto a desktop endpoint with multiple folders.' })),
 });
 
+function sanitizeArtifactFileName(relativePath: string): string {
+  const normalized = relativePath.replace(/\\/g, '/').trim();
+  const base = pathPosix.basename(normalized).replace(/[\u0000-\u001f\u007f"\\/]/g, '_').trim();
+  return base || 'artifact.bin';
+}
+
+export interface EndpointExportedArtifactDetail {
+  artifactUri: string;
+  sha256: string;
+  size: number;
+  mimeType: string;
+  fileName: string;
+}
+
+export interface EndpointSandboxToolDetails {
+  endpointId: string;
+  endpointKind: string;
+  artifact?: EndpointExportedArtifactDetail;
+}
+
 export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): AgentTool[] {
   const invokeStep = async (
     toolCallId: string,
@@ -124,15 +147,30 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     const kindPrefix = endpointKindPrefix(deps.runtime, endpointId);
     const toolName = resolveToolName(kindPrefix);
     const descriptorRevision = resolveDescriptorRevision(deps.runtime, endpointId, toolName);
-    const result = await deps.runtime.invocations.invoke({
-      endpointId,
-      toolCallId,
-      toolName,
-      arguments: args,
-      descriptorRevision,
-      signal,
-    });
-    return { endpointId, payload: extractJsonPayload(result) };
+    try {
+      const result = await deps.runtime.invocations.invoke({
+        endpointId,
+        toolCallId,
+        toolName,
+        arguments: args,
+        descriptorRevision,
+        signal,
+      });
+      return { endpointId, endpointKind: kindPrefix, payload: extractJsonPayload(result) };
+    } catch (error) {
+      if (error instanceof EndpointToolExecutionError && error.code === 'ENDPOINT_OFFLINE') {
+        const active = deps.runtime.registry.get(endpointId);
+        const wakeable = deps.runtime.wakeProvider?.getWakeable(endpointId);
+        const displayName = active?.displayName ?? wakeable?.displayName ?? endpointId;
+        const safeName = encodeURIComponent(displayName);
+        throw new EndpointToolExecutionError(
+          'ENDPOINT_OFFLINE',
+          `[ENDPOINT_OFFLINE endpointId=${endpointId} kind=${kindPrefix} displayName=${safeName}] ${error.message}`,
+          true,
+        );
+      }
+      throw error;
+    }
   };
 
   const listTool: AgentTool = {
@@ -140,9 +178,9 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     label: 'List Sandbox Directory',
     description: 'List files and directories in the execution endpoint workspace.',
     parameters: SandboxListSchema,
-    async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
+    async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxListSchema>;
-      const { endpointId, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload } = await invokeStep(
         toolCallId,
         params.endpointId,
         () => 'sandbox.workspace.list',
@@ -151,7 +189,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
-        details: { endpointId },
+        details: { endpointId, endpointKind },
       };
     },
   };
@@ -161,9 +199,9 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     label: 'Read Sandbox File',
     description: 'Read a UTF-8 file from the execution endpoint workspace.',
     parameters: SandboxReadSchema,
-    async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
+    async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxReadSchema>;
-      const { endpointId, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload } = await invokeStep(
         toolCallId,
         params.endpointId,
         () => 'sandbox.workspace.read',
@@ -172,7 +210,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
-        details: { endpointId },
+        details: { endpointId, endpointKind },
       };
     },
   };
@@ -182,9 +220,9 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     label: 'Write Sandbox File',
     description: 'Write a UTF-8 file inside the execution endpoint workspace.',
     parameters: SandboxWriteSchema,
-    async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
+    async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxWriteSchema>;
-      const { endpointId, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload } = await invokeStep(
         toolCallId,
         params.endpointId,
         () => 'sandbox.workspace.write',
@@ -197,7 +235,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
-        details: { endpointId },
+        details: { endpointId, endpointKind },
       };
     },
   };
@@ -207,9 +245,9 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     label: 'Execute Sandbox Command',
     description: 'Run a shell command inside the execution endpoint sandbox workspace.',
     parameters: SandboxExecSchema,
-    async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
+    async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof SandboxExecSchema>;
-      const { endpointId, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload } = await invokeStep(
         toolCallId,
         params.endpointId,
         () => 'sandbox.command.run',
@@ -222,7 +260,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
-        details: { endpointId },
+        details: { endpointId, endpointKind },
       };
     },
   };
@@ -232,12 +270,12 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     label: 'Export Endpoint Artifact',
     description: 'Export a file from an endpoint into an immutable artifact://sha256/<hex> handle managed by the Brain ArtifactBroker.',
     parameters: ArtifactExportSchema,
-    async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
+    async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof ArtifactExportSchema>;
       const broker = resolveBroker(deps);
       const targetEndpointId = resolveStepEndpointId(deps.runtime, deps.getConversationId(), params.endpointId);
       const slot = await broker.createUploadSlot({ endpointId: targetEndpointId });
-      const { endpointId, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload } = await invokeStep(
         toolCallId,
         targetEndpointId,
         (kindPrefix) => `${kindPrefix}.artifact.export`,
@@ -257,13 +295,21 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       if (!report?.ok || !report.result) {
         return {
           content: [{ type: 'text', text: JSON.stringify(payload) }],
-          details: { endpointId },
+          details: { endpointId, endpointKind },
         };
       }
       const verified = await broker.finalizeUpload(slot.slotId, report.result);
+      const fileName = sanitizeArtifactFileName(params.relativePath);
+      const artifact: EndpointExportedArtifactDetail = {
+        artifactUri: verified.artifactUri,
+        sha256: verified.sha256,
+        size: verified.size,
+        mimeType: verified.mimeType,
+        fileName,
+      };
       return {
-        content: [{ type: 'text', text: JSON.stringify({ ok: true, result: verified }) }],
-        details: { endpointId },
+        content: [{ type: 'text', text: JSON.stringify({ ok: true, result: { ...verified, fileName } }) }],
+        details: { endpointId, endpointKind, artifact },
       };
     },
   };
@@ -273,12 +319,12 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     label: 'Import Endpoint Artifact',
     description: 'Import an immutable artifact://sha256/<hex> handle onto a target endpoint with server-verified SHA-256 integrity.',
     parameters: ArtifactImportSchema,
-    async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
+    async execute(toolCallId, raw, signal): Promise<AgentToolResult<EndpointSandboxToolDetails>> {
       const params = raw as Static<typeof ArtifactImportSchema>;
       const broker = resolveBroker(deps);
       const targetEndpointId = resolveStepEndpointId(deps.runtime, deps.getConversationId(), params.endpointId);
       const grant = await broker.createDownloadGrant(params.artifactUri, { endpointId: targetEndpointId });
-      const { endpointId, payload } = await invokeStep(
+      const { endpointId, endpointKind, payload } = await invokeStep(
         toolCallId,
         targetEndpointId,
         (kindPrefix) => `${kindPrefix}.artifact.import`,
@@ -294,7 +340,7 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(payload) }],
-        details: { endpointId },
+        details: { endpointId, endpointKind },
       };
     },
   };

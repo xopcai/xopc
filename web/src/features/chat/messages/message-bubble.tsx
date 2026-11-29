@@ -46,6 +46,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { ReadAloudButton } from '@/features/voice/read-aloud-button';
 import { chatReadAloudInput } from './chat-read-aloud';
 import { buildAssistantTurnViewModel } from '@/features/chat/messages/assistant-turn-view-model';
+import { CloudEndpointTurnCards } from '@/features/chat/messages/cloud-endpoint-turn-cards';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { AssistantTurnTasks } from '@/features/chat/messages/assistant-turn-tasks';
 import { assistantVisibleMessage } from '@/features/chat/messages/assistant-visible-message';
@@ -823,6 +824,14 @@ export const MessageBubble = memo(function MessageBubble({
                   </button>
                 ))}
               </div>
+            ) : null}
+
+            {assistantTurnView?.cloudEndpointState ? (
+              <CloudEndpointTurnCards
+                state={assistantTurnView.cloudEndpointState}
+                conversationId={conversationId}
+                readonly={readonly}
+              />
             ) : null}
 
             {assistantTurnView ? (

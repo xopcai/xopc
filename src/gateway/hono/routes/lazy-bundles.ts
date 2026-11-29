@@ -275,6 +275,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'endpoint-artifact-grants',
+    match: (path) => /^\/api\/endpoint-tools\/artifacts\/[a-f0-9]{64}\/download-grant$/i.test(path),
+    load: async () => {
+      const { registerAuthenticatedEndpointArtifactRoutes } = await import('./endpoint-artifacts.js');
+      return { register: registerAuthenticatedEndpointArtifactRoutes };
+    },
+  },
+  {
     id: 'imports',
     match: (path) => startsWithAny(path, ['/api/imports']),
     load: async () => {
