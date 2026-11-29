@@ -1,4 +1,5 @@
 import { CustomColors, CustomTheme, RectShape } from '@kit.ArkUI';
+import { xopcGeneratedCornerScale, xopcGeneratedSurfaceHex } from './generatedTokens';
 
 export type XopcColorScheme = 'default' | 'porcelain' | 'emerald' | 'clay';
 
@@ -68,16 +69,21 @@ export class XopcThemeColors {
   }
 
   get reactionFill(): Resource {
-    return this.light ? this.panel : this.active;
+    if (this.scheme === 'porcelain') {
+      return this.light ? $r('app.color.chat_porcelain_reaction_light') : $r('app.color.chat_porcelain_reaction_dark');
+    }
+    if (this.scheme === 'emerald') {
+      return this.light ? $r('app.color.chat_emerald_reaction_light') : $r('app.color.chat_emerald_reaction_dark');
+    }
+    if (this.scheme === 'clay') {
+      return this.light ? $r('app.color.chat_clay_reaction_light') : $r('app.color.chat_clay_reaction_dark');
+    }
+    return this.light ? $r('app.color.chat_default_reaction_light') : $r('app.color.chat_default_reaction_dark');
   }
 
-  // Follow the WebUI's tighter Emerald and softer Clay shapes.
+  // Uniform cross-platform corner scale (default/porcelain 1.0, emerald 0.8, clay 1.2).
   corner(base: number): number {
-    switch (this.scheme) {
-      case 'emerald': return Math.round(base * 0.8);
-      case 'clay': return Math.round(base * 1.2);
-      default: return base;
-    }
+    return Math.round(base * xopcGeneratedCornerScale(this.scheme));
   }
 
   get hoverOverlay(): string {
@@ -89,9 +95,16 @@ export class XopcThemeColors {
   }
 
   get onAccent(): Resource {
-    if (this.light) return $r('app.color.theme_default_panel_light');
-    if (this.scheme === 'default' || this.scheme === 'emerald') return $r('app.color.theme_on_accent_ink');
-    return this.surface;
+    if (this.scheme === 'porcelain') {
+      return this.light ? $r('app.color.theme_porcelain_on_accent_light') : $r('app.color.theme_porcelain_on_accent_dark');
+    }
+    if (this.scheme === 'emerald') {
+      return this.light ? $r('app.color.theme_emerald_on_accent_light') : $r('app.color.theme_emerald_on_accent_dark');
+    }
+    if (this.scheme === 'clay') {
+      return this.light ? $r('app.color.theme_clay_on_accent_light') : $r('app.color.theme_clay_on_accent_dark');
+    }
+    return this.light ? $r('app.color.theme_default_on_accent_light') : $r('app.color.theme_default_on_accent_dark');
   }
 
   get attentionFill(): Resource {
@@ -188,12 +201,7 @@ export function normalizeXopcColorScheme(value: string | undefined): XopcColorSc
 }
 
 export function xopcSurfaceBackgroundHex(scheme: XopcColorScheme, dark: boolean): string {
-  switch (scheme) {
-    case 'porcelain': return dark ? '#211C19' : '#F6F0E7';
-    case 'emerald': return dark ? '#000000' : '#E8F5ED';
-    case 'clay': return dark ? '#0A1A1A' : '#F5EDE1';
-    default: return dark ? '#14171C' : '#E9EDF3';
-  }
+  return xopcGeneratedSurfaceHex(scheme, dark);
 }
 
 function xopcThemeTokens(scheme: XopcColorScheme, dark: boolean): XopcThemeTokens {
@@ -321,13 +329,15 @@ function xopcChatThemeColors(scheme: XopcColorScheme, dark: boolean, canvas: Res
         card: $r('app.color.chat_porcelain_card_dark'),
         bubble: $r('app.color.chat_porcelain_bubble_dark'),
         action: $r('app.color.chat_porcelain_action_dark'),
-        onAction: canvas, secondary,
+        onAction: $r('app.color.theme_porcelain_on_accent_dark'),
+        secondary,
       } : {
         canvas,
         card: $r('app.color.chat_porcelain_card_light'),
         bubble: $r('app.color.chat_porcelain_bubble_light'),
         action: $r('app.color.chat_porcelain_action_light'),
-        onAction: $r('app.color.theme_default_panel_light'), secondary,
+        onAction: $r('app.color.theme_porcelain_on_accent_light'),
+        secondary,
       };
     case 'emerald':
       return dark ? {
@@ -335,13 +345,15 @@ function xopcChatThemeColors(scheme: XopcColorScheme, dark: boolean, canvas: Res
         card: $r('app.color.chat_emerald_card_dark'),
         bubble: $r('app.color.chat_emerald_bubble_dark'),
         action: $r('app.color.chat_emerald_action_dark'),
-        onAction: canvas, secondary,
+        onAction: $r('app.color.theme_emerald_on_accent_dark'),
+        secondary,
       } : {
         canvas,
         card: $r('app.color.chat_emerald_card_light'),
         bubble: $r('app.color.chat_emerald_bubble_light'),
         action: $r('app.color.chat_emerald_action_light'),
-        onAction: $r('app.color.theme_default_panel_light'), secondary,
+        onAction: $r('app.color.theme_emerald_on_accent_light'),
+        secondary,
       };
     case 'clay':
       return dark ? {
@@ -349,13 +361,15 @@ function xopcChatThemeColors(scheme: XopcColorScheme, dark: boolean, canvas: Res
         card: $r('app.color.chat_clay_card_dark'),
         bubble: $r('app.color.chat_clay_bubble_dark'),
         action: $r('app.color.chat_clay_action_dark'),
-        onAction: canvas, secondary,
+        onAction: $r('app.color.theme_clay_on_accent_dark'),
+        secondary,
       } : {
         canvas,
         card: $r('app.color.chat_clay_card_light'),
         bubble: $r('app.color.chat_clay_bubble_light'),
         action: $r('app.color.chat_clay_action_light'),
-        onAction: $r('app.color.theme_default_panel_light'), secondary: $r('app.color.chat_clay_secondary_light'),
+        onAction: $r('app.color.theme_clay_on_accent_light'),
+        secondary,
       };
     default:
       return dark ? {
@@ -363,13 +377,15 @@ function xopcChatThemeColors(scheme: XopcColorScheme, dark: boolean, canvas: Res
         card: $r('app.color.chat_default_card_dark'),
         bubble: $r('app.color.chat_default_bubble_dark'),
         action: $r('app.color.chat_default_action_dark'),
-        onAction: canvas, secondary,
+        onAction: $r('app.color.theme_default_on_accent_dark'),
+        secondary,
       } : {
         canvas,
-        card: $r('app.color.theme_default_panel_light'),
+        card: $r('app.color.chat_default_card_light'),
         bubble: $r('app.color.chat_default_bubble_light'),
-        action: $r('app.color.theme_default_accent_light'),
-        onAction: $r('app.color.theme_default_panel_light'), secondary,
+        action: $r('app.color.chat_default_action_light'),
+        onAction: $r('app.color.theme_default_on_accent_light'),
+        secondary,
       };
   }
 }

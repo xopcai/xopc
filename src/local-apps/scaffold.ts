@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ExtensionCapabilityBindingsSchema, extensionCapabilityPermissions } from '@xopcai/gateway-contract';
 
+import { renderStandaloneBaseCssVars } from '../shared/standalone-html-tokens.js';
 import { LOCAL_APP_RUNTIME_ENTRY, LOCAL_APP_RUNTIME_SOURCE } from './runtime-entry.js';
 
 const LOCAL_APP_PERMISSIONS = ['theme', 'storage'] as const;
@@ -111,16 +112,16 @@ ${uiSource.markup}
 </body>
 </html>
 `);
-  writeText(workspaceRoot, 'ui/styles.css', uiSource?.styles ?? `:root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+  writeText(workspaceRoot, 'ui/styles.css', uiSource?.styles ?? `${renderStandaloneBaseCssVars()}
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; background: #f8fafc; color: #0f172a; }
+body { margin: 0; min-height: 100vh; font-family: var(--font-sans); background: var(--canvas); color: var(--text); }
 .app-shell { min-height: 100vh; display: grid; place-items: center; padding: 32px; }
-.hero { width: min(680px, 100%); padding: 40px; border: 1px solid #e2e8f0; border-radius: 16px; background: #fff; }
-h1 { margin: 0 0 12px; font-size: clamp(32px, 6vw, 56px); line-height: 1.05; letter-spacing: -.03em; text-wrap: balance; }
-p { color: #475569; line-height: 1.7; }
-button { margin-top: 18px; border: 0; border-radius: 10px; padding: 11px 18px; background: #2563eb; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+.hero { width: min(680px, 100%); padding: 40px; border-radius: var(--radius-2xl); background: var(--panel); box-shadow: var(--shadow-surface); }
+h1 { margin: 0 0 12px; font-size: clamp(32px, 6vw, 56px); line-height: 1.05; letter-spacing: -.03em; font-weight: 600; text-wrap: balance; }
+p { color: var(--muted); line-height: 1.7; }
+button { margin-top: 18px; border: 0; border-radius: var(--radius-lg); padding: 11px 18px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+button:hover { background: var(--accent-hover); }
 .feedback { min-height: 24px; font-size: 14px; }
-@media (prefers-color-scheme: dark) { body { background: #0f172a; color: #f8fafc; } .hero { background: #111827; border-color: #334155; } p { color: #cbd5e1; } }
 `);
   writeText(workspaceRoot, 'ui/app.js', uiSource?.script ?? `const button = document.querySelector('#primary-action');
 const feedback = document.querySelector('#feedback');

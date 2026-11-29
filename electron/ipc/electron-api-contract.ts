@@ -506,12 +506,17 @@ export interface ElectronLocaleAPI {
 }
 
 export type ElectronThemePreference = 'light' | 'dark' | 'system';
+export type ElectronColorScheme = 'default' | 'porcelain' | 'emerald' | 'clay';
 
 export interface ElectronThemeAPI {
   getPreference(): Promise<ElectronThemePreference>;
   setPreference(
     theme: ElectronThemePreference,
   ): Promise<{ ok: true; theme: ElectronThemePreference }>;
+  getColorScheme?(): Promise<ElectronColorScheme>;
+  setColorScheme?(
+    colorScheme: ElectronColorScheme,
+  ): Promise<{ ok: true; colorScheme: ElectronColorScheme }>;
 }
 
 export interface ElectronCronDisplayWakeAPI {

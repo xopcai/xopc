@@ -292,11 +292,11 @@ export function placeholderSvg(fileName: string, kind: PlaceholderKind): Buffer 
   const safe = escapeXml(fileName.length > 36 ? `${fileName.slice(0, 33)}...` : fileName);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-<stop offset="0%" stop-color="#0f172a"/><stop offset="100%" stop-color="#1e293b"/></linearGradient></defs>
+<stop offset="0%" stop-color="#14171C"/><stop offset="100%" stop-color="#1B1F26"/></linearGradient></defs>
 <rect width="1200" height="630" fill="url(#g)"/>
 <text x="600" y="300" font-size="200" text-anchor="middle" dominant-baseline="central" font-family="apple color emoji,segoe ui emoji,noto color emoji,sans-serif">${icon}</text>
-<text x="600" y="460" font-size="40" fill="#e2e8f0" text-anchor="middle" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-weight="600">${safe}</text>
-<text x="600" y="520" font-size="24" fill="#94a3b8" text-anchor="middle" font-family="-apple-system,Segoe UI,Roboto,sans-serif">Shared via xopc</text>
+<text x="600" y="460" font-size="40" fill="#F4F6F8" text-anchor="middle" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-weight="600">${safe}</text>
+<text x="600" y="520" font-size="24" fill="#B8BEC8" text-anchor="middle" font-family="-apple-system,Segoe UI,Roboto,sans-serif">Shared via xopc</text>
 </svg>`;
   return Buffer.from(svg, 'utf8');
 }

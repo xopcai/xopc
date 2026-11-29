@@ -60,6 +60,7 @@ import {
   startupFailureFromError,
 } from './ipc/startup-recovery-ipc.js';
 import {
+  getElectronShellColorScheme,
   getElectronShellLanguage,
   getElectronShellThemePreference,
   initElectronShellPreferences,
@@ -67,6 +68,10 @@ import {
   shouldKeepAppInBackground,
   stopAllPowerSaveBlockers,
 } from './ipc/system-settings-ipc.js';
+import {
+  getShellTitlebarSymbolColor,
+  getShellWindowBackground,
+} from './generated/shell-tokens.js';
 import { registerTerminalIpc, stopAllTerminals } from './ipc/terminal-ipc.js';
 import { createMainRendererGuard } from './ipc/trusted-renderer.js';
 import { registerUnderstandingSourcesIpc } from './ipc/understanding-sources-ipc.js';
@@ -125,8 +130,6 @@ let lastGatewayConsoleHref: string | null = null;
 
 const debugWindowLifecycle = process.env['XOPC_ELECTRON_DEBUG_LIFECYCLE'] === '1';
 const openBrowserOnRendererCrash = process.env['XOPC_ELECTRON_OPEN_BROWSER_ON_CRASH'] === '1';
-const LIGHT_WINDOW_BACKGROUND = '#f7f8fa';
-const DARK_WINDOW_BACKGROUND = '#14171c';
 
 const assertMainRenderer = createMainRendererGuard(() => mainWindow);
 
@@ -183,7 +186,7 @@ function browserWindowChromeOptions(isDark: boolean): Pick<
       titleBarStyle: 'hidden',
       titleBarOverlay: {
         color: '#00000000',
-        symbolColor: isDark ? '#e2e8f0' : '#475569',
+        symbolColor: getShellTitlebarSymbolColor(getElectronShellColorScheme(), isDark),
         height: 36,
       },
       autoHideMenuBar: true,
@@ -196,11 +199,12 @@ function browserWindowChromeOptions(isDark: boolean): Pick<
 function syncMainWindowNativeTheme(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const isDark = nativeTheme.shouldUseDarkColors;
-  mainWindow.setBackgroundColor(isDark ? DARK_WINDOW_BACKGROUND : LIGHT_WINDOW_BACKGROUND);
+  const colorScheme = getElectronShellColorScheme();
+  mainWindow.setBackgroundColor(getShellWindowBackground(colorScheme, isDark));
   if (process.platform === 'win32') {
     mainWindow.setTitleBarOverlay({
       color: '#00000000',
-      symbolColor: isDark ? '#e2e8f0' : '#475569',
+      symbolColor: getShellTitlebarSymbolColor(colorScheme, isDark),
       height: 36,
     });
   }
@@ -525,7 +529,7 @@ function createWindow(): void {
     minHeight: MAIN_WINDOW_MIN_HEIGHT,
     /** Allows renderer `Element.requestFullscreen()` (file preview) like Chromium. */
     fullscreenable: true,
-    backgroundColor: isDark ? DARK_WINDOW_BACKGROUND : LIGHT_WINDOW_BACKGROUND,
+    backgroundColor: getShellWindowBackground(getElectronShellColorScheme(), isDark),
     ...browserWindowChromeOptions(isDark),
     ...(!app.isPackaged && existsSync(devWindowIcon) ? { icon: devWindowIcon } : {}),
     webPreferences: {
@@ -672,7 +676,11 @@ function createWindow(): void {
       if (embed || app.isPackaged) {
         await loadMainWindowUrl(
           win,
-          getLoadingPageDataUrl(getElectronShellLanguage(), getElectronShellThemePreference()),
+          getLoadingPageDataUrl(
+            getElectronShellLanguage(),
+            getElectronShellThemePreference(),
+            getElectronShellColorScheme(),
+          ),
         );
       }
       const load = await gatewayCoordinator.resolveWindowLoad((detail) => {
@@ -750,6 +758,9 @@ app.whenReady().then(async () => {
     },
     onThemeChanged: (theme) => {
       nativeTheme.themeSource = theme;
+      syncMainWindowNativeTheme();
+    },
+    onColorSchemeChanged: () => {
       syncMainWindowNativeTheme();
     },
     isMainWindowFocused: () =>

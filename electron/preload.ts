@@ -575,6 +575,13 @@ const electronApi = {
         ok: true;
         theme: ElectronThemePreference;
       }>,
+    getColorScheme: () =>
+      ipcRenderer.invoke('electron-theme:get-scheme') as Promise<'default' | 'porcelain' | 'emerald' | 'clay'>,
+    setColorScheme: (colorScheme: 'default' | 'porcelain' | 'emerald' | 'clay') =>
+      ipcRenderer.invoke('electron-theme:set-scheme', colorScheme) as Promise<{
+        ok: true;
+        colorScheme: 'default' | 'porcelain' | 'emerald' | 'clay';
+      }>,
   },
   cron: {
     setDisplaySleepPrevented: (enabled: boolean) =>

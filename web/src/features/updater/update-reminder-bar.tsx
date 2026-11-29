@@ -186,7 +186,7 @@ export function UpdateReminderBar({
         </div>
         <div className="h-1.5 w-full max-w-xs rounded-full bg-surface-inset sm:max-w-[12rem]">
           <div
-            className="h-full rounded-full bg-accent transition-all"
+            className="h-full rounded-full bg-accent transition-[width] duration-200"
             style={{ width: `${show.percent}%` }}
           />
         </div>

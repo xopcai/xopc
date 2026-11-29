@@ -12,6 +12,7 @@ import { TaskChatPage } from '@/features/chat/task/task-chat-page';
 import { RightWorkspace } from '@/features/right-workspace/right-workspace';
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
 import { fetchTask, type TaskDetail } from '@/features/tasks/home-api';
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -20,6 +21,10 @@ import { useSideChatStore } from '@/stores/side-chat-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
 vi.mock('@/features/tasks/home-api', () => ({ fetchTask: vi.fn(), ensureTaskConversation: vi.fn() }));
+vi.mock('@/lib/copy-to-clipboard', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/copy-to-clipboard')>(),
+  copyTextToClipboard: vi.fn().mockResolvedValue(true),
+}));
 vi.mock('@/features/chat/chat-page', () => ({
   ChatPage: ({ conversationId }: { conversationId: string }) => <>
     <ChatPageHeaderRegistration
@@ -319,23 +324,34 @@ describe('AppShell task Sidechat', () => {
     expect(onDockedWidthChange).toHaveBeenLastCalledWith(0);
   });
 
-  it('creates a side chat from selected task text using the real parent conversation', async () => {
+  it('copies the selected task text and uses the real parent conversation for side chat', async () => {
     await render();
-    const message = container.querySelector('[data-chat-message-index]')!;
+    const messageText = container.querySelector('[data-chat-message-index]')!.firstChild!;
     const range = document.createRange();
-    range.selectNodeContents(message);
+    range.setStart(messageText, 'Research'.length);
+    range.setEnd(messageText, 'Research results '.length);
     const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
     Object.defineProperty(range, 'getBoundingClientRect', { value: () => ({ left: 40, top: 80, bottom: 100, width: 120, height: 20 }) });
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { callback(0); return 1; });
-    await act(async () => document.dispatchEvent(new Event('pointerup')));
-    const group = container.querySelector('[role="group"]');
-    expect(group).not.toBeNull();
-    await act(async () => group!.querySelectorAll('button')[1].click());
+    const showSelectionActions = async () => {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      await act(async () => document.dispatchEvent(new Event('pointerup')));
+      return Array.from(container.querySelectorAll<HTMLButtonElement>('[aria-label="Selected text actions"] button'));
+    };
+
+    const actions = await showSelectionActions();
+    expect(actions.map((button) => button.textContent)).toEqual(['Add to chat', 'Copy', 'Side chat']);
+    await act(async () => actions[1].click());
+    expect(copyTextToClipboard).toHaveBeenCalledWith(' results ');
+    expect(selection.rangeCount).toBe(0);
+    expect(container.querySelector('[aria-label="Selected text actions"]')).toBeNull();
+
+    const [, , sideChatButton] = await showSelectionActions();
+    await act(async () => sideChatButton.click());
     expect(useSideChatStore.getState().pendingCreate).toMatchObject({
       parentConversationId: 'conversation-task-1',
-      selections: [{ text: message.textContent }],
+      selections: [{ text: 'results' }],
     });
     expect(container.querySelector('#app-side-chat-panel')?.getAttribute('data-parent')).toBe('conversation-task-1');
   });

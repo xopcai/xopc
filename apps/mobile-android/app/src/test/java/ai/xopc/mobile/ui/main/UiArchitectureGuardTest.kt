@@ -31,6 +31,7 @@ class UiArchitectureGuardTest {
     assertEquals(12, XopcDesignTokens.RadiusSm)
     assertEquals(16, XopcDesignTokens.RadiusMd)
     assertEquals(20, XopcDesignTokens.RadiusLg)
+    assertEquals(24, XopcDesignTokens.RadiusComposer)
     assertEquals(36f, XopcDesignTokens.ButtonHeightSm.value)
     assertEquals(44f, XopcDesignTokens.ButtonHeightMd.value)
     assertEquals(48f, XopcDesignTokens.ButtonHeightLg.value)
@@ -168,16 +169,16 @@ class UiArchitectureGuardTest {
 
   @Test
   fun auxiliarySemanticColorsMatchThreePlatformSpec() {
-    val themeFile = File(uiMainDir().parentFile.parentFile, "theme/Theme.kt")
-    val source = themeFile.readText()
+    val generatedTokensFile = File(uiMainDir().parentFile.parentFile, "theme/GeneratedTokens.kt")
+    val source = generatedTokensFile.readText()
     val requiredHex = listOf(
-      "0x66000000", "0x73000000",
+      "0x61000000", "0x7A000000",
       "0xFFFFF2D2", "0xFF734600", "0xFF352C22", "0xFFFFBC63",
       "0xFFFDECEC", "0xFF382124",
       "0xFF176141", "0xFFE6F5EC", "0xFF66D89A", "0xFF1A2F24",
     )
     for (hex in requiredHex) {
-      assertTrue("Theme.kt must define canonical three-platform semantic color $hex", source.contains(hex))
+      assertTrue("GeneratedTokens.kt must define canonical cross-platform semantic color $hex", source.contains(hex))
     }
   }
 

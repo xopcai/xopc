@@ -271,7 +271,7 @@ export function renderAnnotationsToContext(options: {
     if (selectedId && item.id === selectedId) {
       ctx.setLineDash([4, 4]);
       ctx.lineWidth = 1.25;
-      ctx.strokeStyle = '#07c160';
+      ctx.strokeStyle = '#6f91ff';
       if (item.kind === 'rect' || item.kind === 'ellipse') {
         ctx.strokeRect(
           Math.min(item.x, item.x + item.width) - 4,

@@ -15,8 +15,8 @@
     <svg width="1024" height="1024" viewBox="0 0 1024 1024">
       <title id="title">xopc Human–AI Loop</title>
   <desc id="description">An 80-to-20 loop: AI handles execution while human intention and judgment remain in control.</desc>
-  <circle cx="512" cy="512" r="330" stroke="#1D1D1F" stroke-linecap="round" stroke-width="136" stroke-dasharray="1419.162121 654.289030" transform="rotate(11.8 512 512)" />
-  <circle cx="512" cy="512" r="330" stroke="#007AFF" stroke-linecap="round" stroke-width="136" stroke-dasharray="354.790530 1718.660621" transform="rotate(284.2 512 512)" />
+  <circle cx="512" cy="512" r="330" stroke="#111827" stroke-linecap="round" stroke-width="136" stroke-dasharray="1419.162121 654.289030" transform="rotate(11.8 512 512)" />
+  <circle cx="512" cy="512" r="330" stroke="#2F5EF6" stroke-linecap="round" stroke-width="136" stroke-dasharray="354.790530 1718.660621" transform="rotate(284.2 512 512)" />
     </svg>
   </g>
 </svg>

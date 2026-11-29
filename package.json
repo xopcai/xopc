@@ -38,6 +38,8 @@
   "scripts": {
     "generate:device-tools": "tsx scripts/devices/generate-mobile-tools.mts",
     "check:device-tools": "tsx scripts/devices/generate-mobile-tools.mts --check",
+    "generate:tokens": "tsx scripts/generate-design-tokens.mts",
+    "check:tokens": "tsx scripts/generate-design-tokens.mts --check",
     "assets:brand": "node scripts/generate-brand-assets.mjs",
     "assets:brand:check": "node scripts/generate-brand-assets.mjs --check",
     "build:node": "node scripts/tsdown-build.mjs",

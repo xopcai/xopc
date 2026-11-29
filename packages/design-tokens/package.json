@@ -1,0 +1,14 @@
+{
+  "name": "@xopcai/design-tokens",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./palettes": "./src/palettes.ts",
+    "./radii": "./src/radii.ts",
+    "./typography": "./src/typography.ts",
+    "./contrast": "./src/contrast.ts"
+  }
+}

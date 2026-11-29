@@ -10,16 +10,16 @@ const DEFAULT_COLOR_SCHEME: ColorScheme = 'default';
 
 const THEME_META_COLOR: Record<'light' | 'dark', Record<ColorScheme, string>> = {
   light: {
-    default: '#f7f8fa',
-    emerald: '#f0fdf4',
-    clay: '#fffaf0',
-    porcelain: '#f6f0e7',
+    default: '#F2F4F7',
+    emerald: '#EBF6EF',
+    clay: '#F5EDE1',
+    porcelain: '#F5EFE6',
   },
   dark: {
-    default: '#14171c',
-    emerald: '#000000',
-    clay: '#0a1a1a',
-    porcelain: '#211c19',
+    default: '#14171C',
+    emerald: '#070D0A',
+    clay: '#0C1A1A',
+    porcelain: '#211C19',
   },
 };
 
@@ -67,6 +67,12 @@ function syncElectronThemePreference(preference: ThemePreference) {
   });
 }
 
+function syncElectronColorScheme(scheme: ColorScheme) {
+  void window.electronAPI?.theme?.setColorScheme?.(scheme).catch(() => {
+    /* Electron color scheme sync is best-effort. */
+  });
+}
+
 /** Apply light/dark + color scheme on `<html>`. Uses View Transitions when available for a softer cross-fade. */
 function applyDomTheme(mode: 'light' | 'dark', scheme: ColorScheme, useViewTransition: boolean) {
   const root = document.documentElement;
@@ -109,6 +115,7 @@ export function hydrateThemeFromStorage() {
     }
     applyDomTheme(resolveTheme(pref), scheme, false);
     syncElectronThemePreference(pref);
+    syncElectronColorScheme(scheme);
   } catch {
     applyDomTheme(resolveTheme('system'), 'default', false);
   }
@@ -141,6 +148,7 @@ export const useThemeStore = create(
         const { resolved } = get();
         applyDomTheme(resolved, scheme, true);
         set({ colorScheme: scheme });
+        syncElectronColorScheme(scheme);
       },
     }),
     {
@@ -163,6 +171,7 @@ export function syncThemeAfterHydration() {
   applyDomTheme(resolved, colorScheme, false);
   useThemeStore.setState({ resolved });
   syncElectronThemePreference(preference);
+  syncElectronColorScheme(colorScheme);
 }
 
 export function subscribeSystemTheme() {

@@ -1,8 +1,10 @@
 # XOPC Design Language System
 
-Version 1.1 · Calm Intelligence
+Version 2.0 · Calm Intelligence (Cross-Platform Unified)
 
 > Keep what matters moving. Every visual decision should reinforce movement, alignment, and long-term progress.
+>
+> **Single Source of Truth:** [`packages/design-tokens`](packages/design-tokens/src/index.ts) generates exact palette, radius, typography, and shadow tokens for Web, Electron, iOS, Android, HarmonyOS, Chrome Extension, Charts, TUI, and standalone HTML via `pnpm run generate:tokens` (verified in CI via `pnpm run check:tokens`). Detailed platform specs live in [`docs/design/ui-design-system.md`](docs/design/ui-design-system.md) and [`docs/design/mobile-design-system.md`](docs/design/mobile-design-system.md).
 
 ---
 
@@ -68,50 +70,54 @@ Implementation cues:
 
 Use color sparingly. Rough target: **90–95% neutral**, **5–10% signal color**.
 
-### Brand colors
+### Brand & semantic colors (Default · WCAG AA verified)
 
-| Token | Name | Hex | Purpose |
-|---|---|---:|---|
-| Primary | Loop Blue | `#3A6BFF` | Direction, trust, focus, primary action |
-| Secondary | Loop Indigo | `#5B57FF` | Intelligence, memory, reasoning |
-| Accent | Momentum Cyan | `#2ED8FF` | Movement, recommendations, insights |
-| Success | Alignment Green | `#2CCB7F` | Healthy alignment, completed progress |
-| Warning | Feedback Amber | `#FFB84D` | Attention, review, uncertainty |
-| Error | Signal Red | `#FF5D5D` | Failure, risk, destructive action |
+| Token | Name | Light | Dark | Purpose |
+|---|---|---:|---:|---|
+| Primary | Loop Blue | `#2F5EF6` (text `#224FE0`) | `#6F91FF` (text `#A8BCFF`) | Direction, trust, focus, primary action |
+| Secondary | Loop Indigo | `#5B57FF` | `#7B78FF` | Intelligence, memory, reasoning (brand accents only) |
+| Accent | Momentum Cyan | `#2ED8FF` | `#64E3FF` | Movement, recommendations, insights (brand accents only) |
+| Success | Alignment Green | `#176141` / soft `#E6F5EC` | `#66D89A` / soft `#1A2F24` | Healthy alignment, completed progress |
+| Warning | Feedback Amber | `#734600` / soft `#FFF2D2` | `#FFBC63` / soft `#352C22` | Attention, review, uncertainty |
+| Error | Signal Red | `#A12632` / soft `#FDECEC` | `#FF8383` / soft `#382124` | Failure, risk, destructive action |
 
-### Light theme
-
-| Role | Hex |
-|---|---:|
-| Background | `#FFFFFF` |
-| Surface | `#FAFAFA` |
-| Surface Hover | `#F4F6FF` |
-| Surface Active | `#EEF2FF` |
-| Border | `#ECECEC` |
-| Strong Border | `#D8DCE8` |
-| Primary Text | `#111111` |
-| Secondary Text | `#666666` |
-| Tertiary Text | `#999999` |
-
-### Dark theme
+### Light theme (Default)
 
 | Role | Hex |
 |---|---:|
-| Background | `#0A0A0A` |
-| Surface | `#121212` |
-| Surface Hover | `#1A1A1A` |
-| Surface Active | `#202020` |
-| Border | `#222222` |
-| Strong Border | `#333333` |
-| Primary Text | `#F5F5F5` |
-| Secondary Text | `#A1A1A1` |
-| Tertiary Text | `#666666` |
+| Canvas (`surface.canvas`) | `#F2F4F7` |
+| Rail (`surface.rail`) | `#E9EDF3` |
+| Panel (`surface.panel`) | `#FFFFFF` |
+| Grouped (`surface.grouped`) | `#F7F9FC` |
+| Inset (`surface.inset`) | `#E0E6EF` |
+| Hover / Active | `#E6EBF2` / `#DCE3EE` |
+| Border / Strong Border | `#DCE2EC` / `#C4CEDC` |
+| Primary Text | `#111827` |
+| Secondary Text | `#475569` |
+| Tertiary Text | `#526074` |
+
+### Dark theme (Default)
+
+| Role | Hex |
+|---|---:|
+| Canvas (`surface.canvas`) | `#14171C` |
+| Rail (`surface.rail`) | `#111318` |
+| Panel (`surface.panel`) | `#1B1F26` |
+| Overlay (`surface.overlay`) | `#20252D` |
+| Grouped / Inset | `#171B21` / `#242933` |
+| Hover / Active | `#262C37` / `#323B4A` |
+| Border / Strong Border | `#323844` / `#465061` |
+| Primary Text | `#F4F6F8` |
+| Secondary Text | `#B8BEC8` |
+| Tertiary Text | `#9099A8` |
+
+> Four user-selectable presets (`default`, `porcelain`, `emerald`, `clay`) share identical semantic roles and uniform corner multipliers (`1.0×`, `1.0×`, `0.8×`, `1.2×`) across all clients.
 
 ### Signature gradient
 
 Only for brand assets, empty-state illustration details, or rare hero moments. Never use it as the primary application background.
 
-`#3A6BFF → #5B57FF → #2ED8FF`
+`#2F5EF6 → #5B57FF → #2ED8FF`
 
 The gradient should imply flow, direction, movement, and loop continuity.
 
