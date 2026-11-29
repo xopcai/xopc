@@ -33,6 +33,7 @@ pnpm-debug.log*
 .env
 .env.local
 .env.*.local
+/fly.local.toml
 
 # OS
 .DS_Store

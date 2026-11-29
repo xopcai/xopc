@@ -51,7 +51,7 @@ RUN if [ -n "$XOPC_INSTALL_BROWSER" ]; then \
       cp -LR node_modules/playwright-core /tmp/xopc-playwright-core; \
     fi && \
     rm -rf node_modules .pnpm && \
-    find extensions packages apps evals web -type d -name node_modules -prune -exec rm -rf '{}' + && \
+    find . -type d -name node_modules -prune -exec rm -rf '{}' + && \
     pnpm install --offline --prod --frozen-lockfile \
       --config.store-dir=/pnpm/store \
       --config.supportedArchitectures.os=linux \

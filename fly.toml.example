@@ -1,0 +1,41 @@
+# Copy this file to fly.local.toml and set your Fly.io app name and region.
+# Set XOPC_GATEWAY_TOKEN as a Fly.io secret before deploying.
+app = "your-fly-app-name"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  XOPC_GATEWAY_AUTH_MODE = "token"
+
+[processes]
+  app = "/bin/sh /app/fly-gateway.sh"
+
+[[files]]
+  local_path = "scripts/fly-gateway.sh"
+  guest_path = "/app/fly-gateway.sh"
+
+[mounts]
+  source = "xopc_data"
+  destination = "/home/node/.xopc"
+  initial_size = "3gb"
+
+[http_service]
+  internal_port = 18790
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    grace_period = "30s"
+    interval = "15s"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
