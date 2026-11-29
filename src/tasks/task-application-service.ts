@@ -45,6 +45,7 @@ import { taskInstructionSequence } from './task-instruction-sequence.js';
 import { isReadOnlyRetryDecision, isReadOnlyTaskRetry } from './task-retry-policy.js';
 import { verifyTaskWorkspace } from './task-workspace-verification.js';
 import { resolveTaskLocale } from './task-language.js';
+import { promoteEphemeralTaskToDurable } from './task-visibility.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, findUnconfirmedToolEffect, RECOVERY_READ_TOOLS, type UnconfirmedToolEffect } from '../agent/orchestration/turn-recovery.js';
 
 export type TaskApplicationResult =
@@ -263,6 +264,7 @@ export class TaskApplicationService {
       if (!entry || entry.taskId !== task.id || !['instruction', 'answer'].includes(entry.kind) || !['main_agent', 'user'].includes(entry.authorKind)) return { ok: false, reason: 'invalid_reference', model: this.#projector.project(task) };
     }
     return runSqliteWriteTransaction((db) => {
+      promoteEphemeralTaskToDurable(task.id, 'user_follow_up', db);
       const actor: ActorRef = { kind: 'user' };
       const entry = board.append({ taskId: task.id, authorKind: 'main_agent', authorId: input.conversationId,
         kind: 'instruction', body: instruction, deliverToWorker: true, idempotencyKey: `revision:${input.idempotencyKey}` });
@@ -351,6 +353,7 @@ export class TaskApplicationService {
     }
 
     return runSqliteWriteTransaction((db) => {
+      promoteEphemeralTaskToDurable(task.id, 'user_follow_up', db);
       const actor: ActorRef = { kind: 'user' };
       const board = new TaskCollaborationRepository();
       const conversations = this.#conversations;
@@ -853,6 +856,7 @@ export class TaskApplicationService {
             actor,
             ...input.command.wait,
           });
+          promoteEphemeralTaskToDurable(task.id, 'wait_required', db);
           if (activeRun && (
             activeRun.status === 'queued'
             || activeRun.status === 'running'
@@ -1141,6 +1145,7 @@ export class TaskApplicationService {
         return { ok: true, model: this.#projector.project(task) };
       }
       if (receipt.status !== 'succeeded' || (personal && decisionReason)) {
+        promoteEphemeralTaskToDurable(task.id, receipt.status !== 'succeeded' ? 'run_failed' : 'needs_user_review', db);
         const model = this.#projector.project(task);
         const notify = !personal || (receipt.status !== 'cancelled' && (decisionReason || receipt.failure?.phase === 'preflight'));
         if (!input.suppressAttention && notify) enqueueTaskAttentionRequiredEvent(db, {
@@ -1173,6 +1178,11 @@ export class TaskApplicationService {
       const phase = task.contract?.acceptancePolicy === 'verified_auto' && verified
         ? 'closed'
         : 'review';
+      if (input.hostArtifact) {
+        promoteEphemeralTaskToDurable(task.id, 'deliverables_produced', db);
+      } else if (phase === 'review') {
+        promoteEphemeralTaskToDurable(task.id, 'needs_user_review', db);
+      }
       const updated = this.#tasks.setLifecycle({
         taskId: task.id,
         expectedVersion: task.version,

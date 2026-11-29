@@ -9,6 +9,7 @@ import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { isRoutineTaskAllocationStatus } from '../session/task-allocation-status.js';
 import { resolveTaskLocale } from './task-language.js';
 import { enqueueTaskChangedEvent } from './task-change-events.js';
+import { isEphemeralTask } from './task-visibility.js';
 
 export interface AllocationRow {
   id: string; task_id: string; origin_conversation_id: string; requirements_json: string;
@@ -64,10 +65,12 @@ export class TaskAllocationRepository {
     const row = this.get(taskId);
     if (!row) return;
     const db = getSqliteDatabase();
-    const task = db.prepare('SELECT version, project_id FROM tasks WHERE task_id = ?').get(taskId) as { version: number; project_id: string | null };
     const details = { taskId, allocation: this.summary(taskId) };
+    const routine = isRoutineTaskAllocationStatus(details);
+    if (routine && isEphemeralTask(taskId, db)) return;
+    const task = db.prepare('SELECT version, project_id FROM tasks WHERE task_id = ?').get(taskId) as { version: number; project_id: string | null };
     appendTranscriptEntry(row.origin_conversation_id, { role: 'custom', customType: 'task_allocation_status',
-      content, display: !isRoutineTaskAllocationStatus(details), details, timestamp: Date.now() });
+      content, display: !routine, details, timestamp: Date.now() });
     enqueueTaskChangedEvent(db, { taskId, version: task.version, projectId: task.project_id ?? undefined,
       changedFields: ['delegateAgentId', 'attention'], source: 'runtime' });
     afterSqliteCommit(() => emitSessionTranscriptUpdate({ conversationId: row.origin_conversation_id }));

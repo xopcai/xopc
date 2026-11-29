@@ -18,12 +18,13 @@ import type {
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { resourceScopePredicate, type ResourceRestriction } from '../storage/sqlite/resource-scope.js';
 import { delegatedRunText } from './delegated-run-result.js';
+import { durableTaskSqlClause } from './task-visibility.js';
 
 export type TaskExecutionSource = 'chat' | 'cli' | 'cron' | 'channel' | 'api';
 export type TaskUiLocale = 'en' | 'zh';
 export type TaskAggregate = Task;
 
-type TaskListQuery = { resourceRestriction?: ResourceRestriction; search?: string; phase?: TaskPhase; excludeClosed?: boolean; priority?: TaskPriority; projectId?: string; limit?: number; offset?: number; order?: 'recent' | 'board' };
+type TaskListQuery = { resourceRestriction?: ResourceRestriction; search?: string; phase?: TaskPhase; excludeClosed?: boolean; excludeEphemeral?: boolean; priority?: TaskPriority; projectId?: string; limit?: number; offset?: number; order?: 'recent' | 'board' };
 
 function taskListFilter(input: TaskListQuery): { where: string; params: Array<string | number> } {
   const clauses: string[] = [];
@@ -34,6 +35,7 @@ function taskListFilter(input: TaskListQuery): { where: string; params: Array<st
     params.push(...restriction.params);
   }
   if (input.excludeClosed) clauses.push("phase != 'closed'");
+  if (input.excludeEphemeral) clauses.push(durableTaskSqlClause('tasks'));
   for (const [column, value] of [['phase', input.phase], ['priority', input.priority], ['project_id', input.projectId]]) {
     if (value) { clauses.push(`${column} = ?`); params.push(value); }
   }

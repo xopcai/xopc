@@ -9,6 +9,7 @@ import { findUnconfirmedToolEffect, RECOVERY_READ_TOOLS } from '../agent/orchest
 import { runInIndependentAgentExecution } from '../agent/independent-execution.js';
 import { TaskModelPreflightError } from '../agent/models/turn-candidates.js';
 import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
+import { EPHEMERAL_PROMOTE_AFTER_MS, promoteEphemeralTaskToDurable } from './task-visibility.js';
 
 const log = createLogger('TaskRunDispatcher');
 const LEASE_MS = 60_000;
@@ -132,10 +133,19 @@ export class TaskRunDispatcher {
             continue;
           }
           this.#activeRunIds.add(run.id);
+          const runStartedAt = Date.now();
+          let promotedForDuration = false;
           const heartbeat = setInterval(() => {
             if (!this.#runs.heartbeat({ runId: run.id, owner: workerId, leaseMs: LEASE_MS })) {
               clearInterval(heartbeat);
               this.#heartbeats.delete(heartbeat);
+              return;
+            }
+            if (!promotedForDuration && Date.now() - runStartedAt >= EPHEMERAL_PROMOTE_AFTER_MS) {
+              promotedForDuration = true;
+              try {
+                promoteEphemeralTaskToDurable(run.taskId, 'long_running');
+              } catch { /* Non-fatal if task was closed concurrently. */ }
             }
           }, HEARTBEAT_MS);
           heartbeat.unref?.();

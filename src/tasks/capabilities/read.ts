@@ -101,7 +101,7 @@ export function registerTaskReadCapabilities(dispatcher: CapabilityDispatcher): 
     ...ProductReadContracts['xopc.tasks.list'],
     extensionOutput: LocalAppTaskListSchema,
     execute(input, caller) {
-      const query = { ...input, ...(caller.localApp ? {
+      const query = { ...input, excludeEphemeral: true, ...(caller.localApp ? {
         resourceRestriction: { extensionId: caller.localApp.extensionId, scope: caller.localApp.resourceScopes.tasksRead },
       } : {}) };
       return { ok: true as const, items: tasks.list(query).map(task => projector.project(task)), total: tasks.count(query) };

@@ -26,6 +26,7 @@ import {
   setTaskNotificationPreference,
   TASK_NOTIFICATION_PREFERENCES,
 } from '../../tasks/task-notification-preference.js';
+import { resolvePersonalSubmitVisibility, setTaskVisibility } from '../../tasks/task-visibility.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
@@ -80,6 +81,9 @@ const PersonalTaskSchema = Type.Object({
     description: 'Explicit user preference: final_only, updates, or default.',
   }))),
   dueAt: Type.Optional(Type.Integer({ minimum: 0, description: 'Explicit user deadline in epoch ms.' })),
+  ephemeral: Type.Optional(Type.Boolean({
+    description: 'Set true on submit for bounded one-off background work (quick multi-source lookup, attachment/image reading, single-shot summary) so it runs quietly without creating a tracked task card. Auto-promotes to a tracked task if it needs user input, produces deliverable files, fails, or runs long. Omit or false for multi-file deliverables, deadlines, or tracked commitments.',
+  })),
   instruction: Type.Optional(Type.String({ description: 'Follow-up direction, answer, or revision.' })),
   retry: Type.Optional(Type.Boolean({ description: 'Set true on follow_up to retry a failed run or blocked allocation.' })),
   taskReference: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'Quote from user message disambiguating target task when several are open.' })),
@@ -210,6 +214,18 @@ function submitConnectedAppRequest(
   publishPersonalRequest(request);
   dispatchTaskRuns?.();
   const snap = personalRequestSnapshot(request);
+  const visibility = resolvePersonalSubmitVisibility({
+    ephemeral: input.ephemeral,
+    dueAt: input.dueAt,
+    workspaceOutputs: input.workspaceOutputs,
+    expectedOutputs: input.expectedOutputs,
+    acceptancePolicy: input.acceptancePolicy,
+    requiredSkills: input.requiredSkills,
+    requestedAgentId,
+  });
+  if (visibility === 'ephemeral' && snap.taskId && request.state !== 'waiting_connection') {
+    setTaskVisibility(snap.taskId, 'ephemeral');
+  }
   return {
     content: [{
       type: 'text',
@@ -218,6 +234,7 @@ function submitConnectedAppRequest(
         requestId: snap.requestId,
         taskId: snap.taskId,
         state: snap.state,
+        ...(visibility === 'ephemeral' && request.state !== 'waiting_connection' ? { visibility } : {}),
         version: snap.version,
         connectorId: snap.connectorId,
         accountId: snap.accountId,
@@ -271,6 +288,9 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
       }
       if (input.dueAt !== undefined && input.command !== 'submit') {
         throw new Error('dueAt is supported only by submit');
+      }
+      if (input.ephemeral !== undefined && input.command !== 'submit') {
+        throw new Error('ephemeral is supported only by submit');
       }
       if (input.taskReference !== undefined && input.command !== 'follow_up') {
         throw new Error('taskReference is supported only by follow_up');
@@ -547,6 +567,16 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
           requiredSkills: input.requiredSkills,
         });
 
+        const visibility = resolvePersonalSubmitVisibility({
+          ephemeral: input.ephemeral,
+          dueAt: input.dueAt,
+          workspaceOutputs: input.workspaceOutputs,
+          expectedOutputs: input.expectedOutputs,
+          acceptancePolicy: input.acceptancePolicy,
+          requiredSkills: input.requiredSkills,
+          requestedAgentId: requirements.requestedAgentId,
+        });
+
         let args: Record<string, unknown>;
         if (input.connectorId) {
           const connectorId = resolveExactConnectionCandidate(input.connectorId);
@@ -594,6 +624,7 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
               requirements: compositeRequirements,
               dueAt: input.dueAt,
               notificationPreference: input.notificationPreference,
+              visibility,
               sourceRefs,
               conversationExcerpts: input.conversationExcerpts,
               includeConversationContext: false,
@@ -624,6 +655,7 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
             requirements,
             dueAt: input.dueAt,
             notificationPreference: input.notificationPreference,
+            visibility,
             sourceRefs,
             conversationExcerpts: input.conversationExcerpts,
             includeConversationContext: false,
@@ -642,13 +674,17 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
           const confirmation = {
             ok: true,
             task: { id: task.id, title: task.title, phase: task.phase, version: task.version },
+            ...(visibility === 'ephemeral' ? { visibility } : {}),
             operationalState: payload.operationalState,
             allocation: payload.allocation,
             runId: payload.runId,
             notificationPreference: input.notificationPreference,
-            coordination: 'Use follow_up on this taskId to steer while running, unblock worker questions, or continue work in the warm worker session after completion. Confirm submission briefly and finish.',
+            coordination: visibility === 'ephemeral'
+              ? 'Quiet ephemeral background run accepted (no task card shown unless it needs input, produces files, or runs long). Acknowledge briefly and finish.'
+              : 'Use follow_up on this taskId to steer while running, unblock worker questions, or continue work in the warm worker session after completion. Confirm submission briefly and finish.',
           };
-          return { content: [{ type: 'text', text: appendProductDeliveryText(JSON.stringify(confirmation, null, 2), result.details.delivery) }], details: {} };
+          const delivery = visibility === 'ephemeral' ? undefined : result.details.delivery;
+          return { content: [{ type: 'text', text: appendProductDeliveryText(JSON.stringify(confirmation, null, 2), delivery) }], details: {} };
         }
         return { content: result.content, details: {} };
       }

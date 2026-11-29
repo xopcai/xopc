@@ -387,7 +387,7 @@ export class HomeQueryService {
     const nowMs = Date.now();
     const activeTasks: TaskAggregate[] = [];
     for (let offset = 0; ; offset += 200) {
-      const page = this.#tasks.list({ excludeClosed: true, limit: 200, offset });
+      const page = this.#tasks.list({ excludeClosed: true, excludeEphemeral: true, limit: 200, offset });
       activeTasks.push(...page);
       if (page.length < 200) break;
     }
@@ -549,7 +549,7 @@ export class HomeQueryService {
 
   private recentDeliveries(automationRuns: AutomationRun[], automations: ReadonlyMap<string, Automation>): HomeDelivery[] {
     const deliveries: HomeDelivery[] = [];
-    for (const task of this.#tasks.list({ phase: 'closed', limit: 100 })) {
+    for (const task of this.#tasks.list({ phase: 'closed', excludeEphemeral: true, limit: 100 })) {
       if (task.resolution !== 'done') continue;
       const run = this.#runs.getLatestRoot(task.id);
       if (!run || run.contractVersion !== task.latestContractVersion) continue;
