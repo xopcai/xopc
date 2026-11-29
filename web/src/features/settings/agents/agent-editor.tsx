@@ -49,7 +49,7 @@ type AgentPanel = 'overview' | 'runtime' | 'profile' | 'capabilities' | 'work';
 type CapabilityPanel = 'specialties' | 'models' | 'tools';
 type WorkPanel = 'directory' | 'instructions' | 'tools' | 'runtime';
 
-const INTENTS: ModelIntent[] = ['fast', 'reasoning', 'coding', 'review', 'vision', 'understanding'];
+const SPECIALIST_INTENTS: ModelIntent[] = ['reasoning', 'coding', 'review', 'vision', 'understanding'];
 const inputClass = 'w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/15';
 
 function splitList(value: string): string[] {
@@ -152,6 +152,7 @@ export function AgentEditor({
   const dirty = configDirty || (!isExternal && profileFilesDirty) || pendingAvatar !== null;
   const invalidModelOverride = !isExternal && [
     draft.models?.chat,
+    draft.models?.background,
     ...Object.values(draft.models?.intents ?? {}),
     draft.models?.imageUnderstanding,
     draft.models?.imageGeneration,
@@ -663,35 +664,62 @@ export function AgentEditor({
 
           {panel === 'capabilities' && capabilityPanel === 'models' ? (
             <div role="tabpanel" id="agent-capability-panel-models" aria-labelledby="agent-capability-tab-models" className="space-y-6">
-              <SectionTitle title={zh ? '模型路由' : 'Model routing'} description={zh ? '日常对话使用 Chat；固定意图只在对应任务中生效。默认继承全局。' : 'Chat handles normal turns; fixed intents apply only to matching work. Everything inherits by default.'} action={draft.models ? <Button variant="ghost" onClick={() => setDraft({ ...draft, models: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : undefined} />
+              <SectionTitle
+                title={zh ? '模型路由' : 'Model routing'}
+                description={zh ? '围绕主工作、前台快响应、后台省流巡检三层核心角色分配模型；专项意图按需在高级选项中覆盖。' : 'Assign models across three core tiers—primary work, fast foreground, and low-cost background—with optional specialist overrides below.'}
+                action={draft.models ? <Button variant="ghost" onClick={() => setDraft({ ...draft, models: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : undefined}
+              />
               <PhoneModelOverride zh={zh} value={draft.models?.phoneUse} inherited={agent.effective.models.phoneUse} onChange={phoneUse => {
                 const models = { ...(draft.models ?? {}) };
                 if (phoneUse === undefined) delete models.phoneUse; else models.phoneUse = phoneUse;
                 setDraft({ ...draft, models: Object.keys(models).length ? models : undefined });
               }} />
-              <ModelRouteEditor label={messages.editorChatModel} inherited={agent.effective.models.chat} value={draft.models?.chat} zh={zh} onChange={(chat) => {
-                const models = { ...(draft.models ?? {}) };
-                if (chat) models.chat = chat;
-                else delete models.chat;
-                setDraft({ ...draft, models: Object.keys(models).length > 0 ? models : undefined });
-              }} />
-              <AdvancedSection title={zh ? "任务模型路由" : "Task model routing"} summary={zh ? "当前任务路由继续生效；未覆盖的任务继承全局设置。" : "Task routes remain active; unspecified routes inherit global defaults."}>
-                <div>
-                  <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-fg-subtle">{zh ? '固定意图' : 'Fixed intents'}</h4>
-                  <div className="space-y-3">
-                    {INTENTS.map((intent) => (
-                      <ModelRouteEditor
-                        key={intent}
-                        label={intentLabels[intent]}
-                        inherited={agent.effective.models.intents[intent] ?? agent.effective.models.chat}
-                        value={draft.models?.intents?.[intent]}
-                        zh={zh}
-                        allowChatFallback
-                        modelKind={intent === 'vision' ? 'vision' : 'text'}
-                        onChange={(route) => setIntent(intent, route)}
-                      />
-                    ))}
-                  </div>
+              <div>
+                <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-fg-subtle">{zh ? '核心三层角色' : 'Core model tiers'}</h4>
+                <div className="space-y-3">
+                  <ModelRouteEditor label={messages.editorChatModel} inherited={agent.effective.models.chat} value={draft.models?.chat} zh={zh} onChange={(chat) => {
+                    const models = { ...(draft.models ?? {}) };
+                    if (chat) models.chat = chat;
+                    else delete models.chat;
+                    setDraft({ ...draft, models: Object.keys(models).length > 0 ? models : undefined });
+                  }} />
+                  <ModelRouteEditor
+                    label={intentLabels.fast}
+                    inherited={agent.effective.models.intents.fast ?? agent.effective.models.chat}
+                    value={draft.models?.intents?.fast}
+                    zh={zh}
+                    allowChatFallback
+                    onChange={(route) => setIntent('fast', route)}
+                  />
+                  <ModelRouteEditor
+                    label={zh ? '后台省流巡检（巡检 / 摘要 / 压缩）' : 'Background (triage / digest / compaction)'}
+                    inherited={agent.effective.models.background ?? agent.effective.models.intents.fast ?? agent.effective.models.chat}
+                    value={draft.models?.background}
+                    zh={zh}
+                    allowChatFallback
+                    onChange={(background) => {
+                      const models = { ...(draft.models ?? {}) };
+                      if (background === undefined) delete models.background;
+                      else models.background = background;
+                      setDraft({ ...draft, models: Object.keys(models).length > 0 ? models : undefined });
+                    }}
+                  />
+                </div>
+              </div>
+              <AdvancedSection title={zh ? '专项任务意图' : 'Specialist task intents'} summary={zh ? '按推理、编程、评审、视觉、画像理解细化覆盖；默认继承全局设置。' : 'Optional overrides for reasoning, coding, review, vision, and understanding; inherits global defaults.'}>
+                <div className="space-y-3">
+                  {SPECIALIST_INTENTS.map((intent) => (
+                    <ModelRouteEditor
+                      key={intent}
+                      label={intentLabels[intent]}
+                      inherited={agent.effective.models.intents[intent] ?? agent.effective.models.chat}
+                      value={draft.models?.intents?.[intent]}
+                      zh={zh}
+                      allowChatFallback
+                      modelKind={intent === 'vision' ? 'vision' : 'text'}
+                      onChange={(route) => setIntent(intent, route)}
+                    />
+                  ))}
                 </div>
               </AdvancedSection>
               <div>

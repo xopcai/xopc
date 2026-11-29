@@ -11,6 +11,7 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskOriginRepository } from '../../../tasks/task-origin-repository.js';
 import { TaskApplicationService } from '../../../tasks/task-application-service.js';
+import { TaskAllocationDispatcher } from '../../../tasks/task-allocation-service.js';
 import { TaskCollaborationDelivery } from '../../../tasks/task-collaboration-delivery.js';
 import { TaskCollaborationRepository } from '../../../tasks/task-collaboration-repository.js';
 import { TaskConversationRepository } from '../../../tasks/task-conversation-repository.js';
@@ -42,15 +43,24 @@ describe('Personal AI durable delegation', () => {
     initializeTestAgentCatalog({ agents: [{ id: agentId }, { id: 'researcher' }] });
     const conversation = createConversation({ agentId, customData: { personalAgent: true } }, '/tmp');
     const dispatchTaskRuns = vi.fn();
+    const skillLookup = () => ({ skills: [{ name: 'research', availableForCurrentAgent: true }] });
     const tool = createPersonalTaskTool({
       getCurrentConversationId: () => conversation.key, getCurrentAgentId: () => agentId,
       dispatchTaskRuns,
-      getAgentSkillAvailability: () => ({ skills: [{ name: 'research', availableForCurrentAgent: true }] }),
+      getAgentSkillAvailability: skillLookup,
     });
-    const input = { command: 'create' as const, agentId: 'researcher', objective: 'Compare these reports',
+    const input = { command: 'submit' as const, requirements: { requestedAgentId: 'researcher' }, objective: 'Compare these reports',
       description: 'Read the complete /workspace/reports/full.pdf and cite the source.',
       requiredSkills: ['research'], idempotencyKey: 'explicit-research-request' };
-    await tool.execute('create', input);
+    await tool.execute('submit', input);
+    await new TaskAllocationDispatcher({
+      context: () => ({
+        ownAgentId: agentId,
+        getAgentSkillAvailability: skillLookup,
+        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
+      }),
+      wake: dispatchTaskRuns,
+    }).drain();
     const tasks = new TaskRepository().list();
     expect(tasks).toHaveLength(1);
     expect(tasks[0]).toMatchObject({ delegateAgentId: 'researcher', phase: 'active' });
@@ -60,7 +70,7 @@ describe('Personal AI durable delegation', () => {
     expect(tasks[0]!.contract!.acceptanceCriteria).toHaveLength(2);
     expect(new TaskOriginRepository().owns(tasks[0]!.id, conversation.key)).toBe(true);
     expect(new TaskOriginRepository().list(conversation.key).items[0]).toMatchObject({ operationalState: 'queued' });
-    expect(dispatchTaskRuns).toHaveBeenCalledOnce();
+    expect(dispatchTaskRuns).toHaveBeenCalled();
 
     await tool.execute('retry', input);
     expect(new TaskRepository().list()).toHaveLength(1);
@@ -85,9 +95,9 @@ describe('Personal AI durable delegation', () => {
     const state = await tool.execute('revision-state', {command:'get',taskId:tasks[0].id,section:'revision'});
     const stateText = (state.content[0] as {text:string}).text;
     expect(JSON.parse(stateText).revisionBaseline).toBeUndefined();
-    expect(stateText).toContain('never invent baseline fields');
-    const direction = await tool.execute('new-direction', {command:'instruct',taskId:tasks[0].id,instruction:'Also retain the original units.'});
-    expect((direction.content[0] as {text:string}).text).toContain('instruction');
+    expect(stateText).toContain('follow_up');
+    const direction = await tool.execute('new-direction', {command:'follow_up',taskId:tasks[0].id,instruction:'Also retain the original units.'});
+    expect((direction.content[0] as {text:string}).text).toContain('updated_allocation');
     expect(new TaskRepository().list()).toHaveLength(1);
 
   });
@@ -126,13 +136,13 @@ describe('Personal AI durable delegation', () => {
     expect(JSON.parse(result.content[0].text)).toMatchObject({
       total: 1, items: [{ id: east, title: 'Budget report', objective: '华东预算及原始单位' }],
     });
-    await expect(other.execute('wrong-chat', { command: 'instruct', taskId: east, instruction: 'Keep original units.' }))
+    await expect(other.execute('wrong-chat', { command: 'follow_up', taskId: east, instruction: 'Keep original units.' }))
       .rejects.toThrow('Task does not belong to this personal conversation');
     insertSessionInput({ id: 'update-east-input', conversationId: conversation.key, clientMessageId: 'update-east',
       requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued',
       content: '给华东预算那份加一条要求，保留原始单位。', origin: { type: 'system', source: 'cli' } });
     claimNextSessionInput(conversation.key, 'update-east-run');
-    const input = { command: 'instruct', taskId: east, instruction: 'Keep original units.' };
+    const input = { command: 'follow_up' as const, taskId: east, instruction: 'Keep original units.' };
     await expect(tool.execute('no-reference', input)).rejects.toThrow('Provide taskReference');
     await expect(tool.execute('ambiguous', { ...input, taskReference: '预算' })).rejects.toThrow('does not identify');
     const south = new TaskOriginRepository().list(conversation.key, 1, { query: '华南预算' }).items[0].id;
@@ -163,7 +173,14 @@ describe('Personal AI durable delegation', () => {
       idempotencyKey: 'close-old-task', command: { type: 'close', resolution: 'cancelled' } }).ok).toBe(true);
 
     const title = '调研最近有趣的新闻并用简体中文简要汇总';
-    await tool.execute('news-task', { command: 'create', agentId: 'researcher', objective: title, description: '附可靠来源和发布日期。' });
+    await tool.execute('news-task', { command: 'submit', requirements: { requestedAgentId: 'researcher' }, objective: title, description: '附可靠来源和发布日期。' });
+    await new TaskAllocationDispatcher({
+      context: () => ({
+        ownAgentId: agentId,
+        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
+      }),
+      wake: vi.fn(),
+    }).drain();
     const [{ id: taskId }] = tasks.list(conversation.key, 1).items;
     const run = new TaskRunRepository().getActiveRoot(taskId)!;
     const worker = createConversation({ agentId: 'researcher' }, '/tmp');
@@ -173,7 +190,7 @@ describe('Personal AI durable delegation', () => {
       requestedDelivery: 'next', effectiveDelivery: 'next', status: 'queued', content, origin: { type: 'system', source: 'cli' } });
     claimNextSessionInput(conversation.key, 'news-follow-up-run');
     const instruction = '只查科技和 AI 方面的有趣新闻。';
-    await tool.execute('focus-news', { command: 'instruct', taskId, instruction, taskReference });
+    await tool.execute('focus-news', { command: 'follow_up', taskId, instruction, taskReference });
 
     const delivery = vi.fn(async () => true);
     expect(await new TaskCollaborationDelivery().drain(delivery)).toBe(1);

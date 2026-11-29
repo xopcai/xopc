@@ -181,3 +181,21 @@ it('restores each main tab and capability/work subtab scroll position independen
   await click(tab('工作目录'));
   expect(main.scrollTop).toBe(40);
 });
+
+it('exposes core 3-tier model roles up front and groups specialist intents under advanced options', async () => {
+  const m = messages('zh').agentsSettings;
+  await click(tab('能力'));
+  await click(tab('模型'));
+  const modelsPanel = container.querySelector('#agent-capability-panel-models')!;
+  expect(modelsPanel.textContent).toContain('核心三层角色');
+  expect(modelsPanel.textContent).toContain(m.editorChatModel);
+  expect(modelsPanel.textContent).toContain(m.editorIntentFast);
+  expect(modelsPanel.textContent).toContain('后台省流巡检（巡检 / 摘要 / 压缩）');
+  const advanced = modelsPanel.querySelector('details')!;
+  expect(advanced.open).toBe(false);
+  expect(advanced.querySelector('summary')?.textContent).toContain('专项任务意图');
+  expect(advanced.textContent).toContain(m.editorIntentReasoning);
+  expect(advanced.textContent).toContain(m.editorIntentCoding);
+  expect(advanced.textContent).toContain(m.editorIntentReview);
+  expect(advanced.textContent).not.toContain(m.editorIntentFast);
+});

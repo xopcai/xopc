@@ -248,7 +248,7 @@ describe('background task result delivery', () => {
     const board = new TaskCollaborationRepository();
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key,
       getCurrentAgentId: () => personalAgentId('local-owner') });
-    await tool.execute('final-only', { command: 'notifications', taskId, notificationPreference: 'final_only' });
+    await tool.execute('final-only', { command: 'follow_up', taskId, notificationPreference: 'final_only' });
     expect(getTaskNotificationPreference(taskId, main.key)).toBe('final_only');
     board.append({ taskId, taskRunId: runId, authorKind: 'worker_agent', authorId: 'worker',
       kind: 'progress', body: 'Routine progress', idempotencyKey: 'routine' });
@@ -377,13 +377,15 @@ describe('background task result delivery', () => {
     expect(resultReader.listPersonalResults(main.key).items[0].baselineVersion).toBe(resultReferenceVersion(delivery));
     expect(new TaskReadModelProjector().get(taskId)?.allowedCommands).toContain('revise');
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key, getCurrentAgentId: () => personalAgentId('local-owner') });
-    const conflict = await tool.execute('revision-conflict', { command: 'revise', taskId, instruction: 'Change blue', baselineResultId: delivery.deliveryId, baselineVersion: '1', expectedVersion: new TaskRepository().require(taskId).version });
-    const recovery = JSON.parse(conflict.content[0].type === 'text' ? conflict.content[0].text : 'null');
-    expect(recovery).toMatchObject({ ok: false, reason: 'conflict', revisionBaseline: { resultId: delivery.deliveryId, baselineVersion: resultReferenceVersion(delivery) } });
     const input = { taskId, conversationId: main.key, baselineResultId: delivery.deliveryId,
       baselineVersion: resultReferenceVersion(delivery), expectedVersion: new TaskRepository().require(taskId).version,
       instruction: 'Change the sunset to blue. Retain the rest.', idempotencyKey: 'blue-revision' };
     const service = new TaskApplicationService();
+    expect(service.reviseCompleted({ ...input, baselineVersion: '1', idempotencyKey: 'conflict-1' })).toMatchObject({
+      ok: false, reason: 'conflict', model: expect.objectContaining({
+        revisionBaseline: expect.objectContaining({ resultId: delivery.deliveryId, baselineVersion: resultReferenceVersion(delivery) }),
+      }),
+    });
     expect(service.reviseCompleted({ ...input, supersedesEntryIds: [delivery.deliveryId] })).toMatchObject({ ok: false, reason: 'invalid_reference' });
     expect(service.reviseCompleted({ ...input, baselineVersion: 'wrong' })).toMatchObject({ ok: false, reason: 'conflict' });
     expect(db.prepare('SELECT count(*) AS n FROM task_work_revisions').get()).toMatchObject({ n: 0 });

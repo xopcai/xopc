@@ -62,20 +62,8 @@ export async function coordinatePersonalRequest(
   coordinateTask: (taskId: string, instruction?: string) => Promise<AgentToolResult<Record<string, never>>>,
 ): Promise<AgentToolResult<Record<string, never>>> {
   const { conversationId } = request;
-  const isFollowUp = input.command === 'instruct' || input.command === 'follow_up';
-  if (input.timeRange !== undefined && !isFollowUp) {
-    throw new Error('timeRange is supported only on instruct or follow_up for a connected-app request');
-  }
-  if (input.command === 'notifications') {
-    if (!input.notificationPreference) throw new Error('notificationPreference is required');
-    if (readCurrentTranscriptId(getSqliteDatabase(), conversationId) !== request.transcriptId) throw new Error('SESSION_CHANGED');
-    if (request.taskId) {
-      setTaskNotificationPreference(request.taskId, conversationId, input.notificationPreference);
-      return result(compactSnapshot(request));
-    }
-    return result(compactSnapshot(updatePersonalRequest(request, { parameters: {
-      ...request.parameters, notificationPreference: input.notificationPreference,
-    } })));
+  if (input.timeRange !== undefined && input.command !== 'follow_up') {
+    throw new Error('timeRange is supported only on follow_up for a connected-app request');
   }
   if (input.command === 'cancel') {
     if (['completed', 'failed'].includes(personalRequestSnapshot(request).state)) return result(compactSnapshot(request));
@@ -87,41 +75,48 @@ export async function coordinatePersonalRequest(
   if (input.command === 'get' && !request.taskId) {
     return result({ ok: true, ...compactSnapshot(request), objective: request.objective });
   }
-  if (isFollowUp && input.timeRange) assertPersonalRequestTimeRange(input.timeRange);
-  if ((isFollowUp || input.command === 'answer') && !input.instruction?.trim()) throw new Error('instruction is required');
-  const instruction = isFollowUp && input.timeRange
-    ? `${input.instruction}\n\nUpdated absolute query range: ${JSON.stringify(input.timeRange)}` : input.instruction;
-  if (input.command === 'answer' || isFollowUp) {
-    if (input.command !== 'follow_up' && ['completed', 'failed', 'cancelled'].includes(personalRequestSnapshot(request).state)) throw new Error('Request is no longer active');
-    if (input.command === 'follow_up' && personalRequestSnapshot(request).state === 'cancelled') throw new Error('Request is cancelled');
+  if (input.command === 'follow_up') {
     if (readCurrentTranscriptId(getSqliteDatabase(), conversationId) !== request.transcriptId) throw new Error('SESSION_CHANGED');
-    if (!request.taskId && isFollowUp && request.state === 'waiting_connection') {
-      const addition = `\n\nSupplemental requirement:\n${instruction!.trim()}`;
-      if (!request.objective.endsWith(addition)) runSqliteWriteTransaction(() => {
+    if (personalRequestSnapshot(request).state === 'cancelled') throw new Error('Request is cancelled');
+    if (input.timeRange) assertPersonalRequestTimeRange(input.timeRange);
+    if (!input.instruction?.trim() && input.notificationPreference) {
+      if (request.taskId) {
+        setTaskNotificationPreference(request.taskId, conversationId, input.notificationPreference);
+        return result({ ok: true, ...compactSnapshot(request) });
+      }
+      return result({ ok: true, ...compactSnapshot(updatePersonalRequest(request, { parameters: {
+        ...request.parameters, notificationPreference: input.notificationPreference,
+      } })) });
+    }
+    if (!input.instruction?.trim()) throw new Error('instruction is required');
+    const instruction = input.timeRange
+      ? `${input.instruction}\n\nUpdated absolute query range: ${JSON.stringify(input.timeRange)}` : input.instruction;
+    if (!request.taskId && request.state === 'waiting_connection') {
+      const addition = `\n\nSupplemental requirement:\n${instruction.trim()}`;
+      if (!request.objective.endsWith(addition) || input.notificationPreference) runSqliteWriteTransaction(() => {
         const wait = getActiveConnectionWait(conversationId);
         if (wait?.id !== request.connectionWaitId) throw new Error('Connection objective changed');
-        reviseCurrentConnectionObjective(conversationId, request.objective + addition);
+        const nextObjective = request.objective.endsWith(addition) ? request.objective : request.objective + addition;
+        reviseCurrentConnectionObjective(conversationId, nextObjective);
         const revised = getActiveConnectionWait(conversationId)!;
         updateConnectionWait({ ...revised, checkpoint: { ...revised.checkpoint, timeRange: input.timeRange ?? request.parameters.timeRange } }, revised.version);
-        updatePersonalRequest(request, { objective: request.objective + addition, parameters: { ...request.parameters, ...(input.timeRange ? { timeRange: input.timeRange } : {}) } });
+        updatePersonalRequest(request, {
+          objective: nextObjective,
+          parameters: {
+            ...request.parameters,
+            ...(input.timeRange ? { timeRange: input.timeRange } : {}),
+            ...(input.notificationPreference ? { notificationPreference: input.notificationPreference } : {}),
+          },
+        });
       });
       return result({ ok: true, ...compactSnapshot(getPersonalRequest(request.requestId)!), instructionStatus: 'saved',
         guidance: 'Account authorization is still required. The existing Request will create its Task with this requirement after authorization.' });
     }
   }
   if (!request.taskId) throw new Error('No Task yet; complete account authorization in the main connection UI');
-  const coordinated = await coordinateTask(request.taskId, instruction);
+  const coordinated = await coordinateTask(request.taskId, input.instruction);
   if (input.command === 'get') {
     return result({ ...JSON.parse((coordinated.content[0] as { text: string }).text), ...compactSnapshot(request) });
-  }
-  if (isFollowUp && input.timeRange && JSON.parse((coordinated.content[0] as { text: string }).text).ok === true) {
-    runSqliteWriteTransaction(() => {
-      const current = getPersonalRequest(request.requestId)!;
-      updatePersonalRequest(current, { parameters: { ...current.parameters, timeRange: input.timeRange } });
-      const wait = getActiveConnectionWait(conversationId);
-      if (wait && wait.id === current.connectionWaitId) updateConnectionWait({ ...wait,
-        checkpoint: { ...wait.checkpoint, timeRange: input.timeRange } }, wait.version);
-    });
   }
   return coordinated;
 }

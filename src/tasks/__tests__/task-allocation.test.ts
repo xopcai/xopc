@@ -462,11 +462,11 @@ describe('background task allocation', () => {
     expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'blocked', reasonCode: 'source_reference_unavailable' });
     expect(new TaskRunRepository().getActiveRoot(task.id)).toBeUndefined();
 
-    await tool.execute('direction', { command: 'instruct', taskId: task.id, instruction: 'Keep waiting for the source' });
+    await tool.execute('direction', { command: 'follow_up', taskId: task.id, instruction: 'Keep waiting for the source' });
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('blocked');
     new NotesStore().addNote({ id: 'replacement', kind: 'thought', status: 'inbox', markdown: 'Replacement source',
       createdAt: 1, updatedAt: 2, capturedVia: 'text' } as never);
-    const retry = await tool.execute('replace-source', { command: 'retry_allocation', taskId: task.id,
+    const retry = await tool.execute('replace-source', { command: 'follow_up', taskId: task.id,
       sourceRefs: [{ kind: 'note', sourceId: 'replacement', expectedVersion: '2' }] });
     expect(JSON.parse(retry.content[0].text)).toMatchObject({ ok: true, taskId: task.id });
     await dispatcher().drain();
@@ -561,7 +561,7 @@ describe('background task allocation', () => {
     expect(new TaskRunRepository().getActiveRoot(task.id)).toBeUndefined();
     ready = true;
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner') });
-    await tool.execute('retry', { command: 'retry_allocation', taskId: task.id });
+    await tool.execute('retry', { command: 'follow_up', taskId: task.id, retry: true });
     await new TaskAllocationDispatcher({ context: executionContext, decide, planner, wake: vi.fn() }).drain();
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('assigned');
     ready = false;
@@ -765,10 +765,9 @@ describe('background task allocation', () => {
     addSecondAnalyst();
     const task = submit();
     await new TaskAllocationDispatcher({ context, wake: vi.fn(), decide: async () => ({ kind: 'needs_input', question: 'Which period?' }) }).drain();
-    const question = new TaskCollaborationRepository().recent(task.id, undefined, 10).find(entry => entry.kind === 'question')!;
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
-    await tool.execute('answer-period', { command: 'answer', taskId: task.id, questionId: question.id, instruction: 'January through March' });
+    await tool.execute('answer-period', { command: 'follow_up', taskId: task.id, instruction: 'January through March' });
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('pending');
     await dispatcher().drain();
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('assigned');
@@ -908,11 +907,8 @@ describe('background task allocation', () => {
     expect(read.waits[0].reason).toBe(fullQuestion);
     expect(read.runs[0].id).toBe(run.id);
     expect(read.conversation).toBeDefined();
-    const first = JSON.parse((await personal.execute('entry', { command: 'entry', taskId: task.id, entryId: question.id })).content[0].text);
-    const second = JSON.parse((await personal.execute('entry-next', { command: 'entry', taskId: task.id,
-      entryId: question.id, bodyOffset: first.nextBodyOffset })).content[0].text);
-    expect(first.entry.body + second.entry.body).toBe(fullQuestion);
-    const answerInput = { command: 'answer' as const, taskId: task.id, questionId: question.id,
+    expect(board.get(question.id)?.body).toBe(fullQuestion);
+    const answerInput = { command: 'follow_up' as const, taskId: task.id,
       instruction: 'Use the supplied currency CNY', idempotencyKey: 'answer-key' };
     await personal.execute('answer', answerInput);
     await personal.execute('answer-replay', answerInput);
@@ -932,7 +928,7 @@ describe('background task allocation', () => {
     expect(board.get(answer.id)?.deliveryStatus).toBe('confirmed');
     expect(board.coordination(task.id).filter(entry => entry.kind === 'ack')).toHaveLength(1);
     expect(board.pendingMainUpdates().some(item => item.entry.kind === 'ack')).toBe(true);
-    await personal.execute('instruct', { command: 'instruct', taskId: task.id,
+    await personal.execute('instruct', { command: 'follow_up', taskId: task.id,
       instruction: 'Double all displayed amounts', idempotencyKey: 'new-direction' });
     const instruction = board.latest(task.id)!;
     const submitDelivery = vi.fn(async () => true);
@@ -949,14 +945,11 @@ describe('background task allocation', () => {
       authorKind: 'worker_agent', authorId: 'analyst', body: `Later step ${index}`, idempotencyKey: `later-${index}` });
     expect(buildTaskExecutionDirective(worker.key)).toContain(instruction.body);
     expect(buildTaskExecutionDirective(worker.key)).toContain(answer.body);
-    const page = JSON.parse((await personal.execute('board-page', { command: 'collaboration', taskId: task.id, limit: 2 })).content[0].text);
-    const next = JSON.parse((await personal.execute('board-next', { command: 'collaboration', taskId: task.id,
-      limit: 2, afterSequence: page.nextAfterSequence })).content[0].text);
-    expect(next.items[0].sequence).toBeGreaterThan(page.items.at(-1).sequence);
+    const page = board.list(task.id, 0, 2);
+    const next = board.list(task.id, page.at(-1)!.sequence, 2);
+    expect(next[0].sequence).toBeGreaterThan(page.at(-1)!.sequence);
     const unrelated = new TaskRepository().create({ title: 'Other', objective: 'Other' });
-    await expect(personal.execute('cross-task', { command: 'entry', taskId: task.id,
-      entryId: board.append({ taskId: unrelated.id, authorKind: 'system', authorId: 'test', kind: 'question',
-        body: 'Private question', idempotencyKey: 'private' }).id })).rejects.toThrow(/does not belong/);
+    await expect(personal.execute('cross-task', { command: 'get', taskId: unrelated.id })).rejects.toThrow(/does not belong/);
     expect(new TaskRunRepository().listByTask(task.id)).toHaveLength(1);
     expect(new TaskRunRepository().listByTask(task.id)[0].id).toBe(run.id);
   });

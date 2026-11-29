@@ -160,11 +160,10 @@ describe('Personal result continuity', () => {
     } finally { clock.mockRestore(); }
     claimNextSessionInput(prior.conversationId, 'follow-up-run');
 
-    const response = await tool.execute('continue', { command: 'instruct', taskId: prior.taskId,
+    const response = await tool.execute('continue', { command: 'follow_up', taskId: prior.taskId,
       taskReference: 'the previous one', instruction: 'Extend the scope to the full quarter.' });
     expect(JSON.parse((response.content[0] as { text: string }).text)).toMatchObject({
-      ok: false, reason: 'revision_required', taskId: prior.taskId,
-      revisionBaseline: { resultId: prior.resultId },
+      ok: true, taskId: prior.taskId,
     });
   });
 

@@ -14,6 +14,8 @@ import { SessionHydrator } from '../../agent/session/session-hydrator.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../agent-catalog/service.js';
+import { normalizeSpecialistRequirements } from '../../agent-matching/schema.js';
+import { matchSpecialists } from '../../agent-matching/service.js';
 import { AgentToolsFactory } from '../../agent/tools/factory.js';
 import { createPersonalTaskTool } from '../../agent/tools/personal-task-tool.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
@@ -123,18 +125,16 @@ describe('personal Agent identity', () => {
       repository.create({ id: 'researcher', profile: { name: 'Research Assistant' },
         toolAllowlist: ['web_search'], tools: { web_fetch: { mode: 'deny' } } }, { ready: true });
       repository.create({ id: 'coder', profile: { name: 'Coding Expert' }, toolAllowlist: ['exec_command'] }, { ready: true });
-      const agentsResult = await createPersonalTaskTool({
-        getCurrentConversationId: () => conversationId,
-        getCurrentAgentId: () => agentId,
-      }).execute('list-agents', { command: 'match' }, undefined, undefined as never);
-      const candidates = JSON.parse(agentsResult.content[0]!.text as string).candidates as Array<{ id: string; availableTools: string[] }>;
+      const candidates = matchSpecialists(
+        normalizeSpecialistRequirements({ version: 1, summary: 'Specialist discovery' }),
+        { ownAgentId: agentId },
+      ).candidates;
       expect(candidates.find(candidate => candidate.id === 'researcher')?.availableTools).toContain('web_search');
       expect(candidates.find(candidate => candidate.id === 'researcher')?.availableTools).not.toContain('web_fetch');
-      const filtered = await createPersonalTaskTool({
-        getCurrentConversationId: () => conversationId,
-        getCurrentAgentId: () => agentId,
-      }).execute('find-code-agent', { command: 'match', requiredTools: ['exec_command'] }, undefined, undefined as never);
-      const codeCandidates = JSON.parse(filtered.content[0]!.text as string).candidates as Array<{ id: string }>;
+      const codeCandidates = matchSpecialists(
+        normalizeSpecialistRequirements({ version: 1, summary: 'Find code agent', requiredTools: ['exec_command'] }),
+        { ownAgentId: agentId },
+      ).candidates;
       expect(codeCandidates.map(candidate => candidate.id)).toContain('coder');
       expect(codeCandidates.find(candidate => candidate.id === 'researcher')).toMatchObject({ eligibility: 'blocked' });
       expect(await updatePersonalProfileRecord('local-owner', 999, '阿沐', 'spark')).toBeNull();

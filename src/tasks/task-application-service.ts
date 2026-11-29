@@ -320,7 +320,7 @@ export class TaskApplicationService {
   followUp(input: {
     taskId: string;
     conversationId: string;
-    instruction: string;
+    instruction?: string;
     idempotencyKey: string;
     sourceRefs?: TurnContextRef[];
     requestedAgentId?: string;
@@ -331,8 +331,8 @@ export class TaskApplicationService {
     if (!task || !new TaskOriginRepository().owns(task.id, input.conversationId)) {
       return { ok: false, reason: 'not_found' };
     }
-    const instruction = input.instruction.trim();
-    if (!instruction || instruction.length > 8000 || !input.idempotencyKey.trim()) {
+    const instruction = input.instruction?.trim() ?? '';
+    if ((!instruction && !input.sourceRefs?.length) || instruction.length > 8000 || !input.idempotencyKey.trim()) {
       throw new Error('Follow-up requires a bounded instruction and idempotency key');
     }
     const hash = requestHash(input);
@@ -382,7 +382,7 @@ export class TaskApplicationService {
 
       // 1. Active waits: respect non-bypassable host gates; auto-unblock collaboration/input/paused/decision waits.
       let appendedBoardEntry = false;
-      if (waits.length > 0) {
+      if (waits.length > 0 && instruction) {
         const gateWaits = waits.filter(
           w => w.condition.type === 'connection' || w.kind === 'approval' || w.kind === 'dependency',
         );
@@ -404,16 +404,20 @@ export class TaskApplicationService {
         }
 
         const questionWait = resolvableWaits.find(w => typeof w.condition.collaborationEntryId === 'string');
-        board.append({
+        const activeSession = conversations.getActiveSession(task.id);
+        const savedEntry = board.append({
           taskId: task.id,
           authorKind: 'main_agent',
           authorId: input.conversationId,
           kind: questionWait ? 'answer' : 'instruction',
           body: instruction,
           ...(questionWait ? { causationId: String(questionWait.condition.collaborationEntryId) } : {}),
-          deliverToWorker: false,
+          deliverToWorker: true,
           idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
         });
+        if (activeSession && gateWaits.length === 0) {
+          board.markDelivered(savedEntry.id, activeSession.conversationId, activeSession.assignmentEpoch);
+        }
         appendedBoardEntry = true;
 
         for (const wait of resolvableWaits) {
@@ -441,6 +445,9 @@ export class TaskApplicationService {
         if (request && input.timeRange) {
           updatePersonalRequest(request, { parameters: { ...request.parameters, timeRange: input.timeRange } });
         }
+        if (gateWaits.length > 0) {
+          return recordOutcome('saved_while_waiting_authorization', activeRun?.id, activeRun?.conversationId);
+        }
         if (activeRun) {
           enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: task.version, changedFields: ['runs', 'attention'], actor });
           return recordOutcome('unblocked_and_resumed', activeRun.id, activeRun.conversationId);
@@ -449,6 +456,7 @@ export class TaskApplicationService {
 
       // 2. Running / Queued / Verifying: steer the live Worker directly.
       if (activeRun) {
+        if (!instruction) throw new Error('Follow-up on a running Task requires an instruction');
         board.append({
           taskId: task.id,
           authorKind: 'main_agent',
@@ -466,30 +474,39 @@ export class TaskApplicationService {
 
       // 3. Unstarted / Allocating: merge into brief and reset allocation so router sees latest instruction & sources.
       if (!latestRun) {
-        if (!appendedBoardEntry) {
-          board.append({
-            taskId: task.id,
-            authorKind: 'main_agent',
-            authorId: input.conversationId,
-            kind: 'instruction',
-            body: instruction,
-            deliverToWorker: false,
-            idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
-          });
+        let updated = task;
+        if (instruction) {
+          if (!appendedBoardEntry) {
+            const latestEntry = board.latest(task.id);
+            const routerQuestion = latestEntry?.kind === 'question' && latestEntry.authorId === 'task-router' ? latestEntry : undefined;
+            board.append({
+              taskId: task.id,
+              authorKind: 'main_agent',
+              authorId: input.conversationId,
+              kind: routerQuestion ? 'answer' : 'instruction',
+              body: instruction,
+              ...(routerQuestion ? { causationId: routerQuestion.id } : {}),
+              deliverToWorker: false,
+              idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
+            });
+          }
+          const nextBody = [task.body ?? task.contract?.objective ?? task.title, `## Follow-up instruction\n${instruction}`]
+            .filter(Boolean)
+            .join('\n\n');
+          updated = this.#tasks.update(task.id, { expectedVersion: task.version, body: nextBody }) ?? task;
         }
-        const nextBody = [task.body ?? task.contract?.objective ?? task.title, `## Follow-up instruction\n${instruction}`]
-          .filter(Boolean)
-          .join('\n\n');
-        const updated = this.#tasks.update(task.id, { expectedVersion: task.version, body: nextBody }) ?? task;
         const allocation = new TaskAllocationRepository().get(task.id);
         if (input.sourceRefs?.length) {
           if (allocation?.reason_code === 'source_reference_unavailable') {
             replaceUnresolvedTaskHandoffReferences(task.id, input.sourceRefs);
           } else {
-            captureTaskHandoff(task.id, input.conversationId, nextBody, input.sourceRefs);
+            captureTaskHandoff(task.id, input.conversationId, updated.body ?? task.title, input.sourceRefs);
           }
         }
-        if (allocation) {
+        const missingReplacementSource = allocation?.status === 'blocked'
+          && allocation.reason_code === 'source_reference_unavailable'
+          && !input.sourceRefs?.length;
+        if (allocation && !missingReplacementSource) {
           const existingReqs = JSON.parse(allocation.requirements_json) as Record<string, unknown>;
           const nextReqs = input.requestedAgentId
             ? { ...existingReqs, requestedAgentId: input.requestedAgentId }
@@ -503,6 +520,8 @@ export class TaskApplicationService {
         enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: updated.version, changedFields: ['body', 'contract', 'attention'], actor });
         return recordOutcome('updated_allocation');
       }
+
+      if (!instruction) throw new Error('Follow-up on a completed Task requires an instruction');
 
       // 4. Completed / Review / Ended: Warm Session Continuation (preserve existing Worker session & context).
       if (!appendedBoardEntry) {
