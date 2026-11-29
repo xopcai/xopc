@@ -538,15 +538,6 @@ export function AssistantStepsTimeline({
   const initialKeys = useRef(new Set(blocks.map(activityItemKey)));
   const showRawToolData = useDevViewStore(state => state.showRawToolData);
   const language = useLocaleStore(state => state.language);
-  const groups = showRawToolData
-    ? blocks.map(item => ({ type: 'item' as const, item }))
-    : groupAssistantActivity(blocks);
-  const hasBlocks = blocks.length > 0;
-
-  if (!hasBlocks) {
-    return null;
-  }
-
   const allToolsInTimeline = useMemo(
     () => blocks.filter((b): b is ToolUseContent => b.type === 'tool_use'),
     [blocks],
@@ -555,6 +546,12 @@ export function AssistantStepsTimeline({
     () => (showRawToolData ? new Set<string>() : findSelfHealedRetryIds(allToolsInTimeline)),
     [allToolsInTimeline, showRawToolData],
   );
+
+  if (blocks.length === 0) return null;
+
+  const groups = showRawToolData
+    ? blocks.map(item => ({ type: 'item' as const, item }))
+    : groupAssistantActivity(blocks);
 
   return (
     <div

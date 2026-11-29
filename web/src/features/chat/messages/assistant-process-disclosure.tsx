@@ -81,7 +81,7 @@ export function useAssistantProcessDisclosure({ message, isStreaming, enabled, i
     ? 'bg-danger'
     : isPartial || isStopped
       ? 'bg-warning'
-      : 'bg-emerald-500/80';
+      : 'bg-success-fg/80';
   return {
     contentRef,
     visible,

@@ -214,7 +214,7 @@ export function UserMessageDeliveryAndActions({
           {onDeleteRound && messageIndex != null && !deleteRoundDisabled ? (
             <button
               type="button"
-              className={cn(userMessageFooterAction, 'size-8 px-0 hover:text-red-500 dark:hover:text-red-400')}
+              className={cn(userMessageFooterAction, 'size-8 px-0 hover:text-danger-fg')}
               onClick={onOpenDeleteConfirm}
               title={chatLabels.userMessageDelete}
               aria-label={chatLabels.userMessageDelete}

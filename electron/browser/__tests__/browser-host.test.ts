@@ -20,8 +20,16 @@ vi.mock('electron', async () => {
     webContents = new Contents(); setVisible = vi.fn(); setBounds = vi.fn(); setBackgroundColor = vi.fn();
     constructor(public options: any) { mocks.views.push(this); }
   }
-  return { WebContentsView: View, BrowserWindow: {}, dialog: { showMessageBoxSync: () => mocks.response }, session: { fromPartition: vi.fn(() => mocks.profile) } };
+  return {
+    WebContentsView: View,
+    BrowserWindow: {},
+    dialog: { showMessageBoxSync: () => mocks.response },
+    nativeTheme: { shouldUseDarkColors: false },
+    session: { fromPartition: vi.fn(() => mocks.profile) },
+  };
 });
+vi.mock('../../ipc/system-settings-ipc.js', () => ({ getElectronShellColorScheme: () => 'clay' }));
+import { getShellWindowBackground } from '../../generated/shell-tokens.js';
 import { EmbeddedBrowserHost, registerBrowserIpc } from '../browser-host';
 import { browserHttpUrl, clipBrowserBounds, resolveBrowserInput } from '../url-policy';
 
@@ -38,6 +46,7 @@ describe('native browser host', () => {
     expect(same.id).toBe(a.id); expect(b.id).not.toBe(a.id);
     expect(mocks.views[0].options.webPreferences).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, webviewTag: false });
     expect(mocks.views[0].options.webPreferences.preload).toBeUndefined();
+    expect(mocks.views[0].setBackgroundColor).toHaveBeenCalledWith(getShellWindowBackground('clay', false));
   });
   it('migrates a new-chat tab to its materialized conversation without recreating its native history', () => {
     const host = new EmbeddedBrowserHost(win);

@@ -15,8 +15,8 @@ vi.mock('@/lib/fetch', () => ({
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
 }));
 
-import { AssistantStepsBlock } from '../assistant-steps-block';
-import type { AssistantTurnWorkLogPresentation } from '../assistant-turn-view-model';
+import { AssistantStepsBlock, AssistantStepsTimeline } from '../assistant-steps-block';
+import type { AssistantTurnWorkLogPresentation, AssistantWorkLogItem } from '../assistant-turn-view-model';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { clearToolCallDetailCache } from '@/features/chat/session/session-manager';
 import { useDevViewStore } from '@/stores/dev-view-store';
@@ -110,6 +110,30 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
       );
     });
   }
+
+  it('renders the first timeline activity after an empty render and clears it again', () => {
+    function renderTimeline(blocks: AssistantWorkLogItem[]) {
+      act(() => {
+        root.render(
+          <MemoryRouter>
+            <AssistantStepsTimeline
+              blocks={blocks}
+              toolLabels={toolLabels}
+              stepLabels={{ ...stepLabels, runningActions: clusterLabels }}
+              cardLabels={cardLabels}
+            />
+          </MemoryRouter>,
+        );
+      });
+    }
+
+    renderTimeline([]);
+    expect(container.textContent).toBe('');
+    renderTimeline([{ type: 'text', text: 'Reading the report', segmentId: 'first-activity' }]);
+    expect(container.textContent).toContain('Reading the report');
+    renderTimeline([]);
+    expect(container.textContent).toBe('');
+  });
 
   it('subscribes to tool-output:<runId>:<toolCallId> only when expanded while streaming and unsubscribes on collapse', async () => {
     const convId = 'conv-stream-1';
