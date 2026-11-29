@@ -37,7 +37,7 @@ function fixture() {
   const runtime = { registry: {
     get: (id: string) => state.available && id === state.endpointId ? snapshot() : undefined,
     getTool: (id: string, name: string) => state.available && id === state.endpointId && name === descriptor.name ? tool : undefined,
-  }, targets: { get: () => undefined, resolve: () => undefined, select: () => ({}), hold: () => () => {} },
+  }, targets: { get: () => undefined, getDefaultEndpoint: () => undefined, resolve: () => undefined, select: () => ({}), hold: () => () => {} },
   grants: { find: () => undefined, candidates: () => [] }, invocations: { invoke } } as unknown as EndpointToolRuntime;
   const context = () => ({ conversationId, channel: 'webchat', chatId: 'chat',
     origin: state.origin });

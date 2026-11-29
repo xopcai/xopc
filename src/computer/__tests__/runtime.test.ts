@@ -55,7 +55,7 @@ function fixture(autoApprove = true, flowStore?: ComputerFlowRepository) {
     return { content, invocationId: 'invoke' };
   });
   let toolAvailable = true, executionActor = 'owner';
-  const endpointIdentity = { kind: 'desktop', endpointId: 'endpoint', connectionId: 'epoch-1', principalId: undefined as string | undefined };
+  const endpointIdentity = { kind: 'desktop', endpointId: 'endpoint', connectionId: 'epoch-1', principalId: 'fixture-device' as string | undefined };
   const endpoint = { targets: undefined as EndpointTaskTargetService | undefined, registry: {
     get: (id: string) => id === endpointIdentity.endpointId ? endpointIdentity : undefined, getTool: () => toolAvailable ? ({ revision: 'r1' }) : undefined },
     invocations: { invoke }, uploads: { takeComputerFrame: (id: string) => { const value = frames.get(id); frames.delete(id); return value; } } };
@@ -760,6 +760,10 @@ describe('verified flow lifecycle through the desktop broker', () => {
     f.endpointIdentity.principalId = identity === 'same' ? 'authenticated-device' : identity.startsWith('other') ? 'another-device' : undefined;
     f.endpointIdentity.connectionId = 'epoch-2';
     await expect(f.discover()).rejects.toThrow('COMPUTER_TARGET_OFFLINE');
+    if (identity === 'missing') {
+      expect(() => f.targets.select('owner', f.endpointIdentity.endpointId)).toThrow('TARGET_OFFLINE');
+      return;
+    }
     f.targets.select('owner', f.endpointIdentity.endpointId);
     await f.open(await f.discover());
     const calls = f.fetch.mock.calls.length, inputs = f.driver.perform.mock.calls.length;
@@ -775,7 +779,10 @@ describe('verified flow lifecycle through the desktop broker', () => {
     const store = flowRepository(), f = fixture(true, store), state = nativeNavigation(f);
     await f.open(await f.discover()); await f.runtime.execute('owner', navigationStep);
     const saved = await f.runtime.execute('owner', { op: 'close', saveFlowAs: 'Legacy navigation' });
-    state.reset(); f.endpointIdentity.endpointId = 'reconnected'; f.endpointIdentity.principalId = 'authenticated-device';
+    const [scope] = store.save.mock.calls[0];
+    const [legacyRecord] = store.records.get(scope)!;
+    delete legacyRecord.principalId;
+    state.reset(); f.endpointIdentity.endpointId = 'reconnected';
     f.endpointIdentity.connectionId = 'epoch-2'; f.targets.select('owner', f.endpointIdentity.endpointId);
     await f.open(await f.discover()); const calls = f.fetch.mock.calls.length;
     await expect(f.runtime.execute('owner', { ...navigationStep, flowId: saved.savedFlow!.id })).rejects.toThrow('COMPUTER_FLOW_TARGET_MISMATCH');

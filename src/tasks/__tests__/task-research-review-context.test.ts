@@ -1,7 +1,8 @@
 import type { TaskResearchResult } from '@xopcai/gateway-contract';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../config/agent-profile.js', () => ({ resolveEffectiveAgentConfigForSession: () => ({config:{models:{chat:{primary:'test'}}}}) }));
+vi.mock('../../config/agent-profile.js', () => ({ extractProfileAgentId: () => undefined }));
+vi.mock('../../config/agent-model-intents.js', () => ({ resolveModelRouteForRole: () => ({ primary: 'fixture/model', fallbacks: [] }) }));
 const complete = vi.hoisted(() => vi.fn());
 vi.mock('../task-model-call.js', () => ({ completeTaskModelCall: complete }));
 import { reviewResearchResult } from '../task-research-result.js';
