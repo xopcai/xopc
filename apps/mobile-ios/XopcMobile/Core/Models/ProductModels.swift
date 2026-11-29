@@ -397,6 +397,16 @@ struct TaskRun: Decodable, Identifiable, Sendable {
 }
 
 extension TaskDetailEnvelope {
+    var displayStatus: String {
+        if let status = presentation?.status, !status.isEmpty {
+            return status
+        }
+        if operationalState != "idle", !operationalState.isEmpty {
+            return operationalState
+        }
+        return task.phase == "closed" ? (task.resolution ?? "closed") : task.phase
+    }
+
     var pausedWaitID: String? {
         waits?.first(where: { $0.status == "active" && $0.kind == "paused" })?.id
     }
@@ -442,6 +452,7 @@ struct TaskCriterionCheck: Decodable, Sendable {
 
 struct TaskConversation: Decodable, Sendable {
     let activeConversationId: String?
+    let currentExecutorAgentId: String?
 }
 
 struct ProjectPage: Decodable, Sendable {

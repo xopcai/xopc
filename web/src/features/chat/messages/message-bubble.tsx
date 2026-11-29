@@ -11,8 +11,11 @@ import {
   AssistantMessageActions,
   assistantActionRowHeight,
 } from '@/features/chat/messages/assistant-message-actions';
+import { summarizeToolActivity } from '@/features/chat/messages/assistant-activity-groups';
 import { imageBlockToMessageAttachment } from '@/features/chat/messages/assistant-message-images';
 import { useAssistantProcessDisclosure } from '@/features/chat/messages/assistant-process-disclosure';
+import { getPublicToolExecutionTitle } from '@/features/chat/messages/tool-friendly-title';
+import { getPersonalAmbientActivityStatus } from '@/features/chat/messages/tool-public-target';
 import {
   AssistantSpaceDeliverables,
   ClarificationChoiceSummary,
@@ -178,12 +181,48 @@ export const MessageBubble = memo(function MessageBubble({
   }, [assistantTurnView, message.attachments]);
 
   const processEnabled = isAssistant && !personal && !reasoningHidden && showAssistantWorkLog;
+  const processSummaryText = useMemo(() => {
+    if (!processEnabled || !assistantTurnView || !stepLabels || !clusterLabels) return null;
+    const tools = assistantTurnView.workLog.items.filter(
+      (item): item is Extract<typeof item, { type: 'tool_use' }> => item.type === 'tool_use',
+    );
+    if (tools.length === 0) {
+      return assistantTurnView.workLog.items.some((item) => item.type === 'thinking')
+        ? stepLabels.thoughts
+        : null;
+    }
+    const friendly = {
+      searchedWeb: stepLabels.searchedWeb,
+      searchedMemory: stepLabels.searchedMemory,
+      searchedCode: stepLabels.searchedCode,
+      searched: stepLabels.searched,
+      readFile: stepLabels.readFile,
+      runCommand: stepLabels.runCommand,
+      listDirectory: stepLabels.listDirectory,
+      writeFile: stepLabels.writeFile,
+      editFile: stepLabels.editFile,
+      openUrl: stepLabels.openUrl,
+      fetchUrl: stepLabels.fetchUrl,
+      unknownTool: stepLabels.unknownTool,
+    };
+    return summarizeToolActivity(
+      tools,
+      (tool) => getPublicToolExecutionTitle(tool, 'completed', stepLabels.toolActivity, friendly, clusterLabels.ing),
+      {
+        repeated: m.chat.activityRepeated,
+        more: m.chat.activityMore,
+        failed: m.chat.activityFailed,
+        separator: language === 'zh' ? '、' : ', ',
+      },
+    ) || null;
+  }, [processEnabled, assistantTurnView, stepLabels, clusterLabels, m.chat.activityRepeated, m.chat.activityMore, m.chat.activityFailed, language]);
   const processDisclosure = useAssistantProcessDisclosure({
     message,
     isStreaming,
     enabled: processEnabled,
     items: assistantTurnView?.workLog.items ?? [],
     durationMs: message.completedAt != null ? assistantTurnView?.workLog.durationMs : undefined,
+    summaryText: processSummaryText,
   });
   const processItems = useMemo(
     () => (processEnabled ? new Set(assistantTurnView?.workLog.items) : undefined),
@@ -212,6 +251,12 @@ export const MessageBubble = memo(function MessageBubble({
     : isStreaming;
   const showPersonalThinkingBubble = personal && isAssistant && isStreaming
     && !assistantTurnView?.answer.started && !retainedText && !attachmentsForBubble?.length;
+  const personalAmbientStatus = useMemo(
+    () => (showPersonalThinkingBubble
+      ? getPersonalAmbientActivityStatus(assistantTurnView?.workLog.items ?? [], language === 'zh' ? 'zh' : 'en')
+      : null),
+    [showPersonalThinkingBubble, assistantTurnView?.workLog.items, language],
+  );
 
   const showPendingThinking = isStreaming && !streamingThinking
     && (!isAssistant || (!hasAssistantActivity && !assistantAnswerStarted));
@@ -424,8 +469,18 @@ export const MessageBubble = memo(function MessageBubble({
 
             <div className="flex min-w-0 flex-col gap-2">
               {showPersonalThinkingBubble ? (
-                <div className="xopc-personal-thinking" role="status" aria-label={m.chat.thinkingLabel}>
+                <div
+                  className={cn('xopc-personal-thinking', personalAmbientStatus && 'xopc-personal-thinking-with-label')}
+                  role="status"
+                  aria-label={personalAmbientStatus?.label ?? m.chat.thinkingLabel}
+                >
                   <span className="xopc-personal-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+                  {personalAmbientStatus ? (
+                    <span data-personal-ambient-status className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-fg-muted">
+                      <span aria-hidden="true">{personalAmbientStatus.emoji}</span>
+                      <span className="truncate">{personalAmbientStatus.label}</span>
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -490,6 +545,7 @@ export const MessageBubble = memo(function MessageBubble({
                             simplified={false}
                             showThinking
                             renderSurfaces={false}
+                            flatInsideProcess={processDisclosure.visible}
                           />
                         );
                       } : undefined}
@@ -666,6 +722,8 @@ export const MessageBubble = memo(function MessageBubble({
               onForkAssistantTurn={onForkAssistantTurn}
               responseFeedbackEnabled={responseFeedbackEnabled}
               chatLabels={m.chat}
+              processItems={personal ? assistantTurnView?.workLog.items : undefined}
+              processDurationMs={personal && message.completedAt != null ? assistantTurnView?.workLog.durationMs : undefined}
             />
           ) : null}
         </div>

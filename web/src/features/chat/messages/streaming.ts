@@ -126,6 +126,9 @@ function closeStreamingThinkingIfAny(content: MessageContent[]): void {
   const last = content[content.length - 1];
   if (last?.type === 'thinking' && last.streaming) {
     last.streaming = false;
+    if (last.completedAt === undefined) {
+      last.completedAt = Date.now();
+    }
   }
 }
 
@@ -136,7 +139,7 @@ export function startThinkingSegment(content: MessageContent[]): void {
   if (last?.type === 'thinking' && last.streaming) {
     return;
   }
-  content.push({ type: 'thinking', text: '', streaming: true });
+  content.push({ type: 'thinking', text: '', streaming: true, startedAt: Date.now() });
 }
 
 /** Append or replace text in the current thinking block, creating one if needed. */
@@ -152,15 +155,19 @@ export function appendThinkingDelta(content: MessageContent[], text: string, isD
     return;
   }
   closeStreamingThinkingIfAny(content);
-  content.push({ type: 'thinking', text, streaming: true, ...(segmentId ? { segmentId } : {}) });
+  content.push({ type: 'thinking', text, streaming: true, startedAt: Date.now(), ...(segmentId ? { segmentId } : {}) });
 }
 
 /** End reasoning for one model message, or all segments when the run terminates. */
 export function finalizeStreamingThinking(content: MessageContent[], segmentId?: string): void {
+  const now = Date.now();
   for (const b of content) {
     if (b.type === 'thinking' && (!segmentId || b.segmentId === segmentId)) {
       b.streaming = false;
       b.text = b.text.trim();
+      if (b.startedAt !== undefined && b.completedAt === undefined) {
+        b.completedAt = now;
+      }
     }
   }
 }

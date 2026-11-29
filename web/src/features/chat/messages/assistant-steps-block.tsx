@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ChevronDown, Circle, FilePenLine, Globe, Search, Sparkles, TriangleAlert } from 'lucide-react';
+import { BookOpen, ChevronDown, Circle, FilePenLine, Globe, ListChecks, RotateCcw, Search, Sparkles, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import {
@@ -64,9 +64,15 @@ import { cn } from '@/lib/cn';
 import type { StoredLanguage } from '@/lib/storage';
 import { useLocaleStore } from '@/stores/locale-store';
 import { messages } from '@/i18n/messages';
-import { groupAssistantActivity, publicAssistantProgress, summarizeToolActivity } from './assistant-activity-groups';
+import { findSelfHealedRetryIds, groupAssistantActivity, publicAssistantProgress, summarizeToolActivity } from './assistant-activity-groups';
 import { CodemodeOutputLink } from './codemode-output-link';
 import { codemodeOutputPath } from './codemode-output-path';
+import { summarizeThinkingForHuman } from './thinking-summary';
+import {
+  getPublicToolFailureHint,
+  getPublicToolInlineMeta,
+  getPublicToolTarget,
+} from './tool-public-target';
 
 function activityItemKey(block: AssistantWorkLogItem, index = 0): string {
   return knownPartRenderKey(block) ?? (block.type === 'tool_use' ? block.id
@@ -123,10 +129,12 @@ export function AssistantStepsBlock({
   showThinking = false,
   surfacesOnly = false,
   renderSurfaces = true,
+  flatInsideProcess = false,
 }: {
   surfacesOnly?: boolean;
   renderSurfaces?: boolean;
   showThinking?: boolean;
+  flatInsideProcess?: boolean;
   simplified?: boolean;
   personal?: boolean;
   answerStarted?: boolean;
@@ -249,8 +257,11 @@ export function AssistantStepsBlock({
     friendlyTitleLabels, clusterLabels.ing),
   [friendlyTitleLabels, stepLabels.toolActivity, clusterLabels.ing]);
 
-  const runningTools = activityBlocks.filter(block => block.type === 'tool_use'
-    && (block.status === 'running' || block.activity?.status === 'running'));
+  const runningTools = activityBlocks.filter(
+    (block): block is ToolUseContent =>
+      block.type === 'tool_use'
+      && (block.status === 'running' || block.activity?.status === 'running'),
+  );
   const runningCount = runningTools.length;
   const streamingHeaderText = useMemo(() => {
     if (!anyActive) return null;
@@ -268,7 +279,11 @@ export function AssistantStepsBlock({
   const statusPhase = pendingStatus ?? (activityBlocks.some((block) => block.type === 'tool_use' && block.status === 'running')
     ? 'tool' : activityBlocks.some((block) => block.type === 'thinking' && block.streaming)
       ? 'thinking' : activityBlocks.length > 0 ? 'organizing' : 'working');
-  const activeHeaderLabel = streamingHeaderText ?? pendingLabel ?? fallbackLabel;
+  const activeHeaderBase = streamingHeaderText ?? pendingLabel ?? fallbackLabel;
+  const activeSingleTarget = anyActive && runningCount === 1 ? getPublicToolTarget(runningTools[0]) : '';
+  const activeHeaderLabel = activeSingleTarget && activeHeaderBase
+    ? `${activeHeaderBase.replace(/[…]+$/, '')} · ${activeSingleTarget}`
+    : activeHeaderBase;
   const completedTools = activityBlocks.filter((block): block is ToolUseContent => block.type === 'tool_use');
   const completedSummary = showThinking && completedTools.length > 0
     ? summarizeToolActivity(completedTools, block => semanticTitle(block, 'completed'), {
@@ -393,6 +408,29 @@ export function AssistantStepsBlock({
     );
   }
 
+  if (flatInsideProcess && !anyActive && !workLog.compact && visibleItems.length > 0) {
+    return (
+      <div data-assistant-work-log data-work-log-status={workLog.status} className="my-0.5 min-w-0 w-full border-l-2 border-edge-subtle pl-3">
+        {renderSurfaces && workLog.items.filter((item): item is ToolUseContent => item.type === 'tool_use').map((block) => (
+          <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={timelineLabels}
+            cardLabels={cardLabels} conversationId={conversationId} surfaceOnly runActive={false} />
+        ))}
+        <div className="min-w-0 py-0.5" data-assistant-activity-flow>
+          <AssistantStepsTimeline
+            blocks={timelineItems}
+            toolLabels={toolLabels}
+            stepLabels={timelineLabels}
+            cardLabels={cardLabels}
+            conversationId={conversationId}
+            animateNew={false}
+            runActive={false}
+            showThinking={showThinking}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-assistant-work-log
@@ -509,6 +547,15 @@ export function AssistantStepsTimeline({
     return null;
   }
 
+  const allToolsInTimeline = useMemo(
+    () => blocks.filter((b): b is ToolUseContent => b.type === 'tool_use'),
+    [blocks],
+  );
+  const selfHealedIds = useMemo(
+    () => (showRawToolData ? new Set<string>() : findSelfHealedRetryIds(allToolsInTimeline)),
+    [allToolsInTimeline, showRawToolData],
+  );
+
   return (
     <div
       className={cn('min-w-0 overflow-x-hidden', className)}
@@ -519,18 +566,21 @@ export function AssistantStepsTimeline({
           const key = activityItemKey(first, i);
           const renderTool = (block: ToolUseContent) => (
             <StepRow key={block.id} block={block} toolLabels={toolLabels} stepLabels={stepLabels}
-              cardLabels={cardLabels} conversationId={conversationId} runActive={runActive} />
+              cardLabels={cardLabels} conversationId={conversationId} runActive={runActive}
+              selfHealed={selfHealedIds.has(block.id)} />
           );
           return (
             <div key={key} className={cn(animateNew && !initialKeys.current.has(key) && first.type !== 'text' && 'assistant-activity-enter')}>
               {group.type === 'tools' ? (
                 <ToolActivityGroup tools={group.tools} runActive={runActive} labels={stepLabels}
-                  language={language} renderTool={renderTool} />
+                  language={language} renderTool={renderTool} selfHealedIds={selfHealedIds} />
               ) : (
                 group.item.type === 'thinking' && showThinking && !showRawToolData ? (
-                  <div data-assistant-thinking className="text-sm leading-relaxed text-fg-muted">
-                    <MarkdownView content={group.item.text} compact streaming={Boolean(runActive && group.item.streaming)} />
-                  </div>
+                  <ThinkingSummaryBlock
+                    text={group.item.text}
+                    streaming={Boolean(runActive && group.item.streaming)}
+                    language={language}
+                  />
                 ) : <StepRow block={group.item} toolLabels={toolLabels} stepLabels={stepLabels}
                   cardLabels={cardLabels} conversationId={conversationId} runActive={runActive} />
               )}
@@ -542,35 +592,113 @@ export function AssistantStepsTimeline({
   );
 }
 
-function ToolActivityGroup({ tools, runActive, labels, language, renderTool }: {
+function ThinkingSummaryBlock({
+  text,
+  streaming,
+  language,
+}: {
+  text: string;
+  streaming: boolean;
+  language: StoredLanguage;
+}) {
+  const [showFull, setShowFull] = useState(false);
+  const summary = useMemo(() => summarizeThinkingForHuman(text), [text]);
+  const zh = language === 'zh';
+
+  if (!summary.isLong || showFull) {
+    return (
+      <div data-assistant-thinking className="space-y-1 text-sm leading-relaxed text-fg-muted">
+        <MarkdownView content={text} compact streaming={streaming} />
+        {summary.isLong ? (
+          <button
+            type="button"
+            className="text-xs font-medium text-fg-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            onClick={() => setShowFull(false)}
+          >
+            {zh ? '收起思考' : 'Collapse thoughts'}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div data-assistant-thinking data-thinking-summarized className="space-y-1.5 text-[13px] leading-relaxed text-fg-muted">
+      {streaming ? (
+        <p className="text-fg-muted [overflow-wrap:anywhere]">{summary.liveFocus}</p>
+      ) : (
+        <>
+          {summary.headline ? <p className="font-medium text-fg-muted [overflow-wrap:anywhere]">{summary.headline}</p> : null}
+          {summary.points.length > 0 ? (
+            <ul className="list-disc space-y-0.5 pl-4 text-xs text-fg-subtle">
+              {summary.points.map((point, idx) => (
+                <li key={idx} className="[overflow-wrap:anywhere]">{point}</li>
+              ))}
+            </ul>
+          ) : null}
+        </>
+      )}
+      <button
+        type="button"
+        className="text-xs font-medium text-fg-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        onClick={() => setShowFull(true)}
+      >
+        {zh ? '展开完整思考' : 'Show full thoughts'}
+      </button>
+    </div>
+  );
+}
+
+function ToolActivityGroup({ tools, runActive, labels, language, renderTool, selfHealedIds }: {
   tools: ToolUseContent[];
   runActive?: boolean;
   labels: Parameters<typeof AssistantStepsTimeline>[0]['stepLabels'];
   language: StoredLanguage;
   renderTool: (tool: ToolUseContent) => ReactNode;
+  selfHealedIds?: ReadonlySet<string>;
 }) {
   const running = runActive && tools.some(tool => tool.status === 'running' || tool.activity?.status === 'running');
   const chat = messages(language).chat;
   const activeTool = running ? [...tools].reverse().find(tool => tool.status === 'running' || tool.activity?.status === 'running') : undefined;
   const remainingTools = tools.filter(tool => tool !== activeTool);
-  const summary = summarizeToolActivity(remainingTools, tool => getPublicToolExecutionTitle(tool,
-    runActive && (tool.status === 'running' || tool.activity?.status === 'running') ? 'running' : 'completed',
-    labels.toolActivity, labels, labels.runningActions), {
-    repeated: chat.activityRepeated, more: chat.activityMore, failed: chat.activityFailed,
-    separator: language === 'zh' ? '、' : ', ',
-  });
   if (tools.length === 1) return renderTool(tools[0]);
+  // Muse Layer-2 principle: avoid Russian-doll accordions that repeat the parent summary.
+  // Render short sequences flat; only fold long batches (>= 5) while keeping unresolved failures surfaced.
+  if (remainingTools.length <= 4) {
+    return (
+      <div data-activity-group className="min-w-0 space-y-2">
+        {activeTool ? renderTool(activeTool) : null}
+        {remainingTools.map(renderTool)}
+      </div>
+    );
+  }
+  const failedTools = remainingTools.filter(tool => isPublicToolFailure(tool) && !selfHealedIds?.has(tool.id));
+  const okTools = remainingTools.filter(tool => !isPublicToolFailure(tool) || selfHealedIds?.has(tool.id));
+  const leadTools = okTools.slice(0, 2);
+  const foldedTools = okTools.slice(2);
+  const expandLabel = chat.activityExpandMore
+    ? chat.activityExpandMore.replace('{{count}}', String(foldedTools.length))
+    : summarizeToolActivity(foldedTools, tool => getPublicToolExecutionTitle(tool,
+      runActive && (tool.status === 'running' || tool.activity?.status === 'running') ? 'running' : 'completed',
+      labels.toolActivity, labels, labels.runningActions), {
+      repeated: chat.activityRepeated, more: chat.activityMore, failed: chat.activityFailed,
+      separator: language === 'zh' ? '、' : ', ',
+    });
   return (
-    <div data-activity-group className="min-w-0 space-y-1.5">
+    <div data-activity-group className="min-w-0 space-y-2">
       {activeTool ? renderTool(activeTool) : null}
-      <details className="min-w-0 text-[13px] text-fg-muted">
-        <summary className="cursor-pointer rounded-md py-1 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-          <span>{summary}</span>
-        </summary>
-        <div className="mt-2 min-w-0 space-y-2.5 border-l border-edge-subtle pl-3">
-          {remainingTools.map(renderTool)}
-        </div>
-      </details>
+      {leadTools.map(renderTool)}
+      {failedTools.map(renderTool)}
+      {foldedTools.length > 0 ? (
+        <details className="min-w-0 text-[13px] text-fg-muted">
+          <summary className="cursor-pointer rounded-md py-1 text-fg-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+            <span>{expandLabel}</span>
+          </summary>
+          <div className="mt-2 min-w-0 space-y-2 border-l border-edge-subtle pl-3">
+            {foldedTools.map(renderTool)}
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -644,6 +772,46 @@ function toolFailureSummary(
   return compactFailureSummary(parsed.text) || fallback;
 }
 
+function extractPlanMilestone(input: unknown, zh: boolean): string | null {
+  let obj: Record<string, unknown> | null = null;
+  if (typeof input === 'string') {
+    try {
+      const parsed = JSON.parse(input);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  } else if (input && typeof input === 'object' && !Array.isArray(input)) {
+    obj = input as Record<string, unknown>;
+  }
+  if (!obj) return null;
+  const rawItems = Array.isArray(obj.plan) ? obj.plan : Array.isArray(obj.items) ? obj.items : null;
+  if (rawItems && rawItems.length > 0) {
+    const items = rawItems.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+    const total = items.length;
+    const completed = items.filter((item) => item.status === 'completed').length;
+    const activeIndex = items.findIndex((item) => item.status === 'in_progress');
+    const activeItem = activeIndex >= 0 ? items[activeIndex] : undefined;
+    const activeTitle = typeof activeItem?.step === 'string'
+      ? activeItem.step.trim()
+      : typeof activeItem?.title === 'string'
+        ? activeItem.title.trim()
+        : '';
+    if (activeTitle) {
+      const prefix = zh ? `第 ${activeIndex + 1}/${total} 步` : `Step ${activeIndex + 1}/${total}`;
+      return `${prefix} · ${activeTitle}`;
+    }
+    if (completed === total && total > 0) {
+      return zh ? `已完成全部 ${total} 步` : `Completed all ${total} steps`;
+    }
+    if (total > 0) {
+      return zh ? `进度 ${completed}/${total}` : `${completed}/${total} complete`;
+    }
+  }
+  const explanation = typeof obj.explanation === 'string' ? obj.explanation.trim() : '';
+  return explanation ? explanation.slice(0, 80) : null;
+}
+
 function StepRow({
   block: snapshotBlock,
   toolLabels,
@@ -652,9 +820,11 @@ function StepRow({
   conversationId,
   surfaceOnly = false,
   runActive = true,
+  selfHealed = false,
 }: {
   surfaceOnly?: boolean;
   runActive?: boolean;
+  selfHealed?: boolean;
   block: AssistantWorkLogItem;
   toolLabels: { input: string; output: string; noOutput: string };
   stepLabels: {
@@ -933,15 +1103,28 @@ function StepRow({
 
   const operationTitle = getPublicToolExecutionTitle(block, isStreaming || isError ? 'running' : 'completed',
     stepLabels.toolActivity, friendlyLabels, stepLabels.runningActions);
-  const title = isError
+  const isPlanStep = block.name.trim().toLowerCase().replace(/-/g, '_').endsWith('update_plan');
+  const planMilestone = isPlanStep ? extractPlanMilestone(block.input, outputLanguage === 'zh') : null;
+  const calmSelfHealed = isError && selfHealed && !showRawToolData;
+  const title = isError && !calmSelfHealed
     ? (kind === 'other' && !hasSpecificToolExecutionTitle(block.name) ? stepLabels.toolError
       : stepLabels.toolActivity.stepFailed.replace('{{operation}}', operationTitle.replace(/^正在|[.…]+$/g, '')))
     : memoryActivity?.title ?? operationTitle;
-  const Icon = isError ? TriangleAlert : kind.includes('Search') || kind === 'search' ? Search
-    : kind === 'readFile' ? BookOpen : kind === 'editFile' || kind === 'writeFile' ? FilePenLine
-      : kind === 'fetchUrl' || kind === 'openUrl' ? Globe : Circle;
+  const Icon = calmSelfHealed ? RotateCcw
+    : isError ? TriangleAlert
+      : isPlanStep ? ListChecks
+        : kind.includes('Search') || kind === 'search' ? Search
+          : kind === 'readFile' ? BookOpen : kind === 'editFile' || kind === 'writeFile' ? FilePenLine
+            : kind === 'fetchUrl' || kind === 'openUrl' ? Globe : Circle;
 
   const detailLine = memoryActivity ? '' : getKeyDetailLine(block.input);
+  const publicTarget = planMilestone || (memoryActivity ? '' : getPublicToolTarget(block));
+  const inlineMeta = calmSelfHealed
+    ? (outputLanguage === 'zh' ? '已自动重试并成功' : 'Retried and succeeded')
+    : (memoryActivity ? null : getPublicToolInlineMeta(block, cardLabels));
+  const publicFailureHint = isError && !calmSelfHealed
+    ? getPublicToolFailureHint(block, outputLanguage === 'zh' ? 'zh' : 'en', cardLabels)
+    : null;
 
   const paramsJson = block.input !== undefined ? formatParamsJson(block.input) : '';
 
@@ -971,11 +1154,30 @@ function StepRow({
   return (
     <div className={block.parentToolCallId ? 'ml-4 min-w-0 border-l border-edge pl-3' : 'min-w-0'}>
       <div className="min-w-0 space-y-1.5">
-        <div className="flex min-w-0 items-start gap-2" data-activity-status={isError ? 'failed' : isStreaming ? 'running' : 'completed'}>
-          <Icon className={cn('mt-0.5 size-4 shrink-0 text-fg-subtle', isStreaming && 'assistant-activity-busy')} aria-hidden />
-          <span className="inline-flex max-w-full min-w-0 break-words text-[13px] text-fg-muted [overflow-wrap:anywhere]">
-            {title}
-          </span>
+        <div
+          className={cn('flex min-w-0 items-start gap-2', calmSelfHealed && 'opacity-75')}
+          data-activity-status={calmSelfHealed ? 'recovered' : isError ? 'failed' : isStreaming ? 'running' : 'completed'}
+        >
+          <Icon className={cn('mt-0.5 size-4 shrink-0', isError && !calmSelfHealed ? 'text-danger' : 'text-fg-subtle', isStreaming && 'assistant-activity-busy')} aria-hidden />
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="inline-flex max-w-full min-w-0 break-words text-[13px] text-fg-muted [overflow-wrap:anywhere]">
+              {title}
+            </span>
+            {publicTarget ? (
+              <span
+                data-step-target
+                className="max-w-full min-w-0 truncate rounded bg-surface-hover/65 px-1.5 py-0.5 text-xs text-fg-subtle dark:bg-surface-hover/35"
+                title={publicTarget}
+              >
+                {publicTarget}
+              </span>
+            ) : null}
+            {inlineMeta ? (
+              <span className="shrink-0 tabular-nums text-xs text-fg-subtle">
+                {inlineMeta}
+              </span>
+            ) : null}
+          </div>
         </div>
         {card ? (
           <details className="min-w-0 text-xs text-fg-muted" onToggle={(e) => setCardDetailsOpen(e.currentTarget.open)}>
@@ -1043,12 +1245,17 @@ function StepRow({
             </details>
           </div>
         ) : null}
+        {publicFailureHint && !showRawToolData ? (
+          <p data-step-failure-hint className="pl-6 text-xs leading-relaxed text-danger/90">
+            {publicFailureHint}
+          </p>
+        ) : null}
         {failureSummary && showRawToolData ? (
-          <p className="text-xs leading-relaxed text-fg-subtle">
+          <p className="pl-6 text-xs leading-relaxed text-fg-subtle">
             {failureSummary}
           </p>
         ) : null}
-        {showRawToolData && !hasCard && detailLine ? (
+        {showRawToolData && !hasCard && detailLine && detailLine !== publicTarget ? (
           <p className="min-w-0 break-words text-xs text-fg-muted [overflow-wrap:anywhere]">
             {detailLine}
           </p>

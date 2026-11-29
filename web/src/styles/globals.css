@@ -1292,6 +1292,26 @@ body:not(:has(dialog[open], [aria-modal="true"], :is([role="menu"], [role="dialo
   background: var(--color-surface-hover);
 }
 
+.xopc-personal-thinking-with-label {
+  width: fit-content;
+  min-width: 84px;
+  max-width: min(22rem, 100%);
+  height: auto;
+  min-height: 40px;
+  gap: 10px;
+  padding: 8px 16px;
+}
+
+.xopc-personal-thinking-with-label .xopc-personal-thinking-dots {
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.xopc-personal-thinking-with-label .xopc-personal-thinking-dots i {
+  width: 7px;
+  height: 7px;
+}
+
 .xopc-personal-thinking-dots {
   display: flex;
   align-items: center;

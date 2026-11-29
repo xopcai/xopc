@@ -197,8 +197,9 @@ describe('ordered assistant conversation', () => {
       status: 'partial', deliverables: [], evidence: [], createdAt: '2026-10-29' } }, false);
     expect([...container.querySelectorAll('.assistant-markdown-content')].map(node => node.textContent))
       .toEqual(['先核对文件。', '核对结果。']);
-    expect(disclosure().getAttribute('aria-expanded')).toBe('false');
-    expect(container.querySelector('[data-assistant-activity-flow]')).toBeNull();
+    const processToggle = container.querySelector<HTMLButtonElement>('[data-assistant-process-toggle]');
+    expect(processToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-assistant-activity]')?.hasAttribute('hidden')).toBe(true);
     expect(container.textContent).not.toContain('已完成部分内容');
   });
   it('retains distinct repeated narration and each parallel tool identity', () => {

@@ -43,6 +43,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -1117,6 +1119,221 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
   }
 }
 
+@Composable
+internal fun TaskOverviewBody(
+  task: ProgressTask,
+  busy: Boolean,
+  onCommand: (String) -> Unit,
+  projects: List<ProgressProject> = emptyList(),
+  onOpenStatus: (() -> Unit)? = null,
+) {
+  val hasResult = task.latestResult.isNotBlank() || task.remainingWork.isNotEmpty()
+  val hasAttention = task.attention.isNotEmpty()
+  val hasCriteria = task.criteria.isNotEmpty()
+  val primaryText = task.objective.ifBlank { task.body }.trim()
+  val extraBody = task.body.trim().takeIf { it.isNotEmpty() && it != primaryText }
+  val goalDominates = !hasResult && !hasAttention && !hasCriteria
+  var goalExpanded by rememberSaveable(task.id) { mutableStateOf(goalDominates) }
+  var detailsExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
+  val projectName = task.projectId?.let { id -> projects.firstOrNull { it.id == id }?.name }
+  val reasonText = task.presentationReason?.trim()?.takeIf { reason ->
+    reason.isNotEmpty() && task.attention.none { it.trim() == reason }
+  }
+  val statusTint = when (task.displayStatus) {
+    "failed", "blocked" -> MaterialTheme.colorScheme.error
+    "needsUser", "needs_user", "waiting_for_user", "review", "paused" -> MaterialTheme.colorScheme.tertiary
+    "running", "active", "in_progress", "verifying", "queued", "allocating", "completed", "done" -> MaterialTheme.colorScheme.primary
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+  }
+
+  Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Surface(
+        shape = MaterialTheme.shapes.small,
+        color = statusTint.copy(alpha = 0.14f),
+        onClick = { onOpenStatus?.invoke() },
+        enabled = !busy && onOpenStatus != null,
+      ) {
+        Text(
+          taskPresentationLabel(task.displayStatus),
+          style = MaterialTheme.typography.labelMedium,
+          color = statusTint,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+      }
+      Text(task.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+      reasonText?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+      val metaParts = buildList {
+        projectName?.let { add(it) }
+        if (task.priority == "high" || task.priority == "critical") {
+          add(taskPriorityLabel(task.priority))
+        }
+        task.dueAt?.let {
+          add(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)))
+        }
+      }
+      if (metaParts.isNotEmpty()) {
+        Text(
+          metaParts.joinToString(" · "),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      task.signoffResultId?.let { resultId ->
+        Button(
+          onClick = { onCommand("signoff:$resultId") },
+          enabled = !busy,
+          modifier = Modifier.fillMaxWidth().testTag("progress-task-signoff"),
+        ) {
+          Text(stringResource(R.string.progress_task_signoff))
+        }
+      }
+    }
+  }
+
+  if (hasAttention) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))) {
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          stringResource(R.string.task_chat_attention),
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        task.attention.forEach { item ->
+          Text(item, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        }
+      }
+    }
+  }
+
+  if (hasResult) {
+    Card {
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.progress_latest_result), style = MaterialTheme.typography.labelLarge)
+        if (task.latestResult.isNotBlank()) MarkdownContent(task.latestResult)
+        task.remainingWork.forEach { work ->
+          Text("• $work", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+    }
+  }
+
+  if (hasCriteria) {
+    Card {
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text(stringResource(R.string.progress_acceptance_criteria), style = MaterialTheme.typography.labelLarge)
+          Text(
+            stringResource(R.string.progress_criteria_passed, task.criteria.count { it.status == "passed" }, task.criteria.size),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        task.criteria.forEachIndexed { index, criterion ->
+          Row(Modifier.fillMaxWidth().testTag("task-criterion-$index"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              when (criterion.status) { "passed" -> "✓"; "failed" -> "!"; else -> "○" },
+              color = when (criterion.status) {
+                "passed" -> MaterialTheme.colorScheme.primary
+                "failed" -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+            Column(Modifier.weight(1f)) {
+              Text(criterion.text, style = MaterialTheme.typography.bodyMedium)
+              task.reviewAction(criterion)?.let { action ->
+                TextButton(onClick = { onCommand(action) }, enabled = !busy, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+                  Text(stringResource(if (criterion.status == "passed") R.string.progress_task_clear_review else R.string.progress_task_mark_passed))
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (primaryText.isNotEmpty() || task.expectedOutputs.isNotEmpty()) {
+    Card {
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (goalDominates) {
+          Text(stringResource(R.string.progress_description), style = MaterialTheme.typography.labelLarge)
+        } else {
+          TextButton(
+            onClick = { goalExpanded = !goalExpanded },
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Text(stringResource(R.string.progress_description), style = MaterialTheme.typography.labelLarge)
+              Text(if (goalExpanded) "−" else "+", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        }
+        if (goalDominates || goalExpanded) {
+          if (primaryText.isNotEmpty()) {
+            MarkdownContent(primaryText, modifier = Modifier.fillMaxWidth().testTag("progress-task-body"))
+          }
+          if (task.expectedOutputs.isNotEmpty()) {
+            Text(stringResource(R.string.task_chat_outputs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            task.expectedOutputs.forEach { output ->
+              Text("• $output", style = MaterialTheme.typography.bodyMedium)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      TextButton(
+        onClick = { detailsExpanded = !detailsExpanded },
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+          Text(stringResource(R.string.progress_details), style = MaterialTheme.typography.labelLarge)
+          Text(if (detailsExpanded) "−" else "+", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      if (detailsExpanded) {
+        extraBody?.let { MarkdownContent(it) }
+        projectName?.let { Text(stringResource(R.string.progress_task_project, it), style = MaterialTheme.typography.bodySmall) }
+        task.priority?.let { Text(stringResource(R.string.progress_task_priority, taskPriorityLabel(it)), style = MaterialTheme.typography.bodySmall) }
+        task.dueAt?.let {
+          Text(
+            stringResource(R.string.progress_due_date_value, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))),
+            style = MaterialTheme.typography.bodySmall,
+          )
+        }
+        Text(
+          stringResource(R.string.progress_task_updated, DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(task.updatedAt))),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (task.phaseChanges.isNotEmpty()) {
+          HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+          Text(stringResource(R.string.progress_change_log), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          task.phaseChanges.asReversed().forEach { change ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+              Text(
+                "${progressPhaseLabel(change.fromPhase)} → ${progressPhaseLabel(change.toPhase)}",
+                style = MaterialTheme.typography.bodySmall,
+              )
+              Text(
+                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(change.createdAt)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError: Boolean,
@@ -1139,113 +1356,7 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
   }
   Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-      Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(task.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        TextButton(onClick = { statusOpen = true }, enabled = !busy) {
-          Text(if (task.phase == "closed" && task.resolution == "cancelled") taskResolutionLabel("cancelled") else progressPhaseLabel(task.phase))
-        }
-        task.projectId?.let { id ->
-          val projectName = projects.firstOrNull { it.id == id }?.name ?: id
-          Text(stringResource(R.string.progress_task_project, projectName))
-        }
-        task.presentationReason?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        task.signoffResultId?.let { resultId ->
-          Button(onClick = { onCommand("signoff:$resultId") }, enabled = !busy,
-            modifier = Modifier.testTag("progress-task-signoff")) {
-            Text(stringResource(R.string.progress_task_signoff))
-          }
-        }
-      }
-    }
-    if (task.latestResult.isNotBlank()) {
-      ProgressSectionTitle(R.string.progress_latest_result)
-      Card {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          MarkdownContent(task.latestResult)
-          task.remainingWork.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-      }
-    }
-    if (task.phaseChanges.isNotEmpty()) {
-      ProgressSectionTitle(R.string.progress_change_log)
-      Card {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          task.phaseChanges.asReversed().forEach { change ->
-            Column {
-              Text(progressPhaseLabel(change.fromPhase) + (change.fromResolution?.let { " · $it" } ?: "") +
-                " → ${progressPhaseLabel(change.toPhase)}" +
-                (change.resolution?.let { " · $it" } ?: ""))
-              Text("${change.actor} · ${change.source} · ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(change.createdAt))}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-          }
-        }
-      }
-    }
-    ProgressSectionTitle(R.string.progress_description)
-    Card {
-      if (task.body.isBlank()) Text(stringResource(R.string.progress_no_description),
-        modifier = Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-      else MarkdownContent(task.body,
-        modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("progress-task-body"))
-    }
-    ProgressSectionTitle(R.string.progress_acceptance_criteria)
-    Card {
-      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (task.objective.isNotBlank()) Text(task.objective,
-          style = MaterialTheme.typography.bodyMedium)
-        if (task.criteria.isEmpty()) Text(stringResource(R.string.progress_no_acceptance_criteria),
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else {
-          Text(stringResource(R.string.progress_criteria_passed,
-            task.criteria.count { it.status == "passed" }, task.criteria.size),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-          task.criteria.forEachIndexed { index, criterion ->
-            Row(Modifier.fillMaxWidth().testTag("task-criterion-$index"),
-              horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Text(when (criterion.status) { "passed" -> "✓"; "failed" -> "!"; else -> "○" },
-                color = when (criterion.status) {
-                  "passed" -> MaterialTheme.colorScheme.primary
-                  "failed" -> MaterialTheme.colorScheme.error
-                  else -> MaterialTheme.colorScheme.onSurfaceVariant
-                })
-              Column {
-                Text(criterion.text, style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(when (criterion.status) {
-                  "passed" -> R.string.progress_criterion_passed
-                  "failed" -> R.string.progress_criterion_failed
-                  else -> R.string.progress_criterion_pending
-                }), style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (criterion.humanReviewed) Text(stringResource(R.string.progress_criterion_human),
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant)
-                task.reviewAction(criterion)?.let { action ->
-                  TextButton(onClick = { onCommand(action) }, enabled = !busy) {
-                    Text(stringResource(if (criterion.status == "passed") R.string.progress_task_clear_review
-                      else R.string.progress_task_mark_passed))
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    ProgressSectionTitle(R.string.progress_details)
-    Card {
-      Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.progress_execution_state, taskExecutionLabel(task.operationalState)))
-        task.priority?.let { Text(stringResource(R.string.progress_task_priority, taskPriorityLabel(it))) }
-        task.dueAt?.let { Text(stringResource(R.string.progress_due_date_value,
-          DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)))) }
-        Text(stringResource(R.string.progress_task_updated,
-          DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(task.updatedAt))))
-        task.resolution?.let { Text(stringResource(R.string.progress_task_resolution, taskResolutionLabel(it))) }
-      }
-    }
+    TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = projects, onOpenStatus = { statusOpen = true })
   }
   Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     OutlinedButton(onClick = { statusOpen = true }, enabled = !busy,
