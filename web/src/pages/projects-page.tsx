@@ -80,7 +80,7 @@ function ProjectCard({
   const management = t.management;
 
   return (
-    <article className="flex h-full flex-col rounded-xl bg-surface-base p-4">
+    <article className="flex h-full flex-col rounded-xl bg-surface-panel p-4">
       <Link
         to={`/projects/${encodeURIComponent(project.id)}`}
         className="group flex min-w-0 flex-1 flex-col rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -280,7 +280,7 @@ export function ProjectsPage() {
     .replace('{{count}}', String(visibleProjects.length));
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 pb-7 pt-3 sm:px-6 lg:px-8 lg:pb-9 lg:pt-4">
+    <main className="workbench-content-width flex flex-1 flex-col gap-5 pb-7 pt-3 lg:pb-9 lg:pt-4">
       <Dialog.Root
         open={createOpen}
         onOpenChange={(open) => {

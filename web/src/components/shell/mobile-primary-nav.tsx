@@ -1,4 +1,4 @@
-import { Boxes, BriefcaseBusiness, Layers3, UserRound, Zap } from 'lucide-react';
+import { Archive, Boxes, BriefcaseBusiness, Layers3, UserRound } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 
 import { messages } from '@/i18n/messages';
@@ -8,7 +8,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 const DOMAIN_ICONS = {
   work: BriefcaseBusiness,
-  automation: Zap,
+  space: Archive,
   capabilities: Layers3,
   apps: Boxes,
   me: UserRound,

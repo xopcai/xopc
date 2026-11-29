@@ -83,7 +83,7 @@ export function AutomationsWorkspace({
   const language = useLocaleStore((s) => s.language);
   const messageBundle = messages(language);
   const labels = messageBundle.automations;
-  const pageTitle = messageBundle.productNavigation.sections['automation-triggers'];
+  const pageTitle = messageBundle.productNavigation.sections['work-automations'];
   const cronLabels = messageBundle.cron;
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
@@ -807,7 +807,7 @@ export function AutomationsWorkspace({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className={cn('flex min-h-0 w-full flex-1 flex-col gap-4', embedded ? 'py-1' : 'px-4 pt-3 sm:px-9 lg:pt-4 xl:px-10', !embedded && (activityView ? 'overflow-y-auto' : 'overflow-hidden'))}>
+      <div className={cn('flex min-h-0 w-full flex-1 flex-col gap-4', embedded ? 'py-1' : 'workbench-content-width pt-3 lg:pt-4', !embedded && (activityView ? 'overflow-y-auto' : 'overflow-hidden'))}>
         {embedded ? (
           <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-surface-base px-4 py-3">
             <div className="min-w-0">
@@ -866,7 +866,7 @@ export function AutomationsWorkspace({
               <AutomationsPageSkeleton />
             ) : (
               <AutomationSplitLayout language={language} busy={scopeLoading}>
-                <aside className={cn('max-h-[28vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface-inset md:flex md:h-full md:max-h-none', executionView ? 'hidden' : 'flex')}>
+                <aside className={cn('max-h-[28vh] min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-surface-panel md:flex md:h-full md:max-h-none', executionView ? 'hidden' : 'flex')}>
                   <div className="shrink-0 p-3">
                     <AutomationListToolbar
                       language={language}

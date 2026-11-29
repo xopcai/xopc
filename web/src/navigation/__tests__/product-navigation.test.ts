@@ -10,17 +10,27 @@ describe('product navigation', () => {
   it('keeps five fixed product domains in the intended order', () => {
     expect(PRODUCT_DOMAINS.map((domain) => domain.id)).toEqual([
       'work',
-      'automation',
+      'space',
       'capabilities',
       'apps',
       'me',
     ]);
   });
 
-  it('keeps the general automations destination without the removed browser page', () => {
-    expect(PRODUCT_DOMAINS.find((domain) => domain.id === 'automation')?.sections.map((section) => section.id)).toEqual([
-      'automation-triggers',
+  it('places Automations after Projects in Work', () => {
+    const work = PRODUCT_DOMAINS.find((domain) => domain.id === 'work');
+    expect(work?.sections.map((section) => section.path)).toEqual([
+      '/',
+      '/tasks',
+      '/projects',
+      '/automations',
     ]);
+  });
+
+  it('opens Library on Files and puts Notes second', () => {
+    const space = PRODUCT_DOMAINS.find((domain) => domain.id === 'space');
+    expect(space?.path).toBe('/space');
+    expect(space?.sections.map((section) => section.path)).toEqual(['/space', '/notes']);
   });
 
   it('puts extensions first and uses it as the default capability destination', () => {
@@ -42,8 +52,11 @@ describe('product navigation', () => {
     ['/chat/abc', 'work'],
     ['/tasks/task-1', 'work'],
     ['/projects/project-1/notes/note-1', 'work'],
-    ['/notes/note-1', 'work'],
-    ['/automations', 'automation'],
+    ['/space', 'space'],
+    ['/notes', 'space'],
+    ['/notes/note-1', 'space'],
+    ['/automations', 'work'],
+    ['/automations/example', 'work'],
     ['/scenes/inbox', null],
     ['/capabilities/connectors', 'capabilities'],
     ['/extensions/example/page', null],
@@ -56,14 +69,15 @@ describe('product navigation', () => {
   });
 
   it('treats activity as an internal view of Automations', () => {
-    expect(productSectionAtLocation('/automations', '?view=activity')).toBe('automation-triggers');
-    expect(productSectionAtLocation('/automations', '?view=activity&status=running')).toBe('automation-triggers');
-    expect(productSectionAtLocation('/automations', '?status=running')).toBe('automation-triggers');
+    expect(productSectionAtLocation('/automations', '?view=activity')).toBe('work-automations');
+    expect(productSectionAtLocation('/automations', '?view=activity&status=running')).toBe('work-automations');
+    expect(productSectionAtLocation('/automations', '?status=running')).toBe('work-automations');
   });
 
   it('keeps detail routes associated with their parent section', () => {
     expect(productSectionAtLocation('/projects/project-1/settings')).toBe('work-projects');
-    expect(productSectionAtLocation('/notes/note-1')).toBe('work-notes');
+    expect(productSectionAtLocation('/notes/note-1')).toBe('space-notes');
+    expect(productSectionAtLocation('/space', '?view=favorites')).toBe('space-files');
     expect(productSectionAtLocation('/extensions/example/settings')).toBeNull();
     expect(productSectionAtLocation('/capabilities/extensions')).toBe('capabilities-extensions');
   });

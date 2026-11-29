@@ -55,6 +55,8 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
+const WORKBENCH_CANVAS_PATHS = new Set(['/', '/projects', '/tasks', '/space', '/notes', '/local-apps', '/automations']);
+
 const WorkDiscoveryOverlay = lazy(() =>
   loadWorkDiscoveryOverlay().then((module) => ({ default: module.WorkDiscoveryOverlay })),
 );
@@ -196,8 +198,10 @@ function AppShellContent() {
   // Key for the content area — changes only on top-level route segment so sub-routes
   // (e.g. /chat/new → /chat/:key) don't re-trigger the enter animation.
   const routeKey = pathname.split('/')[1] || 'root';
+  const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
   const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'personal' || routeKey === 'automations';
+  const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas || routeKey === 'notes');
 
   if (isWorkDiscoveryRoute) {
     return (
@@ -293,20 +297,20 @@ function AppShellContent() {
               <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', routeKey === 'personal' && '@container/personal-chat',
                 routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={personalDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'personal' ? '' : undefined}>
                 {!isSettingsRoute ? <PrimaryAppHeader /> : null}
-                <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <main id="app-main-content" className={cn('flex min-h-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base')}>
                   {(
                     <div
                       key={routeKey}
                       data-workbench-page-scroll={pathname === '/' ? '' : undefined}
                       className={cn(
                         'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden',
-                        (pathname === '/' || routeKey === 'capabilities') && 'bg-surface-base',
                         routeKey !== 'settings' && routeKey !== 'chat' && 'page-enter',
+                        reservePageScrollGutters && '[scrollbar-gutter:stable_both-edges]',
                         routeKey === 'settings'
                           ? 'overflow-hidden'
                           : routeUsesInternalScroll
                             ? 'overflow-hidden'
-                            : 'overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]',
+                            : 'overflow-y-auto overscroll-contain',
                       )}
                     >
                       <Outlet context={routeKey === 'space' ? spacePreviewHost : undefined} />
