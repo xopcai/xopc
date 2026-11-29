@@ -104,7 +104,6 @@ export class AgentOrchestrator {
           ? context.metadata.channelSystemPrompt.trim()
           : '';
       if (channelSystemPrompt) {
-        await this.agentManager.ensureMemoryReadyForSession?.(conversationId);
         this.agentManager.getOrCreateAgent(conversationId);
         this.agentManager.applyTurnChannelSystemPrompt(conversationId, channelSystemPrompt);
       }

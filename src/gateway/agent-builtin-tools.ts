@@ -18,7 +18,6 @@ export const GATEWAY_BUILTIN_TOOLS = [
   { id: 'exec_command', description: { en: 'Run shell commands in the workspace.', zh: '在工作区中运行终端命令。' } },
   { id: 'update_plan', description: { en: 'Create and update the progress plan for a task.', zh: '创建并更新任务的执行计划。' } },
   { id: 'session_status', description: { en: 'Inspect the current session status and usage.', zh: '查看当前会话状态和用量。' } },
-  { id: 'memory_maintenance', description: { en: 'Inspect deterministic memory maintenance.', zh: '查看确定性的记忆整理任务。' } },
   { id: 'tool_manual', description: { en: 'Open detailed usage guidance for supported tools.', zh: '查看受支持工具的详细使用说明。' } },
   { id: 'clarify', description: { en: 'Ask the user a structured clarification question.', zh: '向用户提出结构化的澄清问题。' } },
   { id: 'todo', description: { en: 'Manage the task checklist for the current session.', zh: '管理当前会话的任务清单。' } },

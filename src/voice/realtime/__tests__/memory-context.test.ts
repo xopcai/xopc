@@ -22,7 +22,7 @@ beforeEach(() => {
   const catalog = new AgentCatalogRepository(); catalog.ensureInitialized();
   const agentId = personalAgentId('local-owner'); catalog.create({ id: agentId }, { ready: true });
   conversationId = createConversation({ agentId, sourceChannel: 'webchat', sourceChatId: '' }).key;
-  context = { traceId: 'test', asOf: Date.now(), query: '', rules: [], assertions: [], goals: [], priorities: [], knowledge: [], externalKnowledge: [] };
+  context = { traceId: 'test', asOf: Date.now(), query: '', rules: [], assertions: [], goals: [], priorities: [], knowledge: [] };
   retrieval.mockImplementation(() => context);
 });
 afterEach(() => { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); vi.clearAllMocks(); });

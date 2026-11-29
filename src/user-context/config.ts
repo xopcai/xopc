@@ -159,26 +159,12 @@ export const KnowledgeMemoryConfigSchema = z
       .default(['global', 'agent', 'workspace', 'project', 'session']),
     contentSources: z.array(z.enum(['memory', 'local_import', 'connector']))
       .default(['memory', 'local_import']),
-    searchStrategy: z
-      .enum(['local-first', 'external-first', 'fanout', 'local-only', 'external-only'])
-      .default('fanout'),
-    searchTimeoutMs: z.number().int().min(100).max(30_000).default(2_000),
-    writeStrategy: z
-      .enum(['local-first', 'external-first', 'write-through', 'local-only', 'external-only'])
-      .default('local-first'),
-    allowExternalWrites: z.boolean().default(false),
-    allowedProviderIds: z.array(z.string().min(1)).optional(),
-    autoWriteKinds: z.array(z.string().min(1)).optional(),
-  }).strict()
+  }).strip()
   .default({
     enabled: true,
     writePolicy: 'allow',
     readScopes: ['global', 'agent', 'workspace', 'project', 'session'],
     contentSources: ['memory', 'local_import'],
-    searchStrategy: 'fanout',
-    searchTimeoutMs: 2_000,
-    writeStrategy: 'local-first',
-    allowExternalWrites: false,
   });
 
 const DeepRecallConfigSchema = z.object({

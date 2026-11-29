@@ -15,7 +15,7 @@ function agent(id: string): AgentEntry {
 }
 
 describe('WorkspaceRuntimeRegistry', () => {
-  it('shares one user context runtime when agents share a workspace', async () => {
+  it('isolates skill and prompt runtimes per agent even when sharing a workspace', async () => {
     initializeTestAgentCatalog({
       agents: [agent('main'), agent('research')],
     });
@@ -31,7 +31,7 @@ describe('WorkspaceRuntimeRegistry', () => {
 
       expect(main).not.toBe(research);
       expect(registry.getOrCreate('/shared', 'main')).toBe(main);
-      expect(main.memoryManager).toBe(research.memoryManager);
+      expect(main.skillManager).not.toBe(research.skillManager);
     } finally {
       await registry.clearAll();
     }

@@ -478,7 +478,6 @@ function normalizeContracts(raw: unknown): ContractDeclaration | undefined {
     speechProviders: pick('speechProviders'),
     imageGenerationProviders: pick('imageGenerationProviders'),
     webSearchProviders: pick('webSearchProviders'),
-    memoryProviders: pick('memoryProviders'),
   };
   return Object.values(c).some((value) => Array.isArray(value) && value.length > 0)
     ? c

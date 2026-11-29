@@ -187,10 +187,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     await params.beforeTurn?.();
     if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
 
-    const memoryStartedAt = performance.now();
-    await agentManager.ensureMemoryReadyForSession?.(conversationId);
-    const memoryReadyMs = performance.now() - memoryStartedAt;
-    if (supervisor.signal.aborted) return await finish({ ok: false, errorMessage: 'aborted' });
+    const memoryReadyMs = 0;
 
     if (config) {
       schedulePluginRuntimeAccessRefresh(config, agentManager.getResolvedWorkspaceForSession(conversationId),

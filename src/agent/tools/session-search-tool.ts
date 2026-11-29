@@ -27,7 +27,7 @@ function resolveSummaryModel(deps: SessionSearchToolDeps): Model<Api> {
     return resolveModel(envRef);
   }
 
-  return deps.getPrimaryModel();
+  return deps.getSummaryModel?.() ?? deps.getPrimaryModel();
 }
 
 function extractTextFromContent(content: unknown): string {
@@ -154,49 +154,36 @@ ${formatted}`;
   }
 }
 
-const RoleFilterSchema = Type.Union([
-  Type.Literal('user'),
-  Type.Literal('assistant'),
-  Type.Literal('system'),
-  Type.Literal('tool'),
-  Type.Literal('toolResult'),
-]);
+const ROLE_FILTERS = ['user', 'assistant', 'system', 'tool', 'toolResult'] as const;
+
+const RoleFilterSchema = Type.Unsafe<(typeof ROLE_FILTERS)[number]>(
+  Type.String({ enum: [...ROLE_FILTERS] }),
+);
 
 const TimeBoundSchema = Type.Union([Type.String(), Type.Number()]);
 
 const SessionSearchSchema = Type.Object({
   query: Type.Optional(
-    Type.String({ description: 'Keyword search over conversations (or inside conversationId). Omit to list recent sessions or read turns of conversationId.' }),
+    Type.String({ description: 'Keywords to search across chats (or inside conversationId). Omit to list recent chats.' }),
   ),
   conversationId: Type.Optional(
-    Type.String({ description: 'Read or summarize a specific conversation by ID (discovered from listing sessions).' }),
+    Type.String({ description: 'Read or summarize a specific conversation ID.' }),
   ),
-  agentId: Type.Optional(
-    Type.String({ description: 'Filter sessions to a specific agent ID.' }),
-  ),
-  projectId: Type.Optional(
-    Type.String({ description: 'Filter sessions to a specific project ID.' }),
-  ),
-  since: Type.Optional(
-    TimeBoundSchema,
-  ),
-  until: Type.Optional(
-    TimeBoundSchema,
-  ),
+  agentId: Type.Optional(Type.String({ description: 'Filter by agent ID.' })),
+  projectId: Type.Optional(Type.String({ description: 'Filter by project ID.' })),
+  since: Type.Optional(TimeBoundSchema),
+  until: Type.Optional(TimeBoundSchema),
   roleFilter: Type.Optional(RoleFilterSchema),
   limit: Type.Optional(Type.Number({ minimum: 1, maximum: 60 })),
-  offset: Type.Optional(Type.Integer({ minimum: 0, description: 'Message offset (0-based) when reading a specific conversationId.' })),
-  summarize: Type.Optional(
-    Type.Boolean({ description: 'When true (non-localOnly agents), return LLM summaries for conversationId or sessions matched by since/until.' }),
-  ),
-  excludeConversationId: Type.Optional(
-    Type.String({ description: 'Exclude this session key from multi-session results (keyword search defaults to excluding current chat).' }),
-  ),
+  offset: Type.Optional(Type.Integer({ minimum: 0, description: '0-based entry offset when reading conversationId.' })),
+  summarize: Type.Optional(Type.Boolean({ description: 'True to summarize matched sessions.' })),
+  excludeConversationId: Type.Optional(Type.String()),
 });
 
 export interface SessionSearchToolDeps {
   getSessionStore: () => SessionStore;
   getPrimaryModel: () => Model<Api>;
+  getSummaryModel?: () => Model<Api>;
   getCurrentConversationId?: () => string | undefined;
   canAccess?: () => boolean;
   canRecallConversation?: (conversationId: string) => boolean;

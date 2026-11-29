@@ -67,7 +67,6 @@ import {
   createTodoTool,
   createUpdatePlanTool,
   createSessionStatusTool,
-  createMemoryMaintenanceTool,
   createClarifyTool,
   createRequestSecretTool,
   createToolManualTool,
@@ -99,7 +98,8 @@ import { createPersonalSelfConfigTool } from './personal-self-config-tool.js';
 import { createPersonalRequestConnectionTool, createPersonalRequestResultTool } from './personal-request-result-tool.js';
 import { personalRequestForExecution } from '../../personal-agent/request-repository.js';
 import { getPendingTranscriptUserText, getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
-import type { MemoryManager } from '../memory/manager.js';
+import { resolveModelRouteForRole } from '../../config/agent-model-intents.js';
+import { resolveModel } from '../../providers/index.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import type { SessionStore } from '../../session/store.js';
 import type { GatewayClarifyRequestFn } from './clarify-tool.js';
@@ -172,8 +172,6 @@ export interface ToolFactoryDeps {
   getConfig?: () => Config | undefined;
   /** Session / default chat model for vision tool description. */
   getPrimaryModel?: () => Model<Api>;
-  /** Memory orchestration (prefetch/sync + external tools). */
-  getMemoryManager?: () => MemoryManager;
   /** Skill runtime for the current workspace/session. */
   getSkillManager?: () => SkillManager;
   getAgentToolAvailability?: PersonalTaskToolDeps['getAgentToolAvailability'];
@@ -249,7 +247,6 @@ export interface CreateCoreToolsOptions {
   toolAllowlist?: readonly string[];
   /** Optional primary model for image tool heuristics. */
   getPrimaryModel?: () => Model<Api>;
-  getMemoryManager?: () => MemoryManager;
   agentId?: string;
   conversationId?: string;
   /** When set, registers local skill tools plus marketplace discovery for this workspace. */
@@ -507,7 +504,6 @@ export class AgentToolsFactory {
     const workspace = options?.workspace ?? this.deps.workspace;
     const { bus } = this.deps;
     const getPrimary = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
-    const getMemMgr = options?.getMemoryManager ?? this.deps.getMemoryManager;
     const getSkillMgr = options?.getSkillManager;
     const disabled = options?.disabledTools;
     let allowed = options?.toolAllowlist ? new Set(options.toolAllowlist) : undefined;
@@ -594,8 +590,6 @@ export class AgentToolsFactory {
       toolAllowlist: options?.toolAllowlist,
       hookRunner: this.deps.hookRunner,
       toolExecutorConfig: this.executorConfigFor(options?.conversationId),
-      getMemoryManager: getMemMgr,
-      canAccessMemory: () => currentAccess().knowledge,
     });
     const webMediaConversation = () => {
       const id = currentConversationId();
@@ -683,9 +677,6 @@ export class AgentToolsFactory {
     };
     const core: AgentTool<any, any>[] = [
       createSessionStatusTool(),
-      createMemoryMaintenanceTool({
-        getConfig: () => this.deps.getConfig?.(),
-      }),
       createToolManualTool(),
       createCapabilityCatalogTool(() => {
         const config = this.deps.getConfig?.();
@@ -863,34 +854,36 @@ export class AgentToolsFactory {
         getProjectId: currentProjectId,
         canRead: () => currentAccess().userModel,
       }, command => !disabled?.has(`user_context_${command}`) && (!isXopcDatabaseOpen() || resolveEffectiveAgentConfigForAgent(resolvedAgentId).config.tools[`user_context_${command}`]?.mode !== 'deny'))] : []),
-      createUserContextSearchTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().userModel,
-      }),
-      createUserContextGetTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().userModel,
-      }),
-      createUserContextUpdateTool({
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().userModel,
-        canWrite: () => currentAccess().userModel,
-        getCurrentUserText: () => {
-          const conversationId = currentConversationId();
-          return conversationId ? getPendingTranscriptUserText(conversationId) : undefined;
-        },
-      }),
+      ...(!personalToolsConfigured || allowed ? [
+        createUserContextSearchTool({
+          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
+          agentId: resolvedAgentId,
+          workspaceId: workspace,
+          getSessionId: currentConversationId,
+          getProjectId: currentProjectId,
+          canRead: () => currentAccess().userModel,
+        }),
+        createUserContextGetTool({
+          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
+          agentId: resolvedAgentId,
+          workspaceId: workspace,
+          getSessionId: currentConversationId,
+          getProjectId: currentProjectId,
+          canRead: () => currentAccess().userModel,
+        }),
+        createUserContextUpdateTool({
+          agentId: resolvedAgentId,
+          workspaceId: workspace,
+          getSessionId: currentConversationId,
+          getProjectId: currentProjectId,
+          canRead: () => currentAccess().userModel,
+          canWrite: () => currentAccess().userModel,
+          getCurrentUserText: () => {
+            const conversationId = currentConversationId();
+            return conversationId ? getPendingTranscriptUserText(conversationId) : undefined;
+          },
+        }),
+      ] : []),
       ...(personalToolsConfigured || allowed?.has('knowledge_read') ? [createKnowledgeReadTool({
         getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
         agentId: resolvedAgentId,
@@ -902,38 +895,40 @@ export class AgentToolsFactory {
         getWritePolicy: knowledgeWritePolicy,
         getReadPolicy: () => currentAccess().knowledgePolicy,
       }, command => !disabled?.has(`knowledge_${command}`) && (!isXopcDatabaseOpen() || resolveEffectiveAgentConfigForAgent(resolvedAgentId).config.tools[`knowledge_${command}`]?.mode !== 'deny'))] : []),
-      createKnowledgeSearchTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().knowledge,
-        canWrite: () => currentAccess().knowledge,
-        getWritePolicy: knowledgeWritePolicy,
-        getReadPolicy: () => currentAccess().knowledgePolicy,
-      }),
-      createKnowledgeGetTool({
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().knowledge,
-        canWrite: () => currentAccess().knowledge,
-        getWritePolicy: knowledgeWritePolicy,
-        getReadPolicy: () => currentAccess().knowledgePolicy,
-      }),
-      createKnowledgeWriteTool({
-        agentId: resolvedAgentId,
-        workspaceId: workspace,
-        getSessionId: currentConversationId,
-        getProjectId: currentProjectId,
-        canRead: () => currentAccess().knowledge,
-        canWrite: () => currentAccess().knowledge,
-        getWritePolicy: knowledgeWritePolicy,
-        getReadPolicy: () => currentAccess().knowledgePolicy,
-      }),
+      ...(!personalToolsConfigured || allowed ? [
+        createKnowledgeSearchTool({
+          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
+          agentId: resolvedAgentId,
+          workspaceId: workspace,
+          getSessionId: currentConversationId,
+          getProjectId: currentProjectId,
+          canRead: () => currentAccess().knowledge,
+          canWrite: () => currentAccess().knowledge,
+          getWritePolicy: knowledgeWritePolicy,
+          getReadPolicy: () => currentAccess().knowledgePolicy,
+        }),
+        createKnowledgeGetTool({
+          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
+          agentId: resolvedAgentId,
+          workspaceId: workspace,
+          getSessionId: currentConversationId,
+          getProjectId: currentProjectId,
+          canRead: () => currentAccess().knowledge,
+          canWrite: () => currentAccess().knowledge,
+          getWritePolicy: knowledgeWritePolicy,
+          getReadPolicy: () => currentAccess().knowledgePolicy,
+        }),
+        createKnowledgeWriteTool({
+          agentId: resolvedAgentId,
+          workspaceId: workspace,
+          getSessionId: currentConversationId,
+          getProjectId: currentProjectId,
+          canRead: () => currentAccess().knowledge,
+          canWrite: () => currentAccess().knowledge,
+          getWritePolicy: knowledgeWritePolicy,
+          getReadPolicy: () => currentAccess().knowledgePolicy,
+        }),
+      ] : []),
       ...(this.deps.getSessionStore
         ? [
             createSessionRecallTool({
@@ -961,6 +956,17 @@ export class AgentToolsFactory {
               getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
               getSessionStore: this.deps.getSessionStore,
               getPrimaryModel: getPrimary,
+              getSummaryModel: () => {
+                if (isXopcDatabaseOpen()) {
+                  try {
+                    const bgRoute = resolveModelRouteForRole(this.deps.getConfig?.(), resolvedAgentId, 'background');
+                    if (bgRoute.primary.trim()) return resolveModel(bgRoute.primary);
+                  } catch {
+                    // Fall back to active session model when background route is unconfigured.
+                  }
+                }
+                return getPrimary();
+              },
               getCurrentConversationId: () => this.deps.getCurrentContext()?.conversationId,
               canAccess: () => currentAccess().crossSessionHistory,
             }),
