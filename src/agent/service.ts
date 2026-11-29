@@ -263,7 +263,12 @@ export class AgentService {
         }),
     });
 
-    this.initializeReliabilityModules();
+    this.requestLimiter = new RequestLimiter({
+      maxRequestsPerTurn: 50,
+      warnThreshold: 0.8,
+      softLimit: false,
+    });
+    this.contextMiddleware = new ContextMiddleware();
 
     this.lifecycleManager = new LifecycleManager();
 
@@ -653,6 +658,9 @@ export class AgentService {
     opts: MarketplaceSkillInstallToolOptions,
   ): Promise<MarketplaceSkillInstallToolResult> {
     const config = this.effectiveAppConfig();
+    if (!config) {
+      throw new Error('AgentService requires config.config');
+    }
     const target = normalizeSkillInstallTarget(opts.target);
     const workspace =
       (opts.conversationId ? this.agentManager.getResolvedWorkspaceForSession(opts.conversationId) : undefined)
@@ -970,7 +978,7 @@ export class AgentService {
   ): Promise<MediaRef[] | undefined> {
     return persistInboundAttachments(attachments, {
       maxBytes: MAX_WEBCHAT_ATTACHMENT_FILE_BYTES,
-      resolveUri: async (uri) => {
+      resolveUri: async (uri, attachment) => {
         const target = parseNoteAttachmentTarget(uri);
         if (!target) return null;
         const notesService = (this as unknown as {
@@ -989,8 +997,8 @@ export class AgentService {
         return {
           buffer,
           path: located.filePath,
-          mimeType: located.mimeType,
-          name: located.fileName,
+          mimeType: located.mimeType ?? attachment.mimeType ?? 'application/octet-stream',
+          name: located.fileName ?? attachment.name ?? target.attachmentId,
           size: buffer.byteLength,
         };
       },

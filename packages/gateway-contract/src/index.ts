@@ -1,4 +1,6 @@
 export * from './agent-stream.js';
+export * from './agent-stream-reducer.js';
+export * from './http-envelope.js';
 export * from './turn-outcome.js';
 export * from './task-research-result.js';
 export * from './tasks.js';

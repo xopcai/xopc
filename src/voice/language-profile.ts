@@ -1,4 +1,10 @@
-import type { Config } from '../config/schema.js';
+import { VoiceConfigSchema, type Config } from '../config/schema.js';
+
+function ensureVoiceConfig(config: Config): NonNullable<Config['voice']> {
+  const parsed = config.voice ?? VoiceConfigSchema.parse({});
+  if (!parsed) throw new Error('Failed to initialize voice configuration');
+  return parsed;
+}
 
 export type ProductLanguage = 'en' | 'zh';
 export type VoiceLanguageMode = 'auto' | 'manual';
@@ -45,10 +51,11 @@ export function initializeVoiceDefaults(
   const existingMode = config.voice?.languageMode;
   const languageMode: VoiceLanguageMode = existingMode ?? 'auto';
 
+  const baseVoice = ensureVoiceConfig(config);
   config.voice = {
-    ...config.voice,
+    ...baseVoice,
     languageMode,
-    language: config.voice?.language ?? language,
+    language: baseVoice.language ?? language,
   };
 
   config.tools = config.tools ?? {};
@@ -78,7 +85,8 @@ export function applyAutomaticVoiceLanguage(config: Config, language: ProductLan
   const before = JSON.stringify({ voice: config.voice, tools: config.tools?.media?.audio, tts: config.messages?.tts });
   const profile = resolveVoiceLanguageProfile(language);
 
-  config.voice = { ...config.voice, languageMode: 'auto', language };
+  const baseVoice = ensureVoiceConfig(config);
+  config.voice = { ...baseVoice, languageMode: 'auto', language };
   const tts = config.messages?.tts;
   if (tts?.provider === 'edge') {
     tts.providers = {

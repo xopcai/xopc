@@ -192,13 +192,14 @@ export class EndpointInvocationService {
       throw new EndpointToolExecutionError('INVALID_ARGUMENTS', 'Invalid stable operation identity', true);
     }
     let endpoint = this.registry.get(params.endpointId);
-    const wakeable = this.options.wakeProvider?.getWakeable(params.endpointId);
-    if ((!endpoint || wakeable?.lifecycle === 'hibernating') && wakeable) {
+    const wakeProvider = this.options.wakeProvider;
+    const wakeable = wakeProvider?.getWakeable(params.endpointId);
+    if ((!endpoint || wakeable?.lifecycle === 'hibernating') && wakeable && wakeProvider) {
       if (params.signal?.aborted) {
         throw new EndpointToolExecutionError('TOOL_CANCELLED', 'Endpoint tool call was cancelled', true);
       }
       try {
-        await this.options.wakeProvider.ensureAwake(params.endpointId, params.signal);
+        await wakeProvider.ensureAwake(params.endpointId, params.signal);
       } catch (error) {
         if (params.signal?.aborted) {
           throw new EndpointToolExecutionError('TOOL_CANCELLED', 'Endpoint tool call was cancelled', true);

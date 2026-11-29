@@ -42,7 +42,8 @@ export function createPersonalAttentionTool(
     description:
       'Create, inspect, check, update, or stop user Follow-Up Matters and conditional follow-ups using 6 orthogonal commands: follow (ongoing matter with title/goal/notifyWhen/urls/eventSources/searchQueries, one-shot pending-item reminder with oneShot=true, or timed topic check with subject/nextCheckLocal), check (investigate live progress now), update (add sources/notes, pause/resume, adjust preparation, or undo via versionId), stop (resolve or cancel an active matter/follow-up), list (inspect active matters/follow-ups or includeInterests=true), and settings (read/update proactivity mode).',
     parameters: PersonalAttentionSchema,
-    async execute(_toolId, input: PersonalAttentionInput) {
+    async execute(_toolId, rawInput) {
+      const input = rawInput as PersonalAttentionInput;
       const conversationId = deps.getConversationId();
       const personal = conversationId ? getPersonalAgentByConversation(conversationId) : null;
       const config = deps.getConfig();

@@ -441,10 +441,10 @@ export class TaskRunRepository {
       if (execution?.active_conversation_id && execution.active_conversation_id !== run.conversationId) return false;
       const task = new TaskRepository().require(run.taskId);
       if ((task.phase === 'closed' && task.resolution !== 'done') || run.contractVersion !== task.latestContractVersion) return false;
-      const attempts = Number(run.policySnapshot.continuationAttempts ?? 0);
+      const attempts = Number(run.policySnapshot?.continuationAttempts ?? 0);
       const maxAttempts = Math.max(1, Math.min(3, Number(run.retryPolicy.maxAttempts ?? 1)));
       if (!Number.isFinite(attempts) || !Number.isFinite(maxAttempts) || attempts >= maxAttempts - 1) return false;
-      if (input.repairFingerprint && run.policySnapshot.repairFingerprint === input.repairFingerprint) return false;
+      if (input.repairFingerprint && run.policySnapshot?.repairFingerprint === input.repairFingerprint) return false;
       const policy = { ...run.policySnapshot, continuationAttempts: attempts + 1,
         ...(input.repairFingerprint ? { repairFingerprint: input.repairFingerprint } : {}),
         continuation: { message: input.message, reason: input.reason,

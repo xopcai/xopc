@@ -15,7 +15,7 @@ import { getModelCatalogStore } from '../../../providers/model-catalog-store.js'
 import { getCredentialResolver } from '../../../auth/credentials.js';
 import { z } from 'zod';
 
-import type { Config } from '../../../config/schema.js';
+import { ConfigSchema, type Config } from '../../../config/schema.js';
 import { withModelConfigLock } from '../../../session/model-config-lock.js';
 import { getDefaultModelSync, resolveModel } from '../../../providers/index.js';
 import { completeWithResolvedCredentials } from '../../../providers/model-call.js';
@@ -240,11 +240,14 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
           const saved = await withGatewayConfigWriteLock(service, async () => {
             const previous = structuredClone(service.currentConfig as Config);
             const next = structuredClone(previous);
-            const current = previous.voice.realtime.boson;
-            next.voice.realtime.boson = {
-              defaultForNatural: input.defaultForNatural ?? current?.defaultForNatural ?? false,
-              voice: input.voice ?? current?.voice ?? 'default',
-            };
+            const current = previous.voice?.realtime.boson;
+            next.voice ??= ConfigSchema.parse({ voice: {} }).voice;
+            if (next.voice) {
+              next.voice.realtime.boson = {
+                defaultForNatural: input.defaultForNatural ?? current?.defaultForNatural ?? false,
+                voice: input.voice ?? current?.voice ?? 'default',
+              };
+            }
             return service.saveConfig(next, previous);
           });
           if (!saved.saved) return c.json({ ok: false, error: { message: 'Could not save Boson settings' } }, saved.conflict ? 409 : 500);

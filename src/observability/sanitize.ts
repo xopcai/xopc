@@ -32,15 +32,16 @@ export function boundedJson(value: unknown, maxBytes = 8192): string {
       if (values.length < v.length) truncated = true;
       return values;
     }
+    const record = v as Record<string, unknown>;
     const result: Record<string, unknown> = {};
     let count = 0;
-    for (const key in v) {
-      if (!Object.hasOwn(v, key)) continue;
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue;
       if (++count > 40 || budget < 32) { truncated = true; break; }
       const safeKey = key.slice(0, 80);
       budget -= Buffer.byteLength(safeKey) + 8;
       try {
-        result[safeKey] = SECRET_KEY.test(key) ? '[REDACTED]' : OMIT_KEY.test(key) ? '[OMITTED]' : walk(v[key], depth + 1);
+        result[safeKey] = SECRET_KEY.test(key) ? '[REDACTED]' : OMIT_KEY.test(key) ? '[OMITTED]' : walk(record[key], depth + 1);
       } catch { result[safeKey] = '[UNAVAILABLE]'; }
     }
     return result;

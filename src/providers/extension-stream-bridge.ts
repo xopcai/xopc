@@ -75,6 +75,15 @@ function collectExtraStreamOptions(options?: SimpleStreamOptions): Record<string
 	return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+function normalizeHeaders(headers: SimpleStreamOptions['headers']): Record<string, string> | undefined {
+	if (!headers) return undefined;
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(headers)) {
+		if (typeof value === 'string') out[key] = value;
+	}
+	return out;
+}
+
 /** Wraps {@link streamSimple} so extension-registered models use the plugin `createStream()` path. */
 export function createExtensionAwareStreamFn(): StreamFn {
 	return ((model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions) => {
@@ -110,7 +119,7 @@ export function createExtensionAwareStreamFn(): StreamFn {
 			apiKey: options?.apiKey,
 			sessionId: options?.sessionId,
 			reasoning: options?.reasoning,
-			headers: options?.headers,
+			headers: normalizeHeaders(options?.headers),
 			timeoutMs: options?.timeoutMs,
 			maxRetries: options?.maxRetries,
 			metadata: options?.metadata,

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { applyDocumentLocale } from '@/i18n/document-locale';
+import { ensureLocaleLoaded, isLocaleLoaded } from '@/i18n/messages';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import {
@@ -126,10 +127,17 @@ export function __resetGatewayLanguageSyncForTests(): void {
 export const useLocaleStore = create<LocaleState>((set) => ({
   language: getLanguage(),
   setLanguage: (language) => {
-    applyRendererLanguage(language);
-    set({ language });
-    syncElectronLanguage(language);
-    syncGatewayLanguage(language);
+    const commit = () => {
+      applyRendererLanguage(language);
+      set({ language });
+      syncElectronLanguage(language);
+      syncGatewayLanguage(language);
+    };
+    if (isLocaleLoaded(language)) {
+      commit();
+    } else {
+      void ensureLocaleLoaded(language).then(commit);
+    }
   },
 }));
 
@@ -150,8 +158,10 @@ export function syncElectronLocaleAfterHydration(): () => void {
   if (storedLanguage) {
     syncElectronLanguage(storedLanguage);
   } else {
-    void api.getLanguage().then((language) => {
+    void api.getLanguage().then(async (language) => {
       if (disposed || !isStoredLanguage(language)) return;
+      await ensureLocaleLoaded(language);
+      if (disposed) return;
       applyRendererLanguage(language);
       useLocaleStore.setState({ language });
       syncGatewayLanguage(language);
@@ -160,9 +170,12 @@ export function syncElectronLocaleAfterHydration(): () => void {
 
   const offChanged = api.onChanged((language) => {
     if (disposed || !isStoredLanguage(language)) return;
-    applyRendererLanguage(language);
-    useLocaleStore.setState({ language });
-    syncGatewayLanguage(language);
+    void ensureLocaleLoaded(language).then(() => {
+      if (disposed) return;
+      applyRendererLanguage(language);
+      useLocaleStore.setState({ language });
+      syncGatewayLanguage(language);
+    });
   });
   return () => {
     disposed = true;

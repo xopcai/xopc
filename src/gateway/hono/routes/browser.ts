@@ -443,6 +443,7 @@ export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRo
       checkExtensionInstall: localManagementAvailable,
     });
     const extensionProtocolDetail = config.driver.kind === 'extension'
+      && driverStatus
       && 'socketConnected' in driverStatus
       && driverStatus.socketConnected
       && !driverStatus.connected

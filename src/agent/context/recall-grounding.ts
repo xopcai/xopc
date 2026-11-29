@@ -6,8 +6,8 @@ export function recallCitationIds(answer: string): string[] {
 }
 
 /** Check citation identity and verbatim quotes, not the truth of a model's reasoning. */
-export function recallAnswerCorrection(systemPrompt: string, answer: string): string | undefined {
-  if (!systemPrompt.includes('On-demand recall:') || answer.trim() === 'NO_REPLY') return;
+export function recallAnswerCorrection(systemPrompt: string, answer: string | undefined): string | undefined {
+  if (answer === undefined || !systemPrompt.includes('On-demand recall:') || answer.trim() === 'NO_REPLY') return;
   const sources = new Map<string, string>();
   for (const match of systemPrompt.matchAll(/^\[(H\d+)\] recordedAt=[^\n]+? owner said: ("[^\n]*")$/gmu)) {
     try { sources.set(match[1], JSON.parse(match[2])); } catch { /* Ignore malformed source lines. */ }

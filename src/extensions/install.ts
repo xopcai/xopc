@@ -587,9 +587,9 @@ async function installFromDirectory(
   const manifestPath = join(sourceDir, 'xopc.extension.json');
   const packagePath = join(sourceDir, 'package.json');
 
+  type PackageJsonMeta = { name?: string; version?: string; dependencies?: Record<string, string> };
   let manifest: ExtensionManifest | null = null;
-  let packageJson: { name?: string; version?: string; dependencies?: Record<string, string> } | null =
-    null;
+  let packageJson: PackageJsonMeta | null = null;
 
   // Try to load xopc.extension.json first
   if (existsSync(manifestPath)) {
@@ -603,7 +603,7 @@ async function installFromDirectory(
   // Also try package.json for metadata
   if (existsSync(packagePath)) {
     try {
-      packageJson = JSON.parse(readFileSync(packagePath, 'utf-8')) as typeof packageJson;
+      packageJson = JSON.parse(readFileSync(packagePath, 'utf-8')) as PackageJsonMeta;
     } catch {
       // Ignore package.json parse errors
     }

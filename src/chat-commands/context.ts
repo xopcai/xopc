@@ -265,7 +265,7 @@ export class CommandContextImpl implements CommandContext {
       return this.deps.getCurrentModel();
     }
 
-    return getAgentDefaultModelRef();
+    return getAgentDefaultModelRef() ?? '';
   }
 
   async listModels(): Promise<ModelInfo[]> {

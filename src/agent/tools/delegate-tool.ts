@@ -119,7 +119,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       do {
         signal?.throwIfAborted();
         attempt++;
-        if (research) research = claimResearchCheckpoint(research, DELEGATION_BUDGETS[input.budgetTier ?? 'standard'].timeoutMs + 10_000);
+        if (research) research = claimResearchCheckpoint(research, DELEGATION_BUDGETS[(input.budgetTier ?? 'standard') as DelegationBudgetTier].timeoutMs + 10_000);
         const claimedResearch = research;
         const checkpointSink = claimedResearch ? {
           read: () => getResearchCheckpoint(claimedResearch.id, claimedResearch.conversationId, claimedResearch.workspace)!.checkpoint,

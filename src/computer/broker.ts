@@ -220,11 +220,12 @@ export class ComputerBroker {
     this.host.onStateChange?.();
     let frame: DriverObservation | undefined;
     try {
-    frame = await this.driver.observe(s.target!, s.controller.signal);
+    let activeFrame = await this.driver.observe(s.target!, s.controller.signal);
+    frame = activeFrame;
     const validateFrame = () => {
       this.active(s);
-      if (frame.target.appId !== s.appId || frame.target.processIdentity !== s.target!.processIdentity || frame.target.windowId !== s.target!.windowId) throw new Error('COMPUTER_TARGET_CHANGED');
-      if (frame.image.byteLength > COMPUTER_FRAME_MAX_BYTES || frame.imageWidth * frame.imageHeight > COMPUTER_FRAME_MAX_PIXELS) throw new Error('COMPUTER_FRAME_LIMIT');
+      if (activeFrame.target.appId !== s.appId || activeFrame.target.processIdentity !== s.target!.processIdentity || activeFrame.target.windowId !== s.target!.windowId) throw new Error('COMPUTER_TARGET_CHANGED');
+      if (activeFrame.image.byteLength > COMPUTER_FRAME_MAX_BYTES || activeFrame.imageWidth * activeFrame.imageHeight > COMPUTER_FRAME_MAX_PIXELS) throw new Error('COMPUTER_FRAME_LIMIT');
     };
     validateFrame();
     // Avoid giving the model an intermediate caret-fade frame that may never
@@ -232,21 +233,21 @@ export class ComputerBroker {
     // the later pre-dispatch comparison still uses the full unmasked digest.
     let editable = false;
     try {
-      const data = JSON.parse(frame.summary);
+      const data = JSON.parse(activeFrame.summary);
       editable = Array.isArray(data.elements) && data.elements.some((e: Record<string, unknown>) =>
         ['AXTextField', 'AXTextArea'].includes(String(e.role)) && e.in_web_content !== true);
     } catch { /* Missing structured context keeps the ordinary capture path. */ }
     if (editable) {
       let stable = false;
       const stability = new ComputerStabilityTracker(afterAction ? 'post_action' : 'initial_capture', afterAction);
-      const fingerprint = () => JSON.stringify([frame.stateDigest, frame.target]);
+      const fingerprint = () => JSON.stringify([activeFrame.stateDigest, activeFrame.target]);
       const seen = new Set([fingerprint()]);
       for (let sample = 0; sample < 5; sample++) {
         this.active(s);
         await delay(100, undefined, { signal: s.controller.signal });
         const next = await this.driver.observe(s.target!, s.controller.signal);
-        stability.compare(frame, next);
-        const previous = frame; frame = next;
+        stability.compare(activeFrame, next);
+        const previous = activeFrame; activeFrame = next; frame = activeFrame;
         previous.image.fill(0);
         validateFrame();
         const current = fingerprint();
@@ -257,13 +258,13 @@ export class ComputerBroker {
       if (!stable) throw new ComputerOperationError(stability.diagnostic('COMPUTER_UI_UNSTABLE', 6));
     }
     validateFrame();
-    s.target = frame.target;
+    s.target = activeFrame.target;
     s.observation = { id: randomUUID(), sessionId: s.id, brokerEpoch: this.epoch, generation: s.generation,
-      target: frame.target, capturedAt: this.now(), imageWidth: frame.imageWidth, imageHeight: frame.imageHeight,
-      summary: frame.summary.slice(0, 12_000), focusedEditableRef: frame.focusedEditableRef, stateDigest: frame.stateDigest };
+      target: activeFrame.target, capturedAt: this.now(), imageWidth: activeFrame.imageWidth, imageHeight: activeFrame.imageHeight,
+      summary: activeFrame.summary.slice(0, 12_000), focusedEditableRef: activeFrame.focusedEditableRef, stateDigest: activeFrame.stateDigest };
     s.touchedAt = this.now();
     s.activity = { phase: 'ready', ...(afterAction ? { action: afterAction } : {}) };
-    return { ...this.result(s), observation: s.observation, frame: { bytes: frame.image, mimeType: frame.mimeType } };
+    return { ...this.result(s), observation: s.observation, frame: { bytes: activeFrame.image, mimeType: activeFrame.mimeType } };
     } catch (error) {
       frame?.image.fill(0);
       s.errorCode ??= computerDiagnostic(error)?.errorCode ?? (error instanceof Error && /^COMPUTER_[A-Z_0-9]+$/.test(error.message) ? error.message : 'COMPUTER_OBSERVE_FAILED');

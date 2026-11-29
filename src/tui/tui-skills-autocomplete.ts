@@ -14,7 +14,7 @@ export function createSkillsAutocompleteProvider(options: {
     const workspaceDir = getWorkspacePath(config);
     const result = loadSkills({
       workspaceDir,
-      builtinDir: resolveBundledSkillsDir(),
+      builtinDir: resolveBundledSkillsDir() ?? undefined,
       globalDir: resolveStateDir(),
       workspaceTrust: options.isWorkspaceTrusted?.(workspaceDir) === true ? 'trusted' : 'untrusted',
     });
@@ -49,7 +49,7 @@ export function listSkillAutocompleteSuggestions(options: {
   const workspaceDir = getWorkspacePath(config);
   const result = loadSkills({
     workspaceDir,
-    builtinDir: resolveBundledSkillsDir(),
+    builtinDir: resolveBundledSkillsDir() ?? undefined,
     globalDir: resolveStateDir(),
     workspaceTrust: options.isWorkspaceTrusted?.(workspaceDir) === true ? 'trusted' : 'untrusted',
   });

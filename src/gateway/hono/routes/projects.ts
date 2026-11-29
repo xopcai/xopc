@@ -195,7 +195,6 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
     }, capabilityHttpContext(c)));
     const includeOperating = c.req.query('includeOperating') === 'true';
     return c.json({
-      ok: true,
       ...result,
       items: result.items.map((project) => {
         const enriched = enrichProjectWorkspace(service, project);

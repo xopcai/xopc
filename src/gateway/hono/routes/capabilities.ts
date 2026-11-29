@@ -36,7 +36,7 @@ export function registerCapabilityRoutes(authenticated: Hono, deps: Authenticate
       config: service.currentConfig,
       extensions: category === 'plugins' ? loader?.discoverExtensions() ?? [] : undefined,
       skills: category === 'skills' ? service.marketplace.getSkillsApi().catalog : [],
-      channelSnapshot: category === 'channels' ? loader?.getManifestSnapshot() : undefined,
+      channelSnapshot: category === 'channels' ? (loader?.getManifestSnapshot() ?? undefined) : undefined,
       runningChannels: category === 'channels' ? new Set(service.getRunningChannelIds()) : undefined,
     }, category, locale);
     return c.json({ ok: true, payload });

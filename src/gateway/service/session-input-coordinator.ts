@@ -888,8 +888,8 @@ export class SessionInputCoordinator {
     }
     wait = getConnectionWait(target.waitId);
     const zh = /[\u3400-\u9fff]/u.test(input.content);
-    const changed = !wait || wait.objectiveRevision !== target.objectiveRevision;
-    const summary = changed ? (zh ? '原目标已发生变化，请查看当前目标状态。' : 'The original objective changed. Check the current objective status.')
+    const summary = !wait || wait.objectiveRevision !== target.objectiveRevision
+      ? (zh ? '原目标已发生变化，请查看当前目标状态。' : 'The original objective changed. Check the current objective status.')
       : target.connectionAction === 'cancel' ? (zh ? '已取消原目标。' : 'The original objective was cancelled.')
         : interruptedConnectionMessage(wait) ? (zh ? '原目标已保留。请重新发送重启时中断的补充要求，或移除中断的消息后继续。' : 'The original objective is saved. Resend the interrupted message or remove it before continuing.')
         : wait.resolution === 'cancelled' ? (zh ? '原目标已取消。' : 'The original objective was cancelled.')

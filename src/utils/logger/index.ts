@@ -149,7 +149,7 @@ const baseLogger = pino(pinoOptions, pino.multistream(streams));
 // ============================================
 
 function wrapLogMethod(method: Function, defaultContext: LogContext, level: LogLevel) {
-  return function (...args: unknown[]) {
+  return function (this: unknown, ...args: unknown[]) {
     // During shutdown, only allow error and fatal logs
     if (isLoggerShuttingDown()) {
       if (level !== 'error' && level !== 'fatal') {

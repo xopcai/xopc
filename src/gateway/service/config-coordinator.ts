@@ -82,10 +82,25 @@ export class GatewayConfigCoordinator {
       this.opts.configPath,
       this.opts.getConfig(),
       {
-        onTracingReload: async (next) => { this.opts.setConfig(next); await configureTracing(next.observability?.tracing); },
+        onConfigApplied: async (next, plan) => {
+          this.opts.setConfig(next);
+          if (sanitizeTunnelConfig(next)) {
+            await writeConfigToDisk(next, this.opts.configPath);
+          }
+          this.opts.getAgentService().applyRuntimeConfiguration(next);
+          await this.opts.reconcileMemoryMaintenanceAutomations().catch((err) => {
+            const em = err instanceof Error ? err.message : String(err);
+            log.warn({ err, errorMessage: em }, `Memory maintenance automation refresh after hot reload failed: ${em}`);
+          });
+          this.opts.emit('config.reload', {
+            section: 'hot',
+            requiresRestart: false,
+            changedPaths: plan.hotPaths,
+          });
+        },
+        onTracingReload: async (next) => { await configureTracing(next.observability?.tracing); },
         onModelsReload: (newConfig) => this.handleModelsReload(newConfig),
         onChannelsReload: (newConfig) => this.handleChannelsReload(newConfig),
-        onCronReload: (newConfig) => this.handleAutomationReload(newConfig),
         onToolsReload: (newConfig) => this.handleToolsReload(newConfig),
         onMcpReload: (newConfig) => this.handleMcpReload(newConfig),
         onExtensionsReload: async (newConfig, changedPaths) => {
@@ -326,13 +341,6 @@ export class GatewayConfigCoordinator {
         }
       }
     })();
-  }
-
-  private handleAutomationReload(newConfig: Config): void {
-    log.debug('Reloading automation-related config...');
-    this.opts.setConfig(newConfig);
-    this.opts.emit('config.reload', { section: 'automations' });
-    log.debug('Automation-related config reloaded');
   }
 
   private handleToolsReload(newConfig: Config): void {

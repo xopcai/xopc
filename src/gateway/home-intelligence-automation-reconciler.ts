@@ -1,6 +1,17 @@
+import type { AutomationTrigger } from '../automations/domain/types.js';
 import type { AutomationService } from '../automations/index.js';
 
 export const HOME_ADVISOR_REFRESH_AUTOMATION_ID = 'system-home-advisor-refresh';
+
+function normalizeTriggerForInput(trigger: AutomationTrigger) {
+  if (trigger.kind === 'schedule' && trigger.schedule.kind === 'cron') {
+    return {
+      kind: 'schedule' as const,
+      schedule: { ...trigger.schedule, tz: trigger.schedule.tz },
+    };
+  }
+  return trigger;
+}
 
 export async function reconcileHomeIntelligenceAutomation(
   automationService: AutomationService,
@@ -24,6 +35,7 @@ export async function reconcileHomeIntelligenceAutomation(
   if (!current) {
     await automationService.create({
       id: HOME_ADVISOR_REFRESH_AUTOMATION_ID,
+      projectId: undefined,
       enabled: false,
       trigger: { kind: 'schedule', schedule: { kind: 'interval', everyMs: 30 * 60_000, anchorMs: Date.now() } },
       ...managed,
@@ -33,7 +45,7 @@ export async function reconcileHomeIntelligenceAutomation(
   const patch = {
     ...managed,
     enabled: current.enabled,
-    trigger: current.trigger,
+    trigger: normalizeTriggerForInput(current.trigger),
   };
   const changed = Object.entries(patch).some(([key, value]) => (
     JSON.stringify(current[key as keyof typeof current]) !== JSON.stringify(value)

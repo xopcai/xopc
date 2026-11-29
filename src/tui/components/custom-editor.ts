@@ -17,7 +17,7 @@ export class CustomEditor extends Editor {
 
   onEscape?: () => void;
   onCtrlD?: () => void;
-  onCtrlC?: () => void;
+  onCtrlC?: () => boolean | void;
   onPasteImage?: () => void;
   onExtensionShortcut?: (data: string) => boolean;
 

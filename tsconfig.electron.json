@@ -5,6 +5,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["electron/**/*.ts"],
+  "include": ["electron/**/*.ts", "src/types/**/*.d.ts"],
   "exclude": ["node_modules", "dist", "out", "**/__tests__/**"]
 }

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { access, lstat, open, opendir, realpath, stat } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { constants, type Dirent } from 'node:fs';
 import { basename, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 
 import type { FileCapability, FileResource, FileSpace, FileSpaceBinding } from '@xopcai/gateway-contract';
@@ -88,9 +88,9 @@ async function collectRecentCandidates(
         return true;
       });
     const scanned = await Promise.all(batch.map(async (directory) => {
-      const entries = [];
+      const entries: Dirent[] = [];
       const handle = await opendir(directory.absolutePath).catch(() => null);
-      if (!handle) return entries;
+      if (!handle) return [];
       for await (const entry of handle) {
         if (!SKIPPED_NAMES.has(entry.name)) entries.push(entry);
       }

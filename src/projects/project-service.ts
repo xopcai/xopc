@@ -69,7 +69,7 @@ export class ProjectService {
 
   create(input: CreateProjectInput): Project {
     const rawWorkspaceRoot = input.workspaceRoot?.trim();
-    const workspaceRoot = rawWorkspaceRoot ? canonicalWorkspacePath(rawWorkspaceRoot) : undefined;
+    const workspaceRoot = rawWorkspaceRoot ? (canonicalWorkspacePath(rawWorkspaceRoot) ?? undefined) : undefined;
     if (rawWorkspaceRoot && !workspaceRoot) {
       throw new ProjectWorkspaceInvalidError();
     }

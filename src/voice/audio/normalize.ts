@@ -96,7 +96,7 @@ function runFfmpeg(
     };
     const abort = () => terminate(new AudioNormalizationError('Audio decoding was cancelled'));
     options.signal?.addEventListener('abort', abort, { once: true });
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       if (terminationError) return;
       outputBytes += chunk.length;
       if (options.maxOutputBytes != null && outputBytes > options.maxOutputBytes) {
@@ -105,7 +105,7 @@ function runFfmpeg(
       }
       stdout.push(chunk);
     });
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       if (errorBytes >= 8_192) return;
       const bounded = chunk.subarray(0, 8_192 - errorBytes);
       stderr.push(bounded);
@@ -126,7 +126,7 @@ function runFfmpeg(
         finish(new AudioNormalizationError(detail || `Unsupported or corrupt audio (decoder exit ${code})`));
       }
     });
-    if (options.input) {
+    if (options.input && child.stdin) {
       child.stdin.on('error', () => undefined);
       child.stdin.end(options.input);
     }

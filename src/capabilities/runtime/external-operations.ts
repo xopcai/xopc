@@ -32,7 +32,11 @@ export async function executeExternalOperation<T>(input: ExternalOperationInput,
   }
   const now = input.now ?? Date.now;
   const invocationId = randomUUID();
-  const claim = runSqliteWriteTransaction(db => {
+  type ClaimResult =
+    | { kind: 'replay'; result: T; operationId: string; generation: number }
+    | { kind: 'unknown'; operationId: string; generation: number }
+    | { kind: 'claimed'; operationId: string; generation: number };
+  const claim = runSqliteWriteTransaction<ClaimResult>(db => {
     const row = db.prepare(`SELECT operation_id, request_digest, descriptor_digest, state, result_json, generation, lease_expires_at, recovery_mode
       FROM capability_operations WHERE principal_id = ? AND capability_id = ? AND idempotency_key = ?`)
       .get(input.principalId, input.capabilityId, input.idempotencyKey) as OperationRow | undefined;
@@ -43,14 +47,14 @@ export async function executeExternalOperation<T>(input: ExternalOperationInput,
       db.prepare(`INSERT INTO capability_invocations
         (invocation_id, operation_id, surface, replayed, created_at, finished_at) VALUES (?, ?, ?, 1, ?, ?)`)
         .run(invocationId, row.operation_id, input.surface, now(), now());
-      return { replay: true as const, result: JSON.parse(row.result_json) as T, operationId: row.operation_id, generation: row.generation };
+      return { kind: 'replay', result: JSON.parse(row.result_json) as T, operationId: row.operation_id, generation: row.generation };
     }
     if (row?.state === 'failed') throw new CapabilityError('UNAVAILABLE', 'Previous attempt was rejected without applying an effect; use a new intent to retry', row.operation_id);
     if (row?.state === 'running' && (row.lease_expires_at ?? 0) > now()) {
       throw new CapabilityError('IN_PROGRESS', 'The same external operation is still running', row.operation_id);
     }
     if (row && input.recovery === 'manual') {
-      return { unknown: true as const, operationId: row.operation_id, generation: row.generation };
+      return { kind: 'unknown', operationId: row.operation_id, generation: row.generation };
     }
     const operationId = row?.operation_id ?? randomUUID();
     const generation = (row?.generation ?? 0) + 1;
@@ -70,10 +74,10 @@ export async function executeExternalOperation<T>(input: ExternalOperationInput,
     db.prepare(`INSERT INTO capability_invocations
       (invocation_id, operation_id, surface, replayed, created_at, state) VALUES (?, ?, ?, 0, ?, 'running')`)
       .run(invocationId, operationId, input.surface, now());
-    return { operationId, generation };
+    return { kind: 'claimed', operationId, generation };
   });
-  if ('replay' in claim) return claim.result;
-  if ('unknown' in claim) {
+  if (claim.kind === 'replay') return claim.result;
+  if (claim.kind === 'unknown') {
     runSqliteWriteTransaction(db => {
       db.prepare(`UPDATE capability_operations SET state = 'unknown'
         WHERE operation_id = ? AND generation = ? AND state = 'running'`).run(claim.operationId, claim.generation);

@@ -638,7 +638,7 @@ export function createOmniVoiceEngine(options: {
                   options.sendAudio(response.id, chunk);
                 }
               }).catch(() => { if (!response.abort.signal.aborted) stopReply(response, 'OMNI_PLAYBACK_FAILED'); }).finally(() => { response.queuedBytes -= audio.length; });
-            } else if (event.type === 'response.done' && active?.id === event.response?.id) {
+            } else if (event.type === 'response.done' && active && active.id === event.response?.id) {
               if (!active.generating) return;
               active.generating = false;
               if (event.response.status === 'cancelled') cancel('barge_in', true);

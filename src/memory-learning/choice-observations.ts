@@ -77,15 +77,17 @@ export function recallChoiceEvidence(config: Config, context: CaptureScopeContex
   const db = getSqliteDatabase();
   const blocked = forgottenHistoryEntries(context);
   const result: CaptureEvidence[] = [];
+  const workspaceId = canonicalWorkspacePath(context.workspaceId);
+  if (!workspaceId) return [];
   const seen = new Set(fresh.map(e => e.ref));
   const quotes = new Set(queries.map(normalized));
-  for (const observation of listUserModelObservations({ domain: 'behavior', type: TYPE, context: { agentId: context.agentId, workspaceId: canonicalWorkspacePath(context.workspaceId), projectId: context.projectId ?? '' }, limit: 200 })) {
+  for (const observation of listUserModelObservations({ domain: 'behavior', type: TYPE, context: { agentId: context.agentId, workspaceId, projectId: context.projectId ?? '' }, limit: 200 })) {
     const origin = observation.context;
     const value = observation.value as { ref?: string; quote?: string };
     if (observation.type !== TYPE || !value.ref || !value.quote || typeof origin.conversationId !== 'string'
       || seen.has(value.ref) || observation.ownerAttribution !== 'user'
-      || observation.deleteAfter <= Date.now() || observation.observedAt < Date.now() - config.userContext.userModel.extraction.observationWindowDays * 86400000
-      || origin.agentId !== context.agentId || origin.workspaceId !== canonicalWorkspacePath(context.workspaceId)
+      || (observation.deleteAfter !== undefined && observation.deleteAfter <= Date.now()) || observation.observedAt < Date.now() - config.userContext.userModel.extraction.observationWindowDays * 86400000
+      || origin.agentId !== context.agentId || origin.workspaceId !== workspaceId
       || origin.projectId !== (context.projectId ?? '') || quotes.has(normalized(value.quote))
       || !queries.some(query => retrievalLexicalSimilarity(query, value.quote!) >= 0.3)
       || isMemorySuppressed(db, [sourceKey(origin.conversationId, value.ref)])

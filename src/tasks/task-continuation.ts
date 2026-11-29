@@ -16,7 +16,7 @@ export function getTaskContinuation(conversationId: string, runId: string): { me
   const input = findSessionInputByRunId(conversationId, runId);
   if (!input?.taskRunId) return undefined;
   const run = new TaskRunRepository().get(input.taskRunId);
-  const continuation = run?.policySnapshot.continuation as { message?: unknown; reason?: string; transcriptId?: string } | undefined;
+  const continuation = run?.policySnapshot?.continuation as { message?: unknown; reason?: string; transcriptId?: string } | undefined;
   if (run?.status !== 'running' || run.conversationId !== conversationId || typeof continuation?.message !== 'string') return undefined;
   if (continuation.transcriptId && getSessionMetadata(conversationId)?.transcriptId !== continuation.transcriptId) {
     throw new Error('Cannot resume task because its execution transcript changed');

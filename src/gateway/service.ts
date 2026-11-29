@@ -1004,7 +1004,7 @@ export class GatewayService {
 
   private async runExposureAutoStartIfConfigured(): Promise<void> {
     const port = this.getEffectiveListenPort();
-    await getExposureManager().autoStart(this.config, port, this.getAuthToken());
+    await getExposureManager().autoStart(this.config, port, this.getAuthToken() ?? '');
   }
 
   async onHttpListening(): Promise<void> {

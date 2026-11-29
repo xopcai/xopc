@@ -308,7 +308,7 @@ export class HomeIntelligenceRepository {
       status = ?, retry_at = ?, completed_at = CASE WHEN ? = 'failed' THEN ? ELSE NULL END,
       lease_owner = NULL, lease_until = NULL, error_code = ?
       WHERE generation_id = ? AND status = 'running' AND lease_owner = ? AND lease_epoch = ?`).run(
-      status, status === 'retry_wait' ? retryAt : null, status, now, errorCode,
+      status, status === 'retry_wait' ? (retryAt ?? null) : null, status, now, errorCode,
       claim.generationId, claim.leaseOwner, claim.leaseEpoch,
     );
     if (Number(changed.changes) !== 1) throw new Error('Home generation lease was lost');

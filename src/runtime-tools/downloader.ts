@@ -164,16 +164,24 @@ export async function downloadVerifiedArchive(params: {
     }
 
     let downloaded = resumeOffset;
-    const transform = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        downloaded += chunk.byteLength;
-        if (downloaded > maxBytes) throw new Error('Archive exceeds size limit');
-        params.onProgress?.(downloaded, total);
-        controller.enqueue(chunk);
-      },
-    });
+    const body = response.body;
+    async function* trackDownloadProgress(): AsyncGenerator<Uint8Array> {
+      const reader = body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          downloaded += value.byteLength;
+          if (downloaded > maxBytes) throw new Error('Archive exceeds size limit');
+          params.onProgress?.(downloaded, total);
+          yield value;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }
     await pipeline(
-      response.body.pipeThrough(transform) as unknown as NodeJS.ReadableStream,
+      trackDownloadProgress,
       createWriteStream(params.targetPath, {
         flags: resumeOffset > 0 ? 'a' : 'w',
         mode: 0o600,

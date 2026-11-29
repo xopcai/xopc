@@ -15,6 +15,16 @@ const AUTOMATION_IDS = [
   'system-memory-weekly-knowledge',
 ] as const;
 
+function normalizeTriggerForInput(trigger: AutomationTrigger) {
+  if (trigger.kind === 'schedule' && trigger.schedule.kind === 'cron') {
+    return {
+      kind: 'schedule' as const,
+      schedule: { ...trigger.schedule, tz: trigger.schedule.tz },
+    };
+  }
+  return trigger;
+}
+
 export async function reconcileMemoryMaintenanceAutomations(input: {
   config: Config;
   automationService: AutomationService;
@@ -33,9 +43,9 @@ export async function reconcileMemoryMaintenanceAutomations(input: {
   }
 
   for (const schedule of schedules) {
-    const trigger: AutomationTrigger = {
-      kind: 'schedule',
-      schedule: { kind: 'cron', expr: schedule.cron, tz: schedule.timezone },
+    const trigger = {
+      kind: 'schedule' as const,
+      schedule: { kind: 'cron' as const, expr: schedule.cron, tz: schedule.timezone },
     };
     const action: AutomationAction = {
       kind: 'system',
@@ -60,12 +70,12 @@ export async function reconcileMemoryMaintenanceAutomations(input: {
     };
     const current = await input.automationService.get(schedule.automationId);
     if (!current) {
-      await input.automationService.create({ id: schedule.automationId, ...next });
+      await input.automationService.create({ id: schedule.automationId, projectId: undefined, ...next });
       result.created += 1;
       continue;
     }
     const reconciled = current.management
-      ? { ...next, enabled: current.enabled, trigger: current.trigger }
+      ? { ...next, enabled: current.enabled, trigger: normalizeTriggerForInput(current.trigger) }
       : next;
     const changed = current.name !== reconciled.name
       || current.description !== next.description

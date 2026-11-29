@@ -2,7 +2,8 @@ import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 /** Correct an unverified capability denial once; never infer authorization or execute a write. */
 export function configurationCapabilityCorrection(toolNames: readonly string[], userText: string,
-  answer: string, messages: readonly AgentMessage[]): string | undefined {
+  answer: string | undefined, messages: readonly AgentMessage[]): string | undefined {
+  if (answer === undefined) return;
   const explicitSkillInstall = /^(?:请|帮我)?安装(?:这个|此)|^(?:please\s+)?install\s+(?:this|the)\b/i.test(userText.trim())
     && /skill|技能|能力/i.test(userText) && /https?:\/\//i.test(userText) && !/mcp/i.test(userText)
     && !/不要|别|暂不|先不|只推荐|仅查看|do not|don't|not now|only recommend|review only/i.test(userText);

@@ -1,7 +1,8 @@
 import { directPreferenceClauses, hasOwnerMemoryDirective, observedChoiceClauses } from '../../user-model/capture/evidence-policy.js';
 
 /** Ground current-turn save claims for preferences handled by background learning. */
-export function implicitMemoryClaimCorrection(userText: string, answer: string, messages: readonly unknown[]): string | undefined {
+export function implicitMemoryClaimCorrection(userText: string, answer: string | undefined, messages: readonly unknown[]): string | undefined {
+  if (answer === undefined) return;
   if (['remember', 'correct', 'forget', 'confirm'].some(command =>
     hasOwnerMemoryDirective(userText, command as 'remember' | 'correct' | 'forget' | 'confirm'))) return;
   if (!directPreferenceClauses(userText).length && !observedChoiceClauses(userText).length) return;

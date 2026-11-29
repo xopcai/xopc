@@ -655,7 +655,7 @@ export async function runGatewayUpdateWithPostSteps(
   // A previous install may have succeeded while its gateway restart failed.
   const needsRuntimeRestart = result.status === 'skipped' && result.reason === 'up-to-date' &&
     Boolean(opts.triggerInProcessRestart) && Boolean(result.after?.version) &&
-    result.after.version !== PACKAGE_VERSION;
+    result.after?.version !== PACKAGE_VERSION;
   if (result.status !== 'ok' && !needsRuntimeRestart) {
     return result;
   }
