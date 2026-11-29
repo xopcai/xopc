@@ -50,7 +50,6 @@ const NON_SECRET_CONSUMING_TOOLS = new Set([
   'update_plan',
   'user_context_update',
   'knowledge_write',
-  'memory_maintenance',
 ]);
 
 export type SecretRefConsumer = (input: { ref: string; conversationId: string }) => Promise<string>;

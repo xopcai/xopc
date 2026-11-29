@@ -143,18 +143,19 @@ describe('bounded on-demand recall', () => {
     expect(result.recall).toBeUndefined(); expect(result.knowledge).toEqual([]); expect(result.assertions).toEqual([]);
   });
 
-  it('also withholds forgotten recent queries before external retrieval and task assembly', async () => {
-    const config = structuredClone(ConfigSchema.parse({})); config.userContext.knowledgeMemory.contentSources.push('connector');
-    const search = vi.fn().mockResolvedValue([]);
-    const coordinator = new ExecutionContextCoordinator({ getConfig: () => config,
+  it('also withholds forgotten recent queries before task context assembly', async () => {
+    const config = structuredClone(ConfigSchema.parse({}));
+    const coordinator = new ExecutionContextCoordinator({
+      getConfig: () => config,
       getAccessForSession: id => resolveUserContextSessionAccess(config, id),
-      getWorkspaceIdForSession: () => '/recall', getProjectIdForSession: () => undefined,
-      ensureMemoryReady: async () => {}, searchExternalMemory: search });
+      getWorkspaceIdForSession: () => '/recall',
+      getProjectIdForSession: () => undefined,
+    });
     await coordinator.prepare({ role: 'user', content: '发布约定是FORGOTTEN-VALUE', timestamp: 1 }, uuid('query'), 'before-forget');
     createCollaborationRule({ category: 'boundary', priority: 10, scope: { type: 'global' }, status: 'active',
       statement: 'Forget old source', conditions: { forgottenHistoryEntries: [`${uuid('query')}:*`] }, evidenceRefs: [] });
-    await coordinator.prepare({ role: 'user', content: '之前的发布约定是什么？', timestamp: 2 }, uuid('query'), 'after-forget');
-    expect(search.mock.calls.at(-1)?.[0].query).not.toContain('FORGOTTEN-VALUE');
+    const after = await coordinator.prepare({ role: 'user', content: '之前的发布约定是什么？', timestamp: 2 }, uuid('query'), 'after-forget');
+    expect(after.executionContext?.query).not.toContain('FORGOTTEN-VALUE');
   });
 
   it('uses the same boundary for fallback session_search, including recent titles and assistant echoes', async () => {

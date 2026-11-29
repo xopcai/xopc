@@ -26,7 +26,6 @@ import {
   buildWorkContinuitySection,
 } from './sections/behavior.js';
 import {
-  buildExternalMemorySection,
   buildMemorySection,
   buildSkillsSection,
 } from './sections/memory-skills.js';
@@ -72,7 +71,6 @@ export interface SystemPromptOptions {
   runtime?: RuntimeInfoInput;
   agentId?: string;
   channels?: string[];
-  externalMemoryInstructions?: string;
   ttsSystemHint?: string;
   extraSystemPrompt?: string;
   activeProjectContext?: string;
@@ -106,7 +104,6 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     runtime,
     agentId,
     channels = [],
-    externalMemoryInstructions,
     ttsSystemHint,
     extraSystemPrompt,
     activeProjectContext,
@@ -212,7 +209,6 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
         hasProfileMemory,
         includeMemorySection,
       }),
-      buildExternalMemorySection(externalMemoryInstructions),
     );
     if (!isPersonal && includeProblemSolving && !isVoice) {
       stableSections.push(buildProblemSolvingSection(toolNames));

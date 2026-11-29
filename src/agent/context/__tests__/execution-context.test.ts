@@ -228,6 +228,16 @@ describe('execution context', () => {
       content: [{ type: 'text' as const, text: 'Prepare the release' }],
       timestamp: 1_000,
     };
+    writeKnowledgeItem({
+      kind: 'decision',
+      scope: { type: 'project', id: 'project-1' },
+      canonicalKey: 'release:green-deployment',
+      content: 'Release requires a green deployment.',
+      confidence: 0.9,
+      importance: 0.8,
+      originClass: 'owner',
+      now: 100,
+    });
     const coordinator = new ExecutionContextCoordinator({
       getConfig: () => ConfigSchema.parse({
         userContext: { knowledgeMemory: { contentSources: ['memory', 'connector'] } },
@@ -242,36 +252,14 @@ describe('execution context', () => {
       }),
       getWorkspaceIdForSession: () => '/workspace',
       getProjectIdForSession: () => 'project-1',
-      ensureMemoryReady: async () => {},
-      searchExternalMemory: async () => [{
-        record: {
-          id: 'remote-1', providerId: 'remote', kind: 'workspace_fact',
-          scope: { userId: 'local-owner', workspaceId: '/workspace' },
-          provenance: {
-            sourceAgentId: 'main', originClass: 'owner', sessionKind: 'interactive',
-            observedAt: new Date(0).toISOString(), derivedFromRecalledContext: false,
-          },
-          content: 'Release requires a green deployment.', source: { provider: 'remote' },
-          explicitness: 'explicit', durability: 'durable', importance: 0.8,
-          disclosurePolicy: 'referenceable', createdAt: new Date(0).toISOString(),
-          updatedAt: new Date(0).toISOString(),
-        },
-        score: 0.9,
-        snippet: 'Release requires a green deployment.',
-        citation: { providerId: 'remote', recordId: 'remote-1', title: 'Remote memory' },
-      }],
     });
 
-    const plan = await coordinator.prepare(message, conversationId, 'turn-external');
+    const plan = await coordinator.prepare(message, conversationId, 'turn-local');
 
     expect(plan.dynamicSystemContext).toContain('Release requires a green deployment.');
     expect(plan.dynamicSystemContext).toContain('<user-context>');
-    expect(getExecutionContextAudit('turn-external')).toMatchObject({
-      metrics: { externalKnowledge: 1, includedExternalKnowledge: 1 },
-      items: [expect.objectContaining({
-        objectId: 'external:remote:remote-1',
-        reasons: ['external_memory', 'task_relevant_knowledge'],
-      })],
+    expect(getExecutionContextAudit('turn-local')).toMatchObject({
+      metrics: { knowledge: 1, includedKnowledge: 1 },
     });
   });
 

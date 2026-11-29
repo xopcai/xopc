@@ -142,7 +142,7 @@ export async function deepenExecutionContext(input: {
     if (!recall.queries.length) return { ...context, recall };
     // Recheck the policy after awaiting a model, before accessing any local source.
     const currentAccess = resolveUserContextSessionAccess(config, request.conversationId);
-    if (!currentAccess.crossSessionHistory) return { ...context, rules: [], assertions: [], goals: [], priorities: [], knowledge: [], externalKnowledge: [] };
+    if (!currentAccess.crossSessionHistory) return { ...context, rules: [], assertions: [], goals: [], priorities: [], knowledge: [] };
     const expanded = buildExecutionContext({ ...request, query: recall.queries.join(' '), includeUserModel: access.userModel, includeKnowledge: access.knowledge });
     context.assertions = [...new Map([...context.assertions, ...expanded.assertions].map(item => [item.assertion.id, item])).values()].slice(0, request.maxAssertions ?? 20);
     context.knowledge = [...new Map([...expanded.knowledge, ...context.knowledge].map(item => [item.id, item])).values()].slice(0, request.maxKnowledge ?? 12);

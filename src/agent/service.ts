@@ -694,10 +694,6 @@ export class AgentService {
     this.agentManager.refreshUserProfileContext();
   }
 
-  getMemoryManager() {
-    return this.agentManager.getMemoryManager();
-  }
-
   getModelForSession(conversationId: string): string {
     return this.modelManager.getModelForSession(conversationId);
   }

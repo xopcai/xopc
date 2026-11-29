@@ -5,7 +5,6 @@ import type {
 } from '../../knowledge-memory/index.js';
 import type { DeepRecallResult } from './deep-recall.js';
 import type { UserAssertion } from '../../user-model/domain.js';
-import type { MemorySearchResult } from '../memory/types.js';
 
 export type RuleEnforcementLevel = 'prompt' | 'planner' | 'tool_gate';
 
@@ -53,7 +52,6 @@ export interface ExecutionContext {
   goals: ExecutionGoal[];
   priorities: ExecutionPriority[];
   knowledge: KnowledgeItem[];
-  externalKnowledge: MemorySearchResult[];
 }
 
 export interface ExecutionContextRequest extends KnowledgeVisibilityContext {

@@ -86,7 +86,6 @@ import {
   recordPromptCacheTouch,
 } from '../../providers/prompt-cache-lifecycle.js';
 import { resolvePromptCachePolicy } from '../../providers/prompt-cache-plan.js';
-import { markTurnToolResult } from '../memory/turn-provenance.js';
 import { RepositoryInstructions } from '../coding/repository-instructions.js';
 import { RunVerification } from '../coding/run-verification.js';
 import { projectWorkEvidence } from '../coding/projectEvidence.js';
@@ -1073,7 +1072,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         }
       }
       if (event.type === 'tool_execution_end') {
-        markTurnToolResult(conversationId, runId, event.toolName);
         if (event.toolName === 'send_message' && !event.isError) sentVisibleMessage = true;
       }
       onEvent?.({ ...event, runId });

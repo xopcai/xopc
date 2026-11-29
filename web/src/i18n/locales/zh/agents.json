@@ -288,7 +288,6 @@
       "knowledge_search": "搜索当前作用域可见的会话、项目与工作区知识。",
       "knowledge_get": "按 ID 读取一条知识。",
       "knowledge_write": "写入带来源与生命周期的作用域知识。",
-      "memory_maintenance": "执行确定性的时效清理、一致性校对或归档维护。",
       "session_search": "在已保存的会话记录与按会话摘要中搜索。",
       "image": "分析或描述图片（视觉），可来自工作区或当前对话。",
       "image_generate": "使用已配置的图像 / 文生图模型生成图片。",

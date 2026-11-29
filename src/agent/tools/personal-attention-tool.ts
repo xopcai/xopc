@@ -58,7 +58,7 @@ const EVENT_SOURCES = [
 ] as const;
 
 const EventSourceSchema = Type.Object({
-  source: Type.Unsafe<(typeof EVENT_SOURCES)[number]>({ type: 'string', enum: [...EVENT_SOURCES] }),
+  source: Type.Unsafe<(typeof EVENT_SOURCES)[number]>(Type.String({ enum: [...EVENT_SOURCES] })),
   keyword: Type.Optional(Type.String({ maxLength: 200 })),
   sender: Type.Optional(Type.String({ maxLength: 200 })),
 }, { additionalProperties: false });
@@ -73,10 +73,9 @@ export const PERSONAL_ATTENTION_COMMANDS = [
 ] as const;
 
 const schema = Type.Object({
-  command: Type.Unsafe<(typeof PERSONAL_ATTENTION_COMMANDS)[number]>({
-    type: 'string',
+  command: Type.Unsafe<(typeof PERSONAL_ATTENTION_COMMANDS)[number]>(Type.String({
     enum: [...PERSONAL_ATTENTION_COMMANDS],
-  }),
+  })),
   offset: Type.Optional(Type.Integer({ minimum: 0 })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
   includeInterests: Type.Optional(Type.Boolean({ description: 'For list, return silent interest candidates.' })),
@@ -86,12 +85,12 @@ const schema = Type.Object({
   notifyWhen: Type.Optional(Type.String({ maxLength: 400, description: 'What change or deadline deserves contacting the user.' })),
   doneCriteria: Type.Optional(Type.String({ maxLength: 400, description: 'Condition that marks the matter resolved.' })),
   deadlineLocal: Type.Optional(Type.String({ description: 'Optional deadline YYYY-MM-DDTHH:mm in user timezone.' })),
-  deliveryPreference: Type.Optional(Type.Unsafe<'auto' | 'chat' | 'inbox'>({ type: 'string', enum: ['auto', 'chat', 'inbox'] })),
+  deliveryPreference: Type.Optional(Type.Unsafe<'auto' | 'chat' | 'inbox'>(Type.String({ enum: ['auto', 'chat', 'inbox'] }))),
   checkIntervalMinutes: Type.Optional(Type.Integer({ minimum: 15, maximum: 10080, description: 'Check interval in minutes (min 15).' })),
   urls: Type.Optional(Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 4, description: 'Public http/https URLs to monitor.' })),
   eventSources: Type.Optional(Type.Array(EventSourceSchema, { maxItems: 4, description: 'External/local event sources to bind.' })),
   searchQueries: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 3, description: 'Read-only web search queries for periodic checks.' })),
-  matterStatus: Type.Optional(Type.Unsafe<'active' | 'paused' | 'resolved'>({ type: 'string', enum: ['active', 'paused', 'resolved'] })),
+  matterStatus: Type.Optional(Type.Unsafe<'active' | 'paused' | 'resolved'>(Type.String({ enum: ['active', 'paused', 'resolved'] }))),
   userNote: Type.Optional(Type.String({ maxLength: 600, description: 'Note or context update for the matter timeline.' })),
   subject: Type.Optional(Type.String({ maxLength: 160 })),
   summary: Type.Optional(Type.String({ maxLength: 1600 })),
@@ -102,12 +101,12 @@ const schema = Type.Object({
   oneShot: Type.Optional(Type.Boolean({ description: 'True for a one-shot reminder tied to a Task pending item.' })),
   taskId: Type.Optional(Type.String()),
   waitId: Type.Optional(Type.String({ description: 'TaskWait ID when following up on a pending item.' })),
-  destination: Type.Optional(Type.Unsafe<'personal' | 'workbench'>({ type: 'string', enum: ['personal', 'workbench'] })),
+  destination: Type.Optional(Type.Unsafe<'personal' | 'workbench'>(Type.String({ enum: ['personal', 'workbench'] }))),
   confirmReplace: Type.Optional(Type.Boolean({ description: 'True after explicit confirmation to replace active follow-up.' })),
   projectId: Type.Optional(Type.String()),
-  mode: Type.Optional(Type.Unsafe<'off' | 'follow_up' | 'balanced'>({ type: 'string', enum: ['off', 'follow_up', 'balanced'] })),
-  feedback: Type.Optional(Type.Unsafe<'stop' | 'defer' | 'adjust'>({ type: 'string', enum: ['stop', 'defer', 'adjust'] })),
-  preparation: Type.Optional(Type.Unsafe<'brief' | 'thorough'>({ type: 'string', enum: ['brief', 'thorough'] })),
+  mode: Type.Optional(Type.Unsafe<'off' | 'follow_up' | 'balanced'>(Type.String({ enum: ['off', 'follow_up', 'balanced'] }))),
+  feedback: Type.Optional(Type.Unsafe<'stop' | 'defer' | 'adjust'>(Type.String({ enum: ['stop', 'defer', 'adjust'] }))),
+  preparation: Type.Optional(Type.Unsafe<'brief' | 'thorough'>(Type.String({ enum: ['brief', 'thorough'] }))),
   versionId: Type.Optional(Type.String({ description: 'Latest strategy version ID when undoing a thread strategy adjustment.' })),
 }, { additionalProperties: false });
 

@@ -288,7 +288,6 @@
       "knowledge_search": "Search episodic, project, and workspace knowledge visible in the current scope.",
       "knowledge_get": "Load one knowledge item by id.",
       "knowledge_write": "Propose or save scoped knowledge with provenance and lifecycle metadata.",
-      "memory_maintenance": "Run deterministic temporal, reconciliation, or archive maintenance.",
       "session_search": "Search across saved conversation transcripts and per-session summaries.",
       "image": "Analyze or describe images (vision) from the workspace or the current turn.",
       "image_generate": "Generate images using the configured image / image-generation model.",

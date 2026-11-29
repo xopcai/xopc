@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { createRecallQueryPlanner, deepenExecutionContext } from '../../agent/context/deep-recall.js';
 import { buildExecutionContext } from '../../agent/context/execution-context.js';
+import { EXTERNAL_TOOL_SOURCES } from '../../agent/external-tools/types.js';
 import { buildSystemPrompt } from '../../agent/prompt/system-prompt.js';
 import { createPersonalAttentionTool, PERSONAL_ATTENTION_COMMANDS } from '../../agent/tools/personal-attention-tool.js';
+import { createPersonalMemoryTool } from '../../agent/tools/personal-memory-tool.js';
 import { createPersonalTaskTool, PERSONAL_TASK_COMMANDS } from '../../agent/tools/personal-task-tool.js';
 import { createXopcUseTool } from '../../agent/tools/xopc-use-tool.js';
 import { ConfigSchema } from '../../config/schema.js';
@@ -55,7 +57,18 @@ describe('Harness zero-LLM & context budget guardrails', () => {
   it('keeps core tool JSON schemas and command surfaces strictly within token budgets', () => {
     const personalTask = createPersonalTaskTool({});
     const personalAttention = createPersonalAttentionTool({});
+    const personalMemory = createPersonalMemoryTool({
+      getConversationId: () => undefined,
+      getCurrentUserText: () => undefined,
+      getConfig: () => undefined,
+      agentId: 'main',
+      workspaceId: stateDir,
+      getProjectId: () => undefined,
+    });
     const xopcUse = createXopcUseTool({});
+
+    expect(EXTERNAL_TOOL_SOURCES).not.toContain('memory');
+    expect(PERSONAL_MAIN_TOOL_IDS).not.toContain('memory_maintenance');
 
     expect(PERSONAL_TASK_COMMANDS).toEqual([
       'submit',
@@ -79,10 +92,12 @@ describe('Harness zero-LLM & context budget guardrails', () => {
 
     const taskSchemaChars = JSON.stringify(personalTask.parameters).length + personalTask.description.length;
     const attentionSchemaChars = JSON.stringify(personalAttention.parameters).length + personalAttention.description.length;
+    const memorySchemaChars = JSON.stringify(personalMemory.parameters).length + personalMemory.description.length;
     const xopcUseSchemaChars = JSON.stringify(xopcUse.parameters).length + xopcUse.description.length;
 
     expect(taskSchemaChars).toBeLessThanOrEqual(6_500);
     expect(attentionSchemaChars).toBeLessThanOrEqual(5_200);
+    expect(memorySchemaChars).toBeLessThanOrEqual(2_200);
     expect(xopcUseSchemaChars).toBeLessThanOrEqual(4_000);
   });
 

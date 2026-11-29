@@ -92,10 +92,6 @@ import { isUnderManagedSkillsDir } from './skills/managed-store.js';
 import { loadSkillsLock, type SkillHubLockEntry, type SkillsLockFile } from './skills/hub-lock.js';
 import { basename, resolve, sep } from 'node:path';
 
-import {
-  isMemorySubsystemEnabled,
-} from './memory/memory-config.js';
-import type { MemoryManager } from './memory/manager.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';
 import { createRecallQueryPlanner } from './context/deep-recall.js';
 import { ExecutionContextCoordinator, type ExecutionContextPlan } from './context/coordinator.js';
@@ -340,7 +336,6 @@ export class AgentManager implements AgentInstanceGateway {
   private skillsUpdatedTimer: NodeJS.Timeout | undefined;
   private pendingSkillsUpdatedReason: 'disk' | 'config' | undefined;
   private projectTrustStore = new ProjectTrustStore();
-  private memoryPromptReady = new WeakMap<MemoryManager, Set<string>>();
 
   constructor(config: AgentManagerConfig) {
     this.config = config;
@@ -368,18 +363,6 @@ export class AgentManager implements AgentInstanceGateway {
       getAccessForSession: (conversationId) => resolveUserContextSessionAccess(this.config.config, conversationId),
       getWorkspaceIdForSession: (sk) => this.getResolvedWorkspaceForSession(sk),
       getProjectIdForSession: (sk) => getSessionMetadata(sk)?.projectId,
-      ensureMemoryReady: (conversationId) => this.ensureMemoryReadyForSession(conversationId),
-      searchExternalMemory: async (input) => this.getMemoryManagerForSession(input.conversationId).searchExternal({
-        query: input.query,
-        scope: {
-          userId: 'local-owner',
-          workspaceId: input.workspaceId,
-          conversationId: input.conversationId,
-          ...(input.projectId ? { projectId: input.projectId } : {}),
-        },
-        trustedOnly: true,
-        maxResults: input.maxResults,
-      }),
     });
     this.memoryLearning = new MemoryLearningService({ getConfig: () => this.mergedConfig(),
       workspaceForSession: id => this.getResolvedWorkspaceForSession(id),
@@ -528,7 +511,6 @@ export class AgentManager implements AgentInstanceGateway {
       },
       getConfig: () => this.mergedConfig(),
       getPrimaryModel: () => this.resolveModelStringToModel(this.pickDefaultModelRef()),
-      getMemoryManager: () => this.getCurrentWorkspaceRuntime().memoryManager,
       getSkillManager: () => this.getCurrentWorkspaceRuntime().skillManager,
       getAgentSkillAvailability: (agentId) => this.getAgentSkillAvailability(agentId),
       getSessionStore: this.config.getSessionStore,
@@ -588,37 +570,6 @@ export class AgentManager implements AgentInstanceGateway {
       installSkillFromSource: this.config.installSkillFromSource,
       installSkillFromMarketplace: this.config.installSkillFromMarketplace,
     };
-  }
-
-  getMemoryManager(): MemoryManager {
-    return this.getCurrentWorkspaceRuntime().memoryManager;
-  }
-
-  getMemoryManagerForSession(conversationId: string): MemoryManager {
-    return this.getWorkspaceRuntimeForSession(conversationId).memoryManager;
-  }
-
-  async ensureMemoryReadyForSession(conversationId: string): Promise<void> {
-    const cfg = this.config.config;
-    if (!cfg || !isMemorySubsystemEnabled(cfg)) return;
-    const resolvedPath = this.getResolvedWorkspaceForSession(conversationId);
-    const profile = resolveEffectiveAgentProfileForSession(conversationId);
-    const runtime = this.workspaceRuntime(resolvedPath, profile.agentId, conversationId);
-    await runtime.memoryManager.initializeAll(conversationId, {
-      workspace: resolvedPath,
-      agentWorkspace: resolveAgentProfileDir(profile.agentId),
-      agentId: profile.agentId,
-      sessionId: conversationId,
-    });
-    let readySessions = this.memoryPromptReady.get(runtime.memoryManager);
-    if (!readySessions) {
-      readySessions = new Set<string>();
-      this.memoryPromptReady.set(runtime.memoryManager, readySessions);
-    }
-    if (readySessions.has(conversationId)) return;
-    readySessions.add(conversationId);
-    const existing = this.agents.get(conversationId);
-    if (existing) this.refreshDynamicContextIfChanged(existing, true);
   }
 
   /** Build the bounded, policy-filtered context used for this model turn. */
@@ -769,7 +720,6 @@ export class AgentManager implements AgentInstanceGateway {
       this.config.thinkingLevel ??
       'medium';
     return rt.systemPromptBuilder.build(contextFiles, {
-      externalMemoryInstructions: this.buildExternalMemoryInstructions(instance.conversationId, rt),
       workspaceOverride: resolvedWorkspacePath,
       profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
       customInstructions: instance.effectiveProfile.customInstructions,
@@ -920,7 +870,6 @@ export class AgentManager implements AgentInstanceGateway {
       agentId: profile.agentId,
       disabledTools: profile.tools.denied,
       toolAllowlist: profile.config.toolAllowlist,
-      getMemoryManager: () => rt.memoryManager,
       getSkillManager: () => rt.skillManager,
     }).map((tool) => tool.name);
     const visibleSkillNames = new Set(rt.skillManager.selectSkillsForAgentIndexing({
@@ -1056,7 +1005,6 @@ export class AgentManager implements AgentInstanceGateway {
       instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
 
       const newPrompt = rt.systemPromptBuilder.build(contextFiles, {
-        externalMemoryInstructions: this.buildExternalMemoryInstructions(instance.conversationId, rt),
         workspaceOverride: resolvedWorkspacePath,
         profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
         customInstructions: instance.effectiveProfile.customInstructions,
@@ -1167,7 +1115,6 @@ export class AgentManager implements AgentInstanceGateway {
       instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
 
       const newPrompt = rt.systemPromptBuilder.rebuild(contextFiles, {
-        externalMemoryInstructions: this.buildExternalMemoryInstructions(instance.conversationId, rt),
         workspaceOverride: resolvedWorkspacePath,
         profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
         customInstructions: instance.effectiveProfile.customInstructions,
@@ -1346,7 +1293,6 @@ export class AgentManager implements AgentInstanceGateway {
     const activeProjectContext = this.buildExecutionScopeContext(conversationId);
 
     replaceAgentSystemPrompt(instance.agent, rt.systemPromptBuilder.build(contextFiles, {
-      externalMemoryInstructions: this.buildExternalMemoryInstructions(conversationId, rt),
       workspaceOverride: resolvedWorkspacePath,
       profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
       customInstructions: instance.effectiveProfile.customInstructions,
@@ -1460,12 +1406,6 @@ export class AgentManager implements AgentInstanceGateway {
     return JSON.stringify(resolveUserContextSessionAccess(this.config.config, conversationId));
   }
 
-  private buildExternalMemoryInstructions(conversationId: string, rt: WorkspaceRuntime): string {
-    return resolveUserContextSessionAccess(this.config.config, conversationId).knowledge
-      ? rt.memoryManager.buildExternalSystemPrompt()
-      : '';
-  }
-
   getCapabilityCatalogForSession(conversationId?: string): AgentCapabilityCatalogEntry[] {
     const inst = conversationId?.trim() ? this.agents.get(conversationId.trim()) : undefined;
     return this.resolveCapabilityCatalogForInstance(inst);
@@ -1493,7 +1433,6 @@ export class AgentManager implements AgentInstanceGateway {
       getPrimaryModel: () => (agent?.state.model as Model<Api> | undefined) ?? model,
       getParentTools: () => agent?.state.tools ?? [],
       createDelegationPolicy: () => this.createAgentTurnPolicy(conversationId),
-      getMemoryManager: () => rt.memoryManager,
       getSkillManager: () => rt.skillManager,
     });
     const registeredToolNames = tools.map((t) => t.name);
@@ -1505,7 +1444,6 @@ export class AgentManager implements AgentInstanceGateway {
     agent = new Agent({
       initialState: {
         systemPrompt: rt.systemPromptBuilder.build(contextFiles, {
-          externalMemoryInstructions: this.buildExternalMemoryInstructions(conversationId, rt),
           workspaceOverride: resolvedWorkspacePath,
           profileMarkdownPathRoot: resolveAgentProfileDir(profile.agentId),
           customInstructions: profile.customInstructions,
@@ -1694,7 +1632,6 @@ export class AgentManager implements AgentInstanceGateway {
       this.config.thinkingLevel ??
       'medium';
     replaceAgentSystemPrompt(instance.agent, rt.systemPromptBuilder.build(contextFiles, {
-      externalMemoryInstructions: this.buildExternalMemoryInstructions(instance.conversationId, rt),
       workspaceOverride: resolvedWorkspacePath,
       profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
       customInstructions: instance.effectiveProfile.customInstructions,
@@ -1748,7 +1685,6 @@ export class AgentManager implements AgentInstanceGateway {
       const activeProjectContext = this.buildExecutionScopeContext(conversationId);
 
       replaceAgentSystemPrompt(instance.agent, rt.systemPromptBuilder.build(contextFiles, {
-        externalMemoryInstructions: this.buildExternalMemoryInstructions(conversationId, rt),
         workspaceOverride: resolvedWorkspacePath,
         profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
         customInstructions: instance.effectiveProfile.customInstructions,

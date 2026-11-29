@@ -124,7 +124,6 @@ const BUILTIN_SEMANTICS: Readonly<Record<string, keyof ToolExecutionLabels['buil
   image: 'imageInspection',
   language_diagnostics: 'diagnostics',
   managed_job: 'job',
-  memory_maintenance: 'memoryMaintenance',
   knowledge_get: 'memoryRead',
   knowledge_write: 'memoryUpdate',
   user_context_get: 'memoryRead',

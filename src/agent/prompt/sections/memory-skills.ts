@@ -37,11 +37,6 @@ export function buildMemorySection(params: {
   return lines.join('\n');
 }
 
-export function buildExternalMemorySection(text: string | undefined): string {
-  const value = text?.trim();
-  return value ? `## External knowledge provider\n\n${value}` : '';
-}
-
 export function buildSkillsSection(toolNames: string[]): string {
   const view = toolNames.find(name => name.trim().toLowerCase() === 'skill_view')?.trim();
   if (!view) return '';

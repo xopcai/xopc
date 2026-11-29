@@ -78,7 +78,6 @@ export interface SystemPromptBuildParams {
   channels?: string[];
   memoryCitationsMode?: MemoryCitationsMode;
   includeMemorySection?: boolean;
-  externalMemoryInstructions?: string;
   ttsSystemHint?: string;
   extraSystemPrompt?: string;
   activeProjectContext?: string;
@@ -96,7 +95,6 @@ export function resolveSystemPromptBuildParams(
     toolNames?: string[];
     toolSummaries?: Record<string, string>;
     userTimezone?: string;
-    externalMemoryInstructions?: string;
     ttsSystemHint?: string;
     extraSystemPrompt?: string;
     activeProjectContext?: string;
@@ -130,7 +128,6 @@ export function resolveSystemPromptBuildParams(
     channels: resolveDeliverableChannels(config),
     memoryCitationsMode: params.memoryCitationsMode,
     includeMemorySection: params.includeMemorySection,
-    externalMemoryInstructions: params.externalMemoryInstructions,
     ttsSystemHint: params.ttsSystemHint,
     extraSystemPrompt: params.extraSystemPrompt,
     activeProjectContext: params.activeProjectContext,

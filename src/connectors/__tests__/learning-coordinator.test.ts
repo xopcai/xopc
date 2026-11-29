@@ -21,7 +21,6 @@ import {
   listUnderstandingSourceGrants,
   listUnderstandingSourceRuns,
 } from '../../user-context/sources/repository.js';
-import type { MemoryManager } from '../../agent/memory/manager.js';
 
 const { ingestComposioConnectedSource } = vi.hoisted(() => ({
   ingestComposioConnectedSource: vi.fn(async () => ({
@@ -95,7 +94,6 @@ describe('connector learning coordinator', () => {
     const coordinator = startConnectorLearningCoordinator({
       getConfig: () => config,
       resolveAgentId: () => 'main',
-      getMemoryManager: () => ({ applyUnderstandingCandidates: vi.fn() }) as unknown as MemoryManager,
       initialDelayMs: 60_000,
       composioAdapter: identityAdapter,
     });
@@ -207,7 +205,6 @@ describe('connector learning coordinator', () => {
     const coordinator = startConnectorLearningCoordinator({
       getConfig: () => config,
       resolveAgentId: () => 'main',
-      getMemoryManager: () => ({ applyUnderstandingCandidates: vi.fn() }) as unknown as MemoryManager,
       initialDelayMs: 60_000,
       composioAdapter: identityAdapter,
     });
@@ -227,7 +224,6 @@ describe('connector learning coordinator', () => {
     const disabled = startConnectorLearningCoordinator({
       getConfig: () => config,
       resolveAgentId: () => 'main',
-      getMemoryManager: () => ({ applyUnderstandingCandidates: vi.fn() }) as unknown as MemoryManager,
       initialDelayMs: 60_000,
       composioAdapter: identityAdapter,
     });
@@ -248,7 +244,6 @@ describe('connector learning coordinator', () => {
     const coordinator = startConnectorLearningCoordinator({
       getConfig: () => config,
       resolveAgentId: () => 'main',
-      getMemoryManager: () => ({ applyUnderstandingCandidates: vi.fn() }) as unknown as MemoryManager,
       initialDelayMs: 60_000,
       composioAdapter: identityAdapter,
     });

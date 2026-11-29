@@ -25,17 +25,23 @@ import { getSessionInteractionPolicy } from '../session/interaction-policy.js';
 import { inferMemorySensitivity } from '../memory/sensitivity.js';
 import { extractAgentUserPlainText } from '../memory/user-message-text.js';
 
+const MEMORY_COMMANDS = ['remember', 'correct', 'forget', 'scope'] as const;
+const MEMORY_TARGETS = ['user', 'knowledge'] as const;
+const MEMORY_SCOPES = ['global', 'agent', 'workspace', 'project', 'session'] as const;
+const USER_KINDS = ['identity', 'preference', 'value', 'routine', 'capability', 'relationship', 'current_state'] as const;
+const KNOWLEDGE_KINDS = ['project_fact', 'workspace_fact', 'decision', 'task_lesson', 'commitment', 'open_question', 'episode', 'note'] as const;
+
 const schema = Type.Object({
-  command: Type.Union((['remember', 'correct', 'forget', 'scope'] as const).map(value => Type.Literal(value))),
-  target: Type.Union([Type.Literal('user'), Type.Literal('knowledge')]),
+  command: Type.Unsafe<(typeof MEMORY_COMMANDS)[number]>(Type.String({ enum: [...MEMORY_COMMANDS] })),
+  target: Type.Unsafe<(typeof MEMORY_TARGETS)[number]>(Type.String({ enum: [...MEMORY_TARGETS] })),
   userEvidence: Type.String({ minLength: 1, maxLength: 1000 }),
   content: Type.Optional(Type.String({ minLength: 1, maxLength: 600 })),
   id: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   version: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
-  scope: Type.Optional(Type.Union((['global', 'agent', 'workspace', 'project', 'session'] as const).map(value => Type.Literal(value)))),
+  scope: Type.Optional(Type.Unsafe<(typeof MEMORY_SCOPES)[number]>(Type.String({ enum: [...MEMORY_SCOPES] }))),
   predicate: Type.Optional(Type.String({ pattern: '^[a-z][a-z0-9_.-]{2,119}$' })),
-  userKind: Type.Optional(Type.Union((['identity', 'preference', 'value', 'routine', 'capability', 'relationship', 'current_state'] as const).map(value => Type.Literal(value)))),
-  knowledgeKind: Type.Optional(Type.Union((['project_fact', 'workspace_fact', 'decision', 'task_lesson', 'commitment', 'open_question', 'episode', 'note'] as const).map(value => Type.Literal(value)))),
+  userKind: Type.Optional(Type.Unsafe<(typeof USER_KINDS)[number]>(Type.String({ enum: [...USER_KINDS] }))),
+  knowledgeKind: Type.Optional(Type.Unsafe<(typeof KNOWLEDGE_KINDS)[number]>(Type.String({ enum: [...KNOWLEDGE_KINDS] }))),
   validTo: Type.Optional(Type.Number({ minimum: 1 })),
 }, { additionalProperties: false });
 

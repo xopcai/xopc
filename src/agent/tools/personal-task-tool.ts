@@ -75,30 +75,27 @@ const PersonalTaskSchema = Type.Object({
   useOriginalRequest: Type.Optional(Type.Boolean({ description: 'True copies the active user request text verbatim into the Task brief.' })),
   description: Type.Optional(Type.String({ minLength: 1, description: 'Complete Markdown brief preserving user request, inputs, and outputs.' })),
   taskId: Type.Optional(Type.String()),
-  notificationPreference: Type.Optional(Type.Unsafe<(typeof TASK_NOTIFICATION_PREFERENCES)[number]>({
-    type: 'string',
+  notificationPreference: Type.Optional(Type.Unsafe<(typeof TASK_NOTIFICATION_PREFERENCES)[number]>(Type.String({
     enum: [...TASK_NOTIFICATION_PREFERENCES],
     description: 'Explicit user preference: final_only, updates, or default.',
-  })),
+  }))),
   dueAt: Type.Optional(Type.Integer({ minimum: 0, description: 'Explicit user deadline in epoch ms.' })),
   instruction: Type.Optional(Type.String({ description: 'Follow-up direction, answer, or revision.' })),
   retry: Type.Optional(Type.Boolean({ description: 'Set true on follow_up to retry a failed run or blocked allocation.' })),
   taskReference: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: 'Quote from user message disambiguating target task when several are open.' })),
-  section: Type.Optional(Type.Unsafe<(typeof TASK_SECTIONS)[number]>({
-    type: 'string',
+  section: Type.Optional(Type.Unsafe<(typeof TASK_SECTIONS)[number]>(Type.String({
     enum: [...TASK_SECTIONS],
-  })),
+  }))),
   expectedOutputs: Type.Optional(Type.Array(Type.String())),
   workspaceOutputs: Type.Optional(Type.Array(Type.String({ description: 'Explicit output path relative to workspace.' }), { maxItems: 20 })),
-  acceptancePolicy: Type.Optional(Type.Unsafe<'verified_auto' | 'manual'>({
-    type: 'string',
+  acceptancePolicy: Type.Optional(Type.Unsafe<'verified_auto' | 'manual'>(Type.String({
     enum: ['verified_auto', 'manual'],
     description: 'Defaults to verified_auto; manual only when explicitly requested.',
-  })),
+  }))),
   constraints: Type.Optional(Type.Array(Type.String())),
   requiredSkills: Type.Optional(Type.Array(Type.String({ minLength: 1, description: 'Explicitly requested Skill names.' }))),
   sourceRefs: Type.Optional(Type.Array(Type.Object({
-    kind: Type.Unsafe<(typeof SOURCE_REF_KINDS)[number]>({ type: 'string', enum: [...SOURCE_REF_KINDS] }),
+    kind: Type.Unsafe<(typeof SOURCE_REF_KINDS)[number]>(Type.String({ enum: [...SOURCE_REF_KINDS] })),
     sourceId: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
     resultId: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
     expectedVersion: Type.Optional(Type.String({ maxLength: 500 })),

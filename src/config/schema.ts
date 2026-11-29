@@ -1209,10 +1209,6 @@ export const ConfigSchema = z.object({
       writePolicy: 'allow',
       readScopes: ['global', 'agent', 'workspace', 'project', 'session'],
       contentSources: ['memory', 'local_import'],
-      searchStrategy: 'fanout',
-      searchTimeoutMs: 2_000,
-      writeStrategy: 'local-first',
-      allowExternalWrites: false,
     },
     contextPlanning: {
       enabled: true,

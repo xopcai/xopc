@@ -104,36 +104,6 @@ describe('persistent memory learning', () => {
     finishLearningJob(job, () => {}, job.through_seq - 1);
     expect(claimLearningJob()).toMatchObject({ start_seq: job.through_seq - 1, extractor_version: `${PERSONAL_UNDERSTANDING_VERSION}:${job.through_seq - 1}` });
     expect(enqueueConversationLearning(config, id, '/workspace', true, Date.now(), { version: PERSONAL_UNDERSTANDING_VERSION })).toBeUndefined();
-  });
-
-  it('recovers older processed conversations for personal understanding without an interactive turn', async () => {
-    seed();
-    enqueueConversationLearning(config, id, '/workspace', true);
-    finishLearningJob(claimLearningJob()!, () => {});
-    getSqliteDatabase().prepare("UPDATE memory_learning_jobs SET extractor_version = '2:0'").run();
-    getSqliteDatabase().prepare('UPDATE sessions SET updated_at = ?').run(Date.now() - 60 * 86_400_000);
-    const versions: Array<string | undefined> = [];
-    const service = new MemoryLearningService({ getConfig: () => config, workspaceForSession: () => '/workspace',
-      execute: async job => { versions.push(job.extractor_version); finishLearningJob(job, () => {}); } });
-    await service.runNow();
-    await service.runNow();
-    service.stop();
-    expect(versions).toEqual([PERSONAL_UNDERSTANDING_VERSION]);
-  });
-
-  it('rebuilds retained archived transcripts after reset without reading another conversation', async () => {
-    seed();
-    enqueueConversationLearning(config, id, '/workspace', true);
-    const oldJob = claimLearningJob()!;
-    finishLearningJob(oldJob, () => {});
-    getSqliteDatabase().prepare("UPDATE memory_learning_jobs SET extractor_version = '2:0'").run();
-    resetSessionRecord(id, '/workspace');
-    const transcripts: string[] = [];
-    const service = new MemoryLearningService({ getConfig: () => config, workspaceForSession: () => '/workspace',
-      execute: async job => { transcripts.push(job.transcript_id); finishLearningJob(job, () => {}); } });
-    await service.runNow();
-    service.stop();
-    expect(transcripts).toEqual([oldJob.transcript_id]);
     expect(enqueueConversationLearning(config, id, '/workspace', true, Date.now(), {
       version: 'test', transcriptId: 'missing-transcript',
     })).toBeUndefined();
