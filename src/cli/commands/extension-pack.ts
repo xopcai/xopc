@@ -99,6 +99,9 @@ function validateManifest(ctx: PackContext): void {
   if (!manifest.id || !String(manifest.id).trim()) {
     diagnostics.push({ level: 'error', message: 'Manifest "id" is required' });
   }
+  if ((manifest.kind as string | undefined) === 'memory') {
+    diagnostics.push({ level: 'error', message: 'Memory extensions (kind: "memory") are not supported by xopc' });
+  }
   if (!manifest.main) {
     diagnostics.push({ level: 'error', message: 'Manifest "main" is required and must point at built JavaScript' });
   }

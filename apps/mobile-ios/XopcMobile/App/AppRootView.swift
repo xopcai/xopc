@@ -399,6 +399,14 @@ struct AppRootView: View {
                 appState.openOrdinaryConversation(ConversationSelection(summary: conversation))
             },
             onStartNew: startNew,
+            onStartWithAgent: { agentID in
+                setSidebar(false)
+                appState.startConversation(agentId: agentID)
+            },
+            onStartProjectAgent: { project, agentID in
+                setSidebar(false)
+                appState.openOrdinaryConversation(.projectDraft(project: project, executionMode: "local", agentId: agentID))
+            },
             personalConversationID: personalAgent.record(using: configuration)?.conversationId,
             onOpenSettings: { settingsPresented = true },
             onOpenSidebar: { setSidebar(true) },
@@ -483,6 +491,14 @@ struct AppRootView: View {
                     appState.openFromSearch(ConversationSelection(summary: conversation))
                 },
                 onStartNew: startNew,
+                onStartWithAgent: { agentID in
+                    setSidebar(false)
+                    appState.startConversation(agentId: agentID)
+                },
+                onStartProjectAgent: { project, agentID in
+                    setSidebar(false)
+                    appState.openOrdinaryConversation(.projectDraft(project: project, executionMode: "local", agentId: agentID))
+                },
                 personalConversationID: personalAgent.record(using: configuration)?.conversationId,
                 onOpenSettings: { settingsPresented = true },
                 startSearching: route == .conversationSearch,

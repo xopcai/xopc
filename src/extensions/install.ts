@@ -648,6 +648,10 @@ async function installFromDirectory(
     return { ok: false, error: 'Extension must include xopc.extension.json' };
   }
 
+  if ((manifest as { kind?: unknown }).kind === 'memory') {
+    return { ok: false, error: 'Memory extensions (kind: "memory") are not supported by xopc' };
+  }
+
   if (findEmbeddedMcpConfig(sourceDir)) {
     return {
       ok: false,

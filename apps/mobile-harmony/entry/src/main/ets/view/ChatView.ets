@@ -2589,6 +2589,7 @@ export struct XopcChatView {
       this.currentChatAgentNameText(),
       runtimeBadge,
       this.currentChatModelParts(),
+      appSettings.effectiveLanguage(),
     );
   }
 
@@ -2600,101 +2601,25 @@ export struct XopcChatView {
   @Builder
   chatIdentityPill(identity: XopcChatHeaderIdentity) {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 8 }) {
-        if (identity.showsAvatarInPrimary) {
-          XopcPersonalAgentAvatar({
-            extent: 24,
-            activePage: false,
-            agentId: this.currentChatAgent()?.id ?? (this.options.agentId || this.chat.agentId || 'main'),
-            appearance: this.currentChatAgentAppearance(),
-            avatarReference: this.currentChatAgent()?.avatar ?? '',
-            fallbackLabel: this.currentChatAgentNameText(),
-            compact: true,
-          })
-        }
-        Column({ space: 1 }) {
-          Row({ space: 5 }) {
-            Text(identity.primaryText)
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .flexShrink(1)
-            if (identity.primaryRuntimeBadge) {
-              Text(identity.primaryRuntimeBadge)
-                .fontSize(10)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors.secondary)
-                .backgroundColor(this.colors.input)
-                .borderRadius(999)
-                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                .flexShrink(0)
-            }
-          }.width('100%').alignItems(VerticalAlign.Center)
-          if (identity.hasSecondaryRow) {
-            Row({ space: 4 }) {
-              if (identity.secondaryAgentName) {
-                XopcPersonalAgentAvatar({
-                  extent: 14,
-                  activePage: false,
-                  agentId: this.currentChatAgent()?.id ?? (this.options.agentId || this.chat.agentId || 'main'),
-                  appearance: this.currentChatAgentAppearance(),
-                  avatarReference: this.currentChatAgent()?.avatar ?? '',
-                  fallbackLabel: identity.secondaryAgentName,
-                  compact: true,
-                })
-                Text(identity.secondaryAgentName)
-                  .fontSize(12)
-                  .fontColor(this.colors.secondary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .constraintSize({ maxWidth: 120 })
-                  .flexShrink(0)
-                if (identity.secondaryRuntimeBadge) {
-                  Text(identity.secondaryRuntimeBadge)
-                    .fontSize(9.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.colors.secondary)
-                    .backgroundColor(this.colors.input)
-                    .borderRadius(999)
-                    .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                    .flexShrink(0)
-                }
-                if (identity.modelName) {
-                  Text('·').fontSize(12).fontColor(this.colors.tertiary).flexShrink(0)
-                }
-              }
-              if (identity.modelName) {
-                Text(identity.modelName)
-                  .fontSize(12)
-                  .fontColor(this.colors.secondary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .flexShrink(1)
-              }
-              if (identity.modelSuffix) {
-                Text(identity.modelSuffix)
-                  .fontSize(12)
-                  .fontColor(this.colors.secondary)
-                  .maxLines(1)
-                  .flexShrink(0)
-              }
-            }.width('100%').alignItems(VerticalAlign.Center)
-          }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Row({ space: 5 }) {
+        Text(identity.primaryText)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
         SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(11)
           .fontColor([this.colors.secondary])
           .opacity(0.75)
           .flexShrink(0)
           .accessibilityLevel('no')
-      }.width('100%').alignItems(VerticalAlign.Center)
+      }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
     }
     .id(this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity')
-    .layoutWeight(1)
-    .constraintSize({ minHeight: 44 })
-    .padding({ left: 14, right: 12, top: 6, bottom: 6 })
+    .constraintSize({ minHeight: 44, maxWidth: '58%' })
+    .padding({ left: 14, right: 12, top: 8, bottom: 8 })
     .borderRadius(22)
     .clip(true)
     .backgroundColor(this.colors.chat.card)
@@ -2791,17 +2716,25 @@ export struct XopcChatView {
           onOpenAttention: (): void => { this.openPersonalOverview(); },
           onOpenTask: (taskId: string): void => { this.dismissComposer(); this.onNavigate({ page: 'tasks', itemId: taskId }); } })
       } else if (this.isStandaloneDraft()) {
-        Row({ space: 8 }) {
-          this.navigationButtons()
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 8 }) {
+            this.navigationButtons()
+            Blank().layoutWeight(1)
+            this.continuousReadButton()
+          }.width('100%').height(44).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
           this.chatIdentityPill(this.currentChatHeaderIdentity())
-          this.continuousReadButton()
-        }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+        }.width('100%').hitTestBehavior(HitTestMode.None)
       } else {
-        Row({ space: 8 }) {
-          this.navigationButtons()
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 8 }) {
+            this.navigationButtons()
+            Blank().layoutWeight(1)
+            this.conversationActions()
+          }.width('100%').height(44).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
           this.chatIdentityPill(this.currentChatHeaderIdentity())
-          this.conversationActions()
-        }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+        }.width('100%').hitTestBehavior(HitTestMode.None)
       }
       if (!this.personalConversation && (this.currentContextStrip() || this.desktopChatTarget?.deviceName)) {
         Scroll() {

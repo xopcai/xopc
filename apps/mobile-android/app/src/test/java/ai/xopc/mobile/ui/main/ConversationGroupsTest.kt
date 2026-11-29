@@ -54,4 +54,12 @@ class ConversationGroupsTest {
     assertEquals(listOf("yesterday"), groups[2].items.map { it.id })
   }
 
+  @Test fun secondaryAgentNameShowsOnlyForNonDefaultAgents() {
+    assertEquals(null, ConversationGroups.secondaryAgentName("main", "main", "Main"))
+    assertEquals(null, ConversationGroups.secondaryAgentName("architect", "architect", "架构专家"))
+    assertEquals("架构专家", ConversationGroups.secondaryAgentName("architect", "main", "架构专家"))
+    assertEquals(null, ConversationGroups.secondaryAgentName("", "main", "Main"))
+    assertEquals(null, ConversationGroups.secondaryAgentName("architect", "main", "   "))
+  }
+
 }

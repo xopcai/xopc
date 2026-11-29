@@ -70,6 +70,10 @@ function loadAndValidateManifest(extensionDir: string): ExtensionManifest | null
       console.error(colors.red('error:'), 'Manifest "id" is required');
       return null;
     }
+    if ((manifest.kind as string | undefined) === 'memory') {
+      console.error(colors.red('error:'), 'Memory extensions (kind: "memory") are not supported by xopc');
+      return null;
+    }
     if (manifest.engines?.xopc) {
       const r = checkEngineCompatibility(PACKAGE_VERSION, manifest.engines.xopc);
       if (r.parseWarning) {

@@ -1,0 +1,647 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { Context } from 'hono';
+import { z } from 'zod';
+
+import {
+  getMcpConnectionCheck,
+  McpDraftError,
+  type McpConnectionDrafts,
+} from '../../../../agent/mcp/connection-drafts.js';
+import { CredentialResolver } from '../../../../auth/credentials.js';
+import { getStoreConnectorInstallPlan, installStoreConnector } from '../../../../capabilities/store-connector.js';
+import type { McpServerConfig } from '../../../../config/schema.js';
+import { getWorkspacePath } from '../../../../config/workspace-path-helpers.js';
+import { startConnectorAuthorization } from '../../../../connectors/auth-provider-registry.js';
+import { getConnectorDefinition } from '../../../../connectors/catalog.js';
+import { listComposioConnections, revokeComposioConnection } from '../../../../connectors/composio.js';
+import { assertComposioAccessConfigured } from '../../../../connectors/composio-sessions.js';
+import { getInstalledConnectorDefinition, listConnectorInstances } from '../../../../connectors/instances.js';
+import { installConnectorDefinition, updateConnectorConfig } from '../../../../connectors/install.js';
+import { setConnectorEnabled } from '../../../../connectors/lifecycle.js';
+import { isManagedConnectorServer, materializeConnectorMcpServer } from '../../../../connectors/materialize.js';
+import { connectorPrincipalForSession } from '../../../../connectors/principal.js';
+import { connectorSecretProviderId } from '../../../../connectors/secret-store.js';
+import type { ConnectorDefinition, ConnectorInstallInput } from '../../../../connectors/types.js';
+import { listConnectorConnections } from '../../../../storage/sqlite/connector-repository.js';
+import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
+import type { GatewayService } from '../../../service.js';
+import { withGatewayConfigWriteLock } from '../../lib/config-write-lock.js';
+import { assertMobileStdioAllowed, createMobileMcpSetup } from '../mobile-mcp-setup.js';
+import {
+  safeLink,
+  safePanelLinks,
+  text,
+  toggle,
+  useCapability,
+  type Command,
+  type Field,
+  type Panel,
+  type PanelAction,
+  type PanelLink,
+  type Translator,
+} from './types.js';
+
+function connectorFields(definition: ConnectorDefinition, config: Record<string, unknown> = {}, t?: Translator): Field[] {
+  return [
+    ...(definition.setup.config ?? []).map((field): Field => {
+      const value = config[field.key] ?? field.defaultValue;
+      const pathHint = field.type === 'path' && t
+        ? t('请填写运行 Gateway 的电脑上的目录路径。', 'Enter a folder path on the computer running the Gateway.')
+        : undefined;
+      const description = [field.description?.trim(), pathHint].filter(Boolean).join(' ');
+      return {
+        ...text(
+          field.key,
+          field.label,
+          value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value),
+          field.type === 'boolean' ? 'toggle' : field.type === 'json' ? 'multiline' : 'text',
+        ),
+        ...(field.placeholder ? { hint: field.placeholder } : {}),
+        ...(description ? { description } : {}),
+        ...(field.required ? { required: true } : {}),
+        ...(field.type === 'json' ? { format: 'json' as const } : {}),
+      };
+    }),
+    ...(definition.setup.secrets ?? []).map((field): Field => ({
+      ...text(field.key, field.label, '', 'secret'),
+      ...(field.description?.trim() ? { description: field.description.trim() } : {}),
+      ...(field.required ? { required: true } : {}),
+    })),
+  ];
+}
+
+function connectorLinks(definition: ConnectorDefinition): PanelLink[] | undefined {
+  return safePanelLinks(definition.setup.links?.map(link => ({ label: link.label, url: link.href })));
+}
+
+function connectorSetupSteps(definition: ConnectorDefinition, t: Translator): string[] | undefined {
+  const { instructions } = definition.setup;
+  const guide = instructions && t(instructions['zh-CN'] ?? instructions.en ?? '', instructions.en ?? instructions['zh-CN'] ?? '');
+  const steps: string[] = guide ? [guide] : [];
+  const hasLinks = Boolean(definition.setup.links?.some(link => safeLink(link.href)));
+  const hasPath = Boolean(definition.setup.config?.some(field => field.type === 'path'));
+  const hasSecrets = Boolean(definition.setup.secrets?.length);
+  if (hasLinks && !guide) {
+    steps.push(t('可先打开下方链接获取所需凭据或查看说明。', 'Open the link below to get the required credentials or instructions.'));
+  }
+  if (hasPath) {
+    steps.push(t('目录路径填写运行 Gateway 的电脑上的本地路径。', 'Folder paths refer to directories on the computer running the Gateway.'));
+  }
+  if (hasSecrets) {
+    if (!hasLinks && !guide && definition.auth.mode === 'apiKey') {
+      steps.push(t('请在服务商后台创建或复制所需凭据，再回到这里填写。', 'Create or copy the credential in the provider’s console, then return here to enter it.'));
+    }
+    steps.push(t('填写下方凭据后保存，密钥会加密保存在 Gateway。', 'Enter the credentials below and save. Secrets are stored encrypted on the Gateway.'));
+  } else if (definition.setup.config?.length) {
+    steps.push(t('填写并保存下方设置。', 'Enter and save the settings below.'));
+  }
+  return steps.length ? steps : undefined;
+}
+
+function connectorSetupGuide(definition: ConnectorDefinition, t: Translator): Pick<Panel, 'links' | 'steps'> {
+  return { links: connectorLinks(definition), steps: connectorSetupSteps(definition, t) };
+}
+
+function connectorInput(definition: ConnectorDefinition, values: Record<string, string>): ConnectorInstallInput {
+  return {
+    config: Object.fromEntries((definition.setup.config ?? []).flatMap(field => {
+      const value = values[field.key];
+      if (value === undefined || value === '') return [];
+      return [[field.key, field.type === 'number' ? z.coerce.number().parse(value) : field.type === 'boolean' ? value === 'true'
+        : field.type === 'json' ? JSON.parse(value) as unknown : value]];
+    })),
+    secrets: Object.fromEntries((definition.setup.secrets ?? []).flatMap(field =>
+      values[field.key]?.trim() ? [[field.key, values[field.key].trim()]] : [])),
+  };
+}
+
+export function createConnectionsPanelHandler(service: GatewayService, drafts: McpConnectionDrafts) {
+  const allowStdio = () => service.currentConfig.gateway?.mobileMcpAllowStdio === true;
+  const mobileMcpSetup = createMobileMcpSetup(
+    drafts,
+    () => ({ allowStdio: allowStdio(), workspace: getWorkspacePath(service.currentConfig) || process.cwd() }),
+    (owner, id, enable, stdio, t) => withGatewayConfigWriteLock(service, () => {
+      if (stdio) assertMobileStdioAllowed(allowStdio(), t);
+      return drafts.commit(owner, id, enable);
+    }),
+  );
+  const conversationChecks = new Map<string, { failed: boolean }>();
+  const connectorReviews = new Map<string, {
+    principal: string;
+    id: string;
+    expires: number;
+    plan: Awaited<ReturnType<typeof getStoreConnectorInstallPlan>>;
+  }>();
+  const connectorSignIns = new Map<string, {
+    principal: string;
+    connectorId: string;
+    url: string;
+    existing: Set<string>;
+    providerConnectionId?: string;
+    expires: number;
+    verification?: Promise<unknown>;
+    checkedAt?: number;
+  }>();
+
+  return async function connection(c: Context, id: string, t: Translator, command?: Command): Promise<Panel> {
+    async function setupInstalledMcp(
+      serverId: string,
+      name: string,
+      server: McpServerConfig,
+      oauth: boolean,
+      guide?: Pick<Panel, 'steps' | 'links'>,
+    ) {
+      if (!command || (!command.flow && command.action !== 'configure-mcp')) return;
+      const panel = await mobileMcpSetup(getGatewayPrincipal(c).principalId, t, command, {
+        id,
+        serverId,
+        name,
+        server,
+        method: oauth ? 'oauth' : 'auto',
+        guide,
+      });
+      return command.action === 'edit' && !panel.flow ? await connection(c, id, t) : panel;
+    }
+
+    if (id.startsWith('conversation:')) {
+      const conversationId = z.uuid().parse(id.slice('conversation:'.length));
+      if (!connectorPrincipalForSession(conversationId).isLocalOwner) return { available: false };
+      const setup = service.mcpSetup.currentForConversation(conversationId).setup;
+      const flow = setup?.setupId ?? (command?.action === 'check' ? command.flow : undefined);
+      const ended = { message: t('此连接流程已结束。', 'This connection request has ended.') };
+      if (!flow) return command?.flow ? ended : { available: false };
+      const checking: Panel = {
+        available: true,
+        flow,
+        pollAction: 'check',
+        message: t('正在验证连接…', 'Verifying the connection…'),
+      };
+      const check = setup ? conversationChecks.get(flow) : undefined;
+      if (command) {
+        if (command.flow !== flow) throw new McpDraftError(409, 'The connection request changed. Reopen the form.');
+        if (command.action !== 'check') {
+          const action = z.enum(['advance', 'authorize', 'token', 'cancel', 'approve']).parse(command.action);
+          if (check && !check.failed) return checking;
+          if (command.revision !== setup?.version) throw new McpDraftError(409, 'The secure form changed. Reopen it before submitting.');
+          if (check) conversationChecks.delete(flow);
+          const owner = getGatewayPrincipal(c).principalId;
+          if (action === 'advance' || action === 'token' || action === 'approve') {
+            if (conversationChecks.size >= 128) throw new McpDraftError(429, t('连接验证繁忙，请稍后重试。', 'Connection checks are busy. Try again shortly.'));
+            const current = { failed: false };
+            conversationChecks.set(flow, current);
+            void service.mcpSetup.interact(flow, action, action === 'token' ? command.values : undefined, command.revision, owner)
+              .then(() => { conversationChecks.delete(flow); }, () => {
+                current.failed = true;
+                setTimeout(() => { if (conversationChecks.get(flow) === current) conversationChecks.delete(flow); }, 60_000).unref();
+              });
+            return checking;
+          }
+          await service.mcpSetup.interact(flow, action, undefined, command.revision, owner);
+        }
+      }
+      if (check && !check.failed) return checking;
+      const result = await service.mcpSetup.interact(flow, 'get').catch(error => {
+        if (!setup && error instanceof McpDraftError && error.status === 404) return undefined;
+        throw error;
+      });
+      if (!result) return ended;
+      if (result.conversationId !== conversationId) throw new McpDraftError(404, 'Connection request not found.');
+      const name = result.displayName ?? result.serverId;
+      const failure = check?.failed ? t('未能完成验证，请重试。', 'Could not finish verification. Try again.') : undefined;
+      const status = { available: true, flow, revision: result.version, message: failure ? `${name} · ${failure}` : name };
+      if (result.expired || result.phase === 'cancelled') {
+        return {
+          message: result.expired ? t('连接请求已过期。', 'Connection request expired.') : t('连接已取消。', 'Connection cancelled.'),
+        };
+      }
+      if (result.phase === 'ready') {
+        return {
+          message: result.reloadRequired
+            ? t('连接已保存，重启网关后生效。', 'Connection saved. Restart the Gateway to apply it.')
+            : t('连接已完成。', 'Connection complete.'),
+          ...(!result.reloadRequired ? { chatPrompt: useCapability(name, result.serverId, t) } : {}),
+        };
+      }
+      if (!setup) return ended;
+      const cancel: PanelAction = { id: 'cancel', label: t('取消连接', 'Cancel connection'), advanced: true };
+      const plan = result.planApproval;
+      const execution = plan?.execution;
+      const details = [
+        plan?.endpoint,
+        plan?.purpose,
+        execution && [t('将在网关主机运行', 'Runs on the Gateway host'), JSON.stringify(execution.args), execution.cwd, execution.sourceUrl]
+          .filter(Boolean).join('\n'),
+        ...(plan?.sources ?? []).map(source => source.url),
+      ].filter(Boolean).join('\n');
+      const endpoint = plan?.endpoint ? URL.parse(plan.endpoint)?.host : undefined;
+      const reviewSummary = [
+        name,
+        endpoint ?? execution?.command,
+        plan?.purpose?.trim().slice(0, 160),
+        execution && t('将在网关运行本地程序。', 'Runs a local program on the Gateway.'),
+      ].filter(Boolean).join('\n');
+      const requiresToken = result.phase === 'token_required' || result.approveWithToken || result.canProvideToken
+        || (result.phase === 'blocked' && 'canReplaceToken' in result && result.canReplaceToken);
+      if (requiresToken) {
+        return {
+          ...status,
+          ...(result.approveWithToken ? { details } : {}),
+          message: (result.approveWithToken ? reviewSummary + '\n' : name + ' · ') + (failure ?? (result.errorCode === 'credential_rejected'
+            ? t('访问密钥未通过验证，请检查后重试。', 'The service rejected the access key. Check it and try again.')
+            : t('需要访问密钥', 'Access key required'))),
+          fields: (result.secretFields?.length ? result.secretFields : [{ id: 'token', label: 'Token' }])
+            .map(field => text(field.id, field.label, '', 'secret')),
+          actions: [{
+            id: 'token',
+            label: t('验证并连接', 'Verify and connect'),
+            ...(result.approveWithToken ? { confirmation: [name, details].filter(Boolean).join('\n'), inlineReview: true } : {}),
+          }, cancel],
+        };
+      }
+      if (result.phase === 'approval_required') {
+        return {
+          ...status,
+          message: [reviewSummary, failure].filter(Boolean).join('\n'),
+          details,
+          actions: [{
+            id: 'approve',
+            label: t('确认连接', 'Approve connection'),
+            confirmation: [name, details].filter(Boolean).join('\n'),
+            inlineReview: true,
+          }, cancel],
+        };
+      }
+      if (result.phase === 'oauth_required') {
+        return {
+          ...status,
+          actions: [{ id: 'authorize', label: t('授权并连接', 'Sign in and connect') }, cancel],
+        };
+      }
+      if (result.phase === 'authorizing') {
+        return {
+          ...status,
+          authorizationUrl: 'authorizationUrl' in result ? safeLink(result.authorizationUrl) : undefined,
+          pollAction: 'check',
+          message: name + ' · ' + t('请在服务商页面完成授权', 'Finish signing in with the provider'),
+          actions: [cancel],
+        };
+      }
+      return { ...status, actions: [{ id: 'advance', label: t('检查连接', 'Check connection') }, cancel] };
+    }
+
+    if (id === 'mcp:setup') {
+      return mobileMcpSetup(getGatewayPrincipal(c).principalId, t, command);
+    }
+
+    if (id.startsWith('mcp:')) {
+      const key = id === 'mcp:server:setup' ? 'setup' : id.slice(4);
+      const server = Object.hasOwn(service.currentConfig.mcp?.servers ?? {}, key) ? service.currentConfig.mcp?.servers?.[key] : undefined;
+      if (!server || isManagedConnectorServer(server)) throw new McpDraftError(404, 'Connection not found.');
+      if (server.url && server.enabled !== false) {
+        const setup = await setupInstalledMcp(key, server.displayName ?? key, server, Boolean(server.oauth));
+        if (setup) return setup;
+      }
+      if (command?.flow) throw new McpDraftError(409, 'The connection setup is unavailable. Reopen the connection.');
+      if (command?.action === 'save') {
+        await withGatewayConfigWriteLock(service, async () => {
+          const before = service.currentConfig;
+          const next = structuredClone(before);
+          const selected = next.mcp?.servers?.[key];
+          if (!selected) throw new McpDraftError(404, 'Connection not found.');
+          selected.enabled = command.values.enabled === 'true';
+          if (!(await service.saveConfig(next, before)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+        });
+        return connection(c, id, t);
+      }
+      if (command?.action === 'remove') {
+        await withGatewayConfigWriteLock(service, async () => {
+          const before = service.currentConfig;
+          const next = structuredClone(before);
+          if (!next.mcp?.servers || !Object.hasOwn(next.mcp.servers, key)) throw new McpDraftError(404, 'Connection not found.');
+          delete next.mcp.servers[key];
+          if (!(await service.saveConfig(next, before)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+        });
+        return {
+          message: t('连接已移除。', 'Connection removed.'),
+          actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+        };
+      }
+      const transportLabel = server.type === 'stdio'
+        ? t('命令启动 · 在 Gateway 主机运行', 'Command · Runs on the Gateway host')
+        : server.type === 'sse'
+          ? t('远程 MCP · 旧版 SSE', 'Remote MCP · Legacy SSE')
+          : t('远程 MCP · Streamable HTTP', 'Remote MCP · Streamable HTTP');
+      const subtitle = [transportLabel, server.description?.trim()].filter(Boolean).join(' · ');
+      const ready = server.enabled !== false && (!server.url || Boolean(getMcpConnectionCheck(server)));
+      return {
+        subtitle,
+        message: ready
+          ? t('已启用，可在对话中直接使用此 MCP 服务。', 'Enabled and ready to use in chat.')
+          : server.enabled === false
+            ? t('连接已停用。', 'The connection is disabled.')
+            : t('请先验证连接。', 'Verify this connection before using it.'),
+        detailsLabel: t('关于此连接', 'About this connection'),
+        details: t(
+          '服务地址与认证凭据保存在 Gateway。如需修改连接地址或凭据，可移除后重新添加。',
+          'Server address and credentials are stored on the Gateway. To change them, remove this connection and add it again.',
+        ),
+        fields: [toggle('enabled', t('启用连接', 'Enable connection'), server.enabled !== false)],
+        chatPrompt: ready ? useCapability(server.displayName ?? key, key, t) : undefined,
+        actions: [
+          ...(server.url && server.enabled !== false ? [{
+            id: 'configure-mcp',
+            label: server.oauth
+              ? ready ? t('重新授权', 'Reauthorize') : t('连接账号', 'Connect account')
+              : t('验证连接', 'Verify connection'),
+            advanced: ready,
+          }] : []),
+          { id: 'save', label: t('保存配置', 'Save settings') },
+          {
+            id: 'remove',
+            label: t('移除连接', 'Remove connection'),
+            confirmation: t('移除后，助理将无法再使用此 MCP 服务。', 'The assistant will no longer be able to use this MCP server.'),
+            advanced: true,
+          },
+        ],
+      };
+    }
+
+    const definition = getConnectorDefinition(id);
+    if (definition?.auth.mode !== 'oauth' || definition.auth.provider !== 'composio') {
+      const instance = listConnectorInstances(service.currentConfig).find(row => row.connectorId === id);
+      const known = instance ? getInstalledConnectorDefinition(service.currentConfig, instance.instanceId) ?? definition : definition;
+      if (known) {
+        let guide = connectorSetupGuide(known, t);
+        const guideSource = instance && known.source === 'store' && !known.setup.links?.length && !known.setup.instructions
+          ? known.provenance
+          : undefined;
+        if (guideSource && command?.action === 'setup-guide') {
+          const { packageName, sha256 } = guideSource;
+          const published = await getStoreConnectorInstallPlan(service.currentConfig, packageName, known.version).catch(() => undefined);
+          if (published?.definition.provenance?.sha256 !== sha256) {
+            throw new McpDraftError(409, t('暂时无法读取此版本的官方配置说明。', 'The setup guide for this installed version is unavailable.'));
+          }
+          guide = connectorSetupGuide(published.definition, t);
+        }
+        const server = instance?.materialized.type === 'mcp' ? service.currentConfig.mcp?.servers?.[instance.instanceId] : undefined;
+        const remote = server?.url ? server : undefined;
+        const oauth = known.auth.mode === 'oauth' || Boolean(remote?.oauth);
+        if (instance?.enabled && remote) {
+          const setup = await setupInstalledMcp(instance.instanceId, instance.displayName, remote, oauth, guide);
+          if (setup) return setup;
+        }
+        if (command?.flow) throw new McpDraftError(409, 'The connection setup is unavailable. Reopen the connection.');
+        if (command?.action === 'save') {
+          await withGatewayConfigWriteLock(service, async () => {
+            const previous = service.currentConfig;
+            const next = structuredClone(previous);
+            const input = connectorInput(known, command.values);
+            if (instance) {
+              const configChanged = !isDeepStrictEqual(input.config ?? {}, instance.config ?? {});
+              const secretsChanged = Object.keys(input.secrets ?? {}).length > 0;
+              if (configChanged || secretsChanged) {
+                if (known.runtime.type === 'mcp' && known.setup.secrets?.length) {
+                  const resolver = new CredentialResolver();
+                  const secrets = { ...input.secrets };
+                  for (const field of known.setup.secrets) {
+                    if (field.required && !secrets[field.key]) {
+                      secrets[field.key] = await resolver.resolveApiKey(connectorSecretProviderId(known.id, field.key));
+                    }
+                  }
+                  const replacement = { ...input, secrets };
+                  if (materializeConnectorMcpServer(known, replacement).serverId !== instance.instanceId) {
+                    throw new McpDraftError(400, t('连接名称不能在这里更改。', 'This connection name cannot be changed here.'));
+                  }
+                  await installConnectorDefinition(next, known, replacement, resolver);
+                } else {
+                  updateConnectorConfig(next, instance.instanceId, input);
+                }
+              }
+              setConnectorEnabled(next, instance.instanceId, command.values.enabled === undefined ? instance.enabled : command.values.enabled === 'true');
+            } else {
+              await installConnectorDefinition(next, known, input);
+            }
+            if (!(await service.saveConfig(next, previous)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+          });
+          return { ...await connection(c, id, t), message: t('连接设置已保存。', 'Connection settings saved.') };
+        }
+        const ready = instance?.enabled && (remote
+          ? instance.connectionStatus === 'connected'
+          : !['unauthorized', 'error'].includes(instance.connectionStatus) && !['missing', 'unauthorized'].includes(instance.authStatus));
+        return {
+          ...guide,
+          ...(instance?.enabled && remote && !ready ? {
+            message: oauth
+              ? t('此连接需要完成 OAuth 授权和验证。', 'Complete OAuth authorization and verification to use this connection.')
+              : t('请先验证连接。', 'Verify this connection before using it.'),
+          } : {}),
+          fields: [
+            ...connectorFields(known, instance?.config, t),
+            ...(instance ? [toggle('enabled', t('启用连接', 'Enable connection'), instance.enabled)] : []),
+          ],
+          chatPrompt: ready ? useCapability(instance.displayName, id, t) : undefined,
+          actions: [
+            ...(instance?.enabled && remote ? [{
+              id: 'configure-mcp',
+              label: oauth
+                ? ready ? t('重新授权', 'Reauthorize') : t('连接账号', 'Connect account')
+                : t('验证连接', 'Verify connection'),
+              advanced: Boolean(ready),
+            }] : []),
+            ...(guideSource && command?.action !== 'setup-guide' && (known.auth.mode === 'apiKey' || oauth) ? [{
+              id: 'setup-guide',
+              label: t('查看服务商配置说明', 'View provider setup guide'),
+              advanced: true,
+            }] : []),
+            {
+              id: 'save',
+              label: instance ? t('保存设置', 'Save settings') : t('添加连接', 'Add connection'),
+              ...(!instance ? { confirmation: [known.displayName, ...(known.capabilities ?? [])].join('\n') } : {}),
+            },
+          ],
+        };
+      }
+      const principal = getGatewayPrincipal(c).principalId;
+      if (command?.action === 'inspect') {
+        const plan = await getStoreConnectorInstallPlan(service.currentConfig, id).catch(() => {
+          throw new McpDraftError(404, t('未能读取市场连接。请稍后重试。', 'Could not read this marketplace connection. Try again.'));
+        });
+        for (const [key, review] of connectorReviews) if (review.expires <= Date.now()) connectorReviews.delete(key);
+        if (connectorReviews.size >= 128) connectorReviews.delete(connectorReviews.keys().next().value!);
+        const flow = randomUUID();
+        connectorReviews.set(flow, { principal, id, plan, expires: Date.now() + 600_000 });
+        return {
+          flow,
+          ...(plan.definition.runtime.type === 'mcp' && plan.definition.auth.mode === 'oauth' ? {
+            message: t('安装后需要在服务商页面授权。', 'After installation, authorize with the provider.'),
+          } : {}),
+          ...connectorSetupGuide(plan.definition, t),
+          fields: connectorFields(plan.definition, {}, t),
+          actions: [{
+            id: 'install',
+            label: t('安装连接', 'Install connection'),
+            confirmation: [plan.packageName, plan.version, ...plan.definition.capabilities].join('\n'),
+          }],
+        };
+      }
+      if (command?.action === 'install') {
+        const flow = command.flow ?? '';
+        const review = connectorReviews.get(flow);
+        if (!review || review.principal !== principal || review.id !== id || review.expires <= Date.now()) {
+          throw new McpDraftError(409, t('请重新查看安装信息。', 'Review the installation again.'));
+        }
+        connectorReviews.delete(flow);
+        try {
+          await withGatewayConfigWriteLock(service, async () => {
+            const previous = service.currentConfig;
+            const next = structuredClone(previous);
+            await installStoreConnector(
+              next,
+              id,
+              connectorInput(review.plan.definition, command.values),
+              review.plan.version,
+              review.plan.reviewHash,
+            );
+            if (!(await service.saveConfig(next, previous)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+          });
+          const installed = await connection(c, id, t);
+          return { ...installed, message: [t('连接已安装。', 'Connection installed.'), installed.message].filter(Boolean).join(' ') };
+        } catch (error) {
+          connectorReviews.set(flow, review);
+          throw error;
+        }
+      }
+      return {
+        steps: [
+          t('点击下方「设置连接」拉取此连接所需的配置项与权限说明。', 'Tap Set up connection to inspect required settings and permissions.'),
+          t('填写必要参数并确认安装后即可在对话中使用。', 'Fill in any required parameters and confirm installation to use it in chat.'),
+        ],
+        actions: [{ id: 'inspect', label: t('设置连接', 'Set up connection') }],
+      };
+    }
+
+    const currentAccounts = () => listConnectorConnections({ principalId: 'local-owner', connectorId: id }).filter(row => row.status === 'active');
+    const instanceFor = (config: typeof service.currentConfig) => listConnectorInstances(config).find(row => row.connectorId === id);
+    const ensureEnabled = () => withGatewayConfigWriteLock(service, async () => {
+      const previous = service.currentConfig;
+      const instance = instanceFor(previous);
+      if (instance?.enabled) return;
+      const next = structuredClone(previous);
+      if (instance) setConnectorEnabled(next, instance.instanceId, true);
+      else await installConnectorDefinition(next, definition, {});
+      if (!(await service.saveConfig(next, previous)).saved) throw new McpDraftError(409, 'Connection settings changed.');
+    });
+    const rows = currentAccounts();
+    const principal = getGatewayPrincipal(c).principalId;
+    const waiting = (flow: string, url: string): Panel => ({
+      flow,
+      authorizationUrl: url,
+      pollAction: 'check',
+      message: t('在服务商页面完成授权。返回后会自动刷新。', 'Finish signing in with the provider. This panel updates automatically.'),
+      actions: [{ id: 'cancel-sign-in', label: t('取消连接', 'Cancel sign-in') }],
+    });
+    if (command?.action === 'authorize' || command?.action === 'enable') {
+      await assertComposioAccessConfigured().catch(() => {
+        throw new McpDraftError(
+          400,
+          t(
+            '请先在电脑端的连接服务设置中配置 Composio 或登录 XOPC Cloud，再回到手机连接此账号。',
+            'Set up Composio or sign in to XOPC Cloud in Connection service settings on your computer, then try again here.',
+          ),
+        );
+      });
+      await ensureEnabled();
+      if (command.action === 'enable') return connection(c, id, t);
+      const auth = await startConnectorAuthorization(definition, service.currentConfig).catch(() => {
+        throw new McpDraftError(
+          400,
+          t(
+            '无法启动授权。请检查电脑端的连接服务和此应用的授权配置，然后重试。',
+            'Could not start sign-in. Check the connection service and this app’s authorization settings on your computer, then try again.',
+          ),
+        );
+      });
+      const authorizationUrl = safeLink(auth.authorizationUrl);
+      if (!authorizationUrl) throw new McpDraftError(500, t('未收到可用的授权链接。', 'No valid authorization link was returned.'));
+      const flow = randomUUID();
+      for (const [key, value] of connectorSignIns) if (value.expires <= Date.now()) connectorSignIns.delete(key);
+      if (connectorSignIns.size >= 128) connectorSignIns.delete(connectorSignIns.keys().next().value!);
+      connectorSignIns.set(flow, {
+        principal,
+        connectorId: id,
+        url: authorizationUrl,
+        providerConnectionId: auth.connectionId,
+        existing: new Set(rows.map(row => row.id)),
+        expires: Date.now() + 300_000,
+      });
+      return waiting(flow, authorizationUrl);
+    }
+    if (command?.action === 'check' || command?.action === 'cancel-sign-in') {
+      const flow = command.flow ?? '';
+      const signIn = connectorSignIns.get(flow);
+      if (!signIn || signIn.principal !== principal || signIn.connectorId !== id || signIn.expires <= Date.now()) {
+        return { ...await connection(c, id, t), message: t('授权已过期，请重新连接。', 'Sign-in expired. Connect again.') };
+      }
+      if (command.action === 'cancel-sign-in') {
+        connectorSignIns.delete(flow);
+        return connection(c, id, t);
+      }
+      if (!signIn.verification && Date.now() - (signIn.checkedAt ?? 0) >= 3500) {
+        signIn.verification = listComposioConnections().catch(() => undefined).finally(() => {
+          signIn.verification = undefined;
+          signIn.checkedAt = Date.now();
+        });
+      }
+      await signIn.verification;
+      if (!currentAccounts().some(row => signIn.providerConnectionId
+        ? row.providerConnectionId === signIn.providerConnectionId
+        : !signIn.existing.has(row.id))) return waiting(flow, signIn.url);
+      connectorSignIns.delete(flow);
+      return connection(c, id, t);
+    }
+    if (command?.action.startsWith('disconnect:')) {
+      const row = rows.find(candidate => candidate.id === command.action.slice('disconnect:'.length));
+      if (!row || definition.auth.mode !== 'oauth' || definition.auth.provider !== 'composio') throw new McpDraftError(404, 'Connection not found.');
+      await revokeComposioConnection(row.id);
+      return connection(c, id, t);
+    }
+    if (rows.length && !instanceFor(service.currentConfig)?.enabled) {
+      return {
+        message: t('账号已授权，连接待启用。', 'Account authorized. Enable the connection to use it.'),
+        actions: [{ id: 'enable', label: t('启用连接', 'Enable connection') }],
+      };
+    }
+    if (rows.length) {
+      return {
+        message: t('已连接', 'Connected'),
+        chatPrompt: useCapability(definition.displayName, id, t),
+        actions: rows.map((row, index) => ({
+          id: 'disconnect:' + row.id,
+          label: rows.length > 1 ? t('断开账号 ', 'Disconnect account ') + (index + 1) : t('断开连接', 'Disconnect'),
+          confirmation: t('断开后，助理将无法使用此账号。', 'The assistant will lose access to this account.'),
+          advanced: true,
+        })),
+      };
+    }
+    const composioReady = await assertComposioAccessConfigured().then(() => true, () => false);
+    if (!composioReady) {
+      return {
+        message: t('需先在电脑端配置连接服务。', 'Set up the connection service on your computer first.'),
+        steps: [
+          t('在电脑端打开「设置 → 连接服务」，配置 Composio 或登录 XOPC Cloud。', 'Open Settings → Connection service on your computer and configure Composio or sign in to XOPC Cloud.'),
+          t('完成后回到此处点击「连接账号」即可完成授权。', 'Return here and tap Connect account to authorize.'),
+        ],
+        actions: [{ id: 'authorize', label: t('连接账号', 'Connect account'), advanced: true }],
+      };
+    }
+    return {
+      message: t('尚未连接', 'Not connected'),
+      steps: [
+        t('点击下方「连接账号」，在浏览器登录服务商账号并授权。', 'Tap Connect account to sign in and authorize in your browser.'),
+        t('授权完成后返回本应用，状态会自动更新。', 'Return to this app after signing in; the status updates automatically.'),
+      ],
+      actions: [{ id: 'authorize', label: t('连接账号', 'Connect account') }],
+    };
+  };
+}

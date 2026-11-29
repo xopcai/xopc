@@ -7,9 +7,10 @@
  * 3. Bundled level (xopc/extensions/) - shipped with xopc
  */
 
-import { existsSync, readFileSync } from 'fs';
-import { join, isAbsolute } from 'path';
+import { existsSync, lstatSync, readFileSync } from 'fs';
+import { basename, isAbsolute, join, resolve, sep } from 'path';
 import { pathToFileURL } from 'node:url';
+import { LOCAL_APP_RUNTIME_ENTRY, LOCAL_APP_RUNTIME_SOURCE } from '../local-apps/runtime-entry.js';
 import { resolveDefaultAgentId } from '../agent/agent-scope.js';
 import {
   resolveAgentWorkspaceDir,
@@ -86,8 +87,29 @@ import {
 } from './diagnostics.js';
 
 const EXTENSION_MANIFEST_FILE = 'xopc.extension.json';
+const DEFAULT_LIFECYCLE_TIMEOUT_MS = 20_000;
 
 const log = createLogger('ExtensionLoader');
+
+function withExtensionTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  if (timeoutMs <= 0 || !Number.isFinite(timeoutMs)) return promise;
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      rejectPromise(new Error(`${label} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolvePromise(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        rejectPromise(err);
+      },
+    );
+  });
+}
 
 const DEFAULT_EXTENSION_LOAD_CONCURRENCY = 4;
 
@@ -153,6 +175,7 @@ export class ExtensionLoader {
   //  Slot Registry & Config
   private slotRegistry: SlotRegistry;
   private slotsConfig: Partial<Record<SlotKey, string>> = {};
+  private reloadNonces = new Map<string, number>();
   
   //  Cache and Diagnostics
   private cache: ExtensionLoaderCache;
@@ -238,26 +261,34 @@ export class ExtensionLoader {
    */
   setConfig(config: Config): void {
     this._appConfig = config;
-    // Wire slot config
-    const slots = (config.extensions as any)?.slots || {};
+    const rawExt = (config.extensions ?? {}) as Record<string, unknown>;
+    const slots = (rawExt.slots && typeof rawExt.slots === 'object' ? rawExt.slots : {}) as Record<string, unknown>;
+    if (typeof slots.memory === 'string' && slots.memory.trim()) {
+      log.warn({ configuredMemorySlot: slots.memory }, 'Ignoring extensions.slots.memory because memory plugins are not supported');
+      this.diagnostics.warn('config', 'extensions.slots.memory is ignored because memory plugins are not supported');
+    }
     this.slotsConfig = {
-      memory: slots.memory,
-      tts: slots.tts,
-      imageGeneration: slots.imageGeneration,
-      webSearch: slots.webSearch,
+      tts: typeof slots.tts === 'string' ? slots.tts : undefined,
+      imageGeneration: typeof slots.imageGeneration === 'string' ? slots.imageGeneration : undefined,
+      webSearch: typeof slots.webSearch === 'string' ? slots.webSearch : undefined,
     };
 
-    // Wire security config
-    const security = (config.extensions as any)?.security;
-    if (security) {
-      this.securityConfig = {
-        checkPermissions: security.checkPermissions ?? true,
-        allowUntrusted: security.allowUntrusted ?? false,
-        allow: security.allow ?? [],
-        trackProvenance: security.trackProvenance ?? true,
-        allowPromptInjection: security.allowPromptInjection ?? false,
-      };
-    }
+    const security = (rawExt.security && typeof rawExt.security === 'object' ? rawExt.security : undefined) as
+      | Partial<SecurityConfig>
+      | undefined;
+    const topLevelAllow = Array.isArray(rawExt.allow)
+      ? rawExt.allow.filter((x): x is string => typeof x === 'string')
+      : [];
+    const securityAllow = Array.isArray(security?.allow)
+      ? security.allow.filter((x): x is string => typeof x === 'string')
+      : [];
+    this.securityConfig = {
+      checkPermissions: security?.checkPermissions ?? DEFAULT_SECURITY_CONFIG.checkPermissions,
+      allowUntrusted: security?.allowUntrusted ?? DEFAULT_SECURITY_CONFIG.allowUntrusted,
+      allow: [...new Set([...topLevelAllow, ...securityAllow])],
+      trackProvenance: security?.trackProvenance ?? DEFAULT_SECURITY_CONFIG.trackProvenance,
+      allowPromptInjection: security?.allowPromptInjection ?? DEFAULT_SECURITY_CONFIG.allowPromptInjection,
+    };
   }
 
   /**
@@ -475,8 +506,13 @@ export class ExtensionLoader {
       }
 
       // Filesystem safety and publisher trust are independent boundaries. A safely-owned
-      // directory must not bypass allowUntrusted=false for non-bundled code.
-      if (source !== 'bundled' && !isExtensionAllowed(config.id, this.securityConfig)) {
+      // directory must not bypass allowUntrusted=false for non-bundled code, except for
+      // host-scaffolded Local UI Apps whose runtime entry matches xopc's inert stub byte-for-byte.
+      if (
+        source !== 'bundled' &&
+        !isExtensionAllowed(config.id, this.securityConfig) &&
+        !this.isVerifiedLocalUiApp(extensionPath, config.id, source)
+      ) {
         this.diagnostics.error(config.id, 'Extension is not present in extensions.security.allow');
         log.error(
           { extensionId: config.id, source },
@@ -485,15 +521,8 @@ export class ExtensionLoader {
         return null;
       }
 
-      // Trust checks must run before both local and shared cache hits so a policy change cannot
-      // keep previously-loaded third-party code authorized.
-      const cacheKey = this.cache.buildKey(this.options, [config.id]);
-      const cached = this.cache.get<ExtensionApi>(cacheKey);
-      if (cached) {
-        log.debug({ extensionId: config.id }, 'Extension loaded from cache');
-        return cached;
-      }
-
+      // Trust checks must run before returning an active instance on this loader so a policy
+      // change cannot keep previously-loaded third-party code authorized.
       if (this.extensionInstances.has(config.id)) {
         return this.extensionInstances.get(config.id)!;
       }
@@ -505,6 +534,13 @@ export class ExtensionLoader {
       if (!manifest) {
         log.error({ extensionId: config.id, extensionPath }, `Failed to load manifest for extension`);
         this.diagnostics.error(config.id, `Failed to load manifest`);
+        return null;
+      }
+
+      if ((manifest.kind as string | undefined) === 'memory') {
+        const reason = 'Memory extensions (kind: "memory") are not supported by xopc';
+        log.warn({ extensionId: config.id }, reason);
+        this.diagnostics.error(config.id, reason);
         return null;
       }
 
@@ -574,8 +610,14 @@ export class ExtensionLoader {
       const extensionDir = extensionPath;
       const api = this.createExtensionApi(manifest, config, extensionDir);
 
+      const timeoutMs = this.options.lifecycleTimeoutMs ?? DEFAULT_LIFECYCLE_TIMEOUT_MS;
+
       // Load extension module
-      const module = await this.loadModule(extensionPath, manifest, source);
+      const module = await withExtensionTimeout(
+        this.loadModule(extensionPath, manifest, source),
+        timeoutMs,
+        `Extension "${config.id}" module import`,
+      );
       if (!module) {
         log.error({ extensionId: config.id }, `Failed to load module for extension`);
         this.diagnostics.error(config.id, `Failed to load module`);
@@ -585,32 +627,42 @@ export class ExtensionLoader {
       //  Check and claim slots
       const slotClaimed = this.claimExtensionSlots(config.id, manifest);
       if (!slotClaimed) {
-        log.warn({ extensionId: config.id }, 'Failed to claim required slots');
+        log.warn({ extensionId: config.id }, 'Skipping extension load because required slot is unavailable');
+        return null;
       }
 
       // Initialize extension transactionally so a failed activation leaves no registrations behind.
       try {
-        await this.initializeExtension(module, api, manifest);
+        await withExtensionTimeout(
+          this.initializeExtension(module, api, manifest),
+          timeoutMs,
+          `Extension "${config.id}" initialization`,
+        );
+
+        validateSpeechProviderContracts({
+          extensionId: config.id,
+          manifest,
+          registeredProviderIds: (api as ExtensionApiImpl).getRegisteredSpeechProviderIds(),
+          logger: api.logger,
+        });
+
+        validateMediaUnderstandingProviderContracts({
+          extensionId: config.id,
+          manifest,
+          registeredProviderIds: (api as ExtensionApiImpl).getRegisteredMediaUnderstandingProviderIds(),
+          logger: api.logger,
+        });
+
+        const apiImpl = api as unknown as { _getTools: () => Map<string, AgentTool> };
+        for (const tool of apiImpl._getTools().values()) {
+          this.registry.addTool(tool, config.id);
+        }
       } catch (error) {
         (api as ExtensionApiImpl)._cleanup();
         this.registry.removeExtensionContributions(config.id);
         this.releaseExtensionSlots(config.id);
         throw error;
       }
-
-      validateSpeechProviderContracts({
-        extensionId: config.id,
-        manifest,
-        registeredProviderIds: (api as ExtensionApiImpl).getRegisteredSpeechProviderIds(),
-        logger: api.logger,
-      });
-
-      validateMediaUnderstandingProviderContracts({
-        extensionId: config.id,
-        manifest,
-        registeredProviderIds: (api as ExtensionApiImpl).getRegisteredMediaUnderstandingProviderIds(),
-        logger: api.logger,
-      });
 
       // Register to registry
       this.registry.addExtension({
@@ -624,18 +676,7 @@ export class ExtensionLoader {
         source: config.source,
       });
 
-      // Register extension tools to registry (so AgentManager can access them)
-      // Note: api is actually ExtensionApiImpl at runtime
-      const apiImpl = api as unknown as { _getTools: () => Map<string, AgentTool> };
-      const extensionTools = apiImpl._getTools();
-      for (const tool of extensionTools.values()) {
-        this.registry.addTool(tool, config.id);
-      }
-
       this.extensionInstances.set(config.id, api);
-      
-      //  Cache the loaded extension
-      this.cache.set(cacheKey, api);
 
       this.diagnostics.info(config.id, `Loaded extension: ${manifest.name}`);
       log.info({ name: manifest.name, id: manifest.id, source: config.source }, `Loaded extension`);
@@ -657,7 +698,6 @@ export class ExtensionLoader {
     
     // Map extension kind to slot
     const slotMap: Record<string, SlotKey> = {
-      'memory': 'memory',
       'tts': 'tts',
       'speech-provider': 'tts',
       'web-search': 'webSearch',
@@ -716,9 +756,49 @@ export class ExtensionLoader {
     return null;
   }
 
-  private moduleEntryCandidates(manifest: ExtensionManifest): string[] {
+  private isVerifiedLocalUiApp(
+    extensionPath: string,
+    extensionId: string,
+    source: ExtensionSourceOrigin,
+  ): boolean {
+    if (source !== 'global' || !extensionId.startsWith('local-')) {
+      return false;
+    }
+    const manifest = this.loadManifest(extensionPath);
+    if (!manifest || manifest.id !== extensionId || manifest.main !== LOCAL_APP_RUNTIME_ENTRY || !manifest.ui?.main) {
+      return false;
+    }
+    return this.hasIntactLocalAppRuntimeStub(extensionPath);
+  }
+
+  private hasIntactLocalAppRuntimeStub(extensionPath: string): boolean {
+    const resolvedRoot = resolve(extensionPath);
+    const runtimeEntryPath = resolve(extensionPath, LOCAL_APP_RUNTIME_ENTRY);
+    if (!runtimeEntryPath.startsWith(`${resolvedRoot}${sep}`) || !existsSync(runtimeEntryPath)) {
+      return false;
+    }
+    try {
+      const stat = lstatSync(runtimeEntryPath);
+      return stat.isFile() && readFileSync(runtimeEntryPath, 'utf8') === LOCAL_APP_RUNTIME_SOURCE;
+    } catch {
+      return false;
+    }
+  }
+
+  private moduleEntryCandidates(
+    extensionPath: string,
+    manifest: ExtensionManifest,
+    source: ExtensionSourceOrigin,
+  ): string[] {
     if (!manifest.main) return [];
-    return [manifest.main];
+    const primary = isAbsolute(manifest.main) ? manifest.main : join(extensionPath, manifest.main);
+    if (source !== 'bundled' || isAbsolute(manifest.main)) {
+      return [primary];
+    }
+    const extDirName = basename(extensionPath);
+    const distFallback = resolve(extensionPath, '..', '..', 'dist', 'extensions', extDirName, manifest.main);
+    const tsFallback = join(extensionPath, manifest.main.replace(/\.(m|c)?js$/i, '.$1ts'));
+    return [...new Set([primary, distFallback, tsFallback])];
   }
 
   private async loadModule(
@@ -726,18 +806,26 @@ export class ExtensionLoader {
     manifest: ExtensionManifest,
     source: ExtensionSourceOrigin,
   ): Promise<ExtensionModule | null> {
-    const entryPoints = this.moduleEntryCandidates(manifest);
+    if (source === 'global' && manifest.main === LOCAL_APP_RUNTIME_ENTRY) {
+      return this.hasIntactLocalAppRuntimeStub(extensionPath)
+        ? (Object.freeze({}) as ExtensionModule)
+        : null;
+    }
 
-    for (const entry of entryPoints) {
-      const fullPath = isAbsolute(entry) ? entry : join(extensionPath, entry);
+    const candidates = this.moduleEntryCandidates(extensionPath, manifest, source);
 
+    for (const fullPath of candidates) {
       if (existsSync(fullPath)) {
         try {
-          if (!/\.(js|mjs|cjs)$/.test(fullPath)) {
-            throw new Error(`Extension runtime entry must be built JavaScript: ${entry}`);
+          const allowedExt = source === 'bundled' ? /\.(js|mjs|cjs|ts|mts|cts)$/i : /\.(js|mjs|cjs)$/i;
+          if (!allowedExt.test(fullPath)) {
+            throw new Error(`Extension runtime entry must be built JavaScript: ${manifest.main}`);
           }
           const bundled = source === 'bundled' ? loadBundledStartupModule(fullPath, manifest.id) : undefined;
-          const mod = await (bundled ?? import(pathToFileURL(fullPath).href));
+          const nonce = source !== 'bundled' ? this.reloadNonces.get(manifest.id) : undefined;
+          const fileUrl = pathToFileURL(fullPath).href;
+          const importUrl = nonce ? `${fileUrl}?reload=${nonce}` : fileUrl;
+          const mod = await (bundled ?? import(importUrl));
           return mod.default || mod;
         } catch (error) {
           log.warn({ err: error, path: fullPath }, `Failed to load module`);
@@ -821,12 +909,19 @@ export class ExtensionLoader {
 
   async startServices(): Promise<void> {
     const services = Array.from(this.registry.services.values());
+    const timeoutMs = this.options.lifecycleTimeoutMs ?? DEFAULT_LIFECYCLE_TIMEOUT_MS;
 
     for (const service of services) {
       if (this.startedServiceIds.has(service.id)) continue;
       const serviceLog = createServiceLogger(service.id);
       try {
-        await service.start?.();
+        if (service.start) {
+          await withExtensionTimeout(
+            Promise.resolve().then(() => service.start!()),
+            timeoutMs,
+            `Extension service "${service.id}" start`,
+          );
+        }
         this.startedServiceIds.add(service.id);
         serviceLog.info(`Started service`);
       } catch (error) {
@@ -837,13 +932,18 @@ export class ExtensionLoader {
 
   async stopServices(): Promise<void> {
     const services = Array.from(this.registry.services.values()).reverse();
+    const timeoutMs = this.options.lifecycleTimeoutMs ?? DEFAULT_LIFECYCLE_TIMEOUT_MS;
 
     for (const service of services) {
       if (!this.startedServiceIds.has(service.id)) continue;
       const serviceLog = createServiceLogger(service.id);
       try {
         if (service.stop) {
-          await service.stop();
+          await withExtensionTimeout(
+            Promise.resolve().then(() => service.stop!()),
+            timeoutMs,
+            `Extension service "${service.id}" stop`,
+          );
           serviceLog.info(`Stopped service`);
         }
       } catch (error) {
@@ -859,10 +959,17 @@ export class ExtensionLoader {
     const record = this.registry.getExtension(extensionId);
     if (!api || !record) return false;
 
+    const timeoutMs = this.options.lifecycleTimeoutMs ?? DEFAULT_LIFECYCLE_TIMEOUT_MS;
     for (const service of this.registry.getServicesForExtension(extensionId).reverse()) {
       if (!this.startedServiceIds.has(service.id)) continue;
       try {
-        await service.stop?.();
+        if (service.stop) {
+          await withExtensionTimeout(
+            Promise.resolve().then(() => service.stop!()),
+            timeoutMs,
+            `Extension service "${service.id}" stop`,
+          );
+        }
       } catch (error) {
         log.error({ err: error, extensionId, serviceId: service.id }, 'Extension service stop failed');
       } finally {
@@ -873,7 +980,11 @@ export class ExtensionLoader {
     const module = record.module;
     try {
       if (module && typeof module === 'object' && module.deactivate) {
-        await module.deactivate(api);
+        await withExtensionTimeout(
+          Promise.resolve().then(() => module.deactivate!(api)),
+          timeoutMs,
+          `Extension "${extensionId}" deactivate`,
+        );
       }
     } catch (error) {
       log.error({ err: error, extensionId }, 'Extension deactivation failed');
@@ -882,17 +993,48 @@ export class ExtensionLoader {
       this.registry.removeExtensionContributions(extensionId);
       this.releaseExtensionSlots(extensionId);
       this.extensionInstances.delete(extensionId);
+      this.reloadNonces.set(extensionId, (this.reloadNonces.get(extensionId) ?? 0) + 1);
       this.cache.invalidate();
     }
     this.diagnostics.info(extensionId, 'Unloaded extension');
     return true;
   }
 
-  async shutdown(): Promise<void> {
-    await this.stopServices();
+  async reloadExtension(extensionId: string): Promise<ExtensionApi | null> {
+    const existing = this.registry.getExtension(extensionId);
+    await this.unloadExtension(extensionId);
+    this.invalidateManifestCache();
+    const discovered = this.discoverExtensions().find((ext) => ext.id === extensionId);
+    if (!discovered) {
+      return null;
+    }
+    const rawExt = (this._appConfig?.extensions ?? {}) as Record<string, unknown>;
+    const extCfg = (rawExt[extensionId] && typeof rawExt[extensionId] === 'object'
+      ? rawExt[extensionId]
+      : existing?.config ?? {}) as Record<string, unknown>;
+    const api = await this.loadExtension({
+      id: discovered.id,
+      name: discovered.manifest.name || discovered.id,
+      path: discovered.path,
+      enabled: true,
+      config: extCfg,
+      source: discovered.source,
+    });
+    if (api) {
+      await this.startServices();
+    }
+    return api;
+  }
+
+  async unloadAll(): Promise<void> {
     for (const extensionId of [...this.extensionInstances.keys()].reverse()) {
       await this.unloadExtension(extensionId);
     }
+  }
+
+  async shutdown(): Promise<void> {
+    await this.stopServices();
+    await this.unloadAll();
   }
 }
 

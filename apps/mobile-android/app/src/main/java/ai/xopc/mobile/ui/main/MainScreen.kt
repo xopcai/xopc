@@ -106,6 +106,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -2278,6 +2279,15 @@ internal fun MainContent(
                 onRefresh = onRefreshConversations,
                 onLoadMore = onLoadMoreConversations,
                 onCreateConversation = ::openNewOrdinaryDraft,
+                onStartWithAgent = { agentId ->
+                  navState.openOrdinaryChat(
+                    conversationId = null,
+                    draftId = "pending-draft",
+                    agentId = agentId,
+                  )
+                  onCreateAgentConversation(agentId)
+                },
+                onReloadAgents = onReloadAgents,
                 onSelectConversation = ::openConversationRoute,
                 onSelectTaskChild = { taskId, cid ->
                   navState.openTaskChat(taskId = taskId, conversationId = cid)
@@ -2538,6 +2548,15 @@ internal fun MainContent(
                 onRefresh = onRefreshConversations,
                 onLoadMore = onLoadMoreConversations,
                 onCreateConversation = ::openNewOrdinaryDraft,
+                onStartWithAgent = { agentId ->
+                  navState.openOrdinaryChat(
+                    conversationId = null,
+                    draftId = "pending-draft",
+                    agentId = agentId,
+                  )
+                  onCreateAgentConversation(agentId)
+                },
+                onReloadAgents = onReloadAgents,
                 onSelectConversation = { id ->
                   val isPersonal = id == personalConversationId
                   navState.openFromSearch(
@@ -4628,56 +4647,56 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               agentName = headerAgentName,
               runtimeBadge = headerAgent?.externalRuntimeBadge,
               modelParts = headerModelParts,
+              isZh = modelLanguage == "zh",
             )
-            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                when {
-                  onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
-                    modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("project-chat-close")) {
-                    Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                  }
-                  onBackFromChat != null -> IconButton(onClick = onBackFromChat,
-                    modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("session-chat-back")) {
-                    Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                  }
-                  else -> IconButton(onClick = onOpenSidebar,
-                    modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-sidebar")) {
-                    Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
+            ChatHeaderBar(
+              leading = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                  when {
+                    onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
+                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("project-chat-close")) {
+                      Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+                    }
+                    onBackFromChat != null -> IconButton(onClick = onBackFromChat,
+                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("session-chat-back")) {
+                      Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+                    }
+                    else -> IconButton(onClick = onOpenSidebar,
+                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-sidebar")) {
+                      Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
+                    }
                   }
                 }
-              }
-              Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+              },
+              center = {
                 ChatHeaderIdentityPill(
-                  agentAvatar = connection.agentAvatars[headerAgentId],
-                  agentAvatarRef = headerAgent?.avatar.orEmpty(),
-                  agentId = headerAgentId,
                   identity = headerIdentity,
                   onClick = { optionsOpen = true },
                 )
-              }
-              val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
-              if (hasTrailingActions) {
-                Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
-                  verticalAlignment = Alignment.CenterVertically) {
-                  LocalBrowserPreviewOpen.current?.let { openPreview ->
-                    IconButton(onClick = openPreview,
-                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-browser-preview")) {
-                      Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+              },
+              trailing = {
+                val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
+                if (hasTrailingActions) {
+                  Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    LocalBrowserPreviewOpen.current?.let { openPreview ->
+                      IconButton(onClick = openPreview,
+                        modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-browser-preview")) {
+                        Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+                      }
                     }
-                  }
-                  if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                    modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-phone")) {
-                    Box {
-                      Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
-                      if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape))
+                    if (phoneAvailable) IconButton(onClick = onOpenPhone,
+                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-phone")) {
+                      Box {
+                        Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
+                        if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
+                          .background(MaterialTheme.colorScheme.primary, CircleShape))
+                      }
                     }
                   }
                 }
-              }
-            }
+              },
+            )
             val desktopTarget = connection.desktopChatTarget
             if (headerContextStrip != null || desktopTarget != null) {
               Row(
@@ -5527,6 +5546,8 @@ private fun ConversationsScreen(
   onRefresh: () -> Unit,
   onLoadMore: () -> Unit,
   onCreateConversation: () -> Unit,
+  onStartWithAgent: ((String) -> Unit)? = null,
+  onReloadAgents: () -> Unit = {},
   onSelectConversation: (String) -> Unit,
   onSelectTaskChild: (String, String) -> Unit,
   onBeginRename: (String) -> Unit,
@@ -5595,6 +5616,14 @@ private fun ConversationsScreen(
   var selecting by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(false) }
   var selectedIds by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(emptyList<String>()) }
   var confirmBatchDelete by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(false) }
+  var expertPickerOpen by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(false) }
+  var expertPickerQuery by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf("") }
+  val agentsById = remember(connection.agents, experts) {
+    buildMap {
+      experts.forEach { put(it.id, it) }
+      connection.agents.forEach { put(it.id, it) }
+    }
+  }
   LaunchedEffect(connection.batchConversationRevision) {
     if (connection.batchConversationRevision > 0) {
       selectedIds = connection.batchConversationFailedIds
@@ -5679,6 +5708,69 @@ private fun ConversationsScreen(
       }
       TextButton(onClick = { menuConversationId = null }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(stringResource(R.string.conversations_cancel))
+      }
+    }
+  }
+  if (expertPickerOpen) XopcBottomSheet(XopcSheetPreset.Medium, onDismissRequest = { expertPickerOpen = false }) {
+    LaunchedEffect(Unit) {
+      if (connection.agents.isEmpty() && !connection.agentsLoading) onReloadAgents()
+    }
+    ChatOptionsPanel(stringResource(R.string.assistant_agent), 560.dp, { expertPickerOpen = false }) {
+      OutlinedTextField(expertPickerQuery, { expertPickerQuery = it }, modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.assistant_agent_search)) }, singleLine = true)
+      if (connection.agentsLoading && connection.agents.isEmpty()) ChatOptionsSkeleton()
+      if (connection.agentError) Text(stringResource(R.string.assistant_agent_error),
+        color = MaterialTheme.colorScheme.error)
+      if (connection.agentError) TextButton(onClick = onReloadAgents) {
+        Text(stringResource(R.string.assistant_agent_retry))
+      }
+      val pickerAgents = (if (connection.agents.isNotEmpty()) connection.agents else experts).map {
+        Triple(it, agentDisplayName(it), agentDisplayDescription(it))
+      }.filter { (agent, name, description) ->
+        listOf(name, description, agent.id, agent.name).any { it.contains(expertPickerQuery.trim(), ignoreCase = true) }
+      }
+      LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(pickerAgents, key = { it.first.id }) { (agent, name, description) ->
+          Surface(
+            onClick = {
+              expertPickerOpen = false
+              expertPickerQuery = ""
+              if (onStartWithAgent != null) onStartWithAgent(agent.id) else onCreateConversation()
+            },
+            enabled = !connection.creatingConversation,
+            modifier = Modifier.fillMaxWidth().testTag("conversations-agent-picker-${agent.id}"),
+            shape = themedCorners(14),
+            color = LocalChatColors.current.card,
+          ) {
+            Row(Modifier.heightIn(min = 60.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              AgentAvatar(
+                avatar = connection.agentAvatars[agent.id],
+                reference = agent.avatar.orEmpty(),
+                agentId = agent.id,
+                extent = 40.dp,
+                active = false,
+                fallbackName = name,
+              )
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  agent.externalRuntimeBadge?.let { badge ->
+                    Surface(shape = themedCorners(999), color = MaterialTheme.colorScheme.surfaceVariant) {
+                      Text(badge, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+                    }
+                  }
+                }
+                if (description.isNotBlank()) {
+                  Text(description, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -5796,14 +5888,6 @@ private fun ConversationsScreen(
               tint = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.size(XopcDesignTokens.IconHeader).testTag("conversations-search-icon"))
           }
-          if (!selecting && (mode == "recent" || isConversationsRoot)) XopcHeaderIconButton(onClick = onCreateConversation, enabled = !connection.creatingConversation,
-            modifier = Modifier.semantics {
-              contentDescription = newConversationLabel
-            }.testTag("chats-new")) {
-            Icon(painterResource(R.drawable.action_add), contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.size(XopcDesignTokens.IconHeader).testTag("conversations-new-icon"))
-          }
         }
         if (groupId.isNotEmpty()) {
           Box(Modifier.padding(horizontal = XopcDesignTokens.PagePaddingX, vertical = 4.dp)) {
@@ -5841,6 +5925,7 @@ private fun ConversationsScreen(
       }
     },
   ) { headerTopPadding ->
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = XopcDesignTokens.PagePaddingX),
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
     androidx.compose.foundation.pager.HorizontalPager(
@@ -5861,7 +5946,7 @@ private fun ConversationsScreen(
         val groups = if (projects) {
           listOf("unassigned" to stringResource(R.string.conversations_unassigned)) +
             connection.progress.projects.filter { it.status != "archived" }.map { it.id to it.name }
-        } else experts.map { it.id to it.name }
+        } else experts.map { it.id to agentDisplayName(it) }
         val matches = groups.filter { (_, name) -> name.contains(groupQuery.trim(), ignoreCase = true) }
         when {
           loading -> Box(Modifier.padding(top = headerTopPadding)) { XopcListSkeleton(rows = 4) }
@@ -5877,12 +5962,27 @@ private fun ConversationsScreen(
           }
           else -> LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(top = headerTopPadding, bottom = bottomChromeInset + 20.dp),
+            contentPadding = PaddingValues(top = headerTopPadding, bottom = bottomChromeInset + 80.dp),
           ) {
             items(matches, key = { it.first }) { (id, name) ->
+              val expertAgent = if (!projects) agentsById[id] else null
               Card(onClick = { closeSearch(); groupId = id; groupName = name },
                 modifier = Modifier.fillMaxWidth().testTag("sessions-group-$id"), shape = themedCorners(16)) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                  Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  if (!projects) {
+                    AgentAvatar(
+                      avatar = connection.agentAvatars[id],
+                      reference = expertAgent?.avatar.orEmpty(),
+                      agentId = id,
+                      extent = 36.dp,
+                      active = false,
+                      fallbackName = name,
+                    )
+                  }
                   Text(name, modifier = Modifier.weight(1f))
                   ActionIcon(R.drawable.action_chevron_right, size = 16.dp)
                 }
@@ -5958,7 +6058,7 @@ private fun ConversationsScreen(
         modifier = Modifier.fillMaxSize().testTag("conversations-refresh-gesture"),
       ) {
       LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("conversations-list"),
-        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 24.dp),
+        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 80.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
           .filterNot { it.id == connection.pendingDeleteId || it.id == connection.personal.agent?.conversationId }).forEach { group ->
@@ -5974,8 +6074,21 @@ private fun ConversationsScreen(
               (conversation.id in expandedTaskParents || taskGroup.items.any {
                 it.activeConversationId == connection.selectedConversationId
               })
+            val rowAgentId = conversation.agentId?.takeIf { it.isNotBlank() } ?: connection.defaultAgentId
+            val rowAgent = agentsById[rowAgentId]
             item(key = conversation.id) {
+              val rowAgentName = rowAgent?.let { agentDisplayName(it) } ?: rowAgentId
+              val secondaryAgentName = ConversationGroups.secondaryAgentName(
+                agentId = rowAgentId,
+                defaultAgentId = connection.defaultAgentId,
+                displayName = rowAgentName,
+              )
               ConversationCard(conversation, showTime = true,
+                agentAvatar = connection.agentAvatars[rowAgentId],
+                agentAvatarRef = rowAgent?.avatar.orEmpty(),
+                agentId = rowAgentId,
+                agentFallbackName = rowAgentName,
+                secondaryAgentName = secondaryAgentName,
                 taskGroup = taskGroup, taskExpanded = taskExpanded,
                 onToggleTasks = if (taskGroup == null) null else ({
                   if (taskExpanded) {
@@ -6021,11 +6134,63 @@ private fun ConversationsScreen(
       }
     }
     }
+    if (!selecting) {
+      Surface(
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(bottom = bottomChromeInset + 8.dp)
+          .testTag("conversations-capture-actions"),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      ) {
+        Row(
+          Modifier.padding(5.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          TextButton(
+            onClick = {
+              focusManager.clearFocus(force = true)
+              expertPickerQuery = ""
+              expertPickerOpen = true
+            },
+            modifier = Modifier.heightIn(min = 46.dp).testTag("conversations-choose-expert"),
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              ActionIcon(R.drawable.material_contacts, size = 18.dp)
+              Text(stringResource(R.string.conversations_choose_expert))
+            }
+          }
+          Button(
+            onClick = {
+              focusManager.clearFocus(force = true)
+              onCreateConversation()
+            },
+            modifier = Modifier.heightIn(min = 46.dp).testTag("chats-new"),
+            enabled = !connection.creatingConversation,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primaryContainer,
+              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+          ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+              ActionIcon(R.drawable.action_new_chat, size = 18.dp)
+              Text(newConversationLabel)
+            }
+          }
+        }
+      }
+    }
+    }
   }
 }
 
 @Composable
 private fun ConversationCard(conversation: ConversationSummary, showTime: Boolean = false,
+  agentAvatar: Bitmap? = null, agentAvatarRef: String = "", agentId: String = "main",
+  agentFallbackName: String = agentId, secondaryAgentName: String? = null,
   onDiscard: (() -> Unit)? = null, onMenu: (() -> Unit)? = null, selected: Boolean = false,
   selectionMode: Boolean = false, selectionSelected: Boolean = false,
   taskGroup: ConversationTaskGroup? = null, taskExpanded: Boolean = false,
@@ -6067,19 +6232,37 @@ private fun ConversationCard(conversation: ConversationSummary, showTime: Boolea
             }
           }
         }
-        if (conversation.status == "pinned") {
-          ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
+        AgentAvatar(
+          avatar = agentAvatar,
+          reference = agentAvatarRef,
+          agentId = agentId,
+          extent = 36.dp,
+          active = false,
+          fallbackName = agentFallbackName,
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (conversation.status == "pinned") {
+              ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
+            }
+            Text(if (conversation.isLocalDraft) stringResource(R.string.assistant_new_conversation) else conversation.title,
+              style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f))
+          }
+          val meta = listOfNotNull(
+            secondaryAgentName,
+            if (conversation.status == "archived") stringResource(R.string.conversations_archived) else null,
+          ).joinToString(" · ")
+          if (meta.isNotEmpty()) {
+            Text(meta, style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
         }
-        Text(if (conversation.isLocalDraft) stringResource(R.string.assistant_new_conversation) else conversation.title,
-          style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f))
         if (showTime) Text(conversationAgeLabel(conversation.updatedAt), style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
       }
       if (!showTime) Text(stringResource(R.string.conversations_message_count, conversation.messageCount),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (conversation.status == "archived") Text(stringResource(R.string.conversations_archived),
-        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       if (onDiscard != null) TextButton(onClick = onDiscard, enabled = discardEnabled,
         modifier = Modifier.testTag("discard-draft-${conversation.id}")) {
         Text(stringResource(R.string.conversations_discard))

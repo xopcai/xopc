@@ -271,6 +271,7 @@
     <string name="assistant_discard_draft_cancel">Keep editing</string>
     <string name="conversations_recent">Recent</string>
     <string name="conversations_experts">Experts</string>
+    <string name="conversations_choose_expert">Experts</string>
     <string name="conversations_unassigned">Unassigned</string>
     <string name="conversations_search_projects">Search projects</string>
     <string name="conversations_search_experts">Search experts</string>

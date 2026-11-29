@@ -192,7 +192,8 @@ export class EndpointInvocationService {
       throw new EndpointToolExecutionError('INVALID_ARGUMENTS', 'Invalid stable operation identity', true);
     }
     let endpoint = this.registry.get(params.endpointId);
-    if (!endpoint && this.options.wakeProvider?.getWakeable(params.endpointId)) {
+    const wakeable = this.options.wakeProvider?.getWakeable(params.endpointId);
+    if ((!endpoint || wakeable?.lifecycle === 'hibernating') && wakeable) {
       if (params.signal?.aborted) {
         throw new EndpointToolExecutionError('TOOL_CANCELLED', 'Endpoint tool call was cancelled', true);
       }
@@ -332,7 +333,8 @@ export class EndpointInvocationService {
       this.options.uploads?.closeTransfer(invocationId);
       return Promise.reject(error);
     }
-    return new Promise<EndpointInvocationResult>((resolve, reject) => {
+    this.options.wakeProvider?.recordActivity?.(params.endpointId, 'start');
+    const dispatched = new Promise<EndpointInvocationResult>((resolve, reject) => {
       const pending: PendingInvocation = {
         id: invocationId,
         endpointId: params.endpointId,
@@ -389,6 +391,11 @@ export class EndpointInvocationService {
         this.fail(invocationId, this.error(execution || tool.descriptor.effect !== 'read' ? 'OUTCOME_UNKNOWN' : 'ENDPOINT_DISCONNECTED', 'Endpoint disconnected before acknowledgement'));
       }
     });
+    try {
+      return await dispatched;
+    } finally {
+      this.options.wakeProvider?.recordActivity?.(params.endpointId, 'end');
+    }
   }
 
   requestInteraction(endpointId: string, request: DeviceInteraction): void {

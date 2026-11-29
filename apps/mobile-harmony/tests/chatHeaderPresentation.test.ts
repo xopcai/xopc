@@ -4,6 +4,7 @@ import {
   chatHeaderIdentity,
   chatModelSubtitle,
   chatModelSubtitleParts,
+  shortModelName,
   shouldShowRuntimeBadge,
 } from '../entry/src/main/ets/common/chatHeaderPresentation.ets';
 
@@ -101,36 +102,53 @@ describe('chat header presentation (Plan A)', () => {
     expect(shouldShowRuntimeBadge('主助理', '')).toBe(false);
   });
 
-  it('splits model subtitle parts and resolves ordinary chat header identity by agent and draft state', () => {
+  it('shortens model names for the compact ordinary chat header', () => {
+    expect(shortModelName('Claude Sonnet 4.6')).toBe('Sonnet 4.6');
+    expect(shortModelName('Claude Opus 4.5 (20250514)')).toBe('Opus 4.5');
+    expect(shortModelName('Claude 3.7 Sonnet (Thinking)')).toBe('Sonnet 3.7');
+    expect(shortModelName('Anthropic: Claude Sonnet 4.5')).toBe('Sonnet 4.5');
+    expect(shortModelName('anthropic/claude-sonnet-4-6-20260514')).toBe('sonnet-4-6');
+    expect(shortModelName('openrouter/anthropic/claude-3.5-sonnet:free')).toBe('sonnet-3.5');
+    expect(shortModelName('GPT-5.4')).toBe('GPT-5.4');
+    expect(shortModelName('OpenAI GPT-5.4 Mini (Preview)')).toBe('GPT-5.4 Mini');
+    expect(shortModelName('openai/gpt-5.4-2025-04-14')).toBe('gpt-5.4');
+    expect(shortModelName('Google Gemini 2.5 Pro Preview')).toBe('Gemini 2.5 Pro');
+    expect(shortModelName('google/gemini-2.5-pro-preview-06-05')).toBe('gemini-2.5-pro');
+    expect(shortModelName('xAI Grok 4')).toBe('Grok 4');
+    expect(shortModelName('MiniMax M2.5')).toBe('MiniMax M2.5');
+    expect(shortModelName('标准')).toBe('标准');
+    expect(shortModelName('Standard')).toBe('Standard');
+    expect(shortModelName('   ')).toBe('');
+  });
+
+  it('splits model subtitle parts and resolves ordinary chat header identity with short model name', () => {
     const parts = chatModelSubtitleParts('Claude Sonnet 4.6', 'levels', 'medium', true, 'zh');
     expect(parts).toEqual({ name: 'Claude Sonnet 4.6', suffix: '· 中 ⚡', fullText: 'Claude Sonnet 4.6 · 中 ⚡' });
 
     const fastOnly = chatModelSubtitleParts('GPT-5.4', 'levels', 'off', true, 'zh');
     expect(fastOnly).toEqual({ name: 'GPT-5.4', suffix: '⚡', fullText: 'GPT-5.4 ⚡' });
 
-    const defaultTitled = chatHeaderIdentity('重构移动端导航方案', false, 'main', 'main', '主助理', '', parts);
-    expect(defaultTitled.hasConversationTitle).toBe(true);
-    expect(defaultTitled.showsAvatarInPrimary).toBe(false);
-    expect(defaultTitled.primaryText).toBe('重构移动端导航方案');
-    expect(defaultTitled.showsAgentInSecondary).toBe(false);
-    expect(defaultTitled.modelName).toBe('Claude Sonnet 4.6');
-    expect(defaultTitled.modelSuffix).toBe('· 中 ⚡');
+    const defaultTitled = chatHeaderIdentity('重构移动端导航方案', false, 'main', 'main', '主助理', '', parts, 'zh');
+    expect(defaultTitled.primaryText).toBe('Sonnet 4.6');
+    expect(defaultTitled.modelName).toBe('Sonnet 4.6');
+    expect(defaultTitled.accessibilitySummary).toBe('Sonnet 4.6，重构移动端导航方案');
 
-    const expertTitled = chatHeaderIdentity('重构移动端导航方案', false, 'architect', 'main', '架构专家', 'Claude', parts);
-    expect(expertTitled.hasConversationTitle).toBe(true);
-    expect(expertTitled.showsAvatarInPrimary).toBe(false);
-    expect(expertTitled.primaryRuntimeBadge).toBe('');
-    expect(expertTitled.showsAgentInSecondary).toBe(true);
-    expect(expertTitled.secondaryAgentName).toBe('架构专家');
-    expect(expertTitled.secondaryRuntimeBadge).toBe('Claude');
-    expect(expertTitled.modelName).toBe('Claude Sonnet 4.6');
+    const expertTitled = chatHeaderIdentity('重构移动端导航方案', false, 'architect', 'main', '架构专家', 'Claude', parts, 'zh');
+    expect(expertTitled.primaryText).toBe('Sonnet 4.6');
+    expect(expertTitled.modelName).toBe('Sonnet 4.6');
+    expect(expertTitled.accessibilitySummary).toBe('Sonnet 4.6，重构移动端导航方案，架构专家');
 
-    const draft = chatHeaderIdentity('新对话', true, 'architect', 'main', '架构专家', 'Claude', parts);
-    expect(draft.hasConversationTitle).toBe(false);
-    expect(draft.showsAvatarInPrimary).toBe(true);
-    expect(draft.primaryText).toBe('架构专家');
-    expect(draft.primaryRuntimeBadge).toBe('Claude');
-    expect(draft.showsAgentInSecondary).toBe(false);
-    expect(draft.modelName).toBe('Claude Sonnet 4.6');
+    const draft = chatHeaderIdentity('新对话', true, 'architect', 'main', '架构专家', 'Claude', parts, 'zh');
+    expect(draft.primaryText).toBe('Sonnet 4.6');
+    expect(draft.modelName).toBe('Sonnet 4.6');
+    expect(draft.accessibilitySummary).toBe('Sonnet 4.6，架构专家');
+
+    const fallbackZh = chatHeaderIdentity('', true, 'main', 'main', '主助理', '', undefined, 'zh');
+    expect(fallbackZh.primaryText).toBe('默认模型');
+    expect(fallbackZh.modelName).toBe('');
+
+    const fallbackEn = chatHeaderIdentity('', true, 'main', 'main', 'Main', '', undefined, 'en');
+    expect(fallbackEn.primaryText).toBe('Default model');
+    expect(fallbackEn.modelName).toBe('');
   });
 });

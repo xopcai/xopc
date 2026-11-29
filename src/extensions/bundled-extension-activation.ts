@@ -70,6 +70,9 @@ export function computeExtensionActivationPatch(
   if (!hit) {
     return { ok: false, error: 'Extension not found' };
   }
+  if ((hit.manifest.kind as string | undefined) === 'memory') {
+    return { ok: false, error: 'Memory extensions (kind: "memory") are not supported by xopc.' };
+  }
   const base = (config.extensions as Record<string, unknown> | undefined) ?? {};
   let enabled = optionalEnabledIds(base.enabled);
   let disabled = filterStringIds(base.disabled);

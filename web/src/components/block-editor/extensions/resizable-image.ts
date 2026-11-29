@@ -4,23 +4,14 @@ import { ReactNodeViewRenderer } from '@tiptap/react';
 
 import { ImageBlock } from '../image-block';
 
-const ALT_WIDTH_SUFFIX_RE = /\|(\d{2,4})$/;
+import { splitImageAltAndWidth } from '@/features/notes/note-attachment-utils';
+
+export { splitImageAltAndWidth };
 
 interface MarkdownSerializerState {
   write(content: string): void;
   esc(text: string): string;
   closeBlock(node: ProseMirrorNode): void;
-}
-
-export function splitImageAltAndWidth(rawAlt: string | null | undefined): { alt: string; width: number | null } {
-  const value = rawAlt ?? '';
-  const match = ALT_WIDTH_SUFFIX_RE.exec(value);
-  if (!match) return { alt: value, width: null };
-  const parsed = Number.parseInt(match[1], 10);
-  return {
-    alt: value.slice(0, match.index),
-    width: Number.isFinite(parsed) && parsed >= 60 ? parsed : null,
-  };
 }
 
 /**

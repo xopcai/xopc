@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server';
 import { EndpointToolHostController, EndpointToolRegistry } from '@xopcai/endpoint-tools-client';
 import { createDesktopEndpointToolDefinitions } from '@xopcai/endpoint-tools-client/desktop-tools';
 import { desktopCapabilitySigningPayload, deviceFolderSigningPayload, DEVICE_FOLDER_SEARCH, DEVICE_FOLDER_READ, endpointHelloSigningPayload, personalDescriptor,
-  type DesktopCapabilitySnapshot, type DeviceFolderSnapshot, type EndpointHelloPayload, type EndpointTurnClaim } from '@xopcai/endpoint-tools-protocol';
+  type DesktopCapabilitySnapshot, type DeviceConnections, type DeviceFolderSnapshot, type EndpointHelloPayload, type EndpointTurnClaim } from '@xopcai/endpoint-tools-protocol';
 import { RealtimeClient, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import WebSocket from 'ws';
@@ -52,6 +52,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
   const app = createHonoApp({ service: {
     currentConfig: ConfigSchema.parse({ gateway: { auth } }), endpointTools, realtime,
     getResolvedAuth: () => auth, getAuthToken: () => token, isGatewayReady: () => true, getExtensionLoader: () => null,
+    voiceRealtime: { disconnectPrincipal: vi.fn() }, phoneStreams: { disconnectPrincipal: vi.fn() },
   } as unknown as GatewayService });
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   server.on('upgrade', (request, socket, head) => { if (!realtime.handleUpgrade(request, socket, head)) socket.destroy(); });
@@ -270,6 +271,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
     expect((await first.request(path + '/folders', publication(snapshot))).status).toBe(403);
     const catalog = await (await first.request(path)).json();
     expect(catalog.payload.currentDeviceId).toBe(first.device.id);
+    expect(catalog.payload.canRemoveOfflineDevices).toBeUndefined();
     expect(catalog.payload.devices.find((entry: { id: string }) => entry.id === desktopId).folders).toEqual([{ id: folderId, kind: 'downloads', label: 'Downloads' }]);
     const unrelated = await (await second.request(path)).json();
     expect(JSON.stringify(unrelated)).not.toContain(folderId);
@@ -331,6 +333,27 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
     await vi.waitFor(() => expect(endpointTools.registry.get(endpointId)).toBeUndefined());
     expect((await first.request(path + '/chat', { endpointId })).status).toBe(409);
     expect(await (await second.request(targetPath)).json()).toMatchObject({ payload: { deviceState: 'offline' } });
+
+    const revokePath = '/api/endpoint-tools/devices/revoke';
+    const removeDevices = (ids: string[]) => fetch(base + revokePath, {
+      method: 'POST', headers: { Cookie: cookie, Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, onlyOffline: true }),
+    });
+    const ownerCatalog = async () => (await (await owner(path)).json()).payload as DeviceConnections;
+    expect(await ownerCatalog()).toMatchObject({ canRemoveOfflineDevices: true,
+      devices: expect.arrayContaining([expect.objectContaining({ id: desktopId, availability: 'offline' })]),
+    });
+    expect((await first.request(revokePath, { ids: [desktopId], onlyOffline: true })).status).toBe(403);
+    const online = await removeDevices([desktopId, second.device.id]);
+    expect(online.status).toBe(409);
+    expect(await online.json()).toMatchObject({ error: { code: 'DEVICE_ONLINE' } });
+    expect((await ownerCatalog()).devices.some(device => device.id === desktopId)).toBe(true);
+
+    endpointTools.remove(second.origin.endpointId, second.connectionId);
+    expect((await removeDevices([desktopId, second.device.id])).status).toBe(200);
+    expect((await removeDevices([desktopId, second.device.id])).status).toBe(200);
+    expect((await ownerCatalog()).devices.map(device => device.id)).toEqual([first.device.id]);
+    expect((await second.request(path)).status).toBe(401);
   } finally {
     client?.disconnect(); realtime.close(); endpointTools.close();
     await new Promise<void>(resolve => server.close(() => resolve()));

@@ -18,32 +18,33 @@ struct ChatHeaderIdentityInput: Sendable {
     let agentName: String
     let runtimeBadge: String?
     let modelParts: ChatHeaderModelParts?
+    let locale: Locale
+
+    init(
+        conversationTitle: String?,
+        isDraft: Bool,
+        agentID: String?,
+        defaultAgentID: String?,
+        agentName: String,
+        runtimeBadge: String?,
+        modelParts: ChatHeaderModelParts?,
+        locale: Locale = .current
+    ) {
+        self.conversationTitle = conversationTitle
+        self.isDraft = isDraft
+        self.agentID = agentID
+        self.defaultAgentID = defaultAgentID
+        self.agentName = agentName
+        self.runtimeBadge = runtimeBadge
+        self.modelParts = modelParts
+        self.locale = locale
+    }
 }
 
 struct ChatHeaderIdentityModel: Equatable, Sendable {
-    let hasConversationTitle: Bool
     let primaryText: String
-    let primaryRuntimeBadge: String?
-    let secondaryAgentName: String?
-    let secondaryRuntimeBadge: String?
     let modelName: String?
-    let modelSuffix: String?
-
-    var showsAvatarInPrimary: Bool {
-        !hasConversationTitle
-    }
-
-    var hasSecondaryRow: Bool {
-        secondaryAgentName != nil || modelName != nil
-    }
-
-    var accessibilitySummary: String {
-        let modelText = modelName.map { ChatHeaderModelParts(name: $0, suffix: modelSuffix).fullText }
-        return [primaryText, secondaryAgentName, modelText]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "，")
-    }
+    let accessibilitySummary: String
 }
 
 struct ChatContextStripModel: Equatable, Sendable {
@@ -161,27 +162,142 @@ enum ChatHeaderPresentation {
         )?.fullText
     }
 
+    static func shortModelName(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmedInput = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedInput.isEmpty else { return nil }
+
+        let postSlash = trimmedInput.split(separator: "/").last.map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmedInput
+        guard !postSlash.isEmpty else { return nil }
+
+        var candidate = postSlash
+
+        // Strip leading "Vendor: " prefix when short and alphabetic (e.g. "Anthropic: Claude Sonnet 4.5").
+        if let colonIndex = candidate.firstIndex(of: ":") {
+            let prefix = candidate[..<colonIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+            let remainder = candidate[candidate.index(after: colonIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !prefix.isEmpty,
+               prefix.count <= 24,
+               prefix.rangeOfCharacter(from: .decimalDigits) == nil,
+               !remainder.isEmpty,
+               candidate[candidate.index(after: colonIndex)...].first == " " {
+                candidate = remainder
+            }
+        }
+
+        // Strip OpenRouter-style trailing tag (e.g. ":free", ":beta", ":thinking").
+        if let strippedTag = stripPattern(candidate, pattern: #":[A-Za-z0-9_-]+$"#), !strippedTag.isEmpty {
+            candidate = strippedTag
+        }
+
+        // Strip parenthetical and bracketed qualifiers (e.g. "(20250514)", "(Preview)", "(Thinking)").
+        candidate = candidate.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+        candidate = candidate.replacingOccurrences(of: #"\s*\[[^\]]*\]"#, with: "", options: .regularExpression)
+        candidate = collapseSpaces(candidate)
+
+        // Repeatedly strip trailing date stamps and release qualifiers.
+        let trailingPatterns = [
+            #"[\s_-]+20\d{2}(?:[-_.]?\d{2}){1,2}$"#,
+            #"[\s_-]+(?:0[1-9]|1[0-2])[-_](?:0[1-9]|[12]\d|3[01])$"#,
+            #"[\s_-]+(?:preview|latest|exp|experimental|beta|alpha|stable)$"#
+        ]
+        var changed = true
+        while changed {
+            changed = false
+            for pattern in trailingPatterns {
+                if let next = stripPattern(candidate, pattern: pattern), next != candidate, !next.isEmpty {
+                    candidate = next
+                    changed = true
+                }
+            }
+        }
+
+        // Strip redundant vendor prefix before a distinctive model family name.
+        candidate = replaceFirstGroup(
+            candidate,
+            pattern: #"^(?:anthropic|openai|google|meta|xai|alibaba|moonshotai|moonshot|zhipu|bytedance)[\s-]+([A-Za-z].+)$"#
+        ) ?? candidate
+
+        // Simplify Claude family names: "Claude 3.7 Sonnet" -> "Sonnet 3.7", "Claude Sonnet 4.6" -> "Sonnet 4.6".
+        if let reordered = reorderClaudeVersionFamily(candidate) {
+            candidate = reordered
+        } else if let strippedClaude = replaceFirstGroup(candidate, pattern: #"^claude[\s-]+([A-Za-z].+)$"#) {
+            candidate = strippedClaude
+        }
+
+        candidate = collapseSpaces(candidate)
+        return candidate.isEmpty ? postSlash : candidate
+    }
+
+    private static func collapseSpaces(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func stripPattern(_ text: String, pattern: String) -> String? {
+        let stripped = text.replacingOccurrences(
+            of: pattern,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        return collapseSpaces(stripped)
+    }
+
+    private static func replaceFirstGroup(_ text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 1,
+              let groupRange = Range(match.range(at: 1), in: text) else {
+            return nil
+        }
+        let result = String(text[groupRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? nil : result
+    }
+
+    private static func reorderClaudeVersionFamily(_ text: String) -> String? {
+        let pattern = #"^claude([\s-]+)(\d+(?:[.-]\d+)?)[\s-]+(opus|sonnet|haiku)(.*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 4,
+              let sepRange = Range(match.range(at: 1), in: text),
+              let versionRange = Range(match.range(at: 2), in: text),
+              let familyRange = Range(match.range(at: 3), in: text),
+              let tailRange = Range(match.range(at: 4), in: text) else {
+            return nil
+        }
+        let sep = text[sepRange].contains("-") && !text.contains(" ") ? "-" : " "
+        let version = text[versionRange]
+        let family = text[familyRange]
+        let tail = text[tailRange]
+        return "\(family)\(sep)\(version)\(tail)"
+    }
+
     static func headerIdentity(_ input: ChatHeaderIdentityInput) -> ChatHeaderIdentityModel {
+        let isZh = input.locale.language.languageCode?.identifier == "zh"
+        let shortModel = shortModelName(input.modelParts?.name)
+        let primaryText = shortModel ?? (isZh ? "默认模型" : "Default model")
         let trimmedTitle = input.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasConversationTitle = !input.isDraft && !trimmedTitle.isEmpty
         let trimmedAgent = input.agentName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let shownBadge = input.runtimeBadge.flatMap {
-            shouldShowRuntimeBadge(agentName: trimmedAgent, badge: $0) ? $0 : nil
-        }
         let normalizedAgent = input.agentID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let normalizedDefaultRaw = input.defaultAgentID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let normalizedDefault = normalizedDefaultRaw.isEmpty ? "main" : normalizedDefaultRaw
         let isDefaultAgent = normalizedAgent.isEmpty || normalizedAgent == normalizedDefault
-        let showSecondaryAgent = hasConversationTitle && !isDefaultAgent && !trimmedAgent.isEmpty
+        let accessibilitySummary = [
+            primaryText,
+            hasConversationTitle ? trimmedTitle : nil,
+            (!isDefaultAgent && !trimmedAgent.isEmpty) ? trimmedAgent : nil
+        ]
+            .compactMap { $0 }
+            .joined(separator: "，")
 
         return ChatHeaderIdentityModel(
-            hasConversationTitle: hasConversationTitle,
-            primaryText: hasConversationTitle ? trimmedTitle : trimmedAgent,
-            primaryRuntimeBadge: hasConversationTitle ? nil : shownBadge,
-            secondaryAgentName: showSecondaryAgent ? trimmedAgent : nil,
-            secondaryRuntimeBadge: showSecondaryAgent ? shownBadge : nil,
-            modelName: input.modelParts?.name,
-            modelSuffix: input.modelParts?.suffix
+            primaryText: primaryText,
+            modelName: shortModel,
+            accessibilitySummary: accessibilitySummary
         )
     }
 
@@ -279,71 +395,88 @@ enum ChatHeaderPresentation {
     }
 }
 
+struct ChatHeaderBarLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else {
+            return subviews.first?.sizeThatFits(proposal) ?? .zero
+        }
+        let leading = subviews[0].sizeThatFits(.unspecified)
+        let trailing = subviews[2].sizeThatFits(.unspecified)
+        let startSpace = leading.width > 0 ? leading.width + spacing : 0
+        let endSpace = trailing.width > 0 ? trailing.width + spacing : 0
+        let centerProposal: ProposedViewSize = if let totalWidth = proposal.width {
+            ProposedViewSize(width: max(0, totalWidth - startSpace - endSpace), height: proposal.height)
+        } else {
+            .unspecified
+        }
+        let center = subviews[1].sizeThatFits(centerProposal)
+        let width = proposal.width ?? (startSpace + center.width + endSpace)
+        let height = max(leading.height, center.height, trailing.height)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let leadingSize = subviews[0].sizeThatFits(.unspecified)
+        let trailingSize = subviews[2].sizeThatFits(.unspecified)
+        let startSpace = leadingSize.width > 0 ? leadingSize.width + spacing : 0
+        let endSpace = trailingSize.width > 0 ? trailingSize.width + spacing : 0
+        let availableCenter = max(0, bounds.width - startSpace - endSpace)
+        let centerSize = subviews[1].sizeThatFits(ProposedViewSize(width: availableCenter, height: bounds.height))
+
+        if leadingSize.width > 0 {
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(leadingSize)
+            )
+        }
+        if trailingSize.width > 0 {
+            subviews[2].place(
+                at: CGPoint(x: bounds.maxX, y: bounds.midY),
+                anchor: .trailing,
+                proposal: ProposedViewSize(trailingSize)
+            )
+        }
+        if centerSize.width > 0 {
+            let clampedWidth = min(centerSize.width, availableCenter)
+            let centeredX = bounds.minX + (bounds.width - clampedWidth) / 2
+            let clampedX = min(max(centeredX, bounds.minX + startSpace), bounds.maxX - endSpace - clampedWidth)
+            subviews[1].place(
+                at: CGPoint(x: clampedX, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: clampedWidth, height: centerSize.height)
+            )
+        }
+    }
+}
+
 struct ChatHeaderIdentityButton: View {
-    let configuration: GatewayConfiguration
-    let agent: AgentSummary?
     let identity: ChatHeaderIdentityModel
-    let isActive: Bool
     let action: () -> Void
 
     @Environment(\.mobileTheme) private var mobileTheme
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                if identity.showsAvatarInPrimary {
-                    ConfiguredAgentAvatar(
-                        configuration: configuration, agent: agent, size: 24,
-                        active: isActive, resolveUnconfigured: false
-                    )
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(verbatim: identity.primaryText)
-                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(mobileTheme.foreground)
-                            .lineLimit(1).truncationMode(.tail)
-                        if let badge = identity.primaryRuntimeBadge {
-                            AgentRuntimeBadge(label: badge).fixedSize()
-                        }
-                    }
-                    if identity.hasSecondaryRow {
-                        HStack(spacing: 4) {
-                            if let secondaryAgent = identity.secondaryAgentName {
-                                ConfiguredAgentAvatar(
-                                    configuration: configuration, agent: agent, size: 14,
-                                    active: isActive, resolveUnconfigured: false
-                                )
-                                Text(verbatim: secondaryAgent)
-                                    .font(.caption).foregroundStyle(mobileTheme.secondary).lineLimit(1).layoutPriority(0.8)
-                                if let badge = identity.secondaryRuntimeBadge {
-                                    AgentRuntimeBadge(label: badge).fixedSize().layoutPriority(0.9)
-                                }
-                                if identity.modelName != nil {
-                                    Text(verbatim: "·")
-                                        .font(.caption).foregroundStyle(mobileTheme.secondary.opacity(0.65))
-                                        .fixedSize().layoutPriority(1).accessibilityHidden(true)
-                                }
-                            }
-                            if let modelName = identity.modelName {
-                                Text(verbatim: modelName)
-                                    .font(.caption).foregroundStyle(mobileTheme.secondary)
-                                    .lineLimit(1).truncationMode(.tail).layoutPriority(0.2)
-                            }
-                            if let suffix = identity.modelSuffix {
-                                Text(verbatim: suffix)
-                                    .font(.caption).foregroundStyle(mobileTheme.secondary)
-                                    .lineLimit(1).fixedSize().layoutPriority(1)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 5) {
+                Text(verbatim: identity.primaryText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(mobileTheme.secondary.opacity(0.75))
-                    .fixedSize().accessibilityHidden(true)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(mobileTheme.secondary.opacity(0.75))
+                    .fixedSize()
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 6).frame(minHeight: 44).contentShape(Capsule())
+            .padding(.leading, 14)
+            .padding(.trailing, 12)
+            .frame(minHeight: 44)
+            .contentShape(Capsule())
         }
         .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.card))
         .accessibilityElement(children: .combine)
