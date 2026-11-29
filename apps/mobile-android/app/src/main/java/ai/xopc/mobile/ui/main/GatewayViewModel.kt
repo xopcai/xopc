@@ -1431,7 +1431,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     return conversationId
   }
 
-  private fun readProductFile(uri: Uri): Triple<String, String, ByteArray> {
+  private fun readProductFile(uri: Uri, optimizeImages: Boolean = false): Triple<String, String, ByteArray> {
     require(uri.scheme == "content") { "INVALID_ATTACHMENT_URI" }
     val resolver = getApplication<Application>().contentResolver
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
@@ -1441,27 +1441,42 @@ class GatewayViewModel internal constructor(application: Application, private va
     val mimeType = resolver.getType(uri)?.takeIf {
       it.matches(Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+"))
     } ?: "application/octet-stream"
+    val canOptimize = optimizeImages && ai.xopc.mobile.gateway.ImageUploadOptimizer.isOptimizableRasterImage(mimeType, name)
+    val maxReadBytes = if (canOptimize) ai.xopc.mobile.gateway.ImageUploadOptimizer.MAX_SOURCE_BYTES else 32 * 1024 * 1024
     val output = java.io.ByteArrayOutputStream()
     resolver.openInputStream(uri)?.use { input ->
       val buffer = ByteArray(8192)
       while (true) {
         val count = input.read(buffer)
         if (count < 0) break
-        require(output.size() + count <= 8 * 1024 * 1024) { "UPLOAD_LIMIT_8_MB" }
+        require(output.size() + count <= maxReadBytes) { "UPLOAD_LIMIT_32_MB" }
         output.write(buffer, 0, count)
       }
     } ?: throw IllegalStateException("ATTACHMENT_UNAVAILABLE")
-    return Triple(name, mimeType, output.toByteArray())
+    val rawBytes = output.toByteArray()
+    if (canOptimize) {
+      val prepared = ai.xopc.mobile.gateway.ImageUploadOptimizer.optimizeUri(
+        resolver = resolver,
+        uri = uri,
+        name = name,
+        mimeType = mimeType,
+        rawBytes = rawBytes,
+        hardMaxBytes = 32 * 1024 * 1024,
+      )
+      require(prepared.bytes.size <= 32 * 1024 * 1024) { "UPLOAD_LIMIT_32_MB" }
+      return Triple(prepared.name, prepared.mimeType, prepared.bytes)
+    }
+    return Triple(name, mimeType, rawBytes)
   }
 
   suspend fun attachNoteFile(uri: Uri) {
-    val (name, mime, bytes) = runInterruptible(Dispatchers.IO) { readProductFile(uri) }
+    val (name, mime, bytes) = runInterruptible(Dispatchers.IO) { readProductFile(uri, optimizeImages = true) }
     attachNoteBytes(name, mime, bytes)
   }
 
   internal suspend fun uploadSpaceFile(gatewayId: String, spaceId: String, directory: String,
     uri: Uri, replacementName: String?): ManagedFile = runInterruptible(Dispatchers.IO) {
-    val (name, mime, bytes) = readProductFile(uri)
+    val (name, mime, bytes) = readProductFile(uri, optimizeImages = false)
     val uploadName = replacementName?.trim() ?: name.trim().map {
       if (it.isISOControl() || it in "/\\\"") '_' else it
     }.joinToString("").takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
@@ -1469,7 +1484,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   }
 
   suspend fun attachNoteVoice(bytes: ByteArray, durationSeconds: Int) {
-    require(durationSeconds in 1..600 && bytes.size in 1..(8 * 1024 * 1024)) {
+    require(durationSeconds in 1..600 && bytes.size in 1..(20 * 1024 * 1024)) {
       "INVALID_VOICE_ATTACHMENT"
     }
     attachNoteBytes("voice.m4a", "audio/mp4", bytes, durationSeconds)
@@ -4034,8 +4049,8 @@ class GatewayViewModel internal constructor(application: Application, private va
       current.contextPanel.files.none { it == file } || current.pendingInput != null || current.draftAttachments.any {
         it.workspaceRelativePath == file.relativePath
       }) return
-    if (file.size !in 1..(10 * 1024 * 1024) ||
-      current.draftAttachments.sumOf { it.size.toLong() } + file.size > 20 * 1024 * 1024) {
+    if (file.size !in 1..ai.xopc.mobile.gateway.ChatAttachmentStore.MAX_BYTES.toLong() ||
+      current.draftAttachments.sumOf { it.size.toLong() } + file.size > ai.xopc.mobile.gateway.ChatAttachmentStore.MAX_TOTAL_BYTES.toLong()) {
       mutableState.update { it.copy(contextPanel = it.contextPanel.copy(error = true)) }
       return
     }
@@ -4716,7 +4731,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       mutableState.value.profile == null || item.type != "document") return null
     return withContext(Dispatchers.IO) {
       if (item.workspaceFileId != null) runCatching {
-        fileRepository.content(item.workspaceFileId).takeIf { it.size == item.size && it.size <= 10 * 1024 * 1024 }
+        fileRepository.content(item.workspaceFileId).takeIf { it.size == item.size && it.size <= ai.xopc.mobile.gateway.ChatAttachmentStore.MAX_BYTES }
       }.getOrNull()
       else conversations.composerFilePreview(conversationId, item)
     }

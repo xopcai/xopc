@@ -31,7 +31,7 @@ export default class XopcShareExtensionAbility extends ShareExtensionAbility {
           const source = await fs.open(record.uri, fs.OpenMode.READ_ONLY);
           try {
             const size = (await fs.stat(source.fd)).size;
-            if (size <= 0 || size > 10 * 1024 * 1024) { issues.push((record.title || 'File') + ': file must be between 1 byte and 10 MB'); continue; }
+            if (size <= 0 || size > 20 * 1024 * 1024) { issues.push((record.title || 'File') + ': file must be between 1 byte and 20 MB'); continue; }
             const original = new fileUri.FileUri(record.uri).name || 'attachment';
             const safeName = original.replace(/[\\/]/g, '_');
             const path = this.context.filesDir + '/share-' + util.generateRandomUUID() + '-' + safeName;

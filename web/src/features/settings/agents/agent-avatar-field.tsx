@@ -6,6 +6,7 @@ import { externalRuntimeLabel } from '@/components/brand/external-runtime-badge'
 import { Button } from '@/components/ui/button';
 import type { ExternalAgentKind } from '@/features/settings/types/agent-gateway';
 import { cn } from '@/lib/cn';
+import { optimizeImageForUpload } from '@/lib/image-upload-optimizer';
 
 import { AgentAvatarDisplay } from './agent-avatar-display';
 import { buildXopcDicebearValue, XOPC_CUSTOM_AVATAR } from './agent-avatar-dicebear-value';
@@ -64,40 +65,58 @@ export function AgentAvatarField({
   ];
   const currentLabel = options.find(option => option.value === effectiveAvatar)?.label
     ?? (zh ? '自定义头像' : 'Custom avatar');
-  const chooseFile = (file: File | undefined) => {
+  const chooseFile = async (file: File | undefined) => {
     if (!file) return;
     setError(null);
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
       setError(zh ? '请选择 PNG、JPG 或 WebP 图片。' : 'Choose a PNG, JPG, or WebP image.');
       return;
     }
-    if (!file.size || file.size > 512 * 1024) {
+    if (!file.size) {
       setError(zh ? '图片不能为空，且不能超过 512 KB。' : 'The image must be non-empty and at most 512 KB.');
       return;
     }
     setReading(true);
     onReadingChange(true);
-    const reader = new FileReader();
-    readerRef.current = reader;
     const finish = () => { setReading(false); onReadingChange(false); readerRef.current = null; };
-    reader.onload = () => {
-      const preview = String(reader.result);
-      onPendingChange({ base64: preview.slice(preview.indexOf(',') + 1), mimeType: file.type, preview });
-      onChange(XOPC_CUSTOM_AVATAR);
-      finish();
-    };
-    reader.onerror = () => {
+    try {
+      const prepared = file.size > 512 * 1024
+        ? (await optimizeImageForUpload(file, {
+            targetBytes: 512 * 1024,
+            hardMaxBytes: 512 * 1024,
+            maxDimension: 512,
+            skipBelowBytes: 0,
+          })).file
+        : file;
+      if (!prepared.size || prepared.size > 512 * 1024) {
+        setError(zh ? '图片不能为空，且不能超过 512 KB。' : 'The image must be non-empty and at most 512 KB.');
+        finish();
+        return;
+      }
+      const reader = new FileReader();
+      readerRef.current = reader;
+      reader.onload = () => {
+        const preview = String(reader.result);
+        onPendingChange({ base64: preview.slice(preview.indexOf(',') + 1), mimeType: prepared.type, preview });
+        onChange(XOPC_CUSTOM_AVATAR);
+        finish();
+      };
+      reader.onerror = () => {
+        setError(zh ? '图片读取失败，请重新选择。' : 'Could not read the image. Choose it again.');
+        finish();
+      };
+      reader.readAsDataURL(prepared);
+    } catch {
       setError(zh ? '图片读取失败，请重新选择。' : 'Could not read the image. Choose it again.');
       finish();
-    };
-    reader.readAsDataURL(file);
+    }
   };
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-4">
         <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden
-          onChange={event => { chooseFile(event.target.files?.[0]); event.target.value = ''; }} />
+          onChange={event => { void chooseFile(event.target.files?.[0]); event.target.value = ''; }} />
         <button type="button" disabled={disabled || reading} onClick={() => inputRef.current?.click()}
           aria-label={zh ? '上传头像' : 'Upload avatar'} aria-describedby={`avatar-help-${agentId}`}
           className="group relative size-16 shrink-0 overflow-hidden rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50">

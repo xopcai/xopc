@@ -392,15 +392,36 @@ struct NoteDetailView: View {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
-            let data = try Data(contentsOf: url)
-            guard data.count <= AttachmentPolicy.maximumBytes else { throw NoteUploadError.tooLarge }
-            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+            let rawMime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
                 ?? "application/octet-stream"
+            let canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mimeType: rawMime, fileName: url.lastPathComponent)
+            if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size > (canOptimize ? ImageUploadOptimizer.maxSourceBytes : AttachmentPolicy.maximumBytes)
+            {
+                throw NoteUploadError.tooLarge
+            }
+            let prepared: OptimizedImageUpload
+            if canOptimize {
+                prepared = try ImageUploadOptimizer.optimizeFile(
+                    at: url,
+                    name: url.lastPathComponent,
+                    mimeType: rawMime,
+                    hardMaxBytes: AttachmentPolicy.maximumBytes
+                )
+            } else {
+                prepared = OptimizedImageUpload(
+                    data: try Data(contentsOf: url),
+                    name: url.lastPathComponent,
+                    mimeType: rawMime,
+                    optimized: false
+                )
+            }
+            guard !prepared.data.isEmpty, prepared.data.count <= AttachmentPolicy.maximumBytes else { throw NoteUploadError.tooLarge }
             try await GatewayClient(configuration: configuration).uploadNoteAttachment(
                 noteID: note.id,
-                name: url.lastPathComponent,
-                mimeType: mimeType,
-                data: data
+                name: prepared.name,
+                mimeType: prepared.mimeType,
+                data: prepared.data
             )
             await load()
         } catch {

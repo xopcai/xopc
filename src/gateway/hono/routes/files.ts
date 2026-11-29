@@ -9,6 +9,7 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { FileServiceError, type FileSpaceService, fileResourceFromPath, parseFileResourceId, resolveFilePath } from '../../../files/file-service.js';
 import { listFileVersions, loadFileVersion, saveFileVersion } from '../../../files/file-versions.js';
 import { buildFilePathClassifierContext, resolveFileReferenceCandidate } from '../../file-path-classifier.js';
+import { MAX_FILE_SPACE_UPLOAD_BYTES } from '../../chat-limits.js';
 import { getGatewayFileSpaceService } from '../../file-space-service.js';
 import { fuzzySubsequenceScore, fuzzySearchWorkspaceFiles } from '../../workspace-file-search.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -248,6 +249,9 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
       const upload = form.get('file');
       const directory = String(form.get('directory') ?? '');
       if (!(upload instanceof File)) throw new FileServiceError(400, 'file is required');
+      if (upload.size > MAX_FILE_SPACE_UPLOAD_BYTES) {
+        return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
+      }
       const name = basename(upload.name).trim();
       if (!name || name !== upload.name) throw new FileServiceError(400, 'Invalid file name');
       const parent = await resolveFilePath(space.root, directory);

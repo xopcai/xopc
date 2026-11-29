@@ -7,6 +7,11 @@ import type { WireAttachment } from '@/features/chat/composer/composer.types';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import type { PastedTextAttachment } from '@xopcai/composer-core/pasted-text';
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '@/features/chat/constants';
+import {
+  CLIENT_IMAGE_SOURCE_MAX_BYTES,
+  isOptimizableRasterImage,
+  optimizeImageForUpload,
+} from '@/lib/image-upload-optimizer';
 import type { ChatMessages } from '@/i18n/messages';
 
 export interface UseComposerAttachmentsOptions {
@@ -90,7 +95,9 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions): 
       const { loadAttachment } = await import('@/features/chat/attachments/attachment-load');
       const loaded = await Promise.all(
         slice.map(async (file) => {
-          if (file.size > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES) {
+          const canOptimizeImage = isOptimizableRasterImage(file.type, file.name);
+          const preCheckLimit = canOptimizeImage ? CLIENT_IMAGE_SOURCE_MAX_BYTES : MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
+          if (file.size > preCheckLimit) {
             showComposerNotification('warning', m.attachmentFileTooLarge, {
               name: file.name,
               maxSize: formatFileSize(MAX_WEBCHAT_ATTACHMENT_FILE_BYTES),
@@ -98,7 +105,17 @@ export function useComposerAttachments(options: UseComposerAttachmentsOptions): 
             return null;
           }
           try {
-            return await loadAttachment(file, file.name);
+            const prepared = canOptimizeImage
+              ? (await optimizeImageForUpload(file, { hardMaxBytes: MAX_WEBCHAT_ATTACHMENT_FILE_BYTES })).file
+              : file;
+            if (prepared.size > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES) {
+              showComposerNotification('warning', m.attachmentFileTooLarge, {
+                name: file.name,
+                maxSize: formatFileSize(MAX_WEBCHAT_ATTACHMENT_FILE_BYTES),
+              });
+              return null;
+            }
+            return await loadAttachment(prepared, prepared.name);
           } catch {
             showComposerNotification('error', m.attachmentLoadFailed, { name: file.name });
             return null;

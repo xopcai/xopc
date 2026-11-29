@@ -40,9 +40,23 @@ class ChatAttachmentStore(context: Context) {
       ?.take(255)?.ifBlank { null } ?: "attachment"
     val mime = resolver.getType(uri)?.takeIf { it.length <= 127 && MIME.matches(it) }
       ?: mimeFromName(name)
-    val bytes = resolver.openInputStream(uri)?.use(::readBounded)
+    val canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mime, name)
+    val readLimit = if (canOptimize) ImageUploadOptimizer.MAX_SOURCE_BYTES else MAX_BYTES
+    val rawBytes = resolver.openInputStream(uri)?.use { readBounded(it, readLimit) }
       ?: throw IllegalArgumentException("ATTACHMENT_UNAVAILABLE")
-    return addBytes(gatewayId, conversationId, name, mime, bytes)
+    val prepared = if (canOptimize) {
+      ImageUploadOptimizer.optimizeUri(
+        resolver = resolver,
+        uri = uri,
+        name = name,
+        mimeType = mime,
+        rawBytes = rawBytes,
+        hardMaxBytes = MAX_BYTES,
+      )
+    } else {
+      OptimizedImageUpload(name, mime, rawBytes, optimized = false)
+    }
+    return addBytes(gatewayId, conversationId, prepared.name, prepared.mimeType, prepared.bytes)
   }
 
   @Synchronized
@@ -52,8 +66,8 @@ class ChatAttachmentStore(context: Context) {
     val current = list(gatewayId, conversationId)
     require(current.size < MAX_ATTACHMENTS) { "ATTACHMENT_LIMIT_10" }
     require(bytes.isNotEmpty()) { "EMPTY_ATTACHMENT" }
-    require(bytes.size <= MAX_BYTES) { "ATTACHMENT_LIMIT_10_MB" }
-    require(current.sumOf { it.size } + bytes.size <= MAX_TOTAL_BYTES) { "ATTACHMENT_TOTAL_LIMIT_20_MB" }
+    require(bytes.size <= MAX_BYTES) { "ATTACHMENT_LIMIT_20_MB" }
+    require(current.sumOf { it.size } + bytes.size <= MAX_TOTAL_BYTES) { "ATTACHMENT_TOTAL_LIMIT_40_MB" }
     require(name.isNotBlank() && name.length <= 255 && name.none { it.code < 32 } &&
       mimeType.length <= 127 && MIME.matches(mimeType)) { "INVALID_ATTACHMENT_METADATA" }
     val item = ChatAttachment(UUID.randomUUID().toString(),
@@ -264,7 +278,7 @@ class ChatAttachmentStore(context: Context) {
         val source = list(ExternalFileIntake.STAGING_GATEWAY, batchId)
         val current = list(gatewayId, conversationId)
         require(current.size + source.size <= MAX_ATTACHMENTS) { "ATTACHMENT_LIMIT_10" }
-        require(current.sumOf { it.size } + source.sumOf { it.size } <= MAX_TOTAL_BYTES) { "ATTACHMENT_TOTAL_LIMIT_20_MB" }
+        require(current.sumOf { it.size } + source.sumOf { it.size } <= MAX_TOTAL_BYTES) { "ATTACHMENT_TOTAL_LIMIT_40_MB" }
         db.query(TABLE, arrayOf("attachment_id", "metadata", "payload", "created_at"),
           "gateway_id=? AND conversation_id=?", arrayOf(ExternalFileIntake.STAGING_GATEWAY, batchId), null, null, null).use { rows ->
           while (rows.moveToNext()) {
@@ -309,13 +323,13 @@ class ChatAttachmentStore(context: Context) {
     database.writableDatabase.delete(TABLE, "gateway_id=?", arrayOf(gatewayId))
   }
 
-  private fun readBounded(stream: java.io.InputStream): ByteArray {
+  private fun readBounded(stream: java.io.InputStream, maxBytes: Int = MAX_BYTES): ByteArray {
     val out = ByteArrayOutputStream()
     val chunk = ByteArray(8192)
     while (true) {
       val count = stream.read(chunk)
       if (count < 0) break
-      require(out.size() + count <= MAX_BYTES) { "ATTACHMENT_LIMIT_10_MB" }
+      require(out.size() + count <= maxBytes) { "ATTACHMENT_LIMIT_20_MB" }
       out.write(chunk, 0, count)
     }
     return out.toByteArray()
@@ -369,8 +383,8 @@ class ChatAttachmentStore(context: Context) {
 
   companion object {
     const val MAX_ATTACHMENTS = 10
-    const val MAX_BYTES = 10 * 1024 * 1024
-    const val MAX_TOTAL_BYTES = 20 * 1024 * 1024
+    const val MAX_BYTES = 20 * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 40 * 1024 * 1024
     private const val TABLE = "chat_attachments"
     private const val KEY_ALIAS = "xopc.chat.attachments.v1"
     private val MIME = Regex("[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+")

@@ -7,6 +7,7 @@ import {
   type FileSpace,
 } from '@xopcai/gateway-contract';
 
+import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '@/features/chat/constants';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 
@@ -247,6 +248,9 @@ export async function uploadWorkspaceFile(
   directory = '',
   options?: WorkspaceEditorRequestOptions,
 ): Promise<WorkspaceEntry> {
+  if (file.size > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES) {
+    throw new Error('Uploaded file exceeds 32 MB limit');
+  }
   const space = await resolveSpace(options);
   const form = new FormData();
   form.set('directory', directory);
