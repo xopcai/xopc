@@ -119,7 +119,7 @@ describe('AssistantStepsBlock on-demand tool-output subscription & lazy tool det
             <AssistantStepsTimeline
               blocks={blocks}
               toolLabels={toolLabels}
-              stepLabels={{ ...stepLabels, runningActions: clusterLabels }}
+              stepLabels={{ ...stepLabels, runningActions: clusterLabels.ing }}
               cardLabels={cardLabels}
             />
           </MemoryRouter>,
