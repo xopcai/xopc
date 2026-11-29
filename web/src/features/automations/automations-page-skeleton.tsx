@@ -5,7 +5,7 @@ export function AutomationsPageSkeleton() {
     <div className="flex min-h-0 flex-1 flex-col gap-4" aria-hidden="true">
       <section className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-edge-subtle bg-edge-subtle xl:grid-cols-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="flex min-h-12 items-center gap-2.5 bg-surface-base px-3 py-2.5">
+          <div key={i} className="flex min-h-12 items-center gap-2.5 bg-surface-panel px-3 py-2.5">
             <Skeleton className="size-4 rounded-full" />
             <Skeleton className="h-3 w-14" />
             <Skeleton className="ml-auto h-4 w-10" />
@@ -13,7 +13,7 @@ export function AutomationsPageSkeleton() {
         ))}
       </section>
       <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 md:grid-cols-[15rem_minmax(0,1fr)] md:grid-rows-1 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <section className="rounded-xl bg-surface-inset p-4">
+        <section className="rounded-xl bg-surface-panel p-4">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 space-y-2">
               <Skeleton className="h-4 w-36" />

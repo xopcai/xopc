@@ -139,7 +139,7 @@ function AutomationOverview({
   }
 
   return (
-    <aside className="h-fit overflow-hidden rounded-xl bg-surface-base">
+    <aside className="h-fit overflow-hidden rounded-xl bg-surface-panel">
       <div className="border-b border-edge-subtle px-4 py-3">
         <h3 className="text-sm font-semibold text-fg">{labels.info.overview}</h3>
       </div>
@@ -284,7 +284,7 @@ export function AutomationDetails({
             <p className="mt-1 text-sm text-fg-muted">{visibleAutomationDescription(automation)}</p>
           ) : null}
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-edge-subtle bg-surface-base px-2 py-1">
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-edge-subtle bg-surface-grouped px-2 py-1">
               <CalendarClock className="size-3.5" aria-hidden />
               {automationTriggerLabel(automation.trigger, labels, cronLabels, language)}
             </span>
@@ -380,7 +380,7 @@ export function AutomationDetails({
           ) : runsLoading ? (
             <Skeleton className="h-28 w-full" />
           ) : runs[0] ? (
-            <div className="space-y-3 rounded-lg border border-edge-subtle bg-surface-base p-4">
+            <div className="space-y-3 rounded-lg border border-edge-subtle bg-surface-panel p-4">
               <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
                 <span className={cn('rounded-full px-2 py-0.5', statusClass(runs[0].status))}>{labels.status[runs[0].status]}</span>
                 {formatDate(runs[0].createdAtMs, labels, language)}
@@ -406,10 +406,10 @@ export function AutomationDetails({
                 <h3 className="text-sm font-semibold text-fg">{labels.dashboard.runHistory}</h3>
                 <p className="mt-1 text-sm text-fg-muted">{labels.dashboard.runHistoryDescription}</p>
               </div>
-              <span className="rounded-full bg-surface-base px-2.5 py-1 text-xs text-fg-muted">{runs.length}</span>
+              <span className="rounded-full bg-surface-grouped px-2.5 py-1 text-xs text-fg-muted">{runs.length}</span>
             </div>
             {runsLoading ? <Skeleton className="h-24 w-full" /> : runs.length === 0 ? null : (
-              <div className="divide-y divide-edge-subtle overflow-hidden rounded-xl border border-edge-subtle bg-surface-base">
+              <div className="divide-y divide-edge-subtle overflow-hidden rounded-xl border border-edge-subtle bg-surface-panel">
                 {runs.slice(0, 8).map((run) => (
                   <button key={run.id} type="button" className="block w-full p-3 text-left hover:bg-surface-hover" onClick={() => onSelectRun(run.id)}>
                     <div className="flex min-w-0 items-center justify-between gap-3">

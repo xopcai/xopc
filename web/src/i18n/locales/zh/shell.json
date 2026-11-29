@@ -47,10 +47,9 @@
   "productNavigation": {
     "primaryAria": "产品导航",
     "sectionsAria": "页面分区",
-    "space": "资料库",
     "domains": {
       "work": "工作",
-      "automation": "自动化",
+      "space": "资料库",
       "capabilities": "能力",
       "apps": "应用",
       "me": "我的"
@@ -59,8 +58,9 @@
       "work-overview": "工作台",
       "work-tasks": "任务",
       "work-projects": "项目",
-      "work-notes": "笔记",
-      "automation-triggers": "自动化",
+      "work-automations": "自动化",
+      "space-files": "资料",
+      "space-notes": "笔记",
       "capabilities-agents": "智能体",
       "capabilities-skills": "技能",
       "capabilities-connectors": "连接",

@@ -58,14 +58,11 @@ describe('product primary navigation', () => {
       '/',
       '/space',
       '/capabilities/extensions',
-      '/automations',
+      '/local-apps',
     ]);
     expect(container.querySelector('a[href="/"]')?.getAttribute('aria-current')).toBe('page');
-    expect(container.querySelector('button[aria-label="More navigation items"]')?.className).not.toContain('bg-surface-active');
-    openMore();
-    expect(document.body.textContent).toContain('Apps');
-    expect(document.body.querySelector('a[href="/local-apps"]')).not.toBeNull();
-    for (const path of ['/projects', '/notes', '/capabilities/connectors', '/capabilities/skills']) {
+    expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
+    for (const path of ['/projects', '/notes', '/automations', '/capabilities/connectors', '/capabilities/skills']) {
       expect(document.body.querySelector(`a[href="${path}"]`)).toBeNull();
     }
   });
@@ -76,9 +73,14 @@ describe('product primary navigation', () => {
     expect(container.querySelector('a[href="/capabilities/extensions"]')?.textContent).toBe('Capabilities');
   });
 
-  it.each([ '/automations/example'])('keeps Automations active for %s', (path) => {
+  it.each(['/automations/example', '/automations?view=activity'])('keeps Work active for %s', (path) => {
     renderAt(path, <SidebarNavItems />);
-    expect(container.querySelector('a[href="/automations"]')?.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('a[href="/"]')?.getAttribute('aria-current')).toBe('page');
+  });
+
+  it.each(['/notes', '/notes/note-1'])('keeps Library active for %s', (path) => {
+    renderAt(path, <SidebarNavItems />);
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/space');
   });
 
   it.each([1, 9, 99, 100, 123])('shows %i unread replies beside Personal AI', count => {
@@ -94,27 +96,17 @@ describe('product primary navigation', () => {
     expect(container.querySelector('a[href="/personal"] span[aria-label$="unread messages"]')?.textContent).toBe('99+');
   });
 
-  it('keeps Automations active while viewing its internal run history', () => {
-    renderAt('/automations?view=activity', <SidebarNavItems />);
-
-    openMore();
-    const automationLink = document.body.querySelector<HTMLAnchorElement>('a[href="/automations"]');
-    expect(automationLink?.getAttribute('aria-current')).toBe('page');
-    expect(document.body.textContent).not.toContain('Run history');
-  });
-
-  it('shows all five shortcuts when the shortcut area expands', () => {
-    renderAt('/', <SidebarNavItems visibleLimit={5} />);
+  it('puts Apps in More when the shortcut area is limited to three items', () => {
+    renderAt('/', <SidebarNavItems visibleLimit={3} />);
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/personal',
       '/',
       '/space',
       '/capabilities/extensions',
-      '/automations',
-      '/local-apps',
     ]);
-    expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
+    openMore();
+    expect(document.body.querySelector('a[href="/local-apps"]')?.textContent).toBe('Apps');
   });
 
   it('allows the visible shortcut area to shrink to one item', () => {
@@ -124,22 +116,27 @@ describe('product primary navigation', () => {
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
   });
 
-  it('uses the same domains and active rule on mobile', () => {
-    renderAt('/capabilities/connectors', <MobilePrimaryNav />);
+  it('groups Automations under Work on mobile', () => {
+    renderAt('/automations?view=activity', <MobilePrimaryNav />);
 
     const links = [...container.querySelectorAll('a')];
-    expect(links).toHaveLength(5);
-    expect(links[2]?.getAttribute('aria-current')).toBe('page');
-    expect(links[4]?.getAttribute('href')).toBe('/user-model');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/', '/space', '/capabilities/extensions', '/local-apps', '/user-model',
+    ]);
+    expect(links[0]?.getAttribute('aria-current')).toBe('page');
   });
 
-  it('keeps Me active as the fifth mobile destination', () => {
+  it('groups Notes under Library on mobile', () => {
+    renderAt('/notes/note-1', <MobilePrimaryNav />);
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/space');
+  });
+
+  it('keeps Me active as the final mobile destination', () => {
     renderAt('/user-model', <MobilePrimaryNav />);
 
     const links = [...container.querySelectorAll('a')];
-    expect(links).toHaveLength(5);
-    expect(links[4]?.textContent).toBe('Me');
-    expect(links[4]?.getAttribute('aria-current')).toBe('page');
+    expect(links.at(-1)?.textContent).toBe('Me');
+    expect(links.at(-1)?.getAttribute('aria-current')).toBe('page');
   });
 
   it('appends installed extension pages that opt into sidebar navigation', () => {
@@ -250,7 +247,7 @@ describe('product primary navigation', () => {
     useNavOrderStore.getState().setOrder(['ext:missing:page', 'builtin:automations', 'builtin:automations']);
     renderAt('/', <SidebarNavItems />);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal', '/automations', '/', '/space', '/capabilities/extensions',
+      '/personal', '/', '/space', '/capabilities/extensions', '/local-apps',
     ]);
     const work = container.querySelector('a[href="/"]')!;
     const event = new Event('drop', { bubbles: true, cancelable: true });
@@ -274,7 +271,7 @@ describe('product primary navigation', () => {
       },
     });
 
-    renderAt('/', <SidebarNavItems />);
+    renderAt('/', <SidebarNavItems visibleLimit={3} />);
 
     openMore();
     expect(document.body.textContent).not.toContain('Disabled dashboard');

@@ -39,7 +39,7 @@ function OverviewMetric({
     </>
   );
   const className = cn(
-    'flex min-h-12 min-w-0 items-center gap-2.5 bg-surface-base px-3 py-2.5 text-left transition-colors',
+    'flex min-h-12 min-w-0 items-center gap-2.5 bg-surface-panel px-3 py-2.5 text-left transition-colors',
     active && 'bg-accent/8',
     onClick && 'cursor-pointer hover:bg-surface-hover focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent',
   );
@@ -73,17 +73,17 @@ export function AutomationActivityView({
   const runningCount = runs.filter(isActiveRun).length;
   const attentionCount = runs.filter(needsAttention).length;
   return (
-    <section className="overflow-hidden rounded-xl bg-surface-base" aria-labelledby="automation-activity-title">
+    <section className="overflow-hidden rounded-xl bg-surface-panel" aria-labelledby="automation-activity-title">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-edge-subtle px-4 py-3 sm:px-5">
         <div className="min-w-0">
           <h2 id="automation-activity-title" className="text-sm font-semibold text-fg">{labels.dashboard.activity}</h2>
           <p className="mt-1 text-sm leading-6 text-fg-muted">{labels.dashboard.activityDescription}</p>
         </div>
         <div className="flex items-center gap-2">
-          <SlidingTabList className="flex rounded-lg bg-surface-panel p-0.5" role="group" aria-label={labels.filters.ownership} indicatorClassName="rounded-md bg-surface-base shadow-sm">
+          <SlidingTabList className="flex rounded-lg bg-surface-inset p-0.5" role="group" aria-label={labels.filters.ownership} indicatorClassName="rounded-md bg-surface-panel shadow-sm">
             <button
               type="button"
-              className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg', ownership === 'user' && 'bg-surface-base text-fg shadow-sm')}
+              className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg', ownership === 'user' && 'bg-surface-panel text-fg shadow-sm')}
               onClick={() => onOwnershipChange('user')}
               aria-pressed={ownership === 'user'}
             >
@@ -91,7 +91,7 @@ export function AutomationActivityView({
             </button>
             <button
               type="button"
-              className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg', ownership === 'system' && 'bg-surface-base text-fg shadow-sm')}
+              className={cn('rounded-md px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg', ownership === 'system' && 'bg-surface-panel text-fg shadow-sm')}
               onClick={() => onOwnershipChange('system')}
               aria-pressed={ownership === 'system'}
             >

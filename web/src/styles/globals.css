@@ -347,6 +347,18 @@
   background-color: color-mix(in oklab, var(--color-surface-panel), var(--color-fg) 6%);
 }
 
+@utility workbench-content-width {
+  @apply mx-auto w-full min-w-0 max-w-7xl px-4;
+
+  @variant sm {
+    @apply px-6;
+  }
+
+  @variant lg {
+    @apply px-8;
+  }
+}
+
 .app-main-surface {
   min-width: 0;
 }

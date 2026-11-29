@@ -169,7 +169,7 @@ export function PersonalTaskPanel({ scope, zh, closeOnNavigate = false, visible 
   const mainPrompt = isOpenPersonalPrompt(prompt) && !attention.some(item => item.prompt?.id === prompt.id) ? prompt : null;
   const closePanel = onNavigate ?? (closeOnNavigate ? () => useRightWorkspaceStore.getState().setOpen(false, scope) : undefined);
   const row = (item: PersonalWorkItem, dateInHeading = false) => <li key={item.id}><WorkRow item={item} zh={zh} scope={scope} personalHref={personalHref} dateInHeading={dateInHeading} onNavigate={closePanel} /></li>;
-  const spaceLabel = messages(zh ? 'zh' : 'en').productNavigation.space;
+  const spaceLabel = messages(zh ? 'zh' : 'en').productNavigation.domains.space;
   const tabs = [
     { id: 'tasks', label: zh ? '任务' : 'Tasks', Icon: ListTodo },
     { id: 'deliverables', label: spaceLabel, Icon: Files },

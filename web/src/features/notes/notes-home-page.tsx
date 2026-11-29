@@ -508,8 +508,8 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       const pointerId = event.pointerId;
       target.setPointerCapture(pointerId);
       const startX = event.clientX;
-      const startW = streamWidth;
-      let latestW = startW;
+      const startW = target.previousElementSibling?.getBoundingClientRect().width ?? streamWidth;
+      let latestW = streamWidth;
 
       const onMove = (ev: PointerEvent) => {
         latestW = Math.max(STREAM_MIN_W, Math.min(STREAM_MAX_W, Math.round(startW + (ev.clientX - startX))));
@@ -625,12 +625,12 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                   : h.allNotes;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-surface-panel">
+    <div className="workbench-content-width flex h-full min-h-0 flex-1 overflow-hidden">
       {/* Column 1: Collapsible 3-Group Navigation Rail (Views -> Projects/Tags -> Lifecycle) */}
       {railOpen ? (
         <aside
           aria-label={h.homeNav}
-          className="hidden w-52 shrink-0 flex-col border-r border-edge-subtle bg-surface-base/60 px-2.5 py-3 lg:flex"
+          className="hidden w-52 shrink-0 flex-col border-r border-edge-subtle bg-surface-grouped px-2.5 py-3 lg:flex"
         >
           <div className="mb-2 flex items-center justify-between px-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
@@ -804,12 +804,12 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
         onKeyDown={handleListKeyDown}
         style={{ '--notes-stream-w': `${streamWidth}px` } as React.CSSProperties}
         className={cn(
-          'flex h-full min-h-0 flex-col border-edge-subtle bg-surface-panel lg:w-[var(--notes-stream-w)] lg:shrink-0 lg:border-r',
+          'flex h-full min-h-0 min-w-0 flex-col border-edge-subtle bg-surface-panel lg:w-[min(var(--notes-stream-w),45%)] lg:shrink-0 lg:border-r',
           selectedNoteId ? 'hidden lg:flex' : 'w-full flex-1 lg:flex-none',
         )}
       >
         {/* Stream Header: Search + Quick Capture Actions */}
-        <div className="shrink-0 space-y-2.5 border-b border-edge-subtle px-3 py-3">
+        <div className="shrink-0 space-y-2.5 border-b border-edge-subtle py-3 lg:px-3">
           <div className="flex items-center gap-1.5">
             {!railOpen ? (
               <button
@@ -1004,7 +1004,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           onClick={() => {
             if (swipedNoteId) setSwipedNoteId(null);
           }}
-          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-16 pt-2 lg:pb-2"
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-16 pt-2 lg:px-2 lg:pb-2"
         >
           {actionError ? (
             <p
@@ -1454,7 +1454,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
         {/* Stream Footer: Pagination */}
         {!loading && !error && total > 0 ? (
           <div
-            className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle px-3 py-2 text-xs text-fg-muted"
+            className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle py-2 text-xs text-fg-muted lg:px-3"
             aria-live="polite"
           >
             <span>{n.noteCount.replace('{{count}}', String(total))}</span>
@@ -1510,8 +1510,8 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
       {/* Column 3: Instant Note Detail / Recording Canvas or Quick-Launch Workspace */}
       <main
         className={cn(
-          'min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel',
-          selectedNoteId ? 'flex' : 'hidden lg:flex',
+          '@container/notes-canvas min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+          selectedNoteId ? 'flex bg-surface-panel' : 'hidden lg:flex',
         )}
       >
         {selectedNoteId ? (
@@ -1537,7 +1537,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             onAutoFocusConsumed={consumeAutoFocus}
           />
         ) : (
-          <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto px-6 py-8 xl:px-12">
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto px-4 py-8 @lg/notes-canvas:px-6 @4xl/notes-canvas:px-12">
             <div className="mx-auto w-full max-w-3xl">
               <div className="mb-6">
                 <h2 className="text-2xl font-semibold tracking-tight text-fg">
@@ -1549,7 +1549,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               </div>
 
               <section aria-label={h.startAction}>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 @min-[34rem]/notes-canvas:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => void createBlank()}
@@ -1636,7 +1636,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                       {h.allProjects}
                     </button>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 @lg/notes-canvas:grid-cols-2">
                     {projectsLoading
                       ? [0, 1].map((i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)
                       : activeProjects.map((project) => (

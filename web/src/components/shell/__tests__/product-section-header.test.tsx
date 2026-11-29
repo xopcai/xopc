@@ -6,13 +6,17 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ProductSectionHeader } from '@/components/shell/product-section-header';
+import { ensureLocaleLoaded } from '@/i18n/messages';
+import { useLocaleStore } from '@/stores/locale-store';
 
 let container: HTMLDivElement;
 let unmount: () => void;
+const initialLanguage = useLocaleStore.getState().language;
 
 afterEach(() => {
   act(unmount);
   container.remove();
+  useLocaleStore.setState({ language: initialLanguage });
 });
 
 function NavigationProbe() {
@@ -42,7 +46,7 @@ describe('ProductSectionHeader', () => {
       'Workbench',
       'Tasks',
       'Projects',
-      'Notes',
+      'Automations',
     ]);
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Projects');
   });
@@ -60,7 +64,24 @@ describe('ProductSectionHeader', () => {
     renderAt('/automations?view=activity');
 
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Automations');
-    expect(container.textContent).toContain('Automations');
+    expect(container.querySelector('h1')?.textContent).toBe('Work');
+  });
+
+  it('shows Files and Notes in Library and switches between their existing routes', async () => {
+    await ensureLocaleLoaded('zh');
+    useLocaleStore.setState({ language: 'zh' });
+    renderAt('/notes/note-1');
+
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['资料', '笔记']);
+    expect(container.querySelector('h1')?.textContent).toBe('资料库');
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    act(() => tabs[0].click());
+    expect(container.querySelector('output')?.textContent).toBe('/space');
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    act(() => tabs[1].click());
+    expect(container.querySelector('output')?.textContent).toBe('/notes');
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
   });
 
   it('switches capability sections and restores selection on back', () => {

@@ -9,8 +9,10 @@ vi.mock('@/components/shell/sidebar-footer', () => ({
   SidebarFooter: () => <div data-testid="sidebar-footer" />,
 }));
 
+const extensions = vi.hoisted(() => ({ items: [] as Array<Record<string, unknown>> }));
+
 vi.mock('@/features/extensions/extension-provider', () => ({
-  useUiExtensions: () => [],
+  useUiExtensions: () => extensions.items,
 }));
 
 vi.mock('@/components/shell/sidebar-task-list', () => ({
@@ -31,6 +33,7 @@ afterEach(() => {
   act(unmount);
   container.remove();
   localStorage.clear();
+  extensions.items.length = 0;
 });
 
 describe('sidebar scroll layout', () => {
@@ -78,6 +81,10 @@ describe('sidebar scroll layout', () => {
   });
 
   it('allows the shortcut area to expand from four to five with the keyboard', () => {
+    extensions.items.push({
+      id: 'reading',
+      ui: { contributions: { pages: [{ id: 'list', title: 'Reading list', path: '/list', showInNav: true }] } },
+    });
     container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -88,9 +95,10 @@ describe('sidebar scroll layout', () => {
     });
 
     const separator = container.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/reading/list"]')).toBeNull();
     act(() => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
 
     expect(separator.getAttribute('aria-valuenow')).toBe('5');
-    expect(container.querySelectorAll('nav[aria-label="Main"] a:not([href="/personal"], [href="/space"])')).toHaveLength(4);
+    expect(container.querySelector('nav[aria-label="Main"] a[href="/extensions/reading/list"]')).not.toBeNull();
   });
 });

@@ -28,6 +28,7 @@ import {
   loadNotesPage,
   loadSettingsPage,
   loadSharePreviewPage,
+  loadSpacePage,
   loadSessionsPage,
   loadUsagePage,
   loadUserModelPage,
@@ -53,7 +54,7 @@ const TasksPage = lazy(() => import('@/pages/tasks-page').then((m) => ({ default
 const TaskDetailPage = lazy(() => loadTaskDetailPage().then((m) => ({ default: m.TaskDetailPage })));
 const ProjectsPage = lazy(() => loadProjectsPage().then((m) => ({ default: m.ProjectsPage })));
 const ProjectDetailPage = lazy(() => loadProjectDetailPage().then((m) => ({ default: m.ProjectDetailPage })));
-const SpacePage = lazy(() => import('@/features/space/space-page').then(m => ({ default: m.SpacePage })));
+const SpacePage = lazy(() => loadSpacePage().then((m) => ({ default: m.SpacePage })));
 const NotesPage = lazy(() => loadNotesPage().then((m) => ({ default: m.NotesPage })));
 const ImportsPage = lazy(() => import('@/features/imports/imports-page').then(m => ({ default: m.ImportsPage })));
 const CapabilitiesPage = lazy(() => import('@/features/capabilities/capabilities-page').then((m) => ({ default: m.CapabilitiesPage })));
@@ -86,9 +87,9 @@ const ChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ d
 const TaskChatPage = lazy(() => import('@/features/chat/task/task-chat-page').then((m) => ({ default: m.TaskChatPage })));
 const PersonalPage = lazy(() => import('@/features/personal-agent/personal-page').then(m => ({ default: m.PersonalPage })));
 
-function SecondaryRouteFallback() {
+function SecondaryRouteFallback({ className = '' }: { className?: string }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface-panel" aria-busy>
+    <div className={`flex min-h-0 flex-1 flex-col ${className}`} aria-busy>
       <div className="flex w-full flex-col gap-5 px-3 py-6 sm:px-5 xl:px-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 space-y-2">
@@ -156,7 +157,7 @@ const router = createHashRouter([
     path: '/share/:token',
     errorElement: <RouteErrorFallback />,
     element: (
-      <Suspense fallback={<SecondaryRouteFallback />}>
+      <Suspense fallback={<SecondaryRouteFallback className="bg-surface-panel" />}>
         <SharePreviewPage />
       </Suspense>
     ),
