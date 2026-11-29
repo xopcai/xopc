@@ -19,3 +19,4 @@ export * from './task-read-model-projector.js';
 export * from './task-run-dispatcher.js';
 export * from './task-run-repository.js';
 export * from './task-signal-service.js';
+export * from './task-visibility.js';

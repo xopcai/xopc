@@ -24,6 +24,7 @@ import { TaskRunRepository } from './task-run-repository.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
 import { resolveTaskLocale } from './task-language.js';
 import { enqueueTaskChangedEvent } from './task-change-events.js';
+import { promoteEphemeralTaskToDurable } from './task-visibility.js';
 
 const log = createLogger('TaskResultDelivery');
 
@@ -114,6 +115,9 @@ export class TaskResultDeliveryService {
             }) : undefined;
             this.#repository.markDelivered(row.delivery_id, JSON.stringify({ ...delivery, outcome }), entry?.entry_id ?? null, Date.now(), db);
             archiveSpaceTaskDelivery(db, { ...delivery, outcome }, entry?.entry_id);
+            if (deliverables.length > 0) {
+              promoteEphemeralTaskToDurable(currentTask.id, 'deliverables_produced', db);
+            }
             if (deliverables.length && currentTask.phase === 'review') enqueueTaskChangedEvent(db, {
               taskId: currentTask.id, projectId: currentTask.projectId, version: currentTask.version,
               changedFields: ['acceptance', 'receipts'], source: 'runtime',
