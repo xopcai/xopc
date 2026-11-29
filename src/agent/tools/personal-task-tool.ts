@@ -82,7 +82,7 @@ const PersonalTaskSchema = Type.Object({
   }))),
   dueAt: Type.Optional(Type.Integer({ minimum: 0, description: 'Explicit user deadline in epoch ms.' })),
   ephemeral: Type.Optional(Type.Boolean({
-    description: 'Set true on submit for bounded one-off background work (quick multi-source lookup, attachment/image reading, single-shot summary) so it runs quietly without creating a tracked task card. Auto-promotes to a tracked task if it needs user input, produces deliverable files, fails, or runs long. Omit or false for multi-file deliverables, deadlines, or tracked commitments.',
+    description: 'Submit only: true for brief background work without a task card. Leave unset for tracked work, deadlines, or files.',
   })),
   instruction: Type.Optional(Type.String({ description: 'Follow-up direction, answer, or revision.' })),
   retry: Type.Optional(Type.Boolean({ description: 'Set true on follow_up to retry a failed run or blocked allocation.' })),
