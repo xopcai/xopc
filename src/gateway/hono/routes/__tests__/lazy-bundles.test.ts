@@ -200,6 +200,10 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/providers-other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/providers/admission/extra')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/compatibility')?.id).toBe('endpoint-compatibility');
+    const sampleSha = 'a'.repeat(64);
+    expect(findAuthenticatedLazyRouteBundle(`/api/endpoint-tools/artifacts/${sampleSha}/download-grant`)?.id).toBe('endpoint-artifact-grants');
+    expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/artifacts/not-a-sha/download-grant')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle(`/api/endpoint-tools/artifacts/${sampleSha}/download-grant/extra`)).toBeUndefined();
   });
   it('maps independent desktop discovery and pairing without capturing chat or nearby routes', () => {
     for (const path of ['/api/desktop-host/execution', '/api/desktop-host/operations', '/api/desktop-host/operations/operation-id', '/api/desktop-host/operations/operation-id/review', '/api/desktop-host/devices/device-id/execution']) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('desktop-host');

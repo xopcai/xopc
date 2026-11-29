@@ -29,6 +29,7 @@ import { readLocalSessionDraft } from '../session/local-session-drafts';
 import { wireFollowUpAttachmentsToComposer } from '@/features/chat/composer/follow-up-attachments-wire';
 import { MAX_PENDING_FOLLOW_UPS } from '@/features/chat/follow-up/pending-follow-up.types';
 import { AtMentionPicker } from '@/features/chat/palette/at-mention-picker';
+import { DevicePairingWizard } from '@/features/endpoint-tools/device-pairing-wizard';
 import { CommandPalette } from '@/features/chat/palette/command-palette';
 import {
   addSkillToAgentAllowlist,
@@ -261,6 +262,7 @@ export const ChatComposer = memo(function ChatComposer({
   const lastLoadedEditFollowUpIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [devicePairingOpen, setDevicePairingOpen] = useState(false);
   const [workspaceTrustPrompt, setWorkspaceTrustPrompt] = useState<WorkspaceTrustState | null>(null);
   const [workspaceTrustDismissedFor, setWorkspaceTrustDismissedFor] = useState<string | null>(null);
   const [workspaceTrustSaving, setWorkspaceTrustSaving] = useState(false);
@@ -478,6 +480,7 @@ export const ChatComposer = memo(function ChatComposer({
     onAddContextRef: addContextRef,
     onUnavailableSkill,
     onReviewLauncher: openReviewLauncher,
+    onOpenDevicePairing: () => setDevicePairingOpen(true),
     onAddPendingFollowUp,
     onAbort,
     pendingFollowUpsCount: pendingFollowUps.length,
@@ -1047,6 +1050,10 @@ export const ChatComposer = memo(function ChatComposer({
         chat={m.chat}
         onClose={() => setReviewOpen(false)}
         onSendCommand={sendReviewCommand}
+      />
+      <DevicePairingWizard
+        open={devicePairingOpen}
+        onOpenChange={setDevicePairingOpen}
       />
       <ConfirmDialog
         open={workspaceTrustPrompt !== null}

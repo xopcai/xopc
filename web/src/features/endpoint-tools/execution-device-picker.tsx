@@ -36,7 +36,7 @@ export async function fetchExecutionTarget(url: string): Promise<ExecutionTarget
 }
 
 function formatKindBadge(kind: EndpointKind, zh: boolean): string {
-  if (kind === 'sandbox') return zh ? '云沙箱' : 'Cloud Sandbox';
+  if (kind === 'sandbox') return zh ? '云工作区' : 'Cloud Workspace';
   if (kind === 'desktop') return zh ? '电脑' : 'Computer';
   if (kind === 'mobile') return zh ? '手机' : 'Phone';
   if (kind === 'browser') return 'Chrome';
@@ -101,7 +101,7 @@ export function ExecutionDevicePicker({ conversationId, disabled }: { conversati
         ? Laptop
         : Monitor;
   const autoPlaceholder = defaultSandbox
-    ? (zh ? '默认云端沙箱（按需自动唤醒）' : 'Cloud Sandbox (auto-wake by default)')
+    ? (zh ? '默认云工作区（按需自动唤醒）' : 'Cloud Workspace (auto-wake by default)')
     : (zh ? '由对话选择' : 'Choose in conversation');
 
   return <section className="mt-3 space-y-2 border-t border-edge-subtle px-2 pt-3">

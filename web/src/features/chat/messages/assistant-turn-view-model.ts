@@ -24,6 +24,10 @@ import { extractProductDelivery } from '@/features/chat/product-delivery/product
 import { isProductDeliveryVisibleResult } from '@/features/chat/product-delivery/product-delivery-model';
 import type { ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
 import { assistantAnswerContent } from './assistant-turn-content';
+import {
+  extractCloudEndpointTurnState,
+  type CloudEndpointTurnState,
+} from './cloud-endpoint-turn-cards';
 
 export type AssistantTurnLifecycleState =
   | 'starting'
@@ -47,6 +51,7 @@ export interface AssistantTurnViewModel {
   outcome: Message['outcome'];
   resultRevision?: number;
   deliveries: Array<{ key: string; delivery: ProductDeliveryEnvelope }>;
+  cloudEndpointState?: CloudEndpointTurnState;
   attachments?: MessageAttachment[];
   sources: SearchSource[];
 }
@@ -116,6 +121,10 @@ export function buildAssistantTurnViewModel({
     }
   }
   const deliveries = [...deliveryByCall].map(([key, delivery]) => ({ key, delivery }));
+  const allRawTools = (message.content ?? []).filter(
+    (block): block is ToolUseContent => block.type === 'tool_use',
+  );
+  const cloudEndpointState = extractCloudEndpointTurnState(allRawTools);
   const activityEndedAt = !isStreaming
     ? message.completedAt ?? message.timestamp
     : undefined;
@@ -196,6 +205,7 @@ export function buildAssistantTurnViewModel({
     outcome,
     resultRevision: message.taskResultDelivery?.resultRevision,
     deliveries,
+    cloudEndpointState,
     attachments: standaloneAttachments,
     sources: extractSearchSources(toolBlocks),
   };
