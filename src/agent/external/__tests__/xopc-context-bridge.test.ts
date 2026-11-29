@@ -74,6 +74,11 @@ it('exposes xopc.sessions.{list,search,read} via MCP with FTS5 search and projec
   appendTranscriptEntry(convA.key, {
     role: 'assistant',
     content: [{ type: 'text', text: 'Confirmed: SQLite WAL mode keeps checkpoint writes safe.' }],
+    api: 'openai-completions',
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+    stopReason: 'stop',
     timestamp: Date.now(),
   });
   appendTranscriptEntry(convB.key, {
@@ -88,7 +93,7 @@ it('exposes xopc.sessions.{list,search,read} via MCP with FTS5 search and projec
   });
 
   const temporary = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: projA.id, name: 'Private temporary' }, root);
-  updateSessionConfig(temporary.key, { userContextMode: 'temporary' });
+  updateSessionConfig(temporary.key, { userContextMode: 'temporary' }, root);
   appendTranscriptEntry(temporary.key, { role: 'user', content: 'Private SQLite WAL temporary', timestamp: Date.now() });
   const sessionOnly = createConversation({ agentId: 'main', sourceChannel: 'webchat', projectId: projA.id, name: 'Private session-only' }, root);
   appendTranscriptEntry(sessionOnly.key, { role: 'user', content: 'Use the SQLite WAL decision only in this session.', timestamp: Date.now() });
@@ -229,10 +234,10 @@ it('auto-mounts scoped built-in xopc MCP server by contextAccess tier and revoke
   expect(writeAuth?.capabilityIds).toContain('xopc.notes.create');
   expect(writeAuth?.capabilityIds).toContain('xopc.tasks.create');
   expect(authorizeExternalMcpConnection(writeAuth!.connectionId, cfg)).toBe(conv.key);
-  updateSessionConfig(conv.key, { userContextMode: 'off' });
+  updateSessionConfig(conv.key, { userContextMode: 'off' }, root);
   expect(authorizeExternalMcpConnection(writeAuth!.connectionId, cfg)).toBeUndefined();
   expect(authenticateMcpConnection(writeToken!)).toBeNull();
-  updateSessionConfig(conv.key, { userContextMode: 'enabled' });
+  updateSessionConfig(conv.key, { userContextMode: 'enabled' }, root);
 
   setSessionInteractionPolicy(conv.key, { mode: 'plan', access: 'configured' });
   expect(authenticateMcpConnection(writeToken!)).toBeNull();

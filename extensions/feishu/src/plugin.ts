@@ -81,7 +81,7 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
     blockStreaming: false,
     edit: true,
     reply: true,
-  } as any;
+  };
 
   readonly defaults: ChannelPluginDefaults = {
     queue: { debounceMs: 350 },
@@ -212,7 +212,8 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
       name: 'feishu_read',
       description: 'Read a Feishu message by messageId (debug/utility).',
       execute: async (toolCtx, args) => {
-        const messageId = typeof (args as any)?.messageId === 'string' ? (args as any).messageId : toolCtx.messageId;
+        const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+        const messageId = typeof a.messageId === 'string' ? a.messageId : toolCtx.messageId;
         if (!messageId) throw new Error('feishu_read requires messageId');
         const { getMessageFeishu } = await import('./outbound/actions.js');
         return await getMessageFeishu({ cfg: this.cfg, accountId: toolCtx.accountId, messageId });
@@ -222,8 +223,9 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
       name: 'feishu_edit',
       description: 'Edit a Feishu message by messageId.',
       execute: async (toolCtx, args) => {
-        const messageId = typeof (args as any)?.messageId === 'string' ? (args as any).messageId : toolCtx.messageId;
-        const text = typeof (args as any)?.text === 'string' ? (args as any).text : '';
+        const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+        const messageId = typeof a.messageId === 'string' ? a.messageId : toolCtx.messageId;
+        const text = typeof a.text === 'string' ? a.text : '';
         if (!messageId) throw new Error('feishu_edit requires messageId');
         if (!text.trim()) throw new Error('feishu_edit requires text');
         const { editMessageFeishu } = await import('./outbound/actions.js');
@@ -242,34 +244,34 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
       name: 'feishu_react',
       description: 'Add/remove/list reactions for a message.',
       execute: async (toolCtx, args) => {
-        const a = args as any;
-        const messageId = typeof a?.messageId === 'string' ? a.messageId : toolCtx.messageId;
+        const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+        const messageId = typeof a.messageId === 'string' ? a.messageId : toolCtx.messageId;
         if (!messageId) throw new Error('feishu_react requires messageId');
 
         const account = resolveFeishuAccount(this.cfg, toolCtx.accountId ?? 'default');
-        const enabled = (account.actions as any)?.reactions !== false;
+        const enabled = account.actions?.reactions !== false;
         if (!enabled) {
           throw new Error('Feishu reactions are disabled via channels.feishu.actions.reactions');
         }
 
-        if (a?.list === true) {
+        if (a.list === true) {
           const { listReactionsFeishu } = await import('./outbound/actions.js');
           return await listReactionsFeishu({
             cfg: this.cfg,
             accountId: toolCtx.accountId,
             messageId,
-            emojiType: typeof a?.emojiType === 'string' ? a.emojiType : undefined,
+            emojiType: typeof a.emojiType === 'string' ? a.emojiType : undefined,
           });
         }
 
-        if (a?.remove === true) {
-          const reactionId = typeof a?.reactionId === 'string' ? a.reactionId : '';
+        if (a.remove === true) {
+          const reactionId = typeof a.reactionId === 'string' ? a.reactionId : '';
           if (!reactionId) throw new Error('feishu_react remove requires reactionId');
           const { removeReactionFeishu } = await import('./outbound/actions.js');
           return await removeReactionFeishu({ cfg: this.cfg, accountId: toolCtx.accountId, messageId, reactionId });
         }
 
-        const emojiType = typeof a?.emojiType === 'string' ? a.emojiType : '';
+        const emojiType = typeof a.emojiType === 'string' ? a.emojiType : '';
         if (!emojiType) throw new Error('feishu_react requires emojiType');
         const { addReactionFeishu } = await import('./outbound/actions.js');
         return await addReactionFeishu({ cfg: this.cfg, accountId: toolCtx.accountId, messageId, emojiType });
@@ -279,23 +281,23 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
       name: 'feishu_pins',
       description: 'Pin/unpin/list pins for a chat.',
       execute: async (toolCtx, args) => {
-        const a = args as any;
-        const action = typeof a?.action === 'string' ? a.action : '';
+        const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+        const action = typeof a.action === 'string' ? a.action : '';
         if (action === 'list') {
-          const chatId = typeof a?.chatId === 'string' ? a.chatId : toolCtx.chatId;
+          const chatId = typeof a.chatId === 'string' ? a.chatId : toolCtx.chatId;
           if (!chatId) throw new Error('feishu_pins list requires chatId');
           const { listPinsFeishu } = await import('./outbound/actions.js');
           return await listPinsFeishu({
             cfg: this.cfg,
             accountId: toolCtx.accountId,
             chatId,
-            startTime: typeof a?.startTime === 'string' ? a.startTime : undefined,
-            endTime: typeof a?.endTime === 'string' ? a.endTime : undefined,
-            pageSize: typeof a?.pageSize === 'number' ? a.pageSize : undefined,
-            pageToken: typeof a?.pageToken === 'string' ? a.pageToken : undefined,
+            startTime: typeof a.startTime === 'string' ? a.startTime : undefined,
+            endTime: typeof a.endTime === 'string' ? a.endTime : undefined,
+            pageSize: typeof a.pageSize === 'number' ? a.pageSize : undefined,
+            pageToken: typeof a.pageToken === 'string' ? a.pageToken : undefined,
           });
         }
-        const messageId = typeof a?.messageId === 'string' ? a.messageId : toolCtx.messageId;
+        const messageId = typeof a.messageId === 'string' ? a.messageId : toolCtx.messageId;
         if (!messageId) throw new Error('feishu_pins requires messageId');
         if (action === 'pin') {
           const { pinMessageFeishu } = await import('./outbound/actions.js');

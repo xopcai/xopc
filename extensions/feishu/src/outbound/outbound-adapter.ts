@@ -77,14 +77,14 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
       const send = async (useCard: boolean) => {
         const p = useCard ? payloadCard : payloadText;
         return replyToId
-          ? await (api as any).im.message.reply({
+          ? await api.im.message.reply({
               path: { message_id: replyToId },
               data: {
                 ...p,
                 ...(ctx.threadId ? { reply_in_thread: true } : {}),
               },
             })
-          : await (api as any).im.message.create({
+          : await api.im.message.create({
               params: { receive_id_type },
               data: {
                 receive_id: to,
@@ -146,7 +146,7 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
 
       const isImage = loaded.mimeType.startsWith('image/');
       if (isImage) {
-        const up = await (api as any).im.v1.image.create({
+        const up = await api.im.v1.image.create({
           data: {
             image_type: 'message',
             image: loaded.stream,
@@ -158,7 +158,7 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
         }
 
         const res = ctx.replyToId
-          ? await (api as any).im.message.reply({
+          ? await api.im.message.reply({
               path: { message_id: ctx.replyToId },
               data: {
                 msg_type: 'image',
@@ -166,7 +166,7 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
                 ...(ctx.threadId ? { reply_in_thread: true } : {}),
               },
             })
-          : await (api as any).im.message.create({
+          : await api.im.message.create({
               params: { receive_id_type: isProbablyOpenId(ctx.to) ? 'open_id' : 'chat_id' },
               data: {
                 receive_id: ctx.to,
@@ -185,7 +185,7 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
       }
 
       const fileType = guessFileType(loaded.filename);
-      const up = await (api as any).im.v1.file.create({
+      const up = await api.im.v1.file.create({
         data: {
           file_type: fileType,
           file_name: loaded.filename,
@@ -198,7 +198,7 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
       }
 
       const res = ctx.replyToId
-        ? await (api as any).im.message.reply({
+        ? await api.im.message.reply({
             path: { message_id: ctx.replyToId },
             data: {
               msg_type: 'file',
@@ -206,7 +206,7 @@ export function createFeishuOutboundAdapter(): ChannelOutboundAdapter {
               ...(ctx.threadId ? { reply_in_thread: true } : {}),
             },
           })
-        : await (api as any).im.message.create({
+        : await api.im.message.create({
             params: { receive_id_type: isProbablyOpenId(ctx.to) ? 'open_id' : 'chat_id' },
             data: {
               receive_id: ctx.to,

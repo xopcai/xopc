@@ -4,15 +4,16 @@ import type { ConnectionRecoveryService } from '../connectors/connection-recover
 import { canAccessConnectorAccount } from '../connectors/account-access.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
 import { isPersonalConversation } from '../personal-agent/repository.js';
-import { getPersonalRequest, personalRequestForTask, updatePersonalRequest, type PersonalRequest } from '../personal-agent/request-repository.js';
+import { getPersonalRequest, personalRequestForTask, resetPersonalRequestDeliveryState, updatePersonalRequest, type PersonalRequest } from '../personal-agent/request-repository.js';
 import { waitForPersonalRequestConnection } from '../personal-agent/request-connection-wait.js';
 import { getActiveConnectionWait, getConnectionWait, publishConnectionWait } from '../storage/sqlite/connection-wait-repository.js';
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { getConnectorConnection, getConnectorInstallation, listConnectorConnections } from '../storage/sqlite/connector-repository.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSessionInputById } from '../storage/sqlite/session-input-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { TaskApplicationService } from './task-application-service.js';
+import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
@@ -98,9 +99,7 @@ export async function retryTask(input: TaskRetryInput, deps: {
       return result('blocked', latest, 'account_unavailable');
     }
     if (readiness === 'reconnect' && request && getActiveConnectionWait(request.conversationId)) return result('blocked', latest, 'other_wait');
-    const originInput = db.prepare('SELECT request_input_id FROM task_origin_links WHERE task_id = ?')
-      .get(task.id) as { request_input_id: string | null } | undefined;
-    const originalInputId = request?.inputId ?? originInput?.request_input_id;
+    const originalInputId = request?.inputId ?? new TaskOriginRepository().getRequestInputId(task.id, db);
     const originalRequestAt = origin
       ? (originalInputId ? getSessionInputById(origin, originalInputId)?.createdAtMs : undefined) ?? task.createdAt
       : undefined;
@@ -116,8 +115,7 @@ export async function retryTask(input: TaskRetryInput, deps: {
     if (request) {
       request = updatePersonalRequest(request, { state: 'queued', connectionWaitId: undefined,
         parameters: { ...request.parameters, taskRunId: run.id } });
-      db.prepare(`UPDATE personal_requests SET result_json = NULL, result_run_id = NULL, delivery_entry_id = NULL, notified_at = NULL,
-        delivery_attempts = 0, delivery_next_attempt_at = 0, delivery_error = NULL WHERE request_id = ?`).run(request.requestId);
+      resetPersonalRequestDeliveryState(request.requestId, db);
       if (readiness === 'reconnect') {
         const pending = waitForPersonalRequestConnection(request, run);
         return withWait(getConnectionWait(pending.connectionWaitId!)!, run);
@@ -149,7 +147,7 @@ export async function retryTask(input: TaskRetryInput, deps: {
       const status = queued ? 'queued' : run?.status ?? 'queued';
       return { taskId, requestId: result.requestId, runId: run?.id, status };
     }
-    if (!current || current.status === 'closed' || readCurrentTranscriptId(getSqliteDatabase(), wait.conversationId) !== wait.transcriptId) {
+    if (!current || current.status === 'closed' || new TaskConversationRepository().getActiveTranscriptId(wait.conversationId) !== wait.transcriptId) {
       return { ...result, status: 'changed' };
     }
     const active = deps.connectionRecovery.snapshot(wait.conversationId).wait;

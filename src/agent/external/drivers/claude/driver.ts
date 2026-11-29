@@ -13,6 +13,13 @@ import type {
 import { runProcessChecked } from '../../../../process/run-process.js';
 import { PLAN_MODE_INSTRUCTIONS } from '../../../session/interaction-policy-state.js';
 import {
+  buildThinkingCapabilitiesFromOptions,
+  createDeferred,
+  mapEffortToThinkingValue,
+  normalizeRateLimitWindow,
+  truncateExternalCommandDescription,
+} from '../../core/driver-primitives.js';
+import {
   buildNormalizedApplyPatchResult,
   buildNormalizedExecCommandResult,
   toWorkspaceRelativePath,
@@ -60,16 +67,6 @@ type PooledClaudeSession = {
   permissionMode: string;
 };
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
@@ -99,19 +96,13 @@ function parseClaudeModels(initResponse: ClaudeRecord): ExternalRuntimeModelOpti
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const label = text(item.displayName).trim() || text(item.label).trim() || id;
-    const effortLevels = Array.isArray(item.supportedEffortLevels)
-      ? item.supportedEffortLevels.map((v) => text(v).trim().toLowerCase()).filter(Boolean)
+    const normalizedEfforts = Array.isArray(item.supportedEffortLevels)
+      ? item.supportedEffortLevels
+          .map(mapEffortToThinkingValue)
+          .filter((v): v is NonNullable<typeof v> => v !== undefined)
       : [];
-    const allowed = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
-    const normalizedEfforts = effortLevels.filter((v) => allowed.has(v)) as ModelThinkingCapabilities['options'];
-    const thinking: ModelThinkingCapabilities = normalizedEfforts.length > 0
-      ? {
-          mode: 'levels',
-          options: normalizedEfforts,
-          initialValue: normalizedEfforts.includes('medium') ? 'medium' : normalizedEfforts[0]!,
-          supportsAdaptive: false,
-        }
-      : DEFAULT_CLAUDE_THINKING;
+    const thinking: ModelThinkingCapabilities =
+      buildThinkingCapabilitiesFromOptions(normalizedEfforts) ?? DEFAULT_CLAUDE_THINKING;
     const rawCtx = typeof item.contextWindow === 'number'
       ? item.contextWindow
       : typeof item.context_window === 'number'
@@ -138,10 +129,7 @@ function parseClaudeCommands(initResponse: ClaudeRecord): ExternalRuntimeCommand
     const name = rawName.trim().replace(/^\/+/, '');
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    const rawDesc = text(rec?.description).trim();
-    const description = rawDesc
-      ? (rawDesc.length > 160 ? `${rawDesc.slice(0, 159).trimEnd()}…` : rawDesc)
-      : undefined;
+    const description = truncateExternalCommandDescription(text(rec?.description));
     out.push({ name, ...(description ? { description } : {}), source: 'command' });
   }
   return out;
@@ -154,31 +142,17 @@ function parseClaudeRateLimits(usageResponse: ClaudeRecord): ExternalRuntimeRate
   for (const raw of rawLimits) {
     const item = claudeRecord(raw);
     if (!item) continue;
-    const rawPct = typeof item.utilization === 'number'
-      ? item.utilization
-      : typeof item.usedPercent === 'number'
-        ? item.usedPercent
-        : undefined;
-    if (rawPct === undefined || !Number.isFinite(rawPct)) continue;
-    const usedPercent = rawPct <= 1 && rawPct > 0 ? Math.round(rawPct * 100) : Math.round(rawPct);
-    const resetsRaw = item.resets_at ?? item.resetsAt;
-    let resetsAt: number | undefined;
-    if (typeof resetsRaw === 'number' && Number.isFinite(resetsRaw)) {
-      resetsAt = resetsRaw > 1e12 ? resetsRaw : resetsRaw * 1000;
-    } else if (typeof resetsRaw === 'string') {
-      const parsed = Date.parse(resetsRaw);
-      if (Number.isFinite(parsed)) resetsAt = parsed;
-    }
-    const windowDurationMins = typeof item.window_minutes === 'number'
-      ? item.window_minutes
-      : typeof item.windowDurationMins === 'number'
-        ? item.windowDurationMins
-        : undefined;
-    windows.push({
-      usedPercent: Math.max(0, Math.min(100, usedPercent)),
-      ...(windowDurationMins ? { windowDurationMins } : {}),
-      ...(resetsAt ? { resetsAt } : {}),
+    const normalized = normalizeRateLimitWindow({
+      utilization: typeof item.utilization === 'number' ? item.utilization : undefined,
+      usedPercent: typeof item.usedPercent === 'number' ? item.usedPercent : undefined,
+      windowDurationMins: typeof item.window_minutes === 'number'
+        ? item.window_minutes
+        : typeof item.windowDurationMins === 'number'
+          ? item.windowDurationMins
+          : undefined,
+      resetsAt: item.resets_at ?? item.resetsAt,
     });
+    if (normalized) windows.push(normalized);
   }
   if (windows.length === 0) return undefined;
   return {
@@ -371,7 +345,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
     let failed = false;
     let interruptSent = false;
 
-    const terminal = deferred<ClaudeRecord>();
+    const terminal = createDeferred<ClaudeRecord>();
     void terminal.promise.catch(() => {});
 
     // Track tool metadata so `tool_result` frames produce rich normalized xopc results.

@@ -10,6 +10,7 @@ import { createLogger } from '@xopcai/xopc/utils/logger.js';
 
 import { resolveFeishuAccount } from '../state/accounts.js';
 import { getFeishuBindingByMessageId, recordFeishuMessageBinding } from '../state/message-bindings.js';
+import type { FeishuApiClient } from '../transport/client/feishu-sdk-types.js';
 
 const log = createLogger('FeishuStreaming');
 
@@ -81,8 +82,8 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
       if (account.streaming !== true) {
         return null;
       }
-      let apiPromise: Promise<unknown> | null = null;
-      const getApi = async () => {
+      let apiPromise: Promise<FeishuApiClient> | null = null;
+      const getApi = async (): Promise<FeishuApiClient> => {
         apiPromise ??= import('../transport/client/client.js').then(({ createFeishuClient }) => createFeishuClient(account).api);
         return apiPromise;
       };
@@ -131,7 +132,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
         const outbound = await formatStreamText(text);
         if (cardId && preferCard) {
           cardSeq += 1;
-          const response = await ((await getApi()) as any).cardkit.v1.cardElement.content({
+          const response = await (await getApi()).cardkit.v1.cardElement.content({
             path: { card_id: cardId, element_id: cardElementId },
             data: {
               content: outbound,
@@ -141,7 +142,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
           });
           checkUpdate(response);
         } else {
-          const response = await ((await getApi()) as any).im.v1.message.update({
+          const response = await (await getApi()).im.v1.message.update({
             path: { message_id: messageId },
             data: { msg_type: 'text', content: JSON.stringify({ text: outbound }) },
           });
@@ -155,7 +156,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
         const id = cardId;
         cardId = undefined;
         try {
-          const api = (await getApi()) as any;
+          const api = await getApi();
           const sequence = ++cardSeq;
           await retryEdit(async () => {
             const result = await api.cardkit.v1.card.settings({
@@ -215,7 +216,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
 
           let created: unknown;
           try {
-            created = await ((await getApi()) as any).cardkit.v1.card.create({
+            created = await (await getApi()).cardkit.v1.card.create({
               data: { type: 'card_json', data: JSON.stringify(cardSpec) },
             });
           } catch (err) {
@@ -244,7 +245,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
 
           if (cardId) {
             const res = options.replyToMessageId
-              ? await ((await getApi()) as any).im.message.reply({
+              ? await (await getApi()).im.message.reply({
                   path: { message_id: options.replyToMessageId },
                   data: {
                     msg_type: 'interactive',
@@ -252,7 +253,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
                     ...(options.threadId ? { reply_in_thread: true } : {}),
                   },
                 })
-              : await ((await getApi()) as any).im.message.create({
+              : await (await getApi()).im.message.create({
                   params: { receive_id_type },
                   data: {
                     receive_id: options.chatId,
@@ -274,7 +275,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
         }
 
         const res = options.replyToMessageId
-          ? await ((await getApi()) as any).im.message.reply({
+          ? await (await getApi()).im.message.reply({
               path: { message_id: options.replyToMessageId },
               data: {
                 msg_type: 'text',
@@ -282,7 +283,7 @@ export function createFeishuStreamingAdapter(getConfig: () => Config): ChannelSt
                 ...(options.threadId ? { reply_in_thread: true } : {}),
               },
             })
-          : await ((await getApi()) as any).im.message.create({
+          : await (await getApi()).im.message.create({
               params: { receive_id_type },
               data: {
                 receive_id: options.chatId,

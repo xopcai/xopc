@@ -8,7 +8,7 @@ import { archiveSpaceTaskDelivery } from '../space/ingest.js';
 import { MEDIA_ARTIFACT_MAX_BYTES, resolveMediaBufferPath } from '../media/store.js';
 import { tryParseMediaUri } from '../media/uri.js';
 import { appendTranscriptEntry } from '../storage/sqlite/transcript-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { createLogger } from '../utils/logger.js';
 import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
@@ -69,29 +69,29 @@ export class TaskResultDeliveryService {
         if (row.status === 'pending') {
           const deliverables = await Promise.all(delivery.outcome.deliverables.map(materializedArtifact));
           const persisted = runSqliteWriteTransaction(db => {
-            const current = db.prepare('SELECT status FROM task_result_deliveries WHERE delivery_id = ?')
-              .get(row.delivery_id) as { status: string } | undefined;
-            if (current?.status !== 'pending') return current?.status === 'delivered';
-            const run = new TaskRunRepository().get(delivery.taskRunId);
-            const state = new TaskConversationRepository().getState(delivery.taskId);
-            const session = db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?')
-              .get(delivery.conversationId);
-            const task = db.prepare('SELECT resolution, latest_contract_version FROM tasks WHERE task_id = ?')
-              .get(delivery.taskId) as { resolution: string | null; latest_contract_version: number };
-            if (delivery.instructionSequence !== undefined && delivery.instructionSequence !== taskInstructionSequence(delivery.taskId) || !session || !run || !['succeeded', 'failed'].includes(run.status)
-              || (delivery.contractVersion !== undefined && delivery.contractVersion !== task.latest_contract_version)
+            const currentStatus = this.#repository.getStatus(row.delivery_id, db);
+            if (currentStatus !== 'pending') return currentStatus === 'delivered';
+            const runs = new TaskRunRepository();
+            const conversations = new TaskConversationRepository();
+            const tasks = new TaskRepository();
+            const run = runs.get(delivery.taskRunId);
+            const state = conversations.getState(delivery.taskId);
+            const hasSession = conversations.hasSessionRow(delivery.conversationId, db);
+            const task = tasks.getResolutionAndContractState(delivery.taskId, db);
+            if (delivery.instructionSequence !== undefined && delivery.instructionSequence !== taskInstructionSequence(delivery.taskId) || !hasSession || !task || !run || !['succeeded', 'failed'].includes(run.status)
+              || (delivery.contractVersion !== undefined && delivery.contractVersion !== task.latestContractVersion)
               || (task.resolution && task.resolution !== 'done')
-              || new TaskRunRepository().getLatestRoot(delivery.taskId)?.id !== run.id
+              || runs.getLatestRoot(delivery.taskId)?.id !== run.id
               || state?.assignmentEpoch !== delivery.assignmentEpoch
               || state.activeConversationId !== run.conversationId) {
-              db.prepare("UPDATE task_result_deliveries SET status = 'stale' WHERE delivery_id = ?").run(row.delivery_id);
+              this.#repository.markStale(row.delivery_id, db);
               return false;
             }
             const available = deliverables.filter(item => item.availability === 'available').length;
             const outcome = { ...delivery.outcome, deliverables,
               status: deliverables.length > 0 && available === 0 ? 'failed' as const : available < deliverables.length
                 ? 'partial' as const : delivery.outcome.status };
-            const currentTask = new TaskRepository().require(delivery.taskId);
+            const currentTask = tasks.require(delivery.taskId);
             const zh = resolveTaskLocale(currentTask) === 'zh';
             const statusText = zh
               ? `${delivery.taskTitle}：${outcome.status === 'failed' ? '请求未完成' : outcome.status === 'partial' ? '部分内容已完成'
@@ -112,9 +112,7 @@ export class TaskResultDeliveryService {
               role: 'custom', customType: TASK_RESULT_DELIVERY_TYPE, content, display: true,
               details, timestamp: Date.now(),
             }) : undefined;
-            db.prepare(`UPDATE task_result_deliveries SET status = 'delivered', payload_json = ?,
-              message_entry_id = ?, delivered_at = ? WHERE delivery_id = ?`)
-              .run(JSON.stringify({ ...delivery, outcome }), entry?.entry_id ?? null, Date.now(), row.delivery_id);
+            this.#repository.markDelivered(row.delivery_id, JSON.stringify({ ...delivery, outcome }), entry?.entry_id ?? null, Date.now(), db);
             archiveSpaceTaskDelivery(db, { ...delivery, outcome }, entry?.entry_id);
             if (deliverables.length && currentTask.phase === 'review') enqueueTaskChangedEvent(db, {
               taskId: currentTask.id, projectId: currentTask.projectId, version: currentTask.version,
@@ -123,20 +121,19 @@ export class TaskResultDeliveryService {
             return true;
           });
           if (!persisted) continue;
-          const saved = getSqliteDatabase().prepare('SELECT message_entry_id, delivered_at FROM task_result_deliveries WHERE delivery_id = ?').get(row.delivery_id);
-          if (saved?.message_entry_id && getPersonalAgentByConversation(delivery.conversationId)) {
+          const saved = this.#repository.getDeliveredRecord(row.delivery_id);
+          if (saved?.messageEntryId && getPersonalAgentByConversation(delivery.conversationId)) {
             recordPersonalPerformance({ phase: 'result_to_chat', conversationId: delivery.conversationId,
               taskId: delivery.taskId, runId: delivery.taskRunId, deliveryId: delivery.deliveryId,
               resultRevision: delivery.resultRevision, contractVersion: delivery.contractVersion,
               instructionSequence: delivery.instructionSequence, assignmentEpoch: delivery.assignmentEpoch,
-              durationMs: Math.max(0, Number(saved.delivered_at) - delivery.createdAt), status: 'success' });
+              durationMs: Math.max(0, Number(saved.deliveredAt) - delivery.createdAt), status: 'success' });
           }
         }
         // Persist first. An interrupted publish is retried without another transcript append.
         emitSessionTranscriptUpdate({ conversationId: delivery.conversationId });
         notify(delivery.conversationId, delivery.deliveryId);
-        getSqliteDatabase().prepare('UPDATE task_result_deliveries SET notified_at = ? WHERE delivery_id = ?')
-          .run(Date.now(), row.delivery_id);
+        this.#repository.markNotified(row.delivery_id, Date.now());
         delivered += 1;
         log.info({ conversationId: delivery.conversationId, taskId: delivery.taskId,
           deliveryId: delivery.deliveryId, durationMs: Date.now() - delivery.createdAt }, 'Task result delivered to main Chat');

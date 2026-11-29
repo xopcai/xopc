@@ -2,10 +2,9 @@ import { canAccessConnectorAccount } from '../connectors/account-access.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { getConnectorConnection, getConnectorInstallation } from '../storage/sqlite/connector-repository.js';
-import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
-import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskConversationRepository } from '../tasks/task-conversation-repository.js';
 import { TaskRunRepository } from '../tasks/task-run-repository.js';
+import { getCurrentPersonalTranscriptId } from './repository.js';
 import { getPersonalRequest, personalRequestForExecution, type PersonalRequest } from './request-repository.js';
 
 /** Pin one tool call to its worker assignment; an account grant cannot revive a superseded call. */
@@ -13,7 +12,7 @@ export function createPersonalRequestExecutionAuthorizer(conversationId: string,
   const conversations = new TaskConversationRepository();
   const runs = new TaskRunRepository();
   const expected = conversations.resolveActiveExecutionSession(conversationId);
-  const transcriptId = readCurrentTranscriptId(getSqliteDatabase(), conversationId);
+  const transcriptId = getCurrentPersonalTranscriptId(conversationId);
   const authorize = () => {
     const current = conversations.resolveActiveExecutionSession(conversationId);
     const state = request.taskId ? conversations.getState(request.taskId) : undefined;
@@ -30,7 +29,7 @@ export function createPersonalRequestExecutionAuthorizer(conversationId: string,
       || (request.parameters.taskRunId && request.parameters.taskRunId !== run.id)
       || currentRequest?.requestId !== request.requestId || currentRequest.taskId !== expected.taskId
       || (currentRequest.parameters.taskRunId && currentRequest.parameters.taskRunId !== run.id)
-      || readCurrentTranscriptId(getSqliteDatabase(), conversationId) !== transcriptId) {
+      || getCurrentPersonalTranscriptId(conversationId) !== transcriptId) {
       throw new Error('Personal request execution identity changed');
     }
     assertPersonalRequestAccountAccess(request);
@@ -44,7 +43,7 @@ export function assertPersonalRequestAccountAccess(request: PersonalRequest): vo
   const current = getPersonalRequest(request.requestId);
   if (!current || ['cancelled', 'completed', 'failed'].includes(current.state)) throw new Error('Personal request is no longer active');
   if (current.accountId !== request.accountId || current.connectorId !== request.connectorId || current.executorAgentId !== request.executorAgentId) throw new Error('Personal request execution identity changed');
-  if (readCurrentTranscriptId(getSqliteDatabase(), request.conversationId) !== request.transcriptId) throw new Error('SESSION_CHANGED');
+  if (getCurrentPersonalTranscriptId(request.conversationId) !== request.transcriptId) throw new Error('SESSION_CHANGED');
   const principal = connectorPrincipalForSession(request.conversationId);
   const account = request.accountId ? getConnectorAccount(request.accountId) : undefined;
   const connection = account?.currentConnectionId ? getConnectorConnection(account.currentConnectionId) : undefined;

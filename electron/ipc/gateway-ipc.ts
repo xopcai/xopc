@@ -1,0 +1,519 @@
+import { join } from 'node:path';
+
+import {
+  app,
+  dialog,
+  safeStorage,
+  session,
+  type BrowserWindow,
+  type IpcMain,
+  type IpcMainInvokeEvent,
+} from 'electron';
+
+import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
+import { DesktopEndpointHost } from '../computer/desktop-host.js';
+import {
+  ensureGatewayConfigForElectron,
+  getElectronUserPaths,
+} from '../ensure-gateway-config.js';
+import { assertGatewayCompatibility } from '../gateway-compatibility.js';
+import {
+  getGatewayConnection,
+  getGatewayCredential,
+  isCliBundlePresent,
+  registerEmbeddedGatewayRuntime,
+  registerGatewayConnection,
+   resolveCliEntry,
+  resolveGatewayStartupMode,
+  restartEmbeddedGatewayFromSavedConfig,
+  spawnGatewayProcess,
+  stopGatewayProcess,
+  stopGatewayProcessAndWait,
+  waitForGatewayReady,
+  type GatewayProcessOptions,
+} from '../gateway-process.js';
+import { discoverCloudCompanionTarget } from '../gateway/cloud-companion-discovery.js';
+import {
+  DesktopGatewaySettings,
+  type DesktopGatewaySettingsData,
+} from '../gateway/desktop-settings.js';
+import {
+  DesktopGatewayTransport,
+  type DesktopGatewayTarget,
+} from '../gateway/desktop-transport.js';
+import { localGatewayOrigin } from '../gateway/local-connection.js';
+import { RemoteGatewayUpstream } from '../gateway/remote-upstream.js';
+import { setSelectedDesktopGateway } from '../gateway/selected-gateway.js';
+import type { StartupProgressReporter } from '../startup-progress.js';
+import {
+  maybeAutoStartTunnel,
+  setEmbeddedGatewayCredentials,
+  startTunnelStatusPolling,
+  stopTunnelStatusPolling,
+} from '../tunnel-main.js';
+import { resetAllTerminals } from './terminal-ipc.js';
+import {
+  assertGatewayCredentialRenderer,
+  assertTrustedRenderer,
+  setTrustedDesktopOrigin,
+} from './trusted-renderer.js';
+
+export function shouldEmbedGateway(): boolean {
+  if (process.env['ELECTRON_RENDERER_URL']) return false;
+  const force = process.env['ELECTRON_EMBED_GATEWAY'] === '1';
+  return app.isPackaged || force;
+}
+
+export function proxyUrlFromElectronSpec(spec: string): string | undefined {
+  for (const entry of spec.split(';')) {
+    const match = entry.trim().match(/^(?:PROXY|HTTPS?)\s+(.+)$/i);
+    if (!match?.[1]) continue;
+    try {
+      const url = new URL(`http://${match[1].trim()}`);
+      if (!url.hostname || !url.port) continue;
+      return url.toString();
+    } catch {
+      // Try the next proxy returned by Chromium.
+    }
+  }
+  return undefined;
+}
+
+async function resolveVoiceModelProxyUrl(): Promise<string | undefined> {
+  if (
+    process.env.HTTPS_PROXY
+    || process.env.https_proxy
+    || process.env.HTTP_PROXY
+    || process.env.http_proxy
+  ) {
+    return undefined;
+  }
+  try {
+    const spec = await session.defaultSession.resolveProxy('https://huggingface.co');
+    return proxyUrlFromElectronSpec(spec);
+  } catch {
+    return undefined;
+  }
+}
+
+export interface DesktopGatewayCoordinatorDeps {
+  getMainWindow: () => BrowserWindow | null;
+  getPetWindow: () => BrowserWindow | null;
+  assertMainRenderer: (event: IpcMainInvokeEvent) => void;
+  loadMainWindowUrl: (win: BrowserWindow, href: string) => Promise<void>;
+}
+
+export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorDeps) {
+  let desktopTransport: DesktopGatewayTransport | undefined;
+  let desktopSettings!: DesktopGatewaySettings;
+  let desktopGatewayData: DesktopGatewaySettingsData | undefined;
+  let activeGateway: DesktopGatewayTarget | undefined;
+  let desktopEndpointHost: DesktopEndpointHost | undefined;
+  let gatewayConnectionError: string | undefined;
+  let gatewaySwitching = false;
+  let gatewayRevision = 0;
+  let gatewayExitedUnexpectedly = false;
+  const desktopFileRoots: string[] = [];
+
+  async function initializeDesktopGateway(): Promise<void> {
+    if (desktopTransport) return;
+    desktopSettings = new DesktopGatewaySettings(
+      join(app.getPath('userData'), 'desktop-gateway.json'),
+      {
+        encrypt: async (value) => {
+          if (!(await safeStorage.isAsyncEncryptionAvailable())) {
+            throw new Error('Gateway credentials require the OS keychain');
+          }
+          return safeStorage.encryptStringAsync(value);
+        },
+        decrypt: async (value) => (await safeStorage.decryptStringAsync(value)).result,
+      },
+    );
+    desktopGatewayData = await desktopSettings.read();
+    desktopFileRoots.push(app.getPath('userData'), getElectronUserPaths().workspacePath);
+    const assets = app.isPackaged
+      ? join(process.resourcesPath, 'app.asar.unpacked/dist/gateway/static/root')
+      : join(import.meta.dirname, '../../dist/gateway/static/root');
+    desktopTransport = new DesktopGatewayTransport(assets);
+    await desktopTransport.start(desktopGatewayData.uiPort);
+    desktopGatewayData = {
+      ...desktopGatewayData,
+      uiPort: Number(new URL(desktopTransport.origin).port),
+    };
+    await desktopSettings.write(desktopGatewayData);
+    setTrustedDesktopOrigin(desktopTransport.origin);
+  }
+
+  function ensureEndpointHost(): DesktopEndpointHost {
+    if (!desktopEndpointHost) {
+      desktopEndpointHost = new DesktopEndpointHost({
+        connection: () => activeGateway,
+        window: deps.getMainWindow,
+      });
+    }
+    return desktopEndpointHost;
+  }
+
+  async function resolveLocalWindowLoad(
+    reportProgress: StartupProgressReporter = () => {},
+  ): Promise<{ kind: 'url'; href: string; openDevTools: boolean } | { kind: 'file'; path: string }> {
+    const devUrl = process.env['ELECTRON_RENDERER_URL'];
+    if (devUrl) {
+      return { kind: 'url', href: devUrl, openDevTools: true };
+    }
+
+    if (shouldEmbedGateway()) {
+      reportProgress({ phase: 'preparing-workspace' });
+      const paths = getElectronUserPaths();
+      const { port, token, bind, bindHost } = await ensureGatewayConfigForElectron(paths);
+      if (
+        !getGatewayConnection()
+        || getGatewayConnection()!.port !== port
+        || getGatewayConnection()!.token !== token
+      ) {
+        registerGatewayConnection({ port, token });
+      }
+      // Browser-extension artifacts and the Native Messaging enrollment host are
+      // installed/repaired inside the gateway subprocess (see
+      // gateway/service.ts -> ensureBrowserExtensionOnStartup). Main does not import src/.
+      try {
+        const proxyUrl = await resolveVoiceModelProxyUrl();
+        const spawnOpts: GatewayProcessOptions = {
+          configPath: paths.configPath,
+          workspacePath: paths.workspacePath,
+          port,
+          bind,
+          ...(proxyUrl ? { proxyUrl } : {}),
+          onUnexpectedExit: (code, signal) => {
+            gatewayExitedUnexpectedly = true;
+            console.error(`[main] Gateway recovery failed: code=${code}, signal=${signal}`);
+
+            const mainWindow = deps.getMainWindow();
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('gateway:exited', { code, signal });
+            } else {
+              void dialog.showErrorBox(
+                'xopc stopped',
+                `The local service stopped (exit code: ${code ?? 'unknown'}, signal: ${signal ?? 'none'}).\n\n` +
+                  'Restart the application.',
+              );
+            }
+          },
+        };
+        reportProgress({ phase: 'checking-core' });
+        const startupMode = await resolveGatewayStartupMode({ port, token, bindHost });
+        if (startupMode === 'spawn') {
+          reportProgress({ phase: 'starting-core' });
+          if (!isCliBundlePresent()) {
+            throw new Error(`Embedded gateway bundle is missing: ${resolveCliEntry()}`);
+          }
+          const child = spawnGatewayProcess(spawnOpts);
+          reportProgress({ phase: 'connecting-assistant' });
+          const readyPort = await waitForGatewayReady(port, token, child);
+          registerEmbeddedGatewayRuntime(
+            { ...spawnOpts, port: readyPort, authToken: token },
+            child,
+          );
+        } else {
+          registerGatewayConnection({ port, token });
+        }
+        setEmbeddedGatewayCredentials(port, token);
+        void maybeAutoStartTunnel();
+        startTunnelStatusPolling();
+        reportProgress({ phase: 'opening-workspace' });
+        const u = new URL(`${localGatewayOrigin({ port })}/`);
+        u.hash = '#/chat';
+        return { kind: 'url', href: u.toString(), openDevTools: false };
+      } catch (e) {
+        stopGatewayProcess();
+        throw e;
+      }
+    }
+
+    return { kind: 'file', path: join(import.meta.dirname, '../renderer/index.html') };
+  }
+
+  async function selectDesktopGateway(
+    data: DesktopGatewaySettingsData,
+    reportProgress: StartupProgressReporter = () => {},
+  ): Promise<void> {
+    let target: DesktopGatewayTarget;
+    let localRoots: string[] | undefined;
+    if (data.mode === 'remote') {
+      const remote = await desktopSettings.remote(data);
+      const upstream = new RemoteGatewayUpstream({
+        ...remote,
+        transport: remote.origin.startsWith('https:') ? 'direct' : 'ssh',
+        identity: data.remote?.identity,
+      });
+      try {
+        const identity = await upstream.authenticate();
+        await assertGatewayCompatibility(remote);
+        data = { ...data, remote: { ...data.remote!, identity } };
+      } finally {
+        upstream.close();
+      }
+      target = { ...remote, scope: remote.origin };
+    } else {
+      await resolveLocalWindowLoad(reportProgress);
+      if (!getGatewayConnection()) {
+        const config = await ensureGatewayConfigForElectron(getElectronUserPaths());
+        registerGatewayConnection({ port: config.port, token: config.token });
+      }
+      const local = getGatewayConnection();
+      if (!local) throw new Error('Local Gateway is unavailable');
+      localRoots = (await ensureGatewayConfigForElectron(getElectronUserPaths())).fileIpcRoots;
+      target = { origin: localGatewayOrigin(local), token: local.token, scope: 'local' };
+    }
+    // Stop every native invocation and old realtime connection before changing authority.
+    await desktopEndpointHost?.close();
+    if (data.mode === 'remote') {
+      stopTunnelStatusPolling();
+      await stopGatewayProcessAndWait();
+    }
+    if (localRoots) desktopFileRoots.splice(0, desktopFileRoots.length, ...localRoots);
+    resetAllTerminals();
+    desktopTransport!.select(target);
+    activeGateway = target;
+    setSelectedDesktopGateway(target);
+    desktopGatewayData = data;
+    gatewayRevision += 1;
+    await desktopSettings.write(data);
+    desktopEndpointHost = new DesktopEndpointHost({
+      connection: () => activeGateway,
+      window: deps.getMainWindow,
+    });
+    void desktopEndpointHost.start();
+    gatewayConnectionError = undefined;
+  }
+
+  async function resolveWindowLoad(
+    reportProgress: StartupProgressReporter = () => {},
+  ): Promise<{ kind: 'url'; href: string; openDevTools: boolean }> {
+    await initializeDesktopGateway();
+    if (!activeGateway) {
+      try {
+        await selectDesktopGateway(desktopGatewayData!, reportProgress);
+      } catch (error) {
+        if (desktopGatewayData?.mode !== 'remote') throw error;
+        gatewayConnectionError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    return {
+      kind: 'url',
+      href: desktopTransport!.origin + '/?gateway=' + gatewayRevision + '#/chat',
+      openDevTools: false,
+    };
+  }
+
+  function scheduleMainWindowReload(): void {
+    setTimeout(() => {
+      const mainWindow = deps.getMainWindow();
+      if (mainWindow && !mainWindow.isDestroyed() && desktopTransport) {
+        void deps.loadMainWindowUrl(
+          mainWindow,
+          desktopTransport.origin + '/?gateway=' + gatewayRevision + '#/chat',
+        );
+      }
+    }, 100);
+  }
+
+  function registerGatewayIpc(ipcMain: IpcMain): void {
+    ipcMain.handle('gateway:restart', async (event) => {
+      assertTrustedRenderer(event);
+      if (!shouldEmbedGateway() || desktopGatewayData?.mode === 'remote') {
+        return { ok: false, message: 'The selected Gateway is managed on its server.' };
+      }
+      try {
+        const paths = getElectronUserPaths();
+        const { port, token } = await restartEmbeddedGatewayFromSavedConfig({
+          configPath: paths.configPath,
+          workspacePath: paths.workspacePath,
+          resolveCredentials: () => ensureGatewayConfigForElectron(paths),
+        });
+        setEmbeddedGatewayCredentials(port, token);
+        await desktopEndpointHost?.close();
+        activeGateway = { origin: localGatewayOrigin({ port }), token, scope: 'local' };
+        setSelectedDesktopGateway(activeGateway);
+        desktopTransport?.select(activeGateway);
+        desktopEndpointHost = new DesktopEndpointHost({
+          connection: () => activeGateway,
+          window: deps.getMainWindow,
+        });
+        void desktopEndpointHost.start();
+        return { ok: true, token: desktopTransport?.credential ?? token, port };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { ok: false, message };
+      }
+    });
+
+    ipcMain.handle('gateway:connection', (event) => {
+      deps.assertMainRenderer(event);
+      return {
+        mode: desktopGatewayData?.mode ?? 'local',
+        origin: activeGateway?.origin,
+        remoteOrigin: desktopGatewayData?.remote?.origin ?? '',
+        hasCredential: !!desktopGatewayData?.remote,
+        endpointConnected: desktopEndpointHost?.snapshot().connected ?? false,
+        error: gatewayConnectionError,
+      };
+    });
+
+    ipcMain.handle('gateway:switch', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      if (gatewaySwitching) return { ok: false, error: 'Gateway switch already in progress' };
+      gatewaySwitching = true;
+      try {
+        const value = input as { mode?: unknown; origin?: unknown; credential?: unknown };
+        if (
+          !value
+          || !['local', 'remote'].includes(String(value.mode))
+          || Object.keys(value).some((key) => !['mode', 'origin', 'credential'].includes(key))
+        ) {
+          throw new Error('Invalid Gateway configuration');
+        }
+        if (
+          value.mode === 'remote'
+          && (typeof value.origin !== 'string'
+            || (value.credential !== undefined && typeof value.credential !== 'string'))
+        ) {
+          throw new Error('Invalid Gateway configuration');
+        }
+        const next =
+          value.mode === 'local'
+            ? { ...(await desktopSettings.read()), mode: 'local' as const }
+            : await desktopSettings.configure(
+                value.origin as string,
+                value.credential as string | undefined,
+              );
+        await selectDesktopGateway(next);
+        // Reload this same window to discard old Gateway caches and transient UI state.
+        scheduleMainWindowReload();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        gatewaySwitching = false;
+      }
+    });
+
+    ipcMain.handle('gateway:get-credential', (event) => {
+      let devRendererOrigin: string | undefined;
+      const devUrl = process.env['ELECTRON_RENDERER_URL'];
+      if (devUrl) {
+        try {
+          devRendererOrigin = new URL(devUrl).origin;
+        } catch {
+          devRendererOrigin = undefined;
+        }
+      }
+      assertGatewayCredentialRenderer(event, {
+        mainWindow: deps.getMainWindow(),
+        petWindow: deps.getPetWindow(),
+        expectedOrigins: [desktopTransport?.origin, devRendererOrigin],
+      });
+      return desktopTransport?.credential ?? getGatewayCredential();
+    });
+
+    ipcMain.handle('gateway:discover-cloud', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      try {
+        const value = (input && typeof input === 'object' ? input : {}) as {
+          platformUrl?: unknown;
+        };
+        if (value.platformUrl !== undefined && typeof value.platformUrl !== 'string') {
+          throw new Error('Invalid platform URL');
+        }
+        const platformUrl =
+          typeof value.platformUrl === 'string' ? value.platformUrl : undefined;
+        const discovery = await discoverCloudCompanionTarget({
+          ...(platformUrl !== undefined ? { platformUrl } : {}),
+          resolveSavedCloudToken: async () =>
+            (await getProviderAuthService().resolveApiKey('xopc-cloud')) ?? undefined,
+        });
+        return { ok: true as const, discovery };
+      } catch (error) {
+        return {
+          ok: false as const,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    });
+
+    ipcMain.handle('gateway:connect-cloud', async (event, input: unknown) => {
+      deps.assertMainRenderer(event);
+      if (gatewaySwitching) {
+        return { ok: false as const, error: 'Gateway switch already in progress' };
+      }
+      gatewaySwitching = true;
+      try {
+        const value = (input && typeof input === 'object' ? input : {}) as {
+          platformUrl?: unknown;
+          credential?: unknown;
+        };
+        if (value.platformUrl !== undefined && typeof value.platformUrl !== 'string') {
+          throw new Error('Invalid platform URL');
+        }
+        if (value.credential !== undefined && typeof value.credential !== 'string') {
+          throw new Error('Invalid Gateway credential');
+        }
+        const platformUrl =
+          typeof value.platformUrl === 'string' ? value.platformUrl : undefined;
+        const explicitToken =
+          typeof value.credential === 'string' ? value.credential.trim() : undefined;
+        const discovery = await discoverCloudCompanionTarget({
+          ...(platformUrl !== undefined ? { platformUrl } : {}),
+          resolveSavedCloudToken: async () =>
+            (await getProviderAuthService().resolveApiKey('xopc-cloud')) ?? undefined,
+        });
+        if (!discovery.managedRuntime || !discovery.brainOrigin) {
+          return {
+            ok: false as const,
+            code: 'MANAGED_RUNTIME_UNAVAILABLE' as const,
+            error: 'This XOPC Platform does not advertise a managed Cloud Brain runtime',
+          };
+        }
+        const savedToken =
+          explicitToken
+          || (await getProviderAuthService().resolveApiKey('xopc-cloud'))?.trim();
+        if (!savedToken) {
+          return {
+            ok: false as const,
+            code: 'AUTH_REQUIRED' as const,
+            consoleLoginUrl: discovery.consoleLoginUrl,
+            error: 'Sign in to XOPC Cloud or enter an access token first',
+          };
+        }
+        const next = await desktopSettings.configure(discovery.brainOrigin, savedToken);
+        await selectDesktopGateway(next);
+        scheduleMainWindowReload();
+        return {
+          ok: true as const,
+          brainOrigin: discovery.brainOrigin,
+          displayName: discovery.displayName,
+        };
+      } catch (error) {
+        return {
+          ok: false as const,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      } finally {
+        gatewaySwitching = false;
+      }
+    });
+  }
+
+  return {
+    initializeDesktopGateway,
+    ensureEndpointHost,
+    resolveWindowLoad,
+    getActiveGateway: () => activeGateway,
+    getDesktopEndpointHost: () => desktopEndpointHost,
+    getDesktopFileRoots: () => desktopFileRoots,
+    hasGatewayExitedUnexpectedly: () => gatewayExitedUnexpectedly,
+    registerGatewayIpc,
+    closeEndpointHost: () => desktopEndpointHost?.close(),
+    closeTransport: () => desktopTransport?.close(),
+  };
+}

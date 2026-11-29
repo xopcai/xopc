@@ -12,6 +12,13 @@ import { resolveUserPath } from '../../../agent-scope.js';
 import { PLAN_MODE_INSTRUCTIONS, type SessionInteractionPolicy } from '../../../session/interaction-policy-state.js';
 import { normalizeThinkLevel } from '../../../transcript/thinking-types.js';
 import { formatFileAttachmentsContext } from '../../attachments.js';
+import {
+  buildThinkingCapabilitiesFromOptions,
+  mapEffortToThinkingValue,
+  normalizeRateLimitWindow,
+  truncateExternalCommandDescription,
+  waitWithAbort,
+} from '../../core/driver-primitives.js';
 import { projectMcpServersForCodex } from '../../mcp-bridge.js';
 import {
   buildNormalizedApplyPatchResult,
@@ -64,23 +71,6 @@ function buildActiveWriterErrorMessage(threadId: string): string {
   return `Codex thread ${threadId} already has an active writer in another process (such as Codex Desktop, an IDE extension, or another Codex CLI session). Close the other Codex session or retry in a moment.`;
 }
 
-async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return;
-  signal?.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new Error('Aborted'));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    timer.unref?.();
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
 async function resumeCodexThreadWithRetry(params: {
   server: CodexAppServer;
   conversationId: string;
@@ -114,19 +104,6 @@ async function resumeCodexThreadWithRetry(params: {
   throw lastError;
 }
 
-const CODEX_THINKING_ORDER: ReadonlyArray<ModelThinkingValue> = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-
-function mapCodexEffortToThinkingValue(raw: unknown): ModelThinkingValue | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim().toLowerCase();
-  if (trimmed === 'none' || trimmed === 'off') return 'off';
-  const normalized = normalizeThinkLevel(trimmed);
-  if (normalized && CODEX_THINKING_ORDER.includes(normalized as ModelThinkingValue)) {
-    return normalized as ModelThinkingValue;
-  }
-  return undefined;
-}
-
 function resolveCodexEffort(
   level: ModelThinkingValue | undefined,
   model: ExternalRuntimeModelOption | undefined,
@@ -144,31 +121,10 @@ function parseCodexModelThinking(item: CodexRecord): ModelThinkingCapabilities |
   const options: ModelThinkingValue[] = [];
   for (const rawEntry of rawEfforts) {
     const entry = record(rawEntry);
-    const mapped = mapCodexEffortToThinkingValue(entry?.reasoningEffort ?? rawEntry);
+    const mapped = mapEffortToThinkingValue(entry?.reasoningEffort ?? rawEntry);
     if (mapped && !options.includes(mapped)) options.push(mapped);
   }
-  if (options.length === 0) return undefined;
-  options.sort((a, b) => CODEX_THINKING_ORDER.indexOf(a) - CODEX_THINKING_ORDER.indexOf(b));
-  const defaultVal = mapCodexEffortToThinkingValue(item.defaultReasoningEffort);
-  const initialValue = (defaultVal && options.includes(defaultVal))
-    ? defaultVal
-    : options.includes('medium')
-      ? 'medium'
-      : options[0]!;
-  if (options.length === 1) {
-    return {
-      mode: options[0] === 'off' ? 'none' : 'fixed',
-      options,
-      initialValue,
-      supportsAdaptive: false,
-    };
-  }
-  return {
-    mode: 'levels',
-    options,
-    initialValue,
-    supportsAdaptive: false,
-  };
+  return buildThinkingCapabilitiesFromOptions(options, mapEffortToThinkingValue(item.defaultReasoningEffort));
 }
 
 function parseCodexServiceTiers(item: CodexRecord): ExternalRuntimeServiceTier[] | undefined {
@@ -195,16 +151,12 @@ function parseCodexServiceTiers(item: CodexRecord): ExternalRuntimeServiceTier[]
 
 function parseCodexRateLimitWindow(raw: unknown): ExternalRuntimeRateLimitWindow | undefined {
   const rec = record(raw);
-  if (!rec || typeof rec.usedPercent !== 'number' || !Number.isFinite(rec.usedPercent)) return undefined;
-  return {
-    usedPercent: Math.max(0, Math.min(100, Math.round(rec.usedPercent))),
-    ...(typeof rec.windowDurationMins === 'number' && Number.isFinite(rec.windowDurationMins)
-      ? { windowDurationMins: rec.windowDurationMins }
-      : {}),
-    ...(typeof rec.resetsAt === 'number' && Number.isFinite(rec.resetsAt)
-      ? { resetsAt: rec.resetsAt > 1e12 ? rec.resetsAt : rec.resetsAt * 1000 }
-      : {}),
-  };
+  if (!rec || typeof rec.usedPercent !== 'number') return undefined;
+  return normalizeRateLimitWindow({
+    usedPercent: rec.usedPercent,
+    windowDurationMins: typeof rec.windowDurationMins === 'number' ? rec.windowDurationMins : undefined,
+    resetsAt: rec.resetsAt,
+  });
 }
 
 function parseCodexRateLimits(raw: CodexRecord): ExternalRuntimeRateLimits | undefined {
@@ -238,9 +190,7 @@ function parseCodexSkills(raw: CodexRecord): ExternalRuntimeCommand[] {
       const rawDescription =
         text(iface?.shortDescription).trim()
         || text(skill.description).trim();
-      const description = rawDescription
-        ? (rawDescription.length > 160 ? `${rawDescription.slice(0, 159).trimEnd()}…` : rawDescription)
-        : undefined;
+      const description = truncateExternalCommandDescription(rawDescription);
       out.push({ name, ...(description ? { description } : {}), source: 'skill' });
     }
   }

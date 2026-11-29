@@ -79,9 +79,13 @@ describe('default model config', () => {
             autoProviderFallback: false,
           },
         },
+        skills: { mode: 'selected', include: [] },
+        tools: {},
+        runtime: {},
       },
       agents: [{
           id: 'main',
+          enabled: true,
           models: { imageUnderstanding: null, imageGeneration: null },
       }],
     });

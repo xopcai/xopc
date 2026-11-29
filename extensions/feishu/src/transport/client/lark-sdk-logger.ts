@@ -1,8 +1,10 @@
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 import type { Logger } from 'pino';
 
-function normalizeLarkLogArgs(args: any[]): { parts: any[]; err?: Error } {
-  const raw: any = args.length === 1 ? args[0] : args;
+import type { FeishuSdkLogger } from './feishu-sdk-types.js';
+
+function normalizeLarkLogArgs(args: unknown[]): { parts: unknown[]; err?: Error } {
+  const raw: unknown = args.length === 1 ? args[0] : args;
   if (Array.isArray(raw)) {
     const errIdx = raw.findIndex((x) => x instanceof Error);
     if (errIdx >= 0) {
@@ -15,7 +17,7 @@ function normalizeLarkLogArgs(args: any[]): { parts: any[]; err?: Error } {
   return { parts: [raw] };
 }
 
-function stringifyParts(parts: any[]): { text: string; hasLongLines: boolean } {
+function stringifyParts(parts: unknown[]): { text: string; hasLongLines: boolean } {
   const mapped = parts.map((p) => {
     if (typeof p === 'string') return p;
     if (p instanceof Error) return p.message;
@@ -43,22 +45,16 @@ function linePreview(text: string, max = 240): string {
  * The SDK wraps calls like `this.logger.info('a', 'b')` into `LoggerProxy.info` which forwards a *single* array
  * argument to the underlying logger — which is why the default output looks like: `[info]: [ 'a', 'b' ]`.
  */
-export function createFeishuLarkSdkPinoLogger(accountId: string): {
-  error: (...msg: any[]) => void;
-  warn: (...msg: any[]) => void;
-  info: (...msg: any[]) => void;
-  debug: (...msg: any[]) => void;
-  trace: (...msg: any[]) => void;
-} {
+export function createFeishuLarkSdkPinoLogger(accountId: string): FeishuSdkLogger {
   const log: Logger = createLogger('FeishuLarkSDK') as unknown as Logger;
 
-  const write = (level: 'error' | 'warn' | 'info' | 'debug' | 'trace', args: any[]) => {
+  const write = (level: 'error' | 'warn' | 'info' | 'debug' | 'trace', args: unknown[]) => {
     const { parts, err } = normalizeLarkLogArgs(args);
     const { text, hasLongLines } = stringifyParts(parts);
     if (!text && !err) return;
 
     if (err) {
-      (log as any)[level](
+      log[level](
         { err, accountId, linePreview: text ? linePreview(text) : undefined, component: 'lark-sdk' },
         text || err.message,
       );
@@ -66,7 +62,6 @@ export function createFeishuLarkSdkPinoLogger(accountId: string): {
     }
 
     if (level === 'info' && (text === 'client ready' || /^\[ws\]\s*ws client ready$/.test(text))) {
-      // `Client` logs "client ready" and WSClient logs "[ws] ws client ready" — both mean the client stack is up.
       log.info({ accountId, component: 'lark-sdk', lark: 'api+ws' }, 'Lark SDK is ready (HTTP client + websocket)');
       return;
     }
@@ -82,7 +77,7 @@ export function createFeishuLarkSdkPinoLogger(accountId: string): {
       return;
     }
 
-    (log as any)[level]({ accountId, component: 'lark-sdk', linePreview: linePreview(text) }, text);
+    log[level]({ accountId, component: 'lark-sdk', linePreview: linePreview(text) }, text);
   };
 
   return {

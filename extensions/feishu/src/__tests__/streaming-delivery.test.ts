@@ -9,7 +9,7 @@ vi.mock('../transport/client/client.js', () => ({ createFeishuClient }));
 
 const config = {
   channels: { feishu: { enabled: true, accounts: { default: { appId: 'fixture', appSecret: 'fixture', streaming: true } } } },
-} as Config;
+} as unknown as Config;
 
 describe('Feishu streaming delivery', () => {
   afterEach(() => {

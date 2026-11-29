@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { ActorRefSchema, taskCheckId } from '@xopcai/gateway-contract';
 import type {
@@ -819,6 +820,90 @@ export class TaskRunRepository {
          AND status IN (${placeholders})`,
     ).get(principalId, ...ACTIVE_RUN_STATUSES) as { count: number };
     return row.count;
+  }
+
+  findActiveContinuingGoalRunId(
+    taskId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): string | undefined {
+    const row = db.prepare(
+      `SELECT run.run_id FROM task_runs run
+       JOIN home_followup_steps s ON s.task_id = run.task_id
+       JOIN home_followups g ON g.id = s.followup_id
+       WHERE (g.root_task_id = ? OR g.id = (SELECT followup_id FROM home_followup_steps WHERE task_id = ?))
+         AND run.parent_run_id IS NULL
+         AND run.status IN ('queued', 'running', 'waiting', 'verifying')
+       LIMIT 1`,
+    ).get(taskId, taskId) as { run_id: string } | undefined;
+    return row?.run_id;
+  }
+
+  listActiveDependencyWaitIds(
+    dependencyTaskId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): string[] {
+    const rows = db.prepare(
+      `SELECT wait_id FROM task_waits WHERE status = 'active' AND kind = 'dependency'
+       AND json_extract(condition_json, '$.dependsOnTaskId') = ?`,
+    ).all(dependencyTaskId) as Array<{ wait_id: string }>;
+    return rows.map((row) => row.wait_id);
+  }
+
+  listDueTimerWaitIds(
+    now: number,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): string[] {
+    const rows = db.prepare(
+      `SELECT wait_id FROM task_waits WHERE status = 'active'
+       AND kind IN ('scheduled_time', 'retry_backoff') AND resume_at <= ?`,
+    ).all(now) as Array<{ wait_id: string }>;
+    return rows.map((row) => row.wait_id);
+  }
+
+  getLatestRootSummary(
+    taskId: string,
+    options?: { contractVersion?: number },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): { runId: string; status: TaskRunStatus; conversationId: string | null } | undefined {
+    const row = (options?.contractVersion !== undefined
+      ? db.prepare(
+        `SELECT run_id, status, conversation_id FROM task_runs
+         WHERE task_id = ? AND contract_version = ? AND parent_run_id IS NULL
+         ORDER BY queued_at DESC, rowid DESC LIMIT 1`,
+      ).get(taskId, options.contractVersion)
+      : db.prepare(
+        `SELECT run_id, status, conversation_id FROM task_runs
+         WHERE task_id = ? AND parent_run_id IS NULL
+         ORDER BY queued_at DESC, rowid DESC LIMIT 1`,
+      ).get(taskId)) as { run_id: string; status: TaskRunStatus; conversation_id: string | null } | undefined;
+    return row
+      ? { runId: row.run_id, status: row.status, conversationId: row.conversation_id }
+      : undefined;
+  }
+
+  getFirstRootRunId(
+    taskId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): string | undefined {
+    const row = db.prepare(
+      `SELECT run_id FROM task_runs
+       WHERE task_id = ? AND parent_run_id IS NULL
+       ORDER BY queued_at, rowid LIMIT 1`,
+    ).get(taskId) as { run_id: string } | undefined;
+    return row?.run_id;
+  }
+
+  findRunIdForConnectionWait(
+    taskId: string | undefined,
+    connectionWaitId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): string | undefined {
+    const row = db.prepare(
+      `SELECT task_run_id FROM task_waits
+       WHERE task_id = ? AND json_extract(condition_json, '$.connectionWaitId') = ?
+       LIMIT 1`,
+    ).get(taskId ?? null, connectionWaitId) as { task_run_id: string | null } | undefined;
+    return row?.task_run_id ?? undefined;
   }
 
   private appendEvent(

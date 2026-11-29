@@ -34,7 +34,7 @@ export async function sendFeishuPairingPromptIfNeeded(params: {
       senderIdLine: `Your Feishu sender id: ${senderId}`,
       meta: senderName ? { displayName: senderName } : undefined,
       sendPairingReply: async (text) => {
-        await (api as any).im.message.reply({
+        await api.im.message.reply({
           path: { message_id: messageId },
           data: {
             msg_type: 'text',

@@ -286,7 +286,7 @@ async function configureFeishu(config: Config): Promise<Config> {
     dmPolicy,
     groupPolicy,
     allowFrom: mergedAllowFrom,
-    groupAllowFrom: groupAllowFrom ?? (existing?.groupAllowFrom as any) ?? [],
+    groupAllowFrom: groupAllowFrom ?? existing?.groupAllowFrom ?? [],
     requireMention,
     renderMode,
     streaming,

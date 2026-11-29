@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 
 import type { TaskAllocation, SpecialistTaskRequirements } from '@xopcai/gateway-contract';
 
@@ -70,5 +71,149 @@ export class TaskAllocationRepository {
     enqueueTaskChangedEvent(db, { taskId, version: task.version, projectId: task.project_id ?? undefined,
       changedFields: ['delegateAgentId', 'attention'], source: 'runtime' });
     afterSqliteCommit(() => emitSessionTranscriptUpdate({ conversationId: row.origin_conversation_id }));
+  }
+
+  resetForReallocation(
+    taskId: string,
+    taskVersion: number,
+    options?: { requirements?: Record<string, unknown>; now?: number },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    const now = options?.now ?? Date.now();
+    if (options?.requirements !== undefined) {
+      db.prepare(
+        `UPDATE task_allocations SET id = ?, status = 'pending', attempts = 0, selected_agent_id = NULL,
+           requirements_json = ?, lease_token = NULL, lease_expires_at = NULL, selection_reason = NULL,
+           reason_code = NULL, task_version = ?, next_attempt_at = ?, updated_at = ? WHERE task_id = ?`,
+      ).run(randomUUID(), JSON.stringify(options.requirements), taskVersion, now, now, taskId);
+      return;
+    }
+    db.prepare(
+      `UPDATE task_allocations SET id = ?, status = 'pending', attempts = 0, selected_agent_id = NULL,
+         lease_token = NULL, lease_expires_at = NULL, selection_reason = NULL, reason_code = NULL,
+         task_version = ?, next_attempt_at = ?, updated_at = ? WHERE task_id = ?`,
+    ).run(randomUUID(), taskVersion, now, now, taskId);
+  }
+
+  resetPendingWithRequirements(
+    taskId: string,
+    taskVersion: number,
+    requirements: Record<string, unknown>,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `UPDATE task_allocations SET status = 'pending', attempts = 0, reason_code = NULL,
+         requirements_json = ?, task_version = ?, lease_token = NULL, lease_expires_at = NULL,
+         next_attempt_at = ?, updated_at = ? WHERE task_id = ?`,
+    ).run(JSON.stringify(requirements), taskVersion, now, now, taskId);
+  }
+
+  retryAllocation(
+    taskId: string,
+    taskVersion: number,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      "UPDATE task_allocations SET status = 'pending', attempts = 0, reason_code = NULL, task_version = ?, next_attempt_at = ?, updated_at = ? WHERE task_id = ?",
+    ).run(taskVersion, now, now, taskId);
+  }
+
+  cancelUnassigned(
+    taskId: string,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+       WHERE task_id = ? AND status NOT IN ('assigned', 'cancelled')`,
+    ).run(now, taskId);
+  }
+
+  cancelAll(
+    taskId: string,
+    options?: { touchUpdatedAt?: boolean; now?: number },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    if (options?.touchUpdatedAt) {
+      db.prepare(
+        "UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, updated_at = ? WHERE task_id = ? AND status != 'cancelled'",
+      ).run(options.now ?? Date.now(), taskId);
+      return;
+    }
+    db.prepare(
+      "UPDATE task_allocations SET status = 'cancelled', lease_token = NULL WHERE task_id = ?",
+    ).run(taskId);
+  }
+
+  cancelById(
+    id: string,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      "UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, updated_at = ? WHERE id = ?",
+    ).run(now, id);
+  }
+
+  requeueById(
+    id: string,
+    options?: { taskVersion?: number },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    if (options?.taskVersion !== undefined) {
+      db.prepare(
+        "UPDATE task_allocations SET status = 'pending', task_version = ?, lease_token = NULL WHERE id = ?",
+      ).run(options.taskVersion, id);
+      return;
+    }
+    db.prepare(
+      "UPDATE task_allocations SET status = 'pending', lease_token = NULL WHERE id = ?",
+    ).run(id);
+  }
+
+  setTaskVersionById(
+    id: string,
+    taskVersion: number,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare('UPDATE task_allocations SET task_version = ? WHERE id = ?').run(taskVersion, id);
+  }
+
+  markAssignedById(
+    id: string,
+    selectedAgentId: string,
+    selectionReason: string,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      "UPDATE task_allocations SET status = 'assigned', selected_agent_id = ?, selection_reason = ?, lease_token = NULL, updated_at = ? WHERE id = ?",
+    ).run(selectedAgentId, selectionReason, now, id);
+  }
+
+  recordFailureById(
+    id: string,
+    input: {
+      status: 'pending' | 'failed' | 'blocked';
+      reasonCode: string;
+      selectionReason: string;
+      nextAttemptAt: number;
+      now?: number;
+    },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `UPDATE task_allocations SET status = ?, reason_code = ?, selection_reason = ?, lease_token = NULL,
+         next_attempt_at = ?, updated_at = ? WHERE id = ?`,
+    ).run(
+      input.status,
+      input.reasonCode,
+      input.selectionReason.slice(0, 500),
+      input.nextAttemptAt,
+      input.now ?? Date.now(),
+      id,
+    );
   }
 }

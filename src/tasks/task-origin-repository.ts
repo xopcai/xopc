@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite';
+
 import { TASK_RESULT_DELIVERY_TYPE } from '@xopcai/gateway-contract';
 import type { TaskAllocation, TaskOperationalState, TaskPresentation, TaskResolution } from '@xopcai/gateway-contract';
 
@@ -93,10 +95,98 @@ export class TaskOriginRepository {
     return row?.taskId ?? undefined;
   }
 
-  getConversationId(taskId: string): string | undefined {
-    const row = getSqliteDatabase().prepare('SELECT conversation_id FROM task_origin_links WHERE task_id = ?')
+  getConversationId(taskId: string, db: DatabaseSync = getSqliteDatabase()): string | undefined {
+    const row = db.prepare('SELECT conversation_id FROM task_origin_links WHERE task_id = ?')
       .get(taskId) as { conversation_id: string } | undefined;
     return row?.conversation_id;
+  }
+
+  getRequestInputId(taskId: string, db: DatabaseSync = getSqliteDatabase()): string | undefined {
+    const row = db.prepare('SELECT request_input_id FROM task_origin_links WHERE task_id = ?')
+      .get(taskId) as { request_input_id: string | null } | undefined;
+    return row?.request_input_id ?? undefined;
+  }
+
+  linkOrigin(
+    input: {
+      taskId: string;
+      conversationId: string;
+      createdAt: number;
+      linkRunningOriginInput?: boolean;
+    },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    const linked = db.prepare(
+      `INSERT INTO task_origin_links (task_id, conversation_id, created_at)
+       SELECT ?, conversation_id, ? FROM sessions WHERE conversation_id = ?`,
+    ).run(input.taskId, input.createdAt, input.conversationId);
+    if (linked.changes !== 1) throw new Error('Task origin conversation not found');
+    db.prepare(
+      `UPDATE task_origin_links SET
+         origin_transcript_id = (SELECT active_transcript_id FROM sessions WHERE conversation_id = ?),
+         request_input_id = (SELECT id FROM session_inputs WHERE ? AND conversation_id = ?
+           AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1)
+       WHERE task_id = ?`,
+    ).run(
+      input.conversationId,
+      input.linkRunningOriginInput === false ? 0 : 1,
+      input.conversationId,
+      input.taskId,
+    );
+    db.prepare(
+      `INSERT INTO task_main_agent_links (task_id, agent_id, origin_conversation_id, created_at)
+       SELECT ?, agent_id, conversation_id, ? FROM sessions WHERE conversation_id = ?`,
+    ).run(input.taskId, input.createdAt, input.conversationId);
+  }
+
+  refreshOriginContext(
+    input: {
+      taskId: string;
+      conversationId: string;
+      preserveExistingInputId?: boolean;
+    },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    if (input.preserveExistingInputId) {
+      db.prepare(
+        `UPDATE task_origin_links SET
+           origin_transcript_id = (SELECT active_transcript_id FROM sessions WHERE conversation_id = ?),
+           request_input_id = COALESCE(
+             (SELECT id FROM session_inputs WHERE conversation_id = ? AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1),
+             request_input_id
+           )
+         WHERE task_id = ?`,
+      ).run(input.conversationId, input.conversationId, input.taskId);
+      return;
+    }
+    db.prepare(
+      `UPDATE task_origin_links SET
+         origin_transcript_id = (SELECT active_transcript_id FROM sessions WHERE conversation_id = ?),
+         request_input_id = (SELECT id FROM session_inputs WHERE conversation_id = ? AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1)
+       WHERE task_id = ?`,
+    ).run(input.conversationId, input.conversationId, input.taskId);
+  }
+
+  setOriginRequestBinding(
+    input: { taskId: string; originTranscriptId: string; requestInputId: string },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      'UPDATE task_origin_links SET origin_transcript_id = ?, request_input_id = ? WHERE task_id = ?',
+    ).run(input.originTranscriptId, input.requestInputId, input.taskId);
+  }
+
+  bindSelectionRecordOrigin(
+    taskId: string,
+    selectionRecordId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `UPDATE agent_selection_records SET
+         transcript_id = (SELECT origin_transcript_id FROM task_origin_links WHERE task_id = ?),
+         input_id = (SELECT request_input_id FROM task_origin_links WHERE task_id = ?)
+       WHERE id = ?`,
+    ).run(taskId, taskId, selectionRecordId);
   }
 
   list(conversationId: string, limit = 20, options: { offset?: number; order?: 'active-first' | 'recent'; query?: string; excludeClosed?: boolean } = {}): { items: DelegatedTaskSummary[]; total: number } {

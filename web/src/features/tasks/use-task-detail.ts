@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import useSWR, { type SWRConfiguration } from 'swr';
 
 import { ensureTaskConversation, fetchTask, type TaskDetail } from '@/features/tasks/home-api';
+import { queryKeys } from '@/lib/query-keys';
 import { useGatewayStore } from '@/stores/gateway-store';
 
 export function taskDetailSWRKey(taskId: string, token: string | undefined): readonly [string, string, string] | null {
-  return taskId ? ['task-detail', taskId, token ?? ''] : null;
+  return taskId ? queryKeys.tasks.detail(taskId, token) : null;
 }
 
 export function shouldRefreshTaskDetailFromChange(

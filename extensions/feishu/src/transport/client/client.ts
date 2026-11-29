@@ -1,6 +1,14 @@
 import type { ResolvedFeishuAccount } from '../../state/accounts.js';
+import type {
+  FeishuApiClient,
+  FeishuEventDispatcher,
+  FeishuSdkModule,
+  FeishuWsClient,
+} from './feishu-sdk-types.js';
 import { loadFeishuLarkSdk } from './lark-sdk.js';
 import { createFeishuLarkSdkPinoLogger } from './lark-sdk-logger.js';
+
+export type { FeishuApiClient, FeishuEventDispatcher, FeishuSdkModule, FeishuWsClient };
 
 export function createFeishuClient(account: ResolvedFeishuAccount, lifecycle?: {
   onReady?: () => void;
@@ -8,11 +16,11 @@ export function createFeishuClient(account: ResolvedFeishuAccount, lifecycle?: {
   onReconnecting?: () => void;
   onReconnected?: () => void;
 }): {
-  wsClient: any;
-  dispatcher: any;
-  api: any;
+  wsClient: FeishuWsClient;
+  dispatcher: FeishuEventDispatcher;
+  api: FeishuApiClient;
 } {
-  const l = loadFeishuLarkSdk() as any;
+  const l = loadFeishuLarkSdk() as unknown as FeishuSdkModule;
   const sdkLogger = createFeishuLarkSdkPinoLogger(account.accountId);
 
   const apiBaseUrl = resolveFeishuBaseUrl(account.domain);
@@ -25,7 +33,11 @@ export function createFeishuClient(account: ResolvedFeishuAccount, lifecycle?: {
     ...(apiBaseUrl ? { domain: apiBaseUrl } : {}),
   });
 
-  const dispatcher = new l.EventDispatcher({ verifyChallenge: false, logger: sdkLogger, loggerLevel: l.LoggerLevel.info } as any);
+  const dispatcher = new l.EventDispatcher({
+    verifyChallenge: false,
+    logger: sdkLogger,
+    loggerLevel: l.LoggerLevel.info,
+  });
   const wsClient = new l.WSClient({
     appId: account.appId,
     appSecret: account.appSecret,
