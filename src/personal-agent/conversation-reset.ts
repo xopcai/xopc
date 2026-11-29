@@ -2,6 +2,7 @@ import { abortEmbeddedRun } from '../agent/embedded/runs.js';
 import { evictEmbeddedSessionRunner } from '../agent/embedded/session-runner.js';
 import { cancelPhoneAssistance } from '../phone/assistance.js';
 import { getPhoneRuntime } from '../phone/runtime.js';
+import { expireConversationMatters } from '../proactive-hub/matters.js';
 import type { SessionIndex } from '../session/index.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { deleteBrowserTabBinding } from '../storage/sqlite/browser-tab-binding-repository.js';
@@ -106,6 +107,7 @@ export async function resetPersonalConversation(
         db.prepare(`UPDATE personal_outreach
           SET state = 'stale', text = NULL
           WHERE conversation_id = ? AND state IN ('decided', 'ready')`).run(conversationId);
+        expireConversationMatters(ownerId, conversationId, now);
       });
       deleteBrowserTabBinding(conversationId);
 

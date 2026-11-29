@@ -7,16 +7,8 @@ export interface XopcChatHeaderModelParts {
 }
 
 export interface XopcChatHeaderIdentity {
-  hasConversationTitle: boolean;
-  showsAvatarInPrimary: boolean;
   primaryText: string;
-  primaryRuntimeBadge: string;
-  showsAgentInSecondary: boolean;
-  secondaryAgentName: string;
-  secondaryRuntimeBadge: string;
   modelName: string;
-  modelSuffix: string;
-  hasSecondaryRow: boolean;
   accessibilitySummary: string;
 }
 
@@ -80,41 +72,109 @@ export function chatModelSubtitle(
   return chatModelSubtitleParts(modelName, thinkingMode, thinkingLevel, fastEnabled, language)?.fullText ?? '';
 }
 
+const OPENROUTER_TAG_RE: RegExp = /:[A-Za-z0-9_-]+$/;
+const PARENTHETICAL_RE: RegExp = /\s*\([^)]*\)/g;
+const BRACKETED_RE: RegExp = /\s*\[[^\]]*\]/g;
+const MULTI_SPACE_RE: RegExp = /\s+/g;
+const DIGIT_RE: RegExp = /\d/;
+const TRAILING_MODEL_PATTERNS: RegExp[] = [
+  /[\s_-]+20\d{2}(?:[-_.]?\d{2}){1,2}$/i,
+  /[\s_-]+(?:0[1-9]|1[0-2])[-_](?:0[1-9]|[12]\d|3[01])$/i,
+  /[\s_-]+(?:preview|latest|exp|experimental|beta|alpha|stable)$/i,
+];
+const VENDOR_PREFIX_RE: RegExp =
+  /^(?:anthropic|openai|google|meta|xai|alibaba|moonshotai|moonshot|zhipu|bytedance)[\s-]+([A-Za-z].+)$/i;
+const CLAUDE_VERSION_FAMILY_RE: RegExp =
+  /^claude([\s-]+)(\d+(?:[.-]\d+)?)[\s-]+(opus|sonnet|haiku)(.*)$/i;
+const CLAUDE_FAMILY_PREFIX_RE: RegExp = /^claude[\s-]+([A-Za-z].+)$/i;
+
+export function shortModelName(raw: string): string {
+  const trimmedInput = raw.trim();
+  if (!trimmedInput) return '';
+
+  const slashParts = trimmedInput.split('/');
+  const postSlash = (slashParts[slashParts.length - 1] ?? '').trim();
+  if (!postSlash) return '';
+
+  let candidate = postSlash;
+
+  const colonIndex = candidate.indexOf(':');
+  if (colonIndex > 0 && colonIndex + 1 < candidate.length && candidate.charAt(colonIndex + 1) === ' ') {
+    const prefix = candidate.slice(0, colonIndex).trim();
+    const remainder = candidate.slice(colonIndex + 1).trim();
+    if (prefix.length > 0 && prefix.length <= 24 && !DIGIT_RE.test(prefix) && remainder.length > 0) {
+      candidate = remainder;
+    }
+  }
+
+  const withoutTag = candidate.replace(OPENROUTER_TAG_RE, '').trim();
+  if (withoutTag) candidate = withoutTag;
+
+  candidate = candidate
+    .replace(PARENTHETICAL_RE, '')
+    .replace(BRACKETED_RE, '')
+    .replace(MULTI_SPACE_RE, ' ')
+    .trim();
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < TRAILING_MODEL_PATTERNS.length; i += 1) {
+      const next = candidate.replace(TRAILING_MODEL_PATTERNS[i], '').replace(MULTI_SPACE_RE, ' ').trim();
+      if (next !== candidate && next.length > 0) {
+        candidate = next;
+        changed = true;
+      }
+    }
+  }
+
+  const vendorMatch = candidate.match(VENDOR_PREFIX_RE);
+  if (vendorMatch && vendorMatch[1]) {
+    const stripped = vendorMatch[1].trim();
+    if (stripped) candidate = stripped;
+  }
+
+  const claudeVersionMatch = candidate.match(CLAUDE_VERSION_FAMILY_RE);
+  if (claudeVersionMatch) {
+    const sep = claudeVersionMatch[1].includes('-') && !candidate.includes(' ') ? '-' : ' ';
+    candidate = `${claudeVersionMatch[3]}${sep}${claudeVersionMatch[2]}${claudeVersionMatch[4]}`;
+  } else {
+    const claudePrefixMatch = candidate.match(CLAUDE_FAMILY_PREFIX_RE);
+    if (claudePrefixMatch && claudePrefixMatch[1]) {
+      const stripped = claudePrefixMatch[1].trim();
+      if (stripped) candidate = stripped;
+    }
+  }
+
+  candidate = candidate.replace(MULTI_SPACE_RE, ' ').trim();
+  return candidate || postSlash;
+}
+
 export function chatHeaderIdentity(
   conversationTitle: string,
   isDraft: boolean,
   agentId: string,
   defaultAgentId: string,
   agentName: string,
-  runtimeBadge: string,
+  _runtimeBadge: string,
   modelParts: XopcChatHeaderModelParts | undefined,
+  language: string = 'zh',
 ): XopcChatHeaderIdentity {
+  const isZh = language.startsWith('zh');
+  const shortModel = shortModelName(modelParts?.name ?? '');
+  const primaryText = shortModel || (isZh ? '默认模型' : 'Default model');
   const trimmedTitle = conversationTitle.trim();
   const hasConversationTitle = !isDraft && trimmedTitle.length > 0;
   const trimmedAgent = agentName.trim();
-  const shownBadge = shouldShowRuntimeBadge(trimmedAgent, runtimeBadge) ? runtimeBadge.trim() : '';
   const normalizedAgent = agentId.trim().toLowerCase();
   const normalizedDefault = defaultAgentId.trim().toLowerCase() || 'main';
   const isDefaultAgent = !normalizedAgent || normalizedAgent === normalizedDefault;
-  const showsAgentInSecondary = hasConversationTitle && !isDefaultAgent && trimmedAgent.length > 0;
-  const modelName = modelParts?.name ?? '';
-  const modelSuffix = modelParts?.suffix ?? '';
-  const summaryParts: string[] = [];
-  const primaryText = hasConversationTitle ? trimmedTitle : trimmedAgent;
-  if (primaryText) summaryParts.push(primaryText);
-  if (showsAgentInSecondary) summaryParts.push(trimmedAgent);
-  if (modelParts?.fullText) summaryParts.push(modelParts.fullText);
+  const summaryParts: string[] = [primaryText];
+  if (hasConversationTitle) summaryParts.push(trimmedTitle);
+  if (!isDefaultAgent && trimmedAgent) summaryParts.push(trimmedAgent);
   return {
-    hasConversationTitle,
-    showsAvatarInPrimary: !hasConversationTitle,
     primaryText,
-    primaryRuntimeBadge: hasConversationTitle ? '' : shownBadge,
-    showsAgentInSecondary,
-    secondaryAgentName: showsAgentInSecondary ? trimmedAgent : '',
-    secondaryRuntimeBadge: showsAgentInSecondary ? shownBadge : '',
-    modelName,
-    modelSuffix,
-    hasSecondaryRow: showsAgentInSecondary || modelName.length > 0,
+    modelName: shortModel,
     accessibilitySummary: summaryParts.join('，'),
   };
 }

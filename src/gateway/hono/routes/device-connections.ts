@@ -78,7 +78,11 @@ export function registerDeviceConnectionRoutes(app: Hono, deps: AuthenticatedRou
         folders,
       };
     });
-    const payload: DeviceConnections = { ...(sourceId ? { currentDeviceId: sourceId } : {}), devices };
+    const payload: DeviceConnections = {
+      ...(sourceId ? { currentDeviceId: sourceId } : {}),
+      ...(owner ? { canRemoveOfflineDevices: true as const } : {}),
+      devices,
+    };
     return c.json({ ok: true, payload });
   });
 

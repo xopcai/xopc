@@ -3,6 +3,8 @@ import type {
   EndpointWorkspaceSummary,
 } from '@xopcai/endpoint-tools-protocol';
 
+import type { EndpointRegistry } from './registry.js';
+
 export interface WakeableEndpointSummary {
   principalId: string;
   endpointId: string;
@@ -15,8 +17,16 @@ export interface WakeableEndpointSummary {
   workspaceSummary?: EndpointWorkspaceSummary;
 }
 
+export interface EndpointWakeRuntimeBinding {
+  registry: EndpointRegistry;
+  hasActiveLease?: (endpointId: string) => boolean;
+}
+
 export interface EndpointWakeProvider {
   listWakeable(principalScope?: string): WakeableEndpointSummary[];
   getWakeable(endpointId: string): WakeableEndpointSummary | undefined;
   ensureAwake(endpointId: string, signal?: AbortSignal): Promise<void>;
+  attachRuntime?(binding: EndpointWakeRuntimeBinding): void;
+  recordActivity?(endpointId: string, phase: 'start' | 'end'): void;
+  close?(): Promise<void> | void;
 }

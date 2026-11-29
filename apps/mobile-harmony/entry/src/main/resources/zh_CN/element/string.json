@@ -1746,6 +1746,7 @@
     {"name": "capability_channels", "value": "消息通道"},
     {"name": "capability_my_assistants", "value": "我的助手"},
     {"name": "capability_experts", "value": "专家"},
+    {"name": "sessions_choose_expert", "value": "选专家"},
     {"name": "capability_installed", "value": "已安装"},
     {"name": "capability_connected", "value": "已连接"},
     {"name": "capability_configured", "value": "已配置"},

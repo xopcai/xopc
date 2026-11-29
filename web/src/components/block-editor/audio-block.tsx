@@ -10,20 +10,9 @@ import { useLocaleStore } from '@/stores/locale-store';
 
 import type { AudioNodeOptions } from './extensions/audio-node';
 
-const AUDIO_EXT_RE = /\.(mp3|m4a|wav|ogg|webm|aac|flac|opus)$/i;
-const FILE_EXT_RE = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|csv|tsv|txt|md|json|yaml|yml|xml|zip|tar|gz|7z|rar|html|js|ts|py|sql)$/i;
+import { isLikelyAudioAttachment } from '@/features/notes/note-attachment-utils';
 
-export function isLikelyAudioAttachment(attachment: NoteAttachment | undefined, label?: string): boolean {
-  if (attachment) {
-    return attachment.type === 'audio' || attachment.mimeType.toLowerCase().startsWith('audio/');
-  }
-  const text = (label ?? '').trim();
-  if (!text) return true;
-  if (AUDIO_EXT_RE.test(text)) return true;
-  if (FILE_EXT_RE.test(text)) return false;
-  if (/🎤|🎧|voice|audio|memo|录音|语音|\b\d+:\d{2}\b/i.test(text)) return true;
-  return !text.includes('.');
-}
+export { isLikelyAudioAttachment };
 
 function formatSize(bytes?: number): string | null {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return null;

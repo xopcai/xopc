@@ -210,9 +210,13 @@ describe('chat bottom region composition', () => {
     expect(chat).toContain('canStartChatSidebarPan(finger.globalX - event.offsetX');
   });
 
-  it('centers the conversation create icon without relying on a clipped text glyph', () => {
-    expect(sessions).toContain("actionIcon: $r('sys.symbol.plus')");
-    expect(sessions).toContain("actionId: 'sessions-new'");
+  it('places expert selection and conversation creation in a bottom floating capsule matching Notes and renders agent avatars', () => {
+    expect(sessions).toContain(".id('sessions-capture-actions')");
+    expect(sessions).toContain(".id('sessions-choose-expert')");
+    expect(sessions).toContain(".id('sessions-new')");
+    expect(sessions).toContain("SymbolGlyph($r('sys.symbol.square_and_pencil'))");
+    expect(sessions).toContain('XopcPersonalAgentAvatar({');
+    expect(sessions).not.toContain("actionId: 'sessions-new'");
     expect(sessions).not.toContain("Button('+').id('sessions-new')");
   });
 
@@ -229,13 +233,14 @@ describe('chat bottom region composition', () => {
     const identityPill = header.slice(header.indexOf('  chatIdentityPill('), header.indexOf('  chatContextStripBar('));
     const conversationHeader = header.slice(header.indexOf('  conversationHeader()'), header.indexOf('  chatNetworkNotice()'));
     expect(identityPill).toContain("this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity'");
-    expect(identityPill).toContain('.alignItems(HorizontalAlign.Start)');
+    expect(identityPill).toContain('.justifyContent(FlexAlign.Center)');
+    expect(identityPill).not.toContain('.layoutWeight(1)');
     expect(identityPill).toContain('.backgroundColor(this.colors.chat.card)');
     expect(identityPill).not.toContain('.backgroundColor(Color.Transparent)');
     expect(conversationHeader).toContain('.backgroundColor(Color.Transparent)');
     expect(conversationHeader).toContain('.hitTestBehavior(HitTestMode.None)');
-    expect(header).toContain('if (identity.showsAvatarInPrimary)');
-    expect(header).toContain('if (identity.secondaryAgentName)');
+    expect(identityPill).toContain('Text(identity.primaryText)');
+    expect(identityPill).not.toContain('XopcPersonalAgentAvatar');
     expect(header).toContain("this.openSheet('actions')");
     expect(header).toContain(".id('chat-header-voice-call')");
     expect(header).toContain('this.startVoiceCall()');

@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,12 +27,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -46,25 +49,10 @@ internal data class ChatHeaderModelParts(
 }
 
 internal data class ChatHeaderIdentityModel(
-  val hasConversationTitle: Boolean,
   val primaryText: String,
-  val primaryRuntimeBadge: String?,
-  val secondaryAgentName: String?,
-  val secondaryRuntimeBadge: String?,
   val modelName: String?,
-  val modelSuffix: String?,
-) {
-  val showsAvatarInPrimary: Boolean get() = !hasConversationTitle
-  val showsAgentInSecondary: Boolean get() = secondaryAgentName != null
-  val hasSecondaryRow: Boolean get() = secondaryAgentName != null || modelName != null
-  val accessibilitySummary: String
-    get() {
-      val modelText = modelName?.let { ChatHeaderModelParts(it, modelSuffix).fullText }
-      return listOfNotNull(primaryText, secondaryAgentName, modelText)
-        .filter { it.isNotBlank() }
-        .joinToString("，")
-    }
-}
+  val accessibilitySummary: String,
+)
 
 internal data class ChatContextStripModel(
   val hasProject: Boolean,
@@ -127,6 +115,87 @@ internal fun chatModelSubtitle(
   isZh: Boolean,
 ): String? = chatModelSubtitleParts(modelName, thinkingMode, thinkingLevel, isFastEnabled, isZh)?.fullText
 
+private val openRouterTagRegex = Regex(":[A-Za-z0-9_-]+$")
+private val parentheticalRegex = Regex("\\s*\\([^)]*\\)")
+private val bracketedRegex = Regex("\\s*\\[[^\\]]*\\]")
+private val multiSpaceRegex = Regex("\\s+")
+private val trailingModelPatterns = listOf(
+  Regex("[\\s_-]+20\\d{2}(?:[-_.]?\\d{2}){1,2}$", RegexOption.IGNORE_CASE),
+  Regex("[\\s_-]+(?:0[1-9]|1[0-2])[-_](?:0[1-9]|[12]\\d|3[01])$", RegexOption.IGNORE_CASE),
+  Regex("[\\s_-]+(?:preview|latest|exp|experimental|beta|alpha|stable)$", RegexOption.IGNORE_CASE),
+)
+private val vendorPrefixRegex = Regex(
+  "^(?:anthropic|openai|google|meta|xai|alibaba|moonshotai|moonshot|zhipu|bytedance)[\\s-]+([A-Za-z].+)$",
+  RegexOption.IGNORE_CASE,
+)
+private val claudeVersionFamilyRegex = Regex(
+  "^claude([\\s-]+)(\\d+(?:[.-]\\d+)?)[\\s-]+(opus|sonnet|haiku)(.*)$",
+  RegexOption.IGNORE_CASE,
+)
+private val claudeFamilyPrefixRegex = Regex("^claude[\\s-]+([A-Za-z].+)$", RegexOption.IGNORE_CASE)
+
+internal fun shortModelName(raw: String?): String? {
+  val trimmedInput = raw?.trim().orEmpty()
+  if (trimmedInput.isEmpty()) return null
+
+  val postSlash = trimmedInput.substringAfterLast('/').trim()
+  if (postSlash.isEmpty()) return null
+
+  var candidate = postSlash
+
+  val colonIndex = candidate.indexOf(':')
+  if (colonIndex > 0 && colonIndex + 1 < candidate.length && candidate[colonIndex + 1] == ' ') {
+    val prefix = candidate.substring(0, colonIndex).trim()
+    val remainder = candidate.substring(colonIndex + 1).trim()
+    if (prefix.isNotEmpty() && prefix.length <= 24 && prefix.none(Char::isDigit) && remainder.isNotEmpty()) {
+      candidate = remainder
+    }
+  }
+
+  val withoutTag = candidate.replace(openRouterTagRegex, "").trim()
+  if (withoutTag.isNotEmpty()) candidate = withoutTag
+
+  candidate = candidate
+    .replace(parentheticalRegex, "")
+    .replace(bracketedRegex, "")
+    .replace(multiSpaceRegex, " ")
+    .trim()
+
+  var changed = true
+  while (changed) {
+    changed = false
+    for (pattern in trailingModelPatterns) {
+      val next = candidate.replace(pattern, "").replace(multiSpaceRegex, " ").trim()
+      if (next != candidate && next.isNotEmpty()) {
+        candidate = next
+        changed = true
+      }
+    }
+  }
+
+  vendorPrefixRegex.matchEntire(candidate)?.let { match ->
+    val stripped = match.groupValues[1].trim()
+    if (stripped.isNotEmpty()) candidate = stripped
+  }
+
+  val claudeVersionMatch = claudeVersionFamilyRegex.matchEntire(candidate)
+  if (claudeVersionMatch != null) {
+    val sep = if (claudeVersionMatch.groupValues[1].contains('-') && !candidate.contains(' ')) "-" else " "
+    val version = claudeVersionMatch.groupValues[2]
+    val family = claudeVersionMatch.groupValues[3]
+    val tail = claudeVersionMatch.groupValues[4]
+    candidate = "$family$sep$version$tail"
+  } else {
+    claudeFamilyPrefixRegex.matchEntire(candidate)?.let { match ->
+      val stripped = match.groupValues[1].trim()
+      if (stripped.isNotEmpty()) candidate = stripped
+    }
+  }
+
+  candidate = candidate.replace(multiSpaceRegex, " ").trim()
+  return candidate.ifEmpty { postSlash }
+}
+
 internal fun chatHeaderIdentity(
   conversationTitle: String?,
   isDraft: Boolean,
@@ -135,23 +204,25 @@ internal fun chatHeaderIdentity(
   agentName: String,
   runtimeBadge: String?,
   modelParts: ChatHeaderModelParts?,
+  isZh: Boolean = true,
 ): ChatHeaderIdentityModel {
+  val shortModel = shortModelName(modelParts?.name)
+  val primaryText = shortModel ?: if (isZh) "默认模型" else "Default model"
   val trimmedTitle = conversationTitle?.trim().orEmpty()
   val hasConversationTitle = !isDraft && trimmedTitle.isNotEmpty()
   val trimmedAgent = agentName.trim()
-  val shownBadge = runtimeBadge?.takeIf { shouldShowRuntimeBadge(trimmedAgent, it) }
   val normalizedAgent = agentId?.trim()?.lowercase().orEmpty()
   val normalizedDefault = defaultAgentId?.trim()?.lowercase().orEmpty().ifEmpty { "main" }
   val isDefaultAgent = normalizedAgent.isEmpty() || normalizedAgent == normalizedDefault
-  val showSecondaryAgent = hasConversationTitle && !isDefaultAgent && trimmedAgent.isNotEmpty()
+  val accessibilitySummary = listOfNotNull(
+    primaryText,
+    trimmedTitle.takeIf { hasConversationTitle },
+    trimmedAgent.takeIf { !isDefaultAgent && it.isNotEmpty() },
+  ).joinToString("，")
   return ChatHeaderIdentityModel(
-    hasConversationTitle = hasConversationTitle,
-    primaryText = if (hasConversationTitle) trimmedTitle else trimmedAgent,
-    primaryRuntimeBadge = if (hasConversationTitle) null else shownBadge,
-    secondaryAgentName = if (showSecondaryAgent) trimmedAgent else null,
-    secondaryRuntimeBadge = if (showSecondaryAgent) shownBadge else null,
-    modelName = modelParts?.name,
-    modelSuffix = modelParts?.suffix,
+    primaryText = primaryText,
+    modelName = shortModel,
+    accessibilitySummary = accessibilitySummary,
   )
 }
 
@@ -246,10 +317,64 @@ internal fun shouldShowRuntimeBadge(agentName: String, badge: String?): Boolean 
 }
 
 @Composable
+internal fun ChatHeaderBar(
+  leading: @Composable () -> Unit,
+  center: @Composable () -> Unit,
+  trailing: @Composable () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Layout(
+    modifier = modifier
+      .fillMaxWidth()
+      .heightIn(min = 44.dp),
+    content = {
+      Box { leading() }
+      Box(contentAlignment = Alignment.Center) { center() }
+      Box { trailing() }
+    },
+  ) { (leadingMeasurable, centerMeasurable, trailingMeasurable), constraints ->
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+    val leadingPlaceable = leadingMeasurable.measure(loose)
+    val trailingPlaceable = trailingMeasurable.measure(
+      loose.copy(
+        maxWidth = if (loose.hasBoundedWidth) {
+          (loose.maxWidth - leadingPlaceable.width).coerceAtLeast(0)
+        } else {
+          Constraints.Infinity
+        },
+      ),
+    )
+    val gap = 8.dp.roundToPx()
+    val startSpace = if (leadingPlaceable.width > 0) leadingPlaceable.width + gap else 0
+    val endSpace = if (trailingPlaceable.width > 0) trailingPlaceable.width + gap else 0
+    val centerMaxWidth = if (loose.hasBoundedWidth) {
+      (loose.maxWidth - startSpace - endSpace).coerceAtLeast(0)
+    } else {
+      Constraints.Infinity
+    }
+    val centerPlaceable = centerMeasurable.measure(loose.copy(maxWidth = centerMaxWidth))
+    val width = constraints.constrainWidth(startSpace + centerPlaceable.width + endSpace)
+    val height = constraints.constrainHeight(
+      maxOf(leadingPlaceable.height, centerPlaceable.height, trailingPlaceable.height),
+    )
+    layout(width, height) {
+      if (leadingPlaceable.width > 0) {
+        leadingPlaceable.placeRelative(0, (height - leadingPlaceable.height) / 2)
+      }
+      if (trailingPlaceable.width > 0) {
+        trailingPlaceable.placeRelative(width - trailingPlaceable.width, (height - trailingPlaceable.height) / 2)
+      }
+      if (centerPlaceable.width > 0) {
+        val centerStart = ((width - centerPlaceable.width) / 2)
+          .coerceIn(startSpace, (width - endSpace - centerPlaceable.width).coerceAtLeast(startSpace))
+        centerPlaceable.placeRelative(centerStart, (height - centerPlaceable.height) / 2)
+      }
+    }
+  }
+}
+
+@Composable
 internal fun ChatHeaderIdentityPill(
-  agentAvatar: Bitmap?,
-  agentAvatarRef: String,
-  agentId: String,
   identity: ChatHeaderIdentityModel,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -259,126 +384,24 @@ internal fun ChatHeaderIdentityPill(
     shape = CircleShape,
     color = LocalChatColors.current.card,
     modifier = modifier
-      .fillMaxWidth()
       .defaultMinSize(minHeight = 44.dp)
       .semantics { contentDescription = identity.accessibilitySummary }
       .testTag("chat-header-identity"),
   ) {
     Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 6.dp),
+      modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-      if (identity.showsAvatarInPrimary) {
-        AgentAvatar(
-          avatar = agentAvatar,
-          reference = agentAvatarRef,
-          agentId = agentId,
-          extent = 24.dp,
-          active = false,
-          fallbackName = identity.primaryText,
-        )
-      }
-      Column(
-        modifier = Modifier.weight(1f),
-        horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(1.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-          Text(
-            text = identity.primaryText,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-          )
-          if (identity.primaryRuntimeBadge != null) {
-            Surface(shape = themedCorners(999), color = MaterialTheme.colorScheme.surfaceVariant) {
-              Text(
-                text = identity.primaryRuntimeBadge,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-              )
-            }
-          }
-        }
-        if (identity.hasSecondaryRow) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            if (identity.secondaryAgentName != null) {
-              AgentAvatar(
-                avatar = agentAvatar,
-                reference = agentAvatarRef,
-                agentId = agentId,
-                extent = 14.dp,
-                active = false,
-                fallbackName = identity.secondaryAgentName,
-              )
-              Text(
-                text = identity.secondaryAgentName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 120.dp),
-              )
-              if (identity.secondaryRuntimeBadge != null) {
-                Surface(shape = themedCorners(999), color = MaterialTheme.colorScheme.surfaceVariant) {
-                  Text(
-                    text = identity.secondaryRuntimeBadge,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                  )
-                }
-              }
-              if (!identity.modelName.isNullOrBlank()) {
-                Text(
-                  text = "·",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                )
-              }
-            }
-            if (!identity.modelName.isNullOrBlank()) {
-              Text(
-                text = identity.modelName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-              )
-            }
-            if (!identity.modelSuffix.isNullOrBlank()) {
-              Text(
-                text = identity.modelSuffix,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                softWrap = false,
-              )
-            }
-          }
-        }
-      }
+      Text(
+        text = identity.primaryText,
+        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f, fill = false),
+      )
       Icon(
         painter = painterResource(R.drawable.action_chevron_down),
         contentDescription = null,

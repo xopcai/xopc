@@ -147,26 +147,41 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
       activationEligibleIds = new Set();
     }
 
-    const extensions = discovered.map((ext) => ({
-      format: 'native-extension' as const,
-      id: ext.manifest.id,
-      name: ext.manifest.name,
-      description: ext.manifest.description,
-      version: ext.manifest.version,
-      kind: ext.manifest.kind,
-      source: ext.source,
-      active: activeIds.has(ext.id),
-      activationEligible: activationEligibleIds.has(ext.id),
-      hasUi: Boolean(ext.manifest.ui),
-      hasConfigSchema: hasNonEmptyConfigSchema(ext.manifest.configSchema),
-      ui: ext.manifest.ui
-        ? {
-            icon: ext.manifest.ui.icon,
-            permissions: ext.manifest.ui.permissions,
-            contributions: ext.manifest.ui.contributions,
-          }
-        : undefined,
-    }));
+    const securityCfg = loader.getSecurityConfig();
+    const extensions = discovered.map((ext) => {
+      const latestError = loader
+        .getDiagnostics()
+        .getForExtension(ext.id)
+        .filter((entry) => entry.level === 'error')
+        .at(-1)?.message;
+      const trusted =
+        ext.source === 'bundled' ||
+        securityCfg.allowUntrusted ||
+        securityCfg.allow.includes(ext.id) ||
+        (ext.source === 'global' && ext.id.startsWith('local-'));
+      return {
+        format: 'native-extension' as const,
+        id: ext.manifest.id,
+        name: ext.manifest.name,
+        description: ext.manifest.description,
+        version: ext.manifest.version,
+        kind: ext.manifest.kind,
+        source: ext.source,
+        active: activeIds.has(ext.id),
+        activationEligible: activationEligibleIds.has(ext.id),
+        trusted,
+        ...(latestError && !activeIds.has(ext.id) ? { loadError: latestError } : {}),
+        hasUi: Boolean(ext.manifest.ui),
+        hasConfigSchema: hasNonEmptyConfigSchema(ext.manifest.configSchema),
+        ui: ext.manifest.ui
+          ? {
+              icon: ext.manifest.ui.icon,
+              permissions: ext.manifest.ui.permissions,
+              contributions: ext.manifest.ui.contributions,
+            }
+          : undefined,
+      };
+    });
     return c.json({ extensions: [...extensions, ...listAgentPluginInventory()] });
   });
 
@@ -429,23 +444,67 @@ export function registerAuthRegistryExtensionsRoutes(authenticated: Hono, deps: 
         ? await c.req.json().catch(() => undefined)
         : await c.req.text().catch(() => undefined);
     }
-    const response = await handler({
-      method: c.req.method,
-      url: c.req.url,
-      headers: c.req.header(),
-      body,
-    });
-    const headers = new Headers(response.headers);
-    let responseBody: string | Uint8Array | null = null;
-    if (response.body !== undefined) {
-      if (typeof response.body === 'string' || response.body instanceof Uint8Array) {
-        responseBody = response.body;
-      } else {
-        headers.set('Content-Type', headers.get('Content-Type') ?? 'application/json; charset=utf-8');
-        responseBody = JSON.stringify(response.body);
+
+    const EXT_ROUTE_TIMEOUT_MS = 30_000;
+    try {
+      const response = await new Promise<Awaited<ReturnType<typeof handler>>>((resolveRoute, rejectRoute) => {
+        const timer = setTimeout(() => {
+          rejectRoute(Object.assign(new Error(`Extension route timed out after ${EXT_ROUTE_TIMEOUT_MS}ms`), { code: 'ETIMEDOUT' }));
+        }, EXT_ROUTE_TIMEOUT_MS);
+        timer.unref?.();
+        Promise.resolve()
+          .then(() =>
+            handler({
+              method: c.req.method,
+              url: c.req.url,
+              headers: c.req.header(),
+              body,
+            }),
+          )
+          .then(
+            (res) => {
+              clearTimeout(timer);
+              resolveRoute(res);
+            },
+            (err) => {
+              clearTimeout(timer);
+              rejectRoute(err);
+            },
+          );
+      });
+
+      if (!response || typeof response !== 'object') {
+        throw new Error('Extension route returned an invalid response object');
       }
+      const status =
+        typeof response.status === 'number' && Number.isInteger(response.status) && response.status >= 100 && response.status <= 599
+          ? response.status
+          : 200;
+      const headers = new Headers(
+        response.headers && typeof response.headers === 'object' ? response.headers : undefined,
+      );
+      let responseBody: string | Uint8Array | null = null;
+      if (response.body !== undefined) {
+        if (typeof response.body === 'string' || response.body instanceof Uint8Array) {
+          responseBody = response.body;
+        } else {
+          headers.set('Content-Type', headers.get('Content-Type') ?? 'application/json; charset=utf-8');
+          responseBody = JSON.stringify(response.body);
+        }
+      }
+      return new Response(responseBody, { status, headers });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const timedOut = (err as { code?: string })?.code === 'ETIMEDOUT';
+      service.getExtensionLoader()?.getDiagnostics().error(
+        extensionId,
+        `Runtime HTTP route ${c.req.method} ${path} failed: ${message}`,
+      );
+      return c.json(
+        { error: message, extensionId, path },
+        timedOut ? 504 : 502,
+      );
     }
-    return new Response(responseBody, { status: response.status, headers });
   });
 
   authenticated.get('/api/marketplace', async (c) => {

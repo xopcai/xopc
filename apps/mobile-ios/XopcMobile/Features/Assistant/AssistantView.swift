@@ -1808,50 +1808,55 @@ struct AssistantView<Dock: View>: View {
             defaultAgentID: state.defaultAgentID,
             agentName: currentAgentName,
             runtimeBadge: currentAgent?.externalRuntimeBadge,
-            modelParts: currentModelParts
+            modelParts: currentModelParts,
+            locale: locale
         ))
     }
 
     private var floatingHeader: some View {
         VStack(alignment: isPersonalConversation ? .center : .leading, spacing: isPersonalConversation ? 6 : 8) {
-            ZStack(alignment: .top) {
-                HStack(spacing: isPersonalConversation ? 6 : 8) {
-                    if let onBack {
-                        headerButton("返回", icon: Image(systemName: "chevron.backward"), action: onBack)
-                            .accessibilityIdentifier(backAccessibilityID)
-                    }
-                    if let onOpenSidebar {
-                        headerButton("打开导航", icon: Image(systemName: "line.3.horizontal"), action: onOpenSidebar)
-                            .accessibilityIdentifier("chat-header-sidebar")
-                    }
-                    if phone.summary?.available == true, isPersonalConversation {
-                        phoneWorkspaceButton
-                    }
-                    if !isPersonalConversation {
-                        ChatHeaderIdentityButton(
-                            configuration: configuration,
-                            agent: currentAgent,
-                            identity: chatHeaderIdentity,
-                            isActive: isActive && !showingMessageSearch
-                        ) {
-                            sessionSheetDestination = .actions
-                            showingSessionActions = true
+            if isPersonalConversation {
+                ZStack(alignment: .top) {
+                    HStack(spacing: 6) {
+                        if let onBack {
+                            headerButton("返回", icon: Image(systemName: "chevron.backward"), action: onBack)
+                                .accessibilityIdentifier(backAccessibilityID)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
+                        if let onOpenSidebar {
+                            headerButton("打开导航", icon: Image(systemName: "line.3.horizontal"), action: onOpenSidebar)
+                                .accessibilityIdentifier("chat-header-sidebar")
+                        }
+                        if phone.summary?.available == true {
+                            phoneWorkspaceButton
+                        }
                         Spacer(minLength: 0)
-                    }
-                    if phone.summary?.available == true, !isPersonalConversation {
-                        phoneWorkspaceButton
-                    }
-                    if isPersonalConversation {
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
                             .disabled(!canStartRealtimeVoice)
                             .accessibilityIdentifier("chat-header-voice-call")
                     }
-                }
-                if isPersonalConversation {
                     personalFloatingCenterHeader
+                }
+            } else {
+                ChatHeaderBarLayout(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if let onBack {
+                            headerButton("返回", icon: Image(systemName: "chevron.backward"), action: onBack)
+                                .accessibilityIdentifier(backAccessibilityID)
+                        }
+                        if let onOpenSidebar {
+                            headerButton("打开导航", icon: Image(systemName: "line.3.horizontal"), action: onOpenSidebar)
+                                .accessibilityIdentifier("chat-header-sidebar")
+                        }
+                    }
+                    ChatHeaderIdentityButton(identity: chatHeaderIdentity) {
+                        sessionSheetDestination = .actions
+                        showingSessionActions = true
+                    }
+                    HStack(spacing: 8) {
+                        if phone.summary?.available == true {
+                            phoneWorkspaceButton
+                        }
+                    }
                 }
             }
             if !isPersonalConversation {

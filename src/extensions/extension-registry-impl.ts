@@ -103,7 +103,17 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
     return this.hooks.get(event) || [];
   }
 
+  getHookOwner(event: ExtensionHookEvent, handler: ExtensionHookHandler): string | undefined {
+    return this.hookOwners.get(event)?.get(handler);
+  }
+
   addChannelPlugin(plugin: ChannelPlugin, extensionId = ''): void {
+    const existingOwner = this.channelOwners.get(plugin.id);
+    if (existingOwner && extensionId && existingOwner !== extensionId) {
+      throw new Error(
+        `Channel plugin "${plugin.id}" is already registered by extension "${existingOwner}"`,
+      );
+    }
     this.channelPlugins = this.channelPlugins.filter((p) => p.id !== plugin.id);
     this.channelPlugins.push(plugin);
     this.channelOwners.set(plugin.id, extensionId);
@@ -123,6 +133,12 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
   }
 
   addCommand(command: ExtensionCommand, extensionId = ''): void {
+    const existingOwner = this.commandOwners.get(command.name);
+    if (existingOwner && extensionId && existingOwner !== extensionId) {
+      throw new Error(
+        `Command "/${command.name}" is already registered by extension "${existingOwner}"`,
+      );
+    }
     if (this.commands.has(command.name)) {
       log.warn({ command: command.name }, `Command already registered, overwriting`);
     }
@@ -135,6 +151,12 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
   }
 
   addService(service: ExtensionService, extensionId = ''): void {
+    const existingOwner = this.serviceOwners.get(service.id);
+    if (existingOwner && extensionId && existingOwner !== extensionId) {
+      throw new Error(
+        `Service "${service.id}" is already registered by extension "${existingOwner}"`,
+      );
+    }
     if (this.services.has(service.id)) {
       log.warn({ service: service.id }, `Service already registered, overwriting`);
     }
@@ -147,6 +169,12 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
   }
 
   addGatewayMethod(method: string, handler: GatewayMethodHandler, extensionId = ''): void {
+    const existingOwner = this.gatewayMethodOwners.get(method);
+    if (existingOwner && extensionId && existingOwner !== extensionId) {
+      throw new Error(
+        `Gateway method "${method}" is already registered by extension "${existingOwner}"`,
+      );
+    }
     if (this.gatewayMethods.has(method)) {
       log.warn({ method }, `Gateway method already registered, overwriting`);
     }
@@ -156,6 +184,10 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
 
   getGatewayMethod(method: string): GatewayMethodHandler | undefined {
     return this.gatewayMethods.get(method);
+  }
+
+  getGatewayMethodOwner(method: string): string | undefined {
+    return this.gatewayMethodOwners.get(method);
   }
 
   getServicesForExtension(extensionId: string): ExtensionService[] {
@@ -208,6 +240,12 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
 
   // Tools
   addTool(tool: any, extensionId: string): void {
+    const existingOwner = this.toolExtensionIds.get(tool.name);
+    if (existingOwner && extensionId && existingOwner !== extensionId) {
+      throw new Error(
+        `Tool "${tool.name}" is already registered by extension "${existingOwner}"`,
+      );
+    }
     if (this.tools.has(tool.name)) {
       log.warn({ tool: tool.name }, `Tool already registered, overwriting`);
     }

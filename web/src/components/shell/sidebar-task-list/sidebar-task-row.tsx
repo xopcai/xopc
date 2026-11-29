@@ -1,0 +1,403 @@
+import * as Popover from '@radix-ui/react-popover';
+import {
+  isAutomationConfigurationSession,
+  resolveSessionIdentity,
+  type SidebarTaskGroup,
+} from '@xopcai/gateway-contract';
+import {
+  ChevronDown,
+  ClipboardCopy,
+  Loader2,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Trash2,
+} from 'lucide-react';
+import { memo, useContext, useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import useSWR from 'swr';
+
+import { ExternalRuntimeAvatar, parseExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
+import {
+  ExternalRuntimeCornerBadge,
+  externalRuntimeLabel,
+} from '@/components/brand/external-runtime-badge';
+import { SessionChannelIcon } from '@/components/shell/session-channel-icon';
+import { automationApi } from '@/features/automations/automation-api';
+import { AutomationRunList } from '@/features/automations/automation-run-list';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
+import { useSidebarSessionAgentRun } from '@/features/chat/session/use-sidebar-session-agent-run';
+import { resolveSessionAgentId } from '@/features/sessions/session-agent-resolve';
+import { pinSession, unpinSession } from '@/features/sessions/session-api';
+import { sessionIdentityLabel } from '@/features/sessions/session-identity-label';
+import type { SessionMetadata } from '@/features/sessions/session.types';
+import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
+import { taskDetailHref } from '@/features/tasks/task-detail-route';
+import { formatTaskRawStatus } from '@/features/tasks/task-status';
+import type { messages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { useLocaleStore } from '@/stores/locale-store';
+
+import {
+  chatConversationIdFromPath,
+  rowShellClass,
+  sessionTitle,
+  SidebarAgentsContext,
+  SidebarSortableItem,
+  type SidebarSortSpec,
+  TaskGroupsContext,
+} from './sidebar-task-list-shared';
+
+const SidebarTaskChildRow = memo(function SidebarTaskChildRow({
+  child,
+  activeTaskId,
+  onNavigate,
+  sb,
+}: {
+  child: SidebarTaskGroup['items'][number];
+  activeTaskId?: string;
+  onNavigate?: () => void;
+  sb: ReturnType<typeof messages>['sidebar'];
+}) {
+  const location = useLocation();
+  const language = useLocaleStore((state) => state.language);
+  const runPresence = useChatRunPresenceStore((state) => (
+    child.activeConversationId ? state.runs[child.activeConversationId] : undefined
+  ));
+  return (
+    <Link
+      to={child.activeConversationId ? `/chat/task/${encodeURIComponent(child.taskId)}` : taskDetailHref(`${location.pathname}${location.search}`, child.taskId)}
+      className={cn(
+        'ml-8 flex min-h-8 items-center gap-2 rounded-lg px-2 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg',
+        activeTaskId === child.taskId && 'bg-surface-active text-fg',
+      )}
+      onClick={() => onNavigate?.()}
+    >
+      {runPresence?.unread ? (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-accent"
+          aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
+        />
+      ) : null}
+      <span className="min-w-0 flex-1 truncate">{child.title}</span>
+      <span className="shrink-0 text-xs text-fg-subtle">{formatTaskRawStatus(child.runStatus ?? child.phase, language)}</span>
+    </Link>
+  );
+});
+
+export const SidebarTaskRow = memo(function SidebarTaskRow({
+  session,
+  isActive,
+  onNavigate,
+  onRequestRename,
+  onRequestDelete,
+  sb,
+  sess,
+  clipboard,
+  defaultUnnamedTitle,
+  contextLabel,
+  sort,
+}: {
+  session: SessionMetadata;
+  isActive: boolean;
+  contextLabel?: string;
+  onNavigate?: () => void;
+  onRequestRename: (session: SessionMetadata) => void;
+  onRequestDelete: (key: string) => void;
+  sb: ReturnType<typeof messages>['sidebar'];
+  sess: ReturnType<typeof messages>['sessions'];
+  clipboard: ReturnType<typeof messages>['clipboard'];
+  defaultUnnamedTitle: string;
+  sort?: SidebarSortSpec;
+}) {
+  const taskGroup = useContext(TaskGroupsContext)[session.key];
+  const sidebarAgents = useContext(SidebarAgentsContext);
+  const location = useLocation();
+  const language = useLocaleStore((state) => state.language);
+  const setup = isAutomationConfigurationSession(session)
+    ? (session.customData?.automationSetup as { automationId?: unknown })
+    : undefined;
+  const automationId = typeof setup?.automationId === 'string' && setup.automationId.trim()
+    ? setup.automationId
+    : undefined;
+  const searchParams = new URLSearchParams(location.search);
+  const selectedRunId = location.pathname === '/automations' && searchParams.get('automation') === automationId
+    ? (searchParams.get('run') ?? undefined)
+    : undefined;
+  const { data: automationHistory } = useSWR(
+    automationId ? ['sidebar-automation-history', automationId, session.projectId ?? ''] : null,
+    () => automationApi.runs(1, automationId, { projectId: session.projectId }),
+    { refreshInterval: 15000, revalidateOnFocus: true },
+  );
+  const hasExpandableContent = Boolean(taskGroup?.items.length || automationHistory?.runs.length || selectedRunId);
+  const activeTaskId = /^\/chat\/task\/([^/]+)$/.exec(location.pathname)?.[1];
+  const activeChild = Boolean(selectedRunId) || (taskGroup?.items.some((child) => child.taskId === activeTaskId
+    || child.activeConversationId === chatConversationIdFromPath(location.pathname)) ?? false);
+  const [tasksExpanded, setTasksExpanded] = useState(activeChild);
+  useEffect(() => {
+    if (activeChild) setTasksExpanded(true);
+  }, [activeChild]);
+
+  const identity = resolveSessionIdentity(session);
+  const showChannelIcon = isAutomationConfigurationSession(session) || identity.source !== 'workbench' || identity.purpose !== 'chat';
+  const sessionAgentId = resolveSessionAgentId(session, sidebarAgents.defaultAgentId);
+  const sessionAgent = sidebarAgents.byId.get(sessionAgentId);
+  const externalRuntime = sessionAgent?.execution;
+  const runtimeLabel = externalRuntime ? externalRuntimeLabel(externalRuntime, 'full') : undefined;
+  const agentName = sessionAgent?.name?.trim();
+  const runtimeSummary = runtimeLabel
+    ? (agentName && agentName.toLowerCase() !== runtimeLabel.toLowerCase()
+        ? `${agentName} (${runtimeLabel})`
+        : runtimeLabel)
+    : undefined;
+  const identityLabel = sessionIdentityLabel(session, sb.sessionFilters);
+  const iconTooltip = showChannelIcon && runtimeSummary
+    ? `${identityLabel} · ${runtimeSummary}`
+    : !showChannelIcon && runtimeSummary
+      ? runtimeSummary
+      : identityLabel;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const agentRunActive = useSidebarSessionAgentRun(session.key);
+  const runPresence = useChatRunPresenceStore((state) => state.runs[session.key]);
+  const title = sessionTitle(session, defaultUnnamedTitle);
+  const rowTooltip = [title, showChannelIcon ? identityLabel : undefined, runtimeSummary, contextLabel]
+    .filter(Boolean)
+    .join(' — ');
+  const isPinned = session.status === 'pinned';
+  const hasRunPresence = agentRunActive || Boolean(runPresence?.unread);
+
+  const handlePinToggle = async () => {
+    if (pinBusy) return;
+    setPinBusy(true);
+    try {
+      if (isPinned) {
+        await unpinSession(session.key);
+      } else {
+        await pinSession(session.key);
+      }
+      setMenuOpen(false);
+    } catch {
+      // Preserve the current sidebar state when the action fails.
+    } finally {
+      setPinBusy(false);
+    }
+  };
+
+  const copyChatId = async () => {
+    const ok = await copyTextToClipboard(session.key);
+    setMenuOpen(false);
+    if (ok) {
+      showComposerNotification('success', sb.taskChatIdCopied, undefined, { duration: 2000 });
+      return;
+    }
+    showComposerNotification('warning', clipboard.copyFailed, undefined, { duration: 4000 });
+  };
+
+  return (
+    <SidebarSortableItem spec={sort}>
+      <div>
+        <div
+          data-actions-visible={menuOpen || pinBusy ? 'true' : undefined}
+          className={rowShellClass(isActive)}
+        >
+          {hasExpandableContent ? (
+            <button
+              type="button"
+              className="absolute left-0 flex size-6 items-center justify-center text-fg-subtle hover:text-fg"
+              aria-label={automationId
+                ? (tasksExpanded ? sb.automationRunsCollapse : sb.automationRunsExpand)
+                : (tasksExpanded ? sb.delegatedTasksCollapse : sb.delegatedTasksExpand)}
+              aria-expanded={tasksExpanded}
+              onClick={() => setTasksExpanded((value) => !value)}
+            >
+              <ChevronDown className={cn('size-3.5 transition-transform', !tasksExpanded && '-rotate-90')} aria-hidden />
+            </button>
+          ) : null}
+          <Link
+            to={`/chat/${encodeURIComponent(session.key)}`}
+            className={cn(
+              'min-w-0 flex-1 self-stretch rounded-lg py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
+              'flex min-w-0 items-center gap-2',
+              hasRunPresence ? 'pr-7' : 'pr-2',
+            )}
+            title={rowTooltip}
+            aria-label={rowTooltip}
+            aria-current={isActive ? 'page' : undefined}
+            onClick={() => onNavigate?.()}
+            onDoubleClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onRequestRename(session);
+            }}
+          >
+            {showChannelIcon && externalRuntime ? (
+              <span
+                className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted"
+                title={iconTooltip}
+                data-session-runtime={externalRuntime}
+              >
+                <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
+                <ExternalRuntimeCornerBadge kind={externalRuntime} size={9} ringClassName="ring-surface-rail" />
+              </span>
+            ) : showChannelIcon ? (
+              <span className="flex size-4 shrink-0 items-center justify-center text-fg-muted" title={iconTooltip}>
+                <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
+              </span>
+            ) : externalRuntime ? (
+              <span
+                className="flex size-4 shrink-0 items-center justify-center"
+                title={iconTooltip}
+                data-session-runtime={externalRuntime}
+              >
+                {sessionAgent?.avatar && !parseExternalRuntimeAvatar(sessionAgent.avatar) ? (
+                  <AgentAvatarDisplay
+                    agentId={sessionAgentId}
+                    avatar={sessionAgent.avatar}
+                    runtimeBadge={externalRuntime}
+                    size={16}
+                    className="size-4 shrink-0"
+                  />
+                ) : (
+                  <ExternalRuntimeAvatar kind={externalRuntime} size={14} />
+                )}
+              </span>
+            ) : null}
+            <span className="sidebar-hover-fade min-w-0 flex-1 truncate">{title}</span>
+          </Link>
+          {agentRunActive ? (
+            <span
+              className="pointer-events-none absolute right-2 top-1/2 z-10 flex size-2.5 -translate-y-1/2 items-center justify-center"
+              title={sb.taskSessionAgentRunning}
+              aria-label={sb.taskSessionAgentRunning}
+            >
+              <span className="absolute size-full animate-ping rounded-full bg-accent/70" aria-hidden />
+              <span className="relative size-2 rounded-full bg-accent" aria-hidden />
+            </span>
+          ) : runPresence?.unread ? (
+            <span
+              className={cn(
+                'pointer-events-none absolute right-2 top-1/2 z-10 size-2.5 -translate-y-1/2 rounded-full',
+                runPresence.status === 'failed' ? 'bg-red-500' : 'bg-emerald-500',
+              )}
+              title={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
+              aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
+            />
+          ) : null}
+          <div
+            className={cn(
+              'pointer-events-none absolute inset-y-0 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150',
+              'group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+              '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+              hasRunPresence ? 'right-7' : 'right-1.5',
+              (menuOpen || pinBusy) && 'pointer-events-auto opacity-100',
+            )}
+          >
+            <button
+              type="button"
+              className={cn(
+                'flex h-7 w-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
+                'hover:bg-surface-active/70 hover:text-fg',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base',
+                'disabled:cursor-wait',
+              )}
+              aria-label={isPinned ? sess.unpin : sess.pin}
+              title={isPinned ? sess.unpin : sess.pin}
+              aria-pressed={isPinned}
+              disabled={pinBusy}
+              onClick={() => void handlePinToggle()}
+            >
+              {pinBusy ? (
+                <Loader2 className="size-3.5 animate-spin" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <Pin
+                  className="size-3.5 rotate-45"
+                  fill={isPinned ? 'currentColor' : 'none'}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+              )}
+            </button>
+            <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    'flex h-7 w-6 shrink-0 items-center justify-center rounded-md text-fg-muted transition-colors',
+                    'hover:bg-surface-active/70 hover:text-fg',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-base',
+                  )}
+                  aria-label={sb.taskSessionMenuAria}
+                  title={sb.taskSessionMenuAria}
+                  aria-expanded={menuOpen}
+                >
+                  <MoreHorizontal className="size-3.5" strokeWidth={2} aria-hidden />
+                </button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content
+                  className="z-50 w-[9.25rem] rounded-lg border border-edge bg-surface-overlay p-1 shadow-elevated dark:border-edge"
+                  side="bottom"
+                  align="end"
+                  sideOffset={4}
+                  collisionPadding={12}
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRequestRename(session);
+                    }}
+                  >
+                    <Pencil className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                    {sb.taskRename}
+                  </button>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"
+                    onClick={() => void copyChatId()}
+                  >
+                    <ClipboardCopy className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                    {sb.taskCopyChatId}
+                  </button>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-red-600 transition-colors hover:bg-surface-hover dark:text-red-400"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRequestDelete(session.key);
+                    }}
+                  >
+                    <Trash2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                    {sb.taskDeleteTask}
+                  </button>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          </div>
+        </div>
+        {tasksExpanded && taskGroup?.items.map((child) => (
+          <SidebarTaskChildRow key={child.taskId} child={child} activeTaskId={activeTaskId} onNavigate={onNavigate} sb={sb} />
+        ))}
+        {tasksExpanded && automationId ? (
+          <AutomationRunList
+            automationId={automationId}
+            projectId={session.projectId}
+            language={language}
+            selectedRunId={selectedRunId}
+            runHref={(run) => {
+              const params = new URLSearchParams({ automation: automationId, view: 'execution', run: run.id });
+              if (session.projectId) params.set('projectId', session.projectId);
+              return `/automations?${params}`;
+            }}
+            onSelectRun={() => onNavigate?.()}
+          />
+        ) : null}
+      </div>
+    </SidebarSortableItem>
+  );
+});

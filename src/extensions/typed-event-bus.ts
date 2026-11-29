@@ -157,9 +157,14 @@ export class TypedEventBus<
 
       handlers.forEach((meta, index) => {
         try {
-          meta.handler(data);
           if (meta.once) {
             handlersToRemove.push(index);
+          }
+          const maybePromise = meta.handler(data);
+          if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+            void (maybePromise as Promise<void>).catch((error) => {
+              this.handleError(`Async error in event handler for ${String(event)}`, error);
+            });
           }
         } catch (error) {
           this.handleError(`Error in event handler for ${String(event)}`, error);
@@ -180,7 +185,12 @@ export class TypedEventBus<
     this.wildcardHandlers.forEach((meta) => {
       if (this.matchWildcard(meta.pattern, String(event))) {
         try {
-          meta.handler(data, String(event));
+          const maybePromise = meta.handler(data, String(event));
+          if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+            void (maybePromise as Promise<void>).catch((error) => {
+              this.handleError(`Async error in wildcard handler for ${String(event)}`, error);
+            });
+          }
         } catch (error) {
           this.handleError(`Error in wildcard handler for ${String(event)}`, error);
         }

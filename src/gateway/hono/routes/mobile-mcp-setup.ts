@@ -11,7 +11,7 @@ import { isPrivateMcpTarget, isPublicMcpTarget, suggestsPrivateMcpHostname } fro
 import { McpServerSchema, type McpServerConfig } from '../../../config/schema.js';
 import { isManagedConnectorServer } from '../../../connectors/materialize.js';
 import { isRecord } from '../../../utils/is-record.js';
-import type { Command, Field, Panel, PanelAction, Translator } from './mobile-capability-panels.js';
+import type { Command, Field, Panel, PanelAction, Translator } from './mobile-capability-panels/types.js';
 
 const TTL_MS = 10 * 60_000;
 const transportHeaders = new Set([

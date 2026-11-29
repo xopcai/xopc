@@ -15,7 +15,14 @@ export function registerExtensionGatewayRoutes(authenticated: Hono, deps: Authen
       const result = await service.invokeGatewayMethod(method, params);
       return c.json({ ok: true, result });
     } catch (err) {
-      return c.json({ ok: false, error: err instanceof Error ? err.message : 'Unknown error' }, 400);
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      const code = (err as { code?: string })?.code;
+      const status = code === 'METHOD_NOT_FOUND' || message.startsWith('Unknown gateway method:')
+        ? 404
+        : code === 'ETIMEDOUT'
+          ? 504
+          : 502;
+      return c.json({ ok: false, error: message }, status);
     }
   });
 }

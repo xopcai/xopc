@@ -1746,6 +1746,7 @@
     {"name": "capability_channels", "value": "Messaging channels"},
     {"name": "capability_my_assistants", "value": "My assistants"},
     {"name": "capability_experts", "value": "Experts"},
+    {"name": "sessions_choose_expert", "value": "Experts"},
     {"name": "capability_installed", "value": "Installed"},
     {"name": "capability_connected", "value": "Connected"},
     {"name": "capability_configured", "value": "Configured"},

@@ -398,6 +398,13 @@ export class GatewayMarketplaceService {
         peekExtensionPackageJsonFromStoreZip,
       } = await import('../../extensions/install.js');
       const manifest = peekExtensionManifestFromStoreZip(buffer);
+      if ((manifest as { kind?: unknown } | undefined)?.kind === 'memory') {
+        return {
+          ...detail,
+          ...(manifest ? { manifest } : {}),
+          installability: { available: false, reason: 'Memory extensions (kind: "memory") are not supported by xopc.' },
+        };
+      }
       const packageJson = peekExtensionPackageJsonFromStoreZip(buffer);
       const dependencies = packageJson?.dependencies;
       const dependencyCount = dependencies && typeof dependencies === 'object' && !Array.isArray(dependencies)
@@ -533,9 +540,30 @@ export class GatewayMarketplaceService {
       );
     }
 
-    this.opts.getExtensionLoader()?.invalidateManifestCache();
+    const loader = this.opts.getExtensionLoader();
+    let requiresGatewayRestart = true;
+    if (loader) {
+      try {
+        loader.setConfig(this.opts.getConfig() as unknown as Parameters<typeof loader.setConfig>[0]);
+        loader.invalidateManifestCache();
+        const discovered = loader.discoverExtensions().find((e) => e.id === transaction.extensionId);
+        const declaresChannels = Boolean(
+          discovered?.manifest.kind === 'channel' ||
+          discovered?.manifest.contracts?.channels?.length ||
+          Object.keys(discovered?.manifest.channelContributions ?? {}).length,
+        );
+        if (!declaresChannels) {
+          await loader.loadByActivationPlan();
+          await loader.startServices();
+          requiresGatewayRestart = !loader.getRegistry().extensions.has(transaction.extensionId);
+        }
+      } catch (err) {
+        const em = err instanceof Error ? err.message : String(err);
+        log.warn({ err, extensionId: transaction.extensionId, errorMessage: em }, `Extension hot-load after install failed: ${em}`);
+      }
+    }
     this.opts.emit('config.reload', { section: 'extensions', source: 'marketplace-install' });
-    return { extensionId: transaction.extensionId, version, requiresGatewayRestart: true };
+    return { extensionId: transaction.extensionId, version, requiresGatewayRestart };
   }
 
   /** Remove a user-installed extension (global or per-agent dir) from disk and config. */
@@ -556,6 +584,12 @@ export class GatewayMarketplaceService {
     if (ext.source === 'bundled') {
       throw new Error('Built-in extensions cannot be uninstalled from the marketplace UI');
     }
+    const declaresChannels = Boolean(
+      ext.manifest.kind === 'channel' ||
+      ext.manifest.contracts?.channels?.length ||
+      Object.keys(ext.manifest.channelContributions ?? {}).length,
+    );
+    await loader.unloadExtension(id);
     if (existsSync(ext.path)) {
       rmSync(ext.path, { recursive: true, force: true });
     }
@@ -567,6 +601,7 @@ export class GatewayMarketplaceService {
       throw new Error(saved.error ?? 'Failed to save config after extension uninstall');
     }
     try {
+      loader.setConfig(this.opts.getConfig() as unknown as Parameters<typeof loader.setConfig>[0]);
       loader.invalidateManifestCache();
       await loader.loadByActivationPlan();
     } catch (err) {
@@ -574,7 +609,7 @@ export class GatewayMarketplaceService {
       log.warn({ err, errorMessage: em }, `Extension loader refresh after uninstall failed: ${em}`);
     }
     this.opts.emit('config.reload', { section: 'extensions', source: 'marketplace-uninstall' });
-    return { requiresGatewayRestart: true };
+    return { requiresGatewayRestart: declaresChannels };
   }
 
   // ── Internals ─────────────────────────────────────────────────────────
@@ -592,8 +627,22 @@ export class GatewayMarketplaceService {
       : [];
     if (!enabled.includes(id)) enabled.push(id);
 
+    const prevSecurity =
+      baseExt.security && typeof baseExt.security === 'object' && !Array.isArray(baseExt.security)
+        ? { ...(baseExt.security as Record<string, unknown>) }
+        : {};
+    const allowRaw = prevSecurity.allow;
+    const allow = Array.isArray(allowRaw)
+      ? [...allowRaw.filter((x): x is string => typeof x === 'string')]
+      : [];
+    if (!allow.includes(id)) allow.push(id);
+
     const disabledRaw = baseExt.disabled;
-    const nextExt: Record<string, unknown> = { ...baseExt, enabled };
+    const nextExt: Record<string, unknown> = {
+      ...baseExt,
+      enabled,
+      security: { ...prevSecurity, allow },
+    };
     if (Array.isArray(disabledRaw)) {
       const next = disabledRaw.filter((x): x is string => typeof x === 'string' && x !== id);
       if (next.length > 0) nextExt.disabled = next;
@@ -613,12 +662,21 @@ export class GatewayMarketplaceService {
       prevExt && typeof prevExt === 'object' && !Array.isArray(prevExt)
         ? { ...(prevExt as Record<string, unknown>) }
         : {};
-    for (const key of ['enabled', 'disabled'] as const) {
+    for (const key of ['enabled', 'disabled', 'allow'] as const) {
       const value = baseExt[key];
       if (!Array.isArray(value)) continue;
       const next = value.filter((x): x is string => typeof x === 'string' && x !== id);
       if (next.length > 0) baseExt[key] = next;
       else delete baseExt[key];
+    }
+    if (baseExt.security && typeof baseExt.security === 'object' && !Array.isArray(baseExt.security)) {
+      const nextSec = { ...(baseExt.security as Record<string, unknown>) };
+      if (Array.isArray(nextSec.allow)) {
+        const nextAllow = nextSec.allow.filter((x): x is string => typeof x === 'string' && x !== id);
+        if (nextAllow.length > 0) nextSec.allow = nextAllow;
+        else delete nextSec.allow;
+      }
+      baseExt.security = nextSec;
     }
     return {
       ...currentConfig,

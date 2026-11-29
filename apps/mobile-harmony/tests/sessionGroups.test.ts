@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupChatSessions, sessionAge } from '../entry/src/main/ets/common/sessionGroups.ets';
+import { groupChatSessions, secondarySessionAgentName, sessionAge } from '../entry/src/main/ets/common/sessionGroups.ets';
 
 const item = (key: string, updatedAt = '2026-09-17T10:00:00', status = 'active') => ({ key, updatedAt, messageCount: 1, status });
 
@@ -30,5 +30,13 @@ describe('conversation grouping', () => {
     const groups = groupChatSessions(rows, new Date('2026-09-17T12:00:00'));
     expect(groups.map(group => group.id)).toEqual(['pinned', 'today', 'yesterday']);
     expect(groups[0].items.map(row => row.key)).toEqual(['old-pinned']);
+  });
+
+  it('shows secondary agent name only for non-default agents', () => {
+    expect(secondarySessionAgentName('main', 'main', 'Main')).toBe('');
+    expect(secondarySessionAgentName('architect', 'architect', '架构专家')).toBe('');
+    expect(secondarySessionAgentName('architect', 'main', '架构专家')).toBe('架构专家');
+    expect(secondarySessionAgentName('', 'main', 'Main')).toBe('');
+    expect(secondarySessionAgentName(undefined, 'main', 'Main')).toBe('');
   });
 });

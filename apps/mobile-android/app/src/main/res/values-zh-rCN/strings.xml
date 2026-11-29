@@ -271,6 +271,7 @@
     <string name="assistant_discard_draft_cancel">继续编辑</string>
     <string name="conversations_recent">最近</string>
     <string name="conversations_experts">专家</string>
+    <string name="conversations_choose_expert">选专家</string>
     <string name="conversations_unassigned">未分配</string>
     <string name="conversations_search_projects">搜索项目</string>
     <string name="conversations_search_experts">搜索专家</string>

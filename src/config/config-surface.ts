@@ -28,11 +28,11 @@ export interface Config {
     security?: {
       checkPermissions?: boolean;
       allowUntrusted?: boolean;
+      allow?: string[];
       trackProvenance?: boolean;
       allowPromptInjection?: boolean;
     };
     slots?: {
-      memory?: string;
       tts?: string;
       imageGeneration?: string;
       webSearch?: string;

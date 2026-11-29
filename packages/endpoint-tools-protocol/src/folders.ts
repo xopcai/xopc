@@ -42,6 +42,7 @@ export type DeviceConnection = {
 };
 export type DeviceConnections = {
   currentDeviceId?: string;
+  canRemoveOfflineDevices?: true;
   devices: DeviceConnection[];
 };
 

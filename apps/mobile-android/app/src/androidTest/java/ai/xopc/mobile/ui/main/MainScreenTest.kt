@@ -2844,17 +2844,16 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("conversations-search").assertIsFocused()
   }
 
-  @Test fun conversationHeaderSearchAndNewIconsShareVerticalCenter() {
+  @Test fun conversationsBottomCaptureActionsDisplayChooseExpertAndNewChat() {
     val profile = GatewayProfile("gateway", "Test", "key", "device", emptyList(), "")
     composeTestRule.setContent {
       MainContent(selectedTab = HomeTab.Conversations, onSelectTab = {},
         connection = ConnectionUiState(profile = profile))
     }
-    val search = composeTestRule.onNodeWithTag("conversations-search-icon", useUnmergedTree = true)
-      .fetchSemanticsNode().boundsInRoot
-    val add = composeTestRule.onNodeWithTag("conversations-new-icon", useUnmergedTree = true)
-      .fetchSemanticsNode().boundsInRoot
-    assertTrue(kotlin.math.abs(search.center.y - add.center.y) < 1f)
+    composeTestRule.onNodeWithTag("conversations-open-search").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("conversations-capture-actions").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("conversations-choose-expert").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("chats-new").assertIsDisplayed()
   }
 
   @Test fun conversationsLoadNextPageWhenScrolledNearEnd() {

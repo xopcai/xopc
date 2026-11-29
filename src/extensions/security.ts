@@ -149,6 +149,9 @@ export function checkExtensionDirSafety(
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     
     for (const entry of entries) {
+      if (origin === 'bundled' && entry.name === 'node_modules' && !entry.isSymbolicLink()) {
+        continue;
+      }
       const fullPath = path.join(dir, entry.name);
       const result = checkExtensionPathSafety(fullPath, rootDir, origin);
       if (!result.safe) {

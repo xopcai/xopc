@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
-import { isLikelyAudioAttachment } from '@/components/block-editor/audio-block';
-import { splitImageAltAndWidth } from '@/components/block-editor/extensions/resizable-image';
+import { isLikelyAudioAttachment, splitImageAltAndWidth } from './note-attachment-utils';
 import { MarkdownView, type MarkdownViewProps } from '@/components/markdown/markdown-view';
 import type { MarkdownChartBlock } from '@/components/markdown/parse-markdown';
 import { ChatChartBlock } from '@/features/chat/rendering/markdown/chat-chart-block';

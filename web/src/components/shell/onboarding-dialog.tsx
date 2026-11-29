@@ -1,9 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-import { DeepUnderstandingOnboarding } from '@/features/onboarding/deep-understanding-onboarding';
-import { OnboardingCard } from '@/features/onboarding/onboarding-card';
 import {
   deriveOnboardingExperienceState,
   hasPendingWorkDiscovery,
@@ -14,12 +12,24 @@ import {
   type WorkDiscoveryOnboardingSnapshot,
 } from '@/features/work-discovery/api';
 import { useNeedsModelSetup } from '@/features/onboarding/use-needs-model-setup';
-import { CloudOnboardingCard, useCloudOnboarding } from '@/features/onboarding/cloud-onboarding';
+import { useCloudOnboarding } from '@/features/onboarding/cloud-onboarding';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { isElectron } from '@/lib/electron-env';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+
+const DeepUnderstandingOnboarding = lazy(() =>
+  import('@/features/onboarding/deep-understanding-onboarding').then((m) => ({
+    default: m.DeepUnderstandingOnboarding,
+  })),
+);
+const OnboardingCard = lazy(() =>
+  import('@/features/onboarding/onboarding-card').then((m) => ({ default: m.OnboardingCard })),
+);
+const CloudOnboardingCard = lazy(() =>
+  import('@/features/onboarding/cloud-onboarding').then((m) => ({ default: m.CloudOnboardingCard })),
+);
 
 /** First-run model setup and work-understanding flow, mounted above every authenticated route. */
 export function OnboardingDialog() {
@@ -118,42 +128,44 @@ export function OnboardingDialog() {
         >
           <Dialog.Title className="sr-only">{m.onboarding.title}</Dialog.Title>
           <Dialog.Description className="sr-only">{m.onboarding.subtitle}</Dialog.Description>
-          {experience.stage === 'setup' ? (
-            <OnboardingCard
-              onComplete={async () => {
-                const workDiscovery = await fetchWorkDiscoveryOnboarding().catch(() => null);
-                setWorkDiscovery(workDiscovery);
-                await modelSetup.refresh();
-                const cloudStatus = await cloudOnboarding.refresh().catch(() => null);
-                let cloudPromptPending = cloudStatus?.status === 'unseen' && !cloudStatus.hasGrant;
-                if (isElectron() && cloudPromptPending) {
-                  // The desktop setup wizard already connected the default XOPC Cloud service.
-                  await cloudOnboarding.dismiss().catch(() => undefined);
-                  cloudPromptPending = false;
-                }
-                setSetupInProgress(false);
-                if (!hasPendingWorkDiscovery(workDiscovery) && !cloudPromptPending) leaveExperience();
-              }}
-              onPendingChange={setSetupPending}
-              onDismiss={dismissExperience}
-              canDismiss
-            />
-          ) : experience.stage === 'cloud' ? (
-            <CloudOnboardingCard
-              context={pathname.startsWith('/chat') ? 'chat' : pathname === '/personal' ? 'personal' : 'general'}
-              onDismiss={() => void dismissCloud().catch(closeExperience)}
-              onConnected={() => {
-                void cloudOnboarding.refresh().catch(closeExperience);
-              }}
-            />
-          ) : (
-            <div className="xopc-onboarding-work-stage h-full overflow-hidden">
-              <DeepUnderstandingOnboarding
-                onRequestClose={leaveExperience}
-                onNavigateAway={closeExperience}
+          <Suspense fallback={null}>
+            {experience.stage === 'setup' ? (
+              <OnboardingCard
+                onComplete={async () => {
+                  const workDiscovery = await fetchWorkDiscoveryOnboarding().catch(() => null);
+                  setWorkDiscovery(workDiscovery);
+                  await modelSetup.refresh();
+                  const cloudStatus = await cloudOnboarding.refresh().catch(() => null);
+                  let cloudPromptPending = cloudStatus?.status === 'unseen' && !cloudStatus.hasGrant;
+                  if (isElectron() && cloudPromptPending) {
+                    // The desktop setup wizard already connected the default XOPC Cloud service.
+                    await cloudOnboarding.dismiss().catch(() => undefined);
+                    cloudPromptPending = false;
+                  }
+                  setSetupInProgress(false);
+                  if (!hasPendingWorkDiscovery(workDiscovery) && !cloudPromptPending) leaveExperience();
+                }}
+                onPendingChange={setSetupPending}
+                onDismiss={dismissExperience}
+                canDismiss
               />
-            </div>
-          )}
+            ) : experience.stage === 'cloud' ? (
+              <CloudOnboardingCard
+                context={pathname.startsWith('/chat') ? 'chat' : pathname === '/personal' ? 'personal' : 'general'}
+                onDismiss={() => void dismissCloud().catch(closeExperience)}
+                onConnected={() => {
+                  void cloudOnboarding.refresh().catch(closeExperience);
+                }}
+              />
+            ) : (
+              <div className="xopc-onboarding-work-stage h-full overflow-hidden">
+                <DeepUnderstandingOnboarding
+                  onRequestClose={leaveExperience}
+                  onNavigateAway={closeExperience}
+                />
+              </div>
+            )}
+          </Suspense>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

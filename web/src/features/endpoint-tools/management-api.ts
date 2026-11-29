@@ -83,7 +83,9 @@ async function payload<T>(response: Response): Promise<T> {
     error?: { message?: string };
   } | null;
   if (!response.ok || body?.payload === undefined) {
-    throw new Error(body?.error?.message ?? `Endpoint management request failed: ${response.status}`);
+    throw Object.assign(new Error(body?.error?.message ?? `Endpoint management request failed: ${response.status}`), {
+      status: response.status,
+    });
   }
   return body.payload;
 }
@@ -105,14 +107,14 @@ export async function fetchManagedDevices(): Promise<ManagedDevice[]> {
   return payload<ManagedDevice[]>(await apiFetch(managedDevicesKey()));
 }
 
-export async function revokeManagedDevices(ids: string[]): Promise<void> {
+export async function revokeManagedDevices(ids: string[], { onlyOffline = false } = {}): Promise<void> {
   const chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) => (
     ids.slice(index * 100, (index + 1) * 100)
   ));
   await Promise.all(chunks.map(async (chunk) => {
     await payload(await apiFetch(apiUrl('/api/endpoint-tools/devices/revoke'), {
       method: 'POST',
-      body: JSON.stringify({ ids: chunk }),
+      body: JSON.stringify({ ids: chunk, ...(onlyOffline && { onlyOffline }) }),
     }));
   }));
 }

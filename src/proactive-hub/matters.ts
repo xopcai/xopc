@@ -44,6 +44,7 @@ export interface MatterProgressEntry {
   evidenceRefs?: string[];
   preparedDraft?: string;
   inboxItemId?: string;
+  outreachId?: string;
   nextCheckAt?: number | null;
 }
 
@@ -469,6 +470,7 @@ export function recordMatterInvestigationOutcome(
     evidenceRefs?: string[];
     preparedDraft?: string;
     inboxItemId?: string;
+    outreachId?: string;
     nextCheckAt: number | null;
     lastError?: string | null;
     errorNotifiedAt?: number | null;
@@ -498,6 +500,7 @@ export function recordMatterInvestigationOutcome(
       ...(outcome.evidenceRefs?.length ? { evidenceRefs: outcome.evidenceRefs.slice(0, 8) } : {}),
       ...(outcome.preparedDraft ? { preparedDraft: outcome.preparedDraft.slice(0, 4000) } : {}),
       ...(outcome.inboxItemId ? { inboxItemId: outcome.inboxItemId } : {}),
+      ...(outcome.outreachId ? { outreachId: outcome.outreachId } : {}),
       nextCheckAt: outcome.nextCheckAt,
     }),
     revision: current.revision + 1,
@@ -505,6 +508,24 @@ export function recordMatterInvestigationOutcome(
   };
   store.set(matterId, updated);
   return updated;
+}
+
+export function expireConversationMatters(
+  ownerId: string,
+  conversationId: string,
+  now = Date.now(),
+): number {
+  let expiredCount = 0;
+  for (const matter of listMatters(ownerId, { includeClosed: false })) {
+    if (matter.conversationId !== conversationId) continue;
+    try {
+      patchMatter(ownerId, matter.id, { status: 'expired' }, now);
+      expiredCount += 1;
+    } catch {
+      // Best-effort settlement during conversation reset.
+    }
+  }
+  return expiredCount;
 }
 
 export function deleteMatter(ownerId: string, matterId: string, now = Date.now()): boolean {

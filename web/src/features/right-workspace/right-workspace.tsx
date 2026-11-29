@@ -1,22 +1,36 @@
-import { BrowserPreviewPanel } from '@/features/browser-preview/browser-preview-panel';
 import { PanelRight, Smartphone, Globe, FileText, Folders, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Plus, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 
 import { phoneEnded, useConversationPhone } from '@/features/phone/phone-live-api';
 import { FileIcon } from '@/features/file-tree/file-icon';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
-import { BrowserTabView, useBrowserEvents } from '@/features/browser/browser-tab';
+import { useBrowserEvents } from '@/features/browser/browser-tab';
 import { closeEmbeddedBrowser } from '@/features/browser/browser-store';
 import { WorkspaceColumn } from '@/components/shell/workspace-column';
-import { AttachmentPreviewDialog } from '@/features/chat/attachments/attachment-preview-dialog';
 import { SideChatColumn } from '@/features/side-chat/side-chat-column';
-import { PersonalTaskPanel } from '@/features/personal-agent/personal-task-panel';
 import { beginPersonalAvatarFlight, completePendingPersonalAvatarFlight } from '@/features/personal-agent/personal-avatar-flight';
-import { WorkspaceFilePreviewPanel } from '@/features/workspace/workspace-file-preview-dialog';
-import { FileReferencePreviewPanel } from '@/features/workspace/file-reference-preview';
 import { detectPreviewFileType } from '@/features/preview-runtime/detect-preview-file';
+
+const BrowserPreviewPanel = lazy(() =>
+  import('@/features/browser-preview/browser-preview-panel').then((m) => ({ default: m.BrowserPreviewPanel })),
+);
+const BrowserTabView = lazy(() =>
+  import('@/features/browser/browser-tab').then((m) => ({ default: m.BrowserTabView })),
+);
+const AttachmentPreviewDialog = lazy(() =>
+  import('@/features/chat/attachments/attachment-preview-dialog').then((m) => ({ default: m.AttachmentPreviewDialog })),
+);
+const PersonalTaskPanel = lazy(() =>
+  import('@/features/personal-agent/personal-task-panel').then((m) => ({ default: m.PersonalTaskPanel })),
+);
+const WorkspaceFilePreviewPanel = lazy(() =>
+  import('@/features/workspace/workspace-file-preview-dialog').then((m) => ({ default: m.WorkspaceFilePreviewPanel })),
+);
+const FileReferencePreviewPanel = lazy(() =>
+  import('@/features/workspace/file-reference-preview').then((m) => ({ default: m.FileReferencePreviewPanel })),
+);
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -419,12 +433,12 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     <div id="workspace-content" role={showWorkspaceTabs ? 'tabpanel' : undefined} aria-labelledby={showWorkspaceTabs && active ? `workspace-tab-${active.id}` : undefined} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div className={cn('min-h-0 min-w-0 flex-1 flex-col overflow-hidden', !treeOnly ? 'flex' : 'hidden')}>
         {(visible || present) && hasPersonalTasks ? <div ref={taskDock} hidden={!personalTasks} className={cn(personalTasks && 'flex', 'min-h-0 flex-1 flex-col')}>
-          {createPortal(<PersonalTaskPanel key={scope} scope={scope} zh={zh}
+          {createPortal(<Suspense fallback={null}><PersonalTaskPanel key={scope} scope={scope} zh={zh}
             closeOnNavigate={taskDrawer} visible={visible && (personalTasks || floatingPersonalTasks)}
             flightReady={visible && (floatingPersonalTasks || present)}
-            onNavigate={floatingPersonalTasks ? () => closeFloatingTasks(false) : undefined} />, taskPanelHost)}
+            onNavigate={floatingPersonalTasks ? () => closeFloatingTasks(false) : undefined} /></Suspense>, taskPanelHost)}
         </div> : null}
-        {visible && active?.kind === 'browser-preview' ? <BrowserPreviewPanel key={active.id} conversationId={scope} mode={active.mode} /> : null}
+        {visible && active?.kind === 'browser-preview' ? <Suspense fallback={null}><BrowserPreviewPanel key={active.id} conversationId={scope} mode={active.mode} /></Suspense> : null}
         {visible && phoneLayout ? <div id="phone-workspace-slot" data-phone-conversation-id={scope} className="flex min-h-0 flex-1 flex-col overflow-hidden" /> : null}
         {treeHome && !treeOnly ? <div data-workspace-file-placeholder className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <FileText className="size-9 text-fg-muted" strokeWidth={1.25} aria-hidden />
@@ -435,11 +449,14 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           onBrowser={window.electronAPI?.browser ? () => store.openBrowser(undefined, scope) : undefined}
           onFiles={() => store.openFiles(scope)} onSideChat={() => useSideChatStore.getState().requestCreate(scope)} onActivate={select}
           onTerminal={window.electronAPI?.terminal ? () => scope !== 'new' ? useTerminalPanelStore.getState().open(scope) : window.dispatchEvent(new Event('workspace-open-terminal')) : undefined} /> : null}
-        {Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter(t => t.kind === 'browser').map(tab => <BrowserTabView key={tab.id} tab={tab} scope={owner} active={visible && owner === scope && active?.id === tab.id} />))}
+        <Suspense fallback={null}>
+          {Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter(t => t.kind === 'browser').map(tab => <BrowserTabView key={tab.id} tab={tab} scope={owner} active={visible && owner === scope && active?.id === tab.id} />))}
+        </Suspense>
         <WorkspaceFileTargetsContext.Provider value={[
           { id: scope, label: zh ? '引用到主聊天' : 'Reference in main chat' },
           ...(file?.returnTo?.startsWith('side:') ? [{ id: file.returnTo.slice(5), label: zh ? '引用到来源侧聊' : 'Reference in source side chat' }] : []),
         ]}>
+        <Suspense fallback={null}>
         {allFiles.map(({ owner, tab }) => {
           const isActive = present && owner === scope && active?.id === tab.id;
           if (tab.reference) return isActive ? <FileReferencePreviewPanel key={tab.id} resolution={tab.reference}
@@ -449,6 +466,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           if (!isActive && (!textual || (!retainedFiles.has(tab.id) && !fileStatus[tab.id]))) return null;
           return <WorkspaceFilePreviewPanel key={tab.id} tabId={tab.id} active={isActive} showEmbeddedClose={singleFileHeader} filePath={tab.path ?? null} projectId={tab.projectId} conversationId={tab.conversationId} agentId={tab.agentId} targetLine={tab.line} resultRevision={tab.resultRevision} resolvedFile={tab.resolvedFile} onClose={() => void closeFile(tab.id)} />;
         })}
+        </Suspense>
         </WorkspaceFileTargetsContext.Provider>
         {sideParents.map((parent) => <WorkspaceOwnerContext.Provider key={parent} value={parent}><SideChatColumn parentConversationId={parent} embedded visible={present && scope === parent && (active?.kind === 'sidechat' || ((!active || active.kind === 'home') && creatingSideChat))} /></WorkspaceOwnerContext.Provider>)}
       </div>

@@ -21,6 +21,8 @@ struct ConversationsView: View {
     let configuration: GatewayConfiguration
     let onSelect: (ConversationSummary) -> Void
     let onStartNew: () -> Void
+    var onStartWithAgent: ((String) -> Void)?
+    var onStartProjectAgent: ((ProjectRecord, String) -> Void)?
     let personalConversationID: String?
     let onOpenSettings: () -> Void
     var startSearching = false
@@ -40,9 +42,16 @@ struct ConversationsView: View {
     @State private var mode = ConversationHistoryMode.recent
     @State private var groupName: String?
     @State private var projects: [ProjectRecord] = []
+    @State private var allAgents: [AgentSummary] = []
+    @State private var defaultAgentID = "main"
     @State private var experts: [AgentSummary] = []
     @State private var catalogLoading = false
     @State private var catalogFailed = false
+    @State private var showingAgentPicker = false
+
+    private var agentsByID: [String: AgentSummary] {
+        Dictionary(uniqueKeysWithValues: allAgents.map { ($0.id, $0) })
+    }
 
     private var browsingGroups: Bool {
         mode != .recent && groupName == nil
@@ -94,6 +103,18 @@ struct ConversationsView: View {
             .mobileBottomEdgeFade()
         }
         .background(mobileTheme.canvas)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ConversationsCreateActions(
+                onChooseExpert: {
+                    isSearchFocused = false
+                    showingAgentPicker = true
+                },
+                onCreate: {
+                    isSearchFocused = false
+                    onStartNew()
+                }
+            )
+        }
         .mobilePageTitle(Text("对话")) {
             MobilePageTitleMenu(options: ConversationHistoryMode.allCases.map {
                 SegmentOption(id: $0, title: $0.title, accessibilityID: "sessions-mode-\($0.rawValue)")
@@ -108,16 +129,29 @@ struct ConversationsView: View {
                 .mobileTransparentToolbarItem()
             }
             ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 8) {
-                    PageSearchButton(searchLabel, isOpen: $searchOpen, query: $state.searchText,
-                                     accessibilityID: "conversations-open-search")
-                    if mode == .recent {
-                        MobileHeaderIconButton("新建对话", systemImage: "plus", action: onStartNew)
-                            .accessibilityIdentifier("conversations-new")
-                    }
-                }
+                PageSearchButton(searchLabel, isOpen: $searchOpen, query: $state.searchText,
+                                 accessibilityID: "conversations-open-search")
             }
             .mobileTransparentToolbarItem()
+        }
+        .sheet(isPresented: $showingAgentPicker) {
+            AgentPicker(
+                configuration: configuration,
+                agents: allAgents,
+                currentID: nil,
+                personal: nil,
+                select: { agentID in
+                    if let onStartWithAgent {
+                        onStartWithAgent(agentID)
+                    } else {
+                        onStartNew()
+                    }
+                },
+                onSelectProjectAgent: onStartProjectAgent
+            )
+        }
+        .task(id: configuration) {
+            await loadAgentsCatalog()
         }
         .onChange(of: retapToken) {
             guard retapToken > 0 else { return }
@@ -319,9 +353,25 @@ struct ConversationsView: View {
                         }
                     } else {
                         ForEach(expertRows) { expert in
-                            Button { choose(.expert(expert.id), name: expert.displayName) } label: {
-                                Label(expert.displayName, systemImage: "person")
+                            Button { choose(.expert(expert.id), name: expert.localizedName(locale)) } label: {
+                                HStack(spacing: 12) {
+                                    ConfiguredAgentAvatar(
+                                        configuration: configuration,
+                                        agent: expert,
+                                        size: 36,
+                                        active: false,
+                                        resolveUnconfigured: false
+                                    )
+                                    Text(expert.localizedName(locale))
+                                        .mobileTextStyle(.rowTitle)
+                                        .foregroundStyle(mobileTheme.foreground)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                }
+                                .padding(.vertical, 6)
+                                .contentShape(.rect)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -329,6 +379,22 @@ struct ConversationsView: View {
                 .scrollContentBackground(.hidden)
                 .contentMargins(.bottom, 24, for: .scrollContent)
             }
+        }
+    }
+
+    private func loadAgentsCatalog() async {
+        do {
+            let catalog = try await GatewayClient(configuration: configuration).fetchAgents()
+            guard !Task.isCancelled else { return }
+            allAgents = catalog.agents
+            let trimmedDefault = catalog.defaultId.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaultAgentID = trimmedDefault.isEmpty ? "main" : trimmedDefault
+            experts = catalog.agents.filter {
+                $0.id != "main" && $0.id != "task-router" && $0.override?.purpose != "task_dispatcher"
+                    && $0.id.range(of: "^personal-[a-f0-9]{12}$", options: [.regularExpression, .caseInsensitive]) == nil
+            }
+        } catch {
+            // Keep built-in avatar fallback when catalog loading fails.
         }
     }
 
@@ -344,6 +410,9 @@ struct ConversationsView: View {
             } else {
                 let catalog = try await client.fetchAgents()
                 guard !Task.isCancelled, mode == requestedMode else { return }
+                allAgents = catalog.agents
+                let trimmedDefault = catalog.defaultId.trimmingCharacters(in: .whitespacesAndNewlines)
+                defaultAgentID = trimmedDefault.isEmpty ? "main" : trimmedDefault
                 experts = catalog.agents.filter {
                     $0.id != "main" && $0.id != "task-router" && $0.override?.purpose != "task_dispatcher"
                         && $0.id.range(of: "^personal-[a-f0-9]{12}$", options: [.regularExpression, .caseInsensitive]) == nil
@@ -360,10 +429,23 @@ struct ConversationsView: View {
     }
 
     private func conversationButton(for conversation: ConversationSummary) -> some View {
-        Button {
+        let resolvedAgent = agentsByID[conversation.agentId]
+            ?? AgentSummary(id: conversation.agentId, name: nil, description: nil, language: nil, avatar: nil, isDefault: nil)
+        let secondaryAgentName = ConversationRowPresentation.secondaryAgentName(
+            agentID: conversation.agentId,
+            defaultAgentID: defaultAgentID,
+            agent: resolvedAgent,
+            locale: locale
+        )
+        return Button {
             onSelect(conversation)
         } label: {
-            ConversationRow(conversation: conversation)
+            ConversationRow(
+                configuration: configuration,
+                conversation: conversation,
+                agent: resolvedAgent,
+                secondaryAgentName: secondaryAgentName
+            )
                 .frame(maxWidth: .infinity, minHeight: 64)
                 .contentShape(.hoverEffect, .rect(cornerRadius: mobileTheme.corner(16)))
                 .hoverEffect(.highlight, isEnabled: state.operatingConversationID == nil)
@@ -579,13 +661,75 @@ struct ConversationDateSection: Identifiable {
     }
 }
 
+enum ConversationRowPresentation {
+    static func secondaryAgentName(
+        agentID: String?,
+        defaultAgentID: String?,
+        agent: AgentSummary?,
+        locale: Locale
+    ) -> String? {
+        let normalizedAgent = agentID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        guard !normalizedAgent.isEmpty else { return nil }
+        let normalizedDefaultRaw = defaultAgentID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let normalizedDefault = normalizedDefaultRaw.isEmpty ? "main" : normalizedDefaultRaw
+        guard normalizedAgent != normalizedDefault && normalizedAgent != "main" else { return nil }
+        let label = agent?.localizedName(locale).trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return label.isEmpty ? nil : label
+    }
+}
+
+private struct ConversationsCreateActions: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    let onChooseExpert: () -> Void
+    let onCreate: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onChooseExpert) {
+                Label("选专家", systemImage: "person.2")
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 46)
+                    .contentShape(.capsule)
+            }
+            .accessibilityIdentifier("conversations-choose-expert")
+            Button(action: onCreate) {
+                Label("新建对话", systemImage: "square.and.pencil")
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .foregroundStyle(mobileTheme.action)
+                    .background(mobileTheme.action.opacity(0.12), in: .capsule)
+            }
+            .accessibilityIdentifier("conversations-new")
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+        .padding(5)
+        .background(mobileTheme.panel, in: .capsule)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("conversations-capture-actions")
+    }
+}
+
 private struct ConversationRow: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    let configuration: GatewayConfiguration
     let conversation: ConversationSummary
+    let agent: AgentSummary?
+    let secondaryAgentName: String?
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+            ConfiguredAgentAvatar(
+                configuration: configuration,
+                agent: agent,
+                size: 36,
+                active: false,
+                resolveUnconfigured: false
+            )
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if conversation.status == "pinned" {
                         Image(systemName: "pin.fill")
@@ -595,7 +739,13 @@ private struct ConversationRow: View {
                     }
                     Text(conversation.displayName)
                         .mobileTextStyle(.rowTitle)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                }
+                if let secondaryAgentName {
+                    Text(verbatim: secondaryAgentName)
+                        .mobileTextStyle(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 8)

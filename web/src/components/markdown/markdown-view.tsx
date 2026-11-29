@@ -16,8 +16,6 @@ import {
   rewriteWorkspaceFileLinksInMarkdown,
   type WorkspaceFileLinkTarget,
 } from './internal-links';
-import { createMermaidSnapshot, downloadMermaidPng } from './mermaid-export';
-import { renderMermaidSvg } from './mermaid-render';
 import { isMermaidSource } from './mermaid-source';
 import {
   MermaidPreviewDialog,
@@ -27,6 +25,31 @@ import {
 import './markdown.css';
 import 'katex/dist/katex.min.css';
 import { mountMathNodes } from './mount-math';
+
+type MermaidRuntimeModules = {
+  renderMermaidSvg: typeof import('./mermaid-render').renderMermaidSvg;
+  createMermaidSnapshot: typeof import('./mermaid-export').createMermaidSnapshot;
+  downloadMermaidPng: typeof import('./mermaid-export').downloadMermaidPng;
+};
+
+let cachedMermaidRuntime: MermaidRuntimeModules | null = null;
+let pendingMermaidRuntime: Promise<MermaidRuntimeModules> | null = null;
+
+function ensureMermaidRuntime(): Promise<MermaidRuntimeModules> {
+  if (cachedMermaidRuntime) return Promise.resolve(cachedMermaidRuntime);
+  pendingMermaidRuntime ??= Promise.all([
+    import('./mermaid-render'),
+    import('./mermaid-export'),
+  ]).then(([renderMod, exportMod]) => {
+    cachedMermaidRuntime = {
+      renderMermaidSvg: renderMod.renderMermaidSvg,
+      createMermaidSnapshot: exportMod.createMermaidSnapshot,
+      downloadMermaidPng: exportMod.downloadMermaidPng,
+    };
+    return cachedMermaidRuntime;
+  });
+  return pendingMermaidRuntime;
+}
 
 /** Lucide-style 14px icons for DOM-injected code-copy control (keeps bundle self-contained here). */
 const ICON_COPY_SVG =
@@ -166,6 +189,8 @@ function prepareMermaidShell(code: HTMLElement): HTMLElement | null {
   if (!mountedCodeBlock) {
     pre.parentNode.insertBefore(shell, pre);
     shell.appendChild(pre);
+  } else {
+    shell.querySelector('.markdown-code-block-header')?.remove();
   }
   shell.classList.add('markdown-mermaid-shell');
   return shell;
@@ -213,6 +238,7 @@ function mountMermaidActions(
   diagramIndex: number,
   labels: MermaidInlineActionLabels,
   onPreview: (preview: MermaidPreviewState) => void,
+  runtime: Pick<MermaidRuntimeModules, 'createMermaidSnapshot' | 'downloadMermaidPng'>,
 ): () => void {
   const svg = shell.querySelector<SVGSVGElement>('svg');
   if (!svg) return () => {};
@@ -227,7 +253,7 @@ function mountMermaidActions(
   shell.classList.add('markdown-mermaid-interactive');
 
   const buildPreview = (): MermaidPreviewState => ({
-    snapshot: createMermaidSnapshot(svg, shell),
+    snapshot: runtime.createMermaidSnapshot(svg, shell),
     baseName,
   });
   const openPreview = () => onPreview(buildPreview());
@@ -244,7 +270,7 @@ function mountMermaidActions(
     downloadButton.title = labels.downloadPng;
     downloadButton.setAttribute('aria-label', labels.downloadPng);
     downloadButton.setAttribute('aria-busy', 'true');
-    void downloadMermaidPng(buildPreview().snapshot, `${baseName}.png`)
+    void runtime.downloadMermaidPng(buildPreview().snapshot, `${baseName}.png`)
       .catch(() => {
         downloadButton.title = labels.downloadFailed;
         downloadButton.setAttribute('aria-label', labels.downloadFailed);
@@ -367,6 +393,7 @@ function MarkdownViewImpl({
     setChartMounts(nodes.length ? { html: safeHtml, nodes } : null);
   }, [safeHtml, renderChart]);
   const [mermaidPreview, setMermaidPreview] = useState<MermaidPreviewState | null>(null);
+  const [mermaidRuntimeReady, setMermaidRuntimeReady] = useState(() => cachedMermaidRuntime !== null);
   const [linkError, setLinkError] = useState(false);
   const openMermaidPreview = useCallback((preview: MermaidPreviewState) => {
     setMermaidPreview(preview);
@@ -437,10 +464,20 @@ function MarkdownViewImpl({
           entry.shell !== null,
       );
 
+    if (!cachedMermaidRuntime) {
+      let cancelled = false;
+      void ensureMermaidRuntime().then(() => {
+        if (!cancelled) setMermaidRuntimeReady(true);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     for (const { code, shell } of pending) {
       try {
         const template = document.createElement('template');
-        template.innerHTML = sanitizeMermaidHtml(renderMermaidSvg(code.textContent ?? '')).trim();
+        template.innerHTML = sanitizeMermaidHtml(cachedMermaidRuntime.renderMermaidSvg(code.textContent ?? '')).trim();
         const svg = template.content.firstElementChild;
         if (!(svg instanceof SVGElement)) throw new Error('Mermaid renderer returned invalid SVG');
 
@@ -450,12 +487,13 @@ function MarkdownViewImpl({
         commitMermaidError(shell, labels.mermaidRenderError, error);
       }
     }
-  }, [labels.mermaidRenderError, renderMermaid, safeHtml]);
+  }, [labels.mermaidRenderError, mermaidRuntimeReady, renderMermaid, safeHtml]);
 
   useLayoutEffect(() => {
     const el = hostRef.current;
-    if (!el || !mermaidActions) return;
+    if (!el || !mermaidActions || !cachedMermaidRuntime) return;
 
+    const runtime = cachedMermaidRuntime;
     const actionDisposers = Array.from(
       el.querySelectorAll<HTMLElement>('[data-mermaid-diagram]'),
       (shell, index) => mountMermaidActions(
@@ -463,13 +501,14 @@ function MarkdownViewImpl({
         index,
         labels.mermaidInline,
         openMermaidPreview,
+        runtime,
       ),
     );
 
     return () => {
       for (const dispose of actionDisposers) dispose();
     };
-  }, [labels.mermaidInline, mermaidActions, openMermaidPreview, renderMermaid, safeHtml]);
+  }, [labels.mermaidInline, mermaidActions, mermaidRuntimeReady, openMermaidPreview, renderMermaid, safeHtml]);
 
   useLayoutEffect(() => {
     const el = hostRef.current;

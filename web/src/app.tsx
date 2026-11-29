@@ -8,10 +8,8 @@ import { RouteErrorFallback } from '@/components/errors/app-error-boundary';
 import { SettingsPageLayout } from '@/components/shell/settings-page-layout';
 import { SettingsSheet } from '@/components/shell/settings-sheet';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ChatPage } from '@/features/chat/chat-page';
 import { ChatRouteLayout } from '@/features/chat/chat-route-layout';
 import { CHAT_SESSION_ROUTE_PATH } from '@/features/chat/chat-session-route';
-import { TaskChatPage } from '@/features/chat/task/task-chat-page';
 import { DesktopPetEventBridge } from '@/features/desktop-pet/desktop-pet-event-bridge';
 import { ExtensionProvider } from '@/features/extensions/extension-provider';
 import {
@@ -84,6 +82,8 @@ const LocalAppsPage = lazy(() => loadLocalAppsPage().then((m) => ({ default: m.L
 const LocalAppWorkbenchPage = lazy(() => loadLocalAppWorkbenchPage().then((m) => ({ default: m.LocalAppWorkbenchPage })));
 const ProductOpenPage = lazy(() => loadProductOpenPage().then((m) => ({ default: m.ProductOpenPage })));
 const DeepUnderstandingOnboarding = lazy(() => loadDeepUnderstandingOnboarding().then((m) => ({ default: m.DeepUnderstandingOnboarding })));
+const ChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ default: m.ChatPage })));
+const TaskChatPage = lazy(() => import('@/features/chat/task/task-chat-page').then((m) => ({ default: m.TaskChatPage })));
 const PersonalPage = lazy(() => import('@/features/personal-agent/personal-page').then(m => ({ default: m.PersonalPage })));
 
 function SecondaryRouteFallback() {
@@ -200,8 +200,8 @@ const router = createHashRouter([
         path: 'chat',
         element: <ChatRouteLayout />,
         children: [
-          { path: 'task/:taskId', element: <TaskChatPage /> },
-          { path: CHAT_SESSION_ROUTE_PATH, element: <ChatPage /> },
+          { path: 'task/:taskId', element: <Suspense fallback={<SecondaryRouteFallback />}><TaskChatPage /></Suspense> },
+          { path: CHAT_SESSION_ROUTE_PATH, element: <Suspense fallback={<SecondaryRouteFallback />}><ChatPage /></Suspense> },
         ],
       },
       {

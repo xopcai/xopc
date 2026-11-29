@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { Battery, Bell, CalendarDays, Camera, CheckCircle2, ChevronRight, Clipboard, Clock3, Contact, FileText, Folder, Image, Laptop, Link2, Loader2, MapPin, MessageSquare, Monitor, MousePointer2, Plus, ShieldCheck, Smartphone, WifiOff, type LucideIcon } from 'lucide-react';
+import { Battery, Bell, CalendarDays, Camera, CheckCircle2, ChevronRight, Clipboard, Clock3, Contact, FileText, Folder, Image, Laptop, Link2, Loader2, MapPin, MessageSquare, Monitor, MousePointer2, Plus, ShieldCheck, Smartphone, Trash2, WifiOff, type LucideIcon } from 'lucide-react';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
@@ -16,6 +16,7 @@ import { useSectionNavigation } from '@/lib/use-section-navigation';
 import { apiUrl } from '@/lib/url';
 import { DevicePairingAction } from './device-pairing-action';
 import { DevicePairingWizard } from './device-pairing-wizard';
+import { revokeManagedDevices } from './management-api';
 
 type LocalizedText = readonly [zh: string, en: string];
 const DEVICE_CONNECTIONS_PATH = '/api/endpoint-tools/device-connections';
@@ -247,15 +248,41 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
   const [startingTool, setStartingTool] = useState<{ deviceId: string; key: string }>();
   const [chatError, setChatError] = useState<{ deviceId: string; message: string }>();
   const [mobilePairingOpen, setMobilePairingOpen] = useState(false);
+  const [removingDevice, setRemovingDevice] = useState<DeviceConnection>();
+  const [removalPending, setRemovalPending] = useState(false);
+  const [removalError, setRemovalError] = useState<'online' | 'failed'>();
+  const devicePanel = useRef<HTMLDivElement>(null);
+  const removalTrigger = useRef<HTMLButtonElement>(null);
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const folderFallback = useRef<HTMLButtonElement>(null);
   const devices = catalog.data?.devices ?? [];
+  const removalDeviceOnline = removingDevice && devices.some(device => device.id === removingDevice.id && device.availability !== 'offline');
   const hasMobileDevice = devices.some(device => device.kind === 'mobile');
   const localEndpoint = localCapabilities.data?.endpointId ?? local.data?.endpointId;
   const localDevice = devices.find(device => device.endpointId && device.endpointId === localEndpoint);
   const locale = zh ? 0 : 1;
   const offlineHint = zh ? '让设备连上网络，再打开 xopc。' : 'Connect the device to the internet, then open xopc.';
+  const removeLabel = zh ? '删除设备' : 'Remove device';
   const folderName = (kind: DeviceFolderKind, label?: string) => kind === 'custom' ? (label ?? (zh ? '文件夹' : 'Folder')) : names[kind][locale];
+
+  async function removeOfflineDevice() {
+    if (!removingDevice || removalPending || removalDeviceOnline) return;
+    const { id } = removingDevice;
+    setRemovalPending(true);
+    setRemovalError(undefined);
+    try {
+      await catalog.mutate(async current => {
+        await revokeManagedDevices([id], { onlyOffline: true });
+        return current && { ...current, devices: current.devices.filter(device => device.id !== id) };
+      });
+      setRemovingDevice(undefined);
+    } catch (error) {
+      const isOnline = error instanceof Error && 'status' in error && error.status === 409;
+      setRemovalError(isOnline ? 'online' : 'failed');
+    } finally {
+      setRemovalPending(false);
+    }
+  }
 
   async function startChat(device: DeviceConnection, key: string, prompt: string, toolName?: DeviceChatTool, autoSend = true) {
     if (startingTool || device.availability === 'offline' || !device.endpointId) return;
@@ -474,7 +501,7 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
 
   const orderedDevices = localDevice ? [localDevice, ...devices.filter(device => device.id !== localDevice.id)] : devices;
 
-  return <>
+  return <div ref={devicePanel}>
     {catalog.isLoading || local.isLoading || localCapabilities.isLoading ? <div aria-busy="true" aria-label={zh ? '正在加载设备' : 'Loading devices'} className={cn(CONNECTION_CARD_GRID_CLASS, 'pt-3 lg:pt-4')}>
       {[0, 1, 2].map(slot => <InstalledConnectorRowSkeleton key={slot} />)}
     </div> : catalog.error ? <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-edge bg-surface-panel p-4 text-sm text-fg-muted lg:mt-4">
@@ -485,9 +512,21 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
     ) : (
       <>
         <DeviceSections devices={orderedDevices} localId={localDevice?.id} zh={zh} renderCapabilities={device => (
-          device.availability === 'offline' ? <p className="flex items-center gap-3 rounded-xl bg-surface-panel p-4 text-sm text-fg-muted">
-            <WifiOff className="size-4 shrink-0" aria-hidden />{offlineHint}
-          </p> : device.kind === 'desktop' ? renderComputerCapabilities(device) : renderPhoneCapabilities(device)
+          device.availability === 'offline' ? <div className="flex flex-wrap items-center gap-x-3 rounded-xl bg-surface-panel px-4 py-2">
+            <p className="flex min-w-0 items-center gap-3 py-2 text-sm text-fg-muted">
+              <WifiOff className="size-4 shrink-0" aria-hidden />{offlineHint}
+            </p>
+            {catalog.data?.canRemoveOfflineDevices ? <Button variant="ghost"
+              className="ml-auto shrink-0 gap-1.5 px-2 text-danger hover:bg-danger-soft hover:text-danger"
+              aria-label={zh ? `删除设备 ${device.name}` : `Remove device ${device.name}`}
+              onClick={event => {
+                removalTrigger.current = event.currentTarget;
+                setRemovalError(undefined);
+                setRemovingDevice(device);
+              }}>
+              <Trash2 className="size-4" aria-hidden />{removeLabel}
+            </Button> : null}
+          </div> : device.kind === 'desktop' ? renderComputerCapabilities(device) : renderPhoneCapabilities(device)
         )} />
         {!hasMobileDevice ? (
           <MobileDiscoverySection zh={zh} standalone={false} onConnectPhone={() => setMobilePairingOpen(true)} />
@@ -500,6 +539,42 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
       onOpenChange={setMobilePairingOpen}
       onPaired={() => void catalog.mutate()}
     />
+    <Dialog.Root open={Boolean(removingDevice)} onOpenChange={open => {
+      if (!open && !removalPending) setRemovingDevice(undefined);
+    }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[60] bg-scrim" />
+        <Dialog.Content
+          className="xopc-dialog-content fixed left-1/2 top-1/2 z-[60] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-edge bg-surface-overlay p-5 shadow-float outline-none"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            const trigger = removalTrigger.current;
+            const target = trigger?.isConnected ? trigger
+              : devicePanel.current?.querySelector<HTMLButtonElement>('button[aria-current="location"]')
+                ?? devicePanel.current?.querySelector('button');
+            target?.focus();
+          }}
+        >
+          <Dialog.Title className="font-semibold text-fg">{removeLabel}</Dialog.Title>
+          <Dialog.Description className="mt-2 text-sm text-fg-muted [overflow-wrap:anywhere]">
+            {removingDevice ? (zh ? `删除「${removingDevice.name}」后，需重新配对才能连接。`
+              : `To connect “${removingDevice.name}” again after removal, pair it again.`) : null}
+          </Dialog.Description>
+          {removalError || removalDeviceOnline ? <p role="alert" className="mt-2 text-sm text-danger">
+            {removalError === 'online' || removalDeviceOnline
+              ? (zh ? '设备已重新上线。请在设备离线后重试。' : 'The device is online again. Try again when it is offline.')
+              : (zh ? '无法删除设备，请重试。' : 'Could not remove the device. Try again.')}
+          </p> : null}
+          <footer className="mt-4 flex justify-end gap-2">
+            <Dialog.Close asChild><Button disabled={removalPending}>{zh ? '取消' : 'Cancel'}</Button></Dialog.Close>
+            <Button className="border-danger/40 bg-danger text-white hover:bg-danger/90" disabled={removalPending || removalDeviceOnline}
+              onClick={() => void removeOfflineDevice()}>
+              {removalPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}{removeLabel}
+            </Button>
+          </footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
     <Dialog.Root open={Boolean(revoking)} onOpenChange={open => {
       if (!open && !busy) { setFailed(false); setRevoking(undefined); }
     }}>
@@ -529,5 +604,5 @@ export function DeviceConnectionsPanel({ zh }: { zh: boolean }) {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
-  </>;
+  </div>;
 }

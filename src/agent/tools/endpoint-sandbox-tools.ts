@@ -235,10 +235,11 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
       const params = raw as Static<typeof ArtifactExportSchema>;
       const broker = resolveBroker(deps);
-      const slot = await broker.createUploadSlot();
+      const targetEndpointId = resolveStepEndpointId(deps.runtime, deps.getConversationId(), params.endpointId);
+      const slot = await broker.createUploadSlot({ endpointId: targetEndpointId });
       const { endpointId, payload } = await invokeStep(
         toolCallId,
-        params.endpointId,
+        targetEndpointId,
         (kindPrefix) => `${kindPrefix}.artifact.export`,
         {
           ...(params.workspaceId?.trim() ? { workspaceId: params.workspaceId.trim() } : {}),
@@ -275,10 +276,11 @@ export function createEndpointSandboxTools(deps: EndpointSandboxToolsDeps): Agen
     async execute(toolCallId, raw, signal): Promise<AgentToolResult<{ endpointId: string }>> {
       const params = raw as Static<typeof ArtifactImportSchema>;
       const broker = resolveBroker(deps);
-      const grant = await broker.createDownloadGrant(params.artifactUri);
+      const targetEndpointId = resolveStepEndpointId(deps.runtime, deps.getConversationId(), params.endpointId);
+      const grant = await broker.createDownloadGrant(params.artifactUri, { endpointId: targetEndpointId });
       const { endpointId, payload } = await invokeStep(
         toolCallId,
-        params.endpointId,
+        targetEndpointId,
         (kindPrefix) => `${kindPrefix}.artifact.import`,
         {
           ...(params.workspaceId?.trim() ? { workspaceId: params.workspaceId.trim() } : {}),

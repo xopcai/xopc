@@ -2,7 +2,7 @@
  * Extension Slot System
  * 
  * Slot exclusivity for capabilities that allow only one active implementation.
- * Some capabilities (memory backend, TTS provider) can only have one active implementation.
+ * Some capabilities (e.g. TTS provider, web search) can only have one active implementation.
  */
 
 import { createLogger } from '../utils/logger.js';
@@ -13,7 +13,7 @@ const log = createLogger('Extension:Slots');
 // Slot Types
 // ============================================================================
 
-export type SlotKey = 'memory' | 'tts' | 'imageGeneration' | 'webSearch';
+export type SlotKey = 'tts' | 'imageGeneration' | 'webSearch';
 
 export interface SlotClaim {
   pluginId: string;
@@ -153,7 +153,6 @@ export function getRegisteredSlotTypes(): SlotKey[] {
 }
 
 // Initialize default slot types
-registerSlotType('memory');
 registerSlotType('tts');
 registerSlotType('imageGeneration');
 registerSlotType('webSearch');

@@ -117,7 +117,28 @@ class ChatHeaderChromeTest {
   }
 
   @Test
-  fun splitsModelSubtitlePartsAndFormatsHeaderIdentityByAgentAndDraftState() {
+  fun shortensModelNamesForCompactHeader() {
+    assertEquals("Sonnet 4.6", shortModelName("Claude Sonnet 4.6"))
+    assertEquals("Opus 4.5", shortModelName("Claude Opus 4.5 (20250514)"))
+    assertEquals("Sonnet 3.7", shortModelName("Claude 3.7 Sonnet (Thinking)"))
+    assertEquals("Sonnet 4.5", shortModelName("Anthropic: Claude Sonnet 4.5"))
+    assertEquals("sonnet-4-6", shortModelName("anthropic/claude-sonnet-4-6-20260514"))
+    assertEquals("sonnet-3.5", shortModelName("openrouter/anthropic/claude-3.5-sonnet:free"))
+    assertEquals("GPT-5.4", shortModelName("GPT-5.4"))
+    assertEquals("GPT-5.4 Mini", shortModelName("OpenAI GPT-5.4 Mini (Preview)"))
+    assertEquals("gpt-5.4", shortModelName("openai/gpt-5.4-2025-04-14"))
+    assertEquals("Gemini 2.5 Pro", shortModelName("Google Gemini 2.5 Pro Preview"))
+    assertEquals("gemini-2.5-pro", shortModelName("google/gemini-2.5-pro-preview-06-05"))
+    assertEquals("Grok 4", shortModelName("xAI Grok 4"))
+    assertEquals("MiniMax M2.5", shortModelName("MiniMax M2.5"))
+    assertEquals("标准", shortModelName("标准"))
+    assertEquals("Standard", shortModelName("Standard"))
+    assertNull(shortModelName("   "))
+    assertNull(shortModelName(null))
+  }
+
+  @Test
+  fun splitsModelSubtitlePartsAndFormatsHeaderIdentityWithShortModelName() {
     val parts = chatModelSubtitleParts("Claude Sonnet 4.6", "levels", "medium", isFastEnabled = true, isZh = true)
     assertEquals(ChatHeaderModelParts("Claude Sonnet 4.6", "· 中 ⚡"), parts)
 
@@ -133,13 +154,11 @@ class ChatHeaderChromeTest {
       agentName = "主助理",
       runtimeBadge = null,
       modelParts = parts,
+      isZh = true,
     )
-    assertTrue(defaultTitled.hasConversationTitle)
-    assertFalse(defaultTitled.showsAvatarInPrimary)
-    assertEquals("重构移动端导航方案", defaultTitled.primaryText)
-    assertNull(defaultTitled.secondaryAgentName)
-    assertEquals("Claude Sonnet 4.6", defaultTitled.modelName)
-    assertEquals("· 中 ⚡", defaultTitled.modelSuffix)
+    assertEquals("Sonnet 4.6", defaultTitled.primaryText)
+    assertEquals("Sonnet 4.6", defaultTitled.modelName)
+    assertEquals("Sonnet 4.6，重构移动端导航方案", defaultTitled.accessibilitySummary)
 
     val expertTitled = chatHeaderIdentity(
       conversationTitle = "重构移动端导航方案",
@@ -149,13 +168,11 @@ class ChatHeaderChromeTest {
       agentName = "架构专家",
       runtimeBadge = "Claude",
       modelParts = parts,
+      isZh = true,
     )
-    assertTrue(expertTitled.hasConversationTitle)
-    assertFalse(expertTitled.showsAvatarInPrimary)
-    assertNull(expertTitled.primaryRuntimeBadge)
-    assertEquals("架构专家", expertTitled.secondaryAgentName)
-    assertEquals("Claude", expertTitled.secondaryRuntimeBadge)
-    assertEquals("Claude Sonnet 4.6", expertTitled.modelName)
+    assertEquals("Sonnet 4.6", expertTitled.primaryText)
+    assertEquals("Sonnet 4.6", expertTitled.modelName)
+    assertEquals("Sonnet 4.6，重构移动端导航方案，架构专家", expertTitled.accessibilitySummary)
 
     val draft = chatHeaderIdentity(
       conversationTitle = "新对话",
@@ -165,12 +182,36 @@ class ChatHeaderChromeTest {
       agentName = "架构专家",
       runtimeBadge = "Claude",
       modelParts = parts,
+      isZh = true,
     )
-    assertFalse(draft.hasConversationTitle)
-    assertTrue(draft.showsAvatarInPrimary)
-    assertEquals("架构专家", draft.primaryText)
-    assertEquals("Claude", draft.primaryRuntimeBadge)
-    assertNull(draft.secondaryAgentName)
-    assertEquals("Claude Sonnet 4.6", draft.modelName)
+    assertEquals("Sonnet 4.6", draft.primaryText)
+    assertEquals("Sonnet 4.6", draft.modelName)
+    assertEquals("Sonnet 4.6，架构专家", draft.accessibilitySummary)
+
+    val fallbackZh = chatHeaderIdentity(
+      conversationTitle = null,
+      isDraft = true,
+      agentId = "main",
+      defaultAgentId = "main",
+      agentName = "主助理",
+      runtimeBadge = null,
+      modelParts = null,
+      isZh = true,
+    )
+    assertEquals("默认模型", fallbackZh.primaryText)
+    assertNull(fallbackZh.modelName)
+
+    val fallbackEn = chatHeaderIdentity(
+      conversationTitle = null,
+      isDraft = true,
+      agentId = "main",
+      defaultAgentId = "main",
+      agentName = "Main",
+      runtimeBadge = null,
+      modelParts = null,
+      isZh = false,
+    )
+    assertEquals("Default model", fallbackEn.primaryText)
+    assertNull(fallbackEn.modelName)
   }
 }

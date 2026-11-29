@@ -118,12 +118,14 @@ describe('MarkdownView security boundary', () => {
     expect(container.querySelector('pre code.language-text')?.textContent).toContain('flowchart TD');
   });
 
-  it('shows an explicit error instead of raw source when Mermaid parsing fails', () => {
+  it('shows an explicit error instead of raw source when Mermaid parsing fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const container = renderMarkdown('```mermaid\nnot a diagram\n```');
 
-    expect(container.querySelector('[data-mermaid-error] [role="alert"]')?.textContent)
-      .toBe('Diagram render failed');
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-mermaid-error] [role="alert"]')?.textContent)
+        .toBe('Diagram render failed');
+    });
     expect(container.querySelector('pre code.language-mermaid')).toBeNull();
   });
 

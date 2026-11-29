@@ -271,8 +271,9 @@ it.each(flows)('$id completes quick setup (manual: $manual), then stops and resu
       expect(actions.mock.calls.at(-1)?.[0]).toBe(start);
     } else {
       if (id === 'feishu') {
-        await act(async () => button(dialog(), 'Platform').click());
+        await act(async () => button(dialog(), 'Platform Feishu').click());
         await act(async () => button(document, 'Lark').click());
+        expect(button(dialog(), 'Platform Lark').getAttribute('aria-expanded')).toBe('false');
         expect(actions.mock.calls.slice(-2)).toEqual([
           ['setup.cancel', { conversationId: 'fixture-session' }],
           ['setup.start', { domain: 'lark' }],

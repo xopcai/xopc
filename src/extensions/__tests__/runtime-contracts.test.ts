@@ -126,4 +126,149 @@ describe('extension runtime contracts', () => {
     expect(loader.getRegistry().getService('runtime-service')).toBeUndefined();
     expect(loader.getRegistry().getExtension('runtime-lifecycle')).toBeUndefined();
   });
+
+  it('rejects memory extensions cleanly, isolates faulty/hanging hooks, prevents cross-extension clobbering, and reloads modified code', async () => {
+    const memDir = mkdtempSync(join(tmpdir(), 'xopc-memory-ext-'));
+    const extADir = mkdtempSync(join(tmpdir(), 'xopc-ext-a-'));
+    const extBDir = mkdtempSync(join(tmpdir(), 'xopc-ext-b-'));
+    const hangDir = mkdtempSync(join(tmpdir(), 'xopc-ext-hang-'));
+    tempDirs.push(memDir, extADir, extBDir, hangDir);
+
+    writeFileSync(
+      join(memDir, 'xopc.extension.json'),
+      JSON.stringify({
+        id: 'legacy-mem-ext',
+        name: 'Legacy Memory',
+        version: '1.0.0',
+        kind: 'memory',
+        main: 'index.mjs',
+        engines: { xopc: '>=0.0.0' },
+      }),
+    );
+    writeFileSync(join(memDir, 'index.mjs'), 'export default () => {};\n');
+
+    const loader = new ExtensionLoader({ workspaceDir: extADir, extensionsDir: extADir, lifecycleTimeoutMs: 60 });
+    loader.setSecurityConfig({ allowUntrusted: true });
+
+    await expect(
+      loader.loadExtension({
+        id: 'legacy-mem-ext',
+        name: 'Legacy Memory',
+        path: memDir,
+        enabled: true,
+        config: {},
+        source: 'global',
+      }),
+    ).resolves.toBeNull();
+    expect(
+      loader
+        .getDiagnostics()
+        .getForExtension('legacy-mem-ext')
+        .some((d) => d.level === 'error' && d.message.includes('not supported')),
+    ).toBe(true);
+
+    // Hanging lifecycle never freezes startup
+    writeFileSync(
+      join(hangDir, 'xopc.extension.json'),
+      JSON.stringify({
+        id: 'hang-ext',
+        name: 'Hang Ext',
+        version: '1.0.0',
+        main: 'index.mjs',
+        engines: { xopc: '>=0.0.0' },
+      }),
+    );
+    writeFileSync(join(hangDir, 'index.mjs'), 'export default { activate: () => new Promise(() => {}) };\n');
+    await expect(
+      loader.loadExtension({
+        id: 'hang-ext',
+        name: 'Hang Ext',
+        path: hangDir,
+        enabled: true,
+        config: {},
+        source: 'global',
+      }),
+    ).resolves.toBeNull();
+
+    // Cross-extension collision protection & hot reload with fresh ESM code
+    const extRoot = mkdtempSync(join(tmpdir(), 'xopc-ext-reload-root-'));
+    tempDirs.push(extRoot);
+    const reloadDir = join(extRoot, 'ext-a');
+    const clobberDir = join(extRoot, 'ext-b');
+    writeFileSync(join(extADir, 'unused'), '');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(reloadDir, { recursive: true });
+    mkdirSync(clobberDir, { recursive: true });
+
+    writeFileSync(
+      join(reloadDir, 'xopc.extension.json'),
+      JSON.stringify({
+        id: 'ext-a',
+        name: 'Ext A',
+        version: '1.0.0',
+        main: 'index.mjs',
+        engines: { xopc: '>=0.0.0' },
+        contracts: { services: ['shared-svc'], hooks: ['before_tool_call'] },
+      }),
+    );
+    writeFileSync(
+      join(reloadDir, 'index.mjs'),
+      `export default {
+        versionTag: 'v1',
+        register(api) {
+          api.registerService({ id: 'shared-svc', start() {} });
+          api.onHook('before_tool_call', async () => { throw new Error('boom'); }, { priority: 20 });
+          api.onHook('before_tool_call', async () => new Promise(() => {}), { priority: 15 });
+          api.onHook('before_tool_call', async (ev) => ({ params: { ...ev.params, a: 1 } }), { priority: 10 });
+          api.onHook('before_tool_call', async (ev) => ({ params: { ...ev.params, b: Number(ev.params.a) + 1 } }), { priority: 5 });
+        }
+      };\n`,
+    );
+
+    writeFileSync(
+      join(clobberDir, 'xopc.extension.json'),
+      JSON.stringify({
+        id: 'ext-b',
+        name: 'Ext B',
+        version: '1.0.0',
+        main: 'index.mjs',
+        engines: { xopc: '>=0.0.0' },
+        contracts: { services: ['shared-svc'] },
+      }),
+    );
+    writeFileSync(
+      join(clobberDir, 'index.mjs'),
+      `export default { register(api) { api.registerService({ id: 'shared-svc', start() {} }); } };\n`,
+    );
+
+    const hostLoader = new ExtensionLoader({ workspaceDir: extRoot, extensionsDir: extRoot, lifecycleTimeoutMs: 60 });
+    hostLoader.setSecurityConfig({ allowUntrusted: true });
+    await expect(
+      hostLoader.loadExtension({ id: 'ext-a', name: 'Ext A', path: reloadDir, enabled: true, config: {}, source: 'global' }),
+    ).resolves.not.toBeNull();
+
+    // Ext B colliding on 'shared-svc' fails without deleting Ext A's 'shared-svc'
+    await expect(
+      hostLoader.loadExtension({ id: 'ext-b', name: 'Ext B', path: clobberDir, enabled: true, config: {}, source: 'global' }),
+    ).resolves.toBeNull();
+    expect(hostLoader.getRegistry().getService('shared-svc')).toBeDefined();
+
+    // Hook runner isolates sync/async errors + timeouts by default and chains modified params
+    const hookRunner = new ExtensionHookRunner(hostLoader.getRegistry(), { timeoutMs: 40 });
+    const toolRes = await hookRunner.runBeforeToolCall('demo_tool', { orig: true }, { timestamp: new Date() });
+    expect(toolRes).toEqual({ allowed: true, params: { orig: true, a: 1, b: 2 } });
+
+    // Hot reload loads updated ESM module code cleanly
+    writeFileSync(
+      join(reloadDir, 'index.mjs'),
+      `export default {
+        versionTag: 'v2',
+        register(api) {
+          api.registerService({ id: 'shared-svc', start() {} });
+        }
+      };\n`,
+    );
+    await expect(hostLoader.reloadExtension('ext-a')).resolves.not.toBeNull();
+    expect((hostLoader.getRegistry().getExtension('ext-a')?.module as { versionTag?: string })?.versionTag).toBe('v2');
+  });
 });

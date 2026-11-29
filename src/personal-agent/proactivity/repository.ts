@@ -4,11 +4,13 @@ import { PersonalFeedbackSchema, type PersonalFeedback,
   PersonalStrategyRollbackSchema, type PersonalProvenanceDetail } from '@xopcai/gateway-contract';
 
 import { createContextEvidence } from '../../storage/sqlite/context-evidence-repository.js';
+import { DurableState } from '../../storage/sqlite/durable-state.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 import { getPersonalAgentByConversation } from '../repository.js';
 import { isExplicitFollowUp, requestedCheckTime } from './follow-up-request.js';
 import { getOneShotFollowUpDto } from './one-shot-follow-up.js';
+import { expireOverdueOneShotThreads } from './one-shot/settlement.js';
 import {
   getAttention,
   getAttentionSources,
@@ -154,17 +156,7 @@ export function enqueueWakeup(thread: AttentionThread, kind: string, identity: s
 }
 export function enqueueDue(now = Date.now()): void {
   runSqliteWriteTransaction(db => {
-    db.prepare(`
-      UPDATE personal_attention_threads
-      SET status = 'expired', terminal_reason = 'expired', next_check_at = NULL, revision = revision + 1, updated_at = ?
-      WHERE follow_up_mode = 'one_shot' AND valid_until <= ? AND status = 'active'
-    `).run(now, now);
-    db.prepare(`
-      UPDATE personal_outreach SET state = 'stale', text = NULL
-      WHERE state = 'ready' AND thread_id IN (
-        SELECT id FROM personal_attention_threads WHERE follow_up_mode = 'one_shot' AND status = 'expired'
-      )
-    `).run();
+    expireOverdueOneShotThreads(db, now);
     db.prepare("UPDATE personal_attention_threads SET status = 'expired', revision = revision + 1 WHERE follow_up_mode = 'recurring' AND expires_at <= ? AND status IN ('candidate','active','paused')").run(now);
     db.prepare("UPDATE personal_attention_threads SET status = 'active', pause_until = NULL, revision = revision + 1 WHERE follow_up_mode = 'recurring' AND status = 'paused' AND pause_until <= ? AND expires_at > ?").run(now, now);
     // Renew an overdue check identity after offline time or a full-day resource pause.
@@ -187,19 +179,105 @@ export function getOutreach(id: string, ownerId?: string): Outreach | undefined 
 }
 export function provenanceDetail(ownerId: string, id: string): PersonalProvenanceDetail | undefined {
   const outreach = getOutreach(id, ownerId);
-  if (!outreach || outreach.state !== 'published') return undefined;
-  const thread = getAttention(outreach.thread_id, ownerId)!;
-  const snapshot = JSON.parse(outreach.provenance_json);
-  const currentSources = getAttentionSources(thread.id, snapshot.sourceIds);
-  const sources = sourceFingerprint(currentSources) === snapshot.fingerprint ? currentSources : [];
-  const oneShot = thread.follow_up_mode === 'one_shot' ? getOneShotFollowUpDto(thread.id, ownerId) : undefined;
-  return { provenance: snapshot.display,
-    thread: { id: thread.id, subject: sources.length ? thread.subject : '', status: thread.status,
-      revision: thread.revision, nextCheckAt: thread.next_check_at },
-    whyNow: sources.length ? outreach.reason : '', sourcesAvailable: sources.length > 0,
-    sources: sources.map(({ processingPolicy: _policy, version: _version, ...source }) => source),
-    strategy: strategyState(thread.id),
-    ...(oneShot ? { oneShotFollowUp: oneShot } : {}) };
+  if (outreach && outreach.state === 'published') {
+    const thread = getAttention(outreach.thread_id, ownerId)!;
+    const snapshot = JSON.parse(outreach.provenance_json);
+    const currentSources = getAttentionSources(thread.id, snapshot.sourceIds);
+    const sources = sourceFingerprint(currentSources) === snapshot.fingerprint ? currentSources : [];
+    const oneShot = thread.follow_up_mode === 'one_shot' ? getOneShotFollowUpDto(thread.id, ownerId) : undefined;
+    return {
+      provenance: snapshot.display,
+      thread: {
+        id: thread.id,
+        subject: sources.length ? thread.subject : '',
+        status: thread.status,
+        revision: thread.revision,
+        nextCheckAt: thread.next_check_at,
+      },
+      whyNow: sources.length ? outreach.reason : '',
+      sourcesAvailable: sources.length > 0,
+      sources: sources.map(({ processingPolicy: _policy, version: _version, ...source }) => source),
+      strategy: strategyState(thread.id),
+      ...(oneShot ? { oneShotFollowUp: oneShot } : {}),
+    };
+  }
+
+  const matterStore = new DurableState<{
+    id: string;
+    title: string;
+    status: string;
+    revision: number;
+    nextCheckAt: number | null;
+    progressLog: Array<{ outreachId?: string; summary: string }>;
+  }>('proactive.follow-up-matters', ownerId);
+  for (const matter of matterStore.values()) {
+    const entry = matter.progressLog?.find((item) => item.outreachId === id);
+    if (!entry) continue;
+    const mappedStatus = matter.status === 'resolved'
+      ? 'completed'
+      : matter.status === 'expired'
+        ? 'expired'
+        : matter.status === 'paused'
+          ? 'paused'
+          : 'active';
+    return {
+      provenance: {
+        outreachId: id,
+        reasonKind: 'follow_up',
+        authority: 'user_explicit',
+      },
+      thread: {
+        id: matter.id,
+        subject: matter.title,
+        status: mappedStatus,
+        revision: matter.revision,
+        nextCheckAt: matter.nextCheckAt,
+      },
+      whyNow: entry.summary,
+      sourcesAvailable: false,
+      sources: [],
+      strategy: { preparation: 'thorough', versions: [] },
+    };
+  }
+
+  const hubRow = getSqliteDatabase()
+    .prepare('SELECT id, title, summary, state, provenance_json FROM proactive_items WHERE id = ? AND owner_id = ? LIMIT 1')
+    .get(id, ownerId) as {
+      id: string;
+      title: string;
+      summary: string;
+      state: string;
+      provenance_json: string;
+    } | undefined;
+  if (hubRow) {
+    let reason = hubRow.summary;
+    try {
+      const parsed = JSON.parse(hubRow.provenance_json) as { reason?: string };
+      if (parsed.reason?.trim()) reason = parsed.reason.trim();
+    } catch {
+      // Ignore malformed JSON.
+    }
+    return {
+      provenance: {
+        outreachId: hubRow.id,
+        reasonKind: 'prepared',
+        authority: 'inferred',
+      },
+      thread: {
+        id: hubRow.id,
+        subject: hubRow.title,
+        status: hubRow.state === 'acted' || hubRow.state === 'dismissed' ? 'completed' : 'active',
+        revision: 1,
+        nextCheckAt: null,
+      },
+      whyNow: reason,
+      sourcesAvailable: false,
+      sources: [],
+      strategy: { preparation: 'brief', versions: [] },
+    };
+  }
+
+  return undefined;
 }
 export function recordFeedback(ownerId: string, id: string, raw: PersonalFeedback, now = Date.now()): void {
   const input = PersonalFeedbackSchema.parse(raw);

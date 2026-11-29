@@ -26,21 +26,16 @@ import { UpdateReminderBar } from '@/features/updater/update-reminder-bar';
 import { useUpdateReminder } from '@/features/updater/use-update-reminder';
 import { GlobalCommandPaletteHost } from '@/features/search/global-command-palette/global-command-palette-host';
 import { closeNotePreviewModalHref, NOTE_PREVIEW_MODAL_PARAM } from '@/features/notes/note-detail-route';
-import { ProductPreviewModal } from '@/features/chat/product-preview/product-preview-modal';
 import { closeProductPreviewHref, PRODUCT_PREVIEW_PARAM, resolveProductPreviewTarget } from '@/features/chat/product-preview/product-preview-route';
-import { NotePreviewModal } from '@/features/notes/note-preview-modal';
 import { GlobalQuickCaptureHost } from '@/features/notes/global-quick-capture';
-import { CapabilitySettingsSheet } from '@/features/settings/models-hub/capability-settings-sheet';
 import { GlobalDiscussionCaptureHost } from '@/features/discussions/global-discussion-capture';
 import { GatewayRealtimeBridge } from '@/features/gateway/gateway-realtime-bridge';
 import { ProductNotificationCoordinator } from '@/features/notifications/product-notification-coordinator';
-import { SupportReportHost } from '@/features/support/support-report-host';
 import { ReadAloudDockProvider } from '@/features/voice/read-aloud-dock';
 import { GlobalReadAloudPlayer } from '@/features/voice/global-read-aloud-player';
 import { clearReadAloudSession } from '@/features/voice/read-aloud-store';
 import { GlobalMediaPlayer } from '@/features/media-playback/global-media-player';
 import { GlobalVoiceInputShortcutHost } from '@/features/voice/global-voice-input-shortcut-host';
-import { TaskDetailModal } from '@/features/tasks/task-detail-modal';
 import { closeTaskDetailModalHref, TASK_DETAIL_MODAL_PARAM } from '@/features/tasks/task-detail-route';
 import { OnboardingDialog } from '@/components/shell/onboarding-dialog';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
@@ -61,6 +56,21 @@ import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-na
 
 const WorkDiscoveryOverlay = lazy(() =>
   loadWorkDiscoveryOverlay().then((module) => ({ default: module.WorkDiscoveryOverlay })),
+);
+const ProductPreviewModal = lazy(() =>
+  import('@/features/chat/product-preview/product-preview-modal').then((m) => ({ default: m.ProductPreviewModal })),
+);
+const NotePreviewModal = lazy(() =>
+  import('@/features/notes/note-preview-modal').then((m) => ({ default: m.NotePreviewModal })),
+);
+const TaskDetailModal = lazy(() =>
+  import('@/features/tasks/task-detail-modal').then((m) => ({ default: m.TaskDetailModal })),
+);
+const CapabilitySettingsSheet = lazy(() =>
+  import('@/features/settings/models-hub/capability-settings-sheet').then((m) => ({ default: m.CapabilitySettingsSheet })),
+);
+const SupportReportHost = lazy(() =>
+  import('@/features/support/support-report-host').then((m) => ({ default: m.SupportReportHost })),
 );
 
 /** Align with `ui` `navigate-to-chat` custom event from session manager. */
@@ -235,22 +245,30 @@ function AppShellContent() {
       <GlobalQuickCaptureHost />
       <GlobalPhoneWorkspace conversationId={workspaceScope === parentConversationId ? parentConversationId : null} />
       <GlobalDiscussionCaptureHost />
-      <CapabilitySettingsSheet />
-      <SupportReportHost />
+      <Suspense fallback={null}>
+        <CapabilitySettingsSheet />
+        <SupportReportHost />
+      </Suspense>
       <GlobalVoiceInputShortcutHost />
       <SideChatSelectionLauncher conversationId={parentConversationId} />
       <TokenDialog />
       {!pathname.startsWith('/mcp-setup/') && !pathname.startsWith('/configuration/') ? <OnboardingDialog /> : null}
       <DesktopHabitToast />
       {productPreviewTarget ? (
-        <ProductPreviewModal target={productPreviewTarget} backgroundPath={productPreviewBackgroundPath} onClose={() => navigate(productPreviewBackgroundPath, { replace: true })} />
+        <Suspense fallback={null}>
+          <ProductPreviewModal target={productPreviewTarget} backgroundPath={productPreviewBackgroundPath} onClose={() => navigate(productPreviewBackgroundPath, { replace: true })} />
+        </Suspense>
       ) : null}
       {noteModalId ? (
-        <NotePreviewModal noteId={noteModalId} backgroundPath={noteModalBackgroundPath} onClose={() => navigate(noteModalBackgroundPath, { replace: true })} />
+        <Suspense fallback={null}>
+          <NotePreviewModal noteId={noteModalId} backgroundPath={noteModalBackgroundPath} onClose={() => navigate(noteModalBackgroundPath, { replace: true })} />
+        </Suspense>
       ) : null}
       {taskModalId ? (
-        <TaskDetailModal taskId={taskModalId} initialTitle={taskPreview?.id === taskModalId ? taskPreview.title : undefined}
-          backgroundPath={taskModalBackgroundPath} workspacePanelWidth={workspaceDockedWidth} onClose={closeTaskDetailModal} />
+        <Suspense fallback={null}>
+          <TaskDetailModal taskId={taskModalId} initialTitle={taskPreview?.id === taskModalId ? taskPreview.title : undefined}
+            backgroundPath={taskModalBackgroundPath} workspacePanelWidth={workspaceDockedWidth} onClose={closeTaskDetailModal} />
+        </Suspense>
       ) : null}
       {workDiscoveryOverlayMounted ? (
         <Suspense fallback={null}>

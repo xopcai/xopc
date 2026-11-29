@@ -133,7 +133,7 @@ export function PopoverSelect({
   onSearchChange?: (query: string) => void;
   loading?: boolean;
   statusMessage?: string;
-  selectedLabel?: string;
+  selectedLabel?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);

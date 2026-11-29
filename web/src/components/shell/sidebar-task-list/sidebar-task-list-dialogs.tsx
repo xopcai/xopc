@@ -1,0 +1,297 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { FolderOpen, Loader2 } from 'lucide-react';
+import { lazy, Suspense, type FormEvent } from 'react';
+
+import { Button } from '@/components/ui/button';
+import type { useDirectoryPicker } from '@/features/fs/use-directory-picker';
+import type { Project } from '@/features/projects/api';
+import { ProjectUnderstandingCheckbox } from '@/features/projects/project-understanding';
+import { SessionRenameDialog } from '@/features/sessions/session-rename-dialog';
+import type { SessionMetadata } from '@/features/sessions/session.types';
+import type { messages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
+import { formControlBorderFocusClass } from '@/lib/form-field-width';
+
+import { interpolate } from './sidebar-task-list-shared';
+
+const WorkingDirectoryPickerModal = lazy(() =>
+  import('@/features/fs/working-directory-picker-modal').then((mod) => ({
+    default: mod.WorkingDirectoryPickerModal,
+  })),
+);
+
+export function SidebarTaskListDialogs({
+  createProjectOpen,
+  creatingProject,
+  createProjectName,
+  createProjectWorkspace,
+  createProjectError,
+  autoUnderstand,
+  onCreateProjectOpenChange,
+  onCreateProjectNameChange,
+  onAutoUnderstandChange,
+  onSubmitCreateProject,
+  workspacePicker,
+  renameTarget,
+  onCloseRenameTarget,
+  deleteKey,
+  onCloseDeleteKey,
+  onConfirmDeleteKey,
+  items,
+  renameProjectId,
+  renameProjectDraft,
+  renameProjectTarget,
+  onCloseRenameProject,
+  onRenameProjectDraftChange,
+  onConfirmRenameProject,
+  removeProjectId,
+  removeProjectTarget,
+  onCloseRemoveProject,
+  onConfirmRemoveProject,
+  m,
+}: {
+  createProjectOpen: boolean;
+  creatingProject: boolean;
+  createProjectName: string;
+  createProjectWorkspace: string;
+  createProjectError: string | null;
+  autoUnderstand: boolean;
+  onCreateProjectOpenChange: (open: boolean) => void;
+  onCreateProjectNameChange: (value: string) => void;
+  onAutoUnderstandChange: (checked: boolean) => void;
+  onSubmitCreateProject: (event: FormEvent<HTMLFormElement>) => void;
+  workspacePicker: ReturnType<typeof useDirectoryPicker>;
+  renameTarget: { key: string; name: string } | null;
+  onCloseRenameTarget: () => void;
+  deleteKey: string | null;
+  onCloseDeleteKey: () => void;
+  onConfirmDeleteKey: (key: string) => void;
+  items: SessionMetadata[];
+  renameProjectId: string | null;
+  renameProjectDraft: string;
+  renameProjectTarget: Project | undefined;
+  onCloseRenameProject: () => void;
+  onRenameProjectDraftChange: (value: string) => void;
+  onConfirmRenameProject: () => void;
+  removeProjectId: string | null;
+  removeProjectTarget: Project | undefined;
+  onCloseRemoveProject: () => void;
+  onConfirmRemoveProject: (project: Project) => void;
+  m: ReturnType<typeof messages>;
+}) {
+  const sb = m.sidebar;
+  const sess = m.sessions;
+  const projectsText = m.projectsPage;
+  const wd = m.chat.workingDirectory;
+
+  return (
+    <>
+      <Dialog.Root
+        open={createProjectOpen}
+        onOpenChange={onCreateProjectOpenChange}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] flex h-[min(30rem,calc(100vh-2rem))] w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
+            <div className="shrink-0 border-b border-edge px-5 py-4">
+              <Dialog.Title className="text-base font-semibold text-fg">{projectsText.createTitle}</Dialog.Title>
+              <Dialog.Description className="mt-1 text-sm text-fg-muted">
+                {projectsText.createDescription}
+              </Dialog.Description>
+            </div>
+            <form onSubmit={onSubmitCreateProject} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                <label className="grid gap-1.5 text-sm font-medium text-fg">
+                  {projectsText.projectName}
+                  <input
+                    autoFocus
+                    className="h-10 rounded-lg border border-edge bg-surface-base px-3 font-normal outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                    value={createProjectName}
+                    onChange={(event) => onCreateProjectNameChange(event.target.value)}
+                    maxLength={160}
+                  />
+                </label>
+                <div className="grid gap-1.5 text-sm">
+                  <span className="font-medium text-fg">{projectsText.workspaceRoot}</span>
+                  <button
+                    type="button"
+                    className="flex min-h-12 w-full items-center gap-3 rounded-lg border border-edge bg-surface-base px-3 py-2 text-left outline-none transition-colors hover:bg-surface-hover focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-60"
+                    onClick={workspacePicker.pick}
+                    disabled={creatingProject || workspacePicker.picking}
+                  >
+                    {workspacePicker.picking
+                      ? <Loader2 className="size-5 shrink-0 animate-spin text-accent" aria-hidden />
+                      : <FolderOpen className="size-5 shrink-0 text-accent" aria-hidden />}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-fg">
+                        {createProjectWorkspace ? wd.chooseFolder : wd.selectWorkingDirectory}
+                      </span>
+                      <span
+                        className={cn(
+                          'mt-0.5 block truncate font-mono text-xs font-normal',
+                          createProjectWorkspace ? 'text-fg-muted' : 'text-fg-subtle',
+                        )}
+                        title={createProjectWorkspace || undefined}
+                      >
+                        {createProjectWorkspace || projectsText.workspaceSelectionPlaceholder}
+                      </span>
+                    </span>
+                  </button>
+                  <p className="text-xs font-normal text-fg-muted">{projectsText.workspaceSelectionHint}</p>
+                </div>
+                <ProjectUnderstandingCheckbox
+                  checked={autoUnderstand}
+                  onChange={onAutoUnderstandChange}
+                  disabled={creatingProject || !createProjectWorkspace.trim()}
+                />
+                {createProjectError ? (
+                  <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
+                    {createProjectError}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 justify-end gap-2 border-t border-edge px-5 py-4">
+                <Dialog.Close asChild>
+                  <Button type="button" variant="ghost" disabled={creatingProject}>{projectsText.cancel}</Button>
+                </Dialog.Close>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={creatingProject || !createProjectName.trim()}
+                >
+                  {creatingProject ? projectsText.home.creating : projectsText.create}
+                </Button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {!workspacePicker.hasNativePicker && workspacePicker.modalOpen ? (
+        <Suspense fallback={null}>
+          <WorkingDirectoryPickerModal
+            open={workspacePicker.modalOpen}
+            onOpenChange={workspacePicker.setModalOpen}
+            initialAbsolutePath={createProjectWorkspace || undefined}
+            onConfirm={workspacePicker.confirmPick}
+            wd={wd}
+          />
+        </Suspense>
+      ) : null}
+
+      {renameTarget ? (
+        <SessionRenameDialog
+          key={renameTarget.key}
+          conversationId={renameTarget.key}
+          initialName={renameTarget.name}
+          onClose={onCloseRenameTarget}
+        />
+      ) : null}
+
+      <Dialog.Root open={deleteKey !== null} onOpenChange={(open) => !open && onCloseDeleteKey()}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[60] bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[60] w-[min(100%-2rem,24rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-edge bg-surface-overlay p-4 shadow-popover dark:border-edge">
+            <Dialog.Title className="text-base font-semibold text-fg">{sess.deleteSessionTitle}</Dialog.Title>
+            <p className="mt-2 text-sm text-fg-muted">
+              {deleteKey
+                ? interpolate(sess.deleteSessionMessage, {
+                    name: items.find((x) => x.key === deleteKey)?.name?.trim() || m.chat.newSession,
+                  })
+                : ''}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={onCloseDeleteKey}>
+                {sess.cancel}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                className="bg-red-600 hover:bg-red-700"
+                onClick={() => {
+                  if (deleteKey) onConfirmDeleteKey(deleteKey);
+                  onCloseDeleteKey();
+                }}
+              >
+                {sess.delete}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root open={renameProjectId !== null} onOpenChange={(open) => !open && onCloseRenameProject()}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[60] bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[60] w-[min(100%-2rem,24rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-edge bg-surface-overlay p-4 shadow-popover dark:border-edge">
+            <Dialog.Title className="text-base font-semibold text-fg">{sb.projectRenameTitle}</Dialog.Title>
+            <label className="mt-3 block text-xs font-medium text-fg-subtle" htmlFor="sidebar-project-rename-input">
+              {sb.projectRenamePlaceholder}
+            </label>
+            <input
+              id="sidebar-project-rename-input"
+              type="text"
+              value={renameProjectDraft}
+              onChange={(e) => onRenameProjectDraftChange(e.target.value)}
+              className={cn(
+                'mt-1.5 w-full rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg',
+                formControlBorderFocusClass,
+                'dark:border-edge',
+              )}
+              placeholder={renameProjectTarget?.name ?? ''}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  onConfirmRenameProject();
+                }
+              }}
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={onCloseRenameProject}>
+                {sb.taskRenameCancel}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={onConfirmRenameProject}
+                disabled={!renameProjectDraft.trim()}
+              >
+                {sb.taskRenameSave}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root open={removeProjectId !== null} onOpenChange={(open) => !open && onCloseRemoveProject()}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[60] bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[60] w-[min(100%-2rem,26rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-edge bg-surface-overlay p-4 shadow-popover dark:border-edge">
+            <Dialog.Title className="text-base font-semibold text-fg">{sb.projectRemoveTitle}</Dialog.Title>
+            <p className="mt-2 text-sm leading-relaxed text-fg-muted">
+              {removeProjectTarget
+                ? interpolate(sb.projectRemoveMessage, { name: removeProjectTarget.name })
+                : ''}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={onCloseRemoveProject}>
+                {sess.cancel}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                className="bg-red-600 hover:bg-red-700"
+                onClick={() => {
+                  if (removeProjectTarget) onConfirmRemoveProject(removeProjectTarget);
+                  onCloseRemoveProject();
+                }}
+              >
+                {sb.projectRemove}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </>
+  );
+}

@@ -6,6 +6,7 @@ import {
 import type { Hono } from 'hono';
 
 import { getEndpointDeviceSettings, renameEndpointDevice } from '../../../storage/sqlite/endpoint-device-settings-repository.js';
+import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import {
   createEndpointPrincipal,
   getDevice,
@@ -144,30 +145,40 @@ export function registerEndpointToolRoutes(
   });
 
   authenticated.post('/api/endpoint-tools/devices/revoke', async (c) => {
-    const body = await c.req.json().catch(() => null) as { ids?: unknown } | null;
+    const body = await c.req.json().catch(() => null) as { ids?: unknown; onlyOffline?: unknown } | null;
     if (!Array.isArray(body?.ids) || body.ids.length === 0 || body.ids.length > 100
       || body.ids.some((id) => typeof id !== 'string' || !id.trim())) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Expected 1 to 100 device ids' } }, 400);
     }
+    if (body.onlyOffline !== undefined && typeof body.onlyOffline !== 'boolean') {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Expected onlyOffline to be a boolean' } }, 400);
+    }
 
-    const ids = [...new Set(body.ids.map((id) => (id as string).trim()))];
-    const results = ids.map((id) => {
+    const ids = new Set(body.ids.map((id) => (id as string).trim()));
+    const runtime = deps.service.endpointTools;
+    if (body.onlyOffline && runtime.registry.list().some(endpoint => ids.has(endpoint.principalId))) {
+      return c.json({ ok: false, error: { code: 'DEVICE_ONLINE', message: 'A selected device is online' } }, 409);
+    }
+    const revokedDevices = runSqliteWriteTransaction(() => Array.from(ids, id => {
       const access = getDevice(id);
       const principal = getEndpointPrincipal(id);
       const accessRevoked = Boolean(access && access.revokedAt === undefined && revokeDevice(id));
       const principalRevoked = Boolean(principal && principal.revokedAt === undefined && revokeEndpointPrincipal(id));
-      if (accessRevoked || principalRevoked) deps.service.endpointTools.registry.revokePrincipal(id);
+      return { id, found: Boolean(access || principal), accessRevoked, principalRevoked };
+    }));
+    const results = revokedDevices.map(({ id, found, accessRevoked, principalRevoked }) => {
+      if (accessRevoked || principalRevoked) runtime.registry.revokePrincipal(id);
       if (accessRevoked) {
         deps.service.realtime.disconnectPrincipal(id);
         deps.service.voiceRealtime.disconnectPrincipal(id);
         deps.service.phoneStreams.disconnectPrincipal(id);
       }
       if (principalRevoked) {
-        for (const endpoint of deps.service.endpointTools.registry.list()) {
-          if (endpoint.principalId === id) deps.service.endpointTools.disconnect(endpoint.endpointId, 'Device revoked');
+        for (const endpoint of runtime.registry.list()) {
+          if (endpoint.principalId === id) runtime.disconnect(endpoint.endpointId, 'Device revoked');
         }
       }
-      return { id, found: Boolean(access || principal), revoked: accessRevoked || principalRevoked };
+      return { id, found, revoked: accessRevoked || principalRevoked };
     });
     return c.json({ ok: true, payload: { results } });
   });

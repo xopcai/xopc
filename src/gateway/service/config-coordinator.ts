@@ -181,31 +181,68 @@ export class GatewayConfigCoordinator {
     if (!id) {
       return { ok: false, error: 'Invalid extension id', requiresGatewayRestart: false };
     }
-    const patch = computeExtensionActivationPatch(loader, this.opts.getConfig(), id, wanted);
+    const previousConfig = this.opts.getConfig();
+    const discovered = loader.discoverExtensions().find((ext) => ext.id === id);
+    const patch = computeExtensionActivationPatch(loader, previousConfig, id, wanted);
     if (patch.ok === false) {
       return { ok: false, error: patch.error, requiresGatewayRestart: false };
     }
-    const newConfig = { ...this.opts.getConfig(), extensions: patch.extensions } as Config;
+    const nextExtensions: Record<string, unknown> = { ...patch.extensions };
+    if (wanted && discovered && discovered.source !== 'bundled') {
+      const sec =
+        nextExtensions.security && typeof nextExtensions.security === 'object' && !Array.isArray(nextExtensions.security)
+          ? { ...(nextExtensions.security as Record<string, unknown>) }
+          : {};
+      const allow = Array.isArray(sec.allow)
+        ? [...sec.allow.filter((x): x is string => typeof x === 'string')]
+        : [];
+      if (!allow.includes(id)) {
+        allow.push(id);
+      }
+      nextExtensions.security = { ...sec, allow };
+    }
+    const newConfig = { ...previousConfig, extensions: nextExtensions } as Config;
     const saved = await this.saveConfig(newConfig);
     if (!saved.saved) {
       return { ok: false, error: saved.error ?? 'Failed to save config', requiresGatewayRestart: false };
     }
     loader.setConfig(this.opts.getConfig() as unknown as SurfaceConfig);
 
-    let requiresGatewayRestart = true;
+    const declaresChannels = Boolean(
+      discovered?.manifest.kind === 'channel' ||
+      discovered?.manifest.contracts?.channels?.length ||
+      Object.keys(discovered?.manifest.channelContributions ?? {}).length,
+    );
+    let requiresGatewayRestart = declaresChannels;
     if (wanted) {
       try {
         loader.invalidateManifestCache();
         await loader.loadByActivationPlan();
-        requiresGatewayRestart = false;
+        await loader.startServices();
+        if (!loader.getRegistry().extensions.has(id)) {
+          const lastError = loader
+            .getDiagnostics()
+            .getForExtension(id)
+            .filter((entry) => entry.level === 'error')
+            .at(-1)?.message;
+          await this.saveConfig(previousConfig);
+          loader.setConfig(this.opts.getConfig() as unknown as SurfaceConfig);
+          return {
+            ok: false,
+            error: lastError ?? `Extension "${id}" failed to activate`,
+            requiresGatewayRestart: false,
+          };
+        }
       } catch (err) {
         const em = err instanceof Error ? err.message : String(err);
         log.warn(
           { err, extensionId: id, errorMessage: em },
-          `Extension hot-load after bundled activation failed: ${em}`,
+          `Extension hot-load after activation failed: ${em}`,
         );
         requiresGatewayRestart = true;
       }
+    } else if (!declaresChannels) {
+      await loader.unloadExtension(id);
     }
 
     this.opts.emit('config.reload', { section: 'extensions', source: 'extension-activation' });

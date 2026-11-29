@@ -6,7 +6,8 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcSessionsViewModel } from '../viewmodel/sessionsViewModel';
 import { XopcChatAgent, XopcSessionItem, XopcSessionGroup, XopcSidebarTaskChild, XopcSidebarTaskGroup } from '../model/chat';
-import { groupChatSessions, sessionAge } from '../common/sessionGroups';
+import { agentDisplayDescription, agentDisplayName, agentExternalRuntimeBadge } from '../common/agentPresentation';
+import { groupChatSessions, secondarySessionAgentName, sessionAge } from '../common/sessionGroups';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBatchActionBar,
@@ -20,11 +21,13 @@ import {
   XopcPageSearchField,
   XopcPageTitleOption,
   XopcPaginationFooter,
+  XopcSheetHeader,
   XopcUndoBar,
 } from './MobileComponents';
 import { userErrorMessage } from '../common/userError';
 import { appSettings } from '../service/settings';
 import { XopcConversationShare } from './ConversationShare';
+import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
 import { XopcSessionRenameForm } from './SessionRenameForm';
 import { XopcPersonalAgentRecord } from '../model/personalAgent';
 
@@ -32,12 +35,16 @@ import { XopcChatRepository } from '../repository/chatRepository';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceItem } from '../model/workspace';
 
-interface XopcHistoryGroup { id: string; name: ResourceStr; }
+interface XopcHistoryGroup { id: string; name: ResourceStr; agent?: XopcChatAgent; }
 
 interface XopcSessionDisplayRow {
   key: string;
   label: string;
   session?: XopcSessionItem;
+  agent?: XopcChatAgent;
+  agentAppearance?: string;
+  agentLabel?: string;
+  secondaryAgentName?: string;
   task?: XopcSidebarTaskChild;
   taskGroup?: XopcSidebarTaskGroup;
   expanded?: boolean;
@@ -128,7 +135,17 @@ struct XopcSessionManagerRow {
           SymbolGlyph(this.selected ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.circle'))
             .fontSize(24).fontColor([this.selected ? this.colors.accent : this.colors.tertiary])
         }
-        Column({ space: 4 }) {
+        XopcPersonalAgentAvatar({
+          extent: 36,
+          activePage: false,
+          agentId: this.entry.session.agentId || 'main',
+          appearance: this.entry.agentAppearance || 'configured',
+          avatarReference: this.entry.agent?.avatar ?? '',
+          fallbackLabel: this.entry.agentLabel || this.entry.session.agentId || 'main',
+          resolveUnconfigured: false,
+          compact: true,
+        })
+        Column({ space: 3 }) {
           Row({ space: 6 }) {
             if (this.entry.session.status === 'pinned') {
               SymbolGlyph($r('sys.symbol.pin')).fontSize(13).fontColor([this.colors.accent])
@@ -139,9 +156,21 @@ struct XopcSessionManagerRow {
                 : this.entry.session.status === 'archived' ? this.colors.secondary : this.colors.foreground)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Center)
-          if (this.entry.session.status === 'archived') {
-            Text($r('app.string.sessions_archived'))
-              .fontSize(12).fontColor(this.colors.secondary)
+          if (this.entry.secondaryAgentName || this.entry.session.status === 'archived') {
+            Row({ space: 4 }) {
+              if (this.entry.secondaryAgentName) {
+                Text(this.entry.secondaryAgentName)
+                  .fontSize(12).fontColor(this.colors.secondary)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+              }
+              if (this.entry.secondaryAgentName && this.entry.session.status === 'archived') {
+                Text('·').fontSize(12).fontColor(this.colors.tertiary).flexShrink(0)
+              }
+              if (this.entry.session.status === 'archived') {
+                Text($r('app.string.sessions_archived'))
+                  .fontSize(12).fontColor(this.colors.secondary).maxLines(1).flexShrink(0)
+              }
+            }.width('100%').alignItems(VerticalAlign.Center)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Text(this.time()).fontSize(12).fontColor(this.colors.tertiary).maxLines(1)
@@ -192,7 +221,14 @@ export struct XopcSessionsView {
   @Local groups: XopcHistoryGroup[] = [];
   @Local groupsLoading: boolean = false;
   @Local groupsError: string = '';
+  @Local agentsCatalog: XopcChatAgent[] = [];
+  @Local defaultAgentId: string = 'main';
+  @Local agentsLoading: boolean = false;
+  @Local agentsError: string = '';
+  @Local expertPickerOpen: boolean = false;
+  @Local expertPickerQuery: string = '';
   private catalogRevision: number = 0;
+  private agentsRevision: number = 0;
   @Local searchOpen: boolean = false;
   @Local expandedTaskParents: string[] = [];
   @Local collapsedTaskParents: string[] = [];
@@ -235,9 +271,37 @@ export struct XopcSessionsView {
   }
   private activate(): void {
     this.opening = false;
+    void this.loadAgentsCatalog();
     if (this.browsingGroups()) void this.loadGroups(); else void this.sessions.load();
   }
   private browsingGroups(): boolean { return this.historyMode !== 'recent' && !this.groupId; }
+
+  private async loadAgentsCatalog(): Promise<void> {
+    const revision = ++this.agentsRevision;
+    this.agentsLoading = true;
+    this.agentsError = '';
+    try {
+      const catalog = await new XopcChatRepository().agents();
+      if (revision !== this.agentsRevision) return;
+      this.agentsCatalog = catalog.agents;
+      this.defaultAgentId = catalog.defaultId?.trim() || 'main';
+    } catch (error) {
+      if (revision === this.agentsRevision) this.agentsError = (error as Error).message;
+    } finally {
+      if (revision === this.agentsRevision) this.agentsLoading = false;
+    }
+  }
+
+  private agentAppearance(agent: XopcChatAgent | undefined): string {
+    if (agent && this.personalAgent?.agentId === agent.id) return this.personalAgent.appearance;
+    if (agent?.avatar?.startsWith('xopc:loopi:')) return agent.avatar.endsWith(':care') ? 'loopi-care' : 'loopi';
+    return 'configured';
+  }
+
+  private agentNameText(agent: XopcChatAgent | undefined, fallbackId: string): string {
+    if (!agent) return fallbackId;
+    return this.groupText(agentDisplayName(agent));
+  }
 
   private async loadGroups(): Promise<void> {
     const mode = this.historyMode;
@@ -252,10 +316,12 @@ export struct XopcSessionsView {
         groups.unshift({ id: 'unassigned', name: $r('app.string.sessions_unassigned') });
       } else {
         const catalog = await new XopcChatRepository().agents();
+        this.agentsCatalog = catalog.agents;
+        this.defaultAgentId = catalog.defaultId?.trim() || 'main';
         groups = catalog.agents.filter((agent: XopcChatAgent): boolean =>
           agent.id !== 'main' && agent.id !== 'task-router' && !/^personal-[a-f0-9]{12}$/i.test(agent.id)
           && agent.override?.purpose !== 'task_dispatcher')
-          .map((agent: XopcChatAgent): XopcHistoryGroup => ({ id: agent.id, name: agent.name || agent.id }));
+          .map((agent: XopcChatAgent): XopcHistoryGroup => ({ id: agent.id, name: agentDisplayName(agent), agent }));
       }
       if (revision === this.catalogRevision) this.groups = groups;
     } catch (error) {
@@ -321,8 +387,32 @@ export struct XopcSessionsView {
           this.groupText(group.name).toLowerCase().includes(this.groupQuery.trim().toLowerCase())),
           (group: XopcHistoryGroup): void => {
             ListItem() {
-              XopcHubRow({ heading: group.name, symbol: this.historyMode === 'projects' ? $r('sys.symbol.folder') : $r('sys.symbol.person'),
-                onOpen: (): void => { this.chooseGroup(group); } })
+              if (this.historyMode === 'experts') {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 12 }) {
+                    XopcPersonalAgentAvatar({
+                      extent: 36,
+                      activePage: false,
+                      agentId: group.id,
+                      appearance: this.agentAppearance(group.agent),
+                      avatarReference: group.agent?.avatar ?? '',
+                      fallbackLabel: this.groupText(group.name),
+                      resolveUnconfigured: false,
+                      compact: true,
+                    })
+                    Text(group.name)
+                      .fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
+                  }.width('100%').padding({ left: 16, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center)
+                }.width('100%').constraintSize({ minHeight: 60 }).padding(0)
+                  .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+                  .clickEffect(xopcClickEffect())
+                  .onClick((): void => { this.chooseGroup(group); })
+              } else {
+                XopcHubRow({ heading: group.name, symbol: $r('sys.symbol.folder'),
+                  onOpen: (): void => { this.chooseGroup(group); } })
+              }
             }
           }, (group: XopcHistoryGroup): string => group.id)
         if (!this.groups.some((group: XopcHistoryGroup): boolean =>
@@ -331,12 +421,14 @@ export struct XopcSessionsView {
         }
       }
     }.width('100%').layoutWeight(1).padding({ left: 20, right: 20 })
-      .contentEndOffset(this.bottomChromeInset + 24)
+      .contentEndOffset(this.bottomChromeInset + 72)
   }
 
   @Computed
   get rows(): XopcSessionDisplayRow[] {
     const result: XopcSessionDisplayRow[] = [];
+    const agentById: Map<string, XopcChatAgent> = new Map();
+    for (const agent of this.agentsCatalog) agentById.set(agent.id, agent);
     groupChatSessions(this.sessions.items.filter((item: XopcSessionItem): boolean => !this.sessions.hidden.includes(item.key) && item.key !== this.personalAgent?.conversationId))
       .forEach((group: XopcSessionGroup): void => {
         result.push({ key: 'section:' + group.id, label: group.label, first: false, last: false });
@@ -344,8 +436,22 @@ export struct XopcSessionsView {
           const taskGroup = this.sessions.taskGroups[item.key];
           const expanded = !this.collapsedTaskParents.includes(item.key) && (this.expandedTaskParents.includes(item.key)
             || (taskGroup?.items.some((task: XopcSidebarTaskChild): boolean => task.activeConversationId === this.currentId) ?? false));
-          result.push({ key: item.key, label: '', session: item, taskGroup, expanded,
-            first: index === 0, last: index === group.items.length - 1 });
+          const rowAgentId = item.agentId || this.defaultAgentId || 'main';
+          const agent = agentById.get(rowAgentId);
+          const agentLabel = this.agentNameText(agent, rowAgentId);
+          result.push({
+            key: item.key,
+            label: '',
+            session: item,
+            agent,
+            agentAppearance: this.agentAppearance(agent),
+            agentLabel,
+            secondaryAgentName: secondarySessionAgentName(rowAgentId, this.defaultAgentId, agentLabel),
+            taskGroup,
+            expanded,
+            first: index === 0,
+            last: index === group.items.length - 1,
+          });
           if (expanded && !this.sessions.selecting && !this.sessions.search.trim() && taskGroup) {
             taskGroup.items.forEach((task: XopcSidebarTaskChild): void => {
               result.push({ key: 'task:' + task.taskId, label: '', task, first: false, last: false });
@@ -382,8 +488,8 @@ export struct XopcSessionsView {
       if (!this.expandedTaskParents.includes(id)) this.expandedTaskParents = this.expandedTaskParents.concat(id);
     }
   }
-  private async createConversation(): Promise<void> {
-    const id = await this.sessions.newConversation();
+  private async createConversation(agentId?: string): Promise<void> {
+    const id = await this.sessions.newConversation(agentId);
     if (!id) return;
     this.opening = true;
     this.getUIContext().getFocusController().clearFocus();
@@ -397,6 +503,7 @@ export struct XopcSessionsView {
   }
 
   private back(): boolean {
+    if (this.expertPickerOpen) { this.expertPickerOpen = false; return true; }
     if (this.menuOpen) { this.menuOpen = false; return true; }
     if (this.sessions.busy) return true;
     if (this.renameOpen) { this.renameOpen = false; return true; }
@@ -485,6 +592,117 @@ export struct XopcSessionsView {
       onCancel: (): void => { this.renameOpen = false; },
       onSave: async (): Promise<void> => { if (await this.sessions.rename(this.renameId, this.renameText)) this.renameOpen = false; } })
   }
+  @Builder
+  captureActions() {
+    Row({ space: 4 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.person')).fontSize(18).fontColor([this.colors.secondary])
+          Text($r('app.string.sessions_choose_expert')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).maxLines(1)
+        }.justifyContent(FlexAlign.Center)
+      }.id('sessions-choose-expert').height(46).padding({ left: 12, right: 12 })
+        .borderRadius(23).backgroundColor(Color.Transparent)
+        .enabled(!this.sessions.busy)
+        .onClick((): void => {
+          this.getUIContext().getFocusController().clearFocus();
+          this.expertPickerQuery = '';
+          this.expertPickerOpen = true;
+          if (!this.agentsCatalog.length && !this.agentsLoading) void this.loadAgentsCatalog();
+        })
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(18).fontColor([this.colors.accent])
+          Text($r('app.string.new_chat')).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accent).maxLines(1)
+        }.justifyContent(FlexAlign.Center)
+      }.id('sessions-new').height(46).padding({ left: 14, right: 14 })
+        .borderRadius(23).backgroundColor(this.colors.accentSoft)
+        .enabled(!this.sessions.busy)
+        .accessibilityText($r('app.string.new_chat'))
+        .onClick((): void => {
+          this.getUIContext().getFocusController().clearFocus();
+          void this.createConversation();
+        })
+    }.id('sessions-capture-actions').padding(5).margin({ bottom: 12 + this.bottomChromeInset })
+      .borderRadius(30).backgroundColor(this.colors.panel)
+  }
+
+  private filteredPickerAgents(): XopcChatAgent[] {
+    const query = this.expertPickerQuery.trim().toLowerCase();
+    return this.agentsCatalog.filter((agent: XopcChatAgent): boolean => {
+      if (!query) return true;
+      const name = this.agentNameText(agent, agent.id).toLowerCase();
+      const desc = this.groupText(agentDisplayDescription(agent)).toLowerCase();
+      return name.includes(query) || desc.includes(query) || agent.id.toLowerCase().includes(query);
+    });
+  }
+
+  @Builder
+  expertPickerSheet() {
+    Column({ space: 12 }) {
+      XopcSheetHeader({ heading: $r('app.string.chat_switch_agent'), onClose: (): void => { this.expertPickerOpen = false; } })
+      XopcPageSearchField({
+        searchId: 'sessions-expert-picker-search',
+        text: this.expertPickerQuery,
+        placeholder: $r('app.string.sessions_search_experts'),
+        onChange: (value: string): void => { this.expertPickerQuery = value; },
+      })
+      if (this.agentsLoading && !this.agentsCatalog.length) {
+        XopcListSkeleton()
+      } else if (this.agentsError && !this.agentsCatalog.length) {
+        XopcErrorState({ error: this.agentsError, context: 'collection',
+          onAction: (): void => { void this.loadAgentsCatalog(); } })
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.filteredPickerAgents(), (agent: XopcChatAgent) => {
+            ListItem() {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 12 }) {
+                  XopcPersonalAgentAvatar({
+                    extent: 40,
+                    activePage: false,
+                    agentId: agent.id,
+                    appearance: this.agentAppearance(agent),
+                    avatarReference: agent.avatar ?? '',
+                    fallbackLabel: this.agentNameText(agent, agent.id),
+                    resolveUnconfigured: false,
+                    compact: true,
+                  })
+                  Column({ space: 3 }) {
+                    Row({ space: 6 }) {
+                      Text(agentDisplayName(agent))
+                        .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+                      if (agentExternalRuntimeBadge(agent)) {
+                        Text(agentExternalRuntimeBadge(agent))
+                          .fontSize(10).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                          .backgroundColor(this.colors.input).borderRadius(999)
+                          .padding({ left: 6, right: 6, top: 1, bottom: 1 }).flexShrink(0)
+                      }
+                    }.width('100%').alignItems(VerticalAlign.Center)
+                    if (this.groupText(agentDisplayDescription(agent))) {
+                      Text(agentDisplayDescription(agent))
+                        .fontSize(12).fontColor(this.colors.secondary)
+                        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                    }
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                }.width('100%').padding(10).alignItems(VerticalAlign.Center)
+              }.id('sessions-agent-picker-' + agent.id).width('100%').constraintSize({ minHeight: 60 }).padding(0)
+                .backgroundColor(this.colors.grouped).borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
+                .enabled(!this.sessions.busy)
+                .onClick((): void => {
+                  this.expertPickerOpen = false;
+                  void this.createConversation(agent.id);
+                })
+            }
+          }, (agent: XopcChatAgent): string => agent.id)
+        }.width('100%').layoutWeight(1).scrollBar(BarState.Off)
+      }
+    }.id('sessions-expert-picker-sheet').width('100%').height('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 }).alignItems(HorizontalAlign.Start)
+  }
+
   @Builder
   shareSheet() {
     XopcConversationShare({ conversationId: this.shareConversationId,
@@ -594,7 +812,7 @@ export struct XopcSessionsView {
                     }
                   }.id('sessions-list').width('100%').height('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X }).cachedCount(5)
                     .contentStartOffset((this.sessions.error || this.sessions.actionError) && this.sessions.items.length ? 0 : this.headerClearance())
-                    .contentEndOffset(this.bottomChromeInset + 24)
+                    .contentEndOffset((!this.sessions.selecting && !this.sessions.undoId ? 72 : 24) + this.bottomChromeInset)
                 }.layoutWeight(1).pullToRefresh(!this.sessions.busy).onRefreshing((): void => { this.sessions.load(false, true); })
               }
             }.width('100%').height('100%')
@@ -607,6 +825,9 @@ export struct XopcSessionsView {
           .width('100%').height('100%')
           if (this.rootTab && !this.sessions.selecting && !this.sessions.undoId) {
             XopcBottomEdgeFade()
+          }
+          if (!this.sessions.selecting && !this.sessions.undoId) {
+            this.captureActions()
           }
         }.layoutWeight(1).width('100%')
         if (this.sessions.undoId) {
@@ -626,6 +847,10 @@ export struct XopcSessionsView {
           .bindSheet($$this.menuOpen, this.sessionMenuSheet, xopcSheetOptions('medium', {
             height: '65%',
             onDisappear: (): void => { this.finishMenuDismiss(); },
+          }))
+        Column().id('session-expert-picker-sheet-host').width('100%').height(0)
+          .bindSheet($$this.expertPickerOpen, this.expertPickerSheet, xopcSheetOptions('medium', {
+            height: '65%',
           }))
         Column().id('session-rename-sheet-host').width('100%').height(0)
           .bindSheet($$this.renameOpen, this.renameSheet, xopcSheetOptions('compact'))
@@ -651,12 +876,6 @@ export struct XopcSessionsView {
           onSearch: (): void => {
             if (this.searchOpen) this.closeSearch(); else this.searchOpen = true;
           },
-          actionLabel: $r('app.string.new_chat'),
-          actionIcon: $r('sys.symbol.plus'),
-          actionId: 'sessions-new',
-          actionTone: 'accent',
-          actionEnabled: !this.sessions.busy,
-          onAction: (): void => { void this.createConversation(); },
         })
         if (this.groupId) {
           Row() {

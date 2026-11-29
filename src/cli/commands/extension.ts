@@ -393,6 +393,9 @@ function diagnoseExtensionPackage(extensionId: string, extensionDir: string): Do
   if (!manifest) {
     return [{ level: 'error', extensionId, message: 'Missing xopc.extension.json' }];
   }
+  if (manifest.kind === 'memory') {
+    issues.push({ level: 'error', extensionId, message: 'Memory extensions (kind: "memory") are not supported by xopc' });
+  }
 
   const main = typeof manifest.main === 'string' ? manifest.main : '';
   if (!main) {
