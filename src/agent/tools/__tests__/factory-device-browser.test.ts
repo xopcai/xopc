@@ -24,7 +24,12 @@ it('routes the public browser_use tool to its explicit independent device withou
   const endpoint = { endpointId, kind: 'desktop', principalId: deviceId, availability: 'foreground', connectionId: randomUUID(),
     executionAuthority: { gatewayId: randomUUID(), deviceId, grantId: randomUUID(), authorizationRevision: 1,
       connectionInstanceId: randomUUID(), expiresAt: Date.now() + 60000 } };
-  const registry = { get: () => endpoint, getTool: () => ({ descriptor: REMOTE_BROWSER_DESCRIPTOR, revision: 'a'.repeat(64) }) };
+  const browserTool = { descriptor: REMOTE_BROWSER_DESCRIPTOR, revision: 'a'.repeat(64) };
+  const registry = {
+    get: () => endpoint,
+    list: () => [{ ...endpoint, tools: [browserTool] }],
+    getTool: () => browserTool,
+  };
   const endpoints = { registry, targets: new EndpointTaskTargetService(registry as never) };
   const setup = vi.fn();
   let originEndpoint = endpointId;
