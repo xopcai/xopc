@@ -353,25 +353,7 @@ struct ConversationsView: View {
                         }
                     } else {
                         ForEach(expertRows) { expert in
-                            Button { choose(.expert(expert.id), name: expert.localizedName(locale)) } label: {
-                                HStack(spacing: 12) {
-                                    ConfiguredAgentAvatar(
-                                        configuration: configuration,
-                                        agent: expert,
-                                        size: 36,
-                                        active: false,
-                                        resolveUnconfigured: false
-                                    )
-                                    Text(expert.localizedName(locale))
-                                        .mobileTextStyle(.rowTitle)
-                                        .foregroundStyle(mobileTheme.foreground)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 8)
-                                }
-                                .padding(.vertical, 6)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
+                            expertRow(expert)
                         }
                     }
                 }
@@ -380,6 +362,28 @@ struct ConversationsView: View {
                 .contentMargins(.bottom, 24, for: .scrollContent)
             }
         }
+    }
+
+    private func expertRow(_ expert: AgentSummary) -> some View {
+        Button { choose(.expert(expert.id), name: expert.localizedName(locale)) } label: {
+            HStack(spacing: 12) {
+                ConfiguredAgentAvatar(
+                    configuration: configuration,
+                    agent: expert,
+                    size: 36,
+                    active: false,
+                    resolveUnconfigured: false
+                )
+                Text(expert.localizedName(locale))
+                    .mobileTextStyle(.rowTitle)
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+            }
+            .padding(.vertical, 6)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private func loadAgentsCatalog() async {
@@ -446,9 +450,9 @@ struct ConversationsView: View {
                 agent: resolvedAgent,
                 secondaryAgentName: secondaryAgentName
             )
-                .frame(maxWidth: .infinity, minHeight: 64)
-                .contentShape(.hoverEffect, .rect(cornerRadius: mobileTheme.corner(16)))
-                .hoverEffect(.highlight, isEnabled: state.operatingConversationID == nil)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .contentShape(.hoverEffect, .rect(cornerRadius: mobileTheme.corner(16)))
+            .hoverEffect(.highlight, isEnabled: state.operatingConversationID == nil)
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
