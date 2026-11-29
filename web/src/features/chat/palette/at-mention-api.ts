@@ -81,6 +81,7 @@ export interface AtMentionEndpointItem extends AtMentionItemBase {
   endpointId: string;
   endpointKind: EndpointKind;
   lifecycle: 'online' | 'wakeable';
+  action?: 'pair_device';
 }
 
 export type AtMentionItem =
@@ -206,13 +207,18 @@ export const atMentionProviders: readonly AtMentionProvider[] = [
       const zh = context.language === 'zh';
       const devices = await fetchManagedDevices();
       const items: AtMentionEndpointItem[] = [];
+      let hasPersonalDevice = false;
       for (const device of devices) {
         if (device.principal?.revokedAt || device.access?.revokedAt) continue;
+        if (device.kind === 'desktop' || device.kind === 'mobile' || device.kind === 'bridge' || device.kind === 'browser') {
+          hasPersonalDevice = true;
+        }
         for (const endpoint of device.endpoints) {
           if (endpoint.lifecycle === 'offline') continue;
+          if (endpoint.kind !== 'sandbox') hasPersonalDevice = true;
           const lifecycle: 'online' | 'wakeable' = endpoint.lifecycle === 'wakeable' ? 'wakeable' : 'online';
           const kindAliases = endpoint.kind === 'sandbox'
-            ? ['sandbox', 'cloud', '沙箱', '云端', '工作区']
+            ? ['sandbox', 'cloud', 'workspace', '沙箱', '云工作区', '云端', '工作区']
             : endpoint.kind === 'desktop'
               ? ['desktop', 'computer', 'mac', 'windows', '电脑', '桌面', '本机']
               : endpoint.kind === 'mobile'
@@ -231,14 +237,14 @@ export const atMentionProviders: readonly AtMentionProvider[] = [
             continue;
           }
           const kindLabel = endpoint.kind === 'sandbox'
-            ? (zh ? '云端沙箱' : 'Cloud Sandbox')
+            ? (zh ? '云工作区' : 'Cloud Workspace')
             : endpoint.kind === 'desktop'
               ? (zh ? '电脑端' : 'Computer')
               : endpoint.kind === 'mobile'
                 ? (zh ? '手机端' : 'Phone')
                 : endpoint.kind;
           const stateLabel = lifecycle === 'wakeable'
-            ? (zh ? '休眠可唤醒' : 'Hibernated · wakes on demand')
+            ? (zh ? '空闲自动休眠 · 按需唤醒' : 'Auto-hibernated · wakes on demand')
             : (zh ? '在线' : 'Online');
           const summaryLabel = rootLabel
             ? ` · ${rootLabel}${endpoint.workspaceSummary?.gitBranch ? ` (${endpoint.workspaceSummary.gitBranch})` : ''}`
@@ -254,6 +260,47 @@ export const atMentionProviders: readonly AtMentionProvider[] = [
           });
         }
       }
+
+      // Lazy on-demand companion pairing guide when no personal devices are connected yet
+      if (
+        !hasPersonalDevice
+        && includesQuery(
+          query,
+          'mac',
+          'windows',
+          'pc',
+          'desktop',
+          'computer',
+          'mobile',
+          'phone',
+          'ios',
+          'android',
+          'companion',
+          'pair',
+          '电脑',
+          '桌面',
+          '本机',
+          '手机',
+          '设备',
+          '伴侣',
+          '连接',
+          '绑定',
+        )
+      ) {
+        items.push({
+          id: 'endpoint:pair-companion',
+          kind: 'endpoint',
+          name: zh ? '连接电脑或手机伴侣端…' : 'Connect computer or phone companion…',
+          description: zh
+            ? '按需授权访问本机文件夹、浏览器或相机'
+            : 'Grant on-demand access to local folders, browser, or camera',
+          endpointId: '',
+          endpointKind: 'desktop',
+          lifecycle: 'online',
+          action: 'pair_device',
+        });
+      }
+
       return items.slice(0, 8);
     },
   },

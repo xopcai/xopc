@@ -52,6 +52,7 @@ export interface UseComposerPickersOptions {
   onAddContextRef: (ref: ComposerContextRef) => ComposerContextRef | null;
   onUnavailableSkill?: (item: SkillPaletteItem) => void;
   onReviewLauncher?: () => void;
+  onOpenDevicePairing?: () => void;
   /** When runBusy and command is `acceptsArgs=false` non-abort: queue the command. */
   onAddPendingFollowUp?: (text: string, atts?: WireAttachment[], contextRefs?: ComposerContextRef[]) => void | Promise<void>;
   /** When runBusy and command is abort-class: stop the current generation. */
@@ -138,6 +139,7 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
     onAddContextRef,
     onUnavailableSkill,
     onReviewLauncher,
+    onOpenDevicePairing,
     onAddPendingFollowUp,
     onAbort,
     pendingFollowUpsCount,
@@ -262,6 +264,12 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
       }
 
       if (item.kind === 'endpoint') {
+        if (item.action === 'pair_device') {
+          const next = replaceRange(valueRef.current, range.start, range.end, '');
+          resetEditor({ nextText: next, caretOffset: range.start, focus: false });
+          onOpenDevicePairing?.();
+          return;
+        }
         const insert = `@${item.name} `;
         const next = replaceRange(valueRef.current, range.start, range.end, insert);
         resetEditor({ nextText: next, caretOffset: range.start + insert.length, focus: true });
@@ -300,6 +308,8 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
       onAddContextRef,
       conversationId,
       onChatAgentChange,
+      onOpenDevicePairing,
+      prepareSession,
       valueRef,
       resetEditor,
     ],
