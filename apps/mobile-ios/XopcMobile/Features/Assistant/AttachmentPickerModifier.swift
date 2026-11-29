@@ -166,16 +166,15 @@ struct AttachmentPickerModifier: ViewModifier {
     @MainActor
     private func append(data: Data, name: String, contentType: UTType, alreadyOptimized: Bool = false) throws {
         let initialMime = contentType.preferredMIMEType ?? "application/octet-stream"
-        let prepared: OptimizedImageUpload
-        if !alreadyOptimized, ImageUploadOptimizer.isOptimizableRasterImage(mimeType: initialMime, fileName: name) {
-            prepared = ImageUploadOptimizer.optimize(
+        let prepared: OptimizedImageUpload = if !alreadyOptimized, ImageUploadOptimizer.isOptimizableRasterImage(mimeType: initialMime, fileName: name) {
+            ImageUploadOptimizer.optimize(
                 data: data,
                 name: name,
                 mimeType: initialMime,
                 hardMaxBytes: AttachmentPolicy.maximumChatBytes
             )
         } else {
-            prepared = OptimizedImageUpload(data: data, name: name, mimeType: initialMime, optimized: false)
+            OptimizedImageUpload(data: data, name: name, mimeType: initialMime, optimized: false)
         }
         try AttachmentPolicy.validateChat(size: prepared.data.count, current: attachments)
         let resolvedType = UTType(mimeType: prepared.mimeType) ?? contentType
