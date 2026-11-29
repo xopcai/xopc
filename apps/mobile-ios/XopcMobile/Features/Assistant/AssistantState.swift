@@ -64,6 +64,7 @@ final class AssistantState {
     var answeredSecretRequests: [SecretRequestView] {
         secretRequests.filter { !$0.isPending }
     }
+
     private struct SendDraft: Equatable {
         let conversationID: String
         let content: String
@@ -80,10 +81,10 @@ final class AssistantState {
     private var historyGeneration = 0
     private var contextGeneration = 0
     @ObservationIgnored private var secretRequestGeneration = 0
-    @ObservationIgnored nonisolated(unsafe) private var secretRequestPollTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var secretRequestPollTask: Task<Void, Never>?
     @ObservationIgnored private var secretRequestPollConversationID: String?
     @ObservationIgnored private var secretRequestPollNonce = 0
-    @ObservationIgnored nonisolated(unsafe) private var secretRequestReconcileTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var secretRequestReconcileTask: Task<Void, Never>?
     @ObservationIgnored private var secretRequestReconcileNonce = 0
     @ObservationIgnored var secretRequestPollInterval: Duration = .milliseconds(3500)
     private var runObservation: Task<Void, Never>?
@@ -871,12 +872,12 @@ extension AssistantState {
                 }
                 guard let self,
                       !Task.isCancelled,
-                      self.secretRequestGeneration == generation,
-                      self.shouldPollSecretRequests(for: conversation.id)
+                      secretRequestGeneration == generation,
+                      shouldPollSecretRequests(for: conversation.id)
                 else {
                     return
                 }
-                await self.refreshSecretRequests(for: conversation, using: gateway)
+                await refreshSecretRequests(for: conversation, using: gateway)
             }
         }
     }
@@ -901,7 +902,7 @@ extension AssistantState {
                     self.secretRequestReconcileTask = nil
                 }
             }
-            await self.reconcileResolvedSecretRequests(
+            await reconcileResolvedSecretRequests(
                 in: conversation,
                 generation: generation,
                 using: gateway

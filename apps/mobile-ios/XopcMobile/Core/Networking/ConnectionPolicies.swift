@@ -33,17 +33,23 @@ enum TransportPhase: Equatable, Sendable {
     }
 
     var isConnecting: Bool {
-        if case .connecting = self { return true }
+        if case .connecting = self {
+            return true
+        }
         return false
     }
 
     var isBackoff: Bool {
-        if case .backoff = self { return true }
+        if case .backoff = self {
+            return true
+        }
         return false
     }
 
     var isBlocked: Bool {
-        if case .blocked = self { return true }
+        if case .blocked = self {
+            return true
+        }
         return false
     }
 }
@@ -95,9 +101,15 @@ enum RouteKind: String, Equatable, Sendable {
 
     static func classify(url: URL) -> RouteKind {
         guard let host = url.host?.lowercased() else { return .remote }
-        if isLoopbackHost(host) { return .loopback }
-        if host.hasSuffix(".local") || !host.contains(".") { return .lan }
-        if isPrivateLANIPv4(host) || isLinkLocalOrULAIPv6(host) { return .lan }
+        if isLoopbackHost(host) {
+            return .loopback
+        }
+        if host.hasSuffix(".local") || !host.contains(".") {
+            return .lan
+        }
+        if isPrivateLANIPv4(host) || isLinkLocalOrULAIPv6(host) {
+            return .lan
+        }
         return .remote
     }
 
@@ -112,10 +124,18 @@ enum RouteKind: String, Equatable, Sendable {
     private static func isPrivateLANIPv4(_ host: String) -> Bool {
         guard let octets = parseIPv4Octets(host) else { return false }
         let (firstOctet, secondOctet) = (octets[0], octets[1])
-        if firstOctet == 10 { return true }
-        if firstOctet == 100, (64 ... 127).contains(secondOctet) { return true }
-        if firstOctet == 172, (16 ... 31).contains(secondOctet) { return true }
-        if firstOctet == 192, secondOctet == 168 { return true }
+        if firstOctet == 10 {
+            return true
+        }
+        if firstOctet == 100, (64 ... 127).contains(secondOctet) {
+            return true
+        }
+        if firstOctet == 172, (16 ... 31).contains(secondOctet) {
+            return true
+        }
+        if firstOctet == 192, secondOctet == 168 {
+            return true
+        }
         return firstOctet == 169 && secondOctet == 254
     }
 
@@ -142,14 +162,14 @@ enum RouteKind: String, Equatable, Sendable {
 }
 
 struct ConnectionBackoffPolicy: Sendable {
-    static let baseDelayMs: Int64 = 1_000
+    static let baseDelayMs: Int64 = 1000
     static let maxDelayMs: Int64 = 300_000
     static let sessionLossDelayMs: Int64 = 250
-    static let stabilityResetAfterMs: Int64 = 30_000
+    static let stabilityResetAfterMs: Int64 = 30000
 
     static func delayMs(failureCount: Int, established: Bool, random: Double) -> Int64 {
         let clamped = min(max(random, 0.0), 1.0)
-        if established && failureCount == 0 {
+        if established, failureCount == 0 {
             return Int64((Double(sessionLossDelayMs) * (0.5 + clamped * 0.5)).rounded())
         }
         let exponent = min(max(failureCount, 0) + 1, 20)
@@ -159,14 +179,14 @@ struct ConnectionBackoffPolicy: Sendable {
 }
 
 struct ProbePlan: Equatable, Sendable {
-    static let foregroundTimeoutMs: Int64 = 15_000
-    static let quickTimeoutMs: Int64 = 3_000
-    static let longResumeTimeoutMs: Int64 = 1_500
+    static let foregroundTimeoutMs: Int64 = 15000
+    static let quickTimeoutMs: Int64 = 3000
+    static let longResumeTimeoutMs: Int64 = 1500
     static let silentCheckAfterMs: Int64 = 500
-    static let silentRecheckEveryMs: Int64 = 1_000
+    static let silentRecheckEveryMs: Int64 = 1000
     static let frameCheckEveryMs: Int64 = 100
-    static let remoteSilentFloorMs: Int64 = 2_500
-    static let longBackgroundThresholdMs: Int64 = 30_000
+    static let remoteSilentFloorMs: Int64 = 2500
+    static let longBackgroundThresholdMs: Int64 = 30000
 
     let timeoutMs: Int64
     let toleratesMiss: Bool
@@ -222,7 +242,9 @@ enum ConnectionFailureClassification: Equatable, Sendable {
     case blocked(reason: ConnectionBlockedReason, detail: String)
 
     var blockedReason: ConnectionBlockedReason? {
-        if case let .blocked(reason, _) = self { return reason }
+        if case let .blocked(reason, _) = self {
+            return reason
+        }
         return nil
     }
 
@@ -233,10 +255,18 @@ enum ConnectionFailureClassification: Equatable, Sendable {
     }
 
     static func classify(error: Error?, closeCode: Int? = nil, errorCode: String? = nil) -> ConnectionFailureClassification {
-        if let closeBlocked = classifyCloseCode(closeCode) { return closeBlocked }
-        if let codeBlocked = classifyErrorCode(errorCode) { return codeBlocked }
-        if let clientBlocked = classifyClientError(error as? GatewayClientError) { return clientBlocked }
-        if let pairingBlocked = classifyPairingError(error as? GatewayPairingError) { return pairingBlocked }
+        if let closeBlocked = classifyCloseCode(closeCode) {
+            return closeBlocked
+        }
+        if let codeBlocked = classifyErrorCode(errorCode) {
+            return codeBlocked
+        }
+        if let clientBlocked = classifyClientError(error as? GatewayClientError) {
+            return clientBlocked
+        }
+        if let pairingBlocked = classifyPairingError(error as? GatewayPairingError) {
+            return pairingBlocked
+        }
         if let blocked = error as? ConnectionBlockedError {
             return .blocked(reason: blocked.reason, detail: blocked.detail)
         }

@@ -87,7 +87,9 @@ actor DeviceEndpointHost {
 
     func onAppLifecycleChanged(active: Bool, background: Bool) async {
         if background {
-            if backgroundedAtMs == nil { backgroundedAtMs = Self.now() }
+            if backgroundedAtMs == nil {
+                backgroundedAtMs = Self.now()
+            }
             backgroundLeaseExpired = false
             probeTask?.cancel(); probeTask = nil; activeProbeToken = nil
             if let socket, claim != nil {
@@ -160,7 +162,9 @@ actor DeviceEndpointHost {
         appProviderSequence = 0
         lastReportedForeground = nil
         lastProviderReportAt = .distantPast
-        for task in invocations.values { task.cancel() }
+        for task in invocations.values {
+            task.cancel()
+        }
         invocations.removeAll()
         reader?.cancel(); reader = nil
         heartbeat?.cancel(); heartbeat = nil
