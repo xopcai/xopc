@@ -80,7 +80,6 @@ export function DesktopGatewayConnection() {
     if (selected === 'cloud' && supportsCloudCompanion) {
       void runCloudDiscovery(platformUrl);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, supportsCloudCompanion]);
 
   if (!api?.connection) return null;
