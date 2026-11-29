@@ -64,14 +64,14 @@ extension DeviceEndpointHost {
 
         let attemptTask = Task<DeviceEndpointOrigin, Error> { [weak self] in
             guard let self else { throw CancellationError() }
-            return try await self.connect(generation: attemptGen)
+            return try await connect(generation: attemptGen)
         }
         connectionState.activeAttemptGeneration = attemptGen
         connectionState.activeAttemptTask = attemptTask
 
         let outcome: Result<DeviceEndpointOrigin, Error>
         do {
-            outcome = .success(try await attemptTask.value)
+            outcome = try await .success(attemptTask.value)
         } catch {
             outcome = .failure(error)
         }
@@ -159,10 +159,14 @@ extension DeviceEndpointHost {
         case .connectRequested:
             return connectionState.supervisor.phase == .offline && connectionState.supervisor.effectiveNetwork != .offline
         case let .networkChanged(status):
-            if case .wakeForReconnect = connectionState.supervisor.updateNetwork(status) { return true }
+            if case .wakeForReconnect = connectionState.supervisor.updateNetwork(status) {
+                return true
+            }
             return connectionState.supervisor.effectiveNetwork != .offline && connectionState.supervisor.phase == .offline
         case let .wakeup(reason):
-            if case .wakeForReconnect = connectionState.supervisor.receiveWakeup(reason) { return true }
+            if case .wakeForReconnect = connectionState.supervisor.receiveWakeup(reason) {
+                return true
+            }
             return connectionState.supervisor.ignoreOfflineForNextAttempt
         case .backoffElapsed:
             return false
@@ -210,12 +214,18 @@ extension DeviceEndpointHost {
             publishConnectionState()
             return true
         case let .wakeup(reason):
-            if case .wakeForReconnect = connectionState.supervisor.receiveWakeup(reason) { return true }
+            if case .wakeForReconnect = connectionState.supervisor.receiveWakeup(reason) {
+                return true
+            }
             return false
         case let .networkChanged(status):
             let action = connectionState.supervisor.updateNetwork(status)
-            if case .wakeForReconnect = action { return true }
-            if case .parkOffline = action { return true }
+            if case .wakeForReconnect = action {
+                return true
+            }
+            if case .parkOffline = action {
+                return true
+            }
             return connectionState.supervisor.phase == .offline
         case .connectRequested:
             return false
@@ -280,7 +290,9 @@ extension DeviceEndpointHost {
     private func resumeAttemptWaiters(with result: Result<DeviceEndpointOrigin, Error>) {
         let waiters = connectionState.attemptWaiters
         connectionState.attemptWaiters.removeAll()
-        for waiter in waiters { waiter.resume(with: result) }
+        for waiter in waiters {
+            waiter.resume(with: result)
+        }
     }
 
     private func resumeConnectedWaiters(origin: DeviceEndpointOrigin, generation: Int) {
@@ -294,7 +306,9 @@ extension DeviceEndpointHost {
     private func failConnectedWaiters(with error: Error) {
         let waiters = connectionState.connectedWaiters
         connectionState.connectedWaiters.removeAll()
-        for entry in waiters.values { entry.continuation.resume(throwing: error) }
+        for entry in waiters.values {
+            entry.continuation.resume(throwing: error)
+        }
     }
 
     func probeRoute(_ socket: URLSessionWebSocketTask) async {
@@ -318,7 +332,7 @@ extension DeviceEndpointHost {
 
         let currentTask = Task<ProbeOutcome, Never> { [weak self] in
             guard let self else { return .failed }
-            let runner = self.probeRunnerFactory?(self, socket) ?? ConnectionProbeRunner(
+            let runner = probeRunnerFactory?(self, socket) ?? ConnectionProbeRunner(
                 sendPing: { try await self.sendProbePing(for: socket) },
                 waitForPong: { try await self.waitForNextPong() },
                 inboundFrameCount: { await self.inboundFrameCount },
@@ -351,11 +365,17 @@ extension DeviceEndpointHost {
     }
 
     func stopConnectionTracking() {
-        for observer in connectionState.connectionObservers.values { observer.finish() }
+        for observer in connectionState.connectionObservers.values {
+            observer.finish()
+        }
         connectionState.connectionObservers.removeAll()
-        for observer in connectionState.transportObservers.values { observer.finish() }
+        for observer in connectionState.transportObservers.values {
+            observer.finish()
+        }
         connectionState.transportObservers.removeAll()
-        for observer in connectionState.subscriptionObservers.values { observer.finish() }
+        for observer in connectionState.subscriptionObservers.values {
+            observer.finish()
+        }
         connectionState.subscriptionObservers.removeAll()
 
         connectionState.supervisor.stop()

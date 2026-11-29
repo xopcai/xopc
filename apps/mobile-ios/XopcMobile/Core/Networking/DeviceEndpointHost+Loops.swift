@@ -4,7 +4,9 @@ import UIKit
 
 extension DeviceEndpointHost {
     private func loadBootstrap() async throws -> Bootstrap {
-        if let cachedBootstrap { return cachedBootstrap }
+        if let cachedBootstrap {
+            return cachedBootstrap
+        }
         let response: GatewayEnvelope<DeviceCompatibility> = try await client.request(path: "/api/endpoint-tools/compatibility")
         let compatibility = response.payload ?? DeviceCompatibility(
             deviceId: nil, turnDeviceContextV1: nil, clarificationVersions: nil, deviceLocationTasksV1: nil,
@@ -49,7 +51,9 @@ extension DeviceEndpointHost {
         } catch {
             if self.socket === socket {
                 let code = socket.closeCode.rawValue
-                if code > 0 { lastCloseCode = code }
+                if code > 0 {
+                    lastCloseCode = code
+                }
                 teardownSocketResources(failSubscriptions: false, error: error)
             }
             throw error
@@ -141,7 +145,9 @@ extension DeviceEndpointHost {
         ])
         let timeout = Task {
             try? await Task.sleep(for: .seconds(10))
-            if !Task.isCancelled { socket.cancel(with: .goingAway, reason: nil) }
+            if !Task.isCancelled {
+                socket.cancel(with: .goingAway, reason: nil)
+            }
         }
         defer { timeout.cancel() }
         let ready = try await receive(socket).frame
@@ -226,7 +232,9 @@ extension DeviceEndpointHost {
             await MainActor.run { UIApplication.shared.applicationState != .background }
         }
         let now = Date()
-        if !force, foreground == lastReportedForeground, now.timeIntervalSince(lastProviderReportAt) < 15 { return }
+        if !force, foreground == lastReportedForeground, now.timeIntervalSince(lastProviderReportAt) < 15 {
+            return
+        }
         guard self.socket === socket, appProviderAccepted else { return }
         lastReportedForeground = foreground
         lastProviderReportAt = now
@@ -291,7 +299,9 @@ extension DeviceEndpointHost {
                     nextReport = now + 60000
                 }
             } catch {
-                if Task.isCancelled { return }
+                if Task.isCancelled {
+                    return
+                }
                 epoch = nil; nextReport = 0
             }
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
