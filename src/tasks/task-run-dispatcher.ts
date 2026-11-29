@@ -167,7 +167,7 @@ export class TaskRunDispatcher {
           // Preserve the leased run for restart reconciliation after shutdown.
           if (this.#stopped) return;
           const current = this.#runs.get(run.id);
-          if (current?.status === 'waiting' && current.policySnapshot.continuation && !(error instanceof TaskModelPreflightError)) continue;
+          if (current?.status === 'waiting' && current.policySnapshot?.continuation && !(error instanceof TaskModelPreflightError)) continue;
           if (current?.leaseOwner === workerId && ['queued', 'running', 'waiting', 'verifying'].includes(current.status)) {
             if (error instanceof TaskModelPreflightError && this.#tasks.get(task.id)?.latestContractVersion !== run.contractVersion) {
               retireSuperseded(current.version);

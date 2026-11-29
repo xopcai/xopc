@@ -194,8 +194,8 @@ export async function openDashScopeStreamingStt(
     if (event !== 'result-generated') return;
 
     const sentence = message.payload?.output?.sentence;
-    if (sentence?.heartbeat === true) return;
-    const text = sentence?.text;
+    if (!sentence || sentence.heartbeat === true) return;
+    const text = sentence.text;
     if (typeof text !== 'string') return;
     if (sentence.sentence_begin === true) {
       currentUtteranceId = crypto.randomUUID();

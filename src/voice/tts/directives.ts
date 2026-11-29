@@ -22,14 +22,14 @@ import { createLogger } from '../../utils/logger.js';
 
 import './providers/index.js'; // side-effect: register built-in providers
 import { listSpeechProviders } from './speech-registry.js';
-import type { TTSModelOverrideConfig, TTSProvider, TtsDirectiveOverrides, TtsDirectiveParseResult } from './types.js';
+import type { BuiltinTTSProvider, TTSModelOverrideConfig, TtsDirectiveOverrides, TtsDirectiveParseResult } from './types.js';
 
 const log = createLogger('TTS:Directives');
 
-const VALID_PROVIDERS: TTSProvider[] = ['openai', 'alibaba', 'edge', 'minimax'];
+const VALID_PROVIDERS: BuiltinTTSProvider[] = ['openai', 'alibaba', 'edge', 'minimax'];
 
-function isValidProvider(value: string): value is TTSProvider {
-  return VALID_PROVIDERS.includes(value as TTSProvider);
+function isValidProvider(value: string): value is BuiltinTTSProvider {
+  return VALID_PROVIDERS.includes(value as BuiltinTTSProvider);
 }
 
 function parseNumber(value: string): number | undefined {

@@ -131,7 +131,9 @@ function collectRoleImageModelCandidates(params: {
   agentId?: string;
 }): Array<{ ref: string; roleId?: string; roleDescription?: string }> {
   const models = resolveEffectiveModelsConfig(params);
-  const routes = models ? { chat: models.chat, ...models.intents } : {};
+  const routes: Record<string, { primary: string; fallbacks: string[] } | undefined> = models
+    ? { chat: models.chat, ...models.intents }
+    : {};
   const roleIds = Object.keys(routes);
   const seen = new Set<string>();
   const candidates: Array<{ ref: string; roleId?: string; roleDescription?: string }> = [];

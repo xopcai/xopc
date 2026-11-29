@@ -39,7 +39,7 @@ function lastUserEntry(conversationId: string) {
   const row = loadTranscriptRowsForSession(conversationId).filter(entry => 'role' in entry && entry.role === 'user').at(-1);
   return row ? createHash('sha256').update(JSON.stringify(row)).digest('hex') : undefined;
 }
-type RecordState = { id: string; version: number; conversationId: string; agentId: string; transcriptId: string; name: string; purpose: string; expiresAt: number; documents: Document[]; candidates: Candidate[]; selectedId?: string; cancelled?: boolean; originalUserEntry?: string; outcome?: 'no_match' | 'references' | 'managed' | 'incomplete' };
+type RecordState = { id: string; version: number; conversationId: string; agentId: string; transcriptId: string | undefined; name: string; purpose: string; expiresAt: number; documents: Document[]; candidates: Candidate[]; selectedId?: string; cancelled?: boolean; originalUserEntry?: string; outcome?: 'no_match' | 'references' | 'managed' | 'incomplete' };
 export interface McpResearch {
   search(query: string, signal?: AbortSignal): Promise<Array<{ url: string; title: string }>>;
   read(url: string, signal?: AbortSignal): Promise<{ url: string; text: string }>;
@@ -48,7 +48,7 @@ export function createMcpResearch(config: () => Config): McpResearch {
   return {
     search: async (query, signal) => (await new SearchProviderRegistry(resolveWebSearchConfig(config().tools.web)).search(query, 5, signal)).results,
     read: async (url, signal) => {
-      const page = await fetchPublicText(url, config().tools.web.blocklist, signal);
+      const page = await fetchPublicText(url, config().tools.web?.blocklist, signal);
       if (!/html/i.test(page.contentType)) return { url: page.url, text: page.text };
       const { parseHTML } = await import('linkedom'); const { document } = parseHTML(page.text);
       const root = document.querySelector('article, main, [role="main"]') ?? document;

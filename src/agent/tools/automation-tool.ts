@@ -160,7 +160,8 @@ export function createAutomationTool(deps: AutomationToolDeps): AgentTool<typeof
     description:
       'Manage product automations. A clear request to create, edit, pause, resume or delete a local automation already authorizes that operation: read the target and act without duplicate confirmation. This does not grant permission for external effects. One-time reminders use trigger:{kind:"schedule",schedule:{kind:"once",afterMs:90000}} for 90 seconds from acceptance, or once with an ISO at timestamp. A cron rule repeats; it is never a one-time reminder. For reminders/reports expected by the user, delivery.notificationPolicy:all notifies on success; attention is for exceptional updates. get_run with waitMs up to 30000 waits for an actual result. Use prepare_source for a selected custom HTTP MCP read before creating an action with mcpSourceId. Load tool_manual xopc_use topic automation for workflows.',
     parameters: AutomationToolSchema,
-    async execute(toolCallId, params: AutomationToolInput, signal) {
+    async execute(toolCallId, rawParams, signal) {
+      const params = rawParams as AutomationToolInput;
       const service = deps.getAutomationService();
       if (!service) {
         return textResult('Automation service is not available.', { ok: false });

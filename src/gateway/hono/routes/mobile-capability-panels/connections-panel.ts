@@ -428,7 +428,8 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
         }
         const ready = instance?.enabled && (remote
           ? instance.connectionStatus === 'connected'
-          : !['unauthorized', 'error'].includes(instance.connectionStatus) && !['missing', 'unauthorized'].includes(instance.authStatus));
+          : instance.connectionStatus !== 'unauthorized' && instance.connectionStatus !== 'error'
+            && instance.authStatus !== 'missing' && instance.authStatus !== 'unauthorized');
         return {
           ...guide,
           ...(instance?.enabled && remote && !ready ? {

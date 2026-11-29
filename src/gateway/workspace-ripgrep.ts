@@ -64,7 +64,7 @@ export function runRipgrepInDirectory(query: string, dirAbsPath: string): Promis
       const results: WorkspaceSearchHit[] = [];
       let buffer = '';
 
-      rg.stdout.on('data', (data: Buffer) => {
+      rg.stdout?.on('data', (data: Buffer) => {
         buffer += data.toString();
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
@@ -136,7 +136,7 @@ export function runRipgrepListFiles(dirAbsPath: string): Promise<string[]> {
       const lines: string[] = [];
       let buffer = '';
 
-      rg.stdout.on('data', (data: Buffer) => {
+      rg.stdout?.on('data', (data: Buffer) => {
         buffer += data.toString();
         const parts = buffer.split(/\r?\n/);
         buffer = parts.pop() ?? '';

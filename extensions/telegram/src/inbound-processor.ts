@@ -371,7 +371,7 @@ export function createInboundProcessor(deps: InboundProcessorDeps) {
     const queue = messageQueues.get(chatKey);
     if (!queue || queue.length === 0) return;
 
-    let lockResolve: () => void;
+    let lockResolve!: () => void;
     const lockPromise = new Promise<void>((resolve) => {
       lockResolve = resolve;
     });

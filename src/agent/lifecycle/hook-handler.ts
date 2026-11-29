@@ -103,7 +103,8 @@ export class HookHandler {
     }
 
     const ctx = this.getContext();
-    return this.deps.hookRunner.runInputHook(text, images, source, ctx);
+    const result = await this.deps.hookRunner.runInputHook(text, images, source, ctx);
+    return { ...result, images: result.images ?? images };
   }
 
   async runContextHook(

@@ -60,7 +60,7 @@ export function mergeSessionConfigPatch(
     if (Object.keys(nextStorage).length === 0) delete next.storage;
     else next.storage = nextStorage;
   }
-  config.session = next;
+  config.session = SessionConfigSchema.parse(next);
   return { ok: true };
 }
 

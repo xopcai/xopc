@@ -160,15 +160,17 @@ export function registerConnectorRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.get('/api/connectors/composio/authorizations/:id', async (c) => {
-    let attempt = getAuthorizationAttempt(c.req.param('id'), 'local-owner');
-    if (!attempt) return c.json({ ok: false, error: 'Authorization attempt not found.' }, 404);
+    const initialAttempt = getAuthorizationAttempt(c.req.param('id'), 'local-owner');
+    if (!initialAttempt) return c.json({ ok: false, error: 'Authorization attempt not found.' }, 404);
+    let attempt = initialAttempt;
     try {
       if (attempt.status === 'awaiting_user') {
         await new ComposioSessionsAdapter().syncConnections({ principalId: 'local-owner', backendId: attempt.backend_id ?? undefined });
-        attempt = getAuthorizationAttempt(attempt.id, 'local-owner')!;
+        attempt = getAuthorizationAttempt(attempt.id, 'local-owner') ?? attempt;
       }
+      const connectionId = attempt.connection_id;
       const connection = listConnectorConnections({ principalId: 'local-owner', connectorId: attempt.connector_id })
-        .find(item => item.id === attempt.connection_id);
+        .find(item => item.id === connectionId);
       return c.json({ ok: true, payload: { attempt: { id: attempt.id, status: attempt.status,
         authorizationUrl: attempt.authorization_url, expiresAt: attempt.expires_at, accountId: connection?.accountId } } });
     } catch (err) {

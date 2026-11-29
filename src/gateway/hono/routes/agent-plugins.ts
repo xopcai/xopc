@@ -83,7 +83,7 @@ export function registerAgentPluginRoutes(app: Hono, deps: AuthenticatedRouteDep
     try {
       const body = z.strictObject({ enabled: z.boolean() }).parse(await c.req.json());
       const job = setup.get(c.req.param('id'), setupOwner(c));
-      if (body.enabled && job?.packageRevision === store.receipt(c.req.param('id'))?.revision && job.state !== 'completed') throw new Error('Finish plugin setup before enabling');
+      if (body.enabled && job && job.packageRevision === store.receipt(c.req.param('id'))?.revision && job.state !== 'completed') throw new Error('Finish plugin setup before enabling');
       const plugin = store.setEnabled(c.req.param('id'), body.enabled);
       await refresh();
       return c.json({ ok: true, payload: agentPluginInventoryRow(plugin) });

@@ -535,7 +535,7 @@ export class SelfConfigService {
     if (patch.imageGeneration !== undefined) {
       const route = normalizeModelRoute(patch.imageGeneration);
       changes.push({ field: 'models.imageGeneration', before: previousDefaults.models.imageGeneration?.primary ?? 'unset', after: route.primary });
-      nextDefaults.models.imageGeneration = { ...nextDefaults.models.imageGeneration, ...route };
+      nextDefaults.models.imageGeneration = { autoProviderFallback: false, ...nextDefaults.models.imageGeneration, ...route };
     }
     if (patch.computerUse !== undefined) {
       const route = normalizeModelRoute(patch.computerUse);

@@ -5,8 +5,9 @@ import type { PhoneModelMetric } from './execution-trace.js';
 
 function usage(value: unknown, metric: PhoneModelMetric): void {
   if (!value || typeof value !== 'object') return;
+  const record = value as Record<string, unknown>;
   for (const [source, target] of [['prompt_tokens', 'promptTokens'], ['completion_tokens', 'completionTokens'], ['total_tokens', 'totalTokens']] as const) {
-    const count = value[source];
+    const count = record[source];
     if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) metric[target] = count;
   }
 }

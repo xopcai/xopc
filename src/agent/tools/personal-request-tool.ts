@@ -134,12 +134,16 @@ export function createPersonalRequestTools(deps: XopcUseToolDeps): AgentTool[] {
   const capabilityTool: AgentTool<typeof CapabilitySchema> = {
     name: 'personal_capability', label: 'Check app connections', parameters: CapabilitySchema,
     description: 'Look up supported app connectors and check their capabilities, eligible accounts, and connection status. Use for questions such as “Is my Gmail account connected?” or to identify an unclear app. This lookup reads local connection state. To read data from a clearly identified app, submit directly with personal_request.',
-    async execute(_id, input: Static<typeof CapabilitySchema>) { return result(personalCapabilities(conversation(), input.query, input.accountId).map(({ executorProfiles: _profiles, executorAgentIds, accounts, ...capability }) => ({ ...capability, eligibleExecutorCount: executorAgentIds.length, accounts: accounts.map(({ executorAgentIds: _ids, ...account }) => account) }))); },
+    async execute(_id, rawInput) {
+      const input = rawInput as Static<typeof CapabilitySchema>;
+      return result(personalCapabilities(conversation(), input.query, input.accountId).map(({ executorProfiles: _profiles, executorAgentIds, accounts, ...capability }) => ({ ...capability, eligibleExecutorCount: executorAgentIds.length, accounts: accounts.map(({ executorAgentIds: _ids, ...account }) => account) })));
+    },
   };
   const requestTool: AgentTool<typeof RequestSchema> = {
     name: 'personal_request', label: 'Connected app request', parameters: RequestSchema,
     description: 'Submit a new read-only connected-app request with the exact app name or connector ID, short objective, full brief and any absolute time range. The host validates access, shows account selection or authorization when needed, and continues automatically. For mail without a requested range, report the last-7-days default if returned. Report the confirmed submission state and use personal_task with the returned requestId or taskId for follow-up.',
-    async execute(toolCallId, input: Static<typeof RequestSchema>) {
+    async execute(toolCallId, rawInput) {
+      const input = rawInput as Static<typeof RequestSchema>;
       const conversationId = conversation();
       if (input.command !== 'submit') throw new Error('Use personal_task to manage an existing request');
       if (input.notificationPreference !== undefined && !isTaskNotificationPreference(input.notificationPreference)) {

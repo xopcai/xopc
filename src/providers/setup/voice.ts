@@ -35,7 +35,7 @@ export function readSetupVoiceState(provider: string, config: Config): SetupVoic
           ?? model.voice.voices.find(voice => voiceSupportsMode(voice, use))?.id;
         if (use !== 'transcription' && !voice) continue;
         choices[use].push({ ref: `${provider}/${model.id}`, name: model.name, provider, model: model.id, ...(voice ? { voice } : {}),
-          recommended: source?.recommended?.[model.kind] === model.id });
+          recommended: (model.kind === 'tts' || model.kind === 'stt') && source?.recommended?.[model.kind] === model.id });
       }
     }
     for (const use of voiceSetupUses) {
@@ -94,10 +94,11 @@ export function applySetupVoice(config: Config, assignments: Array<{ use: VoiceS
         const previous = current?.providers?.[model.provider];
         const voice = (!previous?.model || previous.model === model.model) && typeof previous?.voice === 'string' ? previous.voice : model.voice;
         next.messages ??= {};
-        next.messages.tts = { enabled: true, provider: model.provider, trigger: 'off', maxTextLength: 512, timeoutMs: 60000, ...current,
-          providers: { ...current?.providers, [model.provider]: { ...previous, model: model.model, voice } } };
-        next.messages.tts.provider = model.provider;
-        next.messages.tts.enabled = true;
+        const ttsConfig = { enabled: true, provider: model.provider, trigger: 'off' as const, maxTextLength: 512, timeoutMs: 60000, ...current,
+          providers: { ...current?.providers, [model.provider]: { ...previous, model: model.model, ...(voice !== undefined ? { voice } : {}) } } };
+        ttsConfig.provider = model.provider;
+        ttsConfig.enabled = true;
+        next.messages.tts = ttsConfig;
       } else if (use === 'transcription') {
         next.tools.media ??= {};
         const current = next.tools.media.audio;
@@ -119,7 +120,7 @@ export function applySetupVoice(config: Config, assignments: Array<{ use: VoiceS
     } else if (use === 'transcription') {
       next.tools.media ??= {};
       const current = next.tools.media.audio;
-      next.tools.media.audio = { ...current, enabled: true, provider: model.provider,
+      next.tools.media.audio = { fallback: { enabled: false, order: [] }, ...current, enabled: true, provider: model.provider,
         providers: { ...current?.providers, [model.provider]: { ...current?.providers?.[model.provider], model: model.model } } };
     } else throw new Error('No realtime voice configuration binding for this provider');
     if (use === 'speech' && next.messages?.tts) next.messages.tts.fallback = { enabled: false, order: [] };

@@ -305,7 +305,7 @@ export function taskResearchEvidence(conversationId: string): { rows: { payload_
       || value.toolName === 'managed_job' && (value.details?.status !== 'success' || value.details?.exitCode !== 0)
       || value.toolName === 'task_collaboration' && value.details?.taskSourceRead?.taskId !== link.taskId || value.isError || value.details?.error || ['failed', 'blocked', 'error', 'running', 'queued', 'timed_out', 'cancelled'].includes(value.details?.status) || value.details?.timedOut === true
       || typeof value.details?.exitCode === 'number' && value.details.exitCode !== 0 || !Array.isArray(value.content)) return [];
-    const body = value.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
+    const body = value.content.filter((part: { type?: unknown }) => part.type === 'text').map((part: { text?: unknown }) => part.text).join('\n');
     return [{ toolCallId: value.toolCallId, toolName: value.toolName, body,
       url: ['web_fetch', 'web_extract'].includes(value.toolName) && typeof value.details?.url === 'string' ? value.details.url : undefined,
       observedAt: row.created_at }];

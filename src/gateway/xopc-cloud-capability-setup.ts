@@ -191,6 +191,7 @@ export function prepareXopcCloudCapabilitySetup(
           ...currentModels.imageGeneration,
           primary: `xopc-cloud/${selection.imageGeneration}`,
           fallbacks: currentModels.imageGeneration?.fallbacks ?? [],
+          autoProviderFallback: currentModels.imageGeneration?.autoProviderFallback ?? false,
         },
       }, source),
     },
@@ -249,6 +250,13 @@ export function prepareXopcCloudCapabilitySetup(
         voice: {
           ...config.voice,
           realtime: {
+            defaultEngine: 'auto',
+            silenceDurationMs: 1200,
+            idleTimeoutMs: 60_000,
+            maxDictationMs: 600_000,
+            maxConversationMs: 3_600_000,
+            bargeIn: true,
+            assistant: { thinkingLevel: 'off' },
             ...config.voice?.realtime,
             enabled: true,
             ...(selection.realtimeStt ? { stt: { provider: 'xopc-cloud' as const, model: selection.realtimeStt } } : {}),

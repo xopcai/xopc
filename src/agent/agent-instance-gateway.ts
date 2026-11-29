@@ -59,6 +59,10 @@ export interface AgentInstanceGateway {
   // ── Read-through accessors ─────────────────────────────────────────────
   /** Last assistant text from the in-memory agent (empty when no agent / no assistant yet). */
   getLastAssistantContent(conversationId: string): string | null;
+  /** Synchronize in-memory agent messages after an embedded turn completes. */
+  replaceMessages?(conversationId: string, messages: AgentMessage[]): boolean;
+  /** Optional secret-ref consumer for embedded tool execution. */
+  getSecretRefConsumer?(): import('./embedded/execution-context.js').EmbeddedSecretConsumer | undefined;
 
   // ── Turn-time hooks (called by direct-turn helpers + orchestrator) ────
   /** Build the bounded, policy-filtered context used for this model turn. */

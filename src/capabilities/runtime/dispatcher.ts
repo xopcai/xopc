@@ -38,8 +38,8 @@ export interface ReadCapability<I extends z.ZodType = z.ZodType, O extends z.Zod
   output: O;
   /** A narrower public contract for untrusted embedded applications. */
   extensionOutput?: z.ZodType;
-  extensionExecute?: (input: z.output<I>, context: CapabilityContext) => unknown | Promise<unknown>;
-  execute: (input: z.output<I>, context: CapabilityContext) => z.input<O> | Promise<z.input<O>>;
+  extensionExecute?(input: z.output<I>, context: CapabilityContext): unknown | Promise<unknown>;
+  execute(input: z.output<I>, context: CapabilityContext): z.input<O> | Promise<z.input<O>>;
 }
 
 export function defineReadCapability<I extends z.ZodType, O extends z.ZodType>(definition: ReadCapability<I, O>): ReadCapability<I, O> {
@@ -52,9 +52,9 @@ export interface AtomicCapability<I extends z.ZodType = z.ZodType, O extends z.Z
   /** Bind receipts to trusted domain ownership that is not supplied in the public input. */
   requestScope?: (context: CapabilityContext) => string;
   /** Read-only asynchronous validation, skipped for committed receipt replay. Never perform effects here. */
-  prepare?: (input: z.output<I>, context: CapabilityContext) => void | Promise<void>;
-  execute: (input: z.output<I>, context: CapabilityContext & { operationId: string; idempotencyKey: string }) => z.input<O>;
-  afterCommit?: (result: z.output<O>, input: z.output<I>) => void | Promise<void>;
+  prepare?(input: z.output<I>, context: CapabilityContext): void | Promise<void>;
+  execute(input: z.output<I>, context: CapabilityContext & { operationId: string; idempotencyKey: string }): z.input<O>;
+  afterCommit?(result: z.output<O>, input: z.output<I>): void | Promise<void>;
 }
 
 export function defineAtomicCapability<I extends z.ZodType, O extends z.ZodType>(definition: AtomicCapability<I, O>): AtomicCapability<I, O> {
@@ -67,7 +67,7 @@ export interface ExternalCapability<I extends z.ZodType = z.ZodType, O extends z
   recovery: 'manual' | 'provider-idempotent';
   requestScope?: (context: CapabilityContext) => string;
   /** Provider-idempotent implementations must send operationId as the provider key. */
-  execute: (input: z.output<I>, context: CapabilityContext & { operationId: string; idempotencyKey: string }) => Promise<z.input<O>>;
+  execute(input: z.output<I>, context: CapabilityContext & { operationId: string; idempotencyKey: string }): Promise<z.input<O>>;
 }
 
 export function defineExternalCapability<I extends z.ZodType, O extends z.ZodType>(definition: ExternalCapability<I, O>): ExternalCapability<I, O> {

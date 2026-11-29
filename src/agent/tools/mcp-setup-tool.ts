@@ -26,7 +26,9 @@ export function createMcpSetupTool(deps: XopcUseToolDeps): AgentTool<typeof sche
     parameters: schema,
     description:
       'Discover and configure a requested MCP service from its name or explicit address. For a task that requires a named service with no matching usable tool, discover before asking for a URL or using a device. For a name, discover official integration references and preserve evidence; do not guess the URL or ask the user for technical configuration. Read tool_manual xopc_use topic mcp. Explicit localhost addresses remain supported. Only connect means objective connect_only; a requested task means complete_task. Token/OAuth uses the host chat card, or the returned secure link for text-only channels. Keep credentials out of chat. stdio execution and unverified publishers require owner review. The host resumes the original objective after verification; tool counts are not business results.',
-    execute: (id, params: Static<typeof schema>, signal) =>
-      executeMcpSetupCommand(params.command, params.args ?? {}, false, deps, id, signal),
+    execute: (id, rawParams, signal) => {
+      const params = rawParams as Static<typeof schema>;
+      return executeMcpSetupCommand(params.command, params.args ?? {}, false, deps, id, signal);
+    },
   };
 }

@@ -21,7 +21,7 @@ const rememberCommand: CommandDefinition = {
   acceptsArgs: true,
   examples: ['/remember I prefer concise updates', '/remember --session This chat is about launch planning'],
   handler: async (ctx: CommandContext, args: string) => {
-    const mode = (await ctx.getSessionConfigStore?.().get(ctx.conversationId))?.userContextMode;
+    const mode = (await ctx.getSessionConfigStore?.()?.get(ctx.conversationId))?.userContextMode;
     if (mode === 'temporary') {
       return { content: 'This conversation is temporary, so it cannot save user understanding.', success: false };
     }

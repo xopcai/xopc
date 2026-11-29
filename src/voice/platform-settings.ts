@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { voiceSupportsMode, type VoiceSelection, type VoiceSettingsCatalog } from '@xopcai/realtime-protocol/voice';
-import { ConfigSchema, type Config } from '../config/schema.js';
+import { ConfigSchema, VoiceConfigSchema, type Config } from '../config/schema.js';
 import { getModelCatalogStore } from '../providers/model-catalog-store.js';
 import { requirePlatformVoiceModel } from './platform-catalog.js';
 
@@ -50,11 +50,13 @@ export function selectPlatformVoice(config: Config, selection: VoiceSelection): 
     const tts = next.messages.tts ?? {enabled: true, provider: 'xopc-cloud', trigger: 'off' as const, maxTextLength: 4000, timeoutMs: 30000, providers: {}};
     next.messages.tts = { ...tts, enabled: true, provider: 'xopc-cloud', providers: { ...tts.providers, 'xopc-cloud': { ...tts.providers?.['xopc-cloud'], model: selection.model, voice } } };
   } else {
-    next.voice = ConfigSchema.parse({...next, voice: next.voice ?? {}}).voice;
-    next.voice.realtime.enabled = true;
-    if (selection.mode === 'transcription.stream') next.voice.realtime.stt = selected;
-    if (selection.mode === 'speech.stream') next.voice.realtime.tts = selected;
-    if (selection.mode === 'conversation') next.voice.realtime.omni = { ...selected, voice: voice!, instructions: next.voice.realtime.omni?.instructions ?? 'Keep replies conversational and concise.' };
+    const voiceCfg = ConfigSchema.parse({ ...next, voice: next.voice ?? {} }).voice ?? VoiceConfigSchema.parse({});
+    if (!voiceCfg) throw new Error('Invalid voice configuration');
+    next.voice = voiceCfg;
+    voiceCfg.realtime.enabled = true;
+    if (selection.mode === 'transcription.stream') voiceCfg.realtime.stt = selected;
+    if (selection.mode === 'speech.stream') voiceCfg.realtime.tts = selected;
+    if (selection.mode === 'conversation') voiceCfg.realtime.omni = { ...selected, voice: voice!, instructions: voiceCfg.realtime.omni?.instructions ?? 'Keep replies conversational and concise.' };
   }
   return ConfigSchema.parse(next);
 }

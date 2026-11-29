@@ -111,13 +111,18 @@ export async function openLocalPhoneUi(adbPath: string, serial: string, signal: 
   signal.throwIfAborted();
   const child = spawnPhoneInteractiveCommand(adbPath, [...args, 'shell', '-T', 'env', `CLASSPATH=${remote}`, 'app_process', '/', 'ai.xopc.phone.PhoneUiDump', '--resident']);
   child.on('error', () => {});
-  child.stdin.on('error', () => {});
+  const { stdin, stdout } = child;
+  if (!stdin || !stdout) {
+    child.kill();
+    throw new PhoneError('PHONE_UI_UNAVAILABLE', 'Phone observer stdio unavailable');
+  }
+  stdin.on('error', () => {});
   const exited = new Promise<void>(resolve => { child.once('close', resolve); });
-  const write = (data: Uint8Array) => new Promise<void>((resolve, reject) => child.stdin.write(data, error => error ? reject(error) : resolve()));
-  return new PhoneUiSession({ readable: child.stdout,
+  const write = (data: Uint8Array) => new Promise<void>((resolve, reject) => stdin.write(data, error => error ? reject(error) : resolve()));
+  return new PhoneUiSession({ readable: stdout,
     write,
     close: () => closePhoneUiProcess(write, exited, async () => {
-      child.stdin.destroy(); child.stdout.destroy();
+      stdin.destroy(); stdout.destroy();
       if (child.exitCode !== null || child.signalCode !== null) return;
       await new Promise<void>(resolve => { child.once('close', resolve); child.kill(); });
     }),

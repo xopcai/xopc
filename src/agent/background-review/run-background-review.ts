@@ -195,7 +195,7 @@ async function interpret(params: {
   const evidenceAliases = new Map(params.evidence.map((entry, index) => [`source_${index + 1}`, entry.ref]));
   const aliasByRef = new Map([...evidenceAliases].map(([alias, ref]) => [ref, alias]));
   reviewAgent.state.messages = params.evidence.map(entry => tagMessage({ ...entry, ref: aliasByRef.get(entry.ref)! }));
-  let interpretation: UserModelInterpretation | null = null;
+  const state: { interpretation: UserModelInterpretation | null } = { interpretation: null };
   let evidenceRepairBase: UserModelInterpretation | undefined;
   const diagnostics = { conversationId: params.conversationId, provider: params.model.provider, modelId: params.model.id };
   try {
@@ -230,20 +230,21 @@ async function interpret(params: {
         // Resolve only exact prompt-local references; unknown or approximate IDs remain invalid.
         const resolved = raw.replace(/"ref"\s*:\s*"(source_\d+)"/gu, (match, alias: string) =>
           evidenceAliases.has(alias) ? `"ref":${JSON.stringify(evidenceAliases.get(alias))}` : match);
-        interpretation = parseUserModelInterpretation(resolved, params.evidence,
+        const parsed = parseUserModelInterpretation(resolved, params.evidence,
           params.availableAssertions.map(item => item.id), value => { failure = value; }, availableKnowledge.map(item => item.id));
-        if (interpretation) {
+        state.interpretation = parsed;
+        if (parsed) {
           if (evidenceRepairBase) {
-            interpretation = mergeEvidenceRepair(evidenceRepairBase, interpretation, params.evidence);
+            state.interpretation = mergeEvidenceRepair(evidenceRepairBase, parsed, params.evidence);
             return;
           }
-          const provenanceIssues = workEvidenceIssues(interpretation.knowledge ?? [], params.evidence);
-          const observationIssues = interpretation.assertions.flatMap((candidate, index) => {
+          const provenanceIssues = workEvidenceIssues(parsed.knowledge ?? [], params.evidence);
+          const observationIssues = parsed.assertions.flatMap((candidate, index) => {
             const reasonCode = observationCandidateIssue(candidate, params.evidence);
             return reasonCode ? [{ index, predicate: candidate.predicate, reasonCode }] : [];
           });
-          if (attempt === 0 && (provenanceIssues.length || observationIssues.length) && interpretation.intent !== 'forget' && !interpretation.knowledgeDeletions?.length) {
-            evidenceRepairBase = interpretation;
+          if (attempt === 0 && (provenanceIssues.length || observationIssues.length) && parsed.intent !== 'forget' && !parsed.knowledgeDeletions?.length) {
+            evidenceRepairBase = parsed;
             log.debug({ ...diagnostics, phase: 'candidate_repair', count: provenanceIssues.length + observationIssues.length }, 'Repairing learning candidate validation failures');
             await reviewAgent.prompt({ role: 'user', timestamp: Date.now(), content:
               'The JSON schema is valid, but these work candidates failed host evidence validation: ' + JSON.stringify({ work: provenanceIssues, observations: observationIssues })
@@ -259,10 +260,10 @@ async function interpret(params: {
             AND l.assertion_id IN (${params.availableAssertions.map(() => '?').join(',')})`)
             .all(...params.availableAssertions.map(item => item.id)) as Array<{ message_id: string }>).map(item => item.message_id) : []);
           const fresh = params.evidence.filter(entry => entry.role === 'user' && !represented.has(entry.ref));
-          let overlooked = interpretation.assertions.length ? [] : fresh
+          let overlooked = parsed.assertions.length ? [] : fresh
             .flatMap(entry => directPreferenceClauses(entry.text).map(quote => ({ ref: aliasByRef.get(entry.ref)!, quote }))).slice(0, 4);
           let patternOnly = false;
-          if (!interpretation.assertions.length && !overlooked.length) {
+          if (!parsed.assertions.length && !overlooked.length) {
             const choices = fresh.flatMap(entry => observedChoiceClauses(entry.text).map(quote => ({ ref: aliasByRef.get(entry.ref)!, quote })));
             const consistent = choices.filter((choice, index) => choices.some((other, otherIndex) => index !== otherIndex
               && choice.ref !== other.ref && choice.quote !== other.quote && retrievalLexicalSimilarity(choice.quote, other.quote) >= 0.3));
@@ -283,7 +284,7 @@ async function interpret(params: {
         const fields = { ...diagnostics, ...failure, outputChars: raw.length,
           stopReason: (getLastAssistantMessage(reviewAgent.state.messages) as { stopReason?: string } | undefined)?.stopReason };
         if (attempt === 1) {
-          if (evidenceRepairBase) interpretation = evidenceRepairBase;
+          if (evidenceRepairBase) state.interpretation = evidenceRepairBase;
           log.warn(fields, 'User-understanding output invalid after one repair attempt');
           return;
         }
@@ -302,7 +303,7 @@ async function interpret(params: {
     await reviewAgent.waitForIdle().catch(() => {});
     return null;
   }
-  return interpretation ? { ...interpretation, workReviewPlan: reviewPlan } : null;
+  return state.interpretation ? { ...state.interpretation, workReviewPlan: reviewPlan } : null;
 }
 
 async function executeReviewInner(params: {

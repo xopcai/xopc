@@ -15,7 +15,9 @@ const DEFAULT_CONFIG: WindowConfig = {
 };
 
 export class SlidingWindow {
-  constructor(private config: Partial<WindowConfig> = {}) {
+  private config: WindowConfig;
+
+  constructor(config: Partial<WindowConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
   }
 

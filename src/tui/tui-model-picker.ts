@@ -169,7 +169,7 @@ class ModelPickerPanel extends Container implements Focusable {
   }
 
   handleInput(keyData: string): void {
-    this.picker.handleInput(keyData);
+    this.picker.handleInput?.(keyData);
   }
 }
 

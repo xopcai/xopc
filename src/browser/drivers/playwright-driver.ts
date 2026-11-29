@@ -421,7 +421,7 @@ export class PlaywrightDriver implements BrowserDriver {
       const state = await this.activeState(sessionId);
       throwIfAborted(signal);
       if (input.action === 'resolve') {
-        const resolved = await state.page.evaluate(browserDom, { operation: 'resolve', target: input.semanticTarget });
+        const resolved = await state.page.evaluate(browserDom, { operation: 'resolve' as const, target: input.semanticTarget });
         if (resolved.matches !== 1) return { ok: false, error: { code: 'TARGET_NOT_FOUND', message: `Semantic target must match exactly one element; matched ${resolved.matches}.` } };
         const handle = await state.page.locator(`[data-xopc-ref="${resolved.node.ref}"]`).elementHandle();
         if (!handle) return targetNotFound(resolved.node.ref);

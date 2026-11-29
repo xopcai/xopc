@@ -106,7 +106,7 @@ export function getImageJob(conversationId: string, id: string): ImageJobRow | u
 }
 
 export function configuredImageGenerationModelRef(cfg?: Config, agentId?: string): string | null {
-  const modelConfig = resolveImageGenerationModelConfigForTool({ cfg, agentId });
+  const modelConfig = resolveImageGenerationModelConfigForTool({ cfg, agentId: agentId ?? '' });
   return modelConfig?.primary ?? null;
 }
 

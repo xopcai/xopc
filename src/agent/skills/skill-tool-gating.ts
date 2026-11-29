@@ -41,7 +41,7 @@ export function toolsetsSatisfiedByTools(registeredTools: Set<string>): Set<stri
  */
 export function skillVisibleForRegisteredTools(skill: Skill, registeredTools: Set<string>): boolean {
   const c = skill.toolConditions;
-  if (emptyConditions(c)) {
+  if (!c || emptyConditions(c)) {
     return true;
   }
 

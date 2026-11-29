@@ -3,12 +3,13 @@
  */
 
 import { watch, type FSWatcher } from 'fs';
-import { loadConfig } from './loader.js';
-import type { Config } from './schema.js';
-import { diffConfigPaths } from './diff.js';
-import { buildReloadPlan, type ReloadPlan } from './rules.js';
-import { resolveModelsJsonPath } from './paths.js';
+
 import { logger as log } from '../utils/logger.js';
+import { diffConfigPaths } from './diff.js';
+import { loadConfig } from './loader.js';
+import { resolveModelsJsonPath } from './paths.js';
+import { buildReloadPlan, type ReloadPlan } from './rules.js';
+import type { Config } from './schema.js';
 
 export interface HotReloadConfig {
   debounceMs: number;
@@ -21,20 +22,16 @@ export interface ReloadResult {
   error?: string;
 }
 
-/**
- * Callback types for different reload actions
- */
 export type ReloadCallback = (newConfig: Config) => void | Promise<void>;
 
 export interface ReloadCallbacks {
+  /** Invoked first on every non-restart hot reload so host config & runtime policies never drift. */
+  onConfigApplied?: (newConfig: Config, plan: ReloadPlan) => void | Promise<void>;
   onTracingReload?: ReloadCallback;
   onModelsReload?: ReloadCallback;
   onChannelsReload?: ReloadCallback;
-  onCronReload?: ReloadCallback;
   onToolsReload?: ReloadCallback;
   onMcpReload?: ReloadCallback;
-  onWebSearchReload?: ReloadCallback;
-  /** All `extensions.*` hot paths in one batch (deduplicated in applyReload). */
   onExtensionsReload?: (
     newConfig: Config,
     changedPaths: string[],
@@ -42,15 +39,13 @@ export interface ReloadCallbacks {
   onFullRestart?: ReloadCallback;
 }
 
-/**
- * Configuration hot reload manager
- */
 export class ConfigHotReloader {
   private configPath: string;
   private callbacks: ReloadCallbacks;
   private watcher: FSWatcher | null = null;
   private modelsJsonWatcher: FSWatcher | null = null;
-  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private configDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private modelsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private currentConfig: Config;
   private debounceMs: number;
   private enabled: boolean;
@@ -59,7 +54,7 @@ export class ConfigHotReloader {
     configPath: string,
     initialConfig: Config,
     callbacks: ReloadCallbacks,
-    options: HotReloadConfig = { debounceMs: 300, enabled: true }
+    options: HotReloadConfig = { debounceMs: 300, enabled: true },
   ) {
     this.configPath = configPath;
     this.currentConfig = initialConfig;
@@ -68,9 +63,6 @@ export class ConfigHotReloader {
     this.enabled = options.enabled;
   }
 
-  /**
-   * Start watching config file for changes
-   */
   start(): void {
     if (!this.enabled) {
       log.info('Config hot reload disabled');
@@ -91,9 +83,6 @@ export class ConfigHotReloader {
     this.startModelsJsonWatcher();
   }
 
-  /**
-   * Stop watching config file
-   */
   async stop(): Promise<void> {
     if (this.watcher) {
       this.watcher.close();
@@ -103,29 +92,27 @@ export class ConfigHotReloader {
       this.modelsJsonWatcher.close();
       this.modelsJsonWatcher = null;
     }
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
+    if (this.configDebounceTimer) {
+      clearTimeout(this.configDebounceTimer);
+      this.configDebounceTimer = null;
+    }
+    if (this.modelsDebounceTimer) {
+      clearTimeout(this.modelsDebounceTimer);
+      this.modelsDebounceTimer = null;
     }
     log.info('Config hot reload stopped');
   }
 
-  /**
-   * Schedule a reload with debounce
-   */
   private scheduleReload(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
+    if (this.configDebounceTimer) {
+      clearTimeout(this.configDebounceTimer);
     }
-    this.debounceTimer = setTimeout(() => {
+    this.configDebounceTimer = setTimeout(() => {
+      this.configDebounceTimer = null;
       void this.reload();
     }, this.debounceMs);
   }
 
-  /**
-   * Watch models.json independently so direct file edits are picked up without restarting.
-   * The watcher is best-effort: if the file does not exist yet, it will not be watched.
-   */
   private startModelsJsonWatcher(): void {
     const modelsJsonPath = resolveModelsJsonPath();
     try {
@@ -140,15 +127,12 @@ export class ConfigHotReloader {
     }
   }
 
-  /**
-   * Debounced handler for models.json changes.
-   * Calls onModelsReload with the current config so the registry is refreshed.
-   */
   private scheduleModelsJsonReload(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
+    if (this.modelsDebounceTimer) {
+      clearTimeout(this.modelsDebounceTimer);
     }
-    this.debounceTimer = setTimeout(() => {
+    this.modelsDebounceTimer = setTimeout(() => {
+      this.modelsDebounceTimer = null;
       log.info('models.json changed on disk — refreshing ModelRegistry');
       if (this.callbacks.onModelsReload) {
         void Promise.resolve(this.callbacks.onModelsReload(this.currentConfig));
@@ -156,37 +140,23 @@ export class ConfigHotReloader {
     }, this.debounceMs);
   }
 
-  /**
-   * Reload configuration and apply changes
-   */
   async reload(): Promise<ReloadResult> {
     try {
       log.info('Reloading configuration...');
-      
-      // Load new config
       const newConfig = loadConfig(this.configPath);
-      
-      // Diff with current config
       const changedPaths = diffConfigPaths(this.currentConfig, newConfig);
-      
+
       if (changedPaths.length === 0) {
         log.debug('No config changes detected');
         return { success: true };
       }
-      
+
       log.info({ changedPaths }, 'Config changes detected');
-      
-      // Build reload plan
       const plan = buildReloadPlan(changedPaths);
-      
-      // Apply changes based on plan
       await this.applyReload(plan, newConfig);
-      
-      // Update current config
       this.currentConfig = newConfig;
-      
+
       return { success: true, plan };
-      
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err);
       log.error({ err, configPath: this.configPath, errorMessage: error }, `Config hot reload failed: ${error}`);
@@ -194,19 +164,14 @@ export class ConfigHotReloader {
     }
   }
 
-  /**
-   * Apply reload based on plan
-   */
   private async applyReload(plan: ReloadPlan, newConfig: Config): Promise<void> {
-    // Handle restart-required changes first
     if (plan.requiresRestart) {
       log.info(
         { restartPaths: plan.restartPaths },
-        'Config changes require gateway restart'
+        'Config changes require gateway restart',
       );
-      
       if (this.callbacks.onFullRestart) {
-        this.callbacks.onFullRestart(newConfig);
+        await Promise.resolve(this.callbacks.onFullRestart(newConfig));
       }
       return;
     }
@@ -216,14 +181,29 @@ export class ConfigHotReloader {
       return;
     }
 
-    const isExtensionPath = (p: string) => p === 'extensions' || p.startsWith('extensions.');
-    const extensionPaths = plan.hotPaths.filter(isExtensionPath);
-    const otherPaths = plan.hotPaths.filter((p) => !isExtensionPath(p));
+    // Always commit the new config snapshot into the host before running section hooks.
+    await Promise.resolve(this.callbacks.onConfigApplied?.(newConfig, plan));
 
-    for (const path of otherPaths) {
-      await this.applyHotPath(path, newConfig);
+    const matchesRoot = (p: string, root: string) => p === root || p.startsWith(`${root}.`);
+    const extensionPaths = plan.hotPaths.filter((p) => matchesRoot(p, 'extensions'));
+    const hasSection = (...roots: string[]) =>
+      plan.hotPaths.some((p) => roots.some((root) => matchesRoot(p, root)));
+
+    if (hasSection('observability')) {
+      await Promise.resolve(this.callbacks.onTracingReload?.(newConfig));
     }
-
+    if (hasSection('providers', 'modelsDev', 'modelCatalog')) {
+      await Promise.resolve(this.callbacks.onModelsReload?.(newConfig));
+    }
+    if (hasSection('channels')) {
+      await Promise.resolve(this.callbacks.onChannelsReload?.(newConfig));
+    }
+    if (hasSection('tools')) {
+      await Promise.resolve(this.callbacks.onToolsReload?.(newConfig));
+    }
+    if (hasSection('mcp', 'connectors')) {
+      await Promise.resolve(this.callbacks.onMcpReload?.(newConfig));
+    }
     if (extensionPaths.length > 0 && this.callbacks.onExtensionsReload) {
       await Promise.resolve(this.callbacks.onExtensionsReload(newConfig, extensionPaths));
     }
@@ -231,83 +211,18 @@ export class ConfigHotReloader {
     log.info({ plan }, 'Config hot reload completed');
   }
 
-  /**
-   * Apply a single hot-reloadable path
-   */
-  private async applyHotPath(path: string, newConfig: Config): Promise<void> {
-    if (path === 'observability' || path.startsWith('observability.')) {
-      await this.callbacks.onTracingReload?.(newConfig);
-      return;
-    }
-    if (path.startsWith('models.')) {
-      if (this.callbacks.onModelsReload) {
-        await Promise.resolve(this.callbacks.onModelsReload(newConfig));
-      }
-      return;
-    }
-
-    if (path.startsWith('channels.')) {
-      if (this.callbacks.onChannelsReload) {
-        await Promise.resolve(this.callbacks.onChannelsReload(newConfig));
-      }
-      return;
-    }
-
-    if (path.startsWith('cron.')) {
-      if (this.callbacks.onCronReload) {
-        await Promise.resolve(this.callbacks.onCronReload(newConfig));
-      }
-      return;
-    }
-
-    if (path.startsWith('tools.')) {
-      if (this.callbacks.onToolsReload) {
-        await Promise.resolve(this.callbacks.onToolsReload(newConfig));
-      }
-      return;
-    }
-
-    if (path.startsWith('mcp.') || path === 'mcp') {
-      if (this.callbacks.onMcpReload) {
-        await Promise.resolve(this.callbacks.onMcpReload(newConfig));
-      }
-      return;
-    }
-
-    if (path.startsWith('webSearch.') || path.startsWith('webTools.')) {
-      if (this.callbacks.onWebSearchReload) {
-        await Promise.resolve(this.callbacks.onWebSearchReload(newConfig));
-      }
-      return;
-    }
-
-    log.debug({ path }, 'No handler for hot reload path');
-  }
-
-  /**
-   * Manually trigger a reload
-   */
   async triggerReload(): Promise<ReloadResult> {
     return this.reload();
   }
 
-  /**
-   * Align diff baseline with a freshly loaded config (e.g. Weixin QR wrote token files but JSON unchanged).
-   */
   syncCurrentConfig(config: Config): void {
     this.currentConfig = config;
   }
 
-  /**
-   * Get current config
-   */
   getConfig(): Config {
     return this.currentConfig;
   }
 
-  /**
-   * Check if hot reload is enabled
-   */
   isEnabled(): boolean {
     return this.enabled;
   }

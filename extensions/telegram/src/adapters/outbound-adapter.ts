@@ -68,7 +68,7 @@ export function createTelegramOutboundSendMethods(
       const result = await send({
         chatId: ctx.to,
         content: ctx.text,
-        accountId: ctx.accountId,
+        accountId: ctx.accountId ?? undefined,
         threadId: ctx.threadId?.toString(),
         replyToMessageId: resolveReply(ctx),
         silent: ctx.silent,
@@ -85,7 +85,7 @@ export function createTelegramOutboundSendMethods(
         chatId: ctx.to,
         content: ctx.text,
         type: payload.type,
-        accountId: ctx.accountId,
+        accountId: ctx.accountId ?? undefined,
         threadId: ctx.threadId?.toString(),
         replyToMessageId: resolveReply(ctx),
         silent: ctx.silent,
@@ -108,7 +108,7 @@ export function createTelegramOutboundSendMethods(
       const result = await send({
         chatId: ctx.to,
         content: ctx.text ?? '',
-        accountId: ctx.accountId,
+        accountId: ctx.accountId ?? undefined,
         threadId: ctx.threadId?.toString(),
         replyToMessageId: resolveReply(ctx),
         silent: ctx.silent,

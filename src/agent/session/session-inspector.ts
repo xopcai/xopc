@@ -117,7 +117,7 @@ export class SessionInspector {
     const externalAgent = getExternalConversationAgent(conversationId);
     if (externalAgent) {
       const sc = await this.opts.sessionConfigStore.get(conversationId);
-      return resolveExternalContextWindow(externalAgent.execution, sc.modelOverride ?? externalAgent.execution.model);
+      return resolveExternalContextWindow(externalAgent.execution, sc?.modelOverride ?? externalAgent.execution.model);
     }
     await this.ensureEffectiveSessionModel(conversationId);
     return this.opts.getContextWindow(conversationId);
@@ -276,7 +276,7 @@ export class SessionInspector {
     const defReason = resolveConfiguredActivityDetailDefault(cfg);
     const reasoningLevel = await resolveEffectiveReasoningLevel(this.opts.sessionConfigStore, conversationId, defReason);
     const defVerbose = 'full' as VerboseLevel;
-    const verboseLevel = await resolveVerboseLevel(this.opts.sessionConfigStore, conversationId, defVerbose);
+    const verboseLevel = (await resolveVerboseLevel(this.opts.sessionConfigStore, conversationId, defVerbose)) ?? defVerbose;
     const externalAgent = getExternalConversationAgent(conversationId);
     const externalDriver = externalAgent ? getExternalAgentDriver(externalAgent.execution.kind) : undefined;
     const model = externalAgent && externalDriver

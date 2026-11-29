@@ -9,7 +9,8 @@ export function createTelegramConfigAdapter(options: {
 
   return {
     listAccountIds: (_cfg) => accountManager.getAllAccounts().map((a) => a.accountId),
-    resolveAccount: (_cfg, accountId = 'default') => {
+    resolveAccount: (_cfg, rawAccountId) => {
+      const accountId = rawAccountId ?? 'default';
       const account = accountManager.getAccount(accountId);
       if (!account) return { accountId, enabled: false, botToken: '' };
       return {

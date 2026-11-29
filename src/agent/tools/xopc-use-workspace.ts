@@ -63,7 +63,7 @@ export async function handleDirectWorkspaceCommand(
   deps: XopcUseToolDeps,
   capabilities: CapabilityDispatcher,
   toolCallId: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<AgentToolResult<XopcUseDetails> | null> {
   const { mode, command, dryRun } = details;
 

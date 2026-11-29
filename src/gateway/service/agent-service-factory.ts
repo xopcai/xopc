@@ -104,7 +104,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     getSelfConfigService: () => deps.getSelfConfig(),
     getSetupSceneService: () => deps.getSetupScenes(),
     getCapabilityChannelState: () => ({
-      channelSnapshot: deps.getExtensionLoader()?.getManifestSnapshot(),
+      channelSnapshot: deps.getExtensionLoader()?.getManifestSnapshot() ?? undefined,
       runningChannels: new Set(deps.getRunningChannelIds()),
     }),
     getPhoneSetupService: () => deps.getPhoneSetup(),

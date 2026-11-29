@@ -7,7 +7,7 @@ import type { NotesService } from '../../notes/index.js';
 import { personalReplyNotification } from '../../personal-agent/notifications.js';
 import { PersonalReplyComposer } from '../../personal-agent/reply-composer.js';
 import { drainPersonalResultReads } from '../../personal-agent/result-read-continuations.js';
-import { resolveProjectAgentId, type ProjectService } from '../../projects/index.js';
+import { ProjectService, resolveProjectAgentId } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import { resolveConversationId, sanitizeSegment } from '../../routing/session-key.js';
 import type { SessionIndex } from '../../session/index.js';
@@ -78,7 +78,7 @@ export function ensureGatewayTaskConversation(
     }
     const agentId = resolveProjectAgentId({
       config: host.config,
-      projects: host.projects,
+      projects: host.projects ?? new ProjectService(),
       explicitAgentId: runAgentId ?? options.requestedAgentId ?? task.delegateAgentId,
       projectId: task.projectId,
     });

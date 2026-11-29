@@ -159,7 +159,8 @@ export function createPersonalScheduleTool(
       + 'Only claim a schedule is saved after a successful tool result, and state the actual nextRunAt. '
       + 'Do not run a schedule unless the user explicitly asks to test or run it now.',
     parameters: PersonalScheduleToolSchema,
-    async execute(_toolCallId, params: PersonalScheduleToolInput) {
+    async execute(_toolCallId, rawParams) {
+      const params = rawParams as PersonalScheduleToolInput;
       const service = deps.getAutomationService();
       if (!service) return textResult('Schedule service is unavailable.', { ok: false });
 
@@ -201,6 +202,7 @@ export function createPersonalScheduleTool(
           const locale = resolveLocale(conversationId, deps.getConfig?.(), params.locale);
           const notificationPolicy: AutomationNotificationPolicy = params.notificationPolicy ?? 'all';
           const created = await service.create(personalScheduleInput(profile, {
+            id: undefined,
             name,
             ...(params.description?.trim() ? { description: params.description.trim() } : {}),
             instruction,
@@ -258,6 +260,7 @@ export function createPersonalScheduleTool(
               return { status: 'empty' as const };
             }
             const updated = service.updateAtomically(id, patch);
+            if (!updated) return { status: 'missing' as const };
             return { status: 'updated' as const, automation: updated };
           });
           if (result.status === 'missing') return textResult(`Personal schedule not found: ${id}`, { ok: false });

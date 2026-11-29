@@ -254,6 +254,7 @@ export class EmbeddedSessionRunnerPool {
         released = true;
         entry.activeLeases--;
         if (entry.activeLeases > 0) return;
+        entry.session.agent.streamFunction = entry.baseStreamFn;
         if (entry.invalidated) {
           this.disposePooledRunner(params.runtimeId, entry, 'external_tool_connection_changed');
           return;

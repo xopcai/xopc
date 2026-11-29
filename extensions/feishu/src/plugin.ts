@@ -13,6 +13,7 @@ import type { Config } from '@xopcai/xopc/config/schema.js';
 import type { ChannelConnectionProblem } from '@xopcai/xopc/channels/channel-domain.js';
 import type { MessageBus } from '@xopcai/xopc/infra/bus/index.js';
 import type {
+  ChannelAgentTool,
   ChannelCapabilities,
   ChannelDoctorAdapter,
   ChannelMessageActionAdapter,
@@ -29,6 +30,7 @@ import type {
 } from '@xopcai/xopc/channels/plugin-types.js';
 import type {
   ChannelCliLoginAdapter,
+  ChannelDirectoryAdapter,
   ChannelRuntimeActionAdapter,
   ChannelOnboardAdapter,
 } from '@xopcai/xopc/channels/plugins/types.adapters.js';
@@ -194,7 +196,7 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
 
   doctor: ChannelDoctorAdapter = createFeishuDoctorAdapter();
 
-  directory = {
+  directory: ChannelDirectoryAdapter = {
     resolveDisplayName: async (params) => {
       const { createFeishuDirectoryAdapter } = await import('./directory/directory-adapter.js');
       return createFeishuDirectoryAdapter().resolveDisplayName?.(params);
@@ -205,7 +207,7 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
     handleAction: handleFeishuChannelMessageAction,
   };
 
-  agentTools = [
+  agentTools: ChannelAgentTool[] = [
     {
       name: 'feishu_read',
       description: 'Read a Feishu message by messageId (debug/utility).',
@@ -357,7 +359,7 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
         enqueueInbound,
         inboundDebounceDefaultMs: defaultDebounce,
         abortSignal: ac.signal,
-        onState: (state: 'connecting' | 'online' | 'error') => {
+        onState: (state: FeishuTransportState) => {
           if (ac.signal.aborted) return;
           const prev = this.transportStates.get(accountId);
           this.transportStates.set(accountId, state);

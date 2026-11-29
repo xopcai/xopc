@@ -612,7 +612,7 @@ function userMessageDisplayMetadata(value: unknown): unknown {
     : undefined;
 }
 
-function extractTextFromMessage(message: AgentMessage): string {
+function extractTextFromMessage(message: AgentMessage): string | undefined {
   return extractText((message as { content?: unknown }).content);
 }
 

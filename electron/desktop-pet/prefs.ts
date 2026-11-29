@@ -76,7 +76,12 @@ function clampSizePercent(value: unknown): number {
 function normalizeAnchor(value: unknown): DesktopPetAnchor | undefined {
   if (!value || typeof value !== "object") return undefined;
   const anchor = value as Partial<DesktopPetAnchor>;
-  if (!Number.isFinite(anchor.x) || !Number.isFinite(anchor.y))
+  if (
+    typeof anchor.x !== "number" ||
+    !Number.isFinite(anchor.x) ||
+    typeof anchor.y !== "number" ||
+    !Number.isFinite(anchor.y)
+  )
     return undefined;
   return { x: Math.round(anchor.x), y: Math.round(anchor.y) };
 }
@@ -393,7 +398,13 @@ async function loadCustomPet(
     if (!rawAnimations) details.push("animations is required");
     if (!thumbnailDataUrl)
       details.push("thumbnail is required and must be a readable image");
-    if (details.length > 0 || !rawAnimations) {
+    if (
+      details.length > 0 ||
+      !name ||
+      !description ||
+      !rawAnimations ||
+      !thumbnailDataUrl
+    ) {
       return {
         pet: null,
         issue: { dir, reason: "Invalid manifest.json", details },

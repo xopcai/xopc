@@ -643,7 +643,7 @@ export function createTuiExtensionRuntime(
     dialogOpts?: TuiDialogOptions,
   ): Promise<string | undefined> => {
     if (options.length === 0) return Promise.resolve(undefined);
-    return runDialog(
+    return runDialog<string | undefined>(
       (resolve, cancel) =>
         new ExtensionSelectDialog(title, options, {
           onSelect: resolve,
@@ -668,7 +668,7 @@ export function createTuiExtensionRuntime(
     placeholder?: string,
     dialogOpts?: TuiDialogOptions,
   ): Promise<string | undefined> =>
-    runDialog(
+    runDialog<string | undefined>(
       (resolve, cancel) =>
         new ExtensionInputDialog(title, placeholder, {
           onSubmit: resolve,
@@ -682,7 +682,7 @@ export function createTuiExtensionRuntime(
     title: string,
     prefill?: string,
   ): Promise<string | undefined> =>
-    runDialog(
+    runDialog<string | undefined>(
       (resolve, cancel) =>
         new ExtensionEditorDialog(opts.tui, title, prefill, {
           onSubmit: resolve,

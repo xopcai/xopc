@@ -481,7 +481,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     });
 
     preparationTimings.runnerAcquireMs = performance.now() - runnerStartedAt;
-    const { session, reused } = runner;
+    const { session, reused, piSm } = runner;
     await runLease.attach(session, async () => session.abort());
     const turnDeadline = new AbortController();
     const runAbortSignal = AbortSignal.any([
@@ -612,7 +612,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         .map(message => message.role !== 'system' ? message : { ...message,
           ...(typeof message.content === 'string' ? { content: projectSuppressedMemoryBlocks(message.content, historyContext) } : {}),
           ...(message.sections ? { sections: Object.fromEntries(Object.entries(message.sections).map(([key, value]) =>
-            [key, projectSuppressedMemoryBlocks(value, historyContext)])) } : {}),
+            [key, value === null ? null : projectSuppressedMemoryBlocks(value, historyContext)])) } : {}),
         });
       // Project using host tool-call ids before provider hygiene rewrites them.
       const computerMessages = retainReadProjectionDetails(projectSourceContextsForLlm(sourceMessages)).map(message => {
@@ -753,7 +753,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       latencyReasoning = options?.reasoning;
       if (firstModelRequestAt === undefined) {
         firstModelRequestAt = currentModelRequestAt;
-        const gatewayTiming = params.gatewayRunStartedMonotonic === undefined ? {} : {
+        const gatewayTiming: Record<string, number> = params.gatewayRunStartedMonotonic === undefined ? {} : {
           gatewayRunToFirstModelRequestMs: firstModelRequestAt - params.gatewayRunStartedMonotonic,
         };
         if (payloadStartedAt !== undefined) preparationTimings.modelPayloadPreparationMs = firstModelRequestAt - payloadStartedAt;
@@ -795,7 +795,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       verification.restore(checkpoint.data, recoveryTurn && lastSummary >= lastStart);
     }
     const recordVerificationStart = (snapshot: ReturnType<RunVerification['capturedSummary']>, workspaceSnapshotStarted: boolean) => {
-      runner.piSm.appendCustomEntry('coding_run_started', {
+      piSm.appendCustomEntry('coding_run_started', {
         runId, workspace: workspaceDir, required: params.verifyChanges ?? false, workspaceSnapshotStarted, ...snapshot,
       });
     };
@@ -957,7 +957,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             content: [{ type: 'text', text: JSON.stringify(result) }], details: {},
           }, isError: false }, signal);
           if (checked?.isError) throw new Error('COMPUTER_PROGRAM_POLICY_REFUSED');
-          const content = checked?.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
+          const content = checked?.content?.filter(block => block.type === 'text').map(block => block.text).join('\n');
           return content ? JSON.parse(content) : result;
         });
       }
@@ -1094,7 +1094,11 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         if (pending) {
           event.message.isError = false;
           event.message.content = [{ type: 'text', text: pending.reason }];
-          event.message.details = { status: 'waiting', kind: pending.kind, waitId: pending.waitId };
+          event.message.details = {
+            status: 'waiting',
+            ...(pending.kind !== undefined ? { kind: pending.kind } : {}),
+            ...(pending.waitId !== undefined ? { waitId: pending.waitId } : {}),
+          };
           if (event.type === 'message_end') pendingClarificationTools.delete(event.message.toolCallId);
         } else if (pendingSecretTools.has(event.message.toolCallId)) {
           event.message.isError = false;
@@ -1251,7 +1255,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             await session.agent.waitForIdle();
             await recoverSettledTurn();
             recallGroundingFailed = Boolean(recallAnswerCorrection(systemPrompt, lastAssistantPlainText(session)));
-            runner.piSm.appendCustomEntry('memory.recall-grounding', { runId, status: recallGroundingFailed ? 'failed' : 'corrected' });
+            piSm.appendCustomEntry('memory.recall-grounding', { runId, status: recallGroundingFailed ? 'failed' : 'corrected' });
           }
           const memoryCorrection = implicitMemoryClaimCorrection(userMessageToPromptText(userMessage), lastAssistantPlainText(session),
             session.agent.state.messages.slice(configurationTurnStart));
@@ -1262,7 +1266,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             await recoverSettledTurn();
             memoryClaimFailed = Boolean(implicitMemoryClaimCorrection(userMessageToPromptText(userMessage), lastAssistantPlainText(session),
               session.agent.state.messages.slice(configurationTurnStart)));
-            runner.piSm.appendCustomEntry('memory.claim-grounding', { runId, status: memoryClaimFailed ? 'failed' : 'corrected' });
+            piSm.appendCustomEntry('memory.claim-grounding', { runId, status: memoryClaimFailed ? 'failed' : 'corrected' });
           }
           // One bounded continuation closes accidental early completion without
           // forcing impossible checks or bypassing user cancellation and budgets.
@@ -1353,6 +1357,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         model: `${session.agent.state.model?.provider ?? resolvedModel.provider}/${session.agent.state.model?.id ?? resolvedModel.id}`,
         thinkingLevel: session.agent.state.thinkingLevel,
       });
+      params.onTurnMessagesSynced?.([...session.agent.state.messages]);
       return {
         ok: true,
         ...(browserStopped ? { stopReason: 'browser_assistance_required' as const } : phoneStopped

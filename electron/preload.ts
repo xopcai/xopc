@@ -495,7 +495,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
         targetMode: 'chat' | 'note';
       }) => void,
     ) => {
-      const handler = (_event: unknown, payload: never) => callback(payload);
+      const handler = (_event: unknown, payload: Parameters<typeof callback>[0]) => callback(payload);
       ipcRenderer.on('screenshot:deliver-to-chat', handler);
       return () => ipcRenderer.removeListener('screenshot:deliver-to-chat', handler);
     },

@@ -186,7 +186,7 @@ function summarizeCalendar(
 
     const seriesKey = str(value.recurringEventId) || normalizeTitleKey(title);
     if (seriesKey && allowed.has('title')) {
-      const current = series.get(seriesKey) ?? {
+      const current: SeriesAcc = series.get(seriesKey) ?? {
         title,
         count: 0,
         organizerCount: 0,

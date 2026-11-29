@@ -1,6 +1,7 @@
 import type { ImageGenerationArtifact, ImageJobErrorCode } from '@xopcai/gateway-contract';
 
 import { generateImage } from '../agent/image/generation/runtime.js';
+import { mimeTypeFromFileName, sniffImageMimeType } from '../agent/image/generation/image-assets.js';
 import type { ImageGenerationSourceImage } from '../agent/image/generation/types.js';
 import { resolveImageGenerationModelConfigForTool } from '../agent/tools/image-generate-tool.js';
 import type { Config } from '../config/schema.js';
@@ -27,7 +28,7 @@ async function loadSourceImageFromUri(uri: string): Promise<ImageGenerationSourc
   if (!loaded) return undefined;
   return {
     buffer: loaded.buffer,
-    mimeType: loaded.mimeType || 'image/png',
+    mimeType: mimeTypeFromFileName(loaded.path) ?? sniffImageMimeType(loaded.buffer).mimeType,
     fileName: parsed.id,
   };
 }
@@ -98,7 +99,7 @@ export class ImageGenerationWorker {
 
     const cfg = this.getConfig();
     const options = parseImageJobOptions(row.options_json);
-    const modelConfig = resolveImageGenerationModelConfigForTool({ cfg, agentId: options.agentId });
+    const modelConfig = resolveImageGenerationModelConfigForTool({ cfg, agentId: options.agentId ?? '' });
     if (!modelConfig && !row.model_ref) {
       updateImageJob(id, token, 'failed', {
         error: 'Image generation model is not configured.',

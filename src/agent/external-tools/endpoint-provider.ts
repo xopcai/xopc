@@ -1,4 +1,5 @@
 import type { AgentToolResult } from '@earendil-works/pi-agent-core';
+import type { JsonValue } from '@earendil-works/pi-ai';
 import { createHash } from 'node:crypto';
 import { isDeviceFolderTool, type EndpointToolContent } from '@xopcai/endpoint-tools-protocol';
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
@@ -221,7 +222,7 @@ export class EndpointToolProvider implements ExternalToolProvider {
       const value = resolved.tool.descriptor.name === 'desktop.terminal.open'
         ? await this.deps.runtime.terminals.open({ endpointId: resolved.endpointId, args, revision: resolved.tool.revision, key, toolCallId: context.toolCallId, signal })
         : await this.deps.runtime.terminals.control({ endpointId: resolved.endpointId, args, key, signal });
-      return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: { content: [{ type: 'json', value }] },
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: { content: [{ type: 'json', value: value as unknown as JsonValue }] },
         details: { endpointId: resolved.endpointId, endpointToolName: resolved.tool.descriptor.name } };
     }
     const result = resolved.tool.descriptor.effect === 'read' ? await invoke() : await executeExternalOperation({
