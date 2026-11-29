@@ -9,7 +9,7 @@ import { pickChatAttachment } from './chatAttachmentPicker';
 import { pickChatPhoto } from './chatPhotoPicker';
 import { gatewaySession } from './gatewaySession';
 import { IMAGE_OPTIMIZE_MAX_SOURCE_BYTES, isOptimizableRasterImage } from '../common/imageOptimization';
-import { optimizeImageForUpload } from './imageUploadOptimizer';
+import { OptimizedHarmonyImage, optimizeImageForUpload } from './imageUploadOptimizer';
 import { XopcHttpError } from './transport';
 
 interface XopcNoteMediaHeaders { Authorization: string; 'Content-Type': string; 'Idempotency-Key': string; }
@@ -44,7 +44,7 @@ export class XopcNoteMediaService {
       data = new ArrayBuffer(size);
       if (await fs.read(file.fd, data) !== size) throw new Error('INCOMPLETE_FILE_READ');
     } finally { await fs.close(file); }
-    const prepared = canOptimize
+    const prepared: OptimizedHarmonyImage = canOptimize
       ? await optimizeImageForUpload(data, name, mimeType, maxNoteBytes)
       : { name, mimeType, data, optimized: false };
     if (prepared.data.byteLength <= 0 || prepared.data.byteLength > maxNoteBytes) throw new Error('UPLOAD_LIMIT_32_MB');
