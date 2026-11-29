@@ -89,9 +89,29 @@ export interface ElectronStartupAPI {
   ): () => void;
 }
 
+export interface ElectronCloudCompanionDiscovery {
+  platformUrl: string;
+  platformId: string;
+  displayName: string;
+  region: string;
+  deploymentMode: 'cloud' | 'private' | 'development';
+  managedRuntime: boolean;
+  brainOrigin: string | null;
+  consoleLoginUrl: string;
+  hasSavedCloudToken: boolean;
+}
+
 export interface ElectronGatewayShellAPI {
   connection(): Promise<{ mode: 'local' | 'remote'; origin?: string; remoteOrigin: string; hasCredential: boolean; endpointConnected: boolean; error?: string }>;
   switchConnection(input: { mode: 'local' | 'remote'; origin?: string; credential?: string }): Promise<{ ok: boolean; error?: string }>;
+  discoverCloud?(input?: { platformUrl?: string }): Promise<
+    | { ok: true; discovery: ElectronCloudCompanionDiscovery }
+    | { ok: false; error: string }
+  >;
+  connectCloud?(input?: { platformUrl?: string; credential?: string }): Promise<
+    | { ok: true; brainOrigin: string; displayName: string }
+    | { ok: false; error: string; code?: 'AUTH_REQUIRED' | 'MANAGED_RUNTIME_UNAVAILABLE'; consoleLoginUrl?: string }
+  >;
   getCredential(): Promise<string | undefined>;
   onExited(
     callback: (detail: { code: number | null; signal: string | null }) => void,

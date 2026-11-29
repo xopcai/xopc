@@ -92,7 +92,9 @@ import {
 import { getElectronMenuMessages, type ElectronUiLanguage } from './i18n.js';
 import { buildAppMenu, buildAppMenuModel, invokeAppMenuAction } from './menu.js';
 import { DesktopGatewayTransport, type DesktopGatewayTarget } from './gateway/desktop-transport.js';
+import { discoverCloudCompanionTarget } from './gateway/cloud-companion-discovery.js';
 import { DesktopGatewaySettings, type DesktopGatewaySettingsData } from './gateway/desktop-settings.js';
+import { getProviderAuthService } from '../src/providers/provider-auth-service.js';
 import { RemoteGatewayUpstream } from './gateway/remote-upstream.js';
 import { assertGatewayCompatibility } from './gateway-compatibility.js';
 import {
@@ -1608,6 +1610,74 @@ app.whenReady().then(async () => {
   ipcMain.handle('gateway:get-credential', (event) => {
     assertTrustedRenderer(event);
     return desktopTransport?.credential ?? getGatewayCredential();
+  });
+  ipcMain.handle('gateway:discover-cloud', async (event, input: unknown) => {
+    assertMainRenderer(event);
+    try {
+      const value = (input && typeof input === 'object' ? input : {}) as { platformUrl?: unknown };
+      if (value.platformUrl !== undefined && typeof value.platformUrl !== 'string') {
+        throw new Error('Invalid platform URL');
+      }
+      const platformUrl = typeof value.platformUrl === 'string' ? value.platformUrl : undefined;
+      const discovery = await discoverCloudCompanionTarget({
+        ...(platformUrl !== undefined ? { platformUrl } : {}),
+        resolveSavedCloudToken: () => getProviderAuthService().resolveApiKey('xopc-cloud'),
+      });
+      return { ok: true as const, discovery };
+    } catch (error) {
+      return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle('gateway:connect-cloud', async (event, input: unknown) => {
+    assertMainRenderer(event);
+    if (gatewaySwitching) return { ok: false as const, error: 'Gateway switch already in progress' };
+    gatewaySwitching = true;
+    try {
+      const value = (input && typeof input === 'object' ? input : {}) as {
+        platformUrl?: unknown;
+        credential?: unknown;
+      };
+      if (value.platformUrl !== undefined && typeof value.platformUrl !== 'string') {
+        throw new Error('Invalid platform URL');
+      }
+      if (value.credential !== undefined && typeof value.credential !== 'string') {
+        throw new Error('Invalid Gateway credential');
+      }
+      const platformUrl = typeof value.platformUrl === 'string' ? value.platformUrl : undefined;
+      const explicitToken = typeof value.credential === 'string' ? value.credential.trim() : undefined;
+      const discovery = await discoverCloudCompanionTarget({
+        ...(platformUrl !== undefined ? { platformUrl } : {}),
+        resolveSavedCloudToken: () => getProviderAuthService().resolveApiKey('xopc-cloud'),
+      });
+      if (!discovery.managedRuntime || !discovery.brainOrigin) {
+        return {
+          ok: false as const,
+          code: 'MANAGED_RUNTIME_UNAVAILABLE' as const,
+          error: 'This XOPC Platform does not advertise a managed Cloud Brain runtime',
+        };
+      }
+      const savedToken = explicitToken || (await getProviderAuthService().resolveApiKey('xopc-cloud'))?.trim();
+      if (!savedToken) {
+        return {
+          ok: false as const,
+          code: 'AUTH_REQUIRED' as const,
+          consoleLoginUrl: discovery.consoleLoginUrl,
+          error: 'Sign in to XOPC Cloud or enter an access token first',
+        };
+      }
+      const next = await desktopSettings.configure(discovery.brainOrigin, savedToken);
+      await selectDesktopGateway(next);
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          void loadMainWindowUrl(mainWindow, desktopTransport!.origin + '/?gateway=' + gatewayRevision + '#/chat');
+        }
+      }, 100);
+      return { ok: true as const, brainOrigin: discovery.brainOrigin, displayName: discovery.displayName };
+    } catch (error) {
+      return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      gatewaySwitching = false;
+    }
   });
 
   registerTunnelPowerMonitor();
