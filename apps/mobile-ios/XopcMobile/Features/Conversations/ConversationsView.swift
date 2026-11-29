@@ -676,7 +676,7 @@ enum ConversationRowPresentation {
         guard !normalizedAgent.isEmpty else { return nil }
         let normalizedDefaultRaw = defaultAgentID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let normalizedDefault = normalizedDefaultRaw.isEmpty ? "main" : normalizedDefaultRaw
-        guard normalizedAgent != normalizedDefault && normalizedAgent != "main" else { return nil }
+        guard normalizedAgent != normalizedDefault, normalizedAgent != "main" else { return nil }
         let label = agent?.localizedName(locale).trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return label.isEmpty ? nil : label
     }
