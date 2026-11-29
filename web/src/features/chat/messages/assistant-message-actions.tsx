@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FileText,
   GitFork,
+  ListChecks,
   ListTodo,
   MoreHorizontal,
   RefreshCw,
@@ -22,6 +23,8 @@ import { getAssistantCopyPlainText } from '@/features/chat/messages/assistant-co
 import { ChatActionTooltip, ChatActionTooltipProvider } from '@/features/chat/messages/chat-action-tooltip';
 import { chatReadAloudInput } from '@/features/chat/messages/chat-read-aloud';
 import type { Message } from '@/features/chat/messages/messages.types';
+import type { AssistantWorkLogItem } from '@/features/chat/messages/assistant-turn-view-model';
+import { AssistantProcessDialog } from '@/features/chat/messages/assistant-process-dialog';
 import {
   ResponseContextDialog,
   type ResponsePersonalContext,
@@ -75,6 +78,8 @@ export function AssistantMessageActions({
   onForkAssistantTurn,
   responseFeedbackEnabled,
   chatLabels,
+  processItems,
+  processDurationMs,
 }: {
   rawMessage: Message;
   message: Message;
@@ -93,6 +98,8 @@ export function AssistantMessageActions({
   onForkAssistantTurn?: (turnId: string) => Promise<void> | void;
   responseFeedbackEnabled: boolean;
   chatLabels: ChatMessages;
+  processItems?: AssistantWorkLogItem[];
+  processDurationMs?: number;
 }) {
   const copyPlainText = useMemo(
     () => (copyMarkdown ? getAssistantCopyPlainText(message.content ?? []) : ''),
@@ -129,6 +136,11 @@ export function AssistantMessageActions({
   const [responseFeedbackReason, setResponseFeedbackReason] = useState<ResponseFeedbackReason | null>(null);
   const [responsePersonalContext, setResponsePersonalContext] = useState<ResponsePersonalContext[]>([]);
   const [responseContextOpen, setResponseContextOpen] = useState(false);
+  const [processDialogOpen, setProcessDialogOpen] = useState(false);
+  const inspectableProcessItems = useMemo(
+    () => (processItems ?? []).filter((item) => item.type === 'tool_use'),
+    [processItems],
+  );
 
   const saveToSpace = async () => {
     if (!conversationId || !spaceReference || !spaceReferenceKey || savingToSpace) return;
@@ -473,6 +485,18 @@ export function AssistantMessageActions({
                     </button>
                   </Popover.Close>
                 ) : null}
+                {personal && inspectableProcessItems.length > 0 ? (
+                  <Popover.Close asChild>
+                    <button
+                      type="button"
+                      className="flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs text-fg-muted hover:bg-surface-hover hover:text-fg"
+                      onClick={() => setProcessDialogOpen(true)}
+                    >
+                      <ListChecks className="size-4" strokeWidth={1.75} aria-hidden />
+                      {chatLabels.messageViewProcess}
+                    </button>
+                  </Popover.Close>
+                ) : null}
                 {onSaveAssistantToSourceNote ? (
                   <Popover.Close asChild>
                     <button
@@ -532,6 +556,18 @@ export function AssistantMessageActions({
             groupSummary: chatLabels.messageContextGroupSummary,
             origins: chatLabels.messageContextOrigins,
           }}
+        />
+      ) : null}
+
+      {personal && inspectableProcessItems.length > 0 ? (
+        <AssistantProcessDialog
+          open={processDialogOpen}
+          onOpenChange={setProcessDialogOpen}
+          items={processItems ?? []}
+          durationMs={processDurationMs}
+          conversationId={conversationId}
+          language={language}
+          chatLabels={chatLabels}
         />
       ) : null}
 

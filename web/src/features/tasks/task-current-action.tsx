@@ -20,12 +20,13 @@ import { taskChatHref } from './task-detail-route';
 import { taskTextForDisplay } from './task-result-presentation';
 
 /** Keep actionable waits ahead of supporting status and historical results. */
-export function TaskCurrentAction({ detail, executorName, language, onUpdated, ref }: {
+export function TaskCurrentAction({ detail, executorName, language, onUpdated, ref, showDiscussAction = true }: {
   detail: TaskDetail;
   executorName?: string;
   language: 'zh' | 'en';
   onUpdated: (detail: TaskDetail) => void;
   ref?: Ref<HTMLElement>;
+  showDiscussAction?: boolean;
 }) {
   const zh = language === 'zh';
   const navigate = useNavigate();
@@ -118,8 +119,21 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
     });
   }
 
-  const attentionContent = detail.attention.length > 0 ? <ul className="mt-3 space-y-3">
-    {detail.attention.map((item, index) => {
+  const inlineWaitTexts = new Set(
+    actionableWaits.flatMap((wait) => [
+      wait.reason.trim(),
+      typeof wait.condition.question === 'string' ? wait.condition.question.trim() : '',
+    ]).filter(Boolean),
+  );
+  const extraAttention = actionableWaits.length > 0
+    ? detail.attention.filter((item) => {
+        const text = taskTextForDisplay(item.summary, language).trim();
+        return Boolean(text) && !inlineWaitTexts.has(text) && !inlineWaitTexts.has(item.summary.trim());
+      })
+    : detail.attention;
+
+  const attentionContent = extraAttention.length > 0 ? <ul className="mt-3 space-y-3">
+    {extraAttention.map((item, index) => {
       const hasInlineControl = actionableWaits.some((wait) => (item.kind === 'input_required' && wait.kind === 'user_input')
         || (item.kind === 'approval_required' && wait.kind === 'approval'));
       const text = taskTextForDisplay(item.summary, language);
@@ -137,7 +151,7 @@ export function TaskCurrentAction({ detail, executorName, language, onUpdated, r
       <h2 className="text-sm font-semibold text-fg">{needsAttention
         ? (zh ? '需要你处理' : 'Your action needed')
         : (zh ? '当前进展' : 'Current progress')}{actionableWaits.length > 1 ? ` · ${actionableWaits.length}` : ''}</h2>
-      {detail.task.phase !== 'closed' && (
+      {showDiscussAction && detail.task.phase !== 'closed' && (
         <Button
           type="button"
           variant="ghost"

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, useEffect, type ReactNode } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TaskDetailPage } from '../task-detail-page';
@@ -30,7 +30,6 @@ vi.mock('swr', async () => {
 });
 vi.mock('@/features/automations/automation-api', () => ({ automationApi: { create: vi.fn(), update: vi.fn() } }));
 vi.mock('@/features/chat/chat-page', () => ({ ChatPage: () => <div>Execution chat</div> }));
-vi.mock('@/features/tasks/task-collaboration-panel', () => ({ TaskCollaborationPanel: () => <textarea aria-label="任务留言" /> }));
 vi.mock('@/features/chat/context/page-context-capture-button', () => ({ PageContextCaptureButton: () => <button>Capture context</button> }));
 vi.mock('@/features/tasks/task-expandable-content', () => ({ TaskExpandableContent: ({ content, children }: { content: string; children?: ReactNode }) => <div>{children ?? content}</div> }));
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: async () => ({ items: [{ id: 'main', name: 'Main' }] }) }));
@@ -50,13 +49,14 @@ function detail(): TaskDetail {
   } as unknown as TaskDetail;
 }
 
-describe('task detail action-first layout', () => {
+describe('task detail stage-adaptive layout', () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   const copy = taskCopy('zh');
-  const button = (label: string) => [...container.querySelectorAll('button')].find((item) => item.textContent === label)!;
+  const button = (label: string) => [...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)!;
   const checkbox = () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!;
   const render = async () => { await act(async () => root.render(<MemoryRouter initialEntries={['/tasks/task-1']}><Routes><Route path="/tasks/:taskId" element={<TaskDetailPage />} /></Routes></MemoryRouter>)); };
+
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     vi.clearAllMocks();
@@ -70,19 +70,27 @@ describe('task detail action-first layout', () => {
   });
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
-  it('puts current action before results, goal and management and keeps start actionable', async () => {
+  it('shows focused goal before execution without empty deliverables, 6-tab nav, or collaboration panel, and moves management to Task Info', async () => {
     await render();
-    const text = container.querySelector('.task-detail-scroll > section')!.textContent;
-    expect(text.indexOf('当前进展')).toBeLessThan(text.indexOf('交付结果'));
-    expect(text.indexOf('交付结果')).toBeLessThan(text.indexOf('任务目标'));
-    expect(text.indexOf('任务目标')).toBeLessThan(text.indexOf('任务管理'));
+    expect(container.querySelector('nav[aria-label="任务详情分区"]')).toBeNull();
+    expect(container.querySelector('[aria-label="交付结果"]')).toBeNull();
+    expect(container.querySelector('[aria-label="当前需要处理"]')).toBeNull();
+    expect(container.querySelector('textarea[aria-label="任务留言"]')).toBeNull();
+    expect(container.textContent).toContain('Research objective');
+    expect(container.textContent).toContain('Expected report');
+    expect(container.querySelector('[aria-label="任务管理"]')).toBeNull();
+    expect(container.querySelector('[aria-label="任务操作"]')?.className).toContain('sticky');
+
     await act(async () => button(copy.runTask).click());
     expect(commandTask).toHaveBeenCalledWith('task-1', { type: 'start', executor: { kind: 'agent', agentId: 'main' } }, 3);
-    expect(container.querySelector('[aria-label="任务操作"]')?.className).toContain('sticky');
-    expect(container.textContent).toContain('Expected report');
-    expect(container.textContent).toContain(copy.taskProperties);
-    expect(container.textContent).toContain(copy.taskRelations);
-    expect(container.querySelector('textarea[aria-label="任务留言"]')).not.toBeNull();
+
+    act(() => button('任务信息').click());
+    const infoPanel = container.querySelector('[aria-label="任务管理"]');
+    expect(infoPanel).not.toBeNull();
+    expect(infoPanel?.textContent).toContain(copy.taskProperties);
+    expect(infoPanel?.textContent).toContain(copy.taskRelations);
+    act(() => button('返回任务').click());
+    expect(container.querySelector('[aria-label="任务管理"]')).toBeNull();
   });
 
   it('renders Markdown in current progress when the latest run failed', async () => {
@@ -150,119 +158,20 @@ describe('task detail action-first layout', () => {
     }
   });
 
-  it('opens a collapsed section from navigation and supports repeated clicks', async () => {
-    vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    try {
-      await render();
-      const report = container.querySelector<HTMLDetailsElement>('[data-task-section="report"]')!;
-      report.scrollIntoView = vi.fn();
-      expect(report.open).toBe(false);
-      const nav = container.querySelector('nav[aria-label="任务详情分区"]')!;
-      const reportButton = [...nav.querySelectorAll('button')].find(item => item.textContent === '执行报告')!;
-      act(() => reportButton.click());
-      expect(report.open).toBe(true);
-      expect(report.scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'instant' });
-      expect(reportButton.getAttribute('aria-current')).toBe('location');
-      act(() => reportButton.click());
-      expect(report.scrollIntoView).toHaveBeenCalledTimes(2);
-    } finally { vi.unstubAllGlobals(); }
-  });
-
-  it('keeps the clicked label stable and waits for scrolling to finish before navigating', async () => {
-    vi.useFakeTimers();
-    vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    let frame: FrameRequestCallback | undefined;
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    const locations: string[] = [];
-    function LocationProbe() {
-      const location = useLocation();
-      useEffect(() => { locations.push(location.search); }, [location]);
-      return null;
-    }
-    try {
-      await act(async () => root.render(<MemoryRouter initialEntries={['/tasks/task-1']}><LocationProbe /><Routes><Route path="/tasks/:taskId" element={<TaskDetailPage />} /></Routes></MemoryRouter>));
-      const pane = container.querySelector<HTMLElement>('.task-detail-scroll')!;
-      const targets = [...pane.querySelectorAll<HTMLElement>('[data-task-section]')];
-      targets.forEach((target, index) => {
-        target.getBoundingClientRect = () => ({ top: index === 0 ? -10 : 500 }) as DOMRect;
-        target.scrollIntoView = vi.fn();
-      });
-      const nav = container.querySelector('nav[aria-label="任务详情分区"]')!;
-      const goal = [...nav.querySelectorAll('button')].find(item => item.textContent === '目标说明')!;
-      act(() => goal.click());
-      expect(locations).toEqual(['']);
-      act(() => { pane.dispatchEvent(new Event('scroll')); frame?.(0); });
-      expect(goal.getAttribute('aria-current')).toBe('location');
-      expect(locations).toEqual(['']);
-      act(() => pane.dispatchEvent(new Event('scrollend')));
-      expect(locations).toHaveLength(2);
-      expect(locations[1]).toContain('taskSection=goal');
-      act(() => { pane.dispatchEvent(new Event('scroll')); frame?.(0); });
-      expect(nav.querySelector('[aria-current="location"]')?.textContent).toBe('交付结果');
-      expect(locations).toHaveLength(2);
-      act(() => vi.advanceTimersByTime(160));
-      expect(locations).toHaveLength(3);
-      expect(locations[2]).toContain('taskSection=results');
-    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
-  });
-
-  it('tracks manual scrolling without scrolling the section again', async () => {
-    let frame: FrameRequestCallback | undefined;
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    try {
-      await render();
-      const pane = container.querySelector<HTMLElement>('.task-detail-scroll')!;
-      const targets = [...pane.querySelectorAll<HTMLElement>('[data-task-section]')];
-      targets.forEach((target, index) => {
-        target.getBoundingClientRect = () => ({ top: index <= 3 ? -10 : 500 }) as DOMRect;
-        target.scrollIntoView = vi.fn();
-      });
-      act(() => { pane.dispatchEvent(new Event('scroll')); frame?.(0); });
-      const current = container.querySelector('nav [aria-current="location"]');
-      expect(current?.textContent).toBe('目标说明');
-      targets.forEach(target => expect(target.scrollIntoView).not.toHaveBeenCalled());
-    } finally { vi.unstubAllGlobals(); }
-  });
-
-  it('does not re-scroll to results when section navigation updates search params after focusTaskResults', async () => {
-    vi.useFakeTimers();
-    let frame: FrameRequestCallback | undefined;
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    try {
-      await act(async () => root.render(
-        <MemoryRouter initialEntries={[{ pathname: '/tasks/task-1', state: { focusTaskResults: 'task-1' } }]}>
-          <Routes><Route path="/tasks/:taskId" element={<TaskDetailPage />} /></Routes>
-        </MemoryRouter>,
-      ));
-      const pane = container.querySelector<HTMLElement>('.task-detail-scroll')!;
-      const targets = [...pane.querySelectorAll<HTMLElement>('[data-task-section]')];
-      const resultsSection = targets[0];
-      const scrollSpy = vi.fn();
-      resultsSection.scrollIntoView = scrollSpy;
-      act(() => { frame?.(0); });
-      expect(scrollSpy).toHaveBeenCalledTimes(1);
-
-      targets.forEach((target, index) => {
-        target.getBoundingClientRect = () => ({ top: index <= 3 ? -10 : 500 }) as DOMRect;
-      });
-      act(() => { pane.dispatchEvent(new Event('scroll')); frame?.(0); });
-      act(() => vi.advanceTimersByTime(160));
-      act(() => { frame?.(0); });
-      expect(scrollSpy).toHaveBeenCalledTimes(1);
-    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
-  });
-
-  it('shows questions and submit controls inline without a competing chat link', async () => {
+  it('focuses on inline user input without a duplicate toolbar CTA, competing discuss button, or empty deliverables card', async () => {
     state.detail.presentation = { status: 'needsUser', primaryAction: { type: 'resolve_wait', waitId: 'wait-1' } };
     state.detail.waits = [{ id: 'wait-1', taskId: 'task-1', status: 'active', createdAt: 1, kind: 'user_input', reason: 'Choose audience', condition: { choices: ['Designers'] } }] as TaskDetail['waits'];
     state.detail.attention = [{ kind: 'input_required', summary: 'Choose audience' }] as TaskDetail['attention'];
     state.detail.allowedCommands = ['resolve_wait'];
     await render();
+
+    expect(button('处理待办')).toBeUndefined();
+    expect(button('和智能体讨论')).toBeUndefined();
+    expect(container.querySelector('[aria-label="交付结果"]')).toBeNull();
+
     const current = container.querySelector('[aria-label="当前需要处理"]')!;
     expect(current.textContent).toContain('需要你处理');
+    expect(current.textContent).not.toContain('等待详情');
     expect(current.querySelector('textarea')).not.toBeNull();
     expect(current.querySelector('a')).toBeNull();
     act(() => button('Designers').click());
@@ -275,12 +184,13 @@ describe('task detail action-first layout', () => {
     state.detail.waits = [{ id: 'wait-1', taskId: 'task-1', status: 'active', createdAt: 1, kind: 'approval', reason: 'Publish report?', condition: { capability: 'publish' } }] as TaskDetail['waits'];
     state.detail.allowedCommands = ['resolve_wait'];
     await render();
+    expect(button('处理待办')).toBeUndefined();
     expect(button('批准').closest('[aria-label="当前需要处理"]')).not.toBeNull();
     await act(async () => button('拒绝并暂停').click());
     expect(commandTask).toHaveBeenCalledWith('task-1', expect.objectContaining({ resolution: { kind: 'task_approval', decision: 'deny' } }), 3, expect.any(String));
   });
 
-  it('routes review to criteria before enabling completion and preserves rerun in More', async () => {
+  it('routes review to criteria before enabling completion and preserves rerun and assistant discussion in More', async () => {
     state.detail.presentation = { status: 'review', primaryAction: { type: 'review' } };
     state.detail.task.phase = 'review'; state.detail.allowedCommands = ['start', 'close'];
     await render();
@@ -293,6 +203,7 @@ describe('task detail action-first layout', () => {
     expect(document.activeElement).toBe(acceptance);
     const more = container.querySelector<HTMLButtonElement>(`[aria-label="${copy.moreActions}"]`)!;
     act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(document.body.textContent).toContain('和主助理讨论');
     expect(document.body.textContent).toContain(copy.runTask);
     expect(document.body.textContent).toContain(copy.cancelTask);
     expect(document.body.textContent).toContain(copy.deleteTask);
@@ -325,13 +236,15 @@ describe('task detail action-first layout', () => {
 
   it('keeps criterion checkboxes read-only for closed tasks', async () => {
     state.detail.task.phase = 'closed';
+    state.detail.runs = [{ id: 'run-1', contractVersion: 1, status: 'succeeded' }] as TaskDetail['runs'];
+    state.detail.receipts = [{ runId: 'run-1', status: 'succeeded', summary: 'Done', finalizedAt: 1, evidence: [], remainingWork: [], needsUser: false, verification: { status: 'passed', checks: [] } }] as unknown as TaskDetail['receipts'];
     await render();
     expect(checkbox().disabled).toBe(true);
     await act(async () => checkbox().click());
     expect(reviewTaskCriterion).not.toHaveBeenCalled();
   });
 
-  it('keeps main sections readable while collapsing detailed evidence', async () => {
+  it('collapses execution report by default while keeping deliverables and criteria accessible', async () => {
     state.detail.presentation = { status: 'needsUser', reason: 'Choose internal or public release',
       primaryAction: { type: 'inspect_run', runId: 'run-1' } };
     state.detail.task.phase = 'review';
@@ -345,17 +258,21 @@ describe('task detail action-first layout', () => {
       verification: { status: 'unverified', checks: state.detail.task.contract!.acceptanceCriteria.map((criterion, index) => ({ criterion, checkId: `task-1:1:${index}`,
         status: 'unverified', evidenceTitles: ['Research claim: c-file'], method: 'model_reviewed', note })) } }] as TaskDetail['receipts'];
     await render();
-    const report = [...container.querySelectorAll('summary')].find((item) => item.textContent === '完整执行报告')!.parentElement as HTMLDetailsElement;
+
+    const reportSummary = [...container.querySelectorAll('summary')].find((item) => item.textContent?.includes('查看执行与验证详情'))!;
+    const report = reportSummary.parentElement as HTMLDetailsElement;
+    expect(report.open).toBe(false);
+    act(() => reportSummary.click());
     expect(report.open).toBe(true);
     expect(report.textContent).toContain('Full report with detailed reasoning');
     expect(report.textContent).not.toMatch(/Claim c-ac0-scope|Research claim: c-file/);
     expect(report.textContent).toContain(copy.doneWell);
-    const management = container.querySelector<HTMLDetailsElement>('[aria-label="任务管理"]')!;
-    expect(management.open).toBe(false);
+
     const followUp = container.querySelector('[aria-label="执行待办"]')!;
     expect(followUp.textContent).toContain('Confirm the public release scope');
     expect(followUp.textContent).toContain('Choose internal or public release');
     expect(followUp.querySelector('a')?.getAttribute('href')).toBe('/chat/task/task-1');
+
     const acceptance = container.querySelector(`[aria-label="${copy.successDefinition}"]`)!;
     expect(acceptance.querySelector('[aria-live=polite]')?.textContent).toBe('0/2');
     expect(acceptance.textContent).toContain('验收条件还不够具体，暂时无法逐项确认完成情况。');
@@ -364,6 +281,7 @@ describe('task detail action-first layout', () => {
     expect(evidencePanels).toHaveLength(2);
     expect(evidencePanels.map(item => item.textContent)).toEqual(['Report saved', 'Evidence checked']);
     for (const summary of evidencePanels) expect((summary.parentElement as HTMLDetailsElement).open).toBe(false);
+
     const toolbar = container.querySelector('[aria-label="任务操作"]')!;
     expect(toolbar.textContent).not.toContain('去验收');
     expect(toolbar.textContent).toContain('查看待处理事项');
@@ -389,16 +307,17 @@ describe('task detail action-first layout', () => {
     expect(commandTask).not.toHaveBeenCalled();
   });
 
-  it('shows a closed summary and view-results action while retaining reopen', async () => {
+  it('shows a closed summary while retaining reopen and hides view-results when there are no results', async () => {
     state.detail.presentation = { status: 'ended', primaryAction: { type: 'view_results' } };
     state.detail.task.phase = 'closed'; state.detail.allowedCommands = ['reopen'];
     await render();
     expect(container.querySelector('[aria-label="当前需要处理"]')?.textContent).toContain('任务已关闭');
     expect(container.textContent).not.toContain('任务尚未开始');
-    expect(button('查看结果')).toBeDefined();
+    expect(button('查看结果')).toBeUndefined();
     await act(async () => button(copy.reopenTask).click());
     expect(commandTask).toHaveBeenCalledWith('task-1', { type: 'reopen', phase: 'ready' }, 3);
   });
+
   it('resumes a paused task while keeping its blocking reason visible', async () => {
     state.detail.presentation = { status: 'paused', primaryAction: { type: 'resume', waitId: 'pause-1' } };
     state.detail.waits = [{ id: 'pause-1', taskId: 'task-1', status: 'active', createdAt: 1, kind: 'paused', reason: 'Waiting for revised scope', condition: {} }] as TaskDetail['waits'];
@@ -426,6 +345,14 @@ describe('task detail action-first layout', () => {
     await render();
     await act(async () => button(copy.runTask).click());
     expect(container.querySelector('[aria-label="任务操作"] [role="alert"]')?.textContent).toBe(copy.actionFailed);
+  });
+
+  it('switches between overview and chat tabs cleanly on compact layouts', async () => {
+    await render();
+    const chatTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')].find(item => item.textContent?.trim() === '对话')!;
+    expect(chatTab.getAttribute('aria-selected')).toBe('false');
+    act(() => chatTab.click());
+    expect(chatTab.getAttribute('aria-selected')).toBe('true');
   });
 
   it('opens scheduling in the task page instead of linking to the automation page', async () => {
@@ -487,5 +414,4 @@ describe('task detail action-first layout', () => {
     act(() => button('设置执行时间').click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
-
 });

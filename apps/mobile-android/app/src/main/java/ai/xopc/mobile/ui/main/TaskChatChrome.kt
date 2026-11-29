@@ -195,7 +195,7 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
         } else if (task == null) {
           BrandLoadingPanel()
         }
-        if (task != null) TaskChatOverview(task, busy, onCommand, state.projects)
+        if (task != null) TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = state.projects, onOpenStatus = { statusOpen = true })
       }
       if (task != null) {
         HorizontalDivider()
@@ -233,70 +233,6 @@ internal fun TaskDetailsTip(onOpen: () -> Unit, modifier: Modifier = Modifier) {
       Text(stringResource(R.string.progress_task_detail), style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-  }
-}
-
-@Composable
-private fun TaskChatOverview(task: ProgressTask, busy: Boolean, onCommand: (String) -> Unit,
-  projects: List<ai.xopc.mobile.gateway.ProgressProject> = emptyList()) {
-  Text(taskPresentationLabel(task.displayStatus),
-    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-  Text(stringResource(R.string.progress_execution_state, taskExecutionLabel(task.operationalState)),
-    color = MaterialTheme.colorScheme.onSurfaceVariant)
-  if (task.attention.isNotEmpty()) {
-    Text(stringResource(R.string.task_chat_attention), style = MaterialTheme.typography.labelLarge)
-    task.attention.forEach { Text(it) }
-  }
-  if (task.latestResult.isNotBlank()) {
-    Text(stringResource(R.string.progress_latest_result), style = MaterialTheme.typography.labelLarge)
-    MarkdownContent(task.latestResult)
-  }
-  task.remainingWork.forEach { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-  task.presentationReason?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-  task.signoffResultId?.let { resultId ->
-    Button(onClick = { onCommand("signoff:$resultId") }, enabled = !busy,
-      modifier = Modifier.testTag("progress-task-signoff")) {
-      Text(stringResource(R.string.progress_task_signoff))
-    }
-  }
-  val objective = task.objective.ifBlank { task.body }
-  if (objective.isNotBlank()) {
-    Text(stringResource(R.string.progress_description), style = MaterialTheme.typography.labelLarge)
-    MarkdownContent(objective)
-  }
-  if (task.criteria.isNotEmpty()) {
-    Text(stringResource(R.string.progress_criteria_passed, task.criteria.count { it.status == "passed" }, task.criteria.size),
-      style = MaterialTheme.typography.labelLarge)
-    task.criteria.forEach { criterion ->
-      val action = task.reviewAction(criterion)
-      val label = (when (criterion.status) { "passed" -> "✓ "; "failed" -> "! "; else -> "○ " }) + criterion.text
-      if (action != null) {
-        TextButton(onClick = { onCommand(action) }, enabled = !busy) { Text(label) }
-      } else {
-        Text(label)
-      }
-    }
-  }
-  if (task.expectedOutputs.isNotEmpty()) {
-    Text(stringResource(R.string.task_chat_outputs), style = MaterialTheme.typography.labelLarge)
-    task.expectedOutputs.forEach { Text(it) }
-  }
-  var properties by rememberSaveable(task.id) { mutableStateOf(false) }
-  var history by rememberSaveable(task.id) { mutableStateOf(false) }
-  HorizontalDivider()
-  TextButton(onClick = { properties = !properties }) { Text(stringResource(R.string.progress_details)) }
-  if (properties) {
-    task.projectId?.let { id ->
-      val projectName = projects.firstOrNull { it.id == id }?.name ?: id
-      Text(stringResource(R.string.progress_task_project, projectName))
-    }
-    task.priority?.let { Text(it) }
-    task.dueAt?.let { Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))) }
-    if (task.body.isNotBlank() && task.body != objective) MarkdownContent(task.body)
-  }
-  TextButton(onClick = { history = !history }) { Text(stringResource(R.string.progress_change_log)) }
-  if (history) task.phaseChanges.asReversed().forEach { change ->
-    Text(progressPhaseLabel(change.fromPhase) + " → " + progressPhaseLabel(change.toPhase))
   }
 }
 

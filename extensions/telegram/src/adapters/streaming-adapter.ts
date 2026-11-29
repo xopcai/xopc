@@ -130,7 +130,7 @@ export function createTelegramStreamingAdapter(
           flushBlockBuffer();
         }
         if (reasoningDraft) {
-          await reasoningDraft.stop();
+          await reasoningDraft.clear();
           reasoningDraft = null;
         }
         if (prefersTelegramRichMessage(lastText) || draft.previewMode?.() === 'draft') {

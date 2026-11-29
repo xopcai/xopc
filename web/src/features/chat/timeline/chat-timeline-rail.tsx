@@ -38,14 +38,7 @@ function TimelinePreviewCard({
   const visibleEvents = turn.events.slice(0, Math.max(0, 3 - visibleTools.length));
   const hiddenEventCount = Math.max(0, turn.events.length - visibleEvents.length);
   const hiddenItemCount = hiddenToolCount + hiddenEventCount;
-  const detailText =
-    turn.tools.length > 0 || turn.events.length > 0
-      ? [
-          ...visibleTools.map((tool) => tool.label),
-          ...visibleEvents.map((event) => event.label),
-          ...(hiddenItemCount > 0 ? [`+${hiddenItemCount}`] : []),
-        ].join(' · ')
-      : turn.title;
+  const hasDetails = turn.tools.length > 0 || turn.events.length > 0;
 
   return (
     <div
@@ -68,8 +61,10 @@ function TimelinePreviewCard({
       <div className="min-w-0 text-sm font-semibold leading-5 text-fg">
         <span className="line-clamp-1">{turn.preview}</span>
       </div>
-      <div className="mt-1 line-clamp-3 text-sm leading-6 text-fg-muted">{detailText}</div>
-      <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-fg-subtle">
+      {!hasDetails ? (
+        <div className="mt-1 text-xs leading-5 text-fg-muted">{turn.title}</div>
+      ) : null}
+      <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-fg-subtle">
         {turn.tools.length > 0 ? (
           <span className="inline-flex items-center gap-1.5">
             <Wrench className="size-3.5 shrink-0" aria-hidden />

@@ -21,12 +21,13 @@ export function assistantProcessState(message: Message, isStreaming: boolean) {
 }
 
 /** Keep process nodes mounted so collapsing never reparents the final Markdown. */
-export function useAssistantProcessDisclosure({ message, isStreaming, enabled, items, durationMs }: {
+export function useAssistantProcessDisclosure({ message, isStreaming, enabled, items, durationMs, summaryText }: {
   message: Message;
   isStreaming: boolean;
   enabled: boolean;
   items: MessageContent[];
   durationMs?: number;
+  summaryText?: string | null;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [reading, setReading] = useState(false);
@@ -59,19 +60,38 @@ export function useAssistantProcessDisclosure({ message, isStreaming, enabled, i
   }, [enabled, items.length]);
   const expanded = choice ?? (!state.defaultCollapsed || reading);
   const duration = durationMs != null ? formatStepRoundDuration(durationMs, language) : null;
-  const status = message.runStatus === 'cancelled' ? t.processStopped
-    : message.runStatus === 'error' || state.outcome?.status === 'failed' ? t.processFailed
-      : state.outcome?.status === 'partial' ? t.processPartial : null;
-  const label = status ? `${status}${duration ? ` · ${duration}` : ''}`
-    : duration ? t.processWorkedFor.replace('{{duration}}', duration) : t.processView;
+  const isStopped = message.runStatus === 'cancelled';
+  const isFailed = message.runStatus === 'error' || state.outcome?.status === 'failed';
+  const isPartial = state.outcome?.status === 'partial';
+  const status = isStopped ? t.processStopped
+    : isFailed ? t.processFailed
+      : isPartial ? t.processPartial : null;
+  const normalizedSummary = summaryText?.trim() || null;
+  const durationLabel = duration ? t.processWorkedFor.replace('{{duration}}', duration) : null;
+  const label = status
+    ? [status, normalizedSummary, duration].filter(Boolean).join(' · ')
+    : normalizedSummary && durationLabel
+      ? `${normalizedSummary} · ${durationLabel}`
+      : durationLabel
+        ? durationLabel
+        : normalizedSummary
+          ? `${t.processView} · ${normalizedSummary}`
+          : t.processView;
+  const statusDotClass = isFailed
+    ? 'bg-danger'
+    : isPartial || isStopped
+      ? 'bg-warning'
+      : 'bg-emerald-500/80';
   return {
     contentRef,
+    visible,
     collapsed: visible && !expanded,
     summary: visible ? <button type="button" data-assistant-process-toggle aria-expanded={expanded}
       onClick={() => setChoice(!expanded)}
-      className="flex min-h-11 w-full items-center gap-1.5 border-b border-edge-subtle py-2 text-left text-sm text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
-      <span>{label}</span>
-      <ChevronRight aria-hidden className={`size-4 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`} />
+      className="flex min-h-11 w-full items-center gap-2 border-b border-edge-subtle py-2 text-left text-sm text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+      <span className={`size-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />
+      <span className="min-w-0 truncate">{label}</span>
+      <ChevronRight aria-hidden className={`ml-auto size-4 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-90' : ''}`} />
     </button> : null,
   };
 }

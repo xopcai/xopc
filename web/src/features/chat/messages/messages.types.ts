@@ -52,6 +52,8 @@ export type ThinkingContent = {
   text: string;
   segmentId?: string;
   streaming?: boolean;
+  startedAt?: number;
+  completedAt?: number;
 };
 
 export type ReviewFindingContent = {

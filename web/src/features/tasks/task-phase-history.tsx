@@ -17,8 +17,7 @@ export function TaskPhaseHistory({ changes, language }: { changes: TaskPhaseChan
         <div>{formatTaskPhase(change.fromPhase, language)}{change.fromResolution ? ` · ${formatTaskResolution(change.fromResolution, language)}` : ''} → {formatTaskPhase(change.toPhase, language)}
           {change.toResolution ? ` · ${formatTaskResolution(change.toResolution, language)}` : ''}</div>
         <div className="mt-1 text-xs text-fg-muted">
-          {actors[change.actor.kind]}
-          {change.actor.id ? ` (${change.actor.id})` : ''} · {sources[change.source]} · <time dateTime={new Date(change.createdAt).toISOString()}>{formatMediumDateTime(change.createdAt, language)}</time>
+          {actors[change.actor.kind]} · {sources[change.source]} · <time dateTime={new Date(change.createdAt).toISOString()}>{formatMediumDateTime(change.createdAt, language)}</time>
         </div>
       </li>)}
     </ol>

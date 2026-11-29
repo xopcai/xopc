@@ -1,6 +1,5 @@
-import { TaskDetailNavigation } from '@/features/tasks/task-detail-navigation';
 import { TaskAcceptancePanel } from '@/features/tasks/task-acceptance-panel';
-import { TaskDeliverySummary } from '@/features/tasks/task-delivery-summary';
+import { TaskDeliverySummary, hasTaskDeliveryContent } from '@/features/tasks/task-delivery-summary';
 import { TaskDetailDisclosure, setTaskPanelOpen } from '@/features/tasks/task-detail-disclosure';
 import { TaskExecutionReport } from '@/features/tasks/task-execution-report';
 import { TaskPhaseHistory } from '@/features/tasks/task-phase-history';
@@ -12,7 +11,7 @@ import { findTaskScroller } from '@/features/tasks/task-section-scroll';
 import type { TaskChangedEvent, TaskCommand, TaskCriterionReview, TaskPatchRequest, TaskPhase, TaskPriority } from '@xopcai/gateway-contract';
 import { taskCheckId, taskRunResultKind } from '@xopcai/gateway-contract';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowLeft, CalendarClock, Circle, ExternalLink, FolderKanban, FolderOpen, MessageSquare, MoreHorizontal, Play, Pause } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Circle, ExternalLink, FolderKanban, FolderOpen, MessageSquare, MoreHorizontal, Pause, Play, SlidersHorizontal } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -36,7 +35,6 @@ import { DependencyPicker, type DependencyCandidate } from '@/features/tasks/dep
 import { taskChatHref, taskDetailModalHref } from '@/features/tasks/task-detail-route';
 import { cancelTaskRun, commandTask, deleteTask, handoffTask, retryTask, reviewTaskCriterion, updateTask, updateTaskDependencies, type TaskDetail } from '@/features/tasks/home-api';
 import { taskRetryMessage } from '@/features/tasks/home-task-actions';
-import { TaskCollaborationPanel } from '@/features/tasks/task-collaboration-panel';
 import { taskCopy } from '@/features/tasks/task-copy';
 import { currentTaskReceipt, detailStatusKey, detailStatusTone, summarizeTaskCriteria } from '@/features/tasks/task-detail-summary';
 import { formatTaskPhase, formatTaskRawStatus } from '@/features/tasks/task-status';
@@ -291,6 +289,8 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
   const [editingSchedule, setEditingSchedule] = useState<Automation | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'overview' | 'chat'>('overview');
   const schedulePanelRef = useRef<HTMLDetailsElement>(null);
   const dependencyPickerLabels = useMemo(() => ({
     link: copy.linkDependencies,
@@ -333,6 +333,8 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     setDeleteDialogOpen(false);
     setScheduleDialogOpen(false);
     setEditingSchedule(null);
+    setInfoOpen(false);
+    setMobilePane('overview');
   }, [taskId]);
 
   useEffect(() => {
@@ -754,6 +756,8 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const deleteBlocked = activeRun !== undefined;
 
   const openAcceptance = () => {
+    setInfoOpen(false);
+    setMobilePane('overview');
     const panel = acceptanceRef.current;
     if (!panel) return;
     panel.open = true;
@@ -766,9 +770,47 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     if (conversationAgentId) void execute({ type: 'start', executor: { kind: 'agent', agentId: conversationAgentId } });
   };
   const showResults = () => {
+    setInfoOpen(false);
+    setMobilePane('overview');
     resultsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     resultsRef.current?.focus({ preventScroll: true });
   };
+  const discussWithPersonal = () => {
+    navigate('/personal', {
+      state: {
+        attachTaskContext: {
+          kind: 'task' as const,
+          sourceId: detail.task.id,
+          expectedVersion: String(detail.task.version),
+          title: detail.task.title,
+        },
+      },
+    });
+  };
+  const hasInlineWait = detail.allowedCommands.includes('resolve_wait') && !pausedWait && detail.waits.some(
+    (wait) => (wait.kind === 'user_input' || (wait.kind === 'approval' && typeof wait.condition.capability === 'string'))
+      && wait.condition.type !== 'connection',
+  );
+  const hasDeliveryContent = hasTaskDeliveryContent(detail);
+  const hasExecutionReport = Boolean(latestReceipt) || detail.receipts.length > 0 || Boolean(detail.criterionReviewHistory?.length);
+  const showAcceptance = criterionSummaries.length > 0 && (
+    detail.task.phase === 'review'
+    || Boolean(latestReceipt)
+    || detail.criterionReviews.length > 0
+    || detail.task.phase === 'closed'
+  );
+  const showCurrentAction = Boolean(
+    detail.presentation.status === 'needsUser'
+    || detail.waits.length > 0
+    || detail.attention.length > 0
+    || (detail.oneShotFollowUps?.length ?? 0) > 0
+    || activeRun
+    || statusKey === 'failed'
+    || statusKey === 'blocked'
+    || statusKey === 'paused'
+    || (detail.task.phase === 'closed' && !latestReceipt),
+  );
+  const goalDominates = !hasDeliveryContent && !hasInlineWait && !showCurrentAction;
   const actionButton = (() => {
     switch (primaryAction?.type) {
       case 'mark_ready': return { label: copy.scheduleTask, activate: () => void execute({ type: 'mark_ready' }) };
@@ -781,15 +823,16 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
         }
         const inline = wait && wait.condition.type !== 'connection'
           && (wait.kind === 'user_input' || (wait.kind === 'approval' && typeof wait.condition.capability === 'string'));
+        if (inline) return undefined;
         return { label: language === 'zh' ? '处理待办' : 'Resolve pending item',
-          activate: () => inline ? currentActionRef.current?.focus() : navigate(taskChatHref(taskId)) };
+          activate: () => navigate(taskChatHref(taskId)) };
       }
       case 'inspect_run': return { label: language === 'zh' ? '查看待处理事项' : 'View pending issue',
-        activate: () => currentActionRef.current?.focus() };
-      case 'review': return { label: language === 'zh' ? '去验收' : 'Review results', activate: openAcceptance };
+        activate: () => { setInfoOpen(false); setMobilePane('overview'); currentActionRef.current?.focus(); } };
+      case 'review': return showAcceptance ? { label: language === 'zh' ? '去验收' : 'Review results', activate: openAcceptance } : undefined;
       case 'signoff': return { label: language === 'zh' ? '确认验收' : 'Accept result',
         activate: () => void execute({ type: 'signoff', resultId: primaryAction.resultId }) };
-      case 'view_results': return { label: language === 'zh' ? '查看结果' : 'View results', activate: showResults };
+      case 'view_results': return hasDeliveryContent ? { label: language === 'zh' ? '查看结果' : 'View results', activate: showResults } : undefined;
       case 'retry_allocation': return { label: language === 'zh' ? '重新分配' : 'Retry assignment', activate: () => void execute({ type: 'retry_allocation' }) };
       case 'retry_run': return { label: language === 'zh' ? '重试任务' : 'Retry task', activate: () => void retry(primaryAction.runId) };
       case 'start': return { label: copy.runTask, activate: runTask, disabled: !conversationAgentId };
@@ -802,12 +845,24 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
       {canReopen ? <Button className="min-h-9 px-3 py-1.5 text-xs" variant="ghost" disabled={commandPending} onClick={() => void execute({ type: 'reopen', phase: 'ready' })}><Play className="size-4" />{copy.reopenTask}</Button> : null}
       {detail.task.phase !== 'review' && !pausedWait && canPause ? <Button variant="ghost" className="min-h-9 px-3 py-1.5 text-xs" disabled={commandPending} onClick={() => void execute({ type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } })}><Pause className="size-4" />{copy.pauseTask}</Button> : null}
       {!activeWait && !activeRun && detail.task.phase !== 'closed' && detail.task.phase !== 'review' ? <Button variant="ghost" className="min-h-9 px-3 py-1.5 text-xs" disabled={!automationList} onClick={openSchedule}><CalendarClock className="size-4" />{taskSchedules.length > 0 ? (language === 'zh' ? '管理执行时间' : 'Manage schedule') : (language === 'zh' ? '设置执行时间' : 'Set execution time')}</Button> : null}
+      <Button
+        type="button"
+        variant="ghost"
+        aria-expanded={infoOpen}
+        aria-controls="task-info-panel"
+        className={cn('min-h-9 px-2.5 py-1.5 text-xs', infoOpen && 'bg-surface-hover text-fg')}
+        onClick={() => { setMobilePane('overview'); setInfoOpen((open) => !open); }}
+      >
+        <SlidersHorizontal className="size-3.5" aria-hidden />
+        {language === 'zh' ? '任务信息' : 'Task info'}
+      </Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button type="button" variant="ghost" className="size-9 p-0" disabled={commandPending || deletePending} aria-label={copy.moreActions}><MoreHorizontal className="size-4" aria-hidden /></Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content align="end" sideOffset={6} className="z-[100] min-w-44 rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover">
+            {detail.task.phase !== 'closed' ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={discussWithPersonal}>{language === 'zh' ? '和主助理讨论' : 'Discuss with assistant'}</DropdownMenu.Item> : null}
             {detail.task.phase === 'review' && !pausedWait && canPause ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } })}>{copy.pauseTask}</DropdownMenu.Item> : null}
             {detail.task.phase === 'review' && !activeWait && !activeRun ? <DropdownMenu.Item disabled={!automationList} className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover data-[disabled]:opacity-50" onSelect={openSchedule}>{taskSchedules.length > 0 ? (language === 'zh' ? '管理执行时间' : 'Manage schedule') : (language === 'zh' ? '设置执行时间' : 'Set execution time')}</DropdownMenu.Item> : null}
             {detail.task.phase === 'review' && !activeWait && canStart && conversationAgentId ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'start', executor: { kind: 'agent', agentId: conversationAgentId } })}>{copy.runTask}</DropdownMenu.Item> : null}
@@ -841,16 +896,80 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     </div>
   );
 
+  const mobilePaneSwitcher = (
+    <div className="inline-flex rounded-lg bg-surface-inset p-0.5 lg:hidden" role="tablist" aria-label={language === 'zh' ? '切换视图' : 'Switch view'}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mobilePane === 'overview'}
+        className={cn('rounded-md px-3 py-1 text-xs font-medium transition-colors', mobilePane === 'overview' ? 'bg-surface-panel text-fg shadow-xs' : 'text-fg-muted hover:text-fg')}
+        onClick={() => setMobilePane('overview')}
+      >
+        {language === 'zh' ? '概览' : 'Overview'}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={mobilePane === 'chat'}
+        className={cn('inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors', mobilePane === 'chat' ? 'bg-surface-panel text-fg shadow-xs' : 'text-fg-muted hover:text-fg')}
+        onClick={() => setMobilePane('chat')}
+      >
+        {language === 'zh' ? '对话' : 'Chat'}
+        {activeRun ? <span className="size-1.5 rounded-full bg-accent" aria-hidden /> : null}
+      </button>
+    </div>
+  );
+
+  const descriptionEditor = (
+    <div className={cn(recentlyChanged('body') && 'task-detail-live-update')}>
+      {editingDescription ? (
+        <textarea
+          autoFocus
+          data-task-inline-editor
+          rows={5}
+          value={descriptionDraft}
+          onChange={(event) => setDescriptionDraft(event.target.value)}
+          onBlur={() => void saveDescriptionOnBlur()}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              skipDescriptionSaveRef.current = true;
+              setDescriptionDraft(detail.task.body ?? detail.task.contract?.objective ?? '');
+              setEditingDescription(false);
+              queueMicrotask(() => { skipDescriptionSaveRef.current = false; });
+            }
+          }}
+          className="mt-2 w-full resize-y rounded-lg bg-surface-hover px-3 py-2 text-sm leading-6 text-fg outline-none ring-2 ring-accent/20 focus:ring-accent/50"
+        />
+      ) : (
+        <div className="mt-2">
+          {objective && objective !== detail.task.title
+            ? <TaskExpandableContent content={objective} contentKey={`${taskId}:description`} language={language} />
+            : <p className="text-sm leading-6 text-fg-muted">{copy.noTaskDescription}</p>}
+          <button type="button" className="mt-2 rounded-md px-2 py-1 text-xs text-accent hover:bg-surface-hover focus-visible:bg-surface-hover" onClick={() => { const draft = detail.task.body ?? detail.task.contract?.objective ?? ''; initialDescriptionDraftRef.current = draft; descriptionEditBaseRef.current = { value: detail.task.body ?? '', version: detail.task.version }; setEditConflict(null); setDescriptionDraft(draft); setEditingDescription(true); }}>{language === 'zh' ? '编辑说明' : 'Edit description'}</button>
+        </div>
+      )}
+      {editConflict === 'description' ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-warning" role="alert">
+          <span>{language === 'zh' ? 'Agent 在你编辑期间更新了描述。' : 'The Agent updated the description while you were editing.'}</span>
+          <button type="button" className="rounded-md bg-surface-hover px-2 py-1 text-fg" onClick={() => { setDescriptionDraft(detail.task.body ?? ''); setEditConflict(null); setEditingDescription(false); }}>{language === 'zh' ? '使用 Agent 版本' : 'Use Agent version'}</button>
+          <button type="button" className="rounded-md bg-accent-soft px-2 py-1 text-accent-fg" onClick={() => void savePatch({ body: descriptionDraft.trim() || null }).then((saved) => { if (saved) { setEditConflict(null); setEditingDescription(false); } })}>{language === 'zh' ? '保留我的修改' : 'Keep my changes'}</button>
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <div
       ref={splitPaneRef}
       className={`flex h-full min-h-0 flex-col overflow-hidden ${resizingPanels ? 'lg:cursor-col-resize lg:select-none' : ''}`}
       style={{ '--task-chat-panel-width': `${chatPanelPercent}%` } as CSSProperties}
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-      <div className="task-detail-scroll flex min-w-0 shrink-0 flex-col bg-surface-base lg:min-h-0 lg:flex-1 lg:shrink lg:overflow-y-auto lg:overscroll-contain">
-      <header ref={heroRef} className={cn('shrink-0 px-4 py-5 sm:px-6 sm:py-6', recentlyChanged('title') && 'task-detail-live-update')}>
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      <div className={cn('task-detail-scroll min-w-0 flex-col bg-surface-base lg:flex lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain', mobilePane === 'overview' ? 'flex min-h-0 flex-1 overflow-y-auto' : 'hidden')}>
+      <header ref={heroRef} className={cn('shrink-0 px-4 py-4 sm:px-6 sm:py-5', recentlyChanged('title') && 'task-detail-live-update')}>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
               {projectName ? <span className="inline-flex items-center gap-1.5"><FolderKanban className="size-3.5" aria-hidden />{projectName}</span> : null}
@@ -892,7 +1011,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
                 className="mt-2 block max-h-56 min-h-14 w-full max-w-3xl resize-none overflow-y-auto bg-transparent p-0 text-xl font-semibold leading-7 tracking-tight text-fg sm:text-2xl outline-none [field-sizing:content]"
               />
             ) : (
-              <TaskExpandableContent content={detail.task.title} contentKey={`${taskId}:title`} language={language} previewHeight={56} className="mt-2 max-w-3xl">
+              <TaskExpandableContent content={detail.task.title} contentKey={`${taskId}:title`} language={language} previewHeight={56} className="mt-1.5 max-w-3xl">
                 <h1 className="break-words text-xl font-semibold leading-7 tracking-tight text-fg sm:text-2xl">
                   <button type="button" className="max-w-full whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-sm text-left outline-none hover:bg-surface-hover/60 focus-visible:ring-2 focus-visible:ring-accent/40" title={detail.task.title} onClick={beginTitleEdit}>{detail.task.title}</button>
                 </h1>
@@ -908,113 +1027,32 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
           </div>
           <span className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs font-medium', detailStatusTone(statusKey))}>{statusLabel}</span>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-muted">
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-muted">
           <span className="inline-flex min-w-0 items-center gap-2">
             {conversationAgentId ? <AgentAvatarDisplay agentId={conversationAgentId} avatar={conversationAgent?.avatar} size={20} className="shrink-0" /> : null}
             <span className="min-w-0 break-words [overflow-wrap:anywhere]">{copy.executorLabel} · {conversationAgentName ?? conversationAgentId ?? copy.unassigned}</span>
           </span>
           <span className="text-fg-subtle">{copy.updatedAt.replace('{{date}}', formatMediumDateTime(detail.task.updatedAt, language))}</span>
         </div>
-
       </header>
-      <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-edge-subtle bg-surface-panel px-4 py-2 sm:px-5" aria-label={language === 'zh' ? '任务操作' : 'Task actions'}>
+      <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-y border-edge-subtle bg-surface-panel/95 px-4 py-2 backdrop-blur-xs sm:px-5 lg:justify-end" aria-label={language === 'zh' ? '任务操作' : 'Task actions'}>
+        {mobilePaneSwitcher}
         {taskActions}
         {error ? <p role="alert" className="basis-full text-sm text-danger">{error}</p> : null}
-        <TaskDetailNavigation key={taskId} language={language} hasSchedule={taskSchedules.length > 0} />
       </div>
 
-      <section className="min-w-0 space-y-4 p-4 sm:p-5">
-        {statusKey !== 'review' || detail.attention.length > 0 ? <TaskCurrentAction ref={currentActionRef} detail={detail} executorName={activeExecutorName} language={language} onUpdated={(updated) => { void mutateDetail(updated, { revalidate: false }); }} /> : null}
-        <section data-task-section="results" data-task-section-label={language === 'zh' ? '交付结果' : 'Results'} ref={resultsRef} tabIndex={-1} aria-labelledby="task-results-heading" className="scroll-mt-24 space-y-4">
-          <TaskDeliverySummary detail={detail} language={language} />
-          <TaskDetailDisclosure panelId="acceptance" chevron data-task-section="acceptance" data-task-section-label={language === 'zh' ? '验收' : 'Acceptance'} defaultOpen ref={acceptanceRef} tabIndex={-1} aria-label={copy.successDefinition} className="scroll-mt-24 overflow-hidden rounded-2xl bg-surface-panel" summaryClassName="min-h-12 cursor-pointer px-4 py-2 text-sm font-semibold text-fg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent" title={<span className="flex items-center justify-between gap-2">
-            {language === 'zh' ? '验收' : 'Acceptance'}
-            <span aria-live="polite" className="rounded-full bg-surface-inset px-2 py-0.5 text-xs font-medium tabular-nums text-fg-muted">{criterionSummaries.filter((criterion) => criterion.status === 'passed').length}/{criterionSummaries.length}</span>
-          </span>}>
-            <TaskAcceptancePanel key={`${taskId}:${detail.task.latestContractVersion}:${detail.acceptanceTarget?.id ?? ''}`} criteria={criterionSummaries} language={language} closed={detail.task.phase === 'closed'} pending={pendingOperations.has('acceptance')} error={acceptanceError}
-                reviewDisabled={!detail.acceptanceTarget || detail.presentation.primaryAction?.type === 'inspect_run'}
-                blockedReason={activeWait ? (language === 'zh' ? '请先处理待办事项' : 'Resolve the pending request first')
-                  : activeRun ? (language === 'zh' ? '请等待当前执行结束' : 'Wait for the current run to finish') : undefined}
-                onReview={(index, status) => reviewCriterion(detail, index, status)} projectId={detail.task.projectId} conversationId={conversationConversationId ?? undefined} />
-          </TaskDetailDisclosure>
-        </section>
-
-        <TaskDetailDisclosure panelId="report" chevron defaultOpen={Boolean(latestReceipt)} data-task-section="report" data-task-section-label={language === 'zh' ? '执行报告' : 'Report'} className="rounded-2xl bg-surface-panel p-4" summaryClassName="cursor-pointer rounded-sm text-sm font-medium text-fg" title={language === 'zh' ? '完整执行报告' : 'Full execution report'}>
-          <TaskExecutionReport key={latestReceipt?.runId ?? taskId} detail={detail} language={language} />
-        </TaskDetailDisclosure>
-        {!automationList && !automationListError ? <Skeleton className="h-9 rounded-lg" /> : null}
-        {automationListError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger"><span>{language === 'zh' ? '无法读取执行计划，请重试后再设置时间。' : 'Could not load schedules. Retry before setting a time.'}</span><Button variant="ghost" onClick={() => void mutateAutomations()}>{language === 'zh' ? '重试' : 'Retry'}</Button></div> : null}
-        {taskSchedules.length > 0 ? <TaskDetailDisclosure panelId="schedule" chevron defaultOpen data-task-section="schedule" data-task-section-label={language === 'zh' ? '执行时间' : 'Schedule'} ref={schedulePanelRef} tabIndex={-1} className="scroll-mt-24 rounded-2xl bg-surface-panel p-4" summaryClassName="cursor-pointer rounded-sm text-sm text-fg-muted" title={<>{language === 'zh' ? '执行时间' : 'Execution schedule'} · {taskSchedules.length}{nextScheduledRun !== undefined ? ` · ${language === 'zh' ? '下次执行：' : 'Next run: '}${formatMediumDateTime(nextScheduledRun, language)}` : ''}</>}>
-          <div className="mt-3"><TaskSchedulePanel schedules={taskSchedules} language={language} onEdit={editSchedule} onUpdated={saveScheduledAutomation} /></div>
-        </TaskDetailDisclosure> : null}
-
-        <TaskDetailDisclosure panelId="goal" chevron defaultOpen={!latestReceipt} data-task-section="goal" data-task-section-label={language === 'zh' ? '目标说明' : 'Goal'} className="rounded-2xl bg-surface-panel p-4" summaryClassName="cursor-pointer rounded-sm text-sm font-medium text-fg" title={language === 'zh' ? '任务目标与说明' : 'Task goal and description'}>
-          <div className="mt-3">
-        <section className="overflow-hidden rounded-xl bg-surface-inset divide-y divide-edge-subtle">
-        <div className="border-b border-edge-subtle p-5">
-<h2 className="text-sm font-semibold text-fg">{language === 'zh' ? '任务目标' : 'Task goal'}</h2>
-          <TaskExpandableContent content={detail.task.contract?.objective || detail.task.title} contentKey={`${taskId}:goal`} language={language} markdown={false} previewHeight={72} className="mt-3 text-sm leading-6 text-fg" />
-          <Button variant="ghost" className="mt-2 min-h-9 px-2 text-xs" onClick={openAcceptance}>{copy.successDefinition} · {criterionSummaries.length}</Button>
-        </div>
-        {expectedOutputs.length > 0 ? <div className="p-5"><h3 className="text-xs font-medium text-fg-muted">{copy.expectedOutputs}</h3><div className="mt-2"><TextList contentKey={`${taskId}:expectedOutputs`} items={expectedOutputs} empty={copy.noDefinition} /></div></div> : null}
-          <details className={cn('p-5', recentlyChanged('body') && 'task-detail-live-update')}>
-            <summary className="cursor-pointer text-sm font-semibold text-fg">{copy.taskDescription}</summary>
-            {editingDescription ? (
-              <textarea
-                autoFocus
-                data-task-inline-editor
-                rows={6}
-                value={descriptionDraft}
-                onChange={(event) => setDescriptionDraft(event.target.value)}
-                onBlur={() => void saveDescriptionOnBlur()}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    skipDescriptionSaveRef.current = true;
-                    setDescriptionDraft(detail.task.body ?? detail.task.contract?.objective ?? '');
-                    setEditingDescription(false);
-                    queueMicrotask(() => { skipDescriptionSaveRef.current = false; });
-                  }
-                }}
-                className="mt-3 w-full resize-y rounded-lg bg-surface-hover px-3 py-2 text-sm leading-6 text-fg outline-none ring-2 ring-accent/20 focus:ring-accent/50"
-              />
-            ) : (
-              <div className="mt-2">
-                {objective && objective !== detail.task.title
-                  ? <TaskExpandableContent content={objective} contentKey={`${taskId}:description`} language={language} />
-                  : <p className="text-sm leading-6 text-fg-muted">{copy.noTaskDescription}</p>}
-                <button type="button" className="mt-2 rounded-md px-2 py-1 text-xs text-accent hover:bg-surface-hover focus-visible:bg-surface-hover" onClick={() => { const draft = detail.task.body ?? detail.task.contract?.objective ?? ''; initialDescriptionDraftRef.current = draft; descriptionEditBaseRef.current = { value: detail.task.body ?? '', version: detail.task.version }; setEditConflict(null); setDescriptionDraft(draft); setEditingDescription(true); }}>{language === 'zh' ? '编辑说明' : 'Edit description'}</button>
-              </div>
-            )}
-            {editConflict === 'description' ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-warning" role="alert">
-                <span>{language === 'zh' ? 'Agent 在你编辑期间更新了描述。' : 'The Agent updated the description while you were editing.'}</span>
-                <button type="button" className="rounded-md bg-surface-hover px-2 py-1 text-fg" onClick={() => { setDescriptionDraft(detail.task.body ?? ''); setEditConflict(null); setEditingDescription(false); }}>{language === 'zh' ? '使用 Agent 版本' : 'Use Agent version'}</button>
-                <button type="button" className="rounded-md bg-accent-soft px-2 py-1 text-accent-fg" onClick={() => void savePatch({ body: descriptionDraft.trim() || null }).then((saved) => { if (saved) { setEditConflict(null); setEditingDescription(false); } })}>{language === 'zh' ? '保留我的修改' : 'Keep my changes'}</button>
-              </div>
-            ) : null}
-          </details>
-
-          {hasSupportingContext ? <section className={cn('p-5', recentlyChanged('contract') && 'task-detail-live-update')}>
-            <h2 className="text-sm font-semibold text-fg">{copy.taskDefinition}</h2>
-            <p className="mt-2 text-xs leading-5 text-fg-muted">{language === 'zh' ? '执行边界及补充背景' : 'Execution boundaries and supporting context'}</p>
-            {constraints.length > 0 ? <details className="mt-4 border-t border-edge-subtle pt-4"><summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">{copy.constraints}</summary><div className="mt-3"><TextList contentKey={`${taskId}:constraints`} items={constraints} empty={copy.noDefinition} /></div></details> : null}
-            {approvalRequired.length > 0 ? <details className="mt-4 border-t border-edge-subtle pt-4"><summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">{copy.approvalRequired}</summary><div className="mt-3"><TextList contentKey={`${taskId}:approvalRequired`} items={approvalRequired} empty={copy.noDefinition} /></div></details> : null}
-            {assumptions.length > 0 ? <details className="mt-4 border-t border-edge-subtle pt-4"><summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">{copy.contextAssumptions}</summary><div className="mt-3"><TextList contentKey={`${taskId}:assumptions`} items={assumptions} empty={copy.noDefinition} /></div></details> : null}
-            {risks.length > 0 ? <details className="mt-4 border-t border-edge-subtle pt-4"><summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">{copy.contextRisks}</summary><div className="mt-3"><TextList contentKey={`${taskId}:risks`} items={risks} empty={copy.noDefinition} /></div></details> : null}
-          </section> : null}
-
-        </section>
-
+      {infoOpen ? (
+        <section id="task-info-panel" aria-label={language === 'zh' ? '任务管理' : 'Task management'} className="min-w-0 space-y-4 p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">{language === 'zh' ? '任务信息与管理' : 'Task info & settings'}</h2>
+            <Button type="button" variant="ghost" className="min-h-8 px-2.5 text-xs" onClick={() => setInfoOpen(false)}>
+              {language === 'zh' ? '返回任务' : 'Back to task'}
+            </Button>
           </div>
-        </TaskDetailDisclosure>
 
-        <TaskDetailDisclosure panelId="management" chevron defaultOpen={false} data-task-section="management" data-task-section-label={language === 'zh' ? '任务管理' : 'Management'} aria-label={language === 'zh' ? '任务管理' : 'Task management'} className="rounded-2xl bg-surface-panel p-4" summaryClassName="cursor-pointer rounded-sm text-sm font-medium text-fg" title={language === 'zh' ? '任务管理' : 'Task management'}>
-        <aside className="mt-3 min-w-0 overflow-hidden rounded-xl bg-surface-inset divide-y divide-edge-subtle">
-          <section className={cn('p-5', recentlyChanged('phase', 'resolution', 'priority', 'dueAt', 'delegateAgentId') && 'task-detail-live-update')}>
-            <h2 className="text-sm font-semibold text-fg">{copy.taskProperties}</h2>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <section className={cn('rounded-xl bg-surface-panel p-4 sm:p-5', recentlyChanged('phase', 'resolution', 'priority', 'dueAt', 'delegateAgentId') && 'task-detail-live-update')}>
+            <h3 className="text-sm font-semibold text-fg">{copy.taskProperties}</h3>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <TaskPhaseField value={detail.task.phase} disabled={pendingOperations.has('phase')} canMove={canMovePhase} canApprove={canApprove} canReopen={canReopen} language={language} label={copy.taskPhase} onChange={changePhase} />
               <TaskPriorityField value={detail.task.priority} disabled={pendingOperations.has('priority')} label={copy.priority} labels={copy.priorityLabels} onChange={changePriority} />
               <TaskDueDateField value={dateInputValue(detail.task.dueAt)} disabled={pendingOperations.has('dueAt')} label={copy.dueDate} onChange={changeDueDate} />
@@ -1022,7 +1060,27 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
             </div>
           </section>
 
-          <details className={cn('p-5', recentlyChanged('dependencies') && 'task-detail-live-update')} open={Boolean(detail.parentTask || (detail.children?.length ?? 0) > 0)}>
+          <section className="rounded-xl bg-surface-panel p-4 sm:p-5">
+            <h3 className="text-sm font-semibold text-fg">{copy.taskDescription}</h3>
+            {descriptionEditor}
+            {expectedOutputs.length > 0 ? (
+              <div className="mt-4 border-t border-edge-subtle pt-4">
+                <h4 className="text-xs font-medium text-fg-muted">{copy.expectedOutputs}</h4>
+                <div className="mt-2"><TextList contentKey={`${taskId}:info:expectedOutputs`} items={expectedOutputs} empty={copy.noDefinition} /></div>
+              </div>
+            ) : null}
+            {hasSupportingContext ? (
+              <div className={cn('mt-4 border-t border-edge-subtle pt-4 space-y-3', recentlyChanged('contract') && 'task-detail-live-update')}>
+                <h4 className="text-xs font-medium text-fg-muted">{language === 'zh' ? '执行边界与背景' : 'Execution boundaries & context'}</h4>
+                {constraints.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.constraints}</summary><div className="mt-2"><TextList contentKey={`${taskId}:constraints`} items={constraints} empty={copy.noDefinition} /></div></details> : null}
+                {approvalRequired.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.approvalRequired}</summary><div className="mt-2"><TextList contentKey={`${taskId}:approvalRequired`} items={approvalRequired} empty={copy.noDefinition} /></div></details> : null}
+                {assumptions.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.contextAssumptions}</summary><div className="mt-2"><TextList contentKey={`${taskId}:assumptions`} items={assumptions} empty={copy.noDefinition} /></div></details> : null}
+                {risks.length > 0 ? <details><summary className="cursor-pointer text-xs font-medium text-fg-muted hover:text-fg">{copy.contextRisks}</summary><div className="mt-2"><TextList contentKey={`${taskId}:risks`} items={risks} empty={copy.noDefinition} /></div></details> : null}
+              </div>
+            ) : null}
+          </section>
+
+          <details className={cn('rounded-xl bg-surface-panel p-4 sm:p-5', recentlyChanged('dependencies') && 'task-detail-live-update')} open={Boolean(detail.parentTask || (detail.children?.length ?? 0) > 0 || detail.dependencies.length > 0 || detail.dependents.length > 0)}>
             <summary className="cursor-pointer text-sm font-semibold text-fg">{copy.taskRelations} · {detail.dependencies.length} / {detail.dependents.length}{(detail.children?.length ?? 0) > 0 ? ` · ${language === 'zh' ? `${detail.children!.length} 个子任务` : `${detail.children!.length} subtasks`}` : ''}</summary>
             <div className="mt-4 space-y-4">
               {detail.parentTask ? (
@@ -1053,22 +1111,126 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
               <div><p className="mb-2 text-xs text-fg-muted">{copy.dependents}</p>{detail.dependents.length > 0 ? <div className="space-y-1.5">{detail.dependents.map((task) => <TaskExpandableContent key={task.id} content={task.title} contentKey={`${taskId}:dependent:${task.id}`} language={language} previewHeight={72} className="rounded-lg bg-surface-hover p-2.5"><Link to={taskHref(task.id)} className="block break-words [overflow-wrap:anywhere] text-sm text-fg-muted transition-colors hover:text-fg">{task.title}</Link></TaskExpandableContent>)}</div> : <p className="text-sm text-fg-subtle">{copy.noDependents}</p>}</div>
             </div>
           </details>
-        </aside>
-      <details className="mt-3 rounded-xl bg-surface-inset p-5">
-        <summary className="cursor-pointer text-sm font-semibold text-fg">{language === 'zh' ? '关联内容' : 'Related work'}</summary>
-        {(linkedSessions.length > 0 || linkedAutomations.length > 0) ? <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          {linkedSessions.length > 0 ? <div className="rounded-lg bg-surface-hover p-3"><h3 className="text-xs font-medium text-fg-muted">{language === 'zh' ? `对话 · ${linkedSessions.length}` : `Conversations · ${linkedSessions.length}`}</h3><TaskExpandableList contentKey={`${taskId}:sessions`} language={language} className="mt-2">{linkedSessions.map((session) => <li key={session.id}><Link className="block break-words [overflow-wrap:anywhere] text-sm text-accent hover:underline" to={session.conversationId === conversationConversationId ? taskChatHref(taskId) : `/chat/${encodeURIComponent(session.conversationId)}`}>{session.conversationId === conversationConversationId ? (language === 'zh' ? '当前执行对话' : 'Current execution chat') : session.role === 'discussion' ? (language === 'zh' ? '关联讨论' : 'Linked discussion') : (language === 'zh' ? '历史执行对话' : 'Earlier execution chat')}</Link></li>)}</TaskExpandableList></div> : null}
-          {linkedAutomations.length > 0 ? <div className="rounded-lg bg-surface-hover p-3"><h3 className="text-xs font-medium text-fg-muted">{language === 'zh' ? `自动化 · ${linkedAutomations.length}` : `Automations · ${linkedAutomations.length}`}</h3><TaskExpandableList contentKey={`${taskId}:automations`} language={language} className="mt-2">{linkedAutomations.map((automation) => <li key={automation.id}><Link className="block break-words [overflow-wrap:anywhere] text-sm text-accent hover:underline" to={`/automations?automation=${encodeURIComponent(automation.id)}`}>{automation.name}</Link></li>)}</TaskExpandableList></div> : null}
-        </div> : <p className="mt-2 text-sm text-fg-muted">{language === 'zh' ? '还没有关联内容' : 'No related work yet'}</p>}
-        <div className="mt-4 border-t border-edge-subtle pt-3"><PageContextCaptureButton resource={{ kind: 'task', id: detail.task.id, revision: String(detail.task.version) }} disabled={editingTitle || editingDescription || pendingOperations.size > 0} /></div>
-      </details>
-          {referenceContext.length > 0 ? <section className={cn('p-5', recentlyChanged('context') && 'task-detail-live-update')}><h2 className="text-sm font-semibold text-fg">{copy.contextUsed}</h2><ul className="mt-4 grid gap-2 sm:grid-cols-2">{referenceContext.map((item) => <li key={item.id} className="min-w-0 rounded-lg bg-surface-hover p-2.5"><span className="text-[11px] text-fg-subtle">{copy.contextRoleLabels[item.role]} · {copy.contextKindLabels[item.targetKind]}</span>{item.targetKind === 'url' && /^https?:\/\//.test(item.targetId) ? <a className="mt-1 block break-all text-sm text-accent hover:underline" href={item.targetId} target="_blank" rel="noreferrer">{item.title ?? item.targetId}</a> : <p className="mt-1 break-words text-sm text-fg">{item.title ?? item.targetId}</p>}</li>)}</ul></section> : null}
-        </TaskDetailDisclosure>
 
-        <TaskDetailDisclosure panelId="activity" chevron defaultOpen={false} data-task-section="activity" data-task-section-label={language === 'zh' ? '活动留言' : 'Activity'} className="rounded-2xl bg-surface-panel p-4" summaryClassName="cursor-pointer rounded-sm text-sm font-semibold text-fg" title={language === 'zh' ? '活动记录与留言' : 'Activity and updates'}>
-          <div className="mt-3 space-y-4"><TaskCollaborationPanel key={taskId} taskId={taskId} closed={detail.task.phase === 'closed'} hasExecutionChat={Boolean(conversationConversationId)} /><TaskPhaseHistory changes={detail.phaseChanges} language={language} /></div>
-        </TaskDetailDisclosure>
-      </section>
+          <details className="rounded-xl bg-surface-panel p-4 sm:p-5">
+            <summary className="cursor-pointer text-sm font-semibold text-fg">{language === 'zh' ? '关联内容与上下文' : 'Related work & context'}</summary>
+            {(linkedSessions.length > 0 || linkedAutomations.length > 0) ? <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {linkedSessions.length > 0 ? <div className="rounded-lg bg-surface-hover p-3"><h4 className="text-xs font-medium text-fg-muted">{language === 'zh' ? `对话 · ${linkedSessions.length}` : `Conversations · ${linkedSessions.length}`}</h4><TaskExpandableList contentKey={`${taskId}:sessions`} language={language} className="mt-2">{linkedSessions.map((session) => <li key={session.id}><Link className="block break-words [overflow-wrap:anywhere] text-sm text-accent hover:underline" to={session.conversationId === conversationConversationId ? taskChatHref(taskId) : `/chat/${encodeURIComponent(session.conversationId)}`}>{session.conversationId === conversationConversationId ? (language === 'zh' ? '当前执行对话' : 'Current execution chat') : session.role === 'discussion' ? (language === 'zh' ? '关联讨论' : 'Linked discussion') : (language === 'zh' ? '历史执行对话' : 'Earlier execution chat')}</Link></li>)}</TaskExpandableList></div> : null}
+              {linkedAutomations.length > 0 ? <div className="rounded-lg bg-surface-hover p-3"><h4 className="text-xs font-medium text-fg-muted">{language === 'zh' ? `自动化 · ${linkedAutomations.length}` : `Automations · ${linkedAutomations.length}`}</h4><TaskExpandableList contentKey={`${taskId}:automations`} language={language} className="mt-2">{linkedAutomations.map((automation) => <li key={automation.id}><Link className="block break-words [overflow-wrap:anywhere] text-sm text-accent hover:underline" to={`/automations?automation=${encodeURIComponent(automation.id)}`}>{automation.name}</Link></li>)}</TaskExpandableList></div> : null}
+            </div> : <p className="mt-2 text-sm text-fg-muted">{language === 'zh' ? '还没有关联内容' : 'No related work yet'}</p>}
+            {referenceContext.length > 0 ? <div className={cn('mt-4 border-t border-edge-subtle pt-4', recentlyChanged('context') && 'task-detail-live-update')}><h4 className="text-xs font-medium text-fg-muted">{copy.contextUsed}</h4><ul className="mt-2 grid gap-2 sm:grid-cols-2">{referenceContext.map((item) => <li key={item.id} className="min-w-0 rounded-lg bg-surface-hover p-2.5"><span className="text-[11px] text-fg-subtle">{copy.contextRoleLabels[item.role]} · {copy.contextKindLabels[item.targetKind]}</span>{item.targetKind === 'url' && /^https?:\/\//.test(item.targetId) ? <a className="mt-1 block break-all text-sm text-accent hover:underline" href={item.targetId} target="_blank" rel="noreferrer">{item.title ?? item.targetId}</a> : <p className="mt-1 break-words text-sm text-fg">{item.title ?? item.targetId}</p>}</li>)}</ul></div> : null}
+            <div className="mt-4 border-t border-edge-subtle pt-3"><PageContextCaptureButton resource={{ kind: 'task', id: detail.task.id, revision: String(detail.task.version) }} disabled={editingTitle || editingDescription || pendingOperations.size > 0} /></div>
+          </details>
+
+          <TaskPhaseHistory changes={detail.phaseChanges} language={language} />
+        </section>
+      ) : (
+        <section className="min-w-0 space-y-4 p-4 sm:p-5">
+          {showCurrentAction ? (
+            <TaskCurrentAction ref={currentActionRef} detail={detail} executorName={activeExecutorName} language={language} showDiscussAction={false} onUpdated={(updated) => { void mutateDetail(updated, { revalidate: false }); }} />
+          ) : null}
+
+          {hasDeliveryContent ? (
+            <section data-task-section="results" ref={resultsRef} tabIndex={-1} aria-labelledby="task-results-heading" className="scroll-mt-24 space-y-3">
+              <TaskDeliverySummary detail={detail} language={language} />
+
+              {showAcceptance ? (
+                <TaskDetailDisclosure
+                  panelId="acceptance"
+                  chevron
+                  defaultOpen={detail.task.phase === 'review' && !allCriteriaPassed}
+                  ref={acceptanceRef}
+                  tabIndex={-1}
+                  aria-label={copy.successDefinition}
+                  className="scroll-mt-24 overflow-hidden rounded-xl bg-surface-panel"
+                  summaryClassName="min-h-11 cursor-pointer px-4 py-2 text-sm font-semibold text-fg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                  title={<span className="flex items-center justify-between gap-2">
+                    {language === 'zh' ? '验收项' : 'Acceptance'}
+                    <span aria-live="polite" className="rounded-full bg-surface-inset px-2 py-0.5 text-xs font-medium tabular-nums text-fg-muted">{criterionSummaries.filter((criterion) => criterion.status === 'passed').length}/{criterionSummaries.length}</span>
+                  </span>}
+                >
+                  <TaskAcceptancePanel
+                    key={`${taskId}:${detail.task.latestContractVersion}:${detail.acceptanceTarget?.id ?? ''}`}
+                    criteria={criterionSummaries}
+                    language={language}
+                    closed={detail.task.phase === 'closed'}
+                    pending={pendingOperations.has('acceptance')}
+                    error={acceptanceError}
+                    reviewDisabled={!detail.acceptanceTarget || detail.presentation.primaryAction?.type === 'inspect_run'}
+                    blockedReason={activeWait ? (language === 'zh' ? '请先处理待办事项' : 'Resolve the pending request first')
+                      : activeRun ? (language === 'zh' ? '请等待当前执行结束' : 'Wait for the current run to finish') : undefined}
+                    onReview={(index, status) => reviewCriterion(detail, index, status)}
+                    projectId={detail.task.projectId}
+                    conversationId={conversationConversationId ?? undefined}
+                  />
+                </TaskDetailDisclosure>
+              ) : null}
+
+              {hasExecutionReport ? (
+                <TaskDetailDisclosure
+                  panelId="report"
+                  chevron
+                  defaultOpen={false}
+                  className="rounded-xl bg-surface-panel px-4 py-3"
+                  summaryClassName="cursor-pointer rounded-sm text-xs font-medium text-fg-muted hover:text-fg"
+                  title={language === 'zh' ? '查看执行与验证详情' : 'Execution & verification details'}
+                >
+                  <div className="mt-3">
+                    <TaskExecutionReport key={latestReceipt?.runId ?? taskId} detail={detail} language={language} />
+                  </div>
+                </TaskDetailDisclosure>
+              ) : null}
+            </section>
+          ) : null}
+
+          {!automationList && !automationListError ? <Skeleton className="h-9 rounded-lg" /> : null}
+          {automationListError ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-danger"><span>{language === 'zh' ? '无法读取执行计划，请重试后再设置时间。' : 'Could not load schedules. Retry before setting a time.'}</span><Button variant="ghost" onClick={() => void mutateAutomations()}>{language === 'zh' ? '重试' : 'Retry'}</Button></div> : null}
+          {taskSchedules.length > 0 ? (
+            <TaskDetailDisclosure panelId="schedule" chevron defaultOpen ref={schedulePanelRef} tabIndex={-1} aria-label={language === 'zh' ? '执行时间' : 'Execution schedule'} className="scroll-mt-24 rounded-xl bg-surface-panel p-4" summaryClassName="cursor-pointer rounded-sm text-sm text-fg-muted" title={<>{language === 'zh' ? '执行时间' : 'Execution schedule'} · {taskSchedules.length}{nextScheduledRun !== undefined ? ` · ${language === 'zh' ? '下次执行：' : 'Next run: '}${formatMediumDateTime(nextScheduledRun, language)}` : ''}</>}>
+              <div className="mt-3"><TaskSchedulePanel schedules={taskSchedules} language={language} onEdit={editSchedule} onUpdated={saveScheduledAutomation} /></div>
+            </TaskDetailDisclosure>
+          ) : null}
+
+          {goalDominates ? (
+            <section className="rounded-xl bg-surface-panel p-4 sm:p-5">
+              <h2 className="text-sm font-semibold text-fg">{language === 'zh' ? '任务目标' : 'Task goal'}</h2>
+              <TaskExpandableContent content={detail.task.contract?.objective || detail.task.title} contentKey={`${taskId}:goal`} language={language} markdown={false} previewHeight={96} className="mt-2.5 text-sm leading-6 text-fg" />
+              {expectedOutputs.length > 0 ? (
+                <div className="mt-4 border-t border-edge-subtle pt-3">
+                  <h3 className="text-xs font-medium text-fg-muted">{copy.expectedOutputs}</h3>
+                  <div className="mt-2"><TextList contentKey={`${taskId}:expectedOutputs`} items={expectedOutputs} empty={copy.noDefinition} /></div>
+                </div>
+              ) : null}
+              {objective && objective !== (detail.task.contract?.objective || detail.task.title) ? (
+                <div className="mt-4 border-t border-edge-subtle pt-3">
+                  <h3 className="text-xs font-medium text-fg-muted">{copy.taskDescription}</h3>
+                  {descriptionEditor}
+                </div>
+              ) : null}
+            </section>
+          ) : (
+            <TaskDetailDisclosure
+              panelId="goal"
+              chevron
+              defaultOpen={false}
+              className="rounded-xl bg-surface-panel px-4 py-3"
+              summaryClassName="cursor-pointer rounded-sm text-xs font-medium text-fg-muted hover:text-fg"
+              title={language === 'zh' ? '任务目标与背景' : 'Task goal & context'}
+            >
+              <div className="mt-3 space-y-3 border-t border-edge-subtle pt-3">
+                <TaskExpandableContent content={detail.task.contract?.objective || detail.task.title} contentKey={`${taskId}:goal`} language={language} markdown={false} previewHeight={96} className="text-sm leading-6 text-fg" />
+                {expectedOutputs.length > 0 ? (
+                  <div>
+                    <h3 className="text-xs font-medium text-fg-muted">{copy.expectedOutputs}</h3>
+                    <div className="mt-1.5"><TextList contentKey={`${taskId}:expectedOutputs`} items={expectedOutputs} empty={copy.noDefinition} /></div>
+                  </div>
+                ) : null}
+                {objective && objective !== (detail.task.contract?.objective || detail.task.title) ? descriptionEditor : null}
+              </div>
+            </TaskDetailDisclosure>
+          )}
+        </section>
+      )}
       </div>
 
       <div
@@ -1085,9 +1247,12 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
         className="hidden w-2 shrink-0 cursor-col-resize touch-none bg-surface-panel outline-none focus-visible:bg-accent-soft lg:block"
       />
 
-      <aside className="flex min-h-[34rem] min-w-0 shrink-0 flex-col bg-surface-panel lg:min-h-0 lg:w-[var(--task-chat-panel-width)]">
+      <aside className={cn('min-w-0 shrink-0 flex-col bg-surface-panel lg:flex lg:min-h-0 lg:w-[var(--task-chat-panel-width)]', mobilePane === 'chat' ? 'flex min-h-0 flex-1' : 'hidden')}>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle px-4 py-3">
-          <h2 className="text-sm font-medium text-fg-muted">{language === 'zh' ? '执行对话' : 'Execution chat'}</h2>
+          <div className="flex items-center gap-2">
+            {mobilePaneSwitcher}
+            <h2 className="hidden text-sm font-medium text-fg-muted lg:block">{language === 'zh' ? '执行对话' : 'Execution chat'}</h2>
+          </div>
           <div className="flex items-center gap-1">
           {linkedSessions.length > 1 ? <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" className="h-8 px-2 text-xs">{language === 'zh' ? `${linkedSessions.length} 段对话` : `${linkedSessions.length} conversations`}</Button></DropdownMenu.Trigger>

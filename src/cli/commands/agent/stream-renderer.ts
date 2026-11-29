@@ -1,11 +1,12 @@
 /**
  * CLI stream renderer for agent events
  *
- * Consumes processDirectStreaming events and renders thinking,
- * tool calls, and response tokens to the terminal in real time.
+ * Consumes processDirectStreaming events and renders human-readable
+ * thinking summaries, Subject-Verb-Object tool steps, and response tokens.
  */
 
 import type { AgentService } from '../../../agent/index.js';
+import { formatCliToolLine } from '../../../agent/messaging/public-tool-status.js';
 import { prependEnvelopeTimestamp } from '../../../channels/envelope-timestamp.js';
 
 /** Styled labels for terminal output */
@@ -13,23 +14,18 @@ const STYLE = {
   dim: '\x1b[2m',
   reset: '\x1b[0m',
   cyan: '\x1b[36m',
-  yellow: '\x1b[33m',
   green: '\x1b[32m',
   red: '\x1b[31m',
-  bold: '\x1b[1m',
   magenta: '\x1b[35m',
 };
 
-function formatToolArgs(args: unknown): string {
-  if (!args || typeof args !== 'object') return '';
-  const entries = Object.entries(args as Record<string, unknown>);
-  if (entries.length === 0) return '';
-  const parts = entries.map(([key, value]) => {
-    const stringValue = typeof value === 'string' ? value : JSON.stringify(value);
-    const truncated = stringValue.length > 80 ? stringValue.slice(0, 77) + '...' : stringValue;
-    return `${key}=${truncated}`;
-  });
-  return parts.join(', ');
+function summarizeThinkingSnippet(raw: string): string {
+  const line = raw
+    .split('\n')
+    .map((part) => part.replace(/^#+\s+|\*\*/g, '').trim())
+    .find((part) => part.length >= 6);
+  if (!line) return '';
+  return line.length > 96 ? `${line.slice(0, 95).trimEnd()}…` : line;
 }
 
 /**
@@ -55,10 +51,35 @@ export async function renderStreamToTerminal(
     { type: 'system', source: 'cli' },
   );
 
+  const showRawThinking = process.env.XOPC_CLI_RAW_THINKING === '1';
+
   let responseText = '';
   let isFirstToken = true;
   let isInThinking = false;
   let hasThinking = false;
+  let thinkingBuffer = '';
+  let thinkingStartedAt: number | null = null;
+  let lastProgress = '';
+  const activeTools = new Map<string, { args: unknown; startedAt: number }>();
+
+  const flushThinkingSummary = () => {
+    if (!isInThinking) return;
+    isInThinking = false;
+    if (showRawThinking) {
+      process.stdout.write('\n');
+    } else {
+      const elapsedSec = thinkingStartedAt != null
+        ? ((Date.now() - thinkingStartedAt) / 1000).toFixed(1)
+        : null;
+      const snippet = summarizeThinkingSnippet(thinkingBuffer);
+      const meta = [snippet, elapsedSec ? `${elapsedSec}s` : ''].filter(Boolean).join(' · ');
+      if (meta) {
+        process.stdout.write(`${STYLE.dim}   ${meta}${STYLE.reset}\n`);
+      }
+    }
+    thinkingBuffer = '';
+    thinkingStartedAt = null;
+  };
 
   for await (const event of stream) {
     switch (event.type) {
@@ -67,20 +88,26 @@ export async function renderStreamToTerminal(
         const status = event.status as string | undefined;
 
         if (status === 'started') {
-          // Thinking phase started
           isInThinking = true;
           hasThinking = true;
-          process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking...${STYLE.reset}\n`);
+          thinkingStartedAt = Date.now();
+          thinkingBuffer = '';
+          process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking…${STYLE.reset}\n`);
           break;
         }
 
         if (content) {
-          if (!hasThinking) {
+          if (!isInThinking) {
             isInThinking = true;
             hasThinking = true;
-            process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking...${STYLE.reset}\n`);
+            thinkingStartedAt = Date.now();
+            thinkingBuffer = '';
+            process.stdout.write(`\n${STYLE.dim}${STYLE.magenta}💭 Thinking…${STYLE.reset}\n`);
           }
-          process.stdout.write(`${STYLE.dim}${content}${STYLE.reset}`);
+          thinkingBuffer += content;
+          if (showRawThinking) {
+            process.stdout.write(`${STYLE.dim}${content}${STYLE.reset}`);
+          }
         }
         break;
       }
@@ -88,30 +115,29 @@ export async function renderStreamToTerminal(
       case 'tool_start': {
         const toolName = event.toolName as string;
         const args = event.args;
+        const toolCallId = (event.toolCallId as string | undefined) ?? toolName;
 
-        // Close thinking section if open
-        if (isInThinking) {
-          isInThinking = false;
-          process.stdout.write('\n');
-        }
+        flushThinkingSummary();
+        activeTools.set(toolCallId, { args, startedAt: Date.now() });
 
-        const argsStr = formatToolArgs(args);
-        process.stdout.write(
-          `\n${STYLE.cyan}🔧 Tool: ${STYLE.bold}${toolName}${STYLE.reset}` +
-          (argsStr ? `${STYLE.dim} (${argsStr})${STYLE.reset}` : '') +
-          '\n',
-        );
+        const line = formatCliToolLine(toolName, args, 'start');
+        process.stdout.write(`${STYLE.cyan}${line}${STYLE.reset}\n`);
         break;
       }
 
       case 'tool_end': {
         const toolName = event.toolName as string;
-        const isError = event.isError as boolean;
+        const isError = Boolean(event.isError);
+        const toolCallId = (event.toolCallId as string | undefined) ?? toolName;
+        const active = activeTools.get(toolCallId);
+        activeTools.delete(toolCallId);
+        const durationMs = active ? Math.max(0, Date.now() - active.startedAt) : undefined;
+        const line = formatCliToolLine(toolName, active?.args, isError ? 'error' : 'done', durationMs);
 
         if (isError) {
-          process.stdout.write(`${STYLE.red}   ✗ ${toolName} failed${STYLE.reset}\n`);
+          process.stdout.write(`${STYLE.red}   ${line}${STYLE.reset}\n`);
         } else {
-          process.stdout.write(`${STYLE.green}   ✓ ${toolName} done${STYLE.reset}\n`);
+          process.stdout.write(`${STYLE.green}   ${line}${STYLE.reset}\n`);
         }
         break;
       }
@@ -120,14 +146,10 @@ export async function renderStreamToTerminal(
         const content = event.content as string;
         if (!content) break;
 
-        // Close thinking section if open
-        if (isInThinking) {
-          isInThinking = false;
-          process.stdout.write('\n');
-        }
+        flushThinkingSummary();
 
         if (isFirstToken) {
-          process.stdout.write('\n🤖: ');
+          process.stdout.write('\n');
           isFirstToken = false;
         }
         process.stdout.write(content);
@@ -136,7 +158,7 @@ export async function renderStreamToTerminal(
       }
 
       case 'message_end': {
-        // Ensure newline after streaming response
+        flushThinkingSummary();
         if (!isFirstToken) {
           process.stdout.write('\n');
         }
@@ -144,7 +166,11 @@ export async function renderStreamToTerminal(
       }
 
       case 'progress': {
-        // Optionally show progress updates (e.g. "Thinking...")
+        const progressMsg = typeof event.message === 'string' ? event.message.trim() : '';
+        if (progressMsg && progressMsg !== lastProgress && isFirstToken) {
+          lastProgress = progressMsg;
+          process.stdout.write(`${STYLE.dim}· ${progressMsg}${STYLE.reset}\n`);
+        }
         break;
       }
 
@@ -153,9 +179,10 @@ export async function renderStreamToTerminal(
     }
   }
 
-  // If no tokens were streamed, print empty line
+  flushThinkingSummary();
+
   if (isFirstToken && !hasThinking) {
-    process.stdout.write('\n🤖: (no response)\n');
+    process.stdout.write('\n(no response)\n');
   }
 
   return responseText;

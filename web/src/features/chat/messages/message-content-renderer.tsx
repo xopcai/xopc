@@ -276,6 +276,7 @@ function renderTextOrImageBlock(
   taskRunId?: string,
   responseRunId?: string,
   immediateFirstCommit?: boolean,
+  isProcessNarration = false,
 ) {
   if (block.type === 'text') {
     if (isUser) {
@@ -293,7 +294,14 @@ function renderTextOrImageBlock(
     }
 
     return (
-      <div key={key} className="assistant-markdown-content markdown-content min-w-0">
+      <div
+        key={key}
+        data-assistant-narration={isProcessNarration ? true : undefined}
+        className={cn(
+          'assistant-markdown-content markdown-content min-w-0',
+          isProcessNarration && 'border-l-2 border-edge-subtle pl-3 text-sm leading-relaxed text-fg-muted',
+        )}
+      >
         <ChatMarkdownView
           content={block.text}
           sourcePartIds={textRunSourceIds(block)}
@@ -400,6 +408,7 @@ export function ChunkedContent({
       );
     } else {
       const imgIdx = b.type === 'image' ? imageOrdinal++ : 0;
+      const isProcessNarration = !isUser && b.type === 'text' && (b.presentation === 'narration' || isProcess(b));
       const el = renderTextOrImageBlock(
         b,
         knownPartRenderKey(b) ?? `block-${i}`,
@@ -418,6 +427,7 @@ export function ChunkedContent({
         taskRunId,
         responseRunId,
         immediateFirstCommit,
+        isProcessNarration,
       );
       if (el) nodes.push(processItems ? (
         <div key={knownPartRenderKey(b) ?? `block-${i}`} data-assistant-process-item={isProcess(b) || undefined}
