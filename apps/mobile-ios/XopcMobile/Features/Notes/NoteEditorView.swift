@@ -417,30 +417,7 @@ extension NoteEditorView {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
-            let rawMime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            let canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mimeType: rawMime, fileName: url.lastPathComponent)
-            if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-               size > (canOptimize ? ImageUploadOptimizer.maxSourceBytes : AttachmentPolicy.maximumBytes)
-            {
-                throw NoteUploadError.tooLarge
-            }
-            let prepared: OptimizedImageUpload
-            if canOptimize {
-                prepared = try ImageUploadOptimizer.optimizeFile(
-                    at: url,
-                    name: url.lastPathComponent,
-                    mimeType: rawMime,
-                    hardMaxBytes: AttachmentPolicy.maximumBytes
-                )
-            } else {
-                prepared = OptimizedImageUpload(
-                    data: try Data(contentsOf: url),
-                    name: url.lastPathComponent,
-                    mimeType: rawMime,
-                    optimized: false
-                )
-            }
-            guard !prepared.data.isEmpty, prepared.data.count <= AttachmentPolicy.maximumBytes else { throw NoteUploadError.tooLarge }
+            let prepared = try NoteAttachmentUpload.prepareFile(at: url)
             stagedAttachments.append(StagedNoteAttachment(
                 name: prepared.name,
                 mimeType: prepared.mimeType,
