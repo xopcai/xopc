@@ -12,29 +12,105 @@ import {
 import type { GatewayService } from '../../service.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
+export type PathMatcher = (path: string) => boolean;
+
 export type AuthenticatedLazyRouteBundle = {
   id: string;
-  match: (path: string) => boolean;
+  samplePaths: readonly string[];
+  match: PathMatcher;
   load: () => Promise<{ register: (authenticated: Hono, deps: AuthenticatedRouteDeps) => void }>;
 };
 
 export type AppLazyRouteBundle = {
   id: string;
   prefixes: readonly string[];
-  match: (path: string) => boolean;
+  samplePaths: readonly string[];
+  match: PathMatcher;
   load: () => Promise<{
     registerOnApp: (app: Hono, service: GatewayService) => void;
   }>;
 };
 
-function startsWithAny(path: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Matches only exact pathname strings. */
+export function exactPaths(...paths: readonly string[]): PathMatcher {
+  const exactSet = new Set(paths);
+  return (path) => exactSet.has(path);
+}
+
+/** Matches any path equal to `prefix` or starting with `${prefix}/` (segment-boundary safe). */
+export function prefixPaths(...prefixes: readonly string[]): PathMatcher {
+  return (path) => prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+/**
+ * Matches `<basePrefix>/<single-segment>/<subpath>` for any declared subpath.
+ * Example: `resourceSubpaths('/api/sessions', ['input-control', 'handoff'])`.
+ */
+export function resourceSubpaths(
+  basePrefix: string,
+  subpaths: readonly string[],
+): PathMatcher {
+  const escapedBase = escapeRegexLiteral(basePrefix.replace(/\/+$/, ''));
+  const escapedSubpaths = subpaths.map((sub) =>
+    sub.split('/').map(escapeRegexLiteral).join('\\/'),
+  );
+  const pattern = new RegExp(`^${escapedBase}\\/[^/]+\\/(?:${escapedSubpaths.join('|')})$`);
+  return (path) => pattern.test(path);
+}
+
+/**
+ * Matches `<basePrefix>/<single-segment>/<subpath>` and any nested path beneath it.
+ * Example: `resourcePrefixSubpaths('/api/notes', ['hosted-publications'])`.
+ */
+export function resourcePrefixSubpaths(
+  basePrefix: string,
+  subpaths: readonly string[],
+): PathMatcher {
+  const escapedBase = escapeRegexLiteral(basePrefix.replace(/\/+$/, ''));
+  const escapedSubpaths = subpaths.map((sub) =>
+    sub.split('/').map(escapeRegexLiteral).join('\\/'),
+  );
+  const pattern = new RegExp(
+    `^${escapedBase}\\/[^/]+\\/(?:${escapedSubpaths.join('|')})(?:\\/.*)?$`,
+  );
+  return (path) => pattern.test(path);
+}
+
+/**
+ * Compiles Hono-style parameterized route templates (`:param` matches `[^/]+`).
+ */
+export function routeTemplates(...templates: readonly string[]): PathMatcher {
+  const compiled = templates.map((template) => {
+    const regexBody = template
+      .split('/')
+      .map((segment) =>
+        segment.startsWith(':') ? '[^/]+' : escapeRegexLiteral(segment),
+      )
+      .join('\\/');
+    return new RegExp(`^${regexBody}$`);
+  });
+  return (path) => compiled.some((re) => re.test(path));
+}
+
+/** Combines multiple path matchers with logical OR. */
+export function anyOfMatchers(...matchers: readonly PathMatcher[]): PathMatcher {
+  return (path) => matchers.some((matcher) => matcher(path));
+}
+
+/** Matches `include` unless `exclude` also matches. */
+export function excludePaths(include: PathMatcher, exclude: PathMatcher): PathMatcher {
+  return (path) => include(path) && !exclude(path);
 }
 
 export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBundle[] = [
   {
     id: 'task-retry',
-    match: path => /^\/api\/tasks\/[^/]+\/retry$/.test(path),
+    samplePaths: ['/api/tasks/task-id/retry'],
+    match: resourceSubpaths('/api/tasks', ['retry']),
     load: async () => {
       const { registerTaskRetryRoutes } = await import('./task-retry.js');
       return { register: registerTaskRetryRoutes };
@@ -42,7 +118,23 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'space',
-    match: path => /^\/api\/spaces\/(?:items(?:\/[^/]+(?:\/(?:restore|purge|workbook(?:-actions)?|versions(?:\/[^/]+\/content)?))?)?|(?:artifacts|deliveries)\/[^/]+)$/.test(path),
+    samplePaths: [
+      '/api/spaces/items',
+      '/api/spaces/items/item-1/versions/ver-1/content',
+      '/api/spaces/artifacts/media-1',
+    ],
+    match: routeTemplates(
+      '/api/spaces/items',
+      '/api/spaces/items/:itemId',
+      '/api/spaces/items/:itemId/restore',
+      '/api/spaces/items/:itemId/purge',
+      '/api/spaces/items/:itemId/workbook',
+      '/api/spaces/items/:itemId/workbook-actions',
+      '/api/spaces/items/:itemId/versions',
+      '/api/spaces/items/:itemId/versions/:versionId/content',
+      '/api/spaces/artifacts/:artifactId',
+      '/api/spaces/deliveries/:deliveryId',
+    ),
     load: async () => {
       const { registerSpaceRoutes } = await import('./space.js');
       return { register: registerSpaceRoutes };
@@ -50,7 +142,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'user-avatar',
-    match: path => path === '/api/user-context/avatar',
+    samplePaths: ['/api/user-context/avatar'],
+    match: exactPaths('/api/user-context/avatar'),
     load: async () => {
       const { registerUserAvatarRoutes } = await import('./user-avatar.js');
       return { register: registerUserAvatarRoutes };
@@ -58,10 +151,23 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'self-config',
-    match: path => path === '/api/self-config/inspect'
-      || path === '/api/self-config/changes'
-      || /^\/api\/self-config\/changes\/[^/]+\/rollback$/.test(path)
-      || /^\/api\/setup\/(?:models|web_search|voice|channels|computer)$/.test(path),
+    samplePaths: [
+      '/api/self-config/inspect',
+      '/api/self-config/changes/chg-1/rollback',
+      '/api/setup/models',
+    ],
+    match: anyOfMatchers(
+      exactPaths(
+        '/api/self-config/inspect',
+        '/api/self-config/changes',
+        '/api/setup/models',
+        '/api/setup/web_search',
+        '/api/setup/voice',
+        '/api/setup/channels',
+        '/api/setup/computer',
+      ),
+      resourceSubpaths('/api/self-config/changes', ['rollback']),
+    ),
     load: async () => {
       const { registerSelfConfigRoutes } = await import('./self-config.js');
       return { register: registerSelfConfigRoutes };
@@ -69,7 +175,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'location-sharing',
-    match: path => /^\/api\/user-context\/environment\/location-shares(?:\/[^/]+(?:\/samples)?)?$/.test(path),
+    samplePaths: [
+      '/api/user-context/environment/location-shares',
+      '/api/user-context/environment/location-shares/share-1/samples',
+    ],
+    match: routeTemplates(
+      '/api/user-context/environment/location-shares',
+      '/api/user-context/environment/location-shares/:id',
+      '/api/user-context/environment/location-shares/:id/samples',
+    ),
     load: async () => {
       const { registerLocationSharingRoutes } = await import('./location-sharing.js');
       return { register: registerLocationSharingRoutes };
@@ -77,7 +191,17 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'endpoint-environment',
-    match: path => /^\/api\/user-context\/environment(?:\/(?:reports|heartbeats|endpoints\/[^/]+))?$/.test(path),
+    samplePaths: [
+      '/api/user-context/environment',
+      '/api/user-context/environment/reports',
+      '/api/user-context/environment/endpoints/phone',
+    ],
+    match: routeTemplates(
+      '/api/user-context/environment',
+      '/api/user-context/environment/reports',
+      '/api/user-context/environment/heartbeats',
+      '/api/user-context/environment/endpoints/:endpointId',
+    ),
     load: async () => {
       const { registerEndpointEnvironmentRoutes } = await import('./endpoint-environment.js');
       return { register: registerEndpointEnvironmentRoutes };
@@ -85,7 +209,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'phone',
-    match: path => startsWithAny(path, ['/api/phone']),
+    samplePaths: ['/api/phone/devices', '/api/phone/setup'],
+    match: prefixPaths('/api/phone'),
     load: async () => {
       const { registerPhoneRoutes } = await import('./phone.js');
       return { register: registerPhoneRoutes };
@@ -93,7 +218,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'session-input-control',
-    match: path => /^\/api\/sessions\/[^/]+\/input-control$/.test(path),
+    samplePaths: ['/api/sessions/session-1/input-control'],
+    match: resourceSubpaths('/api/sessions', ['input-control']),
     load: async () => {
       const { registerSessionInputControlRoutes } = await import('./session-input-control.js');
       return { register: registerSessionInputControlRoutes };
@@ -101,7 +227,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'session-handoff',
-    match: path => /^\/api\/sessions\/[^/]+\/handoff$/.test(path),
+    samplePaths: ['/api/sessions/session-1/handoff'],
+    match: resourceSubpaths('/api/sessions', ['handoff']),
     load: async () => {
       const { registerSessionHandoffRoutes } = await import('./session-handoff.js');
       return { register: registerSessionHandoffRoutes };
@@ -109,8 +236,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'secret-requests',
-    match: path => /^\/api\/sessions\/[^/]+\/secret-requests$/.test(path)
-      || /^\/api\/secret-requests\/[^/]+\/responses$/.test(path),
+    samplePaths: [
+      '/api/sessions/session-1/secret-requests',
+      '/api/secret-requests/req-1/responses',
+    ],
+    match: anyOfMatchers(
+      resourceSubpaths('/api/sessions', ['secret-requests']),
+      resourceSubpaths('/api/secret-requests', ['responses']),
+    ),
     load: async () => {
       const { registerSecretRequestRoutes } = await import('./secret-requests.js');
       return { register: registerSecretRequestRoutes };
@@ -118,7 +251,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'next-turn-suggestions',
-    match: path => /^\/api\/sessions\/[^/]+\/(?:next-turn-suggestion|next-turn-suggestion-feedback)$/.test(path),
+    samplePaths: [
+      '/api/sessions/session-1/next-turn-suggestion',
+      '/api/sessions/session-1/next-turn-suggestion-feedback',
+    ],
+    match: resourceSubpaths('/api/sessions', [
+      'next-turn-suggestion',
+      'next-turn-suggestion-feedback',
+    ]),
     load: async () => {
       const { registerNextTurnSuggestionRoutes } = await import('./next-turn-suggestions.js');
       return { register: registerNextTurnSuggestionRoutes };
@@ -126,7 +266,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'personal-agent',
-    match: path => startsWithAny(path, ['/api/personal-agent']),
+    samplePaths: ['/api/personal-agent', '/api/personal-agent/profile'],
+    match: prefixPaths('/api/personal-agent'),
     load: async () => {
       const { registerPersonalAgentRoutes } = await import('./personal-agent.js');
       return { register: registerPersonalAgentRoutes };
@@ -134,12 +275,19 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'proactive',
-    match: path => path === '/api/proactive/inbox'
-      || /^\/api\/proactive\/inbox\/[^/]+\/act$/.test(path)
-      || path === '/api/proactive/digests'
-      || path === '/api/proactive/digests/flush'
-      || path === '/api/proactive/subscriptions'
-      || /^\/api\/proactive\/subscriptions\/[^/]+$/.test(path),
+    samplePaths: [
+      '/api/proactive/inbox',
+      '/api/proactive/inbox/item-1/act',
+      '/api/proactive/subscriptions/sub-1',
+    ],
+    match: routeTemplates(
+      '/api/proactive/inbox',
+      '/api/proactive/inbox/:itemId/act',
+      '/api/proactive/digests',
+      '/api/proactive/digests/flush',
+      '/api/proactive/subscriptions',
+      '/api/proactive/subscriptions/:subscriptionId',
+    ),
     load: async () => {
       const { registerProactiveRoutes } = await import('./proactive.js');
       return { register: registerProactiveRoutes };
@@ -147,8 +295,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'agent-plugins',
-    match: path => path === '/api/extensions/inspect' || path === '/api/extensions/install'
-      || startsWithAny(path, ['/api/extensions/agent-plugins']),
+    samplePaths: [
+      '/api/extensions/inspect',
+      '/api/extensions/install',
+      '/api/extensions/agent-plugins/demo',
+    ],
+    match: anyOfMatchers(
+      exactPaths('/api/extensions/inspect', '/api/extensions/install'),
+      prefixPaths('/api/extensions/agent-plugins'),
+    ),
     load: async () => {
       const { registerAgentPluginRoutes } = await import('./agent-plugins.js');
       return { register: registerAgentPluginRoutes };
@@ -156,7 +311,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'local-app-development',
-    match: path => /^\/api\/local-apps\/[^/]+\/development-conversation$/.test(path),
+    samplePaths: ['/api/local-apps/app-1/development-conversation'],
+    match: resourceSubpaths('/api/local-apps', ['development-conversation']),
     load: async () => {
       const { registerLocalAppDevelopmentRoutes } = await import('./local-app-development.js');
       return { register: registerLocalAppDevelopmentRoutes };
@@ -164,7 +320,16 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'local-app-capabilities',
-    match: path => /^\/api\/local-app-capabilities\/[^/]+(?:\/[^/]+\/invocations|\/runs\/[^/]+\/events)?$/.test(path),
+    samplePaths: [
+      '/api/local-app-capabilities/catalog',
+      '/api/local-app-capabilities/app-1/xopc.notes.get/invocations',
+      '/api/local-app-capabilities/app-1/runs/run-1/events',
+    ],
+    match: routeTemplates(
+      '/api/local-app-capabilities/:appId',
+      '/api/local-app-capabilities/:appId/:operationId/invocations',
+      '/api/local-app-capabilities/:appId/runs/:runId/events',
+    ),
     load: async () => {
       const { registerLocalAppCapabilityRoutes } = await import('./local-app-capabilities.js');
       return { register: registerLocalAppCapabilityRoutes };
@@ -172,7 +337,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'local-app-previews',
-    match: path => /^\/api\/local-app-previews\/(?:[^/]+\/sessions|sessions\/[^/]+(?:\/requests)?)$/.test(path),
+    samplePaths: [
+      '/api/local-app-previews/app-1/sessions',
+      '/api/local-app-previews/sessions/lease-1/requests',
+    ],
+    match: routeTemplates(
+      '/api/local-app-previews/:appId/sessions',
+      '/api/local-app-previews/sessions/:leaseId',
+      '/api/local-app-previews/sessions/:leaseId/requests',
+    ),
     load: async () => {
       const { registerLocalAppPreviewRoutes } = await import('./local-app-previews.js');
       return { register: registerLocalAppPreviewRoutes };
@@ -180,7 +353,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'mcp-bridge',
-    match: path => path === MCP_BRIDGE_PATH,
+    samplePaths: [MCP_BRIDGE_PATH],
+    match: exactPaths(MCP_BRIDGE_PATH),
     load: async () => {
       const { registerMcpBridgeRoutes } = await import('./mcp-bridge.js');
       return { register: registerMcpBridgeRoutes };
@@ -188,14 +362,21 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'mcp-server-admin',
-    match: path => path === '/api/mcp-server/overview'
-      || path === '/api/mcp-server/config'
-      || path === '/api/mcp-server/audit'
-      || path === '/api/mcp-server/grants/local'
-      || /^\/api\/mcp-server\/grants\/local\/[^/]+$/.test(path)
-      || path === '/api/mcp-server/grants/remote'
-      || /^\/api\/mcp-server\/grants\/remote\/[^/]+$/.test(path)
-      || /^\/api\/mcp-server\/oauth-clients\/[^/]+$/.test(path),
+    samplePaths: [
+      '/api/mcp-server/overview',
+      '/api/mcp-server/grants/local/conn-1',
+      '/api/mcp-server/oauth-clients/client-1',
+    ],
+    match: routeTemplates(
+      '/api/mcp-server/overview',
+      '/api/mcp-server/config',
+      '/api/mcp-server/audit',
+      '/api/mcp-server/grants/local',
+      '/api/mcp-server/grants/local/:id',
+      '/api/mcp-server/grants/remote',
+      '/api/mcp-server/grants/remote/:id',
+      '/api/mcp-server/oauth-clients/:id',
+    ),
     load: async () => {
       const { registerMcpServerAdminRoutes } = await import('./mcp-server-admin.js');
       return { register: registerMcpServerAdminRoutes };
@@ -203,7 +384,11 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'capability-operations',
-    match: path => startsWithAny(path, ['/api/capabilities/operations']),
+    samplePaths: [
+      '/api/capabilities/operations',
+      '/api/capabilities/operations/xopc.notes.get/invocations',
+    ],
+    match: prefixPaths('/api/capabilities/operations'),
     load: async () => {
       const { registerCapabilityOperationRoutes } = await import('./capability-operations.js');
       return { register: registerCapabilityOperationRoutes };
@@ -211,8 +396,27 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'desktop-host',
-    match: path => path === '/api/desktop-host/compatibility' || path === '/api/desktop-host/pairing-setups' || path === '/api/desktop-host/status'
-      || ['/api/desktop-host/observation', '/api/desktop-host/screen', '/api/desktop-host/execution', '/api/desktop-host/operations'].includes(path) || /^\/api\/desktop-host\/operations\/[^/]+(?:\/review)?$/.test(path) || /^\/api\/desktop-host\/devices\/[^/]+\/(?:observation|screen|execution)$/.test(path),
+    samplePaths: [
+      '/api/desktop-host/status',
+      '/api/desktop-host/operations/op-1/review',
+      '/api/desktop-host/devices/device-1/screen',
+    ],
+    match: anyOfMatchers(
+      exactPaths(
+        '/api/desktop-host/compatibility',
+        '/api/desktop-host/pairing-setups',
+        '/api/desktop-host/status',
+        '/api/desktop-host/observation',
+        '/api/desktop-host/screen',
+        '/api/desktop-host/execution',
+        '/api/desktop-host/operations',
+      ),
+      routeTemplates(
+        '/api/desktop-host/operations/:operationId',
+        '/api/desktop-host/operations/:operationId/review',
+      ),
+      resourceSubpaths('/api/desktop-host/devices', ['observation', 'screen', 'execution']),
+    ),
     load: async () => {
       const { registerDesktopHostRoutes } = await import('./desktop-host.js');
       return { register: registerDesktopHostRoutes };
@@ -220,7 +424,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-authorizations',
-    match: path => /^\/api\/endpoint-tools\/target-authorizations(?:\/[^/]+)?$/.test(path),
+    samplePaths: [
+      '/api/endpoint-tools/target-authorizations',
+      '/api/endpoint-tools/target-authorizations/grant-1',
+    ],
+    match: routeTemplates(
+      '/api/endpoint-tools/target-authorizations',
+      '/api/endpoint-tools/target-authorizations/:id',
+    ),
     load: async () => {
       const { registerDeviceAuthorizationRoutes } = await import('./device-authorizations.js');
       return { register: registerDeviceAuthorizationRoutes };
@@ -228,7 +439,11 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-settings',
-    match: path => /^\/api\/endpoint-tools\/devices\/[^/]+$/.test(path) && path !== '/api/endpoint-tools/devices/revoke',
+    samplePaths: ['/api/endpoint-tools/devices/phone-1'],
+    match: excludePaths(
+      routeTemplates('/api/endpoint-tools/devices/:deviceId'),
+      exactPaths('/api/endpoint-tools/devices/revoke'),
+    ),
     load: async () => {
       const { registerDeviceSettingsRoutes } = await import('./endpoint-tools.js');
       return { register: registerDeviceSettingsRoutes };
@@ -236,7 +451,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-hosts',
-    match: path => path === '/api/endpoint-tools/hosts/enrollment',
+    samplePaths: ['/api/endpoint-tools/hosts/enrollment'],
+    match: exactPaths('/api/endpoint-tools/hosts/enrollment'),
     load: async () => {
       const { registerDeviceHostRoutes } = await import('./device-hosts.js');
       return { register: registerDeviceHostRoutes };
@@ -244,7 +460,16 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-connections',
-    match: path => /^\/api\/endpoint-tools\/device-connections(?:\/(?:folders|chat|capabilities))?$/.test(path),
+    samplePaths: [
+      '/api/endpoint-tools/device-connections',
+      '/api/endpoint-tools/device-connections/capabilities',
+    ],
+    match: exactPaths(
+      '/api/endpoint-tools/device-connections',
+      '/api/endpoint-tools/device-connections/folders',
+      '/api/endpoint-tools/device-connections/chat',
+      '/api/endpoint-tools/device-connections/capabilities',
+    ),
     load: async () => {
       const { registerDeviceConnectionRoutes } = await import('./device-connections.js');
       return { register: registerDeviceConnectionRoutes };
@@ -252,7 +477,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-targets',
-    match: path => /^\/api\/endpoint-tools\/targets\/[^/]+$/.test(path),
+    samplePaths: ['/api/endpoint-tools/targets/target-1'],
+    match: routeTemplates('/api/endpoint-tools/targets/:targetId'),
     load: async () => {
       const { registerDeviceTargetRoutes } = await import('./device-targets.js');
       return { register: registerDeviceTargetRoutes };
@@ -260,7 +486,21 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'device-providers',
-    match: path => /^\/api\/endpoint-tools\/(?:providers(?:\/admission)?|(?:provider-operations|interactions)\/[^/]+|(?:artifact-transfers|delegations)(?:\/[^/]+)?|invocations\/[^/]+\/artifact)$/.test(path),
+    samplePaths: [
+      '/api/endpoint-tools/providers',
+      '/api/endpoint-tools/invocations/inv-1/artifact',
+    ],
+    match: routeTemplates(
+      '/api/endpoint-tools/providers',
+      '/api/endpoint-tools/providers/admission',
+      '/api/endpoint-tools/provider-operations/:id',
+      '/api/endpoint-tools/interactions/:id',
+      '/api/endpoint-tools/artifact-transfers',
+      '/api/endpoint-tools/artifact-transfers/:id',
+      '/api/endpoint-tools/delegations',
+      '/api/endpoint-tools/delegations/:id',
+      '/api/endpoint-tools/invocations/:id/artifact',
+    ),
     load: async () => {
       const { registerDeviceProviderRoutes } = await import('./device-providers.js');
       return { register: registerDeviceProviderRoutes };
@@ -268,7 +508,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'endpoint-compatibility',
-    match: (path) => path === '/api/endpoint-tools/compatibility',
+    samplePaths: ['/api/endpoint-tools/compatibility'],
+    match: exactPaths('/api/endpoint-tools/compatibility'),
     load: async () => {
       const { registerEndpointCompatibilityRoutes } = await import('./endpoint-compatibility.js');
       return { register: registerEndpointCompatibilityRoutes };
@@ -276,6 +517,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'endpoint-artifact-grants',
+    samplePaths: [`/api/endpoint-tools/artifacts/${'a'.repeat(64)}/download-grant`],
     match: (path) => /^\/api\/endpoint-tools\/artifacts\/[a-f0-9]{64}\/download-grant$/i.test(path),
     load: async () => {
       const { registerAuthenticatedEndpointArtifactRoutes } = await import('./endpoint-artifacts.js');
@@ -284,7 +526,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'imports',
-    match: (path) => startsWithAny(path, ['/api/imports']),
+    samplePaths: ['/api/imports/sources', '/api/imports/runs'],
+    match: prefixPaths('/api/imports'),
     load: async () => {
       const { registerImportRoutes } = await import('./imports.js');
       return { register: registerImportRoutes };
@@ -292,7 +535,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'project-understanding',
-    match: (path) => /^\/api\/projects\/[^/]+\/understanding$/.test(path),
+    samplePaths: ['/api/projects/project-1/understanding'],
+    match: resourceSubpaths('/api/projects', ['understanding']),
     load: async () => {
       const { registerProjectUnderstandingRoutes } = await import('./project-understanding.js');
       return { register: registerProjectUnderstandingRoutes };
@@ -300,7 +544,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser-session',
-    match: (path) => path === '/api/browser-session',
+    samplePaths: ['/api/browser-session'],
+    match: exactPaths('/api/browser-session'),
     load: async () => {
       const { registerBrowserSessionRoutes } = await import('./browser-session.js');
       return { register: registerBrowserSessionRoutes };
@@ -308,7 +553,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'runtime-tools',
-    match: (path) => startsWithAny(path, ['/api/runtime-tools']),
+    samplePaths: ['/api/runtime-tools/phone-dependencies'],
+    match: prefixPaths('/api/runtime-tools'),
     load: async () => {
       const { registerRuntimeToolsRoutes } = await import('./runtime-tools.js');
       return { register: registerRuntimeToolsRoutes };
@@ -316,8 +562,18 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'music-generation',
-    match: (path) => /^\/api\/music-generation\/settings(?:\/credentials\/[^/]+)?$/.test(path)
-      || /^\/api\/music-generation\/sessions\/[^/]+\/jobs(?:\/[0-9a-f]{64}\/audio)?$/.test(path),
+    samplePaths: [
+      '/api/music-generation/settings',
+      `/api/music-generation/sessions/session-1/jobs/${'a'.repeat(64)}/audio`,
+    ],
+    match: anyOfMatchers(
+      routeTemplates(
+        '/api/music-generation/settings',
+        '/api/music-generation/settings/credentials/:providerId',
+        '/api/music-generation/sessions/:sessionId/jobs',
+      ),
+      (path) => /^\/api\/music-generation\/sessions\/[^/]+\/jobs\/[0-9a-f]{64}\/audio$/.test(path),
+    ),
     load: async () => {
       const { registerMusicGenerationRoutes } = await import('./music-generation.js');
       return { register: registerMusicGenerationRoutes };
@@ -325,7 +581,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'image-generation-jobs',
-    match: (path) => /^\/api\/image-generation\/sessions\/[^/]+\/jobs(?:\/[0-9a-f]{64}\/images\/[0-9]+)?$/.test(path),
+    samplePaths: [
+      '/api/image-generation/sessions/session-1/jobs',
+      `/api/image-generation/sessions/session-1/jobs/${'b'.repeat(64)}/images/0`,
+    ],
+    match: anyOfMatchers(
+      resourceSubpaths('/api/image-generation/sessions', ['jobs']),
+      (path) => /^\/api\/image-generation\/sessions\/[^/]+\/jobs\/[0-9a-f]{64}\/images\/[0-9]+$/.test(path),
+    ),
     load: async () => {
       const { registerImageGenerationRoutes } = await import('./image-generation.js');
       return { register: registerImageGenerationRoutes };
@@ -333,7 +596,16 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'video-generation',
-    match: (path) => path === '/api/video-generation/settings' || /^\/api\/video-generation\/sessions\/[^/]+\/jobs(?:\/confirm-draft|\/[^/]+\/video)?$/.test(path),
+    samplePaths: [
+      '/api/video-generation/settings',
+      '/api/video-generation/sessions/session-1/jobs/job-1/video',
+    ],
+    match: routeTemplates(
+      '/api/video-generation/settings',
+      '/api/video-generation/sessions/:sessionId/jobs',
+      '/api/video-generation/sessions/:sessionId/jobs/confirm-draft',
+      '/api/video-generation/sessions/:sessionId/jobs/:jobId/video',
+    ),
     load: async () => {
       const { registerVideoGenerationRoutes } = await import('./video-generation.js');
       return { register: registerVideoGenerationRoutes };
@@ -341,7 +613,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'media',
-    match: (path) => startsWithAny(path, ['/api/media']),
+    samplePaths: ['/api/media/playback-ticket'],
+    match: prefixPaths('/api/media'),
     load: async () => {
       const { registerMediaRoutes } = await import('./media.js');
       return { register: registerMediaRoutes };
@@ -349,16 +622,17 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'files',
-    match: (path) => startsWithAny(path, ['/api/files']),
+    samplePaths: ['/api/files/file-id/versions'],
+    match: prefixPaths('/api/files'),
     load: async () => {
       const { registerFilesRoutes } = await import('./files.js');
       return { register: registerFilesRoutes };
     },
   },
-
   {
     id: 'host-fs',
-    match: (path) => startsWithAny(path, ['/api/host/fs']),
+    samplePaths: ['/api/host/fs/list'],
+    match: prefixPaths('/api/host/fs'),
     load: async () => {
       const { registerHostFsRoutes } = await import('./host-fs.js');
       return { register: registerHostFsRoutes };
@@ -366,7 +640,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'channels',
-    match: (path) => startsWithAny(path, ['/api/channels']),
+    samplePaths: ['/api/channels/catalog', '/api/channels/telegram/pairing'],
+    match: prefixPaths('/api/channels'),
     load: async () => {
       const { registerChannelRoutes } = await import('./channels.js');
       return { register: registerChannelRoutes };
@@ -374,8 +649,14 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser-install',
-    match: (path) => path === '/api/browser/playwright/install/stream'
-      || path === '/api/browser/playwright/install/cancel',
+    samplePaths: [
+      '/api/browser/playwright/install/stream',
+      '/api/browser/playwright/install/cancel',
+    ],
+    match: exactPaths(
+      '/api/browser/playwright/install/stream',
+      '/api/browser/playwright/install/cancel',
+    ),
     load: async () => {
       const { registerBrowserInstallRoutes } = await import('./browser-install.js');
       return { register: registerBrowserInstallRoutes };
@@ -383,7 +664,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser-setup',
-    match: path => path === '/api/browser/setup',
+    samplePaths: ['/api/browser/setup'],
+    match: exactPaths('/api/browser/setup'),
     load: async () => {
       const { registerBrowserSetupRoutes } = await import('./browser-setup.js');
       return { register: registerBrowserSetupRoutes };
@@ -391,9 +673,10 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'browser',
-    // `browser-install` above already matched the SSE install streams; this
-    // catches browser control and live preview availability.
-    match: (path) => startsWithAny(path, ['/api/browser']),
+    samplePaths: ['/api/browser/status', '/api/browser/tabs'],
+    // `browser-install` and `browser-setup` above already matched their specialized paths;
+    // this catches browser control and live preview availability.
+    match: prefixPaths('/api/browser'),
     load: async () => {
       const { registerBrowserRoutes } = await import('./browser.js');
       return { register: registerBrowserRoutes };
@@ -401,15 +684,19 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'config',
-    match: (path) =>
-      startsWithAny(path, [
-        '/api/config',
-        // Secret reveal handlers live in config routes but use /api/gateway and
-        // /api/tools paths; without these prefixes the extension-gateway bundle
-        // matches first and returns 404 (no handler for multi-segment paths).
-        '/api/gateway/reveal-auth-secret',
-        '/api/tools/web/reveal-search-api-key',
-      ]),
+    samplePaths: [
+      '/api/config',
+      '/api/gateway/reveal-auth-secret',
+      '/api/tools/web/reveal-search-api-key',
+    ],
+    match: prefixPaths(
+      '/api/config',
+      // Secret reveal handlers live in config routes but use /api/gateway and
+      // /api/tools paths; without these prefixes the extension-gateway bundle
+      // matches first and returns 404 (no handler for multi-segment paths).
+      '/api/gateway/reveal-auth-secret',
+      '/api/tools/web/reveal-search-api-key',
+    ),
     load: async () => {
       const { registerConfigRoutes } = await import('./config.js');
       return { register: registerConfigRoutes };
@@ -417,7 +704,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'doctor',
-    match: (path) => startsWithAny(path, ['/api/doctor', '/api/migrations']),
+    samplePaths: ['/api/doctor', '/api/migrations'],
+    match: prefixPaths('/api/doctor', '/api/migrations'),
     load: async () => {
       const { registerDoctorRoutes } = await import('./doctor.js');
       const { registerMigrationRoutes } = await import('./migrations.js');
@@ -431,7 +719,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'support',
-    match: (path) => startsWithAny(path, ['/api/support']),
+    samplePaths: ['/api/support/report'],
+    match: prefixPaths('/api/support'),
     load: async () => {
       const { registerSupportRoutes } = await import('./support.js');
       return { register: registerSupportRoutes };
@@ -439,9 +728,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'image-generation',
-    match: (path) =>
-      startsWithAny(path, ['/api/image-generation']) ||
-      /^\/api\/agents\/[^/]+\/image-generation(?:\/setup)?$/.test(path),
+    samplePaths: [
+      '/api/image-generation/catalog',
+      '/api/agents/main/image-generation',
+      '/api/agents/main/image-generation/setup',
+    ],
+    match: anyOfMatchers(
+      prefixPaths('/api/image-generation'),
+      resourceSubpaths('/api/agents', ['image-generation', 'image-generation/setup']),
+    ),
     load: async () => {
       const { registerModelsRoutes } = await import('./models.js');
       return { register: registerModelsRoutes };
@@ -449,7 +744,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'agents',
-    match: (path) => startsWithAny(path, ['/api/agents', '/api/voice/models']),
+    samplePaths: ['/api/agents', '/api/agents/external-runtimes', '/api/voice/models'],
+    match: prefixPaths('/api/agents', '/api/voice/models'),
     load: async () => {
       const { registerAgentsRoutes } = await import('./agents.js');
       return { register: registerAgentsRoutes };
@@ -457,7 +753,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'global-defaults',
-    match: (path) => startsWithAny(path, ['/api/global-defaults']),
+    samplePaths: ['/api/global-defaults'],
+    match: prefixPaths('/api/global-defaults'),
     load: async () => {
       const { registerGlobalDefaultsRoutes } = await import('./global-defaults.js');
       return { register: registerGlobalDefaultsRoutes };
@@ -465,13 +762,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'auth-registry-extensions',
-    match: (path) =>
-      startsWithAny(path, [
-        '/api/auth',
-        '/api/registry',
-        '/api/extensions',
-        '/api/marketplace',
-      ]),
+    samplePaths: ['/api/auth', '/api/registry', '/api/extensions', '/api/marketplace'],
+    match: prefixPaths('/api/auth', '/api/registry', '/api/extensions', '/api/marketplace'),
     load: async () => {
       const { registerAuthRegistryExtensionsRoutes } = await import('./auth-registry-extensions.js');
       return { register: registerAuthRegistryExtensionsRoutes };
@@ -479,7 +771,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'mobile-model-settings',
-    match: path => path === '/api/mobile/model-settings',
+    samplePaths: ['/api/mobile/model-settings'],
+    match: exactPaths('/api/mobile/model-settings'),
     load: async () => {
       const { registerMobileModelSettingsRoutes } = await import('./mobile-model-settings.js');
       return { register: registerMobileModelSettingsRoutes };
@@ -487,9 +780,19 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'models',
+    samplePaths: [
+      '/api/models',
+      '/api/models-json',
+      '/api/providers/meta',
+      '/api/capabilities/readiness',
+    ],
     // Includes /api/models/setup/:providerId and its preview/apply actions.
-    match: (path) =>
-      startsWithAny(path, ['/api/models', '/api/models-json', '/api/providers', '/api/capabilities/readiness']),
+    match: prefixPaths(
+      '/api/models',
+      '/api/models-json',
+      '/api/providers',
+      '/api/capabilities/readiness',
+    ),
     load: async () => {
       const { registerModelsRoutes } = await import('./models.js');
       return { register: registerModelsRoutes };
@@ -497,7 +800,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'ai-assist',
-    match: (path) => startsWithAny(path, ['/api/ai']),
+    samplePaths: ['/api/ai/assist'],
+    match: prefixPaths('/api/ai'),
     load: async () => {
       const { registerAiAssistRoutes } = await import('./ai-assist.js');
       return { register: registerAiAssistRoutes };
@@ -505,15 +809,22 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'commands-skills',
-    match: (path) =>
-      startsWithAny(path, [
-        '/api/commands',
-        '/api/review',
-        '/api/skills',
-        '/api/chat/skills',
-        '/api/chat/workspace-trust',
-        '/api/chat/capabilities',
-      ]),
+    samplePaths: [
+      '/api/commands',
+      '/api/review/context',
+      '/api/skills',
+      '/api/chat/skills',
+      '/api/chat/workspace-trust',
+      '/api/chat/capabilities',
+    ],
+    match: prefixPaths(
+      '/api/commands',
+      '/api/review',
+      '/api/skills',
+      '/api/chat/skills',
+      '/api/chat/workspace-trust',
+      '/api/chat/capabilities',
+    ),
     load: async () => {
       const { registerCommandsSkillsRoutes } = await import('./commands-skills.js');
       return { register: registerCommandsSkillsRoutes };
@@ -521,7 +832,18 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'automations',
-    match: (path) => startsWithAny(path, ['/api/automations', '/api/automation-runs', '/api/automation-events', '/api/automation-deliveries']),
+    samplePaths: [
+      '/api/automations',
+      '/api/automation-runs',
+      '/api/automation-events',
+      '/api/automation-deliveries',
+    ],
+    match: prefixPaths(
+      '/api/automations',
+      '/api/automation-runs',
+      '/api/automation-events',
+      '/api/automation-deliveries',
+    ),
     load: async () => {
       const { registerAutomationRoutes } = await import('../../../automations/api/routes.js');
       return { register: registerAutomationRoutes };
@@ -529,7 +851,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'discussions',
-    match: (path) => path === '/api/discussions' || path.startsWith('/api/discussions/') || path === '/api/discussion-capture/settings' || path === '/api/discussion-capture/preflight',
+    samplePaths: [
+      '/api/discussions',
+      '/api/discussion-capture/settings',
+      '/api/discussion-capture/preflight',
+    ],
+    match: anyOfMatchers(
+      prefixPaths('/api/discussions'),
+      exactPaths('/api/discussion-capture/settings', '/api/discussion-capture/preflight'),
+    ),
     load: async () => {
       const { registerDiscussionRoutes } = await import('./discussions.js');
       return { register: registerDiscussionRoutes };
@@ -537,9 +867,11 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'notes',
-    match: (path) =>
-      startsWithAny(path, ['/api/notes'])
-      && !/^\/api\/notes\/[^/]+\/hosted-publications(?:\/.*)?$/.test(path),
+    samplePaths: ['/api/notes', '/api/notes/note-1', '/api/notes/tag-summaries'],
+    match: excludePaths(
+      prefixPaths('/api/notes'),
+      resourcePrefixSubpaths('/api/notes', ['hosted-publications']),
+    ),
     load: async () => {
       const { registerNotesRoutes } = await import('./notes.js');
       return { register: registerNotesRoutes };
@@ -547,7 +879,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'home',
-    match: (path) => startsWithAny(path, ['/api/home']),
+    samplePaths: ['/api/home', '/api/home/follow-ups'],
+    match: prefixPaths('/api/home'),
     load: async () => {
       const { registerHomeRoutes } = await import('./home.js');
       return { register: registerHomeRoutes };
@@ -555,7 +888,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'logs',
-    match: (path) => startsWithAny(path, ['/api/logs']),
+    samplePaths: ['/api/logs'],
+    match: prefixPaths('/api/logs'),
     load: async () => {
       const { registerLogsRoutes } = await import('./logs.js');
       return { register: registerLogsRoutes };
@@ -563,7 +897,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'observability',
-    match: (path) => startsWithAny(path, ['/api/observability']),
+    samplePaths: ['/api/observability/traces'],
+    match: prefixPaths('/api/observability'),
     load: async () => {
       const { registerObservabilityRoutes } = await import('./observability.js');
       return { register: registerObservabilityRoutes };
@@ -571,7 +906,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'usage',
-    match: (path) => startsWithAny(path, ['/api/usage']),
+    samplePaths: ['/api/usage/summary'],
+    match: prefixPaths('/api/usage'),
     load: async () => {
       const { registerUsageRoutes } = await import('./usage.js');
       return { register: registerUsageRoutes };
@@ -579,10 +915,17 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'shares',
-    match: (path) =>
-      startsWithAny(path, ['/api/shares', '/api/hosted-publications']) ||
-      /^\/api\/notes\/[^/]+\/hosted-publications(?:\/.*)?$/.test(path) ||
-      /^\/api\/sessions\/[^/]+\/(?:share-preview|shares|hosted-shares)(?:\/.*)?$/.test(path),
+    samplePaths: [
+      '/api/shares',
+      '/api/hosted-publications',
+      '/api/notes/note-1/hosted-publications',
+      '/api/sessions/session-1/shares',
+    ],
+    match: anyOfMatchers(
+      prefixPaths('/api/shares', '/api/hosted-publications'),
+      resourcePrefixSubpaths('/api/notes', ['hosted-publications']),
+      resourcePrefixSubpaths('/api/sessions', ['share-preview', 'shares', 'hosted-shares']),
+    ),
     load: async () => {
       const { registerShareRoutes } = await import('./shares.js');
       return { register: registerShareRoutes };
@@ -590,7 +933,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'site-shares',
-    match: (path) => startsWithAny(path, ['/api/site-shares']),
+    samplePaths: ['/api/site-shares', '/api/site-shares/share-1'],
+    match: prefixPaths('/api/site-shares'),
     load: async () => {
       const { registerSiteShareRoutes } = await import('./site-shares.js');
       return { register: registerSiteShareRoutes };
@@ -598,7 +942,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'tunnel',
-    match: (path) => startsWithAny(path, ['/api/tunnel']),
+    samplePaths: ['/api/tunnel'],
+    match: prefixPaths('/api/tunnel'),
     load: async () => {
       const { registerTunnelRoutes } = await import('./tunnel.js');
       return { register: registerTunnelRoutes };
@@ -606,7 +951,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'exposure',
-    match: (path) => startsWithAny(path, ['/api/exposure']),
+    samplePaths: ['/api/exposure'],
+    match: prefixPaths('/api/exposure'),
     load: async () => {
       const { registerExposureRoutes } = await import('./exposure.js');
       return { register: registerExposureRoutes };
@@ -614,7 +960,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'extension-gateway',
-    match: (path) => startsWithAny(path, ['/api/gateway']),
+    samplePaths: ['/api/gateway/some-method'],
+    match: prefixPaths('/api/gateway'),
     load: async () => {
       const { registerExtensionGatewayRoutes } = await import('./extension-gateway.js');
       return { register: registerExtensionGatewayRoutes };
@@ -622,7 +969,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'update',
-    match: (path) => startsWithAny(path, ['/api/update']),
+    samplePaths: ['/api/update'],
+    match: prefixPaths('/api/update'),
     load: async () => {
       const { registerUpdateRoutes } = await import('./update.js');
       return { register: registerUpdateRoutes };
@@ -630,7 +978,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'voice',
-    match: (path) => startsWithAny(path, ['/api/voice']) && path !== '/api/voice/models',
+    samplePaths: ['/api/voice/catalog', '/api/voice/providers'],
+    match: excludePaths(prefixPaths('/api/voice'), exactPaths('/api/voice/models')),
     load: async () => {
       const { registerVoiceRoutes } = await import('./voice.js');
       return { register: registerVoiceRoutes };
@@ -638,7 +987,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'user-model-refresh',
-    match: (pathname) => pathname === '/api/user-model/refresh' || pathname.startsWith('/api/user-model/refresh/'),
+    samplePaths: ['/api/user-model/refresh', '/api/user-model/refresh/batch-1'],
+    match: prefixPaths('/api/user-model/refresh'),
     load: async () => {
       const { registerUserModelRefreshRoutes } = await import('./user-model-refresh.js');
       return { register: registerUserModelRefreshRoutes };
@@ -646,9 +996,18 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'user-model',
-    match: (path) => startsWithAny(path, [
-      '/api/user-model', '/api/knowledge-memory', '/api/memory-maintenance', '/api/memory-learning', '/api/turns',
-    ]),
+    samplePaths: [
+      '/api/user-model/assertions',
+      '/api/knowledge-memory/item-1',
+      '/api/memory-learning/status',
+    ],
+    match: prefixPaths(
+      '/api/user-model',
+      '/api/knowledge-memory',
+      '/api/memory-maintenance',
+      '/api/memory-learning',
+      '/api/turns',
+    ),
     load: async () => {
       const { registerUserModelRoutes } = await import('./user-model.js');
       return { register: registerUserModelRoutes };
@@ -656,7 +1015,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'connectors',
-    match: (path) => startsWithAny(path, ['/api/connectors']),
+    samplePaths: ['/api/connectors/feishu-workspace/accounts'],
+    match: prefixPaths('/api/connectors'),
     load: async () => {
       const { registerConnectorRoutes } = await import('./connectors.js');
       return { register: registerConnectorRoutes };
@@ -664,7 +1024,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'capabilities',
-    match: (path) => startsWithAny(path, ['/api/capabilities']),
+    samplePaths: ['/api/capabilities/connectors', '/api/capabilities/mobile-catalog'],
+    match: prefixPaths('/api/capabilities'),
     load: async () => {
       const { registerCapabilityRoutes } = await import('./capabilities.js');
       return { register: registerCapabilityRoutes };
@@ -672,9 +1033,37 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'tui',
-    match: (path) => path === '/api/tui/startup-resources' || path === '/api/tui/diff' || path === '/api/tui/manage' || path === '/api/tui/side'
-      || /^\/api\/tui\/capabilities\/(?:skills|mcp|plugins)$/.test(path)
-      || /^\/api\/tui\/sessions\/[^/]+\/(?:policy|search|jobs(?:\/[^/]+(?:\/(?:stop|stdin|resize))?)?|subagents(?:\/[^/]+(?:\/(?:stop|steer|resume|transcript))?)?)$/.test(path),
+    samplePaths: [
+      '/api/tui/manage',
+      '/api/tui/capabilities/skills',
+      '/api/tui/sessions/session-1/jobs/job-1/resize',
+    ],
+    match: anyOfMatchers(
+      exactPaths(
+        '/api/tui/startup-resources',
+        '/api/tui/diff',
+        '/api/tui/manage',
+        '/api/tui/side',
+        '/api/tui/capabilities/skills',
+        '/api/tui/capabilities/mcp',
+        '/api/tui/capabilities/plugins',
+      ),
+      routeTemplates(
+        '/api/tui/sessions/:id/policy',
+        '/api/tui/sessions/:id/search',
+        '/api/tui/sessions/:id/jobs',
+        '/api/tui/sessions/:id/jobs/:jobId',
+        '/api/tui/sessions/:id/jobs/:jobId/stop',
+        '/api/tui/sessions/:id/jobs/:jobId/stdin',
+        '/api/tui/sessions/:id/jobs/:jobId/resize',
+        '/api/tui/sessions/:id/subagents',
+        '/api/tui/sessions/:id/subagents/:childId',
+        '/api/tui/sessions/:id/subagents/:childId/stop',
+        '/api/tui/sessions/:id/subagents/:childId/steer',
+        '/api/tui/sessions/:id/subagents/:childId/resume',
+        '/api/tui/sessions/:id/subagents/:childId/transcript',
+      ),
+    ),
     load: async () => {
       const { registerTuiRoutes } = await import('./tui.js');
       return { register: registerTuiRoutes };
@@ -682,12 +1071,29 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'mcp',
-    match: (path) => path === '/api/mcp/servers' || /^\/api\/mcp\/servers\/[^/]+$/.test(path) || path === '/api/mcp/drafts'
-      || /^\/api\/mcp\/drafts\/[^/]+(?:\/(?:probe|commit|tools|auth(?:\/redirect)?))?$/.test(path)
-      || /^\/api\/mcp\/servers\/[^/]+\/(tools|probe|auth)$/.test(path)
-      || /^\/api\/mcp\/auth\/[^/]+(?:\/redirect)?$/.test(path)
-      || /^\/api\/mcp\/setup\/[^/]+$/.test(path)
-      || /^\/api\/mcp\/setup\/conversations\/[^/]+$/.test(path),
+    samplePaths: [
+      '/api/mcp/servers',
+      '/api/mcp/drafts/draft-1/probe',
+      '/api/mcp/setup/conversations/session-1',
+    ],
+    match: routeTemplates(
+      '/api/mcp/servers',
+      '/api/mcp/servers/:id',
+      '/api/mcp/servers/:id/tools',
+      '/api/mcp/servers/:id/probe',
+      '/api/mcp/servers/:id/auth',
+      '/api/mcp/drafts',
+      '/api/mcp/drafts/:id',
+      '/api/mcp/drafts/:id/probe',
+      '/api/mcp/drafts/:id/commit',
+      '/api/mcp/drafts/:id/tools',
+      '/api/mcp/drafts/:id/auth',
+      '/api/mcp/drafts/:id/auth/redirect',
+      '/api/mcp/auth/:attemptId',
+      '/api/mcp/auth/:attemptId/redirect',
+      '/api/mcp/setup/:goalId',
+      '/api/mcp/setup/conversations/:sessionId',
+    ),
     load: async () => {
       const { registerMcpRoutes } = await import('./mcp.js');
       return { register: registerMcpRoutes };
@@ -695,7 +1101,8 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'screenshot-ai',
-    match: (path) => path === '/api/screenshot/analyze',
+    samplePaths: ['/api/screenshot/analyze'],
+    match: exactPaths('/api/screenshot/analyze'),
     load: async () => {
       const { registerScreenshotAiRoutes } = await import('./screenshot-ai.js');
       return { register: registerScreenshotAiRoutes };
@@ -713,15 +1120,24 @@ export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [
       MCP_OAUTH_AS_METADATA_PATH,
       MCP_OAUTH_BASE_PATH,
     ],
-    match: path => path === REMOTE_MCP_PATH
-      || path === MCP_RESOURCE_METADATA_PATH
-      || path === MCP_ROOT_RESOURCE_METADATA_PATH
-      || path === MCP_OAUTH_AS_METADATA_PATH
-      || path === `${MCP_OAUTH_BASE_PATH}/jwks`
-      || path === `${MCP_OAUTH_BASE_PATH}/register`
-      || path === `${MCP_OAUTH_BASE_PATH}/authorize`
-      || path === `${MCP_OAUTH_BASE_PATH}/token`
-      || path === `${MCP_OAUTH_BASE_PATH}/revoke`,
+    samplePaths: [
+      REMOTE_MCP_PATH,
+      MCP_RESOURCE_METADATA_PATH,
+      MCP_ROOT_RESOURCE_METADATA_PATH,
+      MCP_OAUTH_AS_METADATA_PATH,
+      `${MCP_OAUTH_BASE_PATH}/token`,
+    ],
+    match: exactPaths(
+      REMOTE_MCP_PATH,
+      MCP_RESOURCE_METADATA_PATH,
+      MCP_ROOT_RESOURCE_METADATA_PATH,
+      MCP_OAUTH_AS_METADATA_PATH,
+      `${MCP_OAUTH_BASE_PATH}/jwks`,
+      `${MCP_OAUTH_BASE_PATH}/register`,
+      `${MCP_OAUTH_BASE_PATH}/authorize`,
+      `${MCP_OAUTH_BASE_PATH}/token`,
+      `${MCP_OAUTH_BASE_PATH}/revoke`,
+    ),
     load: async () => {
       const { registerRemoteMcpRoutes } = await import('./mcp-remote.js');
       return { registerOnApp: registerRemoteMcpRoutes };
@@ -730,7 +1146,8 @@ export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [
   {
     id: 'shares-public',
     prefixes: ['/s'],
-    match: (path) => startsWithAny(path, ['/s']),
+    samplePaths: ['/s/sample-token'],
+    match: prefixPaths('/s'),
     load: async () => {
       const { registerSharePublicRoutes } = await import('./shares.js');
       return { registerOnApp: registerSharePublicRoutes };
@@ -740,4 +1157,8 @@ export const APP_LAZY_ROUTE_BUNDLES: readonly AppLazyRouteBundle[] = [
 
 export function findAuthenticatedLazyRouteBundle(path: string): AuthenticatedLazyRouteBundle | undefined {
   return AUTHENTICATED_LAZY_ROUTE_BUNDLES.find((bundle) => bundle.match(path));
+}
+
+export function findAppLazyRouteBundle(path: string): AppLazyRouteBundle | undefined {
+  return APP_LAZY_ROUTE_BUNDLES.find((bundle) => bundle.match(path));
 }

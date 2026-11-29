@@ -1,14 +1,22 @@
-import type { Hono } from 'hono';
 import { createHash } from 'node:crypto';
+import {
+  shareBulkRevokeBodySchema,
+  siteShareCreateBodySchema,
+  siteSharePatchBodySchema,
+} from '@xopcai/gateway-contract';
+import type { Hono } from 'hono';
 
-import { getGatewayPrincipal } from '../../security/gateway-principal.js';
-import { getSiteShareStore } from '../../../share/site-share-store.js';
-import { resolveSiteShareConfig } from '../../../share/site-share-config.js';
-import { resolveSiteShareUrl } from '../../../share/share-url.js';
-import type { AuthenticatedRouteDeps } from './deps.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
+import { resolveSiteShareConfig } from '../../../share/site-share-config.js';
+import { getSiteShareStore } from '../../../share/site-share-store.js';
+import { resolveSiteShareUrl } from '../../../share/share-url.js';
 import { resolveReverseProxyPublicUrl } from '../../public-url.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import type { GatewayService } from '../../service.js';
+import { defineGatewayRoute } from './define-route.js';
+import type { AuthenticatedRouteDeps } from './deps.js';
+
+const BUNDLE_ID = 'site-shares';
 
 function hashPrincipal(token: string): string {
   return createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 12);
@@ -64,177 +72,169 @@ export function registerSiteShareRoutes(authenticated: Hono, deps: Authenticated
     return resolveAgentWorkspaceDir(defaultId);
   }
 
-  authenticated.post('/api/site-shares', async (c) => {
-    const principalId = getGatewayPrincipal(c).principalId;
+  defineGatewayRoute(authenticated, {
+    method: 'post',
+    path: '/api/site-shares',
+    bundleId: BUNDLE_ID,
+    bodySchema: siteShareCreateBodySchema,
+    errorFormat: 'legacy-error-object',
+    handler: async ({ c, body }) => {
+      const principalId = getGatewayPrincipal(c).principalId;
 
-    let body: Record<string, unknown>;
-    try {
-      body = (await c.req.json()) as Record<string, unknown>;
-    } catch {
-      return c.json({ ok: false, error: { message: 'Invalid JSON' } }, 400);
-    }
-
-    const kind = body.kind === 'static' || body.kind === 'proxy' ? body.kind : null;
-    if (!kind) return c.json({ ok: false, error: { message: "kind must be 'static' or 'proxy'" } }, 400);
-
-    const conversationId = typeof body.conversationId === 'string' ? body.conversationId.trim() : undefined;
-    const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : undefined;
-    const path = typeof body.path === 'string' ? body.path.trim() : undefined;
-    const upstreamUrl = typeof body.upstreamUrl === 'string' ? body.upstreamUrl.trim() : undefined;
-    const ttlMs = typeof body.ttlMs === 'number' ? body.ttlMs : undefined;
-    const description = typeof body.description === 'string' ? body.description.trim() || undefined : undefined;
-    const subdomain = typeof body.subdomain === 'string' ? body.subdomain.trim() || undefined : undefined;
-    const maxRequests =
-      body.maxRequests === null
-        ? null
-        : typeof body.maxRequests === 'number'
-        ? body.maxRequests
-        : undefined;
-    const spaFallback = typeof body.spaFallback === 'boolean' ? body.spaFallback : undefined;
-    const rewriteMode =
-      body.rewriteMode === 'none' || body.rewriteMode === 'html-only' || body.rewriteMode === 'html-css'
-        ? body.rewriteMode
-        : undefined;
-    const forwardWebSocket = typeof body.forwardWebSocket === 'boolean' ? body.forwardWebSocket : undefined;
-
-    let workspaceRoot: string | null = null;
-    if (kind === 'static') {
-      workspaceRoot = await resolveWorkspaceRoot(conversationId, agentId);
-      if (!workspaceRoot) {
-        return c.json({ ok: false, error: { message: 'Workspace not configured' } }, 400);
+      let workspaceRoot: string | null = null;
+      if (body.kind === 'static') {
+        workspaceRoot = await resolveWorkspaceRoot(body.conversationId, body.agentId);
+        if (!workspaceRoot) {
+          return c.json({ ok: false, error: { message: 'Workspace not configured' } }, 400);
+        }
       }
-    }
 
-    try {
+      try {
+        store.updateConfig(resolveSiteShareConfig(service));
+        const record = await store.create({
+          kind: body.kind,
+          path: body.path,
+          upstreamUrl: body.upstreamUrl,
+          ttlMs: body.ttlMs,
+          description: body.description,
+          subdomain: body.subdomain,
+          maxRequests: body.maxRequests,
+          spaFallback: body.spaFallback,
+          rewriteMode: body.rewriteMode,
+          forwardWebSocket: body.forwardWebSocket,
+          conversationId: body.conversationId,
+          agentId: body.agentId,
+          workspaceRoot,
+          gatewayTokenHash: hashPrincipal(principalId),
+        });
+
+        const cfg = store.getConfig();
+        const urls = buildShareUrls(record, cfg.publicHostSuffix, service);
+
+        return c.json(
+          {
+            ok: true,
+            payload: {
+              id: record.id,
+              token: record.token,
+              subdomain: record.subdomain,
+              kind: record.source.kind,
+              createdAt: record.createdAt,
+              expiresAt: record.expiresAt,
+              description: record.description ?? null,
+              maxRequests: record.maxRequests,
+              publicUrl: urls.publicUrl,
+              subpathUrl: urls.subpathUrl,
+            },
+          },
+          201,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return c.json({ ok: false, error: { message } }, 400);
+      }
+    },
+  });
+
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/site-shares',
+    bundleId: BUNDLE_ID,
+    handler: ({ c }) => {
       store.updateConfig(resolveSiteShareConfig(service));
-      const record = await store.create({
-        kind,
-        path,
-        upstreamUrl,
-        ttlMs,
-        description,
-        subdomain,
-        maxRequests,
-        spaFallback,
-        rewriteMode,
-        forwardWebSocket,
-        conversationId,
-        agentId,
-        workspaceRoot,
-        gatewayTokenHash: hashPrincipal(principalId),
+      const cfg = store.getConfig();
+      const items = store.getAllShares().map((r) => {
+        const urls = buildShareUrls(r, cfg.publicHostSuffix, service);
+        const expired = Date.now() >= new Date(r.expiresAt).getTime();
+        return {
+          id: r.id,
+          token: r.token,
+          subdomain: r.subdomain,
+          kind: r.source.kind,
+          createdAt: r.createdAt,
+          expiresAt: r.expiresAt,
+          revoked: r.revoked,
+          expired,
+          description: r.description ?? null,
+          requestCount: r.requestCount,
+          uniqueClientCount: r.uniqueClientCount,
+          maxRequests: r.maxRequests,
+          source: r.source,
+          publicUrl: urls.publicUrl,
+          subpathUrl: urls.subpathUrl,
+        };
       });
+      return c.json({ ok: true, payload: { shares: items } });
+    },
+  });
 
+  defineGatewayRoute(authenticated, {
+    method: 'get',
+    path: '/api/site-shares/:id',
+    bundleId: BUNDLE_ID,
+    handler: ({ c }) => {
+      const id = c.req.param('id');
+      const record = store.getById(id);
+      if (!record) return c.json({ ok: false, error: { message: 'Not found' } }, 404);
       const cfg = store.getConfig();
       const urls = buildShareUrls(record, cfg.publicHostSuffix, service);
-
-      return c.json(
-        {
-          ok: true,
-          payload: {
-            id: record.id,
-            token: record.token,
-            subdomain: record.subdomain,
-            kind: record.source.kind,
-            createdAt: record.createdAt,
-            expiresAt: record.expiresAt,
-            description: record.description ?? null,
-            maxRequests: record.maxRequests,
-            publicUrl: urls.publicUrl,
-            subpathUrl: urls.subpathUrl,
-          },
+      return c.json({
+        ok: true,
+        payload: {
+          ...record,
+          ...urls,
+          expired: Date.now() >= new Date(record.expiresAt).getTime(),
         },
-        201,
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return c.json({ ok: false, error: { message } }, 400);
-    }
+      });
+    },
   });
 
-  authenticated.get('/api/site-shares', (c) => {
-    store.updateConfig(resolveSiteShareConfig(service));
-    const cfg = store.getConfig();
-    const items = store.getAllShares().map((r) => {
-      const urls = buildShareUrls(r, cfg.publicHostSuffix, service);
-      const expired = Date.now() >= new Date(r.expiresAt).getTime();
-      return {
-        id: r.id,
-        token: r.token,
-        subdomain: r.subdomain,
-        kind: r.source.kind,
-        createdAt: r.createdAt,
-        expiresAt: r.expiresAt,
-        revoked: r.revoked,
-        expired,
-        description: r.description ?? null,
-        requestCount: r.requestCount,
-        uniqueClientCount: r.uniqueClientCount,
-        maxRequests: r.maxRequests,
-        source: r.source,
-        publicUrl: urls.publicUrl,
-        subpathUrl: urls.subpathUrl,
-      };
-    });
-    return c.json({ ok: true, payload: { shares: items } });
+  defineGatewayRoute(authenticated, {
+    method: 'delete',
+    path: '/api/site-shares/:id',
+    bundleId: BUNDLE_ID,
+    handler: ({ c }) => {
+      const id = c.req.param('id');
+      const ok = store.revoke(id);
+      if (!ok) return c.json({ ok: false, error: { message: 'Not found' } }, 404);
+      return c.json({ ok: true });
+    },
   });
 
-  authenticated.get('/api/site-shares/:id', (c) => {
-    const id = c.req.param('id');
-    const record = store.getById(id);
-    if (!record) return c.json({ ok: false, error: { message: 'Not found' } }, 404);
-    const cfg = store.getConfig();
-    const urls = buildShareUrls(record, cfg.publicHostSuffix, service);
-    return c.json({
-      ok: true,
-      payload: {
-        ...record,
-        ...urls,
-        expired: Date.now() >= new Date(record.expiresAt).getTime(),
-      },
-    });
-  });
-
-  authenticated.delete('/api/site-shares/:id', (c) => {
-    const id = c.req.param('id');
-    const ok = store.revoke(id);
-    if (!ok) return c.json({ ok: false, error: { message: 'Not found' } }, 404);
-    return c.json({ ok: true });
-  });
-
-  authenticated.delete('/api/site-shares', async (c) => {
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await c.req.json()) as Record<string, unknown>;
-    } catch {
-      /* empty */
-    }
-    if (body.expired === true) {
-      const count = store.revokeExpired();
+  defineGatewayRoute(authenticated, {
+    method: 'delete',
+    path: '/api/site-shares',
+    bundleId: BUNDLE_ID,
+    bodySchema: shareBulkRevokeBodySchema,
+    bodyParseMode: 'lenient-json',
+    errorFormat: 'legacy-error-object',
+    handler: ({ c, body }) => {
+      if (body.expired === true) {
+        const count = store.revokeExpired();
+        return c.json({ ok: true, payload: { revokedCount: count } });
+      }
+      const count = store.revokeMany(body.ids ?? []);
       return c.json({ ok: true, payload: { revokedCount: count } });
-    }
-    const ids = Array.isArray(body.ids) ? (body.ids as string[]).filter((x) => typeof x === 'string') : [];
-    if (ids.length === 0) {
-      return c.json({ ok: false, error: { message: 'Provide ids array or expired: true' } }, 400);
-    }
-    const count = store.revokeMany(ids);
-    return c.json({ ok: true, payload: { revokedCount: count } });
+    },
   });
 
-  authenticated.patch('/api/site-shares/:id', async (c) => {
-    const id = c.req.param('id');
-    let body: Record<string, unknown>;
-    try {
-      body = (await c.req.json()) as Record<string, unknown>;
-    } catch {
-      return c.json({ ok: false, error: { message: 'Invalid JSON' } }, 400);
-    }
-    const patch: { extendTtlMs?: number; maxRequests?: number | null } = {};
-    if (typeof body.extendTtlMs === 'number') patch.extendTtlMs = body.extendTtlMs;
-    if (body.maxRequests === null || typeof body.maxRequests === 'number') {
-      patch.maxRequests = body.maxRequests as number | null;
-    }
-    const updated = store.update(id, patch);
-    if (!updated) return c.json({ ok: false, error: { message: 'Not found' } }, 404);
-    return c.json({ ok: true, payload: { id: updated.id, expiresAt: updated.expiresAt, maxRequests: updated.maxRequests } });
+  defineGatewayRoute(authenticated, {
+    method: 'patch',
+    path: '/api/site-shares/:id',
+    bundleId: BUNDLE_ID,
+    bodySchema: siteSharePatchBodySchema,
+    errorFormat: 'legacy-error-object',
+    handler: ({ c, body }) => {
+      const id = c.req.param('id');
+      const patch: { extendTtlMs?: number; maxRequests?: number | null } = {};
+      if (body.extendTtlMs !== undefined) patch.extendTtlMs = body.extendTtlMs;
+      if (body.maxRequests !== undefined) patch.maxRequests = body.maxRequests;
+      const updated = store.update(id, patch);
+      if (!updated) return c.json({ ok: false, error: { message: 'Not found' } }, 404);
+      return c.json({
+        ok: true,
+        payload: { id: updated.id, expiresAt: updated.expiresAt, maxRequests: updated.maxRequests },
+      });
+    },
   });
 }

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
@@ -399,5 +400,67 @@ export class TaskConversationRepository {
     ).get(taskId) as HandoffSnapshotRow | undefined;
     if (!row) return undefined;
     return snapshotFromRow(row);
+  }
+
+  initializeState(
+    input: { taskId: string; executorAgentId?: string | null; updatedAt: number },
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `INSERT INTO task_conversation_state (
+        task_id, active_conversation_id, current_executor_agent_id,
+        assignment_epoch, status, updated_at
+      ) VALUES (?, NULL, ?, 0, 'idle', ?)`,
+    ).run(input.taskId, input.executorAgentId ?? null, input.updatedAt);
+  }
+
+  supersedeExecutionSessionAndResetState(
+    taskId: string,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      "UPDATE task_sessions SET status = 'superseded', ended_at = ? WHERE task_id = ? AND role = 'execution' AND status = 'active'",
+    ).run(now, taskId);
+    db.prepare(
+      "UPDATE task_conversation_state SET active_conversation_id = NULL, current_executor_agent_id = NULL, status = 'idle', updated_at = ? WHERE task_id = ?",
+    ).run(now, taskId);
+  }
+
+  markIdle(
+    taskId: string,
+    now = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      "UPDATE task_conversation_state SET status = 'idle', updated_at = ? WHERE task_id = ?",
+    ).run(now, taskId);
+  }
+
+  sessionExists(
+    conversationId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): boolean {
+    return Boolean(
+      db.prepare('SELECT 1 FROM sessions WHERE conversation_id = ?').get(conversationId),
+    );
+  }
+
+  hasSessionRow(
+    conversationId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): boolean {
+    return Boolean(
+      db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?').get(conversationId),
+    );
+  }
+
+  getActiveTranscriptId(
+    conversationId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): string | null {
+    const row = db.prepare('SELECT active_transcript_id FROM sessions WHERE conversation_id = ?')
+      .get(conversationId) as { active_transcript_id?: string | null } | undefined;
+    return row?.active_transcript_id ?? null;
   }
 }

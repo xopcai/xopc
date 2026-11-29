@@ -6,7 +6,7 @@ import type {
   TaskWait,
 } from '@xopcai/gateway-contract';
 
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { resolvePersonalOwnerId } from '../../repository.js';
@@ -16,6 +16,15 @@ import {
   type Outreach,
 } from '../attention-sources.js';
 import { isActionableOneShotWait } from '../one-shot-coverage.js';
+import {
+  findLatestOutreachForThread,
+  findOneShotThreadByIdAndOwner,
+  findProjectNameById,
+  findWorkbenchOutreachForAck,
+  listTaskOneShotThreadIds,
+  listUnreadWorkbenchOutreachRows,
+  markWorkbenchOutreachAcknowledged,
+} from '../one-shot-repository.js';
 import { getProactivitySettings } from '../settings.js';
 
 export class OneShotFollowUpValidationError extends Error {
@@ -125,18 +134,9 @@ function computeDisplayState(
   }
 }
 
-function readOutreachForThread(threadId: string): Outreach | undefined {
-  return getSqliteDatabase()
-    .prepare('SELECT * FROM personal_outreach WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1')
-    .get(threadId) as unknown as Outreach | undefined;
-}
-
 function readProjectName(projectId: string | null): string | undefined {
   if (!projectId) return undefined;
-  const row = getSqliteDatabase()
-    .prepare('SELECT name FROM projects WHERE project_id = ? LIMIT 1')
-    .get(projectId) as { name?: string } | undefined;
-  return row?.name?.trim() || undefined;
+  return findProjectNameById(projectId);
 }
 
 export function getOneShotFollowUpDto(
@@ -144,15 +144,12 @@ export function getOneShotFollowUpDto(
   ownerId: string,
   opts?: { canReadTask?: (taskId: string) => boolean },
 ): PersonalOneShotFollowUpDto | undefined {
-  const db = getSqliteDatabase();
-  const thread = db
-    .prepare("SELECT * FROM personal_attention_threads WHERE id = ? AND owner_id = ? AND follow_up_mode = 'one_shot'")
-    .get(followUpId, ownerId) as unknown as AttentionThread | undefined;
+  const thread = findOneShotThreadByIdAndOwner(followUpId, ownerId);
   if (!thread || !thread.task_id || !thread.wait_id || !thread.destination || thread.check_at === null || thread.valid_until === null) {
     return undefined;
   }
 
-  const outreach = readOutreachForThread(thread.id);
+  const outreach = findLatestOutreachForThread(thread.id);
   const taskReadable = thread.terminal_reason !== 'access_revoked'
     && (opts?.canReadTask ? opts.canReadTask(thread.task_id) : true);
   const task = taskReadable ? new TaskRepository().get(thread.task_id) : undefined;
@@ -202,52 +199,15 @@ export function listTaskOneShotFollowUps(
   ownerId = resolvePersonalOwnerId(),
   opts?: { canReadTask?: (taskId: string) => boolean },
 ): PersonalOneShotFollowUpDto[] {
-  const rows = getSqliteDatabase()
-    .prepare(`
-      SELECT id FROM personal_attention_threads
-      WHERE owner_id = ? AND task_id = ? AND follow_up_mode = 'one_shot'
-      ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC, updated_at DESC
-      LIMIT 5
-    `)
-    .all(ownerId, taskId) as Array<{ id: string }>;
-  return rows
-    .map(row => getOneShotFollowUpDto(row.id, ownerId, opts))
+  return listTaskOneShotThreadIds(ownerId, taskId)
+    .map((id) => getOneShotFollowUpDto(id, ownerId, opts))
     .filter((item): item is PersonalOneShotFollowUpDto => Boolean(item));
 }
 
 export function listUnreadWorkbenchFollowUps(ownerId = resolvePersonalOwnerId()): PersonalOneShotWorkbenchAlert[] {
-  const rows = getSqliteDatabase()
-    .prepare(`
-      SELECT
-        t.id AS follow_up_id,
-        o.id AS outreach_id,
-        t.task_id AS task_id,
-        t.wait_id AS wait_id,
-        t.subject AS subject,
-        o.text AS text,
-        o.published_at AS published_at
-      FROM personal_outreach o
-      JOIN personal_attention_threads t ON t.id = o.thread_id
-      WHERE t.owner_id = ?
-        AND t.follow_up_mode = 'one_shot'
-        AND o.destination = 'workbench'
-        AND o.state = 'published'
-        AND o.acknowledged_at IS NULL
-        AND o.published_at IS NOT NULL
-      ORDER BY o.published_at DESC
-      LIMIT 20
-    `)
-    .all(ownerId) as Array<{
-      follow_up_id: string;
-      outreach_id: string;
-      task_id: string;
-      wait_id: string;
-      subject: string;
-      text: string | null;
-      published_at: number;
-    }>;
+  const rows = listUnreadWorkbenchOutreachRows(ownerId);
   const tasks = new TaskRepository();
-  return rows.flatMap(row => {
+  return rows.flatMap((row) => {
     const task = tasks.get(row.task_id);
     if (!task) return [];
     return [{
@@ -267,27 +227,11 @@ export function acknowledgeWorkbenchFollowUp(
   outreachId: string,
   now = Date.now(),
 ): { ok: true; followUpId: string; taskId: string } | null {
-  return runSqliteWriteTransaction(db => {
-    const row = db
-      .prepare(`
-        SELECT o.id AS outreach_id, o.acknowledged_at, t.id AS follow_up_id, t.task_id
-        FROM personal_outreach o
-        JOIN personal_attention_threads t ON t.id = o.thread_id
-        WHERE o.id = ?
-          AND t.owner_id = ?
-          AND t.follow_up_mode = 'one_shot'
-          AND o.destination = 'workbench'
-          AND o.state = 'published'
-      `)
-      .get(outreachId, ownerId) as {
-        outreach_id: string;
-        acknowledged_at: number | null;
-        follow_up_id: string;
-        task_id: string;
-      } | undefined;
+  return runSqliteWriteTransaction((db) => {
+    const row = findWorkbenchOutreachForAck(outreachId, ownerId, db);
     if (!row) return null;
     if (row.acknowledged_at === null) {
-      db.prepare('UPDATE personal_outreach SET acknowledged_at = ? WHERE id = ?').run(now, outreachId);
+      markWorkbenchOutreachAcknowledged(outreachId, now, db);
     }
     return { ok: true, followUpId: row.follow_up_id, taskId: row.task_id };
   });

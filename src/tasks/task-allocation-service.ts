@@ -11,10 +11,12 @@ import { personalCapabilities } from '../personal-agent/capability-service.js';
 import { isPersonalConversation } from '../personal-agent/repository.js';
 import { personalRequestForTask, updatePersonalRequest } from '../personal-agent/request-repository.js';
 import { resolveModel } from '../providers/index.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 import { TaskApplicationService } from './task-application-service.js';
 import { TaskAllocationRepository, type AllocationRow } from './task-allocation-repository.js';
+import { TaskCommandRepository } from './task-command-repository.js';
+import { TaskOriginRepository } from './task-origin-repository.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
@@ -165,7 +167,7 @@ export class TaskAllocationDispatcher {
     const zh = resolveTaskLocale(task) === 'zh';
     if (task.version !== row.task_version) {
       runSqliteWriteTransaction(db => {
-        if (this.#allocations.owns(row)) db.prepare("UPDATE task_allocations SET status = 'pending', task_version = ?, lease_token = NULL WHERE id = ?").run(task.version, row.id);
+        if (this.#allocations.owns(row)) this.#allocations.requeueById(row.id, { taskVersion: task.version }, db);
       });
       return;
     }
@@ -213,8 +215,9 @@ export class TaskAllocationDispatcher {
       }
       inferred = planned.requiredCapabilities ?? [];
       if (signal.aborted || this.#stopped) throw new Error('Task contract planning interrupted');
+      const commands = new TaskCommandRepository();
       const expandCriteria = (JSON.stringify(task.contract.acceptanceCriteria) === JSON.stringify(fallback.acceptanceCriteria)
-        || Boolean(getSqliteDatabase().prepare('SELECT 1 FROM task_work_revisions WHERE task_id = ? AND contract_version = ?').get(task.id, task.latestContractVersion)))
+        || commands.hasWorkRevisionForContract(task.id, task.latestContractVersion))
         && JSON.stringify(planned.acceptanceCriteria) !== JSON.stringify(fallback.acceptanceCriteria);
       if (expandCriteria || (planned.acceptancePolicy === 'manual' && task.contract.acceptancePolicy !== 'manual')) {
         const updated = runSqliteWriteTransaction(db => {
@@ -224,10 +227,10 @@ export class TaskAllocationDispatcher {
             command: { type: 'revise_contract', contract: { ...task.contract!, acceptanceCriteria: expandCriteria ? planned.acceptanceCriteria : task.contract!.acceptanceCriteria,
               acceptancePolicy: planned.acceptancePolicy === 'manual' ? 'manual' : task.contract!.acceptancePolicy,
               constraints: [...new Set([...task.contract!.constraints, ...planned.constraints])],
-              expectedOutputs: Boolean(db.prepare('SELECT 1 FROM task_work_revisions WHERE task_id = ? AND contract_version = ?').get(task.id, task.latestContractVersion)) || JSON.stringify(task.contract!.expectedOutputs) === JSON.stringify(fallback.expectedOutputs)
+              expectedOutputs: commands.hasWorkRevisionForContract(task.id, task.latestContractVersion, db) || JSON.stringify(task.contract!.expectedOutputs) === JSON.stringify(fallback.expectedOutputs)
                 ? planned.expectedOutputs : task.contract!.expectedOutputs } } });
           if (!result.ok) return undefined;
-          db.prepare('UPDATE task_allocations SET task_version = ? WHERE id = ?').run(result.model.task.version, row.id);
+          this.#allocations.setTaskVersionById(row.id, result.model.task.version, db);
           return result.model.task;
         });
         if (!updated) return;
@@ -313,11 +316,10 @@ export class TaskAllocationDispatcher {
     runSqliteWriteTransaction(db => {
       if (!this.#allocations.owns(row)) return;
       const current = tasks.require(task.id);
-      if (current.phase === 'closed') { this.cancel(row); return; }
+      if (current.phase === 'closed') { this.cancel(row, db); return; }
       if (new TaskRunRepository().listActiveWaits(task.id).length || new TaskRunRepository().getActiveRoot(task.id)) return;
       if (current.version !== task.version || current.version !== row.task_version) {
-        db.prepare("UPDATE task_allocations SET status = 'pending', task_version = ?, lease_token = NULL WHERE id = ?")
-          .run(current.version, row.id);
+        this.#allocations.requeueById(row.id, { taskVersion: current.version }, db);
         return;
       }
       permitted = permittedExecutors();
@@ -327,15 +329,14 @@ export class TaskAllocationDispatcher {
       // Compare the full eligible set if eligibility changes; a new candidate may be a better fit.
       const freshCandidates = freshIds.filter(id => !permitted || permitted.has(id)).map(id => assessTaskExecutor(id, requirements, needs, context, task.id)).filter(candidate => candidate.eligibility === 'eligible');
       if (selectionRequestHash(freshCandidates.map(candidate => ({ id: candidate.id, revision: candidate.revision }))) !== snapshotHash) {
-        db.prepare("UPDATE task_allocations SET status = 'pending', lease_token = NULL WHERE id = ?").run(row.id);
+        this.#allocations.requeueById(row.id, undefined, db);
         return;
       }
       const assessment = freshCandidates.find(candidate => candidate.id === decision.agentId);
       if (!assessment) throw new Error('Selected specialist is no longer eligible');
       const request = personalRequestForTask(task.id);
-      if (request?.state === 'cancelled') { this.cancel(row); return; }
-      db.prepare('UPDATE tasks SET delegate_agent_id = ?, version = version + 1, updated_at = ? WHERE task_id = ? AND version = ?')
-        .run(assessment.id, Date.now(), task.id, current.version);
+      if (request?.state === 'cancelled') { this.cancel(row, db); return; }
+      tasks.assignDelegateAgent(task.id, current.version, assessment.id, Date.now(), db);
       if (request?.parameters.allocate) updatePersonalRequest(request, { executorAgentId: assessment.id });
       const assigned = tasks.require(task.id);
       const result = new TaskApplicationService().execute({ taskId: task.id, expectedVersion: assigned.version,
@@ -349,10 +350,8 @@ export class TaskAllocationDispatcher {
         reason: decision.reason, reasonSource: deterministic ? 'system' : 'model', status: result.ok ? 'task_linked' : 'start_blocked', requestId: request?.requestId });
       selections.link(record.id, { taskId: task.id, runId: result.ok ? result.runId : undefined,
         status: result.ok ? 'task_linked' : 'start_blocked' });
-      db.prepare(`UPDATE agent_selection_records SET transcript_id = (SELECT origin_transcript_id FROM task_origin_links WHERE task_id = ?),
-        input_id = (SELECT request_input_id FROM task_origin_links WHERE task_id = ?) WHERE id = ?`).run(task.id, task.id, record.id);
-      db.prepare("UPDATE task_allocations SET status = 'assigned', selected_agent_id = ?, selection_reason = ?, lease_token = NULL, updated_at = ? WHERE id = ?")
-        .run(assessment.id, decision.reason, Date.now(), row.id);
+      new TaskOriginRepository().bindSelectionRecordOrigin(task.id, record.id, db);
+      this.#allocations.markAssignedById(row.id, assessment.id, decision.reason, Date.now(), db);
       this.#allocations.publish(task.id, zh
         ? `任务「${task.title}」已分配给 ${assessment.name}。${decision.reason}${result.ok ? ' 已进入执行队列。' : ' 正在等待依赖或授权。'}`
         : `Task “${task.title}” assigned to ${assessment.name}. ${decision.reason}${result.ok ? ' Queued for execution.' : ' Waiting for dependencies or authorization.'}`);
@@ -360,17 +359,20 @@ export class TaskAllocationDispatcher {
     this.deps.wake();
   }
 
-  private cancel(row: AllocationRow): void {
-    getSqliteDatabase().prepare("UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+  private cancel(row: AllocationRow, db?: Parameters<TaskAllocationRepository['cancelById']>[2]): void {
+    this.#allocations.cancelById(row.id, Date.now(), db);
   }
 
   private finishFailure(row: AllocationRow, reason: string, code: string, retry = false): void {
     runSqliteWriteTransaction(db => {
       if (!this.#allocations.owns(row)) return;
-      if (new TaskRepository().require(row.task_id).phase === 'closed') { this.cancel(row); return; }
-      db.prepare(`UPDATE task_allocations SET status = ?, reason_code = ?, selection_reason = ?, lease_token = NULL,
-        next_attempt_at = ?, updated_at = ? WHERE id = ?`)
-        .run(retry ? 'pending' : code === 'allocation_error' ? 'failed' : 'blocked', code, reason.slice(0, 500), Date.now() + 5_000 * row.attempts, Date.now(), row.id);
+      if (new TaskRepository().require(row.task_id).phase === 'closed') { this.cancel(row, db); return; }
+      this.#allocations.recordFailureById(row.id, {
+        status: retry ? 'pending' : code === 'allocation_error' ? 'failed' : 'blocked',
+        reasonCode: code,
+        selectionReason: reason,
+        nextAttemptAt: Date.now() + 5_000 * row.attempts,
+      }, db);
       if (!retry) {
         const zh = resolveTaskLocale(new TaskRepository().require(row.task_id)) === 'zh';
         this.#allocations.publish(row.task_id, zh ? `任务分配受阻：${reason}` : `Task allocation needs attention: ${reason}`);

@@ -6,6 +6,9 @@ import { useChatSessionStore } from '../session/chat-session-store';
 import {
   SESSION_INPUT_REQUEST_TIMEOUT_MS,
   SESSION_INPUT_RETRY_DELAYS_MS,
+  appendStreamTextWithOverlap,
+  isChatStreamEventType,
+  mergeStreamToolDetails,
   parseTurnOutcome,
   parseAppContextEnvelope,
   sessionInputFingerprint,
@@ -16,6 +19,7 @@ import {
   type AgentStreamRunEndPayload,
   type AgentStreamRunStatus,
   type AgentStreamToolExecutionMetadata,
+  type ChatStreamEvent,
   type SecretRequestView,
   type ToolActivity,
   type TurnOutcome,
@@ -909,7 +913,12 @@ export class MessageSender {
     this._trackedRunId = undefined;
   }
 
-  private _dispatchStreamEvent(event: string, parsed: Record<string, unknown>, cb?: MessagingCallbacks): void {
+  private _dispatchStreamEvent(
+    event: string,
+    parsed: Omit<Partial<ChatStreamEvent>, 'type' | 'payload'> & Record<string, unknown>,
+    cb?: MessagingCallbacks,
+  ): void {
+    if (!isChatStreamEventType(event)) return;
     const payload = (parsed.payload && typeof parsed.payload === 'object'
       ? parsed.payload
       : {}) as Record<string, unknown>;
@@ -997,8 +1006,13 @@ export class MessageSender {
       case 'tool_update': {
         const toolName = typeof payload.toolName === 'string' && payload.toolName ? payload.toolName : 'unknown';
         const toolCallId = typeof payload.toolCallId === 'string' ? payload.toolCallId : undefined;
-        if (payload.details !== undefined) cb?.onToolUpdate?.(toolName, toolCallId, payload.details);
-        if (typeof payload.textDelta === 'string' && payload.textDelta) cb?.onToolUpdate?.(toolName, toolCallId, { textDelta: payload.textDelta });
+        let nextDetails = payload.details;
+        if (typeof payload.textDelta === 'string' && payload.textDelta) {
+          nextDetails = nextDetails !== undefined
+            ? mergeStreamToolDetails(nextDetails, { textDelta: appendStreamTextWithOverlap('', payload.textDelta) })
+            : { textDelta: payload.textDelta };
+        }
+        if (nextDetails !== undefined) cb?.onToolUpdate?.(toolName, toolCallId, nextDetails);
         break;
       }
       case 'tool_end':

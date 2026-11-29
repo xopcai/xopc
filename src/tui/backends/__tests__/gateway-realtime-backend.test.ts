@@ -7,7 +7,7 @@ import { GatewayRealtimeBackend } from '../gateway-realtime-backend.js';
 describe('GatewayRealtimeBackend', () => {
   it('attaches to a queued run when the sessions topic announces it', () => {
     const backend = new GatewayRealtimeBackend({ url: 'http://127.0.0.1:19777' });
-    const resumeChat = vi.spyOn(backend, 'resumeChat').mockResolvedValue(undefined);
+    const resumeChat = vi.spyOn(backend, 'resumeChat').mockResolvedValue({ ok: true });
     const internals = backend as unknown as {
       observedConversationId: string;
       handleRealtimeEvent(event: RealtimeEventPayload): void;
@@ -24,6 +24,83 @@ describe('GatewayRealtimeBackend', () => {
     expect(resumeChat).toHaveBeenCalledWith({
       conversationId: 'agent:main:web:chat-1',
       runId: 'run-2',
+    });
+  });
+
+  it('merges tool_update textDelta with overlap deduplication and deduplicates review_delta on active run topics', () => {
+    const backend = new GatewayRealtimeBackend({ url: 'http://127.0.0.1:19777' });
+    const events: unknown[] = [];
+    backend.onEvent = (evt) => events.push(evt);
+    const internals = backend as unknown as {
+      activeRunId: string | null;
+      handleRealtimeEvent(event: RealtimeEventPayload): void;
+    };
+    internals.activeRunId = 'run-1';
+
+    internals.handleRealtimeEvent({
+      topic: 'run:run-1',
+      seq: 1,
+      event: 'tool_update',
+      data: {
+        type: 'tool_update',
+        runId: 'run-1',
+        conversationId: 'conv-1',
+        timestamp: 100,
+        payload: { messageId: 'm1', toolCallId: 'tc-1', toolName: 'exec', textDelta: 'hello world' },
+      },
+    });
+    internals.handleRealtimeEvent({
+      topic: 'run:run-1',
+      seq: 2,
+      event: 'tool_update',
+      data: {
+        type: 'tool_update',
+        runId: 'run-1',
+        conversationId: 'conv-1',
+        timestamp: 101,
+        payload: { messageId: 'm1', toolCallId: 'tc-1', toolName: 'exec', textDelta: 'world!' },
+      },
+    });
+    internals.handleRealtimeEvent({
+      topic: 'run:run-1',
+      seq: 3,
+      event: 'review_delta',
+      data: {
+        type: 'review_delta',
+        runId: 'run-1',
+        conversationId: 'conv-1',
+        timestamp: 102,
+        payload: { messageId: 'm1', reviewId: 'rev-1', delta: 'Checking auth' },
+      },
+    });
+    internals.handleRealtimeEvent({
+      topic: 'run:run-1',
+      seq: 4,
+      event: 'review_delta',
+      data: {
+        type: 'review_delta',
+        runId: 'run-1',
+        conversationId: 'conv-1',
+        timestamp: 103,
+        payload: { messageId: 'm1', reviewId: 'rev-1', delta: 'auth module' },
+      },
+    });
+
+    expect(events[1]).toMatchObject({
+      event: 'tool_update',
+      source: 'realtime-run',
+      data: {
+        seq: 2,
+        payload: { details: { text: 'hello world!' } },
+      },
+    });
+    expect(events[3]).toMatchObject({
+      event: 'review_delta',
+      source: 'realtime-run',
+      data: {
+        seq: 4,
+        payload: { reviewId: 'rev-1', delta: ' module' },
+      },
     });
   });
 });

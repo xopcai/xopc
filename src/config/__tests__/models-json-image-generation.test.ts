@@ -44,8 +44,9 @@ describe('models.json image generation providers', () => {
 
   it('rejects attempts to replace built-in image providers', () => {
     const config = validConfig();
-    config.providers.openai = config.providers['local-flux'];
-    delete (config.providers as Record<string, unknown>)['local-flux'];
+    const providers = config.providers as Record<string, unknown>;
+    providers.openai = config.providers['local-flux'];
+    delete providers['local-flux'];
     const result = validateModelsConfig(config);
 
     expect(result.valid).toBe(false);

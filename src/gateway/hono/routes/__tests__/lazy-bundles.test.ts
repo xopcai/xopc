@@ -1,10 +1,29 @@
+import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 
+import { registerAgentsRoutes } from '../agents.js';
+import { registerChannelRoutes } from '../channels.js';
+import { registerCommandsSkillsRoutes } from '../commands-skills.js';
+import { getDefinedGatewayRoutes } from '../define-route.js';
+import type { AuthenticatedRouteDeps } from '../deps.js';
 import {
   APP_LAZY_ROUTE_BUNDLES,
   AUTHENTICATED_LAZY_ROUTE_BUNDLES,
+  anyOfMatchers,
+  exactPaths,
+  excludePaths,
+  findAppLazyRouteBundle,
   findAuthenticatedLazyRouteBundle,
+  prefixPaths,
+  resourcePrefixSubpaths,
+  resourceSubpaths,
+  routeTemplates,
 } from '../lazy-bundles.js';
+import { registerNotesRoutes } from '../notes.js';
+import { registerSecretRequestRoutes } from '../secret-requests.js';
+import { registerShareRoutes } from '../shares.js';
+import { registerSideChatRoutes } from '../side-chats.js';
+import { registerSiteShareRoutes } from '../site-shares.js';
 
 it('loads the media playback ticket issuer through the media bundle', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/media/playback-ticket')?.id).toBe('media');
@@ -779,4 +798,125 @@ it('maps session handoff endpoint to session-handoff bundle without capturing ne
   expect(findAuthenticatedLazyRouteBundle('/api/sessions/conv-123/fork-at-turn')?.id).not.toBe('session-handoff');
   expect(findAuthenticatedLazyRouteBundle('/api/sessions/conv-123/input-control')?.id).toBe('session-input-control');
   expect(findAuthenticatedLazyRouteBundle('/api/sessions-other/conv-123/handoff')).toBeUndefined();
+});
+
+describe('declarative matcher builders, samplePaths anti-shadowing, and defineGatewayRoute introspection', () => {
+  it('builds segment-safe matchers with exactPaths, prefixPaths, resourceSubpaths, and routeTemplates', () => {
+    const exact = exactPaths('/api/a', '/api/b');
+    expect(exact('/api/a')).toBe(true);
+    expect(exact('/api/a/extra')).toBe(false);
+
+    const prefix = prefixPaths('/api/notes');
+    expect(prefix('/api/notes')).toBe(true);
+    expect(prefix('/api/notes/n1')).toBe(true);
+    expect(prefix('/api/notes-other')).toBe(false);
+
+    const sub = resourceSubpaths('/api/sessions', ['input-control', 'handoff']);
+    expect(sub('/api/sessions/conv-1/input-control')).toBe(true);
+    expect(sub('/api/sessions/conv-1/handoff')).toBe(true);
+    expect(sub('/api/sessions/conv-1/handoff/extra')).toBe(false);
+    expect(sub('/api/sessions/handoff')).toBe(false);
+
+    const prefixSub = resourcePrefixSubpaths('/api/notes', ['hosted-publications']);
+    expect(prefixSub('/api/notes/n1/hosted-publications')).toBe(true);
+    expect(prefixSub('/api/notes/n1/hosted-publications/pub-1/refresh')).toBe(true);
+    expect(prefixSub('/api/notes/n1/shares')).toBe(false);
+
+    const templated = routeTemplates('/api/items/:id/versions/:versionId/content');
+    expect(templated('/api/items/item-1/versions/v2/content')).toBe(true);
+    expect(templated('/api/items/item-1/versions/v2')).toBe(false);
+
+    const combined = excludePaths(
+      anyOfMatchers(prefix, exact),
+      resourcePrefixSubpaths('/api/notes', ['hosted-publications']),
+    );
+    expect(combined('/api/notes/n1/shares')).toBe(true);
+    expect(combined('/api/notes/n1/hosted-publications')).toBe(false);
+    expect(combined('/api/b')).toBe(true);
+  });
+
+  it('verifies every AUTHENTICATED_LAZY_ROUTE_BUNDLES and APP_LAZY_ROUTE_BUNDLES entry has unique IDs and unshadowed samplePaths', () => {
+    const authIds = AUTHENTICATED_LAZY_ROUTE_BUNDLES.map((bundle) => bundle.id);
+    const appIds = APP_LAZY_ROUTE_BUNDLES.map((bundle) => bundle.id);
+    expect(new Set(authIds).size).toBe(authIds.length);
+    expect(new Set(appIds).size).toBe(appIds.length);
+    expect(new Set([...authIds, ...appIds]).size).toBe(authIds.length + appIds.length);
+
+    for (const bundle of AUTHENTICATED_LAZY_ROUTE_BUNDLES) {
+      expect(bundle.samplePaths.length, `bundle "${bundle.id}" must declare samplePaths`).toBeGreaterThan(0);
+      for (const samplePath of bundle.samplePaths) {
+        expect(bundle.match(samplePath), `bundle "${bundle.id}" must match its own samplePath "${samplePath}"`).toBe(true);
+        expect(
+          findAuthenticatedLazyRouteBundle(samplePath)?.id,
+          `samplePath "${samplePath}" for bundle "${bundle.id}" must resolve to "${bundle.id}" without shadowing`,
+        ).toBe(bundle.id);
+      }
+    }
+
+    for (const bundle of APP_LAZY_ROUTE_BUNDLES) {
+      expect(bundle.prefixes.length).toBeGreaterThan(0);
+      expect(bundle.samplePaths.length, `app bundle "${bundle.id}" must declare samplePaths`).toBeGreaterThan(0);
+      for (const samplePath of bundle.samplePaths) {
+        expect(bundle.match(samplePath)).toBe(true);
+        expect(
+          bundle.prefixes.some((prefix) => samplePath === prefix || samplePath.startsWith(`${prefix}/`)),
+          `app bundle "${bundle.id}" samplePath "${samplePath}" must fall under one of its mounted prefixes`,
+        ).toBe(true);
+        expect(findAppLazyRouteBundle(samplePath)?.id).toBe(bundle.id);
+        expect(findAuthenticatedLazyRouteBundle(samplePath)).toBeUndefined();
+      }
+    }
+  });
+
+  it('verifies every defineGatewayRoute endpoint in migrated modules resolves to its expected lazy bundle (or core)', () => {
+    const stubDeps = {
+      service: {
+        currentConfig: { gateway: {} },
+      },
+    } as unknown as AuthenticatedRouteDeps;
+
+    const migratedModules: ReadonlyArray<{
+      name: string;
+      expectedBundleId: string | null;
+      register: (app: Hono, deps: AuthenticatedRouteDeps) => void;
+    }> = [
+      { name: 'notes.ts', expectedBundleId: 'notes', register: registerNotesRoutes },
+      { name: 'commands-skills.ts', expectedBundleId: 'commands-skills', register: registerCommandsSkillsRoutes },
+      { name: 'agents.ts', expectedBundleId: 'agents', register: registerAgentsRoutes },
+      { name: 'secret-requests.ts', expectedBundleId: 'secret-requests', register: registerSecretRequestRoutes },
+      { name: 'channels.ts', expectedBundleId: 'channels', register: registerChannelRoutes },
+      { name: 'site-shares.ts', expectedBundleId: 'site-shares', register: registerSiteShareRoutes },
+      { name: 'shares.ts', expectedBundleId: 'shares', register: registerShareRoutes },
+      { name: 'side-chats.ts', expectedBundleId: null, register: registerSideChatRoutes },
+    ];
+
+    let totalVerifiedRoutes = 0;
+    for (const mod of migratedModules) {
+      const app = new Hono();
+      mod.register(app, stubDeps);
+      const definedRoutes = getDefinedGatewayRoutes(app);
+      expect(definedRoutes.length, `${mod.name} must register routes via defineGatewayRoute`).toBeGreaterThan(0);
+
+      for (const route of definedRoutes) {
+        expect(route.bundleId, `${mod.name} ${route.method.toUpperCase()} ${route.path} bundleId`).toBe(
+          mod.expectedBundleId,
+        );
+        const matched = findAuthenticatedLazyRouteBundle(route.samplePath);
+        if (mod.expectedBundleId === null) {
+          expect(
+            matched,
+            `core route ${route.method.toUpperCase()} ${route.path} (${route.samplePath}) must not be shadowed by lazy bundle "${matched?.id}"`,
+          ).toBeUndefined();
+        } else {
+          expect(
+            matched?.id,
+            `lazy route ${route.method.toUpperCase()} ${route.path} (${route.samplePath}) in ${mod.name} must match bundle "${mod.expectedBundleId}"`,
+          ).toBe(mod.expectedBundleId);
+        }
+        totalVerifiedRoutes += 1;
+      }
+    }
+
+    expect(totalVerifiedRoutes).toBeGreaterThanOrEqual(90);
+  });
 });

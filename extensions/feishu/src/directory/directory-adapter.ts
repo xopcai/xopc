@@ -21,7 +21,7 @@ export function createFeishuDirectoryAdapter(): ChannelDirectoryAdapter {
       const { createFeishuClient } = await import('../transport/client/client.js');
       const { api } = createFeishuClient(account);
       try {
-        const res = await (api as any).contact.user.get({
+        const res = await api.contact.user.get({
           path: { user_id: id },
           params: { user_id_type: 'open_id' },
         });

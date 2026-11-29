@@ -76,7 +76,7 @@ Examples: `pnpm run dev -- agent -i` · `pnpm run dev -- agent -m "Hello"`
 | `channels/` | `ChannelPlugin`, manager, inbound/outbound, `attachments/`, `plugins/bundled.ts` |
 | `gateway/` | HTTP + realtime WebSocket server, API for UI; `heartbeat/` keep-alive service |
 | `cli/` | Commands (self-registration via `registry`) |
-| `config/` | Schema, loader, paths |
+| `config/` | Schema (`schema.ts` + modular `schema/`), loader, paths |
 | `providers/` | `resolveModel`, API keys, pi-ai bridge |
 | `session/` | Conversation session store |
 | `infra/` | Infrastructure primitives (`retry`, rate-limit, `bus/` message bus) |
@@ -392,7 +392,7 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 ### Session transcript (LLM vs on-disk rows)
 
 - **Conversation identity:** Stable UUID `conversationId`; Agent and channel routing come from stored metadata, never ID parsing. `sessions.active_transcript_id` points to the current `transcriptId`; reset preserves the conversation UUID. Create through `src/storage/sqlite/conversation-repository.ts`.
-- **Database upgrades:** Fresh databases initialize directly at v265. Installed databases at v202–v264 (covering releases from 2026-09-24 through 2026-10-24) upgrade through the bundled `src/storage/sqlite/upgrades/` SQL chain. Before an on-disk upgrade, stop other database owners and create a WAL-consistent, fsynced `xopc.db.pre-upgrade-v<version>-<uuid>.bak` snapshot. Apply the complete chain in one transaction, validate foreign keys/integrity, and update the version only on success; roll back on failure. Preserve historical installed data/columns without restoring retired runtime features. Keep migration assets in Node and Electron packages and test every supported starting version, including the consolidated v217 baseline. Do not raise the minimum version or remove this upgrade chain during feature cleanup without a tested replacement upgrade path covering supported installations. Pre-v202 databases and historical key conversion remain unsupported; report recovery guidance without asking users to delete their database.
+- **Database upgrades:** Fresh databases initialize directly at v289. Installed databases at v202–v288 (covering releases starting from 2026-09-24) upgrade through the bundled `src/storage/sqlite/upgrades/` SQL chain. Before an on-disk upgrade, stop other database owners and create a WAL-consistent, fsynced `xopc.db.pre-upgrade-v<version>-<uuid>.bak` snapshot. Apply the complete chain in one transaction, validate foreign keys/integrity, and update the version only on success; roll back on failure. Preserve historical installed data/columns without restoring retired runtime features. Keep migration assets in Node and Electron packages and test every supported starting version, including the consolidated v217 baseline. Do not raise the minimum version or remove this upgrade chain during feature cleanup without a tested replacement upgrade path covering supported installations. Pre-v202 databases and historical key conversion remain unsupported; report recovery guidance without asking users to delete their database.
 - **Authoritative storage:** `~/.xopc/xopc.db` (SQLite). Session metadata, transcripts, per-session config, compaction checkpoints, and FTS5 search all live in `src/storage/sqlite/`. Gateway opens the DB on start via `openXopcDatabase()`.
 - **Runtime write path:** Gateway, channels, and CLI turns use `runXopcEmbeddedTurn` → `openSqliteHydratingSessionManager` (in-memory pi `SessionManager` hydrated from SQLite) → `guardSessionManager` appends → `emitSessionTranscriptUpdate` → `SessionStore.syncEmbeddedTranscriptUpdate` → `appendTranscriptEntry` (SQLite). Do **not** add turn-end `SessionStore.save` / `saveMessages` on agent paths.
 - **Index:** `SessionIndex` (`src/session/manager.ts`) delegates to `SessionStore`; `onSessionTranscriptUpdate` bumps counts after appends.
@@ -408,7 +408,7 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 | Agent | `src/agent/service.ts`, `src/agent/tools/`, `src/agent/context/`, `src/agent/lifecycle/` |
 | CLI | `src/cli/commands/` |
 | In-chat slash commands | `src/chat-commands/` |
-| Config | `src/config/schema.ts` (and related) |
+| Config | `src/config/schema.ts`, `src/config/schema/` (`browser.ts`, `gateway-and-tunnel.ts`, `providers-mcp-extensions.ts`, `session-and-tools.ts`, `voice-and-tts.ts`) |
 | Gateway / API | `src/gateway/` |
 | Models & providers | `src/providers/index.ts` |
 | Channels | `src/channels/` (+ `extensions/telegram`, `extensions/weixin` sources → `dist/extensions/`) |
@@ -420,4 +420,4 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 
 ---
 
-_Last updated: 2026-09-09_
+_Last updated: 2026-11-29_

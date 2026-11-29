@@ -9,14 +9,13 @@ import { getAutomation } from '../../../automations/storage/index.js';
 import type { Config } from '../../../config/schema.js';
 import { retireCoveredProactiveItems } from '../../../proactive-hub/repository.js';
 import { createContextEvidence } from '../../../storage/sqlite/context-evidence-repository.js';
-import { readCurrentTranscriptId } from '../../../storage/sqlite/session-instance-repository.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../../../storage/sqlite/transaction.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { resolveUserContextSessionAccess } from '../../../user-context/access-policy.js';
 import { createLogger } from '../../../utils/logger.js';
-import { getPersonalAgentByConversation } from '../../repository.js';
-import { userText, type AttentionThread } from '../attention-sources.js';
+import { getCurrentPersonalTranscriptId, getPersonalAgentByConversation } from '../../repository.js';
+import { userText } from '../attention-sources.js';
 import {
   isExplicitFollowUp,
   isExplicitOneShotFollowUp,
@@ -26,6 +25,20 @@ import {
   requestedValidUntilTime,
 } from '../follow-up-request.js';
 import { isActionableOneShotWait } from '../one-shot-coverage.js';
+import {
+  findActiveOneShotThreadForWait,
+  findActiveOneShotThreadIdByContractKey,
+  findOneShotThreadByIdAndOwner,
+  findOneShotThreadIdBySessionInput,
+  findOneShotThreadIdBySourceEntry,
+  findStrategyOperationByDedupeKey,
+  findUserTranscriptEntryPayload,
+  insertAttentionSourceIgnore,
+  insertOneShotThread,
+  insertPendingOneShotWakeup,
+  insertStopStrategyVersion,
+  touchAttentionThreadMeaningfulAt,
+} from '../one-shot-repository.js';
 import { getProactivitySettings } from '../settings.js';
 import {
   buildOneShotContractKey,
@@ -83,29 +96,18 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
     throw new OneShotFollowUpValidationError('access_denied', 'Personal attention is unavailable under the current user context policy');
   }
 
-  const db = getSqliteDatabase();
   if (input.sessionInputId) {
-    const replayRow = db
-      .prepare("SELECT id FROM personal_attention_threads WHERE owner_id = ? AND follow_up_mode = 'one_shot' AND session_input_id = ? LIMIT 1")
-      .get(personal.ownerId, input.sessionInputId) as { id: string } | undefined;
-    if (replayRow) {
-      const existing = getOneShotFollowUpDto(replayRow.id, personal.ownerId, { canReadTask: input.canReadTask });
+    const replayId = findOneShotThreadIdBySessionInput(personal.ownerId, input.sessionInputId);
+    if (replayId) {
+      const existing = getOneShotFollowUpDto(replayId, personal.ownerId, { canReadTask: input.canReadTask });
       if (existing) {
         return { outcome: 'replayed_input', followUp: existing, validUntilSource: 'user' };
       }
     }
   }
-  const replayBySource = db
-    .prepare(`
-      SELECT t.id
-      FROM personal_attention_sources s
-      JOIN personal_attention_threads t ON t.id = s.thread_id
-      WHERE s.entry_id = ? AND t.owner_id = ? AND t.follow_up_mode = 'one_shot'
-      LIMIT 1
-    `)
-    .get(input.entryId, personal.ownerId) as { id: string } | undefined;
-  if (replayBySource) {
-    const existing = getOneShotFollowUpDto(replayBySource.id, personal.ownerId, { canReadTask: input.canReadTask });
+  const replaySourceId = findOneShotThreadIdBySourceEntry(input.entryId, personal.ownerId);
+  if (replaySourceId) {
+    const existing = getOneShotFollowUpDto(replaySourceId, personal.ownerId, { canReadTask: input.canReadTask });
     if (existing) {
       return { outcome: 'replayed_input', followUp: existing, validUntilSource: 'user' };
     }
@@ -130,15 +132,8 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
     ? scheduler.trigger.schedule.everyMs
     : undefined;
 
-  const transcriptId = readCurrentTranscriptId(db, input.conversationId);
-  const sourceRow = db
-    .prepare(`
-      SELECT payload_json, created_at
-      FROM transcript_entries
-      WHERE entry_id = ? AND transcript_id = ? AND role = 'user'
-        AND COALESCE(json_extract(payload_json, '$.metadata.hiddenFromClient'), 0) = 0
-    `)
-    .get(input.entryId, transcriptId) as { payload_json: string; created_at: number } | undefined;
+  const transcriptId = getCurrentPersonalTranscriptId(input.conversationId);
+  const sourceRow = findUserTranscriptEntryPayload(input.entryId, transcriptId);
   if (!sourceRow) {
     throw new OneShotFollowUpValidationError('explicit_request_required', 'An explicit user message in the active conversation is required');
   }
@@ -221,29 +216,21 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
   const summary = (input.summary?.trim() || waitSummaryText(wait) || subject).slice(0, 1600);
   const observedAt = Math.min(now, sourceRow.created_at);
 
-  return runSqliteWriteTransaction(txDb => {
+  return runSqliteWriteTransaction((txDb) => {
     if (input.sessionInputId) {
-      const existingByInput = txDb
-        .prepare("SELECT id FROM personal_attention_threads WHERE owner_id = ? AND follow_up_mode = 'one_shot' AND session_input_id = ? LIMIT 1")
-        .get(personal.ownerId, input.sessionInputId) as { id: string } | undefined;
-      if (existingByInput) {
+      const existingByInputId = findOneShotThreadIdBySessionInput(personal.ownerId, input.sessionInputId, txDb);
+      if (existingByInputId) {
         return {
           outcome: 'replayed_input' as const,
-          followUp: getOneShotFollowUpDto(existingByInput.id, personal.ownerId, { canReadTask: input.canReadTask })!,
+          followUp: getOneShotFollowUpDto(existingByInputId, personal.ownerId, { canReadTask: input.canReadTask })!,
           validUntilSource,
           ...(scheduleIntervalMs && scheduleIntervalMs > 300_000 ? { scheduleIntervalMs } : {}),
         };
       }
     }
 
-    const existingEquivalent = txDb
-      .prepare(`
-        SELECT id FROM personal_attention_threads
-        WHERE owner_id = ? AND follow_up_mode = 'one_shot' AND status = 'active' AND contract_key = ?
-        LIMIT 1
-      `)
-      .get(personal.ownerId, contractKey) as { id: string } | undefined;
-    if (existingEquivalent) {
+    const existingEquivalentId = findActiveOneShotThreadIdByContractKey(personal.ownerId, contractKey, txDb);
+    if (existingEquivalentId) {
       const evidence = createContextEvidence({
         sourceType: 'conversation',
         sourceRef: `personal-attention:${input.entryId}`,
@@ -252,26 +239,23 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
         trustLevel: 'owner',
         observedAt,
       });
-      txDb.prepare(
-        'INSERT OR IGNORE INTO personal_attention_sources(thread_id,evidence_id,entry_id,transcript_id,conversation_id) VALUES (?,?,?,?,?)',
-      ).run(existingEquivalent.id, evidence.id, input.entryId, transcriptId, input.conversationId);
-      txDb.prepare('UPDATE personal_attention_threads SET last_meaningful_at = ?, updated_at = ? WHERE id = ?')
-        .run(observedAt, now, existingEquivalent.id);
+      insertAttentionSourceIgnore({
+        threadId: existingEquivalentId,
+        evidenceId: evidence.id,
+        entryId: input.entryId,
+        transcriptId,
+        conversationId: input.conversationId,
+      }, txDb);
+      touchAttentionThreadMeaningfulAt(existingEquivalentId, observedAt, now, txDb);
       return {
         outcome: 'reused_active' as const,
-        followUp: getOneShotFollowUpDto(existingEquivalent.id, personal.ownerId, { canReadTask: input.canReadTask })!,
+        followUp: getOneShotFollowUpDto(existingEquivalentId, personal.ownerId, { canReadTask: input.canReadTask })!,
         validUntilSource,
         ...(scheduleIntervalMs && scheduleIntervalMs > 300_000 ? { scheduleIntervalMs } : {}),
       };
     }
 
-    const existingSameWait = txDb
-      .prepare(`
-        SELECT id, revision FROM personal_attention_threads
-        WHERE owner_id = ? AND follow_up_mode = 'one_shot' AND status = 'active' AND task_id = ? AND wait_id = ?
-        LIMIT 1
-      `)
-      .get(personal.ownerId, task.id, wait.id) as { id: string; revision: number } | undefined;
+    const existingSameWait = findActiveOneShotThreadForWait(personal.ownerId, task.id, wait.id, txDb);
     if (existingSameWait) {
       if (!input.confirmReplace) {
         return {
@@ -287,34 +271,25 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
     }
 
     const followUpId = randomUUID();
-    txDb.prepare(`
-      INSERT INTO personal_attention_threads(
-        id, owner_id, agent_id, conversation_id, subject, summary, kind, status, authority,
-        task_id, project_id, next_check_at, expires_at, last_meaningful_at, created_at, updated_at,
-        follow_up_mode, wait_id, destination, check_at, valid_until, timezone, contract_key, session_input_id
-      ) VALUES (?,?,?,?,?,?,'outcome','active','user_explicit',?,?,?,?,?,?,?,'one_shot',?,?,?,?,?,?,?)
-    `).run(
-      followUpId,
-      personal.ownerId,
-      personal.agentId,
-      input.conversationId,
+    insertOneShotThread({
+      id: followUpId,
+      ownerId: personal.ownerId,
+      agentId: personal.agentId,
+      conversationId: input.conversationId,
       subject,
       summary,
-      task.id,
-      task.projectId ?? null,
+      taskId: task.id,
+      projectId: task.projectId ?? null,
       checkAt,
       validUntil,
       observedAt,
       now,
-      now,
-      wait.id,
+      waitId: wait.id,
       destination,
-      checkAt,
-      validUntil,
-      settings.timezone,
+      timezone: settings.timezone,
       contractKey,
-      input.sessionInputId ?? null,
-    );
+      sessionInputId: input.sessionInputId ?? null,
+    }, txDb);
 
     const evidence = createContextEvidence({
       sourceType: 'conversation',
@@ -324,15 +299,22 @@ export function createOrReuseOneShotFollowUp(input: CreateOneShotFollowUpInput):
       trustLevel: 'owner',
       observedAt,
     });
-    txDb.prepare(
-      'INSERT OR IGNORE INTO personal_attention_sources(thread_id,evidence_id,entry_id,transcript_id,conversation_id) VALUES (?,?,?,?,?)',
-    ).run(followUpId, evidence.id, input.entryId, transcriptId, input.conversationId);
+    insertAttentionSourceIgnore({
+      threadId: followUpId,
+      evidenceId: evidence.id,
+      entryId: input.entryId,
+      transcriptId,
+      conversationId: input.conversationId,
+    }, txDb);
 
-    txDb.prepare(`
-      INSERT INTO personal_wakeups(
-        id, thread_id, dedupe_key, trigger_kind, source_event_id, thread_revision, not_before, expires_at, status, created_at
-      ) VALUES (?, ?, ?, 'one_shot_check', NULL, 1, ?, ?, 'pending', ?)
-    `).run(randomUUID(), followUpId, oneShotWakeupKey(followUpId), checkAt, validUntil, now);
+    insertPendingOneShotWakeup({
+      id: randomUUID(),
+      threadId: followUpId,
+      dedupeKey: oneShotWakeupKey(followUpId),
+      notBefore: checkAt,
+      expiresAt: validUntil,
+      createdAt: now,
+    }, txDb);
 
     retireCoveredProactiveItems(personal.ownerId, task.id, wait.id, now);
 
@@ -361,15 +343,13 @@ export function stopOneShotFollowUp(
   },
   now = Date.now(),
 ): StopPersonalOneShotFollowUpResponse {
-  return runSqliteWriteTransaction(db => {
+  return runSqliteWriteTransaction((db) => {
     const dedupeKey = `one-shot-stop:${input.idempotencyKey}`;
     const operationJson = JSON.stringify({
       followUpId: input.followUpId,
       expectedRevision: input.expectedRevision ?? null,
     });
-    const priorOp = db
-      .prepare('SELECT thread_id, input_json FROM personal_strategy_versions WHERE owner_id = ? AND dedupe_key = ?')
-      .get(input.ownerId, dedupeKey) as { thread_id: string; input_json: string } | undefined;
+    const priorOp = findStrategyOperationByDedupeKey(input.ownerId, dedupeKey, db);
     if (priorOp) {
       if (priorOp.thread_id !== input.followUpId || priorOp.input_json !== operationJson) {
         throw new OneShotFollowUpConflictError('Stop idempotency key was already used for another operation');
@@ -386,9 +366,7 @@ export function stopOneShotFollowUp(
       };
     }
 
-    const thread = db
-      .prepare("SELECT * FROM personal_attention_threads WHERE id = ? AND owner_id = ? AND follow_up_mode = 'one_shot'")
-      .get(input.followUpId, input.ownerId) as unknown as AttentionThread | undefined;
+    const thread = findOneShotThreadByIdAndOwner(input.followUpId, input.ownerId, db);
     if (!thread) {
       throw new OneShotFollowUpConflictError('Follow-up is unavailable');
     }
@@ -420,22 +398,18 @@ export function stopOneShotFollowUp(
     });
 
     const afterJson = JSON.stringify({ status: 'completed', nextCheckAt: null, revision: nextRevision });
-    db.prepare(`
-      INSERT INTO personal_strategy_versions(
-        id, owner_id, thread_id, revision, kind, before_json, after_json, input_json, source_entry_id, feedback_id, dedupe_key, created_at
-      ) VALUES (?, ?, ?, ?, 'stop', ?, ?, ?, ?, NULL, ?, ?)
-    `).run(
-      randomUUID(),
-      input.ownerId,
-      thread.id,
-      nextRevision,
+    insertStopStrategyVersion({
+      id: randomUUID(),
+      ownerId: input.ownerId,
+      threadId: thread.id,
+      revision: nextRevision,
       beforeJson,
       afterJson,
-      operationJson,
-      input.sourceEntryId ?? null,
+      inputJson: operationJson,
+      sourceEntryId: input.sourceEntryId ?? null,
       dedupeKey,
-      now,
-    );
+      createdAt: now,
+    }, db);
 
     const updated = getOneShotFollowUpDto(thread.id, input.ownerId, { canReadTask: input.canReadTask })!;
     log.info({ followUpId: thread.id, taskId: thread.task_id, revision: updated.revision }, 'Stopped personal one-shot follow-up');

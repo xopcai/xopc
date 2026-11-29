@@ -31,13 +31,35 @@ export function feishuInboundScope(account: ResolvedFeishuAccount): string {
   return JSON.stringify([account.accountId, account.domain, account.appId]);
 }
 
-function parseEvent(event: any) {
-  const payload = event?.event ?? event?.data ?? event;
-  const message = payload?.message;
-  const sender = payload?.sender;
+interface FeishuIngressMessage {
+  chat_id?: string;
+  chatId?: string;
+  message_id?: string;
+  messageId?: string;
+  thread_id?: string;
+  threadId?: string;
+  chat_type?: string;
+  chatType?: string;
+  message_type?: string;
+  msg_type?: string;
+  content?: string;
+  body?: { content?: string };
+  mentions?: Array<{ id?: { open_id?: string } }>;
+}
+
+function asObj(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+}
+
+function parseEvent(rawEvent: unknown) {
+  const root = asObj(rawEvent);
+  const payload = asObj(root?.event) ?? asObj(root?.data) ?? root;
+  const message = asObj(payload?.message) as FeishuIngressMessage | undefined;
+  const sender = asObj(payload?.sender);
+  const senderIdObj = asObj(sender?.sender_id);
   const chatId = message?.chat_id ?? message?.chatId;
   const messageId = message?.message_id ?? message?.messageId;
-  const senderId = sender?.sender_id?.open_id ?? sender?.sender_id?.user_id ?? sender?.open_id ?? sender?.user_id;
+  const senderId = senderIdObj?.open_id ?? senderIdObj?.user_id ?? sender?.open_id ?? sender?.user_id;
   if (![chatId, messageId, senderId].every(value => typeof value === 'string' && value.length > 0)) return;
   if (sender?.sender_type === 'app' || sender?.sender_type === 'bot') return;
   const threadId = message?.thread_id ?? message?.threadId;
@@ -46,10 +68,10 @@ function parseEvent(event: any) {
     chatId: chatId as string,
     messageId: messageId as string,
     senderId: senderId as string,
-    senderName: sender?.name,
+    senderName: typeof sender?.name === 'string' ? sender.name : undefined,
     isGroup: chatType === 'group' || chatType === 'chat',
     threadId: typeof threadId === 'string' && threadId.trim() ? threadId : undefined,
-    message,
+    message: (message ?? {}) as FeishuIngressMessage,
   };
 }
 

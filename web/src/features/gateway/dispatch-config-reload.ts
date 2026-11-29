@@ -1,3 +1,5 @@
+import { dispatchAppEvent } from '@/lib/app-events';
+
 const CONFIG_RELOAD_DEBOUNCE_MS = 500;
 
 let _debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -15,7 +17,7 @@ export function dispatchConfigReload(detail?: unknown): void {
     _debounceTimer = null;
     const detailToEmit = _pendingDetail;
     _pendingDetail = undefined;
-    window.dispatchEvent(new CustomEvent('config-reload', { detail: detailToEmit }));
+    dispatchAppEvent('config-reload', detailToEmit);
   }, CONFIG_RELOAD_DEBOUNCE_MS);
 }
 
@@ -28,5 +30,5 @@ export function flushConfigReload(): void {
   _debounceTimer = null;
   const detailToEmit = _pendingDetail;
   _pendingDetail = undefined;
-  window.dispatchEvent(new CustomEvent('config-reload', { detail: detailToEmit }));
+  dispatchAppEvent('config-reload', detailToEmit);
 }

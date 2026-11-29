@@ -26,6 +26,7 @@ describe('agent model intents', () => {
     },
     agents: [{
       id: 'research',
+      enabled: true,
       models: {
         intents: { fast: { primary: 'google/gemini-2.5-flash', fallbacks: [] } },
       },

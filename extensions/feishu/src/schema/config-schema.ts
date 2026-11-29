@@ -108,6 +108,7 @@ export const FeishuConfigSchema = z
 
   historyLimit: z.number().int().min(0).default(50).optional(),
   textChunkLimit: z.number().int().positive().default(4000).optional(),
+  renderMode: z.enum(['auto', 'raw', 'card']).optional(),
   reactionNotifications: z.enum(['off', 'own', 'all']).optional(),
 
   inboundDebounceMs: z.number().int().min(0).max(10_000).optional(),

@@ -12,6 +12,85 @@
  */
 module.exports = {
   forbidden: [
+    // ── Global 4-Layer Architecture Guardrails (L0 Foundation → L1 Capabilities → L2 Business Domains → L3 Surfaces) ──
+    {
+      name: 'l0-foundation-no-business-or-delivery-imports',
+      severity: 'error',
+      comment:
+        'L0 Foundation modules (utils, infra, errors, types, i18n, platform, config) must never depend upward on ' +
+        'L2 business orchestration domains (tasks, automations, work-discovery, proactive-hub, home-intelligence, ' +
+        'discussions, projects, space) or L3 delivery surfaces (cli, tui, gateway runtime surfaces).',
+      from: {
+        path: '^src/(utils|infra|errors|types|i18n|platform|config)/',
+        // Legacy outbox-to-automation event publisher bridge; tracked leaf adapter.
+        pathNot: '^src/infra/domain-outbox-dispatcher\\.ts$',
+      },
+      to: {
+        path: '^src/(tasks/|automations/|work-discovery/|proactive-hub/|home-intelligence/|discussions/|projects/|space/|cli/|tui/|gateway/(server|service|hono|chat-stream|side-chat|heartbeat))',
+      },
+    },
+    {
+      name: 'l1-capabilities-no-delivery-surface-imports',
+      severity: 'error',
+      comment:
+        'L1 Capability modules (providers, channels, markdown, voice, routing, auth) must never depend upward on ' +
+        'L3 delivery surfaces (cli, tui, gateway server/service/hono/chat-stream/side-chat/heartbeat).',
+      from: {
+        path: '^src/(providers|channels|markdown|voice|routing|auth)/',
+        // Type-only callback signature bridge (`import type { SubmitSessionInput }`) for voice realtime broker.
+        pathNot: '^src/voice/realtime/agentBroker\\.ts$',
+      },
+      to: {
+        path: '^src/(cli/|tui/|gateway/(server|service|hono|chat-stream|side-chat|heartbeat))',
+      },
+    },
+    {
+      name: 'cli-and-tui-isolated',
+      severity: 'error',
+      comment:
+        'L3 TUI surface (src/tui/) must stay isolated from HTTP route handlers (src/gateway/hono/) and CLI command internals (src/cli/).',
+      from: {
+        path: '^src/tui/',
+        // Shared interactive OAuth login helper leaf bridge (`src/cli/utils/oauth-providers.ts`).
+        pathNot: '^src/tui/tui-oauth-login\\.ts$',
+      },
+      to: {
+        path: '^src/(gateway/hono|cli)/',
+      },
+    },
+    {
+      name: 'gateway-isolated-from-cli-and-tui',
+      severity: 'error',
+      comment:
+        'L3 Gateway surface (src/gateway/) must never import CLI (src/cli/) or TUI (src/tui/) presentation surfaces.',
+      from: {
+        path: '^src/gateway/',
+        // Dedicated bridge routes for remote doctor diagnostics and PTY-backed TUI management APIs.
+        pathNot: '^src/gateway/hono/routes/(doctor|tui)\\.ts$',
+      },
+      to: {
+        path: '^src/(cli|tui)/',
+      },
+    },
+    {
+      name: 'task-application-service-uses-repositories',
+      severity: 'error',
+      comment:
+        'Core domain orchestration services (task-application-service and refactored services in tasks, home-intelligence, ' +
+        'and personal-agent) must access SQLite through typed *-repository.ts modules, never importing sqlite/connection.ts directly.',
+      from: {
+        path: [
+          '^src/tasks/(task-application-service|task-result-delivery-service|task-deletion-service|task-signal-service|task-allocation-service|task-retry-service)\\.ts$',
+          '^src/home-intelligence/',
+          '^src/personal-agent/',
+        ],
+        pathNot: '(^|/|-)repository\\.ts$',
+      },
+      to: {
+        path: '^src/storage/sqlite/connection\\.ts$',
+      },
+    },
+
     {
       name: 'notification-infrastructure-has-no-domain-runtime',
       severity: 'error',

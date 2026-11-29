@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { TaskResultDeliverySchema, TurnOutcomeSchema, type TurnOutcome, type TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
 
@@ -232,5 +233,81 @@ export class TaskResultDeliveryRepository {
         body: 'The task produced results, but delivery to the main chat failed. Inspect the published artifacts and retry delivery; do not regenerate paid outputs just to send them.',
         idempotencyKey: `task-result-delivery-failed:${id}` });
     });
+  }
+
+  getLatestForTask(
+    taskId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): { deliveryId: string; payloadJson: string } | undefined {
+    const row = db.prepare(
+      `SELECT delivery_id, payload_json FROM task_result_deliveries
+       WHERE task_run_id IN (SELECT run_id FROM task_runs WHERE task_id = ?)
+         AND status IN ('pending', 'delivered', 'stale')
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+    ).get(taskId) as { delivery_id: string; payload_json: string } | undefined;
+    return row ? { deliveryId: row.delivery_id, payloadJson: row.payload_json } : undefined;
+  }
+
+  markTaskRepliesStale(
+    taskId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `UPDATE task_result_deliveries SET reply_status = 'stale'
+       WHERE task_run_id IN (SELECT run_id FROM task_runs WHERE task_id = ?)
+         AND reply_status IN ('pending', 'generating', 'ready')`,
+    ).run(taskId);
+  }
+
+  getStatus(
+    deliveryId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): TaskResultDeliveryRow['status'] | undefined {
+    const row = db.prepare(
+      'SELECT status FROM task_result_deliveries WHERE delivery_id = ?',
+    ).get(deliveryId) as { status: TaskResultDeliveryRow['status'] } | undefined;
+    return row?.status;
+  }
+
+  markStale(
+    deliveryId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      "UPDATE task_result_deliveries SET status = 'stale' WHERE delivery_id = ?",
+    ).run(deliveryId);
+  }
+
+  markDelivered(
+    deliveryId: string,
+    payloadJson: string,
+    messageEntryId: string | null,
+    deliveredAt = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      `UPDATE task_result_deliveries SET status = 'delivered', payload_json = ?,
+         message_entry_id = ?, delivered_at = ? WHERE delivery_id = ?`,
+    ).run(payloadJson, messageEntryId, deliveredAt, deliveryId);
+  }
+
+  getDeliveredRecord(
+    deliveryId: string,
+    db: DatabaseSync = getSqliteDatabase(),
+  ): { messageEntryId: string | null; deliveredAt: number | null } | undefined {
+    const row = db.prepare(
+      'SELECT message_entry_id, delivered_at FROM task_result_deliveries WHERE delivery_id = ?',
+    ).get(deliveryId) as { message_entry_id: string | null; delivered_at: number | null } | undefined;
+    return row ? { messageEntryId: row.message_entry_id, deliveredAt: row.delivered_at } : undefined;
+  }
+
+  markNotified(
+    deliveryId: string,
+    notifiedAt = Date.now(),
+    db: DatabaseSync = getSqliteDatabase(),
+  ): void {
+    db.prepare(
+      'UPDATE task_result_deliveries SET notified_at = ? WHERE delivery_id = ?',
+    ).run(notifiedAt, deliveryId);
   }
 }

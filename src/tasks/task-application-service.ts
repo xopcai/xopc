@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { TaskExecutorSelectionSchema, taskCheckId, verifiedTaskCheckIds, resultReferenceId, resultReferenceVersion } from '@xopcai/gateway-contract';
 
@@ -13,7 +14,7 @@ import type {
   TaskRunReceipt,
 } from '@xopcai/gateway-contract';
 
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
@@ -28,7 +29,7 @@ import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-pr
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { captureExecutionRequirements, savedExecutionRequirements } from './task-execution-capabilities.js';
 import { resolvePersonalResultReference } from '../personal-agent/result-reader.js';
-import { personalRequestForTask, updatePersonalRequest } from '../personal-agent/request-repository.js';
+import { personalRequestForTask, resetPersonalRequestDeliveryState, updatePersonalRequest } from '../personal-agent/request-repository.js';
 import { waitForPersonalRequestConnection } from '../personal-agent/request-connection-wait.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 import type { TurnContextRef } from '../agent/source-context/types.js';
@@ -36,6 +37,7 @@ import { captureTaskHandoff, captureWorkspaceFileHandoff, replaceUnresolvedTaskH
 import { TaskRepository } from './task-repository.js';
 import { bindTaskVerification, mcpDelegatedRunPrincipal, TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
+import { TaskCommandRepository } from './task-command-repository.js';
 import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskCriterionReviewRepository } from './task-criterion-review-repository.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
@@ -101,6 +103,11 @@ export class TaskApplicationService {
   readonly #tasks = new TaskRepository();
   readonly #runs = new TaskRunRepository();
   readonly #context = new TaskContextRepository();
+  readonly #commands = new TaskCommandRepository();
+  readonly #conversations = new TaskConversationRepository();
+  readonly #origins = new TaskOriginRepository();
+  readonly #allocations = new TaskAllocationRepository();
+  readonly #deliveries = new TaskResultDeliveryRepository();
   readonly #dependencies = new TaskDependencyService();
   readonly #projector = new TaskReadModelProjector();
 
@@ -137,26 +144,18 @@ export class TaskApplicationService {
         resultPolicy: options?.resultPolicy ?? 'standard',
         createdBy: actor,
       });
-      db.prepare(
-        `INSERT INTO task_conversation_state (
-          task_id, active_conversation_id, current_executor_agent_id,
-          assignment_epoch, status, updated_at
-        ) VALUES (?, NULL, ?, 0, 'idle', ?)`,
-      ).run(task.id, task.delegateAgentId ?? task.ownerId ?? null, task.createdAt);
+      this.#conversations.initializeState({
+        taskId: task.id,
+        executorAgentId: task.delegateAgentId ?? task.ownerId ?? null,
+        updatedAt: task.createdAt,
+      }, db);
       if (input.originConversationId) {
-        const linked = db.prepare(`INSERT INTO task_origin_links (task_id, conversation_id, created_at)
-          SELECT ?, conversation_id, ? FROM sessions WHERE conversation_id = ?`).run(
-          task.id, task.createdAt, input.originConversationId,
-        );
-        if (linked.changes !== 1) throw new Error('Task origin conversation not found');
-        db.prepare(`UPDATE task_origin_links SET
-          origin_transcript_id = (SELECT active_transcript_id FROM sessions WHERE conversation_id = ?),
-          request_input_id = (SELECT id FROM session_inputs WHERE ? AND conversation_id = ?
-            AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1)
-          WHERE task_id = ?`).run(input.originConversationId, options?.linkRunningOriginInput === false ? 0 : 1, input.originConversationId, task.id);
-        db.prepare(`INSERT INTO task_main_agent_links (task_id, agent_id, origin_conversation_id, created_at)
-          SELECT ?, agent_id, conversation_id, ? FROM sessions WHERE conversation_id = ?`)
-          .run(task.id, task.createdAt, input.originConversationId);
+        this.#origins.linkOrigin({
+          taskId: task.id,
+          conversationId: input.originConversationId,
+          createdAt: task.createdAt,
+          linkRunningOriginInput: options?.linkRunningOriginInput,
+        }, db);
       }
       let current = task;
       if (input.dependencies.length > 0) {
@@ -241,23 +240,21 @@ export class TaskApplicationService {
   /** Atomically open a new work revision; allocation and source IO remain background work. */
   reviseCompleted(input: { taskId: string; conversationId: string; baselineResultId: string; baselineVersion: string;
     expectedVersion: number; instruction: string; idempotencyKey: string; sourceRefs?: TurnContextRef[]; supersedesEntryIds?: string[] }): TaskRevisionApplicationResult {
-    const db = getSqliteDatabase();
     const task = this.#tasks.get(input.taskId);
-    if (!task || !new TaskOriginRepository().owns(task.id, input.conversationId)) return { ok: false, reason: 'not_found' };
+    if (!task || !this.#origins.owns(task.id, input.conversationId)) return { ok: false, reason: 'not_found' };
     if (personalRequestForTask(task.id)) throw new Error('Connected requests require a new authorized Request; completed Task revision cannot repeat external account actions');
     const hash = requestHash(input);
-    const duplicate = db.prepare('SELECT request_hash FROM task_work_revisions WHERE idempotency_key = ?').get(input.idempotencyKey) as { request_hash: string } | undefined;
-    if (duplicate) {
-      if (duplicate.request_hash !== hash) throw new Error('Revision idempotency key reused with different input');
+    const duplicateHash = this.#commands.findRevisionRequestHash(input.idempotencyKey);
+    if (duplicateHash) {
+      if (duplicateHash !== hash) throw new Error('Revision idempotency key reused with different input');
       return { ok: true, model: this.#projector.project(task) };
     }
     if (task.version !== input.expectedVersion) return { ok: false, reason: 'conflict', model: this.#projector.project(task) };
     if (this.#runs.getActiveRoot(task.id) || this.#runs.listActiveWaits(task.id).length || !this.#runs.getLatestRoot(task.id)
       || !['closed', 'review'].includes(task.phase) || task.resolution && task.resolution !== 'done') return { ok: false, reason: 'invalid_transition', model: this.#projector.project(task) };
     const baseline = resolvePersonalResultReference(input.conversationId, input.baselineResultId);
-    const latest = db.prepare(`SELECT delivery_id FROM task_result_deliveries WHERE task_run_id IN
-      (SELECT run_id FROM task_runs WHERE task_id = ?) AND status IN ('pending','delivered','stale') ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(task.id) as { delivery_id: string } | undefined;
-    if (baseline.taskId !== task.id || resultReferenceVersion(baseline) !== input.baselineVersion || latest?.delivery_id !== baseline.deliveryId) return { ok: false, reason: 'conflict', model: this.#projector.project(task) };
+    const latest = this.#deliveries.getLatestForTask(task.id);
+    if (baseline.taskId !== task.id || resultReferenceVersion(baseline) !== input.baselineVersion || latest?.deliveryId !== baseline.deliveryId) return { ok: false, reason: 'conflict', model: this.#projector.project(task) };
     const instruction = input.instruction.trim();
     if (!instruction || instruction.length > 8000 || !input.idempotencyKey.trim()) throw new Error('Revision requires a bounded instruction and idempotency key');
     const board = new TaskCollaborationRepository();
@@ -265,20 +262,18 @@ export class TaskApplicationService {
       const entry = board.get(id);
       if (!entry || entry.taskId !== task.id || !['instruction', 'answer'].includes(entry.kind) || !['main_agent', 'user'].includes(entry.authorKind)) return { ok: false, reason: 'invalid_reference', model: this.#projector.project(task) };
     }
-    return runSqliteWriteTransaction(() => {
+    return runSqliteWriteTransaction((db) => {
       const actor: ActorRef = { kind: 'user' };
       const entry = board.append({ taskId: task.id, authorKind: 'main_agent', authorId: input.conversationId,
         kind: 'instruction', body: instruction, deliverToWorker: true, idempotencyKey: `revision:${input.idempotencyKey}` });
       let current = task.phase === 'closed' ? this.#tasks.setLifecycle({ taskId: task.id, expectedVersion: task.version, phase: 'ready', actor, source: 'api', operationId: input.idempotencyKey })! : task;
       const contract = task.contract!;
-      const originalBody = db.prepare('SELECT original_body FROM task_work_revisions WHERE task_id = ? AND original_body IS NOT NULL ORDER BY contract_version LIMIT 1').get(task.id) as { original_body: string } | undefined;
-      const originalObjective = String(db.prepare('SELECT objective FROM task_contracts WHERE task_id = ? ORDER BY version LIMIT 1').get(task.id)?.objective ?? contract.objective);
-      const brief = `${originalBody?.original_body ?? contract.brief ?? contract.objective}\n\n## Work revision\nBaseline result: ${baseline.deliveryId} (${input.baselineVersion}).\n${instruction}\nRetain unaffected requirements. Publish only the selected final artifacts of this revision. Prior runs are historical.`;
+      const originalBody = this.#commands.getFirstRevisionOriginalBody(task.id, db);
+      const originalObjective = String(this.#tasks.getInitialObjective(task.id, db) ?? contract.objective);
+      const brief = `${originalBody ?? contract.brief ?? contract.objective}\n\n## Work revision\nBaseline result: ${baseline.deliveryId} (${input.baselineVersion}).\n${instruction}\nRetain unaffected requirements. Publish only the selected final artifacts of this revision. Prior runs are historical.`;
       current = this.#tasks.reviseContract({ ...contract, taskId: task.id, expectedVersion: current.version,
         objective: `${originalObjective}\nCurrent revision: ${instruction}`, brief, createdBy: actor })!;
-      db.prepare(`UPDATE task_origin_links SET origin_transcript_id = (SELECT active_transcript_id FROM sessions WHERE conversation_id = ?),
-        request_input_id = (SELECT id FROM session_inputs WHERE conversation_id = ? AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1) WHERE task_id = ?`)
-        .run(input.conversationId, input.conversationId, task.id);
+      this.#origins.refreshOriginContext({ taskId: task.id, conversationId: input.conversationId }, db);
       const refs = [...(input.sourceRefs ?? [])];
       for (const sourceId of ['body', ...baseline.outcome.deliverables.filter(item => item.availability === 'available').map(item => item.artifactId)]) {
         const ref = { kind: 'result' as const, sourceId: resultReferenceId(baseline.deliveryId, sourceId), expectedVersion: input.baselineVersion };
@@ -286,23 +281,25 @@ export class TaskApplicationService {
       }
       if (refs.length > 51) throw new Error('Revision input manifest exceeds 51 sources');
       captureTaskHandoff(task.id, input.conversationId, brief, refs);
-      db.prepare(`INSERT INTO task_work_revisions (revision_id, task_id, contract_version, baseline_delivery_id, baseline_version,
-        instruction_entry_id, input_id, idempotency_key, request_hash, supersedes_json, original_body, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, (SELECT request_input_id FROM task_origin_links WHERE task_id = ?), ?, ?, ?, ?, ?)`)
-        .run(randomUUID(), task.id, current.latestContractVersion, baseline.deliveryId, input.baselineVersion, entry.id, task.id,
-          input.idempotencyKey, hash, JSON.stringify(input.supersedesEntryIds ?? []), originalBody ? null : task.body ?? contract.objective, Date.now());
-      db.prepare("UPDATE task_sessions SET status = 'superseded', ended_at = ? WHERE task_id = ? AND role = 'execution' AND status = 'active'").run(Date.now(), task.id);
-      db.prepare("UPDATE task_conversation_state SET active_conversation_id = NULL, current_executor_agent_id = NULL, status = 'idle', updated_at = ? WHERE task_id = ?").run(Date.now(), task.id);
-      this.#tasks.authorizeAutomaticPhase(task.id);
-      const allocation = new TaskAllocationRepository();
-      const previous = allocation.get(task.id);
-      if (previous) db.prepare(`UPDATE task_allocations SET id = ?, status = 'pending', attempts = 0, selected_agent_id = NULL,
-        lease_token = NULL, lease_expires_at = NULL, selection_reason = NULL, reason_code = NULL, task_version = ?, next_attempt_at = ?, updated_at = ? WHERE task_id = ?`)
-        .run(randomUUID(), current.version, Date.now(), Date.now(), task.id);
-      else allocation.create(task.id, input.conversationId, current.version, { version: 1, summary: instruction.slice(0, 300) });
-      if (previous) allocation.publish(task.id, '修改要求已保存，正在为新修订分配执行者。');
-      db.prepare(`UPDATE task_result_deliveries SET reply_status = 'stale' WHERE task_run_id IN
-        (SELECT run_id FROM task_runs WHERE task_id = ?) AND reply_status IN ('pending','generating','ready')`).run(task.id);
+      this.#commands.insertWorkRevision({
+        taskId: task.id,
+        contractVersion: current.latestContractVersion,
+        baselineDeliveryId: baseline.deliveryId,
+        baselineVersion: input.baselineVersion,
+        instructionEntryId: entry.id,
+        idempotencyKey: input.idempotencyKey,
+        requestHash: hash,
+        supersedesEntryIds: input.supersedesEntryIds ?? [],
+        originalBody: originalBody ? null : task.body ?? contract.objective,
+      }, db);
+      const now = Date.now();
+      this.#conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
+      this.#tasks.authorizeAutomaticPhase(task.id, db);
+      const previous = this.#allocations.get(task.id);
+      if (previous) this.#allocations.resetForReallocation(task.id, current.version, { now }, db);
+      else this.#allocations.create(task.id, input.conversationId, current.version, { version: 1, summary: instruction.slice(0, 300) });
+      if (previous) this.#allocations.publish(task.id, '修改要求已保存，正在为新修订分配执行者。');
+      this.#deliveries.markTaskRepliesStale(task.id, db);
       enqueueTaskChangedEvent(db, { taskId: task.id, version: current.version, changedFields: ['contract', 'body', 'phase', 'context'], actor });
       return { ok: true, model: this.#projector.project(current) };
     });
@@ -324,9 +321,8 @@ export class TaskApplicationService {
     requestedAgentId?: string;
     timeRange?: { from: string; to: string; timezone: string; expression: string };
   }): TaskFollowUpResult {
-    const db = getSqliteDatabase();
     const task = this.#tasks.get(input.taskId);
-    if (!task || !new TaskOriginRepository().owns(task.id, input.conversationId)) {
+    if (!task || !this.#origins.owns(task.id, input.conversationId)) {
       return { ok: false, reason: 'not_found' };
     }
     const instruction = input.instruction?.trim() ?? '';
@@ -334,12 +330,12 @@ export class TaskApplicationService {
       throw new Error('Follow-up requires a bounded instruction and idempotency key');
     }
     const hash = requestHash(input);
-    const dedupRow = db.prepare(
-      'SELECT request_hash, result_json FROM command_deduplication WHERE idempotency_key = ?',
-    ).get(input.idempotencyKey) as { request_hash: string; result_json: string } | undefined;
-    if (dedupRow) {
-      if (dedupRow.request_hash !== hash) throw new Error('Idempotency key was reused with different input');
-      const saved = JSON.parse(dedupRow.result_json) as { action: TaskFollowUpAction; runId?: string; conversationId?: string };
+    const saved = this.#commands.findProcessedCommand<{
+      action: TaskFollowUpAction;
+      runId?: string;
+      conversationId?: string;
+    }>(input.idempotencyKey, hash);
+    if (saved) {
       return {
         ok: true,
         action: saved.action,
@@ -354,10 +350,10 @@ export class TaskApplicationService {
       return { ok: false, reason: 'cancelled', model: this.#projector.project(task) };
     }
 
-    return runSqliteWriteTransaction(() => {
+    return runSqliteWriteTransaction((db) => {
       const actor: ActorRef = { kind: 'user' };
       const board = new TaskCollaborationRepository();
-      const conversations = new TaskConversationRepository();
+      const conversations = this.#conversations;
       const activeRun = this.#runs.getActiveRoot(task.id);
       const latestRun = activeRun ?? this.#runs.getLatestRoot(task.id);
       const waits = this.#runs.listActiveWaits(task.id);
@@ -509,11 +505,7 @@ export class TaskApplicationService {
           const nextReqs = input.requestedAgentId
             ? { ...existingReqs, requestedAgentId: input.requestedAgentId }
             : existingReqs;
-          db.prepare(
-            `UPDATE task_allocations SET status = 'pending', attempts = 0, reason_code = NULL,
-              requirements_json = ?, task_version = ?, lease_token = NULL, lease_expires_at = NULL,
-              next_attempt_at = ?, updated_at = ? WHERE task_id = ?`,
-          ).run(JSON.stringify(nextReqs), updated.version, Date.now(), Date.now(), task.id);
+          this.#allocations.resetPendingWithRequirements(task.id, updated.version, nextReqs, Date.now(), db);
         }
         enqueueTaskChangedEvent(db, { taskId: task.id, projectId: task.projectId, version: updated.version, changedFields: ['body', 'contract', 'attention'], actor });
         return recordOutcome('updated_allocation');
@@ -533,7 +525,7 @@ export class TaskApplicationService {
           idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
         });
       }
-      this.#tasks.authorizeAutomaticPhase(task.id);
+      this.#tasks.authorizeAutomaticPhase(task.id, db);
       let current = task.phase !== 'active'
         ? this.#tasks.setLifecycle({
             taskId: task.id,
@@ -546,10 +538,8 @@ export class TaskApplicationService {
         : task;
 
       const contract = current.contract!;
-      const baseObjective = (
-        db.prepare('SELECT objective FROM task_contracts WHERE task_id = ? ORDER BY version LIMIT 1')
-          .get(task.id) as { objective: string } | undefined
-      )?.objective ?? contract.objective.split(/\n(?:Current revision|Follow-up):/)[0]!.trim();
+      const baseObjective = this.#tasks.getInitialObjective(task.id, db)
+        ?? contract.objective.split(/\n(?:Current revision|Follow-up):/)[0]!.trim();
       const baseBrief = task.body ?? baseObjective;
       const nextBrief = `${baseBrief}\n\n## Follow-up\n${instruction}`;
       current = this.#tasks.update(task.id, { expectedVersion: current.version, body: nextBrief }) ?? current;
@@ -561,25 +551,16 @@ export class TaskApplicationService {
         createdBy: actor,
       })!;
 
-      db.prepare(
-        `UPDATE task_origin_links SET
-          origin_transcript_id = (SELECT active_transcript_id FROM sessions WHERE conversation_id = ?),
-          request_input_id = COALESCE(
-            (SELECT id FROM session_inputs WHERE conversation_id = ? AND status = 'running' ORDER BY created_at_ms DESC LIMIT 1),
-            request_input_id
-          )
-         WHERE task_id = ?`,
-      ).run(input.conversationId, input.conversationId, task.id);
+      this.#origins.refreshOriginContext({
+        taskId: task.id,
+        conversationId: input.conversationId,
+        preserveExistingInputId: true,
+      }, db);
 
-      const latestDeliveryRow = db.prepare(
-        `SELECT delivery_id, payload_json FROM task_result_deliveries
-         WHERE task_run_id IN (SELECT run_id FROM task_runs WHERE task_id = ?)
-           AND status IN ('pending','delivered','stale')
-         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-      ).get(task.id) as { delivery_id: string; payload_json: string } | undefined;
+      const latestDeliveryRow = this.#deliveries.getLatestForTask(task.id, db);
       const refs: TurnContextRef[] = [...(input.sourceRefs ?? [])];
       if (latestDeliveryRow) {
-        const parsedDelivery = JSON.parse(latestDeliveryRow.payload_json) as {
+        const parsedDelivery = JSON.parse(latestDeliveryRow.payloadJson) as {
           deliveryId: string;
           taskRunId: string;
           assignmentEpoch: number;
@@ -602,11 +583,7 @@ export class TaskApplicationService {
         captureTaskHandoff(task.id, input.conversationId, nextBrief, refs.length ? refs : undefined);
       }
 
-      db.prepare(
-        `UPDATE task_result_deliveries SET reply_status = 'stale'
-         WHERE task_run_id IN (SELECT run_id FROM task_runs WHERE task_id = ?)
-           AND reply_status IN ('pending','generating','ready')`,
-      ).run(task.id);
+      this.#deliveries.markTaskRepliesStale(task.id, db);
 
       const priorSession = conversations.getActiveSession(task.id)
         ?? conversations.listSessions(task.id).find(session => session.role === 'execution');
@@ -622,7 +599,7 @@ export class TaskApplicationService {
           && catalogAgent.enabled !== false
           && catalogAgent.provisioningState === 'ready'
           && (!input.requestedAgentId || input.requestedAgentId === priorAgentId)
-          && db.prepare('SELECT 1 FROM sessions WHERE conversation_id = ?').get(priorSession.conversationId),
+          && conversations.sessionExists(priorSession.conversationId, db),
       );
 
       if (warmSessionValid) {
@@ -663,11 +640,7 @@ export class TaskApplicationService {
               taskRunId: newRun.id,
             },
           });
-          db.prepare(
-            `UPDATE personal_requests SET result_json = NULL, result_run_id = NULL, delivery_entry_id = NULL,
-              notified_at = NULL, delivery_attempts = 0, delivery_next_attempt_at = 0, delivery_error = NULL
-             WHERE request_id = ?`,
-          ).run(request.requestId);
+          resetPersonalRequestDeliveryState(request.requestId, db);
           const account = updatedReq.accountId ? getConnectorAccount(updatedReq.accountId) : undefined;
           const conn = account?.currentConnectionId ? getConnectorConnection(account.currentConnectionId) : undefined;
           const activeConn = conn?.status === 'active' && (!conn.expiresAt || Date.parse(conn.expiresAt) > Date.now());
@@ -686,25 +659,18 @@ export class TaskApplicationService {
       }
 
       // Fallback when prior session was deleted or user requested switching to another Specialist.
-      db.prepare("UPDATE task_sessions SET status = 'superseded', ended_at = ? WHERE task_id = ? AND role = 'execution' AND status = 'active'")
-        .run(Date.now(), task.id);
-      db.prepare("UPDATE task_conversation_state SET active_conversation_id = NULL, current_executor_agent_id = NULL, status = 'idle', updated_at = ? WHERE task_id = ?")
-        .run(Date.now(), task.id);
-      const allocation = new TaskAllocationRepository();
-      const prevAlloc = allocation.get(task.id);
+      const now = Date.now();
+      conversations.supersedeExecutionSessionAndResetState(task.id, now, db);
+      const prevAlloc = this.#allocations.get(task.id);
       const nextReqs = {
         version: 1 as const,
         summary: instruction.slice(0, 300),
         ...(input.requestedAgentId ? { requestedAgentId: input.requestedAgentId } : {}),
       };
       if (prevAlloc) {
-        db.prepare(
-          `UPDATE task_allocations SET id = ?, status = 'pending', attempts = 0, selected_agent_id = NULL,
-            requirements_json = ?, lease_token = NULL, lease_expires_at = NULL, selection_reason = NULL,
-            reason_code = NULL, task_version = ?, next_attempt_at = ?, updated_at = ? WHERE task_id = ?`,
-        ).run(randomUUID(), JSON.stringify(nextReqs), current.version, Date.now(), Date.now(), task.id);
+        this.#allocations.resetForReallocation(task.id, current.version, { requirements: nextReqs, now }, db);
       } else {
-        allocation.create(task.id, input.conversationId, current.version, nextReqs);
+        this.#allocations.create(task.id, input.conversationId, current.version, nextReqs);
       }
       enqueueTaskChangedEvent(db, {
         taskId: task.id,
@@ -769,7 +735,7 @@ export class TaskApplicationService {
             : { ok: false, reason: 'invalid_transition', model };
           break;
         case 'retry_allocation': {
-          const allocation = new TaskAllocationRepository().get(task.id);
+          const allocation = this.#allocations.get(task.id);
           if (!allocation || !['blocked', 'failed'].includes(allocation.status) || task.phase === 'closed'
             || this.#runs.getActiveRoot(task.id) || this.#runs.listActiveWaits(task.id).length
             || (input.allocationSources && (allocation.reason_code !== 'source_reference_unavailable' || this.#runs.getLatestRoot(task.id)))) {
@@ -779,9 +745,8 @@ export class TaskApplicationService {
           const updated = this.#tasks.update(task.id, { expectedVersion: task.version });
           if (!updated) { result = { ok: false, reason: 'conflict', model }; break; }
           if (input.allocationSources) replaceUnresolvedTaskHandoffReferences(task.id, input.allocationSources);
-          db.prepare("UPDATE task_allocations SET status = 'pending', attempts = 0, reason_code = NULL, task_version = ?, next_attempt_at = ?, updated_at = ? WHERE task_id = ?")
-            .run(updated.version, Date.now(), Date.now(), task.id);
-          new TaskAllocationRepository().publish(task.id, `任务「${task.title}」正在重新分配执行者。`);
+          this.#allocations.retryAllocation(task.id, updated.version, Date.now(), db);
+          this.#allocations.publish(task.id, `任务「${task.title}」正在重新分配执行者。`);
           result = { ok: true, model: this.#projector.project(updated) };
           break;
         }
@@ -815,10 +780,7 @@ export class TaskApplicationService {
             : lifecycle('closed', input.command.resolution);
           if (result.ok) {
             const now = Date.now();
-            db.prepare(
-              `UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, lease_expires_at = NULL, updated_at = ?
-               WHERE task_id = ? AND status NOT IN ('assigned', 'cancelled')`,
-            ).run(now, task.id);
+            this.#allocations.cancelUnassigned(task.id, now, db);
             if (input.command.resolution !== 'done') {
               const activeRun = this.#runs.getActiveRoot(task.id);
               if (activeRun && (activeRun.status === 'queued' || (activeRun.status === 'waiting' && activeRun.startedAt === undefined))) {
@@ -842,7 +804,7 @@ export class TaskApplicationService {
               }
             }
             if (!this.#runs.getActiveRoot(task.id)) {
-              db.prepare(`UPDATE task_conversation_state SET status = 'idle', updated_at = ? WHERE task_id = ?`).run(now, task.id);
+              this.#conversations.markIdle(task.id, now, db);
             }
             result = { ok: true, model: this.#projector.get(task.id)! };
           }
@@ -858,14 +820,10 @@ export class TaskApplicationService {
           result = lifecycle('closed', 'done');
           if (result.ok) {
             const now = Date.now();
-            db.prepare('INSERT INTO task_signoffs (signoff_id, result_id, signed_by_json, signed_at) VALUES (?, ?, ?, ?)')
-              .run(randomUUID(), target.id, JSON.stringify(actor), now);
-            db.prepare(
-              `UPDATE task_allocations SET status = 'cancelled', lease_token = NULL, lease_expires_at = NULL, updated_at = ?
-               WHERE task_id = ? AND status NOT IN ('assigned', 'cancelled')`,
-            ).run(now, task.id);
+            this.#commands.recordSignoff({ resultId: target.id, actor, signedAt: now }, db);
+            this.#allocations.cancelUnassigned(task.id, now, db);
             if (!this.#runs.getActiveRoot(task.id)) {
-              db.prepare(`UPDATE task_conversation_state SET status = 'idle', updated_at = ? WHERE task_id = ?`).run(now, task.id);
+              this.#conversations.markIdle(task.id, now, db);
             }
             result = { ok: true, model: this.#projector.get(task.id)! };
           }
@@ -1263,11 +1221,11 @@ export class TaskApplicationService {
         ? { ok: false, reason: 'conflict', model: this.#projector.project(task) }
         : { ok: false, reason: 'not_found' };
     }
-    if(getSqliteDatabase().prepare('SELECT 1 FROM home_followups WHERE root_task_id=?').get(taskId)) return {ok:false,reason:'invalid_transition',model:this.#projector.project(task)};
+    if (this.#commands.isContinuingGoalRootTask(taskId)) return {ok:false,reason:'invalid_transition',model:this.#projector.project(task)};
     if (options.actor.kind !== 'user' && !this.#tasks.automaticStartAllowed(taskId)) {
       return { ok: false, reason: 'blocked', model: this.#projector.project(task) };
     }
-    const allocation = new TaskAllocationRepository().get(taskId);
+    const allocation = this.#allocations.get(taskId);
     if (allocation && allocation.status !== 'assigned' && !(options.actor.kind === 'system' && options.actor.id === 'task-router')) {
       return { ok: false, reason: 'blocked', model: this.#projector.project(task) };
     }
@@ -1363,45 +1321,23 @@ export class TaskApplicationService {
   }
 
   private recordCommand(
-    db: ReturnType<typeof getSqliteDatabase>,
+    db: DatabaseSync,
     input: { key: string; type: string; subjectId: string; hash: string; result: unknown },
   ): void {
-    db.prepare(
-      `INSERT INTO command_deduplication (
-        idempotency_key, command_type, subject_kind, subject_id,
-        request_hash, result_json, created_at
-      ) VALUES (?, ?, 'task', ?, ?, ?, ?)`,
-    ).run(
-      input.key,
-      input.type,
-      input.subjectId,
-      input.hash,
-      JSON.stringify(input.result),
-      Date.now(),
-    );
+    this.#commands.recordCommand(input, db);
   }
 
   private readCommand(key: string, hash: string): boolean {
-    const row = getSqliteDatabase().prepare(
-      `SELECT request_hash FROM command_deduplication WHERE idempotency_key = ?`,
-    ).get(key) as { request_hash: string } | undefined;
-    if (!row) return false;
-    if (row.request_hash !== hash) throw new Error('Idempotency key was reused with different input');
-    return true;
+    return this.#commands.hasProcessedCommand(key, hash);
   }
 
   private enqueueEvent(
-    db: ReturnType<typeof getSqliteDatabase>,
+    db: DatabaseSync,
     eventType: string,
     subjectId: string,
     correlationId: string,
     payload: unknown,
   ): void {
-    db.prepare(
-      `INSERT INTO domain_outbox (
-        event_id, event_type, subject_kind, subject_id, correlation_id,
-        payload_json, created_at
-      ) VALUES (?, ?, 'task', ?, ?, ?, ?)`,
-    ).run(randomUUID(), eventType, subjectId, correlationId, JSON.stringify(payload), Date.now());
+    this.#commands.enqueueOutboxEvent({ eventType, subjectId, correlationId, payload }, db);
   }
 }

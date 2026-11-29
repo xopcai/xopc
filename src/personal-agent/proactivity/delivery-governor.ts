@@ -3,10 +3,10 @@ import type { PersonalProactivitySettings } from '@xopcai/gateway-contract';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import type { Config } from '../../config/schema.js';
 import { DurableState } from '../../storage/sqlite/durable-state.js';
-import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
 import { personalConversationState } from '../conversation-state.js';
 import { getPersonalAgentByConversation } from '../repository.js';
+import { hasPendingPersonalTaskReply } from './attention-repository.js';
 import { getProactivitySettings, isQuiet, localDay } from './settings.js';
 
 export const INFERRED_PROACTIVE_MESSAGES_NAMESPACE = 'personal-proactivity-messages';
@@ -60,15 +60,7 @@ export function isPersonalConversationDeliverable(
   if (!personalConversationState(conversationId).idle || !isAvailable(conversationId)) {
     return false;
   }
-  const activeTaskReply = getSqliteDatabase().prepare(`
-    SELECT 1
-    FROM task_result_deliveries
-    WHERE conversation_id = ?
-      AND reply_status IN ('pending', 'generating', 'ready')
-      AND reply_attempts < 8
-    LIMIT 1
-  `).get(conversationId);
-  return !activeTaskReply;
+  return !hasPendingPersonalTaskReply(conversationId);
 }
 
 export function getUsedInferredDailyMessages(

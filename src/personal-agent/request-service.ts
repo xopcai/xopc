@@ -8,15 +8,25 @@ import { assertSpecialistEligible } from '../agent-matching/delegation-service.j
 
 import { waitForPersonalRequestConnection } from './request-connection-wait.js';
 import { personalCapabilities } from './capability-service.js';
-import { getPersonalRequest, personalRequestForExecution, personalRequestForWait, updatePersonalRequest, type PersonalRequest } from './request-repository.js';
-import { isPersonalConversation } from './repository.js';
+import {
+  findPersonalRequestByIdempotencyKey,
+  getPersonalRequest,
+  insertPersonalRequest,
+  personalRequestForExecution,
+  personalRequestForWait,
+  updatePersonalRequest,
+  type PersonalRequest,
+} from './request-repository.js';
+import { getCurrentPersonalTranscriptId, isPersonalConversation } from './repository.js';
 import { resolveConnectionCandidate } from '../connectors/connection-candidates.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
-import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSessionInputById, getSessionInputState } from '../storage/sqlite/session-input-repository.js';
 import { cancelConnectionObjective, requireSessionConnection, publishConnectionWait } from '../storage/sqlite/connection-wait-repository.js';
+import { TaskAllocationRepository } from '../tasks/task-allocation-repository.js';
 import { TaskApplicationService } from '../tasks/task-application-service.js';
+import { TaskOriginRepository } from '../tasks/task-origin-repository.js';
 import { resolveResponseLanguageForSession } from '../agent/prompt/response-language.js';
 import { resolveTaskLocale } from '../tasks/task-language.js';
 import { defineTaskContract } from '../tasks/task-contract-definition.js';
@@ -77,12 +87,10 @@ export function submitPersonalRequest(input: {
     if (!transcriptId || !state.activeInputId || !state.activeRunId) throw new Error('An active chat execution is required');
     const hash = createHash('sha256').update(JSON.stringify({ connectorId: input.connectorId, objective: input.objective,
       agentId: input.agentId, accountId: input.accountId, description: input.description, timeRange: input.timeRange, acceptancePolicy: input.acceptancePolicy, notificationPreference: input.notificationPreference, dueAt: input.dueAt })).digest('hex');
-    const previous = db.prepare(`SELECT request_id, request_hash FROM personal_requests
-      WHERE conversation_id = ? AND transcript_id = ? AND idempotency_key = ?`)
-      .get(input.conversationId, transcriptId, input.idempotencyKey) as { request_id: string; request_hash: string } | undefined;
+    const previous = findPersonalRequestByIdempotencyKey(input.conversationId, transcriptId, input.idempotencyKey, db);
     if (previous) {
-      if (previous.request_hash !== hash) throw new Error('Idempotency key was reused with different input');
-      return getPersonalRequest(previous.request_id)!;
+      if (previous.requestHash !== hash) throw new Error('Idempotency key was reused with different input');
+      return getPersonalRequest(previous.requestId)!;
     }
     const capability = personalCapabilities(input.conversationId, input.connectorId, input.accountId)
       .find(item => item.connectorId === input.connectorId);
@@ -106,11 +114,27 @@ export function submitPersonalRequest(input: {
     const selected = input.accountId ?? (capability.accounts.length === 1 ? capability.accounts[0].accountId : undefined);
     const now = Date.now();
     const requestId = randomUUID();
-    db.prepare(`INSERT INTO personal_requests(request_id, conversation_id, transcript_id, input_id,
-      idempotency_key, request_hash, objective, connector_id, executor_agent_id, account_id, parameters_json,
-      state, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'preflighting',?,?)`).run(requestId,
-      input.conversationId, transcriptId, state.activeInputId, input.idempotencyKey, hash, input.objective,
-      input.connectorId, input.agentId ?? 'task-router', selected ?? null, JSON.stringify({ acceptancePolicy: input.acceptancePolicy, brief: input.description?.trim(), timeRange: range, notificationPreference: input.notificationPreference, dueAt: input.dueAt, ...(!input.agentId ? { allocate: true } : {}) }), now, now);
+    insertPersonalRequest({
+      requestId,
+      conversationId: input.conversationId,
+      transcriptId,
+      inputId: state.activeInputId,
+      idempotencyKey: input.idempotencyKey,
+      requestHash: hash,
+      objective: input.objective,
+      connectorId: input.connectorId,
+      executorAgentId: input.agentId ?? 'task-router',
+      accountId: selected,
+      parametersJson: JSON.stringify({
+        acceptancePolicy: input.acceptancePolicy,
+        brief: input.description?.trim(),
+        timeRange: range,
+        notificationPreference: input.notificationPreference,
+        dueAt: input.dueAt,
+        ...(!input.agentId ? { allocate: true } : {}),
+      }),
+      now,
+    }, db);
     const request = getPersonalRequest(requestId)!;
     if (input.agentId) {
       const selection = requestAssessment(request, selected);
@@ -239,8 +263,11 @@ function startPersonalRequest(request: PersonalRequest, accountId: string): Pers
     });
   }
   const taskId = result.model.task.id;
-  getSqliteDatabase().prepare('UPDATE task_origin_links SET origin_transcript_id = ?, request_input_id = ? WHERE task_id = ?')
-    .run(request.transcriptId, request.inputId, taskId);
+  new TaskOriginRepository().setOriginRequestBinding({
+    taskId,
+    originTranscriptId: request.transcriptId,
+    requestInputId: request.inputId,
+  });
   return updatePersonalRequest(request, {
     state: request.parameters.allocate || result.ok ? 'queued' : 'failed',
     accountId,
@@ -254,7 +281,7 @@ export function resolvePersonalRequestConnection(wait: ConnectionWait, resolutio
   const request = personalRequestForWait(wait.id);
   if (!request) return undefined;
   if (request.transcriptId !== wait.transcriptId || request.conversationId !== wait.conversationId
-    || readCurrentTranscriptId(getSqliteDatabase(), request.conversationId) !== request.transcriptId) throw new Error('SESSION_CHANGED');
+    || getCurrentPersonalTranscriptId(request.conversationId) !== request.transcriptId) throw new Error('SESSION_CHANGED');
   if (resolution === 'skipped') {
     if (request.taskId) cancelPersonalRequestTask(request);
     return updatePersonalRequest(request, { state: 'cancelled' });
@@ -317,20 +344,16 @@ export function personalRequestSnapshot(request: PersonalRequest): PersonalReque
 }
 function personalRequestRunId(request: PersonalRequest): string | undefined {
   if (request.parameters.taskRunId) return request.parameters.taskRunId;
+  const runs = new TaskRunRepository();
   // Existing requests predate the explicit binding; resolved waits and selections
   // still identify their original execution after the Task has been reopened.
   if (request.connectionWaitId) {
-    const wait = getSqliteDatabase().prepare(`SELECT task_run_id FROM task_waits
-      WHERE task_id = ? AND json_extract(condition_json, '$.connectionWaitId') = ? LIMIT 1`)
-      .get(request.taskId ?? null, request.connectionWaitId) as { task_run_id: string | null } | undefined;
-    if (wait?.task_run_id) return wait.task_run_id;
+    const waitRunId = runs.findRunIdForConnectionWait(request.taskId, request.connectionWaitId);
+    if (waitRunId) return waitRunId;
   }
   const selected = new AgentSelectionRepository().find(request.conversationId, `personal-request-start:${request.requestId}`)?.taskRunId;
   if (selected) return selected;
-  const first = request.taskId ? getSqliteDatabase().prepare(`SELECT run_id FROM task_runs
-    WHERE task_id = ? AND parent_run_id IS NULL ORDER BY queued_at, rowid LIMIT 1`)
-    .get(request.taskId) as { run_id: string } | undefined : undefined;
-  return first?.run_id;
+  return request.taskId ? runs.getFirstRootRunId(request.taskId) : undefined;
 }
 
 /** Dispatch only the request's bound execution; SDK acknowledgement must not block input. */
@@ -384,7 +407,7 @@ export function cancelPersonalRequest(request: PersonalRequest): PersonalRequest
       const task = new TaskRepository().require(request.taskId);
       if (task.phase !== 'closed') new TaskApplicationService().execute({ taskId: task.id, expectedVersion: task.version,
         idempotencyKey: `personal-request-cancel:${request.requestId}`, actor: { kind: 'user' }, command: { type: 'close', resolution: 'cancelled' } });
-      getSqliteDatabase().prepare("UPDATE task_allocations SET status = 'cancelled', lease_token = NULL WHERE task_id = ?").run(request.taskId);
+      new TaskAllocationRepository().cancelAll(request.taskId);
     }
     const current = getPersonalRequest(request.requestId)!;
     return updatePersonalRequest(current, { state: 'cancelled',
