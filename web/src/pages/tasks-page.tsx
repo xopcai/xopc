@@ -224,7 +224,7 @@ export function TasksPage() {
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 py-5 sm:px-6">
+    <div className="workbench-content-width flex h-full flex-col py-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-fg">{zh ? '全部任务' : 'Tasks'}</h1>

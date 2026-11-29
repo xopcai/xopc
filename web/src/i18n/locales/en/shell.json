@@ -47,10 +47,9 @@
   "productNavigation": {
     "primaryAria": "Product navigation",
     "sectionsAria": "Page sections",
-    "space": "Library",
     "domains": {
       "work": "Work",
-      "automation": "Automations",
+      "space": "Library",
       "capabilities": "Capabilities",
       "apps": "Apps",
       "me": "Me"
@@ -59,8 +58,9 @@
       "work-overview": "Workbench",
       "work-tasks": "Tasks",
       "work-projects": "Projects",
-      "work-notes": "Notes",
-      "automation-triggers": "Automations",
+      "work-automations": "Automations",
+      "space-files": "Files",
+      "space-notes": "Notes",
       "capabilities-agents": "Agents",
       "capabilities-skills": "Skills",
       "capabilities-connectors": "Connections",

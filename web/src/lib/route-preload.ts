@@ -5,6 +5,7 @@ export const loadHomePage = () => import('@/pages/home-page');
 export const loadTaskDetailPage = () => import('@/pages/task-detail-page');
 export const loadProjectsPage = () => import('@/pages/projects-page');
 export const loadProjectDetailPage = () => import('@/pages/project-detail-page');
+export const loadSpacePage = () => import('@/features/space/space-page');
 export const loadNotesPage = () => import('@/pages/notes-page');
 export const loadCapabilitiesPage = () => import('@/features/capabilities/capabilities-page');
 export const loadUserModelPage = () => import('@/features/user-model/user-model-page');
@@ -96,6 +97,7 @@ export function preloadRouteForPath(to: string) {
   if (path.startsWith('/tasks/')) return preloadTaskDetailPage();
   if (path === '/projects') return preload(loadProjectsPage);
   if (path.startsWith('/projects/')) return preload(loadProjectDetailPage);
+  if (path === '/space') return preload(loadSpacePage);
   if (path === '/notes') return preload(loadNotesPage);
   if (path.startsWith('/notes/')) return preload(loadNotesPage);
 

@@ -29,8 +29,8 @@ export function LocalAppsPage() {
   }, [clearPageHeader, setPageHeader, zh]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-surface-base px-3 pb-8 pt-3 sm:px-5 lg:pt-4 xl:px-6">
-      <div className="mx-auto max-w-6xl">
+    <div className="flex-1">
+      <div className="workbench-content-width pb-8 pt-3 lg:pt-4">
         <div className="mb-7 max-w-2xl">
           <h2 className="text-2xl font-semibold tracking-tight text-fg">{zh ? '创建属于你的 XOPC 应用' : 'Build your own apps for XOPC'}</h2>
           <p className="mt-2 text-sm leading-6 text-fg-muted">{zh ? '创建、预览并持续改进自己的工具，需要时可以添加到侧栏。' : 'Create, preview, and improve your own tools, then add them to the sidebar when they are ready.'}</p>

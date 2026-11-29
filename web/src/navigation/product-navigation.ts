@@ -1,7 +1,7 @@
-export type ProductDomainId = 'work' | 'automation' | 'capabilities' | 'apps' | 'me';
+export type ProductDomainId = 'work' | 'space' | 'capabilities' | 'apps' | 'me';
 
 export type ProductSectionId =
-  'work-overview' | 'work-tasks' | 'work-projects' | 'work-notes' | 'automation-triggers' | 'capabilities-agents' | 'capabilities-skills' | 'capabilities-connectors' | 'capabilities-devices' | 'capabilities-channels' | 'capabilities-extensions' | 'apps-library' | 'me-overview';
+  'work-overview' | 'work-tasks' | 'work-projects' | 'work-automations' | 'space-files' | 'space-notes' | 'capabilities-agents' | 'capabilities-skills' | 'capabilities-connectors' | 'capabilities-devices' | 'capabilities-channels' | 'capabilities-extensions' | 'apps-library' | 'me-overview';
 
 type ProductSectionDefinition = {
   id: ProductSectionId;
@@ -19,11 +19,12 @@ const workSections = [
   { id: 'work-overview', domain: 'work', path: '/' },
   { id: 'work-tasks', domain: 'work', path: '/tasks' },
   { id: 'work-projects', domain: 'work', path: '/projects' },
-  { id: 'work-notes', domain: 'work', path: '/notes' },
+  { id: 'work-automations', domain: 'work', path: '/automations' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
-const automationSections = [
-  { id: 'automation-triggers', domain: 'automation', path: '/automations' },
+const spaceSections = [
+  { id: 'space-files', domain: 'space', path: '/space' },
+  { id: 'space-notes', domain: 'space', path: '/notes' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
 export const CAPABILITY_SECTIONS = ['extensions', 'skills', 'connectors', 'devices', 'agents', 'channels'] as const;
@@ -49,7 +50,7 @@ const meSections = [
 
 export const PRODUCT_DOMAINS = [
   { id: 'work', path: '/', sections: workSections },
-  { id: 'automation', path: '/automations', sections: automationSections },
+  { id: 'space', path: spaceSections[0].path, sections: spaceSections },
   { id: 'capabilities', path: capabilityPath(CAPABILITY_SECTIONS[0]), sections: capabilitySections },
   { id: 'apps', path: '/local-apps', sections: appSections },
   { id: 'me', path: '/user-model', sections: meSections },
@@ -60,11 +61,15 @@ function isPath(pathname: string, root: string): boolean {
 }
 
 export function productDomainAtPath(pathname: string): ProductDomainId | null {
-  if (pathname === '/' || isPath(pathname, '/chat') || isPath(pathname, '/tasks') || isPath(pathname, '/projects') || isPath(pathname, '/notes')) {
+  if (
+    pathname === '/' ||
+    isPath(pathname, '/chat') ||
+    workSections.some(({ path }) => path !== '/' && isPath(pathname, path))
+  ) {
     return 'work';
   }
 
-  if (isPath(pathname, '/automations')) return 'automation';
+  if (spaceSections.some(({ path }) => isPath(pathname, path))) return 'space';
   if (isPath(pathname, '/capabilities')) {
     return 'capabilities';
   }
@@ -81,9 +86,10 @@ export function productSectionAtLocation(pathname: string, _search = ''): Produc
   if (pathname === '/') return 'work-overview';
   if (pathname === '/tasks') return 'work-tasks';
   if (isPath(pathname, '/projects')) return 'work-projects';
-  if (isPath(pathname, '/notes')) return 'work-notes';
-  if (isPath(pathname, '/automations')) return 'automation-triggers';
+  if (isPath(pathname, '/automations')) return 'work-automations';
 
+  const spaceSection = spaceSections.find(({ path }) => isPath(pathname, path));
+  if (spaceSection) return spaceSection.id;
   if (isPath(pathname, '/local-apps') || isPath(pathname, '/open')) return 'apps-library';
   if (isPath(pathname, '/user-model')) return 'me-overview';
   if (isPath(pathname, '/capabilities')) {
@@ -103,5 +109,5 @@ export function productDomainDefinition(id: ProductDomainId): ProductDomainDefin
 export function showsProductSectionHeader(pathname: string): boolean {
   if (isPath(pathname, '/chat') || pathname.startsWith('/tasks/')) return false;
   const domain = productDomainAtPath(pathname);
-  return domain === 'work' || domain === 'automation' || domain === 'capabilities';
+  return domain === 'work' || domain === 'space' || domain === 'capabilities';
 }

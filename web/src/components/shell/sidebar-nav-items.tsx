@@ -5,9 +5,7 @@ import {
   BriefcaseBusiness,
   Layers3,
   MoreHorizontal,
-
   Puzzle,
-  Zap,
 } from 'lucide-react';
 import { useState, type DragEvent } from 'react';
 import { Link, matchPath, useLocation } from 'react-router-dom';
@@ -22,8 +20,8 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { preloadRouteForPath } from '@/lib/route-preload';
 import {
-  PRODUCT_DOMAINS,
   productDomainAtPath,
+  productDomainDefinition,
   type ProductDomainId,
 } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -32,12 +30,11 @@ import { useNavOrderStore } from '@/stores/nav-order-store';
 const DRAG_MIME = 'application/x-xopc-sidebar-nav';
 export const DEFAULT_VISIBLE_NAV_ITEMS = 4;
 const SPACE_NAV_ID = 'builtin:space';
-const SIDEBAR_DOMAIN_IDS = ['work', 'capabilities', 'automation', 'apps'] as const;
+const SIDEBAR_DOMAIN_IDS = ['work', 'capabilities', 'apps'] as const;
 
 const DOMAIN_ICONS = {
   work: BriefcaseBusiness,
   capabilities: Layers3,
-  automation: Zap,
   apps: Boxes,
 } as const satisfies Partial<Record<ProductDomainId, LucideIcon>>;
 
@@ -89,9 +86,9 @@ export function SidebarNavItems({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
   const builtins: MenuItem[] = SIDEBAR_DOMAIN_IDS.map((domainId) => {
-    const domain = PRODUCT_DOMAINS.find((item) => item.id === domainId)!;
+    const domain = productDomainDefinition(domainId);
     return {
-      id: `builtin:${domainId === 'automation' ? 'automations' : domainId === 'apps' ? 'localApps' : domainId}`,
+      id: `builtin:${domainId === 'apps' ? 'localApps' : domainId}`,
       label: copy.domains[domainId],
       to: domain.path,
       Icon: DOMAIN_ICONS[domainId],
@@ -113,7 +110,13 @@ export function SidebarNavItems({
         };
       });
   });
-  const space: MenuItem = { id: SPACE_NAV_ID, label: copy.space, to: '/space', Icon: Archive, active: pathname === '/space' };
+  const space: MenuItem = {
+    id: SPACE_NAV_ID,
+    label: copy.domains.space,
+    to: productDomainDefinition('space').path,
+    Icon: Archive,
+    active: activeDomain === 'space',
+  };
   const shortcuts = [...builtins, ...extensionItems];
   const byId = new Map([...shortcuts, space].map((item) => [item.id, item]));
   const orderedIds = [...new Set([...order, ...shortcuts.map(item => item.id)])].filter((id) => byId.has(id));

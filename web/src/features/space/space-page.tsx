@@ -34,6 +34,7 @@ const iconByKind = { document: FileText, pdf: FileText, spreadsheet: Sheet, pres
 const iconButton = 'inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50';
 const menuButton = 'block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-surface-hover';
 const primaryButton = 'rounded-lg bg-accent px-3 py-2 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50';
+const toolbarButton = 'touch-target inline-flex min-h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 @max-[21rem]/list:gap-1 @max-[21rem]/list:px-2';
 const listColumns = 'grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-3 px-2 sm:px-3 @xl/list:grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,0.55fr)_6.5rem] @xl/list:gap-4';
 const defaultPreviewWidth = 38;
 const minPreviewWidth = 30;
@@ -187,7 +188,7 @@ function SpaceHeaderFilters({ zh }: { zh: boolean }) {
   );
 }
 
-function SpaceHeaderTabs({ zh, onViewChange }: { zh: boolean; onViewChange: () => void }) {
+function SpaceViewTabs({ zh, onViewChange }: { zh: boolean; onViewChange: () => void }) {
   const [params, setParams] = useSearchParams();
   const items = [
     { id: 'all', label: zh ? '全部资料' : 'All files', icon: Inbox },
@@ -206,12 +207,12 @@ function SpaceHeaderTabs({ zh, onViewChange }: { zh: boolean; onViewChange: () =
   }
 
   return (
-    <div className="min-w-0">
-      <h1 className="sr-only">{zh ? '资料库' : 'Space'}</h1>
-      <PageTabs items={items} activeTab={getSpaceView(params)} onChange={changeView}
-        ariaLabel={zh ? '资料范围' : 'Library views'} tabIdPrefix="space-tab" panelIdPrefix="space-list"
-        className="pb-0 [scrollbar-width:none]" buttonClassName="h-9 py-1.5" scrollActiveIntoView />
-    </div>
+    <PageTabs items={items} activeTab={getSpaceView(params)} onChange={changeView}
+      ariaLabel={zh ? '资料范围' : 'Library views'} tabIdPrefix="space-tab" panelIdPrefix="space-list"
+      className="w-max max-w-full min-w-0 pb-0 [scrollbar-width:none]"
+      buttonClassName="h-9 py-1.5 @max-[21rem]/list:px-2 @max-[21rem]/list:[&>svg]:hidden"
+      unselectedClassName="text-fg-muted hover:bg-surface-hover/50 hover:text-fg"
+      scrollActiveIntoView />
   );
 }
 
@@ -282,21 +283,21 @@ export function SpacePage() {
   }, [navigation]);
   const kind = params.get('kind');
   const scope = params.get('taskId') ? 'taskId' : params.get('projectId') ? 'projectId' : undefined;
-  const onViewChange = useCallback(() => {
+  function onViewChange() {
     setUndo(undefined);
     setActionError('');
     setEditing(false);
     setConfirmPurge(false);
-  }, []);
+  }
   useLayoutEffect(() => {
     setPageHeader({
       startExtra: null,
-      main: <SpaceHeaderTabs zh={zh} onViewChange={onViewChange} />,
+      main: null,
       end: <SpaceHeaderFilters zh={zh} />,
       className: '@max-[40rem]/space-list:h-auto @max-[40rem]/space-list:min-h-14 @max-[40rem]/space-list:gap-y-2 @max-[40rem]/space-list:py-2 @max-[40rem]/space-list:[&>:last-child]:col-span-full',
     });
     return clearPageHeader;
-  }, [clearPageHeader, onViewChange, setPageHeader, zh]);
+  }, [clearPageHeader, setPageHeader, zh]);
 
   useLayoutEffect(() => {
     if (listScroll.current) listScroll.current.scrollTop = 0;
@@ -594,10 +595,10 @@ export function SpacePage() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="mx-auto flex w-full max-w-[74rem] min-h-0 flex-1 px-3 pt-3 sm:px-5 sm:pt-5 @min-[58rem]/space:px-6">
-        <section ref={listSection} id={`space-list-${view}`} role="tabpanel" aria-labelledby={`space-tab-${view}`}
-          className="@container/list flex min-w-0 flex-1 flex-col">
-          {view === 'all' && !scope && (!kind || kind === 'spreadsheet') ? <div className="mb-3 flex shrink-0 flex-wrap justify-end gap-2">
+      <div className="workbench-content-width @container/list flex min-h-0 flex-1 flex-col pt-3 sm:pt-4">
+        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <SpaceViewTabs zh={zh} onViewChange={onViewChange} />
+          {view === 'all' && !scope && (!kind || kind === 'spreadsheet') ? <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             <input ref={fileInput} type="file" className="hidden" accept=".xlsx,.csv,.tsv" onChange={event => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = '';
@@ -605,27 +606,28 @@ export function SpacePage() {
             }} />
             <button type="button" disabled={busy} onClick={() => fileInput.current?.click()}
               title={zh ? '导入 XLSX、CSV 或 TSV 的数据、公式与基础布局' : 'Import data, formulas and basic layout from XLSX, CSV or TSV'}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm text-fg-muted hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50">
-              <Upload className="size-4" aria-hidden />{zh ? '导入表格' : 'Import workbook'}
+              className={cn(toolbarButton, 'text-fg-muted hover:bg-surface-hover hover:text-fg')}>
+              <Upload className="hidden size-4 @min-[21rem]/list:block" aria-hidden />{zh ? '导入表格' : 'Import workbook'}
             </button>
-            <button type="button" disabled={busy} onClick={newWorkbook} className={cn(primaryButton, 'inline-flex min-h-10 items-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent')}>
-              <Plus className="size-4" aria-hidden />{zh ? '新建表格' : 'New workbook'}
-            </button>
-          </div> : null}
-          {scope ? <div className="mb-3 flex shrink-0 justify-end">
-            <button type="button" onClick={() => setQueryValues({ [scope]: null })}
-              className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-surface-inset px-2 py-1 text-sm text-fg-muted hover:bg-surface-hover">
-              {scope === 'projectId' ? (zh ? '当前项目' : 'Project') : (zh ? '当前任务' : 'Task')}<X className="size-3.5" />
+            <button type="button" disabled={busy} onClick={newWorkbook} className={cn(primaryButton, toolbarButton)}>
+              <Plus className="hidden size-4 @min-[21rem]/list:block" aria-hidden />{zh ? '新建表格' : 'New workbook'}
             </button>
           </div> : null}
-          <div ref={listScroll} className="min-h-0 flex-1 overflow-y-auto pb-5">
+          {scope ? <button type="button" onClick={() => setQueryValues({ [scope]: null })}
+            className={cn(toolbarButton, 'ms-auto bg-surface-inset text-fg-muted hover:bg-surface-hover hover:text-fg')}>
+            {scope === 'projectId' ? (zh ? '当前项目' : 'Project') : (zh ? '当前任务' : 'Task')}<X className="size-3.5" aria-hidden />
+          </button> : null}
+        </div>
+        <section ref={listSection} id={`space-list-${view}`} role="tabpanel" aria-labelledby={`space-tab-${view}`}
+          className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div ref={listScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-9 pb-5">
             {list.isLoading ? <div className="space-y-2" aria-busy="true">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-14 w-full rounded-xl" />)}</div> : null}
             {list.error ? <button className="rounded-lg py-3 text-sm text-accent-fg" onClick={() => void list.mutate()}>{zh ? '加载失败，重试' : 'Could not load. Retry'}</button> : null}
             {!list.isLoading && !list.error && items.length === 0 ? <p className="py-10 text-center text-sm text-fg-muted">
               {q ? (zh ? '没有匹配的资料' : 'No matching results') : view === 'favorites' ? (zh ? '暂无收藏' : 'No favorites') : view === 'trash' ? (zh ? '回收站为空' : 'Trash is empty') : (zh ? '暂无资料' : 'No results yet')}
             </p> : null}
-            {items.length > 0 ? <div className="overflow-hidden rounded-xl border border-edge-subtle">
-              <div className={cn(listColumns, 'min-h-10 border-b border-edge-subtle bg-surface-inset text-xs font-medium text-fg-muted')}>
+            {items.length > 0 ? <div className="overflow-clip rounded-xl border border-edge-subtle bg-surface-panel">
+              <div className={cn(listColumns, 'sticky top-0 z-10 min-h-9 border-b border-edge-subtle bg-surface-grouped text-xs font-medium text-fg-muted')}>
                 <span>{zh ? '名称' : 'Name'}</span>
                 <span className="hidden @xl/list:block">{zh ? '格式' : 'Format'}</span>
                 <span className="hidden @xl/list:block">{zh ? '来源' : 'Source'}</span>
