@@ -13,10 +13,6 @@ import {
 } from '../../storage/sqlite/index.js';
 import { listUserAssertionSources, reconcileAssertion } from '../../user-model/index.js';
 import {
-  findActiveWorkDiscoverySourceRefresh,
-  recordWorkDiscoverySourceRefresh,
-} from '../incremental-repository.js';
-import {
   createWorkDiscoveryRun,
   getWorkDiscoveryRun,
   setWorkDiscoveryFeedback,
@@ -163,54 +159,4 @@ describe('work discovery repository', () => {
     expect(revokeWorkDiscoveryDirectorySource(source.id, 20)).toMatchObject({ status: 'revoked', updatedAt: 20 });
     expect(listWorkDiscoveryDirectorySources()).toEqual([]);
   });
-
-  it('finds an active queued refresh even when a newer check exists', () => {
-    const source = upsertWorkDiscoveryDirectorySource({
-      rootPath: '/refresh-workspace',
-      displayName: 'refresh-workspace',
-      nowMs: 10,
-    });
-    createWorkDiscoveryRun({
-      id: 'run-refresh',
-      idempotencyKey: 'key-refresh',
-      source: 'manual_selected_directory',
-      status: 'queued',
-      rootPath: '/refresh-workspace',
-      projectId: 'project-1',
-      conversationId: 'session-1',
-      agentId: 'main',
-      modelRef: 'provider/model',
-      scanPolicyVersion: 1,
-      createdAt: 10,
-    });
-    const fingerprint = {
-      branch: 'main',
-      changedFileCount: 1,
-      recentAreas: ['src'],
-      contentSignature: 'matching-signature',
-      generatedAt: 10,
-    };
-    const queued = recordWorkDiscoverySourceRefresh({
-      sourceId: source.id,
-      changed: true,
-      currentFingerprint: fingerprint,
-      status: 'queued',
-      discoveryRunId: 'run-refresh',
-      checkedAt: 10,
-    });
-    recordWorkDiscoverySourceRefresh({
-      sourceId: source.id,
-      changed: false,
-      currentFingerprint: fingerprint,
-      status: 'checked',
-      checkedAt: 20,
-    });
-
-    expect(findActiveWorkDiscoverySourceRefresh(source.id, fingerprint)?.id).toBe(queued.id);
-    expect(findActiveWorkDiscoverySourceRefresh(source.id, {
-      ...fingerprint,
-      contentSignature: 'different-signature',
-    })).toBeNull();
-  });
-
 });

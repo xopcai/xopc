@@ -437,6 +437,16 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       expect(body.payload.recurring).toHaveLength(1);
       expect(body.payload.recurring[0]?.subject).toBe('发布会物料准备');
       expect(body.payload.activeCount).toBe(2);
+
+      const inboxRes = await fetch(`${base}/api/proactive/inbox`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(inboxRes.status).toBe(200);
+
+      const retiredRsiRes = await fetch(`${base}/api/rsi/candidates`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(retiredRsiRes.status).toBe(404);
     } finally {
       server.close();
     }

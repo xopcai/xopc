@@ -323,42 +323,24 @@ module.exports = {
       },
     },
     {
-      name: 'no-tasks-to-rsi-or-proactive-islands',
+      name: 'no-tasks-to-proactive-islands',
       severity: 'error',
       comment:
-        'Core task execution (src/tasks/*) must never depend directly on experimental RSI ' +
-        'or proactive/discovery islands. Emit lifecycle hooks through src/infra/* instead.',
+        'Core task execution (src/tasks/*) must never depend directly on proactive/discovery islands.',
       from: { path: '^src/tasks/' },
-      to: { path: '^src/(rsi|proactive-hub|work-discovery|home-intelligence)/' },
-    },
-    {
-      name: 'no-tools-to-rsi',
-      severity: 'error',
-      comment:
-        'Agent tools (src/agent/tools/*) must not couple directly to src/rsi/*; use infra telemetry hooks.',
-      from: { path: '^src/agent/tools/' },
-      to: { path: '^src/rsi/' },
-    },
-    {
-      name: 'no-proactive-siblings-to-rsi',
-      severity: 'error',
-      comment:
-        'Discovery and proactive modules must not reach into experimental RSI internals; ' +
-        'RSI integrates outward via dependency-injected callbacks.',
-      from: { path: '^src/(proactive-hub|work-discovery|home-intelligence)/' },
-      to: { path: '^src/rsi/' },
+      to: { path: '^src/(proactive-hub|work-discovery|home-intelligence)/' },
     },
     {
       name: 'no-memory-layer-to-upper-domains',
       severity: 'error',
       comment:
         'Memory and user-context foundation modules must remain unidirectional and never ' +
-        'depend upward on tasks, personal-agent, proactive-hub, home-intelligence, rsi, or gateway.',
+        'depend upward on tasks, personal-agent, proactive-hub, home-intelligence, or gateway.',
       from: {
         path: '^src/(user-context|user-model|knowledge|knowledge-memory|memory-learning|memory-maintenance)/',
       },
       to: {
-        path: '^src/(tasks|personal-agent|proactive-hub|home-intelligence|rsi|gateway)/',
+        path: '^src/(tasks|personal-agent|proactive-hub|home-intelligence|gateway)/',
       },
     },
   ],

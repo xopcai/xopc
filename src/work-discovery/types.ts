@@ -71,17 +71,6 @@ export interface WorkDiscoveryDirectorySource {
   updatedAt: number;
 }
 
-export interface WorkDiscoverySourceRefresh {
-  id: string;
-  sourceId: string;
-  changed: boolean;
-  previousFingerprint?: WorkDiscoveryPreview['fingerprint'];
-  currentFingerprint: WorkDiscoveryPreview['fingerprint'];
-  status: 'checked' | 'queued' | 'completed' | 'failed';
-  discoveryRunId?: string;
-  checkedAt: number;
-}
-
 export type WorkUnderstandingInvestigationStatus =
   | 'planning'
   | 'investigating'

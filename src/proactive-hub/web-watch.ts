@@ -51,32 +51,6 @@ export interface WebWatchRecord {
   updatedAt: number;
 }
 
-export interface WebWatchPublicView {
-  id: string;
-  url: string;
-  title: string;
-  condition: string;
-  deliveryMode: WebWatchDeliveryMode;
-  intervalMs: number;
-  subscriptionId: string;
-  projectId?: string;
-  enabled: boolean;
-  revision: number;
-  lastCheckedAt: number | null;
-  nextCheckAt: number;
-  lastChangedAt: number | null;
-  lastStatus: 'pending' | 'ok' | 'error';
-  lastError: string | null;
-  consecutiveErrors: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export function toWebWatchPublicView(record: WebWatchRecord): WebWatchPublicView {
-  const { baselineHash: _h, lastText: _t, errorNotifiedAt: _e, ownerId: _o, ...rest } = record;
-  return rest;
-}
-
 function storeFor(ownerId: string): DurableState<WebWatchRecord> {
   return new DurableState<WebWatchRecord>(WEB_WATCH_STATE_NAMESPACE, ownerId);
 }

@@ -716,13 +716,6 @@ export function saveProactiveItem(input: {
   });
 }
 
-export function getProactiveItem(ownerId: string, itemId: string): ProactiveItem | undefined {
-  const row = getSqliteDatabase()
-    .prepare('SELECT * FROM proactive_items WHERE id = ? AND owner_id = ?')
-    .get(itemId, ownerId) as unknown as ItemRow | undefined;
-  return row ? mapItem(row) : undefined;
-}
-
 export function listProactiveInboxItems(
   ownerId: string,
   options: { includeActed?: boolean; limit?: number; now?: number } = {},
