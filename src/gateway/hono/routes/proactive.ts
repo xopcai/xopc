@@ -14,10 +14,6 @@ import {
   listPulseDigests,
   patchProactiveSubscription,
 } from '../../../proactive-hub/index.js';
-import {
-  RsiArtifactKindSchema,
-  listRsiCandidates,
-} from '../../../rsi/index.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const InboxQuerySchema = z.object({
@@ -29,13 +25,7 @@ const DigestFlushBodySchema = z.object({
   windowLabel: z.string().trim().min(1).max(80).optional(),
 }).strict();
 
-const RsiCandidatesQuerySchema = z.object({
-  status: z.enum(['staged', 'inbox_pending', 'adopted', 'rejected', 'rolled_back']).optional(),
-  artifactKind: RsiArtifactKindSchema.optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(30),
-});
-
-export function registerProactiveRsiRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
+export function registerProactiveRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   authenticated.get('/api/proactive/inbox', c => {
     const ownerId = getPersonalOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
@@ -112,51 +102,6 @@ export function registerProactiveRsiRoutes(authenticated: Hono, deps: Authentica
       return c.json({ ok: true, payload: updated });
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : 'Subscription update conflict' }, 409);
-    }
-  });
-
-  authenticated.get('/api/rsi/candidates', c => {
-    const ownerId = getPersonalOwnerId(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const parsed = RsiCandidatesQuerySchema.safeParse({
-      status: c.req.query('status'),
-      artifactKind: c.req.query('artifactKind'),
-      limit: c.req.query('limit'),
-    });
-    if (!parsed.success) return c.json({ ok: false, error: 'Invalid RSI candidate query' }, 400);
-    return c.json({ ok: true, payload: listRsiCandidates(ownerId, parsed.data) });
-  });
-
-  authenticated.post('/api/rsi/candidates/:candidateId/adopt', deps.strictRateLimitMiddleware, c => {
-    const ownerId = getPersonalOwnerId(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    try {
-      const adopted = deps.service.rsiCapabilityInstance.adoptCandidate(ownerId, c.req.param('candidateId'));
-      return c.json({ ok: true, payload: adopted });
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Failed to adopt candidate' }, 409);
-    }
-  });
-
-  authenticated.post('/api/rsi/candidates/:candidateId/reject', deps.strictRateLimitMiddleware, c => {
-    const ownerId = getPersonalOwnerId(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    try {
-      const rejected = deps.service.rsiCapabilityInstance.rejectCandidate(ownerId, c.req.param('candidateId'));
-      return c.json({ ok: true, payload: rejected });
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Failed to reject candidate' }, 409);
-    }
-  });
-
-  authenticated.post('/api/rsi/candidates/:candidateId/rollback', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = getPersonalOwnerId(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    try {
-      const rolledBack = await deps.service.rsiCapabilityInstance.rollbackCandidate(ownerId, c.req.param('candidateId'));
-      return c.json({ ok: true, payload: rolledBack });
-    } catch (error) {
-      return c.json({ ok: false, error: error instanceof Error ? error.message : 'Failed to roll back candidate' }, 409);
     }
   });
 }

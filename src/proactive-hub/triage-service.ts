@@ -100,7 +100,6 @@ export interface ProactiveHubDeps {
   isConversationAvailable: (conversationId: string) => boolean;
   onPublishEvent?: (type: string, payload: unknown) => void;
   onConversationEscalated?: (conversationId: string, itemId: string, item: ProactiveItem) => void;
-  adoptRsiCandidate?: (ownerId: string, candidateId: string) => void;
   executeApprovedAction?: (
     item: ProactiveItem,
     resolution: ProactiveItemResolutionInput,
@@ -182,29 +181,13 @@ export class ProactiveHubService {
     ownerId = this.ownerId(),
   ): Promise<ProactiveItem> {
     const now = this.now();
-    let resolved = runSqliteWriteTransaction(() => {
-      const item = applyProactiveItemResolution(ownerId, itemId, resolution, now);
-      if (resolution.action === 'approve' && item.proposedAction?.kind === 'adopt_rsi_candidate') {
-        if (!item.proposedAction.targetRef || !this.deps.adoptRsiCandidate) {
-          throw new Error('RSI capability adoption is unavailable');
-        }
-        if (!item.humanResolution?.executedAction) {
-          this.deps.adoptRsiCandidate(ownerId, item.proposedAction.targetRef);
-          return recordProactiveExecutedAction(ownerId, item.id, {
-            kind: 'adopt_rsi_candidate',
-            candidateId: item.proposedAction.targetRef,
-            summary: item.proposedAction.label,
-            executedAt: now,
-          }, now) ?? item;
-        }
-      }
-      return item;
-    });
+    let resolved = runSqliteWriteTransaction(() =>
+      applyProactiveItemResolution(ownerId, itemId, resolution, now),
+    );
 
     const shouldExecuteAction =
       (resolution.action === 'approve' || resolution.action === 'edit_and_approve')
       && !resolved.humanResolution?.executedAction
-      && resolved.proposedAction?.kind !== 'adopt_rsi_candidate'
       && resolved.proposedAction?.kind !== 'acknowledge'
       && Boolean(
         resolved.proposedAction?.kind === 'create_task'

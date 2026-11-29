@@ -236,24 +236,6 @@ export function getMatter(ownerId: string, matterId: string): FollowUpMatter | u
   return storeFor(ownerId).get(matterId);
 }
 
-/**
- * Returns watchIds and subscriptionIds owned by non-deleted matters so unified lists avoid duplicate rows.
- */
-export function collectMatterOwnedBindingIds(ownerId: string): {
-  watchIds: Set<string>;
-  subscriptionIds: Set<string>;
-} {
-  const watchIds = new Set<string>();
-  const subscriptionIds = new Set<string>();
-  for (const matter of listMatters(ownerId, { includeClosed: true })) {
-    for (const binding of matter.bindings) {
-      if (binding.kind === 'web_url') watchIds.add(binding.watchId);
-      if (binding.kind === 'event_source') subscriptionIds.add(binding.subscriptionId);
-    }
-  }
-  return { watchIds, subscriptionIds };
-}
-
 export interface CreateMatterInput {
   ownerId: string;
   conversationId: string;

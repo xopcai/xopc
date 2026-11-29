@@ -100,8 +100,8 @@ export function evaluateMatchPredicates(
 }
 
 function authorityRank(authority: ProactiveSubscription['authority'], route: ProactiveSubscription['defaultRoute']): number {
-  // Explicit user rules and RSI-adopted mute/drop rules always take precedence over generic system defaults.
-  const base = authority === 'user_explicit' ? 30 : authority === 'rsi_adopted' ? 20 : 10;
+  // Explicit user rules always take precedence over generic system defaults.
+  const base = authority === 'user_explicit' ? 30 : 10;
   const routeBoost = route === 'drop' ? 5 : route === 'digest_only' ? 3 : 0;
   return base + routeBoost;
 }

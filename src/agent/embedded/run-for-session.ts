@@ -40,8 +40,6 @@ import { materializeNativeExternalTools } from './external-tool-discovery.js';
 import { filterExecutionTools, resolveExecutionToolPolicy } from './execution-tool-policy.js';
 import { getTaskContinuation, getTaskExecutionDeadline } from '../../tasks/task-continuation.js';
 import { boundAutomationMcpSource, restrictAutomationMcpConfig } from '../../automations/mcp-source.js';
-import { recordRsiTurnOutcome, registerRsiSkillInvocation, withRsiSkillTurn } from '../../rsi/telemetry.js';
-import type { RsiSkillVersion } from '../../rsi/skill-installations.js';
 
 const log = createLogger('EmbeddedTurnForSession');
 
@@ -51,7 +49,6 @@ export type RunEmbeddedForSessionParams = {
   gatewayRunStartedMonotonic?: number;
   preparationTimings?: Record<string, number>;
   userMessage: AgentMessage;
-  invokedRsiSkill?: RsiSkillVersion;
   dynamicSystemContext?: string;
   llmImages?: import('@earendil-works/pi-ai').ImageContent[];
   sessionStore: SessionStore;
@@ -82,7 +79,7 @@ export async function runEmbeddedTurnForSession(
   }
   const input = { ...params, runId: params.runId ?? crypto.randomUUID() };
   return traceRun('agent.run', { conversationId: input.conversationId, runId: input.runId },
-    () => withRsiSkillTurn(input.conversationId, input.runId, () => runEmbeddedTurnForSessionInner(input)), input.userMessage);
+    () => runEmbeddedTurnForSessionInner(input), input.userMessage);
 }
 
 async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParams): Promise<RunXopcEmbeddedTurnResult> {
@@ -174,11 +171,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       params.onEvent?.({ type: 'turn_outcome', runId, outcome });
     } catch (err) {
       log.warn({ err, conversationId, runId }, 'Turn outcome persistence failed');
-    } finally {
-      recordRsiTurnOutcome(conversationId, runId,
-        runStatus === 'cancelled' ? 'ignored'
-          : runStatus === 'error' || outcome?.status === 'failed' || outcome?.evidence.some(item => item.status === 'failed') ? 'failure'
-            : outcome?.status === 'succeeded' && !result.stopReason ? 'verified_success' : 'unverified');
     }
     return result;
   };
@@ -395,7 +387,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       const attempt = startObservation(isFallbackAttempt ? 'model.fallback' : 'model.attempt', 'span');
       attempt.update({ 'xopc.attempt': i + 1, 'gen_ai.request.model': candidateModel.id, 'gen_ai.system': candidateModel.provider, 'xopc.fallback': isFallbackAttempt, 'xopc.fallbackReason': lastResult?.errorMessage ?? '' });
       try {
-        if (i === 0 && params.invokedRsiSkill) registerRsiSkillInvocation(params.invokedRsiSkill);
         const turnResult = await attempt.run(() => runWithEmbeddedExecutionSession(
           conversationId,
           () => runXopcEmbeddedTurn({
