@@ -85,6 +85,8 @@ export type RunXopcEmbeddedTurnParams = {
   abortSignal?: AbortSignal;
   onEvent?: (event: EmbeddedStreamEvent) => void;
   onAgentEvent?: (event: AgentEvent) => void;
+  /** Synchronizes post-turn transcript messages back to the host session holder. */
+  onTurnMessagesSynced?: (messages: AgentMessage[]) => void;
   images?: ImageContent[];
   /** Continue from the persisted trailing user row instead of appending it again. */
   resumeLastUserMessage?: boolean;

@@ -130,7 +130,7 @@ export default defineConfig({
         test: {
           name: 'web',
           include: ['web/src/**/*.{test,spec}.{ts,tsx}'],
-          setupFiles: [setupFile],
+          setupFiles: [setupFile, path.resolve(__dirname, 'web/test-setup.ts')],
           maxWorkers: '30%',
           sequence: { groupOrder: 3 },
         },

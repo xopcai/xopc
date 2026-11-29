@@ -7,7 +7,7 @@ import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { listConnectorConnections } from '../../storage/sqlite/connector-repository.js';
 import { connectionBindings, getActiveConnectionWait } from '../../storage/sqlite/connection-wait-repository.js';
 import type { ExternalToolService } from './service.js';
-import { EXTERNAL_TOOL_SOURCES, type ExternalToolSource, type ExternalToolTurnContext } from './types.js';
+import { EXTERNAL_TOOL_SOURCES, type ExternalConnectionCandidate, type ExternalToolSource, type ExternalToolTurnContext } from './types.js';
 import type { PersonalRequest } from '../../personal-agent/request-repository.js';
 
 function activeConnectorIdsForConversation(conversationId?: string): ReadonlySet<string> {
@@ -26,6 +26,17 @@ function activeConnectorIdsForConversation(conversationId?: string): ReadonlySet
 
 export type ExternalDiscoveryParams = { query: string; limit?: number; sources?: ExternalToolSource[]; signal?: AbortSignal; timeoutMs?: number };
 
+export type ExternalDiscoveryResult = Omit<Awaited<ReturnType<ExternalToolService['search']>>, 'connectionCandidates'> & {
+  connectionCandidates: Array<ExternalConnectionCandidate | ReturnType<typeof connectionCandidates>[number]>;
+  installCandidates: Awaited<ReturnType<typeof searchStoreConnectorInstallCandidates>>;
+  instruction?: string;
+  installCatalogError?: string;
+  searchScope?: { excludedSources: ExternalToolSource[]; instruction: string };
+  selectedConnections?: ReturnType<typeof connectionBindings>;
+  waitingObjective?: string;
+  selectedAccountId?: string;
+};
+
 /** Discover capabilities without activating tools or granting execution permissions. */
 export async function discoverExternalTools(deps: {
   service: ExternalToolService;
@@ -33,7 +44,7 @@ export async function discoverExternalTools(deps: {
   getContext?: () => ExternalToolTurnContext | null;
   getConfig?: () => Config | undefined;
   getRequest: () => PersonalRequest | undefined;
-}, params: ExternalDiscoveryParams) {
+}, params: ExternalDiscoveryParams): Promise<ExternalDiscoveryResult> {
   const { service, nativeSources, getContext, getConfig } = deps;
   const gatewaySources = EXTERNAL_TOOL_SOURCES.filter(source => !nativeSources.includes(source));
   const request = deps.getRequest();
@@ -79,5 +90,3 @@ export async function discoverExternalTools(deps: {
     selectedConnections: !request && getContext?.()?.conversationId ? connectionBindings(getContext()!.conversationId) : [], waitingObjective: !request && getContext?.()?.conversationId ? getActiveConnectionWait(getContext()!.conversationId)?.summary : undefined,
     ...(request ? { selectedAccountId: request.accountId, instruction: 'Use only this request connector and selected account. Describe matching contracts before execution. If the selected account needs authorization, use personal_request_connection; the main chat owns reconnection and automatic continuation.' } : {}) };
 }
-
-export type ExternalDiscoveryResult = Awaited<ReturnType<typeof discoverExternalTools>>;

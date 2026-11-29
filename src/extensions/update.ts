@@ -264,7 +264,7 @@ async function updateSingleExtension(params: {
       lock,
     });
     if (result.ok === false) {
-      logger.error?.(`Failed to update ${extensionId}: ${result.error}`);
+      logger?.error?.(`Failed to update ${extensionId}: ${result.error}`);
       return {
         extensionId,
         status: 'error',
@@ -319,7 +319,7 @@ async function updateSingleExtension(params: {
     ));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logger.error?.(`Failed to update ${extensionId}: ${message}`);
+    logger?.error?.(`Failed to update ${extensionId}: ${message}`);
     return {
       extensionId,
       status: 'error',

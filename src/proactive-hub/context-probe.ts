@@ -359,7 +359,7 @@ export function collectFollowUpReadOnlyEvidence(
       .map(item => {
         let score = 0;
         if (item.scope.type === 'project') {
-          if (projectSet.has(item.scope.id)) score += 4;
+          if (item.scope.id && projectSet.has(item.scope.id)) score += 4;
           else return { item, score: 0 };
         }
         score += keywordOverlapScore(keywords, item.content) * 2;

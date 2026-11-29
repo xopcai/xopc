@@ -191,7 +191,7 @@ export class TaskRunCoordinator {
     clearTaskLiveActivity(this.#taskId, this.runId);
     const run = this.#runs.get(this.runId);
     if (!run || !['running', 'waiting', 'verifying'].includes(run.status)) return;
-    if (run.status === 'waiting' && run.policySnapshot.continuation) return;
+    if (run.status === 'waiting' && run.policySnapshot?.continuation) return;
     if (run.status === 'waiting' && this.#runs.listActiveWaits(run.taskId).length > 0) return;
     const hasAssistantResult = Boolean(input.assistantText?.trim() && input.assistantText.trim() !== 'NO_REPLY');
     const collaborationBoard = new TaskCollaborationRepository();

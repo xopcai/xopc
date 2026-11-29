@@ -6,7 +6,8 @@
     "lib": ["ES2023"],
     "outDir": "./dist",
     "rootDir": ".",
-    "strict": false,
+    "strict": true,
+    "useUnknownInCatchVariables": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
@@ -19,7 +20,7 @@
       "@xopcai/xopc/extension-sdk": ["./src/extensions/sdk/index.ts"],
       "@xopcai/xopc/extension-sdk/*": ["./src/extensions/sdk/*"],
       "@xopcai/xopc/*": ["./src/*"],
-      "*": ["./node_modules/*"]
+      "*": ["./node_modules/@types/*", "./node_modules/*"]
     }
   },
   "include": [

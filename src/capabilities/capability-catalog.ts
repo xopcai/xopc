@@ -110,7 +110,7 @@ async function connections(config: Config, locale: Locale): Promise<CapabilityCa
     const id = instance.connectorId;
     const connected = instance.enabled && (instance.status === 'connected' || instance.connectionStatus === 'connected');
     const group = connected ? 'connected' : !instance.enabled ? 'disabled'
-      : ['unauthorized', 'error'].includes(instance.connectionStatus) || instance.authStatus === 'missing'
+      : (instance.connectionStatus === 'unauthorized' || instance.connectionStatus === 'error') || instance.authStatus === 'missing'
         ? 'attention' : 'configured';
     const priority = ['disabled', 'attention', 'configured', 'connected'];
     if (priority.indexOf(rows.get(id)?.group ?? '') >= priority.indexOf(group)) continue;

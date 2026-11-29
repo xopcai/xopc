@@ -388,7 +388,7 @@ async function* runProcessDirectStreamingInner(
         }
         turnBody = turn.bodyStripped;
         if (turn.isNewSession) {
-          deps.log.debug(
+          deps.log.debug?.(
             {
               conversationId,
               transcriptId: turn.transcriptId,

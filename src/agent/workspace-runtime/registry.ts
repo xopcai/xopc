@@ -17,7 +17,7 @@ export interface WorkspaceRuntimeRegistryOptions {
   /** Effective config snapshot accessor (must always return a value when called). */
   getConfig: () => Config;
   /** Absolute path to the bundled skills directory shared by every workspace. */
-  bundledSkillsDir: string;
+  bundledSkillsDir: string | null;
   /** Called after a runtime is first created for a workspace. */
   onRuntimeCreated?: (resolvedPath: string) => void;
   /** Dynamic project trust lookup used by workspace compatibility skills. */
@@ -28,7 +28,7 @@ export class WorkspaceRuntimeRegistry {
   private readonly runtimes = new Map<string, WorkspaceRuntime>();
   private readonly notifiedWorkspacePaths = new Set<string>();
   private readonly getConfig: () => Config;
-  private readonly bundledSkillsDir: string;
+  private readonly bundledSkillsDir: string | null;
   private readonly onRuntimeCreated?: (resolvedPath: string) => void;
   private readonly isWorkspaceTrusted?: (resolvedPath: string) => boolean;
 

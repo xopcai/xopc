@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLUGIN_MANIFEST_PATHS } from './formats.js';
 import { isGitPluginSource, withCatalogSource, PluginSourceRedirect } from './source-catalog.js';
-import type { Config } from '../../config/schema.js';
+import { ConfigSchema, type Config } from '../../config/schema.js';
 import { createPluginSourceFetch } from './source-http-fetch.js';
 import AdmZip from 'adm-zip';
 
@@ -57,7 +57,7 @@ export async function withAgentPluginSource<T>(source: string, config: Config | 
     const spec = source.slice(6);
     const match = /^([a-z0-9.-]+)(?:@([^/]+))?$/.exec(spec);
     if (!match) throw new Error('Expected store:<package>[@version]');
-    const base = resolveExtensionsStoreBaseUrl(config);
+    const base = resolveExtensionsStoreBaseUrl(config ?? ConfigSchema.parse({}));
     const detail = await fetchMarketplacePackageDetail(base, match[1]);
     if (detail.type !== 'plugin' && detail.type !== 'extension') throw new Error(`Store package has unsupported type: ${detail.type}`);
     const artifact = await resolveExtensionZipDownloadUrl(base, match[1], match[2]);

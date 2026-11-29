@@ -11,6 +11,7 @@ import type { AuthenticatedRouteDeps } from './deps.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 
 export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
+  const paramId = (c: Context): string => c.req.param('id') ?? '';
   const secureSetup = (handler: (c: Context) => Promise<unknown>) => async (c: Context) => {
     const principal = getGatewayPrincipal(c);
     if (principal.kind !== 'owner' || !principal.scopes.includes('gateway.admin')) return c.json({ ok: false, error: 'Owner administration is required.' }, 403);
@@ -18,15 +19,15 @@ export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void
     try { return c.json({ ok: true, payload: await handler(c) }); }
     catch (error) { return c.json({ ok: false, error: error instanceof McpDraftError ? error.message : 'MCP setup could not be completed.' }, error instanceof McpDraftError ? error.status : 500); }
   };
-  app.get('/api/mcp/setup/conversations/:id', secureSetup(async c => deps.service.mcpSetup.currentForConversation(c.req.param('id'))));
-  app.get('/api/mcp/setup/:id', secureSetup(c => deps.service.mcpSetup.interact(c.req.param('id'), 'get')));
+  app.get('/api/mcp/setup/conversations/:id', secureSetup(async c => deps.service.mcpSetup.currentForConversation(paramId(c))));
+  app.get('/api/mcp/setup/:id', secureSetup(c => deps.service.mcpSetup.interact(paramId(c), 'get')));
   app.post('/api/mcp/setup/:id', deps.strictRateLimitMiddleware, secureSetup(async c => {
     const body = await c.req.json().catch(() => null);
     if (!body || !['advance', 'authorize', 'token', 'cancel', 'approve', 'retry_delivery'].includes(body.action)
       || !Number.isSafeInteger(body.expectedVersion)
       || Object.keys(body).some(key => !['action', 'value', 'expectedVersion'].includes(key))
       || body.value !== undefined && (body.action !== 'token' || typeof body.value !== 'string' && (!body.value || typeof body.value !== 'object' || Array.isArray(body.value) || Object.values(body.value).some(value => typeof value !== 'string')))) throw new McpDraftError(400, 'Invalid MCP setup action.');
-    return deps.service.mcpSetup.interact(c.req.param('id'), body.action, body.value, body.expectedVersion, getGatewayPrincipal(c).principalId);
+    return deps.service.mcpSetup.interact(paramId(c), body.action, body.value, body.expectedVersion, getGatewayPrincipal(c).principalId);
   }));
   const drafts = new McpConnectionDrafts({ readConfig: () => deps.service.currentConfig, saveConfig: (config, expected) => deps.service.saveConfig(config, expected) });
   const owner = (c: Context) => getGatewayPrincipal(c).principalId;
@@ -41,28 +42,28 @@ export function registerMcpRoutes(app: Hono, deps: AuthenticatedRouteDeps): void
     if (!body || typeof body.serverId !== 'string' || body.sourceServerId !== undefined && typeof body.sourceServerId !== 'string') throw new McpDraftError(400, 'Invalid MCP draft request.');
     return drafts.create(owner(c), body);
   }));
-  app.post('/api/mcp/drafts/:id/probe', deps.strictRateLimitMiddleware, draftRoute(c => drafts.probe(owner(c), c.req.param('id'))));
-  app.post('/api/mcp/drafts/:id/auth', deps.strictRateLimitMiddleware, draftRoute(c => drafts.authorize(owner(c), c.req.param('id'))));
-  app.get('/api/mcp/drafts/:id/auth', draftRoute(c => drafts.authorization(owner(c), c.req.param('id'))));
-  app.delete('/api/mcp/drafts/:id/auth', draftRoute(c => drafts.cancelAuthorization(owner(c), c.req.param('id'))));
+  app.post('/api/mcp/drafts/:id/probe', deps.strictRateLimitMiddleware, draftRoute(c => drafts.probe(owner(c), paramId(c))));
+  app.post('/api/mcp/drafts/:id/auth', deps.strictRateLimitMiddleware, draftRoute(c => drafts.authorize(owner(c), paramId(c))));
+  app.get('/api/mcp/drafts/:id/auth', draftRoute(c => drafts.authorization(owner(c), paramId(c))));
+  app.delete('/api/mcp/drafts/:id/auth', draftRoute(c => drafts.cancelAuthorization(owner(c), paramId(c))));
   app.post('/api/mcp/drafts/:id/auth/redirect', deps.strictRateLimitMiddleware, draftRoute(async c => {
     const body = await c.req.json().catch(() => null);
     if (typeof body?.url !== 'string' || body.url.length >= 16_384) throw new McpDraftError(400, 'Invalid callback address.');
-    drafts.redirect(owner(c), c.req.param('id'), body.url);
+    drafts.redirect(owner(c), paramId(c), body.url);
   }));
   app.post('/api/mcp/drafts/:id/commit', deps.strictRateLimitMiddleware, draftRoute(async c => {
     const body = await c.req.json().catch(() => null);
     if (!body || body.enable !== undefined && typeof body.enable !== 'boolean') throw new McpDraftError(400, 'Invalid commit request.');
-    return withGatewayConfigWriteLock(deps.service, () => drafts.commit(owner(c), c.req.param('id'), body.enable === true));
+    return withGatewayConfigWriteLock(deps.service, () => drafts.commit(owner(c), paramId(c), body.enable === true));
   }));
-  app.get('/api/mcp/drafts/:id/tools', deps.strictRateLimitMiddleware, draftRoute(async c => ({ tools: await drafts.tools(owner(c), c.req.param('id')) })));
-  app.delete('/api/mcp/drafts/:id', draftRoute(c => drafts.remove(owner(c), c.req.param('id'))));
+  app.get('/api/mcp/drafts/:id/tools', deps.strictRateLimitMiddleware, draftRoute(async c => ({ tools: await drafts.tools(owner(c), paramId(c)) })));
+  app.delete('/api/mcp/drafts/:id', draftRoute(c => drafts.remove(owner(c), paramId(c))));
 
   app.delete('/api/mcp/servers/:id', deps.strictRateLimitMiddleware, draftRoute(async c => {
     const body = await c.req.json().catch(() => null);
     if (!body?.expectedServer || typeof body.expectedServer !== 'object' || Array.isArray(body.expectedServer)) throw new McpDraftError(400, 'The expected server configuration is required.');
     return withGatewayConfigWriteLock(deps.service, async () => {
-      const current = deps.service.currentConfig, id = c.req.param('id');
+      const current = deps.service.currentConfig, id = paramId(c);
       const server = Object.hasOwn(current.mcp?.servers ?? {}, id) ? current.mcp?.servers?.[id] : undefined;
       if (!server || isManagedConnectorServer(server) || mcpConfigRevision(server) !== mcpConfigRevision(body.expectedServer)) throw new McpDraftError(409, 'The custom server changed. Reload before removing it.');
       const next = structuredClone(current); delete next.mcp!.servers![id];

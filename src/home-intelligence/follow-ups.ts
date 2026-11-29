@@ -58,7 +58,7 @@ type Step = {
     created_at: number;
 };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const fail = (message: string): never => { throw new ObservationConflictError(message); };
+function fail(message: string): never { throw new ObservationConflictError(message); }
 const normalize = (text: string) => text.trim().toLocaleLowerCase().replace(/[\p{P}\p{S}\s]+/gu, '');
 /** A stable user-approved goal; private child Tasks advance it and never certify the parent automatically. */
 export class HomeFollowUps {

@@ -26,7 +26,8 @@ export function createBrowserUseTool(
       'Control a persistent browser through typed semantic actions. Start with observe or navigate. Every click, fill, select, press, scroll, wait, upload, and sequence requires the numeric revision from the latest observation, even without an element ref. Use refs from that same observation. When a page requires manual login, CAPTCHA, MFA, or explicit user confirmation in the managed browser, call action="request_user" with a short reason to pause and let the user take over the live browser tab. Read visible data from the latest observation, including labeled textbox values. Once the requested result is visible, report it and finish. Keep any verification in this browser session. Screenshots are attached only when requested or semantic observation is insufficient.',
     parameters: BrowserUseSchema,
 
-    async execute(toolCallId, params: BrowserUseInput, signal) {
+    async execute(toolCallId, rawParams, signal) {
+      const params = rawParams as BrowserUseInput;
       if (params.action === 'request_user') {
         const reason = typeof params.reason === 'string' && params.reason.trim()
           ? params.reason.trim().slice(0, 400)

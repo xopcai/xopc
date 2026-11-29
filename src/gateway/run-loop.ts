@@ -10,7 +10,7 @@ import { readConfigFileSnapshot } from '../config/config-file.js';
 import { ConfigSchema, type Config } from '../config/schema.js';
 import { runBootstrapMigrationsSync } from '../migrations/runner.js';
 import type { GatewayServer } from './server.js';
-import { acquireGatewayLock } from './lock.js';
+import { acquireGatewayLock, type GatewayLockHandle } from './lock.js';
 import { restartGatewayProcessWithFreshPid } from './respawn.js';
 import {
   consumeGatewayRestartIntentSync,
@@ -41,7 +41,7 @@ export async function runGatewayLoop(opts: RunGatewayLoopOptions): Promise<void>
     : readRestartConfig();
   setGatewaySigusr1RestartPolicy({ allowExternal: isRestartEnabled(config) });
 
-  let lock = await acquireGatewayLock(opts.configPath, { port: opts.port });
+  let lock: GatewayLockHandle | null = await acquireGatewayLock(opts.configPath, { port: opts.port });
   let server: GatewayServer | null = null;
   let shuttingDown = false;
   let forceCloseRequested = false;

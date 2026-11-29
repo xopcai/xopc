@@ -497,7 +497,8 @@ export class GatewayAgentRunner {
 
   answerClarificationChoice(requestId: string, choiceIndex: number, idempotencyKey: string): boolean {
     const wait = getClarification(requestId);
-    const choice = wait?.status === 'open' ? wait.choiceDetails?.[choiceIndex] : undefined;
+    if (!wait || wait.status !== 'open') return false;
+    const choice = wait.choiceDetails?.[choiceIndex];
     if (!choice) return false;
     return this.resolveClarificationResponse({ id: wait.id, expectedVersion: wait.version,
       idempotencyKey, action: 'answer', response: { choiceId: choice.id } }).ok;

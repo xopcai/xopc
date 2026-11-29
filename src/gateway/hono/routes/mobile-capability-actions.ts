@@ -135,7 +135,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   }));
 
   function editableAgent(c: Context) {
-    const id = c.req.param('id');
+    const id = c.req.param('id') ?? '';
     const agent = new AgentCatalogRepository().get(id);
     if (!agent || agent.enabled === false || agent.id === personalAgentId(getPersonalOwnerId(c)!)) {
       throw new McpDraftError(404, 'This agent profile is not editable here.');
@@ -177,9 +177,9 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
         authorizations: job.authorizations.map(({ id, state }) => ({ id, state })), missingConfig: job.missingConfig } : undefined };
   }
 
-  app.get(prefix + '/plugin/:id', guard(c => pluginSummary(c.req.param('id'))));
+  app.get(prefix + '/plugin/:id', guard(c => pluginSummary(c.req.param('id') ?? '')));
   app.post(prefix + '/plugin/:id', strictRateLimitMiddleware, guard(async c => {
-    const id = c.req.param('id');
+    const id = c.req.param('id') ?? '';
     const body = pluginAction.parse(await c.req.json());
     const config = service.currentConfig;
     if (body.action === 'start') { pluginSetup.create(id, owner); return pluginSummary(id); }

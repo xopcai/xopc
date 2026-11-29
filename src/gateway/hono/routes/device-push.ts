@@ -24,7 +24,7 @@ function stringField(value: unknown, maxLength: number): string | null {
     : null;
 }
 
-function parsePreferences(value: unknown): Partial<NotificationPreferences> | null {
+function parsePreferences(value: unknown): Partial<NotificationPreferences> | null | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const source = value as Record<string, unknown>;

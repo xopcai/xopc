@@ -1015,22 +1015,24 @@ export class GatewayRealtimeBackend implements TuiBackend {
         routing?: { reason?: string; hint?: string };
       };
     };
-    if (!res.ok || json.ok === false || !json.payload?.share?.shareUrl) {
+    const payload = json.payload;
+    const share = payload?.share;
+    const shareUrl = share?.shareUrl;
+    if (!res.ok || json.ok === false || !payload || !share || !shareUrl) {
       throw new Error(json.error?.message ?? `Share failed (${res.status})`);
     }
-    const share = json.payload.share;
     return {
       kind: share.kind ?? 'share',
-      shareUrl: share.shareUrl,
+      shareUrl,
       title: share.title,
       description: share.description,
-      thumbnailUrl: json.payload.thumbnail?.url,
+      thumbnailUrl: payload.thumbnail?.url,
       reachability: share.reachability,
       reachabilityHint: share.reachabilityHint,
       expiresAt: share.expiresAt,
       maxViews: share.maxViews,
-      routingReason: json.payload.routing?.reason,
-      routingHint: json.payload.routing?.hint,
+      routingReason: payload.routing?.reason,
+      routingHint: payload.routing?.hint,
     };
   }
 

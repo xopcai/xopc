@@ -42,7 +42,7 @@ export class SkillManager {
   private skills: Skill[] = [];
   private skillLoader: ReturnType<typeof createSkillLoader>;
   private workspace: string;
-  private bundledSkillsDir: string;
+  private bundledSkillsDir: string | null;
   private version = 0;
   private searchIndex?: SkillSearchIndex;
   private searchIndexVersion = -1;
@@ -56,7 +56,7 @@ export class SkillManager {
   private lastReloadOk: boolean | undefined;
   private lastReloadError: string | undefined;
 
-  constructor(workspace: string, bundledSkillsDir?: string, options: SkillManagerOptions = {}) {
+  constructor(workspace: string, bundledSkillsDir?: string | null, options: SkillManagerOptions = {}) {
     this.workspace = workspace;
     this.bundledSkillsDir = bundledSkillsDir || resolveBundledSkillsDir();
     this.skillLoader = createSkillLoader(options);

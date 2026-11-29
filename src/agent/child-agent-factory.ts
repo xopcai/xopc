@@ -1,6 +1,6 @@
 import { getSessionMetadata, isXopcDatabaseOpen } from '../storage/sqlite/index.js';
 import { randomUUID } from 'node:crypto';
-import type { AgentMessage, AgentTool } from '@earendil-works/pi-agent-core';
+import type { AgentMessage, AgentTool, AgentToolUpdateCallback } from '@earendil-works/pi-agent-core';
 import type { Api, Model } from '@earendil-works/pi-ai';
 
 import { monitorChildRun } from './orchestration/child-run-monitor.js';
@@ -118,7 +118,8 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
         toolExecutorConfig: options.toolExecutorConfig,
         conversationId,
       }).filter(tool => allow.has(tool.name)).map(tool => tool.name === 'data_batch' ? {
-        ...tool, execute: (id, args, signal, onUpdate) => withDataToolPermissions(allow, () => tool.execute(id, args, signal, onUpdate)),
+        ...tool, execute: (id: string, args: unknown, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback) =>
+          withDataToolPermissions(allow, () => tool.execute(id, args, signal, onUpdate)),
       } : tool);
       const budget = createDelegationBudgetPolicy(resolveDelegationBudget(options.budgetTier, options.maxIterations, options.timeoutMs), {
         isComplete: options.isComplete, authorizeToolCall: async (context, signal) =>

@@ -186,14 +186,12 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
         resolveEffectiveAgentProfileForSession(conversationId).agentId);
     }
 
-    const agent = (agentManager as any).getOrCreateAgent(conversationId) as {
-      state: {
-        tools: RunXopcEmbeddedTurnParams['tools'];
-        systemPrompt?: string;
-        thinkingLevel?: ThinkingLevel;
-      };
-    };
-    const mm = modelManager as any;
+    const agent = agentManager.getOrCreateAgent(conversationId);
+    const mm = modelManager as ModelManager & Partial<{
+      applyResolvedModel: (target: typeof agent, resolved: RunXopcEmbeddedTurnParams['model'], ref: string) => void;
+      applyModelForSession: (target: typeof agent, sessionKey: string) => Promise<void> | void;
+      getResolvedModelForSession: (sessionKey: string) => RunXopcEmbeddedTurnParams['model'];
+    }>;
     const voiceOptions = params.presentation === 'voice' ? config?.voice?.realtime?.assistant : undefined;
     const voiceModelRef = voiceOptions?.model;
     const voiceHistoryTokens = params.presentation === 'voice' ? voiceOptions?.historyTokens ?? 4000 : undefined;
@@ -427,13 +425,18 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
               params.onEvent?.(event);
             },
             onAgentEvent: (event) => agentManager.emitRuntimeEvent(conversationId, event),
+            onTurnMessagesSynced: (messages) => {
+              if (!agentManager.replaceMessages?.(conversationId, messages)) {
+                agent.state.messages = messages;
+              }
+            },
             resumeLastUserMessage,
             recoveryMessage: taskContinuation?.message,
             recoveryReason: taskContinuation?.reason,
             requireVisibleReply: params.requireVisibleReply,
           }),
           runId,
-          { consumeSecretRef: (agentManager as { getSecretRefConsumer?: () => EmbeddedSecretConsumer | undefined }).getSecretRefConsumer?.() },
+          { consumeSecretRef: agentManager.getSecretRefConsumer?.() },
         ));
         attempt.finish(turnResult.ok ? 'success' : 'error', turnResult.errorMessage);
 

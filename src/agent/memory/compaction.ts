@@ -506,7 +506,7 @@ export class SessionCompactor {
 
     const restoredHandover = checkpoint?.handover ?? previous?.handover;
     let handover = restoredHandover ? consolidateCompactionHandover(restoredHandover) : undefined;
-    if (restoredHandover && handover.items.length < restoredHandover.items.length) {
+    if (restoredHandover && handover && handover.items.length < restoredHandover.items.length) {
       log.info({
         conversationId,
         beforeItems: restoredHandover.items.length,

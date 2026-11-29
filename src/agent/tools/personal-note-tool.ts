@@ -96,7 +96,8 @@ export function createPersonalNoteTool(
       + 'Do not use for long-term user preferences or facts (use personal_memory instead), and delegate heavy multi-document writing or reorganization via personal_task. '
       + 'Only claim a note was saved after a successful tool result.',
     parameters: PersonalNoteSchema,
-    async execute(toolCallId, params: PersonalNoteInput, signal) {
+    async execute(toolCallId, rawParams, signal) {
+      const params = rawParams as PersonalNoteInput;
       const conversationId = getEmbeddedExecutionSession() ?? deps.getCurrentConversationId?.();
       if (!conversationId || !isPersonalConversation(conversationId)) {
         return textResult('Personal conversation is unavailable.', { ok: false });

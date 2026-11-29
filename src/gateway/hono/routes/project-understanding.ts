@@ -33,6 +33,7 @@ export function registerProjectUnderstandingRoutes(authenticated: Hono, deps: Au
     const content = body && typeof body.content === 'string' ? body.content.trim() : undefined;
     if (!content || content.length > 6_000) return c.json({ ok: false, error: 'Overview must contain 1–6000 characters' }, 400);
     const overview = saveProjectUnderstandingOverview({ projectId, content, correctedByUser: true });
+    if (!overview) return c.json({ ok: false, error: 'Failed to save overview' }, 500);
     return c.json({ ok: true, overview: overview.content, updatedAt: overview.updatedAt });
   });
 

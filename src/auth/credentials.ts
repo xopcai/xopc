@@ -277,12 +277,13 @@ export class CredentialResolver {
     if (isRetiredModelProvider(normalizedProvider)) return null;
     let token = await this.loadOAuthTokenRecord(normalizedProvider);
     if (!token) return null;
-    let expiresAt = token.expiresAt ?? Number.POSITIVE_INFINITY;
-    if (expiresAt <= Date.now() + 60_000 && token.refresh) {
+    let activeToken: OAuthToken = token;
+    let expiresAt = activeToken.expiresAt ?? Number.POSITIVE_INFINITY;
+    if (expiresAt <= Date.now() + 60_000 && activeToken.refresh) {
       const definition = getOAuthProviderDefinition(normalizedProvider);
       if (definition) {
         try {
-          token = await withOAuthProviderLock(normalizedProvider, async () => {
+          const refreshedToken = await withOAuthProviderLock(normalizedProvider, async () => {
             const current = await this.loadOAuthTokenRecord(normalizedProvider);
             if (!current) return null;
             const currentExpiresAt = current.expiresAt ?? Number.POSITIVE_INFINITY;
@@ -303,29 +304,30 @@ export class CredentialResolver {
             await this.saveOAuthToken(normalizedProvider, updated);
             return updated;
           });
-          if (!token) return null;
-          expiresAt = token.expiresAt ?? Number.POSITIVE_INFINITY;
+          if (!refreshedToken) return null;
+          activeToken = refreshedToken;
+          expiresAt = activeToken.expiresAt ?? Number.POSITIVE_INFINITY;
         } catch (err) {
-          token = await this.loadOAuthTokenRecord(normalizedProvider) ?? token;
-          expiresAt = token.expiresAt ?? Number.POSITIVE_INFINITY;
+          activeToken = await this.loadOAuthTokenRecord(normalizedProvider) ?? activeToken;
+          expiresAt = activeToken.expiresAt ?? Number.POSITIVE_INFINITY;
           if (expiresAt > Date.now()) {
             log.warn({ err, provider: normalizedProvider }, 'OAuth refresh failed; using the current access token');
-            return token;
+            return activeToken;
           }
         }
       }
     }
 
     if (expiresAt <= Date.now()) {
-      const warnKey = `${provider}:${token.expiresAt}`;
+      const warnKey = `${provider}:${activeToken.expiresAt}`;
       if (!warnedExpiredOAuthTokens.has(warnKey)) {
         warnedExpiredOAuthTokens.add(warnKey);
-        log.warn({ provider, expiresAt: token.expiresAt }, 'OAuth token is expired');
+        log.warn({ provider, expiresAt: activeToken.expiresAt }, 'OAuth token is expired');
       }
       return null;
     }
 
-    return token;
+    return activeToken;
   }
 
   private async hasUsableOAuthTokenRecord(provider: string): Promise<OAuthToken | null> {

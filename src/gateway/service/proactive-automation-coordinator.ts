@@ -293,7 +293,16 @@ export class GatewayProactiveAutomationCoordinator {
   wireAutomationDeps(agentService: AgentService, includeEventProjection: boolean): void {
     this.deps.automationService.setDeps({
       getConfig: () => this.deps.getConfig(),
-      agentService,
+      agentService: {
+        sessionConfig: agentService.sessionConfig,
+        ...(agentService.turnDispatcher ? {
+          turnDispatcher: {
+            processDirect: (message, conversationId, origin, _attachments, thinking, options) =>
+              agentService.turnDispatcher.processDirect(message, conversationId, origin, undefined, thinking, options),
+          },
+        } : {}),
+        getModelForSession: (conversationId) => agentService.getModelForSession(conversationId),
+      },
       getDefaultAgentId: () => getDefaultAgentId(),
       isAgentAvailable: (id) => listAgentEntries().some((agent) => agent.id === id && agent.enabled !== false),
       prepareAgentSession: (input) => prepareAutomationAgentSession(

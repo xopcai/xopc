@@ -80,7 +80,8 @@ export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcU
     mutationScope: 'external',
     requiresExclusiveWorkspaceLock: true,
     finalGuardRelevant: true,
-    async execute(toolCallId, input: XopcUseToolInput, signal): Promise<AgentToolResult<XopcUseDetails>> {
+    async execute(toolCallId, rawInput, signal): Promise<AgentToolResult<XopcUseDetails>> {
+      const input = rawInput as XopcUseToolInput;
       const mode = input.mode;
       const command = input.command.trim();
       const dryRun = input.dryRun === true;

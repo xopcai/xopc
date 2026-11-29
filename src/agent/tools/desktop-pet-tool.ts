@@ -81,8 +81,9 @@ export function createDesktopPetTool(): AgentToolWithMetadata<typeof DesktopPetC
     finalGuardRelevant: false,
     async execute(
       _toolCallId: string,
-      params: Record<string, unknown>,
+      rawParams: unknown,
     ): Promise<AgentToolResult<DesktopPetCreateDetails>> {
+      const params = (rawParams ?? {}) as Record<string, unknown>;
       const prompt = typeof params.prompt === 'string' ? params.prompt.trim() : '';
       if (!prompt) {
         return {

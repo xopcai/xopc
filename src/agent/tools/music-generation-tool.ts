@@ -1,5 +1,5 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { Type } from '@sinclair/typebox';
+import { Type, type Static } from '@sinclair/typebox';
 
 import { enqueueMusicJob, getMusicJob, listMusicJobs, publicMusicJob } from '../../music-generation/repository.js';
 import { configuredMusicModel } from '../../music-generation/providers.js';
@@ -27,7 +27,8 @@ export function createMusicGenerationTool(getConversationId: () => string | unde
       + 'The tool enqueues one work per call. Do not repeat generation to check progress or after an unconfirmed submission. '
       + 'Use inspect for status, or inspect with parentId to read the exact prior input, and tell the user to play the result from the chat card when ready.',
     parameters: schema,
-    async execute(toolCallId, { action, ...request }, signal) {
+    async execute(toolCallId, rawParams, signal) {
+      const { action, ...request } = rawParams as Static<typeof schema>;
       signal?.throwIfAborted();
       const conversationId = getConversationId();
       if (!conversationId) throw new Error('Music generation is available in Web chat.');

@@ -88,6 +88,7 @@ export function registerVideoGenerationRoutes(app: Hono, deps: AuthenticatedRout
 
   async function submit(c: Context, confirming: boolean) {
     const conversationId = c.req.param('conversationId');
+    if (!conversationId) return c.json({ error: 'Conversation not found' }, 404);
     const session = await deps.service.sessionIndexInstance.getSessionMetadata(conversationId);
     const transcriptId = session?.transcriptId;
     if (!transcriptId) return c.json({ error: 'Conversation not found' }, 404);

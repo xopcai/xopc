@@ -229,7 +229,7 @@ async function prepare(conversationId: string, resultId: string, sourceId: strin
     try { process.kill(Number(owner.split(':')[0]), 0); } catch { ownerAlive = false; }
   }
   if (existing && existing.lease_until > Date.now() && ownerAlive) return { status: 'preparing', preparationId: documentId };
-  if (existing && !ownerAlive) db.prepare('UPDATE personal_result_documents SET lease_until = 0 WHERE document_id = ? AND lease_token = ?').run(documentId, owner);
+  if (existing && !ownerAlive && typeof owner === 'string') db.prepare('UPDATE personal_result_documents SET lease_until = 0 WHERE document_id = ? AND lease_token = ?').run(documentId, owner);
   if (workers.size >= 2) return { status: 'preparing', preparationId: documentId, reason: 'Preparation capacity is busy; retry this same read later' };
   const lease = `${process.pid}:${randomUUID()}`;
   const claimed = db.prepare(`INSERT INTO personal_result_documents(document_id, delivery_id, source_id, status, parser_version, lease_token, lease_until)

@@ -694,7 +694,10 @@ export class AgentManager implements AgentInstanceGateway {
     instance: AgentInstance,
     registeredToolNames: string[] = instance.registeredToolNames,
     activeCapabilityNames: readonly string[] = this.activeCapabilityNames(instance),
-    overrides?: Pick<SystemPromptBuildOptions, 'promptMode' | 'modelRef' | 'thinkingLevel'>,
+    overrides?: Pick<SystemPromptBuildOptions, 'promptMode' | 'modelRef' | 'thinkingLevel' | 'extraSystemPrompt'> & {
+      rebuild?: boolean;
+      activeProjectContext?: string;
+    },
   ): string {
     const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(instance.conversationId);
     const rt = this.workspaceRuntime(
@@ -706,9 +709,12 @@ export class AgentManager implements AgentInstanceGateway {
     const modelRef = instance.effectiveProfile.primaryModelRef?.trim() || this.defaultModel;
     const thinkingLevel =
       (instance.agent.state.thinkingLevel as ThinkingLevel | undefined) ??
+      instance.effectiveProfile.config.runtime.thinkingLevel ??
       this.config.thinkingLevel ??
       'medium';
-    return rt.systemPromptBuilder.build(contextFiles, {
+    const { rebuild, activeProjectContext, ...promptOverrides } = overrides ?? {};
+    const baseProjectContext = activeProjectContext !== undefined ? activeProjectContext : instance.activeProjectContext;
+    const buildOptions: SystemPromptBuildOptions = {
       workspaceOverride: resolvedWorkspacePath,
       profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
       customInstructions: instance.effectiveProfile.customInstructions,
@@ -720,11 +726,14 @@ export class AgentManager implements AgentInstanceGateway {
       agentId: instance.effectiveProfile.agentId,
       thinkingLevel,
       activeProjectContext: this.composeDynamicProjectContext(
-        instance.activeProjectContext,
+        baseProjectContext,
         this.buildActiveCapabilityContext(instance, activeCapabilityNames, registeredToolNames),
       ),
-      ...overrides,
-    });
+      ...promptOverrides,
+    };
+    return rebuild
+      ? rt.systemPromptBuilder.rebuild(contextFiles, buildOptions)
+      : rt.systemPromptBuilder.build(contextFiles, buildOptions);
   }
 
   buildVoiceSystemPrompt(conversationId: string, modelRef: string, thinkingLevel?: string): string | undefined {
@@ -859,6 +868,7 @@ export class AgentManager implements AgentInstanceGateway {
       agentId: profile.agentId,
       disabledTools: profile.tools.denied,
       toolAllowlist: profile.config.toolAllowlist,
+      inspectOnly: true,
       getSkillManager: () => rt.skillManager,
     }).map((tool) => tool.name);
     const visibleSkillNames = new Set(rt.skillManager.selectSkillsForAgentIndexing({
@@ -981,32 +991,8 @@ export class AgentManager implements AgentInstanceGateway {
       rt.skillManager.refreshPromptFromConfig();
     }
     for (const instance of this.agents.values()) {
-      const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(instance.conversationId);
-      const rt = this.workspaceRuntime(
-        resolvedWorkspacePath,
-        instance.effectiveProfile.agentId,
-        instance.conversationId,
-      );
-      const contextFiles = this.resolveContextFilesForSession(
-        instance.conversationId,
-        instance.effectiveProfile,
-      );
       instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
-
-      const newPrompt = rt.systemPromptBuilder.build(contextFiles, {
-        workspaceOverride: resolvedWorkspacePath,
-        profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
-        customInstructions: instance.effectiveProfile.customInstructions,
-        agentProfile: instance.effectiveProfile.config.profile,
-        skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-        registeredToolNames: instance.registeredToolNames,
-        conversationId: instance.conversationId,
-        modelRef: instance.effectiveProfile.primaryModelRef?.trim() || this.defaultModel,
-        agentId: instance.effectiveProfile.agentId,
-        thinkingLevel: instance.effectiveProfile.config.runtime.thinkingLevel ?? this.config.thinkingLevel ?? 'medium',
-        activeProjectContext: instance.activeProjectContext,
-      });
-      replaceAgentSystemPrompt(instance.agent, newPrompt);
+      replaceAgentSystemPrompt(instance.agent, this.buildSystemPromptForInstance(instance));
     }
     log.info({ agents: this.agents.size }, 'Skill toggles applied; system prompt updated');
     this.scheduleSkillsUpdated('config');
@@ -1097,26 +1083,11 @@ export class AgentManager implements AgentInstanceGateway {
       if (instance.effectiveProfile.skillsDenylist.length) {
         instance.effectiveProfile = this.materializeSkillAllowlist({ ...instance.effectiveProfile, skillsAllowlist: undefined }, rt);
       }
-      const contextFiles = this.resolveContextFilesForSession(
-        instance.conversationId,
-        instance.effectiveProfile,
-      );
       instance.activeProjectContext = this.buildExecutionScopeContext(instance.conversationId);
-
-      const newPrompt = rt.systemPromptBuilder.rebuild(contextFiles, {
-        workspaceOverride: resolvedWorkspacePath,
-        profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
-        customInstructions: instance.effectiveProfile.customInstructions,
-        agentProfile: instance.effectiveProfile.config.profile,
-        skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-        registeredToolNames: instance.registeredToolNames,
-        conversationId: instance.conversationId,
-        modelRef: instance.effectiveProfile.primaryModelRef?.trim() || this.defaultModel,
-        agentId: instance.effectiveProfile.agentId,
-        thinkingLevel: instance.effectiveProfile.config.runtime.thinkingLevel ?? this.config.thinkingLevel ?? 'medium',
-        activeProjectContext: instance.activeProjectContext,
-      });
-      replaceAgentSystemPrompt(instance.agent, newPrompt);
+      replaceAgentSystemPrompt(
+        instance.agent,
+        this.buildSystemPromptForInstance(instance, undefined, undefined, { rebuild: true }),
+      );
     }
     log.info({ agents: this.agents.size }, 'Skills refreshed; system prompt updated');
   }
@@ -1179,6 +1150,7 @@ export class AgentManager implements AgentInstanceGateway {
       throw err;
     }
     const { agent, registeredToolNames } = created;
+    this.evictIdleAgentsIfNeeded(conversationId);
 
     this.agents.set(conversationId, {
       agent,
@@ -1221,6 +1193,33 @@ export class AgentManager implements AgentInstanceGateway {
    */
   hasAgent(conversationId: string): boolean {
     return this.agents.has(conversationId);
+  }
+
+  private static readonly IDLE_AGENT_TTL_MS = 30 * 60_000;
+  private static readonly SOFT_IDLE_AGENT_LIMIT = 64;
+  private static readonly HARD_AGENT_LIMIT = 128;
+
+  private evictIdleAgentsIfNeeded(excludeConversationId?: string): void {
+    if (this.agents.size < AgentManager.SOFT_IDLE_AGENT_LIMIT) return;
+    const now = Date.now();
+    const candidates: Array<{ conversationId: string; lastUsedAt: number }> = [];
+    for (const [id, inst] of this.agents.entries()) {
+      if (id === excludeConversationId || inst.agent.state.isStreaming || this.runtimeListeners.has(id)) {
+        continue;
+      }
+      if (now - inst.lastUsedAt > AgentManager.IDLE_AGENT_TTL_MS) {
+        this.removeAgent(id);
+      } else {
+        candidates.push({ conversationId: id, lastUsedAt: inst.lastUsedAt });
+      }
+    }
+    if (this.agents.size >= AgentManager.HARD_AGENT_LIMIT && candidates.length > 0) {
+      candidates.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+      for (const candidate of candidates) {
+        if (this.agents.size < AgentManager.HARD_AGENT_LIMIT) break;
+        this.removeAgent(candidate.conversationId);
+      }
+    }
   }
 
   /**
@@ -1268,34 +1267,12 @@ export class AgentManager implements AgentInstanceGateway {
     const instance = this.agents.get(conversationId);
     if (!instance) return;
 
-    const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(conversationId);
-    const rt = this.workspaceRuntime(
-      resolvedWorkspacePath,
-      instance.effectiveProfile.agentId,
-      instance.conversationId,
-    );
-    const contextFiles = this.resolveContextFilesForSession(conversationId, instance.effectiveProfile);
-    const modelRef = instance.effectiveProfile.primaryModelRef?.trim() || this.defaultModel;
-    const thinkingLevel =
-      instance.effectiveProfile.config.runtime.thinkingLevel ?? this.config.thinkingLevel ?? 'medium';
-
     const activeProjectContext = this.buildExecutionScopeContext(conversationId);
-
-    replaceAgentSystemPrompt(instance.agent, rt.systemPromptBuilder.build(contextFiles, {
-      workspaceOverride: resolvedWorkspacePath,
-      profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
-      customInstructions: instance.effectiveProfile.customInstructions,
-      agentProfile: instance.effectiveProfile.config.profile,
-      skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-      registeredToolNames: instance.registeredToolNames,
-      conversationId,
-      modelRef,
-      agentId: instance.effectiveProfile.agentId,
-      thinkingLevel,
-      extraSystemPrompt: trimmed,
-      activeProjectContext,
-    }));
     instance.activeProjectContext = activeProjectContext;
+    replaceAgentSystemPrompt(
+      instance.agent,
+      this.buildSystemPromptForInstance(instance, undefined, undefined, { extraSystemPrompt: trimmed }),
+    );
   }
 
   /**
@@ -1608,34 +1585,10 @@ export class AgentManager implements AgentInstanceGateway {
       && userContextAccessVersion === instance.userContextAccessVersion) {
       return;
     }
-    const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(instance.conversationId);
-    const rt = this.workspaceRuntime(
-      resolvedWorkspacePath,
-      instance.effectiveProfile.agentId,
-      instance.conversationId,
-    );
-    const contextFiles = this.resolveContextFilesForSession(instance.conversationId, instance.effectiveProfile);
-    const modelRef = instance.effectiveProfile.primaryModelRef?.trim() || this.defaultModel;
-    const thinkingLevel =
-      (instance.agent.state.thinkingLevel as ThinkingLevel | undefined) ??
-      this.config.thinkingLevel ??
-      'medium';
-    replaceAgentSystemPrompt(instance.agent, rt.systemPromptBuilder.build(contextFiles, {
-      workspaceOverride: resolvedWorkspacePath,
-      profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
-      customInstructions: instance.effectiveProfile.customInstructions,
-      agentProfile: instance.effectiveProfile.config.profile,
-      skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-      registeredToolNames: instance.registeredToolNames,
-      conversationId: instance.conversationId,
-      modelRef,
-      agentId: instance.effectiveProfile.agentId,
-      thinkingLevel,
-      activeProjectContext: nextProjectContext,
-    }));
     instance.activeProjectContext = nextProjectContext;
     instance.interactionStateVersion = interactionStateVersion;
     instance.userContextAccessVersion = userContextAccessVersion;
+    replaceAgentSystemPrompt(instance.agent, this.buildSystemPromptForInstance(instance));
     log.debug({ conversationId: instance.conversationId }, 'Dynamic agent context changed; system prompt refreshed');
   }
 
@@ -1655,38 +1608,11 @@ export class AgentManager implements AgentInstanceGateway {
     try {
       const model = resolveModel(modelId);
       instance.agent.state.model = model;
-
-      const resolvedWorkspacePath = this.getResolvedWorkspaceForSession(conversationId);
-      const rt = this.workspaceRuntime(
-        resolvedWorkspacePath,
-        instance.effectiveProfile.agentId,
-        instance.conversationId,
+      instance.activeProjectContext = this.buildExecutionScopeContext(conversationId);
+      replaceAgentSystemPrompt(
+        instance.agent,
+        this.buildSystemPromptForInstance(instance, undefined, undefined, { modelRef: modelId }),
       );
-      const contextFiles = this.resolveContextFilesForSession(
-        conversationId,
-        instance.effectiveProfile,
-      );
-      const thinkingLevel =
-        (instance.agent.state.thinkingLevel as ThinkingLevel | undefined) ??
-        this.config.thinkingLevel ??
-        'medium';
-
-      const activeProjectContext = this.buildExecutionScopeContext(conversationId);
-
-      replaceAgentSystemPrompt(instance.agent, rt.systemPromptBuilder.build(contextFiles, {
-        workspaceOverride: resolvedWorkspacePath,
-        profileMarkdownPathRoot: resolveAgentProfileDir(instance.effectiveProfile.agentId),
-        customInstructions: instance.effectiveProfile.customInstructions,
-        agentProfile: instance.effectiveProfile.config.profile,
-        skillAllowlist: instance.effectiveProfile.skillsAllowlist,
-        registeredToolNames: instance.registeredToolNames,
-        conversationId,
-        modelRef: modelId,
-        agentId: instance.effectiveProfile.agentId,
-        thinkingLevel,
-        activeProjectContext,
-      }));
-      instance.activeProjectContext = activeProjectContext;
 
       log.info({ conversationId, modelId }, 'Model set for session');
       return true;

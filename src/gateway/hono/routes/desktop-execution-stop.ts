@@ -4,7 +4,7 @@ import { signedDesktopExecutionStopSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { recordDesktopExecutionStop } from '../../../storage/sqlite/desktop-execution-stop-repository.js';
-import { getOrCreateGatewayIdentity, signGatewayPayload } from '../../../storage/sqlite/gateway-identity-repository.js';
+import { signGatewayPayload } from '../../../storage/sqlite/gateway-identity-repository.js';
 import { publicDeviceRateLimit, type PairingPublicRouteOptions } from '../middleware/public-device-rate-limit.js';
 
 /** Independently signature-authenticated, purpose-limited stop receipt. It cannot mint tokens, grant scopes or review outcomes. */
@@ -16,9 +16,9 @@ export function registerDesktopExecutionStopPublicRoutes(app: Hono, options?: Pa
     const parsed = input.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST' } }, 400);
     try {
-      const { revokedCurrent, ...result } = recordDesktopExecutionStop(parsed.data.signed);
+      const { revokedCurrent, gatewayId, ...result } = recordDesktopExecutionStop(parsed.data.signed);
       if (revokedCurrent) options?.onStopped?.(result.deviceId);
-      const signedPayload = Buffer.from(JSON.stringify({ purpose: 'desktop-execution-stop-v1', gatewayId: getOrCreateGatewayIdentity().id,
+      const signedPayload = Buffer.from(JSON.stringify({ purpose: 'desktop-execution-stop-v1', gatewayId,
         nonce: parsed.data.nonce, issuedAt: Date.now(), ...result })).toString('base64url');
       return c.json({ signedPayload, signature: signGatewayPayload(signedPayload) });
     } catch (error) {

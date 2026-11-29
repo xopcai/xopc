@@ -103,7 +103,7 @@ export function parseNoteMarkdown(markdown = '', noteId?: string): ParsedNoteMar
   const stack: string[] = [];
   let inCode: { start: number; lang?: string; lines: string[] } | null = null;
 
-  lineOffsets(markdown).forEach(({ line, start, end }, index) => {
+  for (const [index, { line, start, end }] of lineOffsets(markdown).entries()) {
     const fence = /^```\s*([^`]*)$/.exec(line.trim());
     if (fence) {
       if (inCode) {
@@ -112,11 +112,11 @@ export function parseNoteMarkdown(markdown = '', noteId?: string): ParsedNoteMar
       } else {
         inCode = { start, lang: fence[1]?.trim() || undefined, lines: [] };
       }
-      return;
+      continue;
     }
     if (inCode) {
       inCode.lines.push(line);
-      return;
+      continue;
     }
 
     const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
@@ -150,7 +150,7 @@ export function parseNoteMarkdown(markdown = '', noteId?: string): ParsedNoteMar
     if (callout) {
       callouts.push({ type: callout[1].toLowerCase(), title: callout[2]?.trim() || undefined, start, end });
     }
-  });
+  }
 
   if (inCode) {
     codeBlocks.push({ start: inCode.start, end: markdown.length, lang: inCode.lang, code: inCode.lines.join('\n') });

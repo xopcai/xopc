@@ -76,7 +76,7 @@ async function authentication(config: Config, workspace: string, serverId: strin
     } catch { return false; }
   };
   const challenge = failure?.challenge;
-  const { resourceMetadataUrl } = parseWwwAuthenticate(challenge);
+  const { resourceMetadataUrl } = parseWwwAuthenticate(challenge ?? null);
   const suffix = url.pathname.replace(/\/$/, '');
   const candidates = resourceMetadataUrl ? [resourceMetadataUrl] : [
     new URL(`/.well-known/oauth-protected-resource${suffix}`, url),

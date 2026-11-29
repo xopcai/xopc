@@ -63,7 +63,7 @@ export function pinoRecordToLogEntry(parsed: Record<string, unknown>): LogEntry 
 
 /** Build searchable text from a log entry (query + client-side filter). */
 export function logEntrySearchText(entry: LogEntry): string {
-  const parts: string[] = [
+  const parts: Array<string | undefined> = [
     entry.message,
     entry.module,
     entry.service,

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { listImageGenerationProviders } from '../../../agent/image/generation/provider-registry.js';
 import { ModelIntentSchema, ModelRefSchema, type AgentModelsDefaults } from '../../../agent-config/index.js';
 import { getCredentialResolver } from '../../../auth/credentials.js';
-import type { Config } from '../../../config/schema.js';
+import { ConfigSchema, type Config } from '../../../config/schema.js';
 import { readMusicModelSettings } from '../../../music-generation/providers.js';
 import { saveMusicModel } from '../../../music-generation/settings.js';
 import { getAllProviders, getProviderDisplayName, isProviderConfigured } from '../../../providers/index.js';
@@ -176,7 +176,10 @@ export function registerMobileModelSettingsRoutes(app: Hono, deps: Authenticated
         let next: Config;
         if (use === 'conversation' && change.ref === HIGGS_REALTIME_REF) {
           next = structuredClone(config);
-          next.voice.realtime.boson = { voice: next.voice.realtime.boson?.voice ?? 'default', defaultForNatural: true };
+          next.voice ??= ConfigSchema.parse({ voice: {} }).voice;
+          if (next.voice) {
+            next.voice.realtime.boson = { voice: next.voice.realtime.boson?.voice ?? 'default', defaultForNatural: true };
+          }
         } else {
           const model: SetupVoiceModel = snapshot.voiceModels(use).find(item => item.ref === change.ref)!;
           next = applySetupVoice(config, [{ use, model }]);

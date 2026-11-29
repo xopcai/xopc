@@ -791,7 +791,7 @@ export class WorkDiscoveryService {
             ? {
               ...entry,
               status: analysisStatus.status,
-              ...(analysisStatus.error ? { error: analysisStatus.error } : {}),
+              ...('error' in analysisStatus && analysisStatus.error ? { error: analysisStatus.error } : {}),
             }
             : entry;
         });
@@ -1626,7 +1626,7 @@ export class WorkDiscoveryService {
           scope: { type: 'project', id: run.projectId },
           evidenceRefs: thread.evidenceIds,
         })
-      ));
+      )).filter((item): item is NonNullable<typeof item> => item !== undefined);
       const analyzedResult = {
         ...baseResult,
         ...(workThreads.length ? { workThreads } : {}),

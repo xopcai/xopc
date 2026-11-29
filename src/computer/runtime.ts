@@ -479,7 +479,9 @@ export class ComputerRuntime {
           }
           if (input.op === 'step' && s.actions >= config.computer.maxActionsPerSession) throw new Error('COMPUTER_ACTION_BUDGET');
           const o = observed.value.observation;
-          if (!o || !observed.frame || !observed.mimeType) throw new Error('COMPUTER_FRAME_REQUIRED');
+          const observedFrame = observed.frame;
+          const observedMimeType = observed.mimeType;
+          if (!o || !observedFrame || !observedMimeType) throw new Error('COMPUTER_FRAME_REQUIRED');
           let flowHint: string | undefined;
           if (input.op === 'step' && input.flowId) {
             const flowId = input.flowId;
@@ -491,7 +493,7 @@ export class ComputerRuntime {
           phase = 'model';
           const predictionInput = input;
           if (!s.adapter) throw new Error('COMPUTER_PLANNER_MISMATCH');
-          const proposal = await s.diagnostics.measure('model', () => predictComputerStep(s.adapter!, { goal: predictionInput.op === 'observe' ? predictionInput.question! : predictionInput.goal, readOnly: predictionInput.op === 'observe', image: observed.frame, mimeType: observed.mimeType,
+          const proposal = await s.diagnostics.measure('model', () => predictComputerStep(s.adapter!, { goal: predictionInput.op === 'observe' ? predictionInput.question! : predictionInput.goal, readOnly: predictionInput.op === 'observe', image: observedFrame, mimeType: observedMimeType,
             width: o.imageWidth, height: o.imageHeight, summary: o.summary, stateDigest: o.stateDigest,
             maxPlanActions: goalContext?.actionsRemaining, history: s.task.history, expectation: predictionInput.expect, flowHint, onModelRequest: () => {
               if (++s!.modelRequests > config.computer.maxModelRequests) throw new Error('COMPUTER_MODEL_BUDGET');

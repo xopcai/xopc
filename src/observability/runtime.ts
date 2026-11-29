@@ -142,7 +142,7 @@ function attrs(identity: TraceIdentity, type: string): Attributes {
 export type Observation = { span?: Span; run: <T>(fn: () => T) => T; finish: (status?: string, output?: unknown) => void; input: (value: unknown) => void; update: (values: Attributes) => void };
 export function startObservation(name: string, type: TraceRecord['type'], identity: TraceIdentity = {}): Observation {
   const scope = scopes.getStore();
-  if (!(scope?.config ?? config).enabled || (scope && ++scope.count > 1000)) { if (scope?.count > 1000) scope.root?.setAttribute('xopc.partialReason', 'span_quota'); dropped++; return { run: fn => fn(), finish() {}, input() {}, update() {} }; }
+  if (!(scope?.config ?? config).enabled || (scope && ++scope.count > 1000)) { if (scope && scope.count > 1000) scope.root?.setAttribute('xopc.partialReason', 'span_quota'); dropped++; return { run: fn => fn(), finish() {}, input() {}, update() {} }; }
   const standalone = !scope;
   if (standalone && active >= 256) { dropped++; return { run: fn => fn(), finish() {}, input() {}, update() {} }; }
   if (standalone) active++;

@@ -21,7 +21,7 @@ function collectProviderIdsFromConfig(): Set<string> {
 
   addRef(getAgentDefaultModelRef());
 
-  const addRoutes = (routes: Record<string, { primary?: string } | undefined> | undefined) => {
+  const addRoutes = (routes: Partial<Record<string, { primary?: string } | null>> | undefined) => {
     for (const route of Object.values(routes ?? {})) {
       addRef(route?.primary);
     }

@@ -11,6 +11,7 @@ import { getChildRunMessages, steerChildRun, listChildRuns, getChildRun, stopChi
 import { getSessionInteractionPolicy, setSessionInteractionPolicy, sessionInteractionPolicySchema } from '../../../agent/session/interaction-policy.js';
 import type { Config } from '../../../config/schema.js';
 import { resolveEffectiveAgentProfile } from '../../../config/agent-profile.js';
+import { getDefaultAgentId } from '../../../routing/resolve-route.js';
 import { getProjectForSession } from '../../../projects/workspace.js';
 import { ProjectService } from '../../../projects/index.js';
 import { effectiveWorkspacePathForSession, projectWorkspacePath } from '../../../session/session-workspace.js';
@@ -111,8 +112,9 @@ export function registerTuiRoutes(authenticated: Hono, deps: AuthenticatedRouteD
     try {
       const project = !conversationId && projectId ? new ProjectService().get(projectId) : null;
       if (projectId && !project) throw new Error('Project not found');
-      const workspace = !conversationId && agentId ? projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId).resolvedWorkspacePath
-        : effectiveWorkspacePathForSession(deps.service.getConfig(), conversationId, conversationId ? getSessionConfig(conversationId) : null, getProjectForSession(conversationId));
+      const workspace = conversationId
+        ? effectiveWorkspacePathForSession(deps.service.getConfig(), conversationId, getSessionConfig(conversationId), getProjectForSession(conversationId))
+        : projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId || getDefaultAgentId()).resolvedWorkspacePath;
       return c.json({ ok: true, payload: await manageTuiCapability({ command: command.data, conversationId, config: deps.service.getConfig(), workspace, owner: principal.principalId }) });
     } catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400); }
   });
@@ -125,9 +127,9 @@ export function registerTuiRoutes(authenticated: Hono, deps: AuthenticatedRouteD
       const projectId = c.req.query('projectId')?.trim();
       const project = !conversationId && projectId ? new ProjectService().get(projectId) : null;
       if (projectId && !project) throw new Error('Project not found');
-      const workspace = !conversationId && agentId
-        ? projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId).resolvedWorkspacePath
-        : effectiveWorkspacePathForSession(deps.service.getConfig(), conversationId, conversationId ? getSessionConfig(conversationId) : null, getProjectForSession(conversationId));
+      const workspace = conversationId
+        ? effectiveWorkspacePathForSession(deps.service.getConfig(), conversationId, getSessionConfig(conversationId), getProjectForSession(conversationId))
+        : projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId || getDefaultAgentId()).resolvedWorkspacePath;
       return c.json({ ok: true, payload: listTuiCapabilities({ config: deps.service.getConfig(), workspace,
         agentId, kind: kind.data }) });
     } catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400); }
@@ -139,9 +141,9 @@ export function registerTuiRoutes(authenticated: Hono, deps: AuthenticatedRouteD
       const projectId = c.req.query('projectId')?.trim();
       const project = !conversationId && projectId ? new ProjectService().get(projectId) : null;
       if (projectId && !project) throw new Error('Project not found');
-      const workspace = !conversationId && agentId
-        ? projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId).resolvedWorkspacePath
-        : effectiveWorkspacePathForSession(deps.service.getConfig(), conversationId, conversationId ? getSessionConfig(conversationId) : null, getProjectForSession(conversationId));
+      const workspace = conversationId
+        ? effectiveWorkspacePathForSession(deps.service.getConfig(), conversationId, getSessionConfig(conversationId), getProjectForSession(conversationId))
+        : projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId || getDefaultAgentId()).resolvedWorkspacePath;
       return c.json({ ok: true, payload: await getTuiWorkspaceDiff(workspace) });
     } catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400); }
   });

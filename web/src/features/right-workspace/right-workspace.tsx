@@ -9,9 +9,12 @@ import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { useBrowserEvents } from '@/features/browser/browser-tab';
 import { closeEmbeddedBrowser } from '@/features/browser/browser-store';
 import { WorkspaceColumn } from '@/components/shell/workspace-column';
-import { SideChatColumn } from '@/features/side-chat/side-chat-column';
 import { beginPersonalAvatarFlight, completePendingPersonalAvatarFlight } from '@/features/personal-agent/personal-avatar-flight';
 import { detectPreviewFileType } from '@/features/preview-runtime/detect-preview-file';
+
+const SideChatColumn = lazy(() =>
+  import('@/features/side-chat/side-chat-column').then((m) => ({ default: m.SideChatColumn })),
+);
 
 const BrowserPreviewPanel = lazy(() =>
   import('@/features/browser-preview/browser-preview-panel').then((m) => ({ default: m.BrowserPreviewPanel })),
@@ -61,6 +64,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const notice = useRightWorkspaceStore((s) => s.notices[scope]);
   const fileStatus = useRightWorkspaceStore((s) => s.fileStatus);
   const sideTabs = useSideChatStore((s) => s.tabs);
+  const sidePanes = useSideChatStore((s) => s.panes);
   const pending = useSideChatStore((s) => s.pendingCreate);
   const creating = useSideChatStore((s) => s.creatingRequests[scope]);
   const creatingSideChat = Boolean(creating || pending?.parentConversationId === scope);
@@ -333,7 +337,13 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     window.addEventListener('pointerup', stop);
     window.addEventListener('pointercancel', stop);
   }
-  const sideParents = [...new Set([...sideTabs.map((t) => t.parentConversationId), ...(pending ? [pending.parentConversationId] : []), ...(scope !== 'new' ? [scope] : [])])];
+  const openSideParents = Object.entries(sidePanes).filter(([, p]) => p.open).map(([id]) => id);
+  const sideParents = [...new Set([
+    ...sideTabs.map((t) => t.parentConversationId),
+    ...openSideParents,
+    ...(pending ? [pending.parentConversationId] : []),
+    ...((active?.kind === 'sidechat' || creatingSideChat) && scope !== 'new' ? [scope] : []),
+  ])];
   const allFiles = Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter((t): t is FileTab => t.kind === 'file').map((tab) => ({ owner, tab })));
 
   const retainedFiles = new Set([...allFiles].sort((a, b) => b.tab.visitedAt - a.tab.visitedAt).slice(0, 8).map(({ tab }) => tab.id));
@@ -468,7 +478,9 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         })}
         </Suspense>
         </WorkspaceFileTargetsContext.Provider>
-        {sideParents.map((parent) => <WorkspaceOwnerContext.Provider key={parent} value={parent}><SideChatColumn parentConversationId={parent} embedded visible={present && scope === parent && (active?.kind === 'sidechat' || ((!active || active.kind === 'home') && creatingSideChat))} /></WorkspaceOwnerContext.Provider>)}
+        {sideParents.length > 0 ? <Suspense fallback={null}>
+          {sideParents.map((parent) => <WorkspaceOwnerContext.Provider key={parent} value={parent}><SideChatColumn parentConversationId={parent} embedded visible={present && scope === parent && (active?.kind === 'sidechat' || ((!active || active.kind === 'home') && creatingSideChat))} /></WorkspaceOwnerContext.Provider>)}
+        </Suspense> : null}
       </div>
       {treeVisible && !treeOnly && !treeOverlay ? <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label={zh ? '调整文件树宽度' : 'Resize file tree'} aria-valuemin={200} aria-valuemax={Math.min(320, contentWidth - minimumPreviewWidth - 8)} aria-valuenow={inlineTreeWidth}
         className="z-10 w-2 shrink-0 cursor-col-resize touch-none bg-surface-base transition-colors duration-150 hover:bg-accent/20 focus-visible:bg-accent/30" onPointerDown={(event) => drag(event, true)}

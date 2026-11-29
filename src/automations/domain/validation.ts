@@ -5,7 +5,7 @@ import { TaskCommandSchema } from '@xopcai/gateway-contract';
 const nonEmptyString = z.string().trim().min(1);
 
 const optionalTrimmedString = (max: number) =>
-  z.string().trim().max(max).nullish().transform(value => value || undefined);
+  z.string().trim().max(max).nullish().transform(value => value || undefined).optional();
 
 const httpsUrl = z.string().trim().min(1).max(2000).transform((value, ctx) => {
   try {

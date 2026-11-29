@@ -3,13 +3,9 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Presence } from '@radix-ui/react-presence';
 import { autoUpdate } from '@floating-ui/dom';
 import { AudioLines, Captions, Ellipsis, Mic, MicOff, Minimize2, Phone, PhoneOff } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
-import { MarkdownView } from '@/components/markdown/markdown-view';
-import { TaskSessionBanner } from '@/features/chat/task/task-session-banner';
-import { VoiceCallWork } from './voice-call-work';
-import { VoiceDelegatedTasks } from './voice-delegated-tasks';
 import { Button } from '@/components/ui/button';
 import { messages } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -18,6 +14,19 @@ import { cn } from '@/lib/cn';
 
 import { useRealtimeVoice } from './use-realtime-voice';
 import { VoiceCallContext, type VoiceCallContextValue, type VoiceCallTarget } from './voice-call-context';
+
+const MarkdownView = lazy(() =>
+  import('@/components/markdown/markdown-view').then((mod) => ({ default: mod.MarkdownView })),
+);
+const TaskSessionBanner = lazy(() =>
+  import('@/features/chat/task/task-session-banner').then((mod) => ({ default: mod.TaskSessionBanner })),
+);
+const VoiceCallWork = lazy(() =>
+  import('./voice-call-work').then((mod) => ({ default: mod.VoiceCallWork })),
+);
+const VoiceDelegatedTasks = lazy(() =>
+  import('./voice-delegated-tasks').then((mod) => ({ default: mod.VoiceDelegatedTasks })),
+);
 
 function clampMiniPosition(left: number, top: number, width: number, height: number) {
   return {
@@ -225,11 +234,11 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             </div> : null}
             {connected && captions ? <div className="space-y-3 text-sm leading-relaxed">
               {(voice.partialTranscript || voice.finalTranscript) ? <p><span className="mb-1 block text-xs text-fg-subtle">{m.callYou}</span>{voice.partialTranscript || voice.finalTranscript}</p> : null}
-              {voice.responseText ? <div><span className="mb-1 block text-xs text-fg-subtle">{target?.name}</span><MarkdownView content={voice.responseText} compact codeCopy={false} renderMermaid={false} /></div> : null}
+              {voice.responseText ? <div><span className="mb-1 block text-xs text-fg-subtle">{target?.name}</span><Suspense fallback={<span>{voice.responseText}</span>}><MarkdownView content={voice.responseText} compact codeCopy={false} renderMermaid={false} /></Suspense></div> : null}
             </div> : null}
-            {target?.taskId ? <TaskSessionBanner taskId={target.taskId} /> : null}
-            {connected && target ? <VoiceDelegatedTasks conversationId={target.conversationId} /> : null}
-            {connected && target ? <VoiceCallWork key={target.conversationId} voice={voice} conversationId={target.conversationId} m={m} /> : null}
+            {target?.taskId ? <Suspense fallback={null}><TaskSessionBanner taskId={target.taskId} /></Suspense> : null}
+            {connected && target ? <Suspense fallback={null}><VoiceDelegatedTasks conversationId={target.conversationId} /></Suspense> : null}
+            {connected && target ? <Suspense fallback={null}><VoiceCallWork key={target.conversationId} voice={voice} conversationId={target.conversationId} m={m} /></Suspense> : null}
           </div>
           <footer className={cn('flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-edge px-3',
             callAnchor ? 'pb-[max(.5rem,env(safe-area-inset-bottom))] pt-2' : 'pb-[max(.75rem,env(safe-area-inset-bottom))] pt-3')}>

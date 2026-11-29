@@ -199,7 +199,7 @@ export function startConnectorLearningCoordinator(options: {
     const connection = listConnectorConnections().find((item) => item.id === connectionId && item.status === 'active');
     if (!connection) return null;
     if (!connection.accountId) throw new Error(`Connector account is missing for connection ${connection.id}.`);
-    const installation = getConnectorInstallation(connection.installationId);
+    const installation = connection.installationId ? getConnectorInstallation(connection.installationId) : null;
     if (!installation || !canAccessConnectorAccount(connection, installation, options.resolveAgentId())) return null;
     if (listUnderstandingSourceGrants({ includeRevoked: true })
       .some((grant) => grant.sourceKey === `connector-account:${connection.accountId}` && (grant.status === 'revoked' || consentWasRevoked(grant.id)))) return null;
@@ -259,8 +259,9 @@ export function startConnectorLearningCoordinator(options: {
     if (!plan) throw new Error(`Connector learning has no plan for ${definition.runtime.toolkit}.`);
     const sourceRun = ensureUnderstandingSourceRun(job, plan.toolkit, definition.displayName, options.getConfig());
     updateUnderstandingSourceRun(sourceRun.id, { status: 'running' });
-    let connection = listConnectorConnections().find((candidate) => candidate.id === job.connectionId);
-    if (!connection) throw new Error('Connector account no longer exists.');
+    const foundConnection = listConnectorConnections().find((candidate) => candidate.id === job.connectionId);
+    if (!foundConnection) throw new Error('Connector account no longer exists.');
+    let connection = foundConnection;
     const installation = getConnectorInstallation(`${job.connectorId}-local-owner`);
     if (!installation?.enabled) throw new Error('Connector installation is not enabled.');
     const hasIdentity = Object.values(connection.identity).some((value) => typeof value === 'string' && value.trim());
@@ -293,7 +294,10 @@ export function startConnectorLearningCoordinator(options: {
           identityKey,
           identity: connection.identity,
         });
-        connection = listConnectorConnections().find((candidate) => candidate.id === connection.id)!;
+        const connectionId = connection.id;
+        const refreshed = listConnectorConnections().find((candidate) => candidate.id === connectionId);
+        if (!refreshed) throw new Error('Connector account no longer exists.');
+        connection = refreshed;
         job = updateConnectorLearningJob(job.id, {
           accountId: account.id,
           sourceInstanceId: `composio:${connection.connectorId}:${account.id}`,
@@ -303,6 +307,7 @@ export function startConnectorLearningCoordinator(options: {
     let itemsSeen = 0;
     let itemsIndexed = 0;
     const changedSourceItemIds = new Set<string>();
+    const connectionIdentity = connection.identity;
     for (const stream of plan.streams) {
       const synced = await ingestComposioConnectedSource({
         config: options.getConfig(),
@@ -312,7 +317,7 @@ export function startConnectorLearningCoordinator(options: {
         streamKind: stream.kind,
         actionId: stream.actionId,
         arguments: stream.arguments,
-        buildArguments: (pull) => buildConnectorLearningArguments(plan, stream, pull, connection.identity),
+        buildArguments: (pull) => buildConnectorLearningArguments(plan, stream, pull, connectionIdentity),
         ...(stream.maxItems ? { maxItems: stream.maxItems } : {}),
         agentId: job.agentId,
       });

@@ -185,7 +185,7 @@ interface PostHelperParams {
   url: string;
   headers: Record<string, string>;
   count: number;
-  size: string;
+  size: string | undefined;
   httpDefaults: { timeoutMs?: number };
   ssrfGuardOptions: SsrfGuardOptions;
 }

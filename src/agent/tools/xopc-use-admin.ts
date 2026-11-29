@@ -54,7 +54,7 @@ export async function executeMcpSetupCommand(
   dryRun: boolean,
   deps: XopcUseToolDeps,
   toolCallId: string,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   details: XopcUseDetails = { mode: 'mcp_setup', command, dryRun },
   includeAuthorizeResearch = true,
 ): Promise<AgentToolResult<XopcUseDetails>> {
@@ -182,7 +182,7 @@ export async function handleDirectAdminCommand(
   deps: XopcUseToolDeps,
   capabilities: CapabilityDispatcher,
   toolCallId: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<AgentToolResult<XopcUseDetails> | null> {
   const { mode, command, dryRun } = details;
 
@@ -446,7 +446,7 @@ export async function handleAgent(
   capabilities: CapabilityDispatcher,
   deps: XopcUseToolDeps,
   toolCallId: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const readCommands = new Set(['list', 'get']);
   const writeCommands = new Set(['create', 'update', 'patch_profile', 'set_default', 'disable', 'delete', 'purge']);

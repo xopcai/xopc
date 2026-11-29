@@ -25,6 +25,7 @@ export async function maybeApplyTtsToPayload(
 
   if (!msg.content?.trim()) return msg;
   if (msg.mediaUrl) return msg;
+  let content = msg.content;
 
   const ttsDecision = shouldUseTTS(config, inboundAudio);
   if (!ttsDecision.useTTS) {
@@ -32,15 +33,17 @@ export async function maybeApplyTtsToPayload(
     return msg;
   }
 
-  const trigger = config?.trigger || 'off';
+  if (!config) return msg;
+  const trigger = config.trigger || 'off';
   if (trigger === 'off') return msg;
 
   if (trigger === 'tagged') {
-    const hasTtsDirective = /\[\[tts\]\]/i.test(msg.content);
+    const hasTtsDirective = /\[\[tts\]\]/i.test(content);
     if (!hasTtsDirective) return msg;
+    content = content.replace(/\[\[tts\]\]/gi, '').trim();
     msg = {
       ...msg,
-      content: msg.content.replace(/\[\[tts\]\]/gi, '').trim(),
+      content,
     };
   }
 
@@ -48,7 +51,7 @@ export async function maybeApplyTtsToPayload(
 
   try {
     const outFmt = getChannelOutputFormat(channel);
-    const ttsResult = await speak(msg.content, config, {
+    const ttsResult = await speak(content, config, {
       appConfig: options.appConfig,
       tts: {
         format: outFmt.format as 'opus' | 'mp3' | 'wav',
@@ -75,7 +78,7 @@ export async function maybeApplyTtsToPayload(
     recordTtsSuccess({
       provider: ttsResult.provider,
       latencyMs,
-      textLength: msg.content.length,
+      textLength: content.length,
       audioSize: compressedAudio.length,
       audioFormat: compressedFormat,
       usedFallback: Boolean(ttsResult.fallbackFrom),

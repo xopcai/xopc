@@ -474,6 +474,18 @@ export function deleteSessionRecord(conversationId: string): boolean {
   });
 }
 
+const DEFAULT_VISIBLE_CHAT_SESSION_WHERE = `
+  s.hidden_from_session_list = 0
+  AND NOT (
+    s.source_channel = 'automation'
+    AND (
+      COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.systemInternal') END, 0) = 1
+      OR COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.automationId') END, '') LIKE 'system-memory-%'
+    )
+  )
+  AND s.session_type = 'chat'
+`;
+
 export function listSessionsByAgent(agentId: string): SessionMetadata[] {
   const db = getSqliteDatabase();
   const rows = db
@@ -486,6 +498,70 @@ export function listSessionsByAgent(agentId: string): SessionMetadata[] {
   return rows.map((row) => sessionRowToMetadata(row.conversation_id, row));
 }
 
+export function listSessionsByAccount(accountId: string): SessionMetadata[] {
+  const db = getSqliteDatabase();
+  const rows = db
+    .prepare(
+      `SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN}
+       WHERE ${DEFAULT_VISIBLE_CHAT_SESSION_WHERE}
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.accountId') END = ?
+       ORDER BY s.updated_at DESC, s.conversation_id ASC`,
+    )
+    .all(accountId) as SessionRow[];
+  return rows.map((row) => sessionRowToMetadata(row.conversation_id, row));
+}
+
+export function listSessionsByPeer(peerKind: string, peerId: string): SessionMetadata[] {
+  const db = getSqliteDatabase();
+  const rows = db
+    .prepare(
+      `SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN}
+       WHERE ${DEFAULT_VISIBLE_CHAT_SESSION_WHERE}
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.peerKind') END = ?
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.peerId') END = ?
+       ORDER BY s.updated_at DESC, s.conversation_id ASC`,
+    )
+    .all(peerKind, peerId) as SessionRow[];
+  return rows.map((row) => sessionRowToMetadata(row.conversation_id, row));
+}
+
+export function findMainSessionRecord(channel: string, accountId: string): SessionMetadata | null {
+  const db = getSqliteDatabase();
+  const row = db
+    .prepare(
+      `SELECT ${SESSION_COLUMNS} ${SESSION_FROM_JOIN}
+       WHERE ${DEFAULT_VISIBLE_CHAT_SESSION_WHERE}
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.source') END = ?
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.accountId') END = ?
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.peerKind') END = 'dm'
+         AND CASE WHEN json_valid(s.routing_json) THEN json_extract(s.routing_json, '$.peerId') END = 'main'
+       ORDER BY s.updated_at DESC, s.conversation_id ASC
+       LIMIT 1`,
+    )
+    .get(channel, accountId) as SessionRow | undefined;
+  return row ? sessionRowToMetadata(row.conversation_id, row) : null;
+}
+
+export function archiveOldSessionRecords(cutoffMs: number): number {
+  return runSqliteWriteTransaction((db) => {
+    const now = Date.now();
+    const res = db
+      .prepare(
+        `UPDATE sessions
+         SET status = 'archived', updated_at = ?
+         WHERE conversation_id IN (
+           SELECT s.conversation_id
+           FROM sessions s
+           WHERE ${DEFAULT_VISIBLE_CHAT_SESSION_WHERE}
+             AND s.status NOT IN ('archived', 'pinned')
+             AND s.last_accessed_at < ?
+         )`,
+      )
+      .run(now, cutoffMs);
+    return Number(res.changes ?? 0);
+  });
+}
+
 export function findConversationIdByTranscriptId(transcriptId: string): string | null {
   const db = getSqliteDatabase();
   const row = db
@@ -495,8 +571,57 @@ export function findConversationIdByTranscriptId(transcriptId: string): string |
 }
 
 export function getGlobalSessionStats(): ReturnType<typeof buildGlobalSessionStats> {
-  const all = listSessionMetadata({ limit: 100_000, offset: 0 });
-  return buildGlobalSessionStats(all.items);
+  const db = getSqliteDatabase();
+  const agg = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total_sessions,
+         COALESCE(SUM(CASE WHEN s.status IN ('active', 'idle') THEN 1 ELSE 0 END), 0) AS active_sessions,
+         COALESCE(SUM(CASE WHEN s.status = 'archived' THEN 1 ELSE 0 END), 0) AS archived_sessions,
+         COALESCE(SUM(CASE WHEN s.status = 'pinned' THEN 1 ELSE 0 END), 0) AS pinned_sessions,
+         COALESCE(SUM(s.message_count), 0) AS total_messages,
+         COALESCE(SUM(s.estimated_tokens), 0) AS total_tokens,
+         MIN(s.created_at) AS min_created_at,
+         MAX(s.created_at) AS max_created_at
+       FROM sessions s
+       WHERE ${DEFAULT_VISIBLE_CHAT_SESSION_WHERE}`,
+    )
+    .get() as {
+      total_sessions: number;
+      active_sessions: number;
+      archived_sessions: number;
+      pinned_sessions: number;
+      total_messages: number;
+      total_tokens: number;
+      min_created_at: number | null;
+      max_created_at: number | null;
+    };
+
+  const channelRows = db
+    .prepare(
+      `SELECT s.source_channel AS channel, COUNT(*) AS cnt
+       FROM sessions s
+       WHERE ${DEFAULT_VISIBLE_CHAT_SESSION_WHERE}
+       GROUP BY s.source_channel`,
+    )
+    .all() as Array<{ channel: string; cnt: number }>;
+
+  const byChannel: Record<string, number> = {};
+  for (const row of channelRows) {
+    byChannel[row.channel] = row.cnt;
+  }
+
+  return {
+    totalSessions: agg.total_sessions,
+    activeSessions: agg.active_sessions,
+    archivedSessions: agg.archived_sessions,
+    pinnedSessions: agg.pinned_sessions,
+    totalMessages: agg.total_messages,
+    totalTokens: agg.total_tokens,
+    oldestSession: agg.min_created_at !== null ? new Date(agg.min_created_at).toISOString() : undefined,
+    newestSession: agg.max_created_at !== null ? new Date(agg.max_created_at).toISOString() : undefined,
+    byChannel,
+  };
 }
 
 export function resolveSessionAgentId(conversationId: string): string {

@@ -1,27 +1,25 @@
 import type { ReactNode } from 'react';
 import { SWRConfig } from 'swr';
 
-import { apiFetch } from '@/lib/fetch';
-import { formatApiHttpError } from '@/lib/http-error-message';
+import { fetchJson } from '@/lib/fetch';
 
-async function defaultFetcher<T>(url: string): Promise<T> {
-  const res = await apiFetch(url);
-  if (!res.ok) {
-    const errorBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-    const msg = formatApiHttpError(res.status, res.statusText, errorBody.error?.message);
-    throw new Error(msg);
+function shouldRetryRequestError(err: unknown): boolean {
+  const status = (err as { status?: unknown } | null)?.status;
+  if (typeof status === 'number') {
+    // Retry transient server errors and rate-limit responses, never deterministic 4xx client errors.
+    return status >= 500 || status === 429 || status === 408;
   }
-  return res.json() as Promise<T>;
+  return true;
 }
 
 export function SwrProvider({ children }: { children: ReactNode }) {
   return (
     <SWRConfig
       value={{
-        fetcher: defaultFetcher,
+        fetcher: (url: string) => fetchJson(url),
         revalidateOnFocus: false,
         dedupingInterval: 2000,
-        shouldRetryOnError: true,
+        shouldRetryOnError: shouldRetryRequestError,
         errorRetryCount: 2,
       }}
     >

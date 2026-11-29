@@ -84,6 +84,9 @@ async function refreshOAuthProfileOnce(
   profile: AuthProfile,
   options: OAuthRefreshOptions,
 ): Promise<AuthProfile> {
+  if (!profile.oauthRefreshToken || !profile.oauthTokenEndpoint) {
+    throw new Error('refreshOAuthProfile: profile is missing OAuth refresh configuration');
+  }
   const body = new URLSearchParams();
   body.set('grant_type', 'refresh_token');
   body.set('refresh_token', profile.oauthRefreshToken);

@@ -190,7 +190,7 @@ export async function acquireGatewayLock(
         pid: process.pid,
         createdAt: new Date().toISOString(),
         configPath,
-        ...(Number.isFinite(startTime) ? { startTime } : {}),
+        ...(typeof startTime === "number" && Number.isFinite(startTime) ? { startTime } : {}),
       };
 
       await handle.writeFile(JSON.stringify(payload), "utf8");

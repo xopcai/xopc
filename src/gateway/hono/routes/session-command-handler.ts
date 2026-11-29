@@ -104,9 +104,10 @@ export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteD
 
 export async function handleSessionInputReceipt(c: Context, deps: AuthenticatedRouteDeps) {
   const id = conversationIdSchema.safeParse(c.req.param('conversationId'));
-  if (!id.success) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid conversation identity' } }, 400);
+  const clientMessageId = c.req.param('clientMessageId');
+  if (!id.success || !clientMessageId) return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid conversation identity' } }, 400);
   try {
-    const receipt = getSessionInputReceipt(id.data, c.req.param('clientMessageId'), getGatewayPrincipal(c).principalId);
+    const receipt = getSessionInputReceipt(id.data, clientMessageId, getGatewayPrincipal(c).principalId);
     if (!receipt) return c.json({ ok: false, error: { code: 'NOT_RECEIVED', message: 'Input has not been received' } }, 404);
     if (isConversationDeleted(id.data)) return c.json({ ok: false, error: { code: 'SESSION_DELETED', message: 'Conversation was deleted' } }, 410);
     const view = c.req.query('view') === 'compact' ? 'compact' : 'full';

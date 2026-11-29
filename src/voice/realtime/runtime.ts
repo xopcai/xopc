@@ -23,7 +23,7 @@ import {
 } from '@xopcai/realtime-protocol/voice';
 import type { RawData, WebSocket } from 'ws';
 
-import type { Config } from '../../config/schema.js';
+import { VoiceConfigSchema, type Config } from '../../config/schema.js';
 import { getMediaUnderstandingProvider } from '../../media-understanding/registry.js';
 import type {
   MediaUnderstandingProvider,
@@ -324,9 +324,10 @@ export class VoiceRealtimeRuntime {
     const sessionId = crypto.randomUUID();
     const ticket = crypto.randomBytes(32).toString('base64url');
     const connectionEpoch = crypto.randomInt(1, 0x1_0000_0000);
+    const realtime = config.voice?.realtime ?? VoiceConfigSchema.parse({})!.realtime;
     const maxSessionMs = request.testHiggsVoice ? 60_000 : request.purpose === 'conversation'
-      ? Math.min(config.voice.realtime.maxConversationMs, omni?.maxSessionSeconds ? omni.maxSessionSeconds * 1000 : Number.MAX_SAFE_INTEGER)
-      : config.voice.realtime.maxDictationMs;
+      ? Math.min(realtime.maxConversationMs, omni?.maxSessionSeconds ? omni.maxSessionSeconds * 1000 : Number.MAX_SAFE_INTEGER)
+      : realtime.maxDictationMs;
     const claim: VoiceTicketClaim = {
       conversationSessionId,
       openingGreeting,
@@ -336,9 +337,9 @@ export class VoiceRealtimeRuntime {
       ...(request.purpose === 'conversation' && request.mode ? { mode: request.mode } : {}),
       request,
       inputMode,
-      idleTimeoutMs: config.voice.realtime.idleTimeoutMs,
+      idleTimeoutMs: realtime.idleTimeoutMs,
       maxSessionMs,
-      silenceDurationMs: config.voice.realtime.silenceDurationMs,
+      silenceDurationMs: realtime.silenceDurationMs,
       stt,
       omni,
       ...(tts ? { tts } : {}),
@@ -362,7 +363,7 @@ export class VoiceRealtimeRuntime {
       purpose: request.purpose,
       ...(request.purpose === 'conversation' && request.mode ? { mode: request.mode } : {}),
       inputMode,
-      bargeIn: omni?.route.provider === 'boson' || config.voice.realtime.bargeIn,
+      bargeIn: omni?.route.provider === 'boson' || realtime.bargeIn,
       inputFormat: { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 },
       media: { transport: 'websocket-pcm', codec: 'pcm_s16le', frameDurationMs: 20 },
       limits: {

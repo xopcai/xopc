@@ -118,7 +118,7 @@ async function connectBridge(options: DeviceBridgeHostOptions) {
       return bytes;
     },
     uploadFile: async (grant, file, context) => {
-      if (grant.path !== `/api/endpoint-tools/invocations/${encodeURIComponent(context.invocationId)}/files`
+      if (!grant || grant.path !== `/api/endpoint-tools/invocations/${encodeURIComponent(context.invocationId)}/files`
         || grant.expiresAt <= Date.now() || file.bytes.byteLength > grant.maxBytes) throw new Error('Invalid or expired device upload grant');
       const destination = new URL(grant.path, url);
       destination.searchParams.set('name', file.name);

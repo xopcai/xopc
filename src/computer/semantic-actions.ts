@@ -13,7 +13,7 @@ export function groundComputerAction(action: ComputerAction, observation: Comput
       if (!element || typeof element !== 'object') return false;
       const b = element.bounds;
       // Disabled/unsupported overlapping controls still make the hit ambiguous.
-      const interactive = (Array.isArray(element.actions) && element.actions.some(name => name === 'AXPress' || name === 'AXShowMenu'))
+      const interactive = (Array.isArray(element.actions) && element.actions.some((name: unknown) => name === 'AXPress' || name === 'AXShowMenu'))
         || element.semanticActions?.length
         || /^AX(Button|CheckBox|RadioButton|DisclosureTriangle|PopUpButton|ComboBox|TextField|TextArea|SecureTextField|Link|Row|Cell|Slider)$/.test(element.role);
       return interactive

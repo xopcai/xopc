@@ -1316,7 +1316,7 @@ export function createTuiCommandHandler(deps: CommandHandlerDeps): (input: strin
       case 'verbose': {
         const raw = commandArgs.trim();
         const level = raw ? normalizeVerboseLevel(raw) : nextVerboseLevel(state.sessionInfo.verboseLevel);
-        if (raw && !level) {
+        if (!level) {
           chatLog.addSystem(`Invalid verbose level: ${commandArgs}`);
           tui.requestRender();
           return;

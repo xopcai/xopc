@@ -274,7 +274,7 @@ export class SkillTestFramework {
       for (const spec of installSpecs) {
         const installCheck = this.validateInstallSpec(spec);
         if (installCheck.status === 'fail') {
-          details.push(installCheck.message);
+          if (installCheck.message) details.push(installCheck.message);
           hasWarnings = true;
         }
       }

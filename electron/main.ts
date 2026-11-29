@@ -1621,7 +1621,8 @@ app.whenReady().then(async () => {
       const platformUrl = typeof value.platformUrl === 'string' ? value.platformUrl : undefined;
       const discovery = await discoverCloudCompanionTarget({
         ...(platformUrl !== undefined ? { platformUrl } : {}),
-        resolveSavedCloudToken: () => getProviderAuthService().resolveApiKey('xopc-cloud'),
+        resolveSavedCloudToken: async () =>
+          (await getProviderAuthService().resolveApiKey('xopc-cloud')) ?? undefined,
       });
       return { ok: true as const, discovery };
     } catch (error) {
@@ -1647,7 +1648,8 @@ app.whenReady().then(async () => {
       const explicitToken = typeof value.credential === 'string' ? value.credential.trim() : undefined;
       const discovery = await discoverCloudCompanionTarget({
         ...(platformUrl !== undefined ? { platformUrl } : {}),
-        resolveSavedCloudToken: () => getProviderAuthService().resolveApiKey('xopc-cloud'),
+        resolveSavedCloudToken: async () =>
+          (await getProviderAuthService().resolveApiKey('xopc-cloud')) ?? undefined,
       });
       if (!discovery.managedRuntime || !discovery.brainOrigin) {
         return {

@@ -96,7 +96,7 @@ export function registerPersonalAgentRoutes(authenticated: Hono, deps: Authentic
     const { name, instruction, locale, schedule } = parsed.data;
     try {
       const automation = await deps.service.automationServiceInstance.create(
-        personalScheduleInput(profile, { name, instruction, locale, schedule }),
+        personalScheduleInput(profile, { id: undefined, name, instruction, locale, schedule }),
       );
       return c.json({ ok: true, payload: automation }, 201);
     } catch (error) {

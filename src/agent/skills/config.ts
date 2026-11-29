@@ -56,7 +56,7 @@ export function resolveSkillConfig(
 
   // Check for environment variable overrides
   for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith(`${envPrefix}_ENV_`)) {
+    if (key.startsWith(`${envPrefix}_ENV_`) && value !== undefined) {
       const envKey = key.slice(`${envPrefix}_ENV_`.length);
       if (!config.env) {
         config.env = {};
@@ -88,7 +88,7 @@ export function applySkillEnvOverrides(
   // Apply environment variable overrides
   const envPrefix = `XOPC_SKILL_${skill.name.toUpperCase().replace(/-/g, '_')}`;
   for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith(`${envPrefix}_ENV_`)) {
+    if (key.startsWith(`${envPrefix}_ENV_`) && value !== undefined) {
       const envKey = key.slice(`${envPrefix}_ENV_`.length);
       env[envKey] = value;
     }

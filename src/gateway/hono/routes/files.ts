@@ -172,14 +172,15 @@ export function registerFilesRoutes(authenticated: Hono, deps: AuthenticatedRout
     try {
       const body = await c.req.json<{ content?: string; revision?: string }>();
       if (typeof body.content !== 'string' || !body.revision) throw new FileServiceError(400, 'content and revision are required');
+      const { content, revision } = body;
       const id = c.req.param('id');
       const initial = await files.resource(id);
       const resource = await withMutationLock(initial.absolutePath, async () => {
         const current = await files.resource(id);
         if (current.absolutePath !== initial.absolutePath) throw new FileServiceError(409, 'File has changed');
         if (!current.resource.capabilities.includes('edit')) throw new FileServiceError(403, 'File is not editable');
-        if (body.revision !== current.resource.revision) throw new FileServiceError(409, 'File has changed');
-        await writeFile(current.absolutePath, body.content, 'utf8');
+        if (revision !== current.resource.revision) throw new FileServiceError(409, 'File has changed');
+        await writeFile(current.absolutePath, content, 'utf8');
         return (await files.resource(id)).resource;
       });
       return c.json({ resource });

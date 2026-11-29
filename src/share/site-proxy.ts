@@ -144,7 +144,7 @@ export async function forwardHttpRequest(
     const method = req.method.toUpperCase();
     const hasBody = method !== 'GET' && method !== 'HEAD' && req.body != null;
     const upstream = await undiciRequest(upstreamUrl, {
-      method: method as Parameters<typeof undiciRequest>[1]['method'],
+      method: method as NonNullable<Parameters<typeof undiciRequest>[1]>['method'],
       headers: requestHeaders,
       body: hasBody ? (Readable.fromWeb(req.body as never) as never) : undefined,
       signal: controller.signal,

@@ -53,7 +53,8 @@ export function createImageGenerationTool(deps: ImageGenerationToolDeps): AgentT
       + 'Each call enqueues one job immediately and returns without waiting; do not repeat generation to poll progress. '
       + 'Use inspect to check status or prior prompts, and tell the user the image will appear in the chat card once ready.',
     parameters: schema,
-    async execute(toolCallId, params: ImageGenerationToolInput, signal) {
+    async execute(toolCallId, rawParams, signal) {
+      const params = rawParams as ImageGenerationToolInput;
       signal?.throwIfAborted();
       const conversationId = deps.getConversationId();
       if (!conversationId) throw new Error('Image generation is available in Web chat.');

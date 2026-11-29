@@ -88,14 +88,14 @@ export function registerCommandsSkillsRoutes(authenticated: Hono, deps: Authenti
       const projectId = c.req.query('projectId')?.trim();
       const project = !conversationId && projectId ? new ProjectService().get(projectId) : null;
       if (!conversationId && projectId && !project) throw new Error('Project not found');
-      const workspace = !conversationId && agentId
-        ? projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId).resolvedWorkspacePath
-        : effectiveWorkspacePathForSession(
+      const workspace = conversationId
+        ? effectiveWorkspacePathForSession(
           service.getConfig(),
           conversationId,
           null,
           getProjectForSession(conversationId),
-        );
+        )
+        : projectWorkspacePath(project) ?? resolveEffectiveAgentProfile(agentId || resolveDefaultAgentId()).resolvedWorkspacePath;
       const cwd = await resolveGitRoot(workspace);
       const payload = await buildReviewContext(cwd);
       return c.json({ ok: true, payload });

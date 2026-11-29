@@ -195,7 +195,7 @@ export class ProjectSkillService {
     const all = loadSkills({
       projectId,
       workspaceDir: location.workspaceRoot,
-      builtinDir: resolveBundledSkillsDir(),
+      builtinDir: resolveBundledSkillsDir() ?? undefined,
       workspaceTrust: trust.trusted ? 'trusted' : 'untrusted',
     });
     const inherited = {

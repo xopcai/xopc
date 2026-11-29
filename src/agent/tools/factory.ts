@@ -249,24 +249,61 @@ export interface CreateCoreToolsOptions {
   getPrimaryModel?: () => Model<Api>;
   agentId?: string;
   conversationId?: string;
+  /** When true, builds tool descriptors for catalog/availability inspection without mutating session metadata or wrapping execution hooks. */
+  inspectOnly?: boolean;
   /** When set, registers local skill tools plus marketplace discovery for this workspace. */
   getSkillManager?: () => SkillManager;
 }
 
+type CandidateToolRegistrationEntry = {
+  signature: string;
+  expiresAt: number;
+  value: {
+    candidate: ReturnType<typeof resolveEffectiveAgentConfigForAgent>['config'];
+    registered: Set<string>;
+    activatable: Set<string>;
+  };
+};
+
 export class AgentToolsFactory {
+  private readonly candidateRegistrationCache = new Map<string, CandidateToolRegistrationEntry>();
+
   private getCandidateToolRegistration(candidateId: string) {
     const candidate = resolveEffectiveAgentConfigForAgent(candidateId).config;
+    const cfg = this.deps.getConfig?.();
+    const skillVersion = this.deps.getSkillManager?.()?.getVersion?.() ?? 0;
+    const signature = JSON.stringify([
+      candidateId,
+      candidate.workspace,
+      candidate.toolAllowlist ?? null,
+      candidate.tools,
+      cfg?.browser?.enabled ?? null,
+      cfg?.computer?.enabled ?? null,
+      cfg?.phone?.enabled ?? null,
+      this.hasBrowserEndpoint(),
+      this.hasSandboxEndpoint(),
+      this.hasArtifactCapableEndpoint(),
+      skillVersion,
+    ]);
+    const now = Date.now();
+    const cached = this.candidateRegistrationCache.get(candidateId);
+    if (cached && cached.signature === signature && cached.expiresAt > now) {
+      return cached.value;
+    }
+
     const denied = new Set(Object.entries(candidate.tools).filter(([, policy]) => policy.mode === 'deny').map(([tool]) => tool));
     const tools = this.createCoreTools({ agentId: candidateId, workspace: candidate.workspace,
       conversationId: '', disabledTools: denied, toolAllowlist: candidate.toolAllowlist,
-      getSkillManager: this.deps.getSkillManager });
+      inspectOnly: true, getSkillManager: this.deps.getSkillManager });
     const registered = new Set(tools.map(tool => tool.name));
     const discoveryActivatable = !denied.has('xopc_tool_search')
       && (!candidate.toolAllowlist || candidate.toolAllowlist.includes('tool_search') || candidate.toolAllowlist.includes('xopc_tool_search'));
     const activatable = new Set([...this.getLazyCapabilityToolNames(), ...TASK_EXECUTION_TOOL_IDS]
       .filter(name => !denied.has(name) && (!candidate.toolAllowlist || candidate.toolAllowlist.includes(name))));
     if (discoveryActivatable && !denied.has('tool_search')) activatable.add('tool_search');
-    return { candidate, registered, activatable };
+    const value = { candidate, registered, activatable };
+    this.candidateRegistrationCache.set(candidateId, { signature, expiresAt: now + 5_000, value });
+    return value;
   }
 
   getAgentRegisteredToolNames(candidateId: string): string[] {
@@ -371,6 +408,7 @@ export class AgentToolsFactory {
   /** Invalidate the readiness cache (config hot-reload, settings-page save, etc.). */
   invalidateBrowserReadinessCache(): void {
     this.browserReadinessCache = null;
+    this.candidateRegistrationCache.clear();
   }
 
   private ensureBrowserRuntime(): BrowserRuntime {
@@ -384,7 +422,10 @@ export class AgentToolsFactory {
         createDriver: async () => {
           const config = this.deps.getConfig?.();
           if (!config) throw new Error('Browser configuration is unavailable');
-          return createBrowserDriver(config.browser, this.deps.endpointTools);
+          if (config.browser.driver.kind === 'extension' && !this.deps.endpointTools) {
+            throw new Error('Browser extension driver requires endpoint tools runtime');
+          }
+          return createBrowserDriver(config.browser, this.deps.endpointTools!);
         },
         allowedUploadRoots: [this.deps.workspace],
         canRestoreSetupSession: (taskKey, sessionId) => this.deps.getBrowserSetupService?.()?.canRestoreSession(taskKey, sessionId) === true,
@@ -540,7 +581,7 @@ export class AgentToolsFactory {
     const personalExecution = executionConversationId ? personalRequestForExecution(executionConversationId) : undefined;
     const personalExecutionMarker = executionConversationId && isXopcDatabaseOpen()
       ? getSessionMetadata(executionConversationId)?.customData?.personalReadRequestId : undefined;
-    if (personalExecution && executionConversationId && personalExecutionMarker !== personalExecution.requestId) {
+    if (!options?.inspectOnly && personalExecution && executionConversationId && personalExecutionMarker !== personalExecution.requestId) {
       const metadata = getSessionMetadata(executionConversationId);
       patchSessionMetadata(executionConversationId, { customData: { ...metadata?.customData, personalReadRequestId: personalExecution.requestId } });
     }
@@ -634,7 +675,11 @@ export class AgentToolsFactory {
         const context = this.deps.getCurrentContext();
         if (!context || context.origin.type !== 'channel' || context.origin.channel !== 'weixin' || context.isGroup) return false;
         const route = getConversationRouting(context.conversationId);
-        return route?.accountId === context.metadata?.accountId && route.peerId.toLowerCase() === context.chatId.toLowerCase();
+        return Boolean(
+          route
+          && route.accountId === context.metadata?.accountId
+          && route.peerId.toLowerCase() === context.chatId.toLowerCase(),
+        );
       },
       canShowMcpSetupCard: () => {
         const origin = this.deps.getCurrentContext()?.origin;
@@ -974,7 +1019,10 @@ export class AgentToolsFactory {
         : []),
       ...(this.deps.getAutomationService
         ? [
-            createAutomationTool(productToolDeps),
+            createAutomationTool({
+              ...productToolDeps,
+              getAutomationService: this.deps.getAutomationService,
+            }),
           ]
         : []),
       ...(this.deps.getPhoneSetupService
@@ -1203,6 +1251,9 @@ export class AgentToolsFactory {
 
   createAllTools(coreOptions?: CreateCoreToolsOptions): AgentTool<any, any>[] {
     const coreTools = this.createCoreTools(coreOptions);
+    if (coreOptions?.inspectOnly) {
+      return sortToolsForPromptCache(coreTools);
+    }
     const wrapped = wrapToolsWithProtection(coreTools, this.executorConfigFor(coreOptions?.conversationId));
 
     const executionId = coreOptions?.conversationId ?? getEmbeddedExecutionSession() ?? this.deps.getCurrentContext()?.conversationId;

@@ -84,8 +84,8 @@ function clampLimit(limit: number | undefined, fallback = 50): number {
   return Math.min(500, Math.max(1, Math.floor(limit ?? fallback)));
 }
 
-function normalizeName(name: string): string {
-  const trimmed = name.trim();
+function normalizeName(name: string | undefined): string {
+  const trimmed = name?.trim() ?? '';
   if (!trimmed) throw new Error('Project name is required');
   return trimmed;
 }

@@ -6,6 +6,7 @@ import { App } from '@/app';
 import { AppErrorBoundary, AppErrorFallback } from '@/components/errors/app-error-boundary';
 import { installGlobalErrorRecovery } from '@/components/errors/global-error-recovery';
 import { applyDocumentLocale } from '@/i18n/document-locale';
+import { ensureLocaleLoaded } from '@/i18n/messages';
 import { getLanguage } from '@/lib/storage';
 import { initGatewayFromWindow } from '@/stores/gateway-store';
 import { hydrateFontScaleFromStorage } from '@/stores/font-scale-store';
@@ -31,7 +32,9 @@ async function bootstrap(): Promise<void> {
   // Electron credentials arrive over IPC. Hydrate them before the first render so the
   // gateway-token landing does not flash between the startup page and the chat shell.
   try {
-    applyDocumentLocale(getLanguage());
+    const initialLanguage = getLanguage();
+    await ensureLocaleLoaded(initialLanguage);
+    applyDocumentLocale(initialLanguage);
     hydrateThemeFromStorage();
     hydrateFontScaleFromStorage();
     await initGatewayFromWindow();

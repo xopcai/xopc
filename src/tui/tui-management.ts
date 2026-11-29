@@ -91,8 +91,10 @@ export async function manageTuiCapability(input: { config: Config; workspace: st
       const prepared = await prepareNativeMcpConfig(resolveMcpSetupConfig(config, command.id), workspace);
       const server = prepared.servers.find(server => server.name === command.id);
       if (!server) throw new Error('MCP server not found');
-      const credentials = prepared.credentials ?? await createNativeMcpCredentials();
-      credentials.remove(prepared.credentialAliases?.[command.id] ?? command.id, 'url' in server.config ? server.config.url : undefined);
+      if ('url' in server.config) {
+        const credentials = prepared.credentials ?? await createNativeMcpCredentials();
+        credentials.remove(prepared.credentialAliases?.[command.id] ?? command.id, server.config.url);
+      }
       evictAllEmbeddedSessionRunners(); return null;
     }
   }

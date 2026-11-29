@@ -64,7 +64,7 @@ export async function handleDirectTaskRead(
   args: Record<string, unknown>,
   deps: XopcUseToolDeps,
   capabilities: CapabilityDispatcher,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<AgentToolResult<XopcUseDetails> | null> {
   const { mode, command, dryRun } = details;
   if (mode === 'task' && command === 'metrics') {
@@ -279,7 +279,7 @@ export async function handleTask(
       'assumptions',
       'risks',
     ] as const;
-    const contract = { ...baseContract };
+    const contract: typeof baseContract & { workspaceOutputs?: string[] } = { ...baseContract };
     for (const field of contractFields) {
       if (args[field] === undefined) continue;
       const value = taskTextList(args[field]);
@@ -408,7 +408,10 @@ export async function handleTask(
       capabilityContext,
       { ...capabilities.describe('xopc.tasks.create', capabilityContext), idempotencyKey },
     ));
-    if (created.ok === false) return { ok: false, error: created.reason, ...created };
+    if (created.ok === false) {
+      const { ok, ...createdRest } = created;
+      return { ok, error: created.reason, ...createdRest };
+    }
     const currentModel = createMode === 'allocate' ? new TaskReadModelProjector().get(created.model.task.id) ?? created.model : created.model;
     return {
       ok: true,
@@ -504,7 +507,8 @@ export async function handleTask(
       { ...capabilities.describe('xopc.tasks.command', capabilityContext), idempotencyKey: trimString(args.idempotencyKey) ?? randomUUID() },
     ));
     if (result.ok === false) {
-      return { ok: false, error: result.reason, command: parsedCommand.data, ...result };
+      const { ok, ...resultRest } = result;
+      return { ok, error: result.reason, command: parsedCommand.data, ...resultRest };
     }
     return {
       ok: true,

@@ -31,16 +31,20 @@ import {
   requireXopcDatabase,
   appendCompactionBoundaryIfUnchanged,
   appendTranscriptEntry,
+  archiveOldSessionRecords,
   deleteSessionRecord,
   ensureSessionRecord,
   estimateTokensFromMessages,
+  findMainSessionRecord,
   getSessionConfig,
   getGlobalSessionStats,
   getSessionMetadata,
   findConversationIdByTranscriptId,
   listCompactionBoundaries,
   listSessionMetadata,
+  listSessionsByAccount,
   listSessionsByAgent,
+  listSessionsByPeer,
   loadLlmMessagesForSession,
   listTaskUpdateRunIds,
   listTaskUpdateTriggers,
@@ -176,6 +180,7 @@ export class SessionStore {
   private compactor: SessionCompactor;
   private compactionHooks: SessionCompactionHooks = {};
   private readonly compactionTails = new Map<string, Promise<void>>();
+  private readonly mutationTails = new Map<string, Promise<void>>();
 
   private compactionCheckpoint(key: string): CompactionCheckpointStore {
     const state = new DurableState<unknown>('session-compaction-progress', key);
@@ -245,8 +250,23 @@ export class SessionStore {
     return resolveEffectiveAgentProfile(agentId).resolvedWorkspacePath;
   }
 
-  private async runStoreMutation<T>(fn: () => Promise<T>): Promise<T> {
-    return fn();
+  private async runStoreMutation<T>(conversationId: string, fn: () => Promise<T> | T): Promise<T> {
+    const scopeKey = conversationId.trim() || '__global__';
+    const previous = this.mutationTails.get(scopeKey) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.mutationTails.set(scopeKey, current);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.mutationTails.get(scopeKey) === current) {
+        this.mutationTails.delete(scopeKey);
+      }
+    }
   }
 
   private async runCompactionExclusive<T>(conversationId: string, fn: () => Promise<T>): Promise<T> {
@@ -291,11 +311,13 @@ export class SessionStore {
     message: AgentMessage,
     options?: { metadata?: SessionMetadataSeed },
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(conversationId, () => {
       requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(conversationId, options?.metadata);
-      ensureSessionRecord(conversationId, cwd, options?.metadata);
-      appendTranscriptEntry(conversationId, message);
+      return runSqliteWriteTransaction(() => {
+        const cwd = this.resolveWorkspaceCwd(conversationId, options?.metadata);
+        ensureSessionRecord(conversationId, cwd, options?.metadata);
+        appendTranscriptEntry(conversationId, message);
+      });
     });
   }
 
@@ -305,26 +327,18 @@ export class SessionStore {
   }
 
   async getByAccount(accountId: string): Promise<SessionMetadata[]> {
-    const { items } = await this.list({ limit: 100_000 });
-    return items.filter((m) => m.routing?.accountId === accountId);
+    requireXopcDatabase();
+    return listSessionsByAccount(accountId);
   }
 
   async getByPeer(peerKind: string, peerId: string): Promise<SessionMetadata[]> {
-    const { items } = await this.list({ limit: 100_000 });
-    return items.filter((m) => m.routing?.peerKind === peerKind && m.routing.peerId === peerId);
+    requireXopcDatabase();
+    return listSessionsByPeer(peerKind, peerId);
   }
 
   async getMainSession(channel: string, accountId: string): Promise<SessionMetadata | null> {
-    const { items } = await this.list({ limit: 100_000 });
-    return (
-      items.find(
-        (m) =>
-          m.routing?.source === channel &&
-          m.routing.accountId === accountId &&
-          m.routing.peerKind === 'dm' &&
-          m.routing.peerId === 'main',
-      ) ?? null
-    );
+    requireXopcDatabase();
+    return findMainSessionRecord(channel, accountId);
   }
 
   async refreshIndex(): Promise<void> {
@@ -490,61 +504,63 @@ export class SessionStore {
     rowsBeforeAttempt: readonly TranscriptStoredRow[],
     options?: { resumeTaskContinuation?: boolean },
   ): Promise<ModelFallbackPreparation> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const currentRows = loadTranscriptRowsForSession(key);
-      if (!transcriptPrefixMatches(rowsBeforeAttempt, currentRows)) {
-        return 'unsafe';
-      }
-
-      let preparedRows = [...currentRows];
-      let removedError = false;
-      for (let index = preparedRows.length - 1; index >= rowsBeforeAttempt.length; index--) {
-        if (isErrorAssistantRow(preparedRows[index])) {
-          preparedRows.splice(index, 1);
-          removedError = true;
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const currentRows = loadTranscriptRowsForSession(key);
+        if (!transcriptPrefixMatches(rowsBeforeAttempt, currentRows)) {
+          return 'unsafe';
         }
-      }
 
-      const appendedRows = preparedRows.slice(rowsBeforeAttempt.length);
-      const tail = preparedRows.findLast(row => 'role' in row && ['user', 'assistant', 'toolResult'].includes(String(row.role)));
-      const onlyRecoveryMetadata = appendedRows.every(row => 'type' in row && row.type === 'custom'
-        && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)));
-      if (removedError && options?.resumeTaskContinuation && onlyRecoveryMetadata
-        && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })) {
-        archiveFailedModelAttempts(key, rowsBeforeAttempt.length);
-        // Re-send the host's continuation, not the original user request or a completed assistant turn.
-        return 'prompt';
-      }
-      const canResume = (appendedRows.some(row => isTranscriptMessageRole(row, 'user'))
-        && appendedRows.filter(row => isTranscriptMessageRole(row, 'user')).length === 1
-        && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
-        && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })) || (
-        appendedRows.length === 1
-        && isTranscriptMessageRole(appendedRows[0], 'user')
-      ) || (
-        removedError
-        && appendedRows.length === 0
-        && isTranscriptMessageRole(preparedRows.at(-1), 'user')
-      ) || (
-        removedError && onlyRecoveryMetadata
-        && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
-        && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })
-      );
+        const preparedRows = [...currentRows];
+        let removedError = false;
+        for (let index = preparedRows.length - 1; index >= rowsBeforeAttempt.length; index--) {
+          if (isErrorAssistantRow(preparedRows[index])) {
+            preparedRows.splice(index, 1);
+            removedError = true;
+          }
+        }
 
-      if (canResume) {
-        if (removedError) archiveFailedModelAttempts(key, rowsBeforeAttempt.length);
-        return 'resume';
-      }
-      if (!removedError && appendedRows.length === 0) {
-        return 'prompt';
-      }
-      if (!removedError && appendedRows.every(row => 'type' in row && row.type === 'custom'
-        && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)))) {
-        return 'prompt';
-      }
-      return 'unsafe';
-    });
+        const appendedRows = preparedRows.slice(rowsBeforeAttempt.length);
+        const tail = preparedRows.findLast((row) => 'role' in row && ['user', 'assistant', 'toolResult'].includes(String(row.role)));
+        const onlyRecoveryMetadata = appendedRows.every((row) => 'type' in row && row.type === 'custom'
+          && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)));
+        if (removedError && options?.resumeTaskContinuation && onlyRecoveryMetadata
+          && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })) {
+          archiveFailedModelAttempts(key, rowsBeforeAttempt.length);
+          // Re-send the host's continuation, not the original user request or a completed assistant turn.
+          return 'prompt';
+        }
+        const canResume = (appendedRows.some((row) => isTranscriptMessageRole(row, 'user'))
+          && appendedRows.filter((row) => isTranscriptMessageRole(row, 'user')).length === 1
+          && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
+          && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })) || (
+          appendedRows.length === 1
+          && isTranscriptMessageRole(appendedRows[0], 'user')
+        ) || (
+          removedError
+          && appendedRows.length === 0
+          && isTranscriptMessageRole(preparedRows.at(-1), 'user')
+        ) || (
+          removedError && onlyRecoveryMetadata
+          && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
+          && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })
+        );
+
+        if (canResume) {
+          if (removedError) archiveFailedModelAttempts(key, rowsBeforeAttempt.length);
+          return 'resume';
+        }
+        if (!removedError && appendedRows.length === 0) {
+          return 'prompt';
+        }
+        if (!removedError && appendedRows.every((row) => 'type' in row && row.type === 'custom'
+          && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)))) {
+          return 'prompt';
+        }
+        return 'unsafe';
+      }),
+    );
   }
 
   async getMetadata(key: string): Promise<SessionMetadata | null> {
@@ -558,7 +574,7 @@ export class SessionStore {
   }
 
   async updateMetadata(key: string, updates: Partial<SessionMetadata>): Promise<void> {
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(key, () => {
       requireXopcDatabase();
       patchSessionMetadata(key, updates);
       log.debug({ key, updates }, 'Session metadata updated');
@@ -567,7 +583,7 @@ export class SessionStore {
 
   async reset(key: string): Promise<{ transcriptId: string; previousTranscriptId: string } | null> {
     this.idleCompaction.interrupt(key);
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(key, () => {
       requireXopcDatabase();
       const cwd = this.resolveWorkspaceCwd(key);
       const task = resetSessionRecord(key, cwd);
@@ -582,7 +598,7 @@ export class SessionStore {
 
   async delete(key: string): Promise<boolean> {
     this.idleCompaction.interrupt(key);
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(key, async () => {
       requireXopcDatabase();
       const videoJobs = listVideoJobIds(key);
       const musicJobs = listMusicJobIds(key);
@@ -681,72 +697,80 @@ export class SessionStore {
     if (!conversationId) {
       return;
     }
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(conversationId);
-      ensureSessionRecord(conversationId, cwd);
+    return this.runStoreMutation(conversationId, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const cwd = this.resolveWorkspaceCwd(conversationId);
+        ensureSessionRecord(conversationId, cwd);
 
-      if (update.message && isAppendOnlyLlmTranscriptMessage(update.message)) {
-        appendTranscriptEntry(conversationId, update.message as AgentMessage);
-      }
-      if (update.customEntry) {
-        appendTranscriptEntry(conversationId, { type: 'custom', ...update.customEntry });
-      }
-    });
+        if (update.message && isAppendOnlyLlmTranscriptMessage(update.message)) {
+          appendTranscriptEntry(conversationId, update.message as AgentMessage);
+        }
+        if (update.customEntry) {
+          appendTranscriptEntry(conversationId, { type: 'custom', ...update.customEntry });
+        }
+      }),
+    );
   }
 
   async appendTranscriptContextEntry(
     key: string,
     entry: Omit<XopcTranscriptContextEntry, 'kind'> & Partial<Pick<XopcTranscriptContextEntry, 'kind'>>,
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(key);
-      ensureSessionRecord(key, cwd);
-      const row: XopcTranscriptContextEntry = {
-        kind: 'context',
-        id: typeof entry.id === 'string' ? entry.id : undefined,
-        text: typeof entry.text === 'string' ? entry.text : undefined,
-        data: entry.data,
-        createdAt: entry.createdAt ?? new Date().toISOString(),
-      };
-      appendTranscriptEntry(key, row);
-    });
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const cwd = this.resolveWorkspaceCwd(key);
+        ensureSessionRecord(key, cwd);
+        const row: XopcTranscriptContextEntry = {
+          kind: 'context',
+          id: typeof entry.id === 'string' ? entry.id : undefined,
+          text: typeof entry.text === 'string' ? entry.text : undefined,
+          data: entry.data,
+          createdAt: entry.createdAt ?? new Date().toISOString(),
+        };
+        appendTranscriptEntry(key, row);
+      }),
+    );
   }
 
   async appendTranscriptLabelEntry(
     key: string,
     entry: { targetId: string; label?: string },
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(key);
-      ensureSessionRecord(key, cwd);
-      appendTranscriptEntry(key, {
-        type: 'label',
-        targetId: entry.targetId,
-        label: entry.label?.trim() || undefined,
-        timestamp: new Date().toISOString(),
-      });
-    });
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const cwd = this.resolveWorkspaceCwd(key);
+        ensureSessionRecord(key, cwd);
+        appendTranscriptEntry(key, {
+          type: 'label',
+          targetId: entry.targetId,
+          label: entry.label?.trim() || undefined,
+          timestamp: new Date().toISOString(),
+        });
+      }),
+    );
   }
 
   async appendTranscriptCustomEntry(
     key: string,
     entry: { customType: string; data?: unknown },
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(key);
-      ensureSessionRecord(key, cwd);
-      const row: XopcTranscriptCustomStateEntry = {
-        type: 'custom',
-        customType: entry.customType.trim(),
-        data: entry.data,
-        timestamp: new Date().toISOString(),
-      };
-      appendTranscriptEntry(key, row);
-    });
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const cwd = this.resolveWorkspaceCwd(key);
+        ensureSessionRecord(key, cwd);
+        const row: XopcTranscriptCustomStateEntry = {
+          type: 'custom',
+          customType: entry.customType.trim(),
+          data: entry.data,
+          timestamp: new Date().toISOString(),
+        };
+        appendTranscriptEntry(key, row);
+      }),
+    );
   }
 
   async appendTranscriptCustomMessageEntry(
@@ -760,23 +784,25 @@ export class SessionStore {
       details?: unknown;
     },
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      if (entry.expectedTranscriptId && getSessionMetadata(key)?.transcriptId !== entry.expectedTranscriptId) {
-        throw new Error('Voice conversation session changed');
-      }
-      const cwd = this.resolveWorkspaceCwd(key);
-      ensureSessionRecord(key, cwd);
-      const row: XopcTranscriptCustomMessageEntry = {
-        role: 'custom',
-        customType: entry.customType.trim(),
-        content: entry.content ?? '',
-        display: entry.display ?? true,
-        details: entry.details,
-        timestamp: Date.now(),
-      };
-      appendTranscriptEntry(key, row, entry.entryId ? { entryId: entry.entryId } : undefined);
-    });
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        if (entry.expectedTranscriptId && getSessionMetadata(key)?.transcriptId !== entry.expectedTranscriptId) {
+          throw new Error('Voice conversation session changed');
+        }
+        const cwd = this.resolveWorkspaceCwd(key);
+        ensureSessionRecord(key, cwd);
+        const row: XopcTranscriptCustomMessageEntry = {
+          role: 'custom',
+          customType: entry.customType.trim(),
+          content: entry.content ?? '',
+          display: entry.display ?? true,
+          details: entry.details,
+          timestamp: Date.now(),
+        };
+        appendTranscriptEntry(key, row, entry.entryId ? { entryId: entry.entryId } : undefined);
+      }),
+    );
   }
 
   async appendTranscriptBashExecutionEntry(
@@ -791,22 +817,24 @@ export class SessionStore {
       fullOutputPath?: string;
     },
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(key);
-      ensureSessionRecord(key, cwd);
-      appendTranscriptEntry(key, {
-        role: 'bashExecution',
-        command: entry.command,
-        output: entry.output ?? '',
-        exitCode: entry.exitCode ?? null,
-        signal: entry.signal ?? null,
-        excludeFromContext: entry.excludeFromContext === true,
-        truncated: entry.truncated === true,
-        fullOutputPath: entry.fullOutputPath,
-        timestamp: Date.now(),
-      });
-    });
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const cwd = this.resolveWorkspaceCwd(key);
+        ensureSessionRecord(key, cwd);
+        appendTranscriptEntry(key, {
+          role: 'bashExecution',
+          command: entry.command,
+          output: entry.output ?? '',
+          exitCode: entry.exitCode ?? null,
+          signal: entry.signal ?? null,
+          excludeFromContext: entry.excludeFromContext === true,
+          truncated: entry.truncated === true,
+          fullOutputPath: entry.fullOutputPath,
+          timestamp: Date.now(),
+        });
+      }),
+    );
   }
 
   async saveMessages(
@@ -814,15 +842,17 @@ export class SessionStore {
     messages: AgentMessage[],
     options?: { metadata?: SessionMetadataSeed },
   ): Promise<void> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const cwd = this.resolveWorkspaceCwd(key, options?.metadata);
-      ensureSessionRecord(key, cwd, options?.metadata);
-      if (options?.metadata) patchSessionMetadata(key, options.metadata);
-      const prev = await this.loadTranscriptRows(key);
-      const merged = mergeLlmMessagesPreservingContextRows(prev, messages);
-      replaceTranscriptRows(key, merged);
-    });
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const cwd = this.resolveWorkspaceCwd(key, options?.metadata);
+        ensureSessionRecord(key, cwd, options?.metadata);
+        if (options?.metadata) patchSessionMetadata(key, options.metadata);
+        const prev = loadTranscriptRowsForSession(key);
+        const merged = mergeLlmMessagesPreservingContextRows(prev, messages);
+        replaceTranscriptRows(key, merged);
+      }),
+    );
   }
 
   async deleteUserRound(
@@ -833,28 +863,30 @@ export class SessionStore {
     removedMessages: AgentMessage[];
     remainingMessages: AgentMessage[];
   } | null> {
-    return this.runStoreMutation(async () => {
-      requireXopcDatabase();
-      const rows = await this.loadTranscriptRows(key);
-      const canonicalRows = rows.filter(
-        (row) => !isTranscriptCompactionEntry(row) && !isRuntimeOnlyTranscriptMessage(row),
-      );
-      const range = computeTranscriptUserRoundDeleteRange(canonicalRows, target);
-      if (!range) return null;
+    return this.runStoreMutation(key, () =>
+      runSqliteWriteTransaction(() => {
+        requireXopcDatabase();
+        const rows = loadTranscriptRowsForSession(key);
+        const canonicalRows = rows.filter(
+          (row) => !isTranscriptCompactionEntry(row) && !isRuntimeOnlyTranscriptMessage(row),
+        );
+        const range = computeTranscriptUserRoundDeleteRange(canonicalRows, target);
+        if (!range) return null;
 
-      const removedRows = canonicalRows.slice(range.startIndex, range.startIndex + range.count);
-      const remainingRows = canonicalRows
-        .slice(0, range.startIndex)
-        .concat(canonicalRows.slice(range.startIndex + range.count));
-      const removedMessages = buildSessionDisplayMessages(removedRows);
-      const remainingMessages = buildSessionDisplayMessages(remainingRows);
-      replaceTranscriptRows(key, remainingRows);
-      return {
-        deleted: removedMessages.length,
-        removedMessages,
-        remainingMessages,
-      };
-    });
+        const removedRows = canonicalRows.slice(range.startIndex, range.startIndex + range.count);
+        const remainingRows = canonicalRows
+          .slice(0, range.startIndex)
+          .concat(canonicalRows.slice(range.startIndex + range.count));
+        const removedMessages = buildSessionDisplayMessages(removedRows);
+        const remainingMessages = buildSessionDisplayMessages(remainingRows);
+        replaceTranscriptRows(key, remainingRows);
+        return {
+          deleted: removedMessages.length,
+          removedMessages,
+          remainingMessages,
+        };
+      }),
+    );
   }
 
   getWindowStats(messages: AgentMessage[]) {
@@ -870,6 +902,7 @@ export class SessionStore {
     if (!result.compacted || !result.handover || !result.audit) {
       throw new Error('Cannot persist an incomplete compaction result');
     }
+    const { handover, audit } = result;
     const refresh = readPostCompactionContext({
       cfg: this.options.config,
       conversationId: key,
@@ -881,15 +914,15 @@ export class SessionStore {
       : result.messages;
     result.messages = compacted;
     if (refresh?.trim()) result.tokensAfter = this.estimateTokens(compacted);
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(key, async () => {
       const appended = appendCompactionBoundaryIfUnchanged(key, expectedSnapshot, {
         type: 'compaction',
         at: new Date().toISOString(),
         plannerVersion: 3,
         summaryModelRef: result.summaryModelRef ?? 'unknown',
         qualityAudit: result.qualityAudit ?? 'disabled',
-        handover: result.handover,
-        audit: result.audit,
+        handover,
+        audit,
         summary: result.summary,
         messages: compacted,
         firstKeptIndex: result.firstKeptIndex,
@@ -908,8 +941,8 @@ export class SessionStore {
           sourceAgentId: resolveAgentIdFromConversationId(key),
           workspaceId: this.resolveWorkspaceCwd(key),
           projectId: metadata?.projectId,
-          handover: result.handover,
-          audit: result.audit,
+          handover,
+          audit,
           sourceEntries: expectedSnapshot.entries,
           readPolicy: access.knowledgePolicy,
           writePolicy: access.knowledge
@@ -934,7 +967,6 @@ export class SessionStore {
         { key, tokensBefore: result.tokensBefore, tokensAfter: result.tokensAfter, keptMessages: compacted.length },
         'Session compacted',
       );
-      await this.injectPostCompactionContext(key);
       return compacted;
     });
   }
@@ -1030,7 +1062,7 @@ export class SessionStore {
 
   async restoreBeforeCompactionBoundary(key: string, compactionId: string): Promise<void> {
     this.idleCompaction.interrupt(key);
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(key, () => {
       requireXopcDatabase();
       if (!compactionId.trim()) throw new Error('compactionId is required');
       restoreBeforeCompactionBoundary(key, compactionId);
@@ -1106,13 +1138,8 @@ export class SessionStore {
     targetKey: string,
     jsonContent: string,
   ): Promise<{ conversationId: string; rowCount: number }> {
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(targetKey, () => {
       requireXopcDatabase();
-      const existing = await this.getMetadata(targetKey);
-      if (existing) {
-        throw new Error(`Target session already exists: ${targetKey}`);
-      }
-
       let parsed: unknown;
       try {
         parsed = JSON.parse(jsonContent);
@@ -1121,7 +1148,7 @@ export class SessionStore {
         throw new Error(`Invalid session export JSON: ${errorMessage}`);
       }
 
-      const record = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+      const record = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
       const rowsSource = Array.isArray(record.transcriptRows) ? record.transcriptRows : undefined;
       const rows = rowsSource ? transcriptRowsFromJsonArray(rowsSource) : [];
       if (rows.length === 0) {
@@ -1129,34 +1156,39 @@ export class SessionStore {
       }
 
       const metadata = record.metadata && typeof record.metadata === 'object'
-        ? record.metadata as Partial<SessionMetadata>
+        ? (record.metadata as Partial<SessionMetadata>)
         : {};
-      const cwd = this.resolveWorkspaceCwd(targetKey, metadata);
-      ensureSessionRecord(targetKey, cwd, {
-        agentId: metadata.agentId,
-        sourceChannel: metadata.sourceChannel,
-        sourceChatId: metadata.sourceChatId,
-        sessionType: metadata.sessionType,
-        routing: metadata.routing,
-        customData: metadata.customData,
-      });
       const normalizedRows = backfillStructuredTurnOutcomes(rows);
-      replaceTranscriptRows(targetKey, normalizedRows);
-
       const sourceKey = typeof metadata.key === 'string' ? metadata.key : undefined;
       const sourceName = typeof metadata.name === 'string' ? metadata.name.trim() : '';
-      patchSessionMetadata(targetKey, {
-        name: sourceName ? `Import of ${sourceName}` : 'Imported session',
-        tags: [...new Set([...(Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : []), 'import'])],
-        customData: {
-          ...(metadata.customData && typeof metadata.customData === 'object'
-            ? metadata.customData as Record<string, unknown>
-            : {}),
-          ...(sourceKey ? { importedFromConversationId: sourceKey } : {}),
-          importedAt: new Date().toISOString(),
-        },
+
+      return runSqliteWriteTransaction(() => {
+        if (getSessionMetadata(targetKey)) {
+          throw new Error(`Target session already exists: ${targetKey}`);
+        }
+        const cwd = this.resolveWorkspaceCwd(targetKey, metadata);
+        ensureSessionRecord(targetKey, cwd, {
+          agentId: metadata.agentId,
+          sourceChannel: metadata.sourceChannel,
+          sourceChatId: metadata.sourceChatId,
+          sessionType: metadata.sessionType,
+          routing: metadata.routing,
+          customData: metadata.customData,
+        });
+        replaceTranscriptRows(targetKey, normalizedRows);
+        patchSessionMetadata(targetKey, {
+          name: sourceName ? `Import of ${sourceName}` : 'Imported session',
+          tags: [...new Set([...(Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : []), 'import'])],
+          customData: {
+            ...(metadata.customData && typeof metadata.customData === 'object'
+              ? (metadata.customData as Record<string, unknown>)
+              : {}),
+            ...(sourceKey ? { importedFromConversationId: sourceKey } : {}),
+            importedAt: new Date().toISOString(),
+          },
+        });
+        return { conversationId: targetKey, rowCount: normalizedRows.length };
       });
-      return { conversationId: targetKey, rowCount: normalizedRows.length };
     });
   }
 
@@ -1170,7 +1202,7 @@ export class SessionStore {
   async createSessionFromRows(
     options: CreateSessionFromRowsOptions,
   ): Promise<{ conversationId: string; rowCount: number }> {
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(options.targetKey, () => {
       requireXopcDatabase();
       if (!options.targetKey.trim()) throw new Error('Target session key is required');
       if (options.rows.length === 0) throw new Error('Session transcript cannot be empty');
@@ -1191,48 +1223,49 @@ export class SessionStore {
     targetKey: string,
     options: { throughRow?: number } = {},
   ): Promise<{ conversationId: string; rowCount: number }> {
-    return this.runStoreMutation(async () => {
+    return this.runStoreMutation(targetKey, () => {
       requireXopcDatabase();
-      const sourceMetadata = await this.getMetadata(sourceKey);
-      if (!sourceMetadata) {
-        throw new Error(`Session not found: ${sourceKey}`);
-      }
-      const existing = await this.getMetadata(targetKey);
-      if (existing) {
-        throw new Error(`Target session already exists: ${targetKey}`);
-      }
-      const rows = await this.loadTranscriptRows(sourceKey);
-      if (
-        options.throughRow !== undefined &&
-        (options.throughRow < 1 || options.throughRow > rows.length)
-      ) {
-        throw new Error(`Invalid fork row: ${options.throughRow}`);
-      }
-      const selectedRows =
-        options.throughRow === undefined ? rows : rows.slice(0, Math.max(0, Math.trunc(options.throughRow)));
-      const cwd = this.resolveWorkspaceCwd(sourceKey);
-      ensureSessionRecord(targetKey, cwd, {
-        agentId: sourceMetadata.agentId,
-        sourceChannel: sourceMetadata.sourceChannel,
-        sourceChatId: sourceMetadata.sourceChatId,
-        sessionType: sourceMetadata.sessionType,
-        routing: sourceMetadata.routing,
-        customData: sourceMetadata.customData,
+      return runSqliteWriteTransaction(() => {
+        const sourceMetadata = getSessionMetadata(sourceKey);
+        if (!sourceMetadata) {
+          throw new Error(`Session not found: ${sourceKey}`);
+        }
+        if (getSessionMetadata(targetKey)) {
+          throw new Error(`Target session already exists: ${targetKey}`);
+        }
+        const rows = loadTranscriptRowsForSession(sourceKey);
+        if (
+          options.throughRow !== undefined &&
+          (options.throughRow < 1 || options.throughRow > rows.length)
+        ) {
+          throw new Error(`Invalid fork row: ${options.throughRow}`);
+        }
+        const selectedRows =
+          options.throughRow === undefined ? rows : rows.slice(0, Math.max(0, Math.trunc(options.throughRow)));
+        const cwd = this.resolveWorkspaceCwd(sourceKey);
+        ensureSessionRecord(targetKey, cwd, {
+          agentId: sourceMetadata.agentId,
+          sourceChannel: sourceMetadata.sourceChannel,
+          sourceChatId: sourceMetadata.sourceChatId,
+          sessionType: sourceMetadata.sessionType,
+          routing: sourceMetadata.routing,
+          customData: sourceMetadata.customData,
+        });
+        replaceTranscriptRows(targetKey, selectedRows);
+        const label = sourceMetadata.name?.trim() || sourceKey;
+        patchSessionMetadata(targetKey, {
+          name: `Fork of ${label}`,
+          tags: [...new Set([...(sourceMetadata.tags ?? []), 'fork'])],
+          customData: {
+            ...(sourceMetadata.customData ?? {}),
+            forkedFromConversationId: sourceKey,
+            forkedFromTranscriptId: sourceMetadata.transcriptId,
+            ...(options.throughRow !== undefined ? { forkedFromRow: selectedRows.length } : {}),
+            forkedAt: new Date().toISOString(),
+          },
+        });
+        return { conversationId: targetKey, rowCount: selectedRows.length };
       });
-      replaceTranscriptRows(targetKey, selectedRows);
-      const label = sourceMetadata.name?.trim() || sourceKey;
-      patchSessionMetadata(targetKey, {
-        name: `Fork of ${label}`,
-        tags: [...new Set([...(sourceMetadata.tags ?? []), 'fork'])],
-        customData: {
-          ...(sourceMetadata.customData ?? {}),
-          forkedFromConversationId: sourceKey,
-          forkedFromTranscriptId: sourceMetadata.transcriptId,
-          ...(options.throughRow !== undefined ? { forkedFromRow: selectedRows.length } : {}),
-          forkedAt: new Date().toISOString(),
-        },
-      });
-      return { conversationId: targetKey, rowCount: selectedRows.length };
     });
   }
 
@@ -1309,20 +1342,10 @@ export class SessionStore {
   }
 
   async archiveOld(olderThanDays: number): Promise<number> {
+    requireXopcDatabase();
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - olderThanDays);
-    const list = await this.list({ limit: 100_000 });
-    let archived = 0;
-    for (const session of list.items) {
-      if (session.status !== SessionStatus.ARCHIVED && session.status !== SessionStatus.PINNED) {
-        const lastAccess = new Date(session.lastAccessedAt);
-        if (lastAccess < cutoff) {
-          await this.archive(session.key);
-          archived++;
-        }
-      }
-    }
-    return archived;
+    return archiveOldSessionRecords(cutoff.getTime());
   }
 
   estimateTokens(messages: AgentMessage[]): number {
@@ -1390,29 +1413,9 @@ export class SessionStore {
     return '';
   }
 
-  private async injectPostCompactionContext(key: string): Promise<void> {
-    const policy = resolveCompactionPolicy(this.options.config);
-    const contextText = readPostCompactionContext({
-      cfg: this.options.config,
-      conversationId: key,
-      sectionNames: policy.postCompactionSections,
-    });
-    if (!contextText?.trim()) {
-      return;
-    }
-    try {
-      await this.appendTranscriptContextEntry(key, {
-        id: `post-compaction-${Date.now()}`,
-        text: contextText,
-        createdAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      log.warn({ err, key }, 'Post-compaction context injection failed');
-    }
-  }
-
   private convertMessages(messages: AgentMessage[]): Message[] {
-    return messages.map((m: AgentMessage & Record<string, unknown>) => {
+    return messages.map((rawMessage) => {
+      const m = rawMessage as AgentMessage & Record<string, unknown>;
       const c = this.messageContent(m);
       const content: string | unknown[] =
         typeof c === 'string' ? c : Array.isArray(c) ? c : this.extractTextContent(c);

@@ -130,7 +130,7 @@ function createAgentCommand(_ctx: CLIContext): Command {
         while (running) {
           try {
             const msg = await bus.consumeOutbound();
-            console.log(`\n📤 [${msg.channel}] ${msg.chat_id}: ${msg.content.slice(0, 100)}...`);
+            console.log(`\n📤 [${msg.channel}] ${msg.chat_id}: ${(msg.content ?? '').slice(0, 100)}...`);
           } catch (error) {
             if (error instanceof MessageBusShutdownError) {
               break;

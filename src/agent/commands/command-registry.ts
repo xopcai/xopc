@@ -181,10 +181,11 @@ export class CommandRegistry {
     try {
       return await Promise.race([current.done, new Promise<CommandResult | undefined>((resolve, reject) => {
         timer = setTimeout(() => resolve(this.get(owner, id)), Math.min(60_000, Math.max(0, waitMs)));
-        aborted = () => reject(signal?.reason ?? new Error('Aborted'));
-        signal?.addEventListener('abort', aborted, { once: true });
+        const onAbort = () => reject(signal?.reason ?? new Error('Aborted'));
+        aborted = onAbort;
+        signal?.addEventListener('abort', onAbort, { once: true });
         yielded = () => {
-          if (signal?.aborted) aborted();
+          if (signal?.aborted) onAbort();
           else resolve(current.result.status === 'running' && !current.isClosing() ? this.get(owner, id) : current.done);
         };
         if (yieldSignal?.aborted) yielded();

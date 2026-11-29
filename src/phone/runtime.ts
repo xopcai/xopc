@@ -647,7 +647,8 @@ export class PhoneRuntime {
       this.allowedScreen(session, observation);
       if (input.op === 'observe') {
         this.recordObservation(session, observation);
-        if (!session.report.facts?.length || input.goal) {
+        const report: PhoneReport = session.report;
+        if (!report.facts?.length || input.goal) {
           await this.readScreen(session, observation, input.goal ?? 'Read the visible page text and values', context, signal);
         }
         if (session.report.controlOwner === 'agent' && !signal.aborted) session.report.status = 'ready';
@@ -1011,11 +1012,12 @@ export class PhoneRuntime {
     if (observation.elements.some(node => node.password)) reason = 'password_field_visible';
     else if (session.report.modelRequests >= this.modelRequestLimit(session, context)) reason = 'model_request_limit';
     else {
-      session.report.modelRequests++; session.prediction = new AbortController();
+      const prediction = new AbortController();
+      session.report.modelRequests++; session.prediction = prediction;
       try {
         values = await measurePhonePhase('screen_reading', () => session.adapter.readFields!({ goal: session.report.task!.goal,
           observation, allowedApps: session.device.allowedApps, appAccess: phoneAppAccess(session.device), history: [] }, fields,
-        AbortSignal.any([signal, session.prediction.signal])));
+        AbortSignal.any([signal, prediction.signal])));
       } catch (error) {
         signal.throwIfAborted();
         reason = error instanceof PhoneError ? error.code : 'screen_reading_failed';
@@ -1044,10 +1046,11 @@ export class PhoneRuntime {
     else if (session.report.modelRequests >= this.modelRequestLimit(session, context)) reading.reason = 'model_request_limit';
     else {
       session.report.modelRequests++;
-      session.prediction = new AbortController();
+      const prediction = new AbortController();
+      session.prediction = prediction;
       try {
         const text = await measurePhonePhase('screen_reading', () => session.adapter.readScreen!({ goal, observation, allowedApps: session.device.allowedApps,
-          appAccess: phoneAppAccess(session.device), history: [] }, AbortSignal.any([signal, session.prediction.signal])));
+          appAccess: phoneAppAccess(session.device), history: [] }, AbortSignal.any([signal, prediction.signal])));
         signal.throwIfAborted(); this.guard(session, context); this.allowedScreen(session, observation);
         if (epoch !== session.report.controlEpoch || session.report.controlOwner !== 'agent') return;
         if (text.trim()) { reading.text = [text.slice(0, 1000)]; reading.verification = 'unverified'; }
