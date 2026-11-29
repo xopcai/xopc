@@ -1,8 +1,8 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { basename, dirname, join, relative, sep } from 'path';
 import { parseFrontmatter } from '../../markdown/frontmatter.js';
 import { resolveStateDir } from '../../config/paths.js';
-import { isLegacyRsiProjectSkillCopy, rsiSkillContentHash } from '../../rsi/skill-installations.js';
 import { createLogger } from '../../utils/logger.js';
 import { createSkillConfigManager, isSkillEnabled } from './config.js';
 import { formatSkillsForPrompt } from './format-skills-prompt.js';
@@ -334,10 +334,7 @@ function parseSkillFromRawContent(
   const parentDirName = basename(skillDir);
 
   const name = (frontmatter.name as string | undefined) || parentDirName;
-  const contentHash = rsiSkillContentHash(rawContent);
-  if (source.id === 'xopc-workspace' && isLegacyRsiProjectSkillCopy(name, filePath, contentHash)) {
-    return { skill: null };
-  }
+  const contentHash = createHash('sha256').update(rawContent, 'utf8').digest('hex');
   const description =
     (frontmatter.description as string | undefined)?.trim() || deriveDescriptionFromMarkdown(content);
   if (!description?.trim()) {
@@ -357,7 +354,7 @@ function parseSkillFromRawContent(
   let category: string | undefined;
   if (source.id.startsWith('plugin:')) {
     category = source.id.slice('plugin:'.length) || undefined;
-  } else if (rootDir && source.id !== 'rsi-project') {
+  } else if (rootDir) {
     const normalizedRoot = rootDir.replace(/\/+$/, '');
     const normalizedSkillDir = skillDir.replace(/\\/g, '/');
     const relDir = normalizedSkillDir.startsWith(`${normalizedRoot}/`)

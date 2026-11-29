@@ -98,7 +98,6 @@ import { ExecutionContextCoordinator, type ExecutionContextPlan } from './contex
 import { resolveUserContextSessionAccess } from '../user-context/access-policy.js';
 import { evaluateToolGate } from './context/execution-context.js';
 import { WorkspaceRuntimeRegistry, type WorkspaceRuntime } from './workspace-runtime/registry.js';
-import { resolveRsiSkillVersion, type RsiSkillVersion } from '../rsi/skill-installations.js';
 import { maybeRequestChannelExecApproval } from '../channels/exec-approval-runtime.js';
 import { SkillFilesystemWatcher } from './skills/filesystem-watcher.js';
 import { resolveWorkspaceSkillsDir, resolveWorkspaceSkillsLockPath } from './skills/workspace-skills-dir.js';
@@ -265,7 +264,6 @@ export interface AgentInstance {
 export interface PreparedSkillTurn {
   text: string;
   activatedCapabilityNames: string[];
-  invokedRsiSkill?: RsiSkillVersion;
 }
 
 
@@ -622,17 +620,9 @@ export class AgentManager implements AgentInstanceGateway {
       skillAllowlist: inst?.effectiveProfile.skillsAllowlist,
       registeredToolNames: inst?.registeredToolNames,
     };
-    let invokedRsiSkill: RsiSkillVersion | undefined;
     const expandedText = text.trimStart();
     const expanded = expandedText.startsWith('/skill:')
-      ? rt.skillManager.expandCommand(expandedText, options, skill => {
-        if (!skill.contentHash) return;
-        try {
-          invokedRsiSkill = resolveRsiSkillVersion(skill.name, skill.filePath, skill.contentHash);
-        } catch (err) {
-          log.warn({ err, conversationId, skillName: skill.name }, 'Could not identify invoked RSI skill version');
-        }
-      })
+      ? rt.skillManager.expandCommand(expandedText, options)
       : text;
     const selectedCapabilities = rt.skillManager.getActivatedCapabilitiesForText(text, options);
     const turnOnlyCapabilities: string[] = [];
@@ -648,7 +638,6 @@ export class AgentManager implements AgentInstanceGateway {
     }
     return {
       text: expanded,
-      invokedRsiSkill,
       activatedCapabilityNames: [
         ...new Set([
           ...this.activeCapabilityNames(inst),

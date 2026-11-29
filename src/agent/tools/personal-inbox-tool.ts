@@ -165,7 +165,7 @@ export function createPersonalInboxTool(deps: {
   return {
     name: 'personal_inbox',
     label: 'Proactive inbox',
-    description: 'Inspect and act on pending Proactive Inbox items (prepared drafts, external signal alerts, RSI skill candidates, and Pulse digests) directly from conversation across Web, Desktop, Mobile, Voice, or IM. Always check items with command="list" when the user asks about pending proactive updates or refers to a draft/alert. For approve, edit_and_approve, move_to_digest, snooze, or mute, require explicit owner intent in the current turn; if multiple pending items match, ask one short clarifying question instead of guessing.',
+    description: 'Inspect and act on pending Proactive Inbox items (prepared drafts, external signal alerts, and Pulse digests) directly from conversation across Web, Desktop, Mobile, Voice, or IM. Always check items with command="list" when the user asks about pending proactive updates or refers to a draft/alert. For approve, edit_and_approve, move_to_digest, snooze, or mute, require explicit owner intent in the current turn; if multiple pending items match, ask one short clarifying question instead of guessing.',
     parameters: schema,
     async execute(_toolId, input: Static<typeof schema>) {
       const conversationId = deps.getConversationId();

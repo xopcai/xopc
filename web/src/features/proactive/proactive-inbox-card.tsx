@@ -8,8 +8,6 @@ import {
   Layers,
   LoaderCircle,
   MessageSquare,
-  RotateCcw,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -22,26 +20,22 @@ import { formatMediumDateTime } from '@/lib/date-formatters';
 
 import {
   actOnProactiveItem,
-  adoptRsiCandidate,
   flushProactiveDigest,
-  rollbackRsiCandidate,
   type ProactiveHubMetrics,
   type ProactiveItem,
-  type RsiCapabilityCandidate,
 } from './proactive-api';
 
 const COPY = {
   zh: {
     sectionTitle: '主动收件箱 · 外部信号',
     tierSBadge: '已同步至对话',
-    skillBadge: '能力沉淀建议',
-    pulseButton: '脉冲简报与能力库',
+    pulseButton: '早晚脉冲简报',
     bufferedHint: '待聚合动态',
     reviewDraft: '审阅与处理',
     quickApprove: '直接采纳',
     moveToDigest: '移入简报',
     whyNow: '触发依据与核实事实',
-    preparedDraftLabel: '预备草稿 / 候选规格（可直接编辑修改，修改差异将自动用于能力沉淀）',
+    preparedDraftLabel: '预备草稿 / 候选规格（可直接编辑修改）',
     approveOriginal: '采纳原方案',
     saveEditAndApprove: '保存修改并执行',
     muteToggle: '静音或降级此类信号',
@@ -51,18 +45,9 @@ const COPY = {
     muteKeywordPlaceholder: '可选：限定标题或发件人关键词',
     applyMuteRule: '应用过滤规则',
     cancel: '关闭',
-    drawerTitle: '脉冲简报与自进化能力库',
-    tabPulse: '早晚脉冲简报',
-    tabRsi: '已沉淀能力 (RSI)',
+    drawerTitle: '早晚脉冲简报',
     flushNow: '立即合成当期简报',
     emptyPulse: '当前没有待读的脉冲简报；低打扰动态将按早晚窗口自动聚合。',
-    emptyRsi: '尚无已沉淀的候选或生效能力。修改草稿或排障恢复后将自动提炼。',
-    statusAdopted: '已生效',
-    statusPending: '待确认',
-    statusRolledBack: '已回滚',
-    statusRejected: '已拦截',
-    adoptBtn: '采纳启用',
-    rollbackBtn: '一键回滚',
     resolvedToast: '已更新处理状态',
     discussBtn: '和智能体讨论',
     taskStartedNotice: '已批准并启动执行任务',
@@ -71,14 +56,13 @@ const COPY = {
   en: {
     sectionTitle: 'Agent Inbox · External Signals',
     tierSBadge: 'In chat',
-    skillBadge: 'Skill candidate',
-    pulseButton: 'Pulse & Capabilities',
+    pulseButton: 'Pulse Digests',
     bufferedHint: 'buffered',
     reviewDraft: 'Review & Edit',
     quickApprove: 'Approve',
     moveToDigest: 'To Digest',
     whyNow: 'Why now & verified facts',
-    preparedDraftLabel: 'Prepared draft / specification (edits feed capability learning)',
+    preparedDraftLabel: 'Prepared draft / specification',
     approveOriginal: 'Approve as-is',
     saveEditAndApprove: 'Save edits & approve',
     muteToggle: 'Mute or demote similar signals',
@@ -88,18 +72,9 @@ const COPY = {
     muteKeywordPlaceholder: 'Optional subject or sender filter',
     applyMuteRule: 'Apply filter rule',
     cancel: 'Close',
-    drawerTitle: 'Pulse Digests & Evolved Capabilities',
-    tabPulse: 'Pulse Digests',
-    tabRsi: 'Capabilities (RSI)',
+    drawerTitle: 'Pulse Digests',
     flushNow: 'Synthesize digest now',
     emptyPulse: 'No Pulse digests yet. Non-urgent signals stay quiet until scheduled windows.',
-    emptyRsi: 'No evolved capabilities yet. Edits and recovered runs synthesize candidates.',
-    statusAdopted: 'Adopted',
-    statusPending: 'Pending',
-    statusRolledBack: 'Rolled back',
-    statusRejected: 'Blocked',
-    adoptBtn: 'Adopt',
-    rollbackBtn: 'Rollback',
     resolvedToast: 'Action applied',
     discussBtn: 'Discuss',
     taskStartedNotice: 'Approved and started execution task',
@@ -123,7 +98,6 @@ export function ProactiveInboxCard({
   items,
   digests,
   bufferedCount,
-  rsiCandidates,
   metrics,
   loading,
   language,
@@ -132,7 +106,6 @@ export function ProactiveInboxCard({
   items: ProactiveItem[];
   digests: ProactiveItem[];
   bufferedCount: number;
-  rsiCandidates: RsiCapabilityCandidate[];
   metrics: ProactiveHubMetrics;
   loading: boolean;
   language: 'zh' | 'en';
@@ -145,7 +118,6 @@ export function ProactiveInboxCard({
   const [muteMode, setMuteMode] = useState<'drop' | 'digest_only'>('drop');
   const [muteFilter, setMuteFilter] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'pulse' | 'rsi'>('pulse');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [executedNotice, setExecutedNotice] = useState<{ taskId?: string; summary: string } | null>(null);
@@ -155,8 +127,7 @@ export function ProactiveInboxCard({
     visibleInboxItems.length > 0
     || bufferedCount > 0
     || digests.length > 0
-    || executedNotice !== null
-    || rsiCandidates.some((cand) => cand.status === 'adopted' || cand.status === 'inbox_pending');
+    || executedNotice !== null;
 
   if (loading && items.length === 0 && digests.length === 0) {
     return null;
@@ -295,20 +266,6 @@ export function ProactiveInboxCard({
     }
   };
 
-  const handleRsiAction = async (candidate: RsiCapabilityCandidate, kind: 'adopt' | 'rollback') => {
-    setBusyId(candidate.id);
-    setErrorMsg(null);
-    try {
-      if (kind === 'adopt') await adoptRsiCandidate(candidate.id);
-      else await rollbackRsiCandidate(candidate.id);
-      await onReload();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   return (
     <section
       className="min-w-0 rounded-xl bg-surface-panel"
@@ -389,12 +346,6 @@ export function ProactiveInboxCard({
                   {item.tier === 'tier_s_chat' ? (
                     <span className="rounded-md bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium text-fg">
                       {c.tierSBadge}
-                    </span>
-                  ) : null}
-                  {item.category === 'skill_candidate' ? (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent-fg">
-                      <Sparkles className="size-3" aria-hidden />
-                      {c.skillBadge}
                     </span>
                   ) : null}
                   <h3 className="truncate text-sm font-semibold text-fg">{item.title}</h3>
@@ -582,113 +533,47 @@ export function ProactiveInboxCard({
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Fixed-size Pulse Digest & RSI Capabilities Drawer Modal */}
+      {/* Fixed-size Pulse Digest Modal */}
       <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[80] bg-scrim" />
           <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[90] flex h-[min(38rem,calc(100dvh-1.5rem))] w-[min(44rem,calc(100vw-1.5rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
             <div className="flex shrink-0 items-center justify-between gap-4 border-b border-edge px-5 py-4">
               <Dialog.Title className="text-base font-semibold text-fg">{c.drawerTitle}</Dialog.Title>
-              <Dialog.Close asChild>
-                <Button variant="ghost" className="-mr-2 size-8 rounded-lg p-0" aria-label={c.cancel}>
-                  <X className="size-4" aria-hidden />
-                </Button>
-              </Dialog.Close>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2 border-b border-edge px-5 py-2.5">
-              <Button
-                variant={drawerTab === 'pulse' ? 'tonal' : 'ghost'}
-                className="h-8 rounded-lg px-3 text-xs"
-                onClick={() => setDrawerTab('pulse')}
-              >
-                {c.tabPulse}
-              </Button>
-              <Button
-                variant={drawerTab === 'rsi' ? 'tonal' : 'ghost'}
-                className="h-8 rounded-lg px-3 text-xs"
-                onClick={() => setDrawerTab('rsi')}
-              >
-                {c.tabRsi}
-              </Button>
-              {drawerTab === 'pulse' && bufferedCount > 0 ? (
-                <Button
-                  variant="primary"
-                  className="ml-auto h-8 rounded-lg px-3 text-xs"
-                  disabled={busyId !== null}
-                  onClick={() => void handleFlushDigest()}
-                >
-                  {c.flushNow} ({bufferedCount})
-                </Button>
-              ) : null}
+              <div className="flex items-center gap-2">
+                {bufferedCount > 0 ? (
+                  <Button
+                    variant="primary"
+                    className="h-8 rounded-lg px-3 text-xs"
+                    disabled={busyId !== null}
+                    onClick={() => void handleFlushDigest()}
+                  >
+                    {c.flushNow} ({bufferedCount})
+                  </Button>
+                ) : null}
+                <Dialog.Close asChild>
+                  <Button variant="ghost" className="-mr-2 size-8 rounded-lg p-0" aria-label={c.cancel}>
+                    <X className="size-4" aria-hidden />
+                  </Button>
+                </Dialog.Close>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
-              {drawerTab === 'pulse' ? (
-                digests.length > 0 ? (
-                  digests.map((digest) => (
-                    <article key={digest.id} className="space-y-2 rounded-lg border border-edge bg-surface-panel p-3.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-fg">{digest.title}</h3>
-                        <span className="text-xs text-fg-muted">
-                          {formatMediumDateTime(digest.createdAt, language)}
-                        </span>
-                      </div>
-                      <p className="whitespace-pre-line text-xs leading-5 text-fg-muted">{digest.summary}</p>
-                    </article>
-                  ))
-                ) : (
-                  <p className="py-8 text-center text-sm text-fg-muted">{c.emptyPulse}</p>
-                )
-              ) : rsiCandidates.length > 0 ? (
-                rsiCandidates.map((cand) => (
-                  <article key={cand.id} className="space-y-2 rounded-lg border border-edge bg-surface-panel p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="rounded-md bg-surface-inset px-2 py-0.5 font-mono text-xs text-fg">
-                          {cand.artifactKind}:{cand.targetId}
-                          {cand.adoptedVersion ? ` v${cand.adoptedVersion}` : ''}
-                        </span>
-                        <span className="text-xs text-fg-muted">
-                          {cand.status === 'adopted'
-                            ? c.statusAdopted
-                            : cand.status === 'rolled_back'
-                              ? c.statusRolledBack
-                              : cand.status === 'rejected'
-                                ? c.statusRejected
-                                : c.statusPending}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {cand.status === 'inbox_pending' || cand.status === 'staged' ? (
-                          <Button
-                            variant="primary"
-                            className="h-7 rounded-lg px-2.5 text-xs"
-                            disabled={busyId !== null}
-                            onClick={() => void handleRsiAction(cand, 'adopt')}
-                          >
-                            {c.adoptBtn}
-                          </Button>
-                        ) : null}
-                        {cand.status === 'adopted' ? (
-                          <Button
-                            variant="secondary"
-                            className="h-7 gap-1 rounded-lg px-2.5 text-xs"
-                            disabled={busyId !== null}
-                            onClick={() => void handleRsiAction(cand, 'rollback')}
-                          >
-                            <RotateCcw className="size-3" aria-hidden />
-                            {c.rollbackBtn}
-                          </Button>
-                        ) : null}
-                      </div>
+              {digests.length > 0 ? (
+                digests.map((digest) => (
+                  <article key={digest.id} className="space-y-2 rounded-lg border border-edge bg-surface-panel p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-fg">{digest.title}</h3>
+                      <span className="text-xs text-fg-muted">
+                        {formatMediumDateTime(digest.createdAt, language)}
+                      </span>
                     </div>
-                    <p className="text-xs leading-5 text-fg">{cand.simRationale.whyChanged}</p>
-                    <p className="text-xs text-fg-muted">{cand.simRationale.problemPattern}</p>
+                    <p className="whitespace-pre-line text-xs leading-5 text-fg-muted">{digest.summary}</p>
                   </article>
                 ))
               ) : (
-                <p className="py-8 text-center text-sm text-fg-muted">{c.emptyRsi}</p>
+                <p className="py-8 text-center text-sm text-fg-muted">{c.emptyPulse}</p>
               )}
             </div>
           </Dialog.Content>

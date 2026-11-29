@@ -23,8 +23,6 @@ import {
   reconcileProactivePulseAutomations,
   WebWatchSignalProducer,
 } from '../proactive-hub/index.js';
-import { RsiCapabilityService } from '../rsi/index.js';
-import { onRsiQualityAlert } from '../rsi/telemetry.js';
 import { flushTracing } from '../observability/runtime.js';
 import { patchSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
@@ -479,7 +477,6 @@ export class GatewayService {
   private connectorLearningCoordinator: ConnectorLearningCoordinator | null = null;
   private connectedKnowledgeCoordinator: ConnectedKnowledgeCoordinator | null = null;
   private stopSessionTranscriptAutomationEvents: (() => void) | null = null;
-  private stopRsiQualityAlerts?: () => void;
   private stopTaskResultQueued: (() => void) | null = null;
   private stopRealtimeLogBridge: (() => void) | null = null;
 
@@ -1183,22 +1180,6 @@ export class GatewayService {
     },
   });
 
-  private readonly rsiCapability = new RsiCapabilityService({
-    getConfig: () => this.config,
-    resolveWorkspacePath: () => this.workspacePath,
-    onPublishEvent: (type, payload) => {
-      if ((type === 'rsi.candidate.adopted' || type === 'rsi.candidate.rolled_back')
-        && (payload as { artifactKind?: string }).artifactKind === 'skill') {
-        try {
-          this._agentService?.refreshSkillsAfterDiskChange();
-        } catch (err) {
-          log.warn({ err, phase: 'rsi_skill_refresh' }, 'Could not refresh skills after RSI change');
-        }
-      }
-      this.emit(type, payload);
-    },
-  });
-
   private readonly proactiveHub = new ProactiveHubService({
     getConfig: () => this.config,
     isConversationAvailable: conversationId => !this.stopping && !this.agentRunner.hasActiveRun(conversationId)
@@ -1221,9 +1202,6 @@ export class GatewayService {
       signal,
       config: this.config,
     }),
-    adoptRsiCandidate: (ownerId, candidateId) => {
-      this.rsiCapability.adoptCandidate(ownerId, candidateId);
-    },
     executeApprovedAction: async (item, resolution) => {
       const personal = getPersonalAgent(item.ownerId);
       const agentId = personal?.agentId ?? getDefaultAgentId();
@@ -1286,9 +1264,6 @@ export class GatewayService {
         summary: created.model.task.title,
         executedAt: Date.now(),
       };
-    },
-    onItemResolved: async item => {
-      await this.rsiCapability.handleProactiveItemResolved(item);
     },
   });
 
@@ -2017,9 +1992,6 @@ export class GatewayService {
       onReliabilityAttention: (input) => this.emit('automation.attention.required', input),
     });
     this.startSessionTranscriptEventIngestion();
-    this.stopRsiQualityAlerts?.();
-    this.stopRsiQualityAlerts = onRsiQualityAlert(itemId => this.emit('proactive.inbox.updated', { itemId, state: 'ready' }));
-
 
     this.sessionIndex.on('sessionUpdated', (data: { key: string; name?: string; tags?: string[] }) => {
       this.emit('session.updated', { key: data.key, name: data.name, tags: data.tags });
@@ -2328,8 +2300,6 @@ export class GatewayService {
     await this.automationService.stop();
     this.stopSessionTranscriptAutomationEvents?.();
     this.stopSessionTranscriptAutomationEvents = null;
-    this.stopRsiQualityAlerts?.();
-    this.stopRsiQualityAlerts = undefined;
     this.stopTaskResultQueued?.();
     this.stopTaskResultQueued = null;
 
@@ -2717,12 +2687,6 @@ export class GatewayService {
       });
       this.personalProactivity.tick();
       this.proactiveHub.tick();
-      void this.rsiCapability.scanRecoveredTaskFailures().catch(err => {
-        log.debug({ err, phase: 'rsi_recovered_scan' }, 'Deferred RSI recovered-failure scan');
-      });
-      void this.rsiCapability.scanRepeatedPatterns().catch(err => {
-        log.debug({ err, phase: 'rsi_pattern_scan' }, 'Deferred RSI repeated-pattern scan');
-      });
       return { summary: 'Personal attention and proactive hub checks queued' };
     }
     if (input.capability === 'proactive.pulse.flush') {
@@ -2775,10 +2739,6 @@ export class GatewayService {
 
   get matterInvestigatorInstance(): MatterInvestigatorService {
     return this.matterInvestigator;
-  }
-
-  get rsiCapabilityInstance(): RsiCapabilityService {
-    return this.rsiCapability;
   }
 
   /** Process a message directly through the agent (for CLI mode). */

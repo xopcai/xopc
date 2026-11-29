@@ -135,8 +135,7 @@ export type SkillOriginId =
   | 'agents-workspace'
   | 'custom-global'
   | 'xopc-global'
-  | 'xopc-workspace'
-  | 'rsi-project';
+  | 'xopc-workspace';
 
 export interface SkillSourceDescriptor {
   id: SkillOriginId;

@@ -13,7 +13,7 @@ import { getTaskNotificationPreference, isTaskNotificationPreference, setTaskNot
 import { TaskAllocationRepository } from '../../tasks/task-allocation-repository.js';
 import { isPersonalConversation } from '../../personal-agent/repository.js';
 import { resolveExactConnectionCandidate } from '../../connectors/connection-candidates.js';
-import type { XopcUseToolDeps } from './xopc-use-tool.js';
+import type { XopcUseToolDeps } from './xopc-use-shared.js';
 
 export const PersonalRequestTimeRangeSchema = Type.Object({
   from: Type.String(), to: Type.String(), timezone: Type.String(), expression: Type.String(),
@@ -22,14 +22,18 @@ export const PersonalRequestTimeRangeSchema = Type.Object({
 const CapabilitySchema = Type.Object({ query: Type.String({ minLength: 1, maxLength: 500 }), accountId: Type.Optional(Type.String()) });
 const RequestSchema = Type.Object({
   command: Type.Literal('submit'),
-  notificationPreference: Type.Optional(Type.Union(TASK_NOTIFICATION_PREFERENCES.map(value => Type.Literal(value)), {
+  notificationPreference: Type.Optional(Type.Unsafe<(typeof TASK_NOTIFICATION_PREFERENCES)[number]>(Type.String({
+    enum: [...TASK_NOTIFICATION_PREFERENCES],
     description: 'Only for explicit user preferences. final_only suppresses progress; updates enables meaningful milestones; default restores normal behavior.',
-  })),
+  }))),
   dueAt: Type.Optional(Type.Integer({ minimum: 0, description: 'User-provided deadline in epoch milliseconds, only on submit.' })),
   connectorId: Type.String({ minLength: 1, description: 'Exact app name (e.g. Gmail, Outlook, Google Drive) or connector ID from personal_capability.' }),
   accountId: Type.Optional(Type.String()),
   description: Type.String({ minLength: 1, maxLength: 16000, description: 'Complete task brief preserving all user requirements, stages, inputs, outputs and constraints. Do not replace exact specifications with a short objective or a reference to an unspecified process.' }),
-  acceptancePolicy: Type.Optional(Type.Union([Type.Literal('verified_auto'), Type.Literal('manual')], { description: 'Default automatic verification and completion. Use manual only for an explicit user requirement for human acceptance.' })),
+  acceptancePolicy: Type.Optional(Type.Unsafe<'verified_auto' | 'manual'>(Type.String({
+    enum: ['verified_auto', 'manual'],
+    description: 'Default automatic verification and completion. Use manual only for an explicit user requirement for human acceptance.',
+  }))),
   objective: Type.String({ minLength: 1, maxLength: 4000 }),
   idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   timeRange: Type.Optional(PersonalRequestTimeRangeSchema),

@@ -3,7 +3,6 @@ import { Type } from '@sinclair/typebox';
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core';
 
 import { resolveStateDir } from '../../config/paths.js';
-import { emitCapabilitySkillRead } from '../../infra/capability-telemetry-hooks.js';
 import { createSkillConfigManager, isSkillEnabled, resolveSkillConfig } from '../skills/config.js';
 import { resolveSkillReadablePath } from '../skills/skill-view-path.js';
 import type { SkillManager } from '../skills/skill-manager.js';
@@ -256,9 +255,6 @@ export function createSkillViewTool(deps: SkillsToolsDeps): AgentTool {
           outputText += `\n\n[skill env passthrough] Registered ${envNames.length} declared variable name(s) for this session; ${setNow} are currently defined in the process (values are never shown).`;
         }
 
-        if (truncation.content.trim() && !truncation.firstLineExceedsLimit) {
-          emitCapabilitySkillRead(skill.name, resolved.absolutePath, raw);
-        }
         return { content: [{ type: 'text', text: outputText }], details: {} };
       } catch (e) {
         return {

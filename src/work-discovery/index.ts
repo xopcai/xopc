@@ -7,7 +7,4 @@ export * from './service.js';
 export * from './source-repository.js';
 export * from './investigation-repository.js';
 export * from './investigator.js';
-export * from './incremental.js';
-export * from './incremental-repository.js';
-export * from './evaluation.js';
 export * from './thread-service.js';

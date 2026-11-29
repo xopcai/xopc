@@ -8,7 +8,7 @@ export type ProactiveScopeType = z.infer<typeof ProactiveScopeTypeSchema>;
 export const ProactiveRouteHintSchema = z.enum(['drop', 'digest_only', 'triage', 'force_scout']);
 export type ProactiveRouteHint = z.infer<typeof ProactiveRouteHintSchema>;
 
-export const ProactiveAuthoritySchema = z.enum(['system_default', 'user_explicit', 'rsi_adopted']);
+export const ProactiveAuthoritySchema = z.enum(['system_default', 'user_explicit']);
 export type ProactiveAuthority = z.infer<typeof ProactiveAuthoritySchema>;
 
 export const ProactiveTierSchema = z.enum(['tier_s_chat', 'tier_a_inbox', 'tier_b_digest', 'tier_c_silent']);
@@ -19,7 +19,6 @@ export const ProactiveCategorySchema = z.enum([
   'prepared_draft',
   'meeting_prep',
   'folder_insight',
-  'skill_candidate',
   'pulse_digest',
   'info',
 ]);
@@ -118,7 +117,7 @@ export interface ProactiveTriageScore {
 }
 
 export interface ProactiveProposedAction {
-  kind: 'approve_draft' | 'create_task' | 'adopt_rsi_candidate' | 'acknowledge';
+  kind: 'approve_draft' | 'create_task' | 'acknowledge';
   safetyMode: 'ask_before_apply';
   label: string;
   targetRef?: string;
@@ -178,9 +177,8 @@ export const ProactiveItemResolutionSchema = z.discriminatedUnion('action', [
 export type ProactiveItemResolutionInput = z.infer<typeof ProactiveItemResolutionSchema>;
 
 export interface ProactiveExecutedActionReceipt {
-  kind: 'create_task' | 'approve_draft' | 'adopt_rsi_candidate';
+  kind: 'create_task' | 'approve_draft';
   taskId?: string;
-  candidateId?: string;
   summary: string;
   executedAt: number;
 }

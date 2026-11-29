@@ -7,7 +7,6 @@ export type ProactiveCategory =
   | 'prepared_draft'
   | 'meeting_prep'
   | 'folder_insight'
-  | 'skill_candidate'
   | 'pulse_digest'
   | 'info';
 
@@ -22,7 +21,7 @@ export type ProactiveItemState =
   | 'expired';
 
 export interface ProactiveProposedAction {
-  kind: 'approve_draft' | 'create_task' | 'adopt_rsi_candidate' | 'acknowledge';
+  kind: 'approve_draft' | 'create_task' | 'acknowledge';
   safetyMode: 'ask_before_apply';
   label: string;
   targetRef?: string;
@@ -37,9 +36,8 @@ export interface PreparedScoutPackage {
 }
 
 export interface ProactiveExecutedActionReceipt {
-  kind: 'create_task' | 'approve_draft' | 'adopt_rsi_candidate';
+  kind: 'create_task' | 'approve_draft';
   taskId?: string;
-  candidateId?: string;
   summary: string;
   executedAt: number;
 }
@@ -114,28 +112,6 @@ export type ProactiveResolutionRequest =
   | { action: 'snooze'; idempotencyKey: string; untilMs: number }
   | { action: 'mute_rule'; idempotencyKey: string; mode: 'drop' | 'digest_only'; senderOrSubjectFilter?: string };
 
-export interface RsiCapabilityCandidate {
-  id: string;
-  artifactKind: 'skill' | 'routine_method' | 'filter_rule';
-  targetId: string;
-  baseVersion?: number;
-  scopeType: 'project' | 'workspace' | 'agent' | 'global';
-  scopeId?: string;
-  triggerKind: 'recovered_failure' | 'human_edit_diff' | 'repeated_pattern' | 'triage_mute';
-  sourceRefs: string[];
-  simRationale: {
-    problemPattern: string;
-    whyChanged: string;
-    applicabilityConditions: string[];
-    negativeConstraints: string[];
-  };
-  verificationStatus: 'pending' | 'running' | 'passed' | 'failed';
-  status: 'staged' | 'inbox_pending' | 'adopted' | 'rejected' | 'rolled_back';
-  adoptedVersion?: number;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export async function fetchProactiveInbox(includeActed = false, limit = 20): Promise<{
   items: ProactiveItem[];
   metrics: ProactiveHubMetrics;
@@ -181,35 +157,4 @@ export async function flushProactiveDigest(windowLabel?: string): Promise<Proact
     },
   );
   return res.payload.digest;
-}
-
-export async function fetchRsiCandidates(limit = 20): Promise<RsiCapabilityCandidate[]> {
-  const res = await fetchJson<{ ok: true; payload: RsiCapabilityCandidate[] }>(
-    apiUrl(`/api/rsi/candidates?limit=${limit}`),
-  );
-  return res.payload;
-}
-
-export async function adoptRsiCandidate(candidateId: string): Promise<RsiCapabilityCandidate> {
-  const res = await fetchJson<{ ok: true; payload: RsiCapabilityCandidate }>(
-    apiUrl(`/api/rsi/candidates/${encodeURIComponent(candidateId)}/adopt`),
-    { method: 'POST' },
-  );
-  return res.payload;
-}
-
-export async function rejectRsiCandidate(candidateId: string): Promise<RsiCapabilityCandidate> {
-  const res = await fetchJson<{ ok: true; payload: RsiCapabilityCandidate }>(
-    apiUrl(`/api/rsi/candidates/${encodeURIComponent(candidateId)}/reject`),
-    { method: 'POST' },
-  );
-  return res.payload;
-}
-
-export async function rollbackRsiCandidate(candidateId: string): Promise<RsiCapabilityCandidate> {
-  const res = await fetchJson<{ ok: true; payload: RsiCapabilityCandidate }>(
-    apiUrl(`/api/rsi/candidates/${encodeURIComponent(candidateId)}/rollback`),
-    { method: 'POST' },
-  );
-  return res.payload;
 }

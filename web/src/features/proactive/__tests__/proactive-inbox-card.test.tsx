@@ -6,8 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const apiMocks = vi.hoisted(() => ({
   actOnProactiveItem: vi.fn(),
   flushProactiveDigest: vi.fn(),
-  adoptRsiCandidate: vi.fn(),
-  rollbackRsiCandidate: vi.fn(),
 }));
 
 vi.mock('../proactive-api', async (importOriginal) => {
@@ -16,13 +14,11 @@ vi.mock('../proactive-api', async (importOriginal) => {
     ...actual,
     actOnProactiveItem: apiMocks.actOnProactiveItem,
     flushProactiveDigest: apiMocks.flushProactiveDigest,
-    adoptRsiCandidate: apiMocks.adoptRsiCandidate,
-    rollbackRsiCandidate: apiMocks.rollbackRsiCandidate,
   };
 });
 
 import { ProactiveInboxCard } from '../proactive-inbox-card';
-import type { ProactiveHubMetrics, ProactiveItem, RsiCapabilityCandidate } from '../proactive-api';
+import type { ProactiveHubMetrics, ProactiveItem } from '../proactive-api';
 
 const METRICS: ProactiveHubMetrics = {
   activeSubscriptions: 9,
@@ -77,27 +73,7 @@ const SAMPLE_ITEM: ProactiveItem = {
   updatedAt: Date.now(),
 };
 
-const SAMPLE_RSI: RsiCapabilityCandidate = {
-  id: 'rsi-skill-1',
-  artifactKind: 'skill',
-  targetId: 'contract-reply-standard',
-  scopeType: 'workspace',
-  triggerKind: 'human_edit_diff',
-  sourceRefs: ['proactive_item:item-draft-1'],
-  simRationale: {
-    problemPattern: '合同回复缺少滞纳金保留声明',
-    whyChanged: '根据用户编辑差异补充法务边界条款',
-    applicabilityConditions: ['商务合同账期确认'],
-    negativeConstraints: ['不适用于日常内部沟通'],
-  },
-  verificationStatus: 'passed',
-  status: 'adopted',
-  adoptedVersion: 1,
-  createdAt: Date.now(),
-  updatedAt: Date.now(),
-};
-
-describe('ProactiveInboxCard inline draft editing, Pulse digest flush, and RSI rollback', () => {
+describe('ProactiveInboxCard inline draft editing and Pulse digest flush', () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   const reload = vi.fn(async () => {});
@@ -115,7 +91,7 @@ describe('ProactiveInboxCard inline draft editing, Pulse digest flush, and RSI r
     container.remove();
   });
 
-  it('opens the fixed-size review modal, submits edit_and_approve when draft changes, shows executed task receipt, and manages Pulse + RSI rollback', async () => {
+  it('opens the fixed-size review modal, submits edit_and_approve when draft changes, shows executed task receipt, and flushes Pulse digests', async () => {
     apiMocks.actOnProactiveItem.mockResolvedValue({
       ...SAMPLE_ITEM,
       state: 'acted',
@@ -137,7 +113,6 @@ describe('ProactiveInboxCard inline draft editing, Pulse digest flush, and RSI r
       category: 'pulse_digest',
       title: '脉冲简报（共 2 项动态）',
     });
-    apiMocks.rollbackRsiCandidate.mockResolvedValue({ ...SAMPLE_RSI, status: 'rolled_back' });
 
     await act(async () => {
       root.render(
@@ -145,7 +120,6 @@ describe('ProactiveInboxCard inline draft editing, Pulse digest flush, and RSI r
           items={[SAMPLE_ITEM]}
           digests={[]}
           bufferedCount={2}
-          rsiCandidates={[SAMPLE_RSI]}
           metrics={METRICS}
           loading={false}
           language="zh"
@@ -190,21 +164,13 @@ describe('ProactiveInboxCard inline draft editing, Pulse digest flush, and RSI r
     expect(container.textContent).toContain('已批准并启动执行任务');
     expect(container.querySelector('a[href="#/tasks/task-created-1"]')).toBeTruthy();
 
-    // Open Pulse & RSI drawer -> flush digest + rollback RSI skill
-    const pulseBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('脉冲简报与能力库'))!;
+    // Open Pulse drawer -> flush digest
+    const pulseBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('早晚脉冲简报'))!;
     await act(async () => pulseBtn.click());
 
     const drawer = document.querySelector<HTMLDivElement>('[role="dialog"]')!;
     const flushBtn = [...drawer.querySelectorAll('button')].find(b => b.textContent?.includes('立即合成当期简报'))!;
     await act(async () => flushBtn.click());
     expect(apiMocks.flushProactiveDigest).toHaveBeenCalledTimes(1);
-
-    const rsiTabBtn = [...drawer.querySelectorAll('button')].find(b => b.textContent?.includes('已沉淀能力 (RSI)'))!;
-    await act(async () => rsiTabBtn.click());
-    expect(drawer.textContent).toContain('skill:contract-reply-standard v1');
-
-    const rollbackBtn = [...drawer.querySelectorAll('button')].find(b => b.textContent?.includes('一键回滚'))!;
-    await act(async () => rollbackBtn.click());
-    expect(apiMocks.rollbackRsiCandidate).toHaveBeenCalledWith('rsi-skill-1');
   });
 });

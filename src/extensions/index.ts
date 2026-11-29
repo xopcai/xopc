@@ -30,13 +30,6 @@ export {
   collectConfiguredChannelIds,
   collectConfiguredProviderIds,
 } from './activation-context.js';
-export {
-  listOnboardProviders,
-  listOnboardChannels,
-  resolveProviderForModel,
-  type OnboardProviderInfo,
-  type OnboardChannelInfo,
-} from './onboard-helpers.js';
 export { normalizeExtensionManifest } from './normalize-manifest.js';
 export {
   buildExtensionMetadataSnapshot,

@@ -59,12 +59,6 @@ import { createLogger } from '../utils/logger.js';
 import { analyzeUnderstandingSources, analyzeWorkContext, workDiscoveryResultMarkdown } from './analyzer.js';
 import { resolveWorkDiscoveryModelRef } from './model-target.js';
 import { discoverRecentDocumentClues, discoverWorkCandidates } from './candidate-discovery.js';
-import { workDiscoveryFingerprintsEqual } from './incremental.js';
-import {
-  findActiveWorkDiscoverySourceRefresh,
-  recordWorkDiscoverySourceRefresh,
-  updateWorkDiscoverySourceRefreshForRun,
-} from './incremental-repository.js';
 import {
   appendWorkUnderstandingEvidence,
   getWorkUnderstandingInvestigationForRun,
@@ -87,7 +81,6 @@ import {
 import {
   getWorkDiscoveryDirectorySource,
   listWorkDiscoveryDirectorySources,
-  revokeWorkDiscoveryDirectorySource,
   upsertWorkDiscoveryDirectorySource,
 } from './source-repository.js';
 import {
@@ -617,70 +610,6 @@ export class WorkDiscoveryService {
       fingerprint: preview.fingerprint,
       processingPolicy: target.remoteModel ? processingPolicy : 'local_only',
     });
-  }
-
-  async checkDirectorySources() {
-    const checks = [];
-    for (const source of listWorkDiscoveryDirectorySources()) {
-      try {
-        const preview = await previewWorkDiscoveryRoot(source.rootPath);
-        checks.push(recordWorkDiscoverySourceRefresh({
-          sourceId: source.id,
-          changed: !workDiscoveryFingerprintsEqual(source.fingerprint, preview.fingerprint),
-          previousFingerprint: source.fingerprint,
-          currentFingerprint: preview.fingerprint,
-        }));
-      } catch (error) {
-        log.warn({ err: error, sourceId: source.id, path: source.rootPath }, 'Work source change check failed');
-      }
-    }
-    return checks;
-  }
-
-  async refreshDirectorySourceIfChanged(input: { id: string; idempotencyKey: string }) {
-    const source = getWorkDiscoveryDirectorySource(input.id);
-    if (!source || source.status !== 'active') throw new Error('Approved work folder not found');
-    const preview = await previewWorkDiscoveryRoot(source.rootPath);
-    const changed = !workDiscoveryFingerprintsEqual(source.fingerprint, preview.fingerprint);
-    if (!changed) {
-      return {
-        changed: false,
-        refresh: recordWorkDiscoverySourceRefresh({
-          sourceId: source.id,
-          changed: false,
-          previousFingerprint: source.fingerprint,
-          currentFingerprint: preview.fingerprint,
-        }),
-      };
-    }
-    const activeRefresh = findActiveWorkDiscoverySourceRefresh(source.id, preview.fingerprint);
-    const activeRun = activeRefresh?.discoveryRunId
-      ? getWorkDiscoveryRun(activeRefresh.discoveryRunId)
-      : null;
-    if (activeRefresh && activeRun) {
-      return { changed: true, reused: true, refresh: activeRefresh, run: activeRun };
-    }
-    const run = await this.startRun({
-      rootPath: preview.canonicalRootPath,
-      source: 'manual_selected_directory',
-      idempotencyKey: input.idempotencyKey,
-    });
-    return {
-      changed: true,
-      run,
-      refresh: recordWorkDiscoverySourceRefresh({
-        sourceId: source.id,
-        changed: true,
-        previousFingerprint: source.fingerprint,
-        currentFingerprint: preview.fingerprint,
-        status: 'queued',
-        discoveryRunId: run.id,
-      }),
-    };
-  }
-
-  revokeDirectorySource(id: string) {
-    return revokeWorkDiscoveryDirectorySource(id);
   }
 
   async previewLocalUnderstandingSources(customNoteDirectories?: string[]) {
@@ -1753,7 +1682,6 @@ export class WorkDiscoveryService {
         result,
         completedAt: Date.now(),
       })!;
-      updateWorkDiscoverySourceRefreshForRun(run.id, 'completed');
       this.activity.record({
         type: 'work_discovery.completed',
         primaryObject: { kind: 'project', id: run.projectId, title: project?.name },
@@ -1789,7 +1717,6 @@ export class WorkDiscoveryService {
         errorMessage: message,
         ...(canceled ? { canceledAt: Date.now() } : { completedAt: Date.now() }),
       });
-      updateWorkDiscoverySourceRefreshForRun(run.id, 'failed');
       if (current && (current.mode !== 'background' || canceled || (current.attempts ?? 0) >= 2)) this.publish(current);
       this.activity.record({
         type: canceled ? 'work_discovery.canceled' : 'work_discovery.failed',
