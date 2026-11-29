@@ -537,13 +537,20 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       dispatchTaskRuns: vi.fn(),
     });
     const created = await tool.execute('reply-create', {
-      command: 'create',
-      agentId: 'analyst',
+      command: 'submit',
+      requirements: { requestedAgentId: 'analyst' },
       objective: '总结报告',
       description: '汇总三个季度核心指标。',
     });
     const taskId = parseToolJson<{ task: { id: string } }>(created).task.id;
     createdTaskIds.push(taskId);
+    await new TaskAllocationDispatcher({
+      context: () => ({
+        ownAgentId: ownerAgentId,
+        getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
+      }),
+      wake: vi.fn(),
+    }).drain();
     const run = new TaskRunRepository().getActiveRoot(taskId)!;
     const worker = createConversation({ agentId: 'analyst' }, '/tmp');
     new TaskConversationRepository().activateExecutionSession({

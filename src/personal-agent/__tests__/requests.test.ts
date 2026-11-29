@@ -338,7 +338,7 @@ describe('Personal connected-app requests', () => {
   it('automatically resumes after OAuth polling, immediately shows feedback and dispatches the worker', async () => {
     const request = submit();
     const requestTool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId });
-    const preference = await requestTool.execute('request-preference', { command: 'notifications',
+    const preference = await requestTool.execute('request-preference', { command: 'follow_up',
       requestId: request.requestId, notificationPreference: 'final_only' });
     expect(JSON.parse(preference.content[0].text)).toMatchObject({ state: 'waiting_connection', notificationPreference: 'final_only' });
     const config = ConfigSchema.parse({ connectors: { instances: { 'composio-gmail': {
@@ -364,7 +364,7 @@ describe('Personal connected-app requests', () => {
     const resumed = getPersonalRequest(request.requestId)!;
     expect(resumed.state).toBe('queued');
     expect(getTaskNotificationPreference(resumed.taskId!, conversationId)).toBe('final_only');
-    await requestTool.execute('request-preference-reset', { command: 'notifications',
+    await requestTool.execute('request-preference-reset', { command: 'follow_up',
       requestId: request.requestId, notificationPreference: 'default' });
     expect(getTaskNotificationPreference(resumed.taskId!, conversationId)).toBe('default');
     expect(recovery.snapshot(conversationId).wait).toBeNull();
@@ -491,7 +491,7 @@ describe('Personal connected-app requests', () => {
       expect(response.status).toBe(200);
       const fromCard = await response.json();
       expect(fromCard).toMatchObject({ taskId: request.taskId, requestId: request.requestId, status: 'queued' });
-      const fromChat = await tool.execute('retry-chat', { command: 'retry', taskId: request.taskId });
+      const fromChat = await tool.execute('retry-chat', { command: 'follow_up', taskId: request.taskId, retry: true });
       expect(JSON.parse(fromChat.content[0].text)).toEqual(fromCard);
       const rerun = runs.require(fromCard.runId);
       expect(rerun).toMatchObject({ taskId: request.taskId, retryOfRunId: original.id, executorRef: original.executorRef });
@@ -567,7 +567,7 @@ describe('Personal connected-app requests', () => {
       claimNextSessionInput(conversationId, 'retry-auth-turn');
       const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId,
         retryTask: input => retryTask(input, { connectionRecovery: recovery, wake: vi.fn() }) });
-      const result = await tool.execute('recheck-auth', { command: 'retry', requestId: request.requestId });
+      const result = await tool.execute('recheck-auth', { command: 'follow_up', requestId: request.requestId, retry: true });
       expect(JSON.parse(result.content[0].text)).toMatchObject({ taskId: request.taskId, runId: pending.runId,
         status: 'waiting_connection', connectionPhase: 'queued' });
       finishSessionInputRun(conversationId, 'retry-auth-turn', 'completed');
@@ -602,7 +602,7 @@ describe('Personal connected-app requests', () => {
     claimNextSessionInput(conversationId, 'retry-news-turn');
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId,
       retryTask: input => retryTask(input, { connectionRecovery: { act: vi.fn(), snapshot: vi.fn() }, wake: vi.fn() }) });
-    const result = JSON.parse((await tool.execute('retry-news-tool', { command: 'retry', taskId: task.id })).content[0].text);
+    const result = JSON.parse((await tool.execute('retry-news-tool', { command: 'follow_up', taskId: task.id, retry: true })).content[0].text);
     if (capability === 'execute_code') {
       expect(result).toMatchObject({ status: 'not_retryable', reason: 'read_scope_unverified' });
       expect(runs.listByTask(task.id)).toHaveLength(1);
@@ -1108,7 +1108,7 @@ describe('Personal connected-app requests', () => {
     expect(decide).not.toHaveBeenCalled();
     const snapshot = JSON.parse((await personal.execute('read', { command: 'get', requestId: request.requestId })).content[0].text);
     expect(snapshot.waits[0].condition.collaborationEntryId).toBe(question.id);
-    const answer = { command: 'answer', requestId: request.requestId, questionId: question.id,
+    const answer = { command: 'follow_up' as const, requestId: request.requestId,
       instruction: 'Work report', idempotencyKey: 'owner-answer' };
     await personal.execute('answer', answer); await personal.execute('answer-replay', answer);
     expect(board.coordination(request.taskId!).filter(entry => entry.kind === 'answer')).toHaveLength(1);
@@ -1117,7 +1117,7 @@ describe('Personal connected-app requests', () => {
     expect(runs.listActiveWaits(request.taskId!)).toHaveLength(0);
     expect(runs.getActiveRoot(request.taskId!)?.id).toBe(runId);
     await executor.execute('ack-answer', { command: 'post', kind: 'ack', causationId: answerEntry.id, body: 'Use Work report', idempotencyKey: 'ack-answer' });
-    await personal.execute('instruct', { command: 'instruct', requestId: request.requestId,
+    await personal.execute('instruct', { command: 'follow_up', requestId: request.requestId,
       instruction: 'Only show urgent messages. Do not change accounts.', idempotencyKey: 'owner-change' });
     const instruction = board.latest(request.taskId!)!;
     const submitDelivery = vi.fn(async () => true);
@@ -1141,9 +1141,9 @@ describe('Personal connected-app requests', () => {
     upsertConnectorConnection({ ...account, status: 'expired' });
     const waiting = requirePersonalWorkerConnection(chat.key);
     const personal = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId });
-    await personal.execute('answer', { command: 'answer', requestId: request.requestId, questionId: question.id,
+    await personal.execute('answer', { command: 'follow_up', requestId: request.requestId,
       instruction: 'Work label; this text does not reconnect', idempotencyKey: 'label-answer' });
-    await personal.execute('instruct', { command: 'instruct', requestId: request.requestId,
+    await personal.execute('instruct', { command: 'follow_up', requestId: request.requestId,
       instruction: 'Only urgent items', idempotencyKey: 'urgent-instruction' });
     await new TaskCollaborationDelivery().drain(vi.fn(async () => true));
     const runs = new TaskRunRepository();
@@ -1181,10 +1181,10 @@ describe('Personal connected-app requests', () => {
     const { request, worker: chat } = worker();
     const personal = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId });
     const range = { from: '2026-10-07T00:00:00+08:00', to: '2026-10-08T00:00:00+08:00', timezone: 'Asia/Shanghai', expression: 'Only October 7' };
-    await expect(personal.execute('bad-range', { command: 'instruct', requestId: request.requestId, instruction: 'Change range',
+    await expect(personal.execute('bad-range', { command: 'follow_up', requestId: request.requestId, instruction: 'Change range',
       timeRange: { ...range, from: range.to } })).rejects.toThrow('valid absolute time range');
     expect(new TaskCollaborationRepository().coordination(request.taskId!)).toHaveLength(0);
-    await personal.execute('range', { command: 'instruct', taskId: request.taskId, instruction: 'Only October 7', timeRange: range });
+    await personal.execute('range', { command: 'follow_up', taskId: request.taskId, instruction: 'Only October 7', timeRange: range });
     expect(getPersonalRequest(request.requestId)?.parameters.timeRange).toEqual(range);
     expect(new TaskCollaborationRepository().latest(request.taskId!)?.body).toContain(range.from);
     await createPersonalRequestResultTool(() => chat.key).execute('latest-result', { summary: 'New range covered', items: [],
@@ -1218,7 +1218,7 @@ describe('Personal connected-app requests', () => {
     const coverage = { from: '2026-10-01T00:00:00+08:00', to: '2026-10-08T00:00:00+08:00', scannedCount: 2, partial: false };
     await publish.execute('initial', { summary: 'Old report', items: [], coverage });
     const personal = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => agentId });
-    await personal.execute('new-requirement', { command: 'instruct', requestId: request.requestId,
+    await personal.execute('new-requirement', { command: 'follow_up', requestId: request.requestId,
       instruction: 'Use new title and only urgent mail', idempotencyKey: 'latest-brief' });
     const board = new TaskCollaborationRepository();
     const instruction = board.latest(request.taskId!)!;
