@@ -34,6 +34,7 @@ import { TaskDeletionService } from '../../tasks/task-deletion-service.js';
 import { parseTaskConversationExcerpts, parseTaskHandoffReferences } from '../../tasks/task-handoff.js';
 import { hasUnlocalizedTaskText, resolveTaskLocale } from '../../tasks/task-language.js';
 import { isTaskNotificationPreference, taskNotificationContext } from '../../tasks/task-notification-preference.js';
+import { isTaskVisibility, taskVisibilityContext } from '../../tasks/task-visibility.js';
 import { TaskOriginRepository } from '../../tasks/task-origin-repository.js';
 import { TaskReadModelProjector } from '../../tasks/task-read-model-projector.js';
 import { resolveResponseLanguageForSession } from '../prompt/response-language.js';
@@ -337,6 +338,11 @@ export async function handleTask(
       || createMode !== 'allocate' || !originConversationId || !isPersonalConversation(originConversationId))) {
       return { ok: false, error: 'Notification preferences require a Personal Task submission' };
     }
+    const visibility = args.visibility;
+    if (visibility !== undefined && (!isTaskVisibility(visibility)
+      || createMode !== 'allocate' || !originConversationId || !isPersonalConversation(originConversationId))) {
+      return { ok: false, error: 'Task visibility requires a Personal Task submission' };
+    }
     const conversationExcerpts = parseTaskConversationExcerpts(originConversationId, args.conversationExcerpts, config);
     if (!conversationExcerpts) return { ok: false, error: 'Use exact visible passages and entry IDs from this conversation for selected excerpts' };
     const input = {
@@ -374,6 +380,8 @@ export async function handleTask(
         })),
         ...(originConversationId && isTaskNotificationPreference(notificationPreference)
           ? [taskNotificationContext(originConversationId, notificationPreference)] : []),
+        ...(originConversationId && visibility === 'ephemeral'
+          ? [taskVisibilityContext('ephemeral')] : []),
         ...conversationExcerpts.map(excerpt => ({
           targetKind: 'source' as const,
           targetId: `conversation-excerpt:${excerpt.entryId}`,

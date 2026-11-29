@@ -30,6 +30,7 @@ import { isChatReplyOutput } from './task-final-reply.js';
 import { savedExecutionRequirements } from './task-execution-capabilities.js';
 import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
 import { resolveTaskLocale } from './task-language.js';
+import { isEphemeralTask } from './task-visibility.js';
 import { loadTranscriptRowsForSession } from '../storage/sqlite/index.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, RECOVERY_READ_TOOLS, findUnconfirmedToolEffect, type UnconfirmedToolEffect } from '../agent/orchestration/turn-recovery.js';
 import { isTransientProviderErrorMessage } from '../providers/model-response.js';
@@ -130,7 +131,7 @@ export class TaskRunCoordinator {
         timeoutAt: Date.now() + (input.timeoutMs ?? 4 * 60 * 60 * 1000),
       }) ?? run;
     }
-    if (startingQueuedRun && run.status === 'running' && new TaskAllocationRepository().get(task.id)) {
+    if (startingQueuedRun && run.status === 'running' && new TaskAllocationRepository().get(task.id) && !isEphemeralTask(task.id)) {
       const executorAgentId = typeof run.executorRef.agentId === 'string'
         ? run.executorRef.agentId : task.delegateAgentId ?? input.context.agentId;
       const zh = resolveTaskLocale(task) === 'zh';

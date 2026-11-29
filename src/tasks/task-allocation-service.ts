@@ -28,6 +28,26 @@ import { taskJsonAcceptance } from './task-json-acceptance.js';
 import { getTaskHandoff, resolveTaskHandoffReferences } from './task-handoff.js';
 import { supersededTaskInstructionIds } from './task-research-result.js';
 import { assessTaskExecutor, taskExecutionRequirements, captureExecutionRequirements, type ExecutionCapability } from './task-execution-capabilities.js';
+import { isEphemeralTask } from './task-visibility.js';
+
+const SPECIALIST_CAPABILITIES = new Set<ExecutionCapability>(['execute_code', 'browser', 'generate_image']);
+
+/**
+ * Lightweight general tasks (no explicit domain/taskType/skills/connector and no specialist-only
+ * capabilities like code execution, browser automation, or image generation) can route directly
+ * to an eligible general executor without spending a Router LLM round-trip.
+ */
+export function canUseGeneralAllocationFastPath(
+  requirements: ReturnType<typeof normalizeSpecialistRequirements>,
+  needs: ReadonlyArray<{ capability: ExecutionCapability }>,
+): boolean {
+  if (requirements.requestedAgentId || requirements.connector) return false;
+  if (requirements.domain && requirements.domain !== 'general') return false;
+  if (requirements.taskType) return false;
+  if ((requirements.requiredSkills?.length ?? 0) > 0) return false;
+  if ((requirements.requiredTools?.length ?? 0) > 0) return false;
+  return !needs.some(need => SPECIALIST_CAPABILITIES.has(need.capability));
+}
 
 const log = createLogger('TaskAllocation');
 const DecisionSchema = z.discriminatedUnion('kind', [
@@ -286,7 +306,12 @@ export class TaskAllocationDispatcher {
     const routingCandidates = !requirements.requestedAgentId && nonCoordination.length > 0 ? nonCoordination : candidates;
     const hasDomainSpecialist = routingCandidates.some(candidate =>
       candidate.specialistProfile?.domains?.some(domain => domain !== 'general' && domain !== 'coordination'));
-    const deterministic = findDeterministicExecutor(routingCandidates, requirements, !this.deps.decide && !hasDomainSpecialist);
+    const allowGeneralFastPath = !this.deps.decide && (
+      !hasDomainSpecialist
+      || isEphemeralTask(task.id)
+      || canUseGeneralAllocationFastPath(requirements, needs)
+    );
+    const deterministic = findDeterministicExecutor(routingCandidates, requirements, allowGeneralFastPath);
     const getRegisteredTools = requirements.connector ? undefined : context.getAgentRegisteredToolNames;
     const decision = deterministic
       ? { kind: 'select' as const, agentId: deterministic.id, reason: requirements.requestedAgentId
