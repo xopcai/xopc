@@ -480,21 +480,21 @@ extension ProductStateTests {
     }
 
     @Test func conversationRowShowsSecondaryNameOnlyForNonDefaultAgents() {
-        let zh = Locale(identifier: "zh-Hans")
+        let locale = Locale(identifier: "zh-Hans")
         let defaultAgent = AgentSummary(id: "main", name: "Main", description: nil, language: nil, avatar: nil, isDefault: true)
         let expertAgent = AgentSummary(id: "architect", name: "架构专家", description: nil, language: nil, avatar: nil, isDefault: false)
 
         #expect(ConversationRowPresentation.secondaryAgentName(
-            agentID: "main", defaultAgentID: "main", agent: defaultAgent, locale: zh
+            agentID: "main", defaultAgentID: "main", agent: defaultAgent, locale: locale
         ) == nil)
         #expect(ConversationRowPresentation.secondaryAgentName(
-            agentID: "architect", defaultAgentID: "architect", agent: expertAgent, locale: zh
+            agentID: "architect", defaultAgentID: "architect", agent: expertAgent, locale: locale
         ) == nil)
         #expect(ConversationRowPresentation.secondaryAgentName(
-            agentID: "architect", defaultAgentID: "main", agent: expertAgent, locale: zh
+            agentID: "architect", defaultAgentID: "main", agent: expertAgent, locale: locale
         ) == "架构专家")
         #expect(ConversationRowPresentation.secondaryAgentName(
-            agentID: "", defaultAgentID: "main", agent: nil, locale: zh
+            agentID: "", defaultAgentID: "main", agent: nil, locale: locale
         ) == nil)
     }
 }
