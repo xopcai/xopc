@@ -40,6 +40,7 @@
     "selectionCount_other": "{{count}} 处选中内容",
     "selectedTextActionsAria": "选中文本操作",
     "addToChat": "添加到对话",
+    "copyFailed": "无法复制所选文本。",
     "askInSideChat": "侧边提问",
     "selectedText": "所选文本",
     "endedLabel": "已结束",

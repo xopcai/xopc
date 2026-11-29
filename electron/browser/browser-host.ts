@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { BrowserWindow, WebContentsView, dialog, session, type IpcMain, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, WebContentsView, dialog, nativeTheme, session, type IpcMain, type IpcMainInvokeEvent } from 'electron';
 
+import { getShellWindowBackground } from '../generated/shell-tokens.js';
+import { getElectronShellColorScheme } from '../ipc/system-settings-ipc.js';
 import { assertTrustedRenderer } from '../ipc/trusted-renderer.js';
 import { browserHttpUrl, clipBrowserBounds } from './url-policy.js';
 import type { BrowserBounds, EmbeddedBrowserEvent, EmbeddedBrowserState } from './types.js';
@@ -48,7 +50,7 @@ export class EmbeddedBrowserHost {
     });
     profile.setDevicePermissionHandler(() => false);
     const view = new WebContentsView({ webPreferences: { session: profile, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, webviewTag: false, navigateOnDragDrop: false } });
-    view.setBackgroundColor('#ffffff');
+    view.setBackgroundColor(getShellWindowBackground(getElectronShellColorScheme(), nativeTheme.shouldUseDarkColors));
     view.setVisible(false);
     const tab: Entry = { view, contents: view.webContents, state: { id: randomUUID(), workspaceTabId: input.workspaceTabId, scope: input.scope, url: '', title: 'Browser', loading: false, canGoBack: false, canGoForward: false } };
     this.tabs.set(tab.state.id, tab);

@@ -21,7 +21,7 @@ fun XopcTheme(
 ) {
   val preset = scheme.takeIf(AppearancePreference.schemes::contains) ?: "default"
   val palette = xopcPalette(preset, darkTheme)
-  val onAccent = if (palette.accent.luminance() > 0.179f) Color.Black else Color.White
+  val onAccent = palette.onAccent
   val colors = if (darkTheme) darkColorScheme(
     primary = palette.accent, onPrimary = onAccent,
     primaryContainer = palette.accentSoft, onPrimaryContainer = palette.foreground,
@@ -51,17 +51,13 @@ fun XopcTheme(
     error = palette.danger, onError = if (palette.danger.luminance() > 0.179f) Color.Black else Color.White,
     onSurfaceVariant = palette.secondary, outline = palette.border,
   )
-  val factor = when (preset) {
-    "emerald" -> 0.8f
-    "clay" -> 1.2f
-    else -> 1f
-  }
+  val factor = GeneratedDesignTokens.cornerScale(preset)
   val shapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp * factor),
-    small = RoundedCornerShape(12.dp * factor),
-    medium = RoundedCornerShape(16.dp * factor),
-    large = RoundedCornerShape(20.dp * factor),
-    extraLarge = RoundedCornerShape(28.dp * factor),
+    extraSmall = RoundedCornerShape(GeneratedDesignTokens.RadiusXs.dp * factor),
+    small = RoundedCornerShape(GeneratedDesignTokens.RadiusSm.dp * factor),
+    medium = RoundedCornerShape(GeneratedDesignTokens.RadiusMd.dp * factor),
+    large = RoundedCornerShape(GeneratedDesignTokens.RadiusLg.dp * factor),
+    extraLarge = RoundedCornerShape(GeneratedDesignTokens.RadiusComposer.dp * factor),
   )
   CompositionLocalProvider(
     LocalCornerScale provides factor,
@@ -99,9 +95,9 @@ internal data class AttentionColors(val fill: Color, val foreground: Color)
 internal val LocalAttentionColors = staticCompositionLocalOf { attentionColors(false) }
 
 private fun attentionColors(dark: Boolean): AttentionColors = if (dark) {
-  AttentionColors(Color(0xFF352C22), Color(0xFFFFBC63))
+  AttentionColors(GeneratedDesignTokens.WarningFillDark, GeneratedDesignTokens.WarningFgDark)
 } else {
-  AttentionColors(Color(0xFFFFF2D2), Color(0xFF734600))
+  AttentionColors(GeneratedDesignTokens.WarningFillLight, GeneratedDesignTokens.WarningFgLight)
 }
 
 internal data class StatusColors(
@@ -117,17 +113,17 @@ internal val LocalStatusColors = staticCompositionLocalOf {
 
 private fun statusColors(dark: Boolean, @Suppress("UNUSED_PARAMETER") palette: XopcPalette): StatusColors = if (dark) {
   StatusColors(
-    success = Color(0xFF66D89A),
-    successSoft = Color(0xFF1A2F24),
-    dangerSoft = Color(0xFF382124),
-    scrim = Color(0x73000000),
+    success = GeneratedDesignTokens.SuccessDark,
+    successSoft = GeneratedDesignTokens.SuccessSoftDark,
+    dangerSoft = GeneratedDesignTokens.DangerSoftDark,
+    scrim = GeneratedDesignTokens.ScrimDark,
   )
 } else {
   StatusColors(
-    success = Color(0xFF176141),
-    successSoft = Color(0xFFE6F5EC),
-    dangerSoft = Color(0xFFFDECEC),
-    scrim = Color(0x66000000),
+    success = GeneratedDesignTokens.SuccessLight,
+    successSoft = GeneratedDesignTokens.SuccessSoftLight,
+    dangerSoft = GeneratedDesignTokens.DangerSoftLight,
+    scrim = GeneratedDesignTokens.ScrimLight,
   )
 }
 
@@ -184,26 +180,16 @@ private fun clarificationThemeColors(
   )
 }
 
-// Keep reply surfaces and chat actions in sync with HarmonyOS.
-private fun chatColors(scheme: String, dark: Boolean, palette: XopcPalette): ChatColors {
-  val assistant = if (dark) palette.input else palette.panel
-  val reaction = if (dark) palette.active else palette.panel
-  val onAction = if (dark) palette.surface else Color.White
-  return when (scheme to dark) {
-    "porcelain" to false -> ChatColors(assistant, Color(0xFFE9E0D5), Color(0xFFE8DED3),
-      Color(0xFF844633), onAction, reaction)
-    "porcelain" to true -> ChatColors(assistant, Color(0xFF4E392E), Color(0xFF302822),
-      Color(0xFFE4AE98), onAction, reaction)
-    "emerald" to false -> ChatColors(assistant, Color(0xFFE0EBE4), Color(0xFFDFEBE3),
-      Color(0xFF087446), onAction, reaction)
-    "emerald" to true -> ChatColors(assistant, Color(0xFF223D2F), Color(0xFF14221B),
-      Color(0xFF78DDB0), onAction, reaction)
-    "clay" to false -> ChatColors(assistant, Color(0xFFEBE5DB), Color(0xFFEAE1D3),
-      Color(0xFF705430), onAction, reaction)
-    "clay" to true -> ChatColors(assistant, Color(0xFF284540), Color(0xFF1A2B2A),
-      Color(0xFFFFB084), onAction, reaction)
-    "default" to true -> ChatColors(assistant, Color(0xFF2D394D), Color(0xFF222730),
-      Color(0xFFA8BCFF), onAction, reaction)
-    else -> ChatColors(assistant, Color(0xFFC7D5E7), palette.panel, palette.accent, onAction, reaction)
-  }
-}
+// Unified chat surfaces and actions sourced directly from GeneratedDesignTokens.
+private fun chatColors(
+  @Suppress("UNUSED_PARAMETER") scheme: String,
+  @Suppress("UNUSED_PARAMETER") dark: Boolean,
+  palette: XopcPalette,
+): ChatColors = ChatColors(
+  assistant = palette.chatAssistant,
+  user = palette.chatUser,
+  card = palette.chatCard,
+  action = palette.accentFg,
+  onAction = palette.onAccent,
+  reaction = palette.chatReaction,
+)

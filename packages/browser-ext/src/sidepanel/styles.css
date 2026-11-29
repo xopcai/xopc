@@ -1,69 +1,9 @@
+@import './tokens.generated.css';
+
 :root {
-  color-scheme: light dark;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-
-  /* Keep the extension aligned with the Gateway's default Calm Intelligence theme. */
-  --surface-base: #f7f8fa;
-  --surface-rail: #eef1f5;
-  --surface-panel: #ffffff;
-  --surface-overlay: #ffffff;
-  --surface-inset: #f1f3f6;
-  --surface-hover: #e8ecf1;
-  --surface-active: #dfe5ec;
-  --fg: #111111;
-  --fg-muted: #666666;
-  --fg-subtle: #999999;
-  --fg-disabled: #b8b8b8;
-  --edge-subtle: #f2f2f2;
-  --edge: #ececec;
-  --edge-strong: #d8dce8;
-  --accent: #3a6bff;
-  --accent-hover: #315ce6;
-  --accent-soft: #eef3ff;
-  --accent-fg: #2f5ef6;
-  --success: #2ccb7f;
-  --success-soft: #e7fbf1;
-  --danger: #ff5d5d;
-  --danger-soft: #fff0f0;
-  --warning: #ffb84d;
-  --warning-soft: #fff7e8;
-  --shadow-surface: 0 1px 2px rgb(17 17 17 / 4%), 0 6px 18px rgb(17 17 17 / 4%);
-  --shadow-elevated: 0 2px 10px rgb(17 17 17 / 6%), 0 8px 28px rgb(17 17 17 / 6%);
-  --shadow-popover: 0 10px 32px rgb(17 17 17 / 10%), 0 2px 10px rgb(17 17 17 / 6%);
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
+  font-family: var(--font-sans);
   background: var(--surface-base);
   color: var(--fg);
-}
-
-:root[data-theme='dark'] {
-  --surface-base: #14171c;
-  --surface-rail: #111318;
-  --surface-panel: #1b1f26;
-  --surface-overlay: #20252d;
-  --surface-inset: #171b21;
-  --surface-hover: #242933;
-  --surface-active: #2e3440;
-  --fg: #f4f6f8;
-  --fg-muted: #b8bec8;
-  --fg-subtle: #87909d;
-  --fg-disabled: #626b78;
-  --edge-subtle: #252932;
-  --edge: #323844;
-  --edge-strong: #465061;
-  --accent: #3a6bff;
-  --accent-hover: #6f91ff;
-  --accent-soft: rgb(58 107 255 / 0.2);
-  --accent-fg: #adc0ff;
-  --success: #2ccb7f;
-  --success-soft: rgb(44 203 127 / 0.16);
-  --danger: #ff5d5d;
-  --danger-soft: rgb(255 93 93 / 0.16);
-  --warning: #ffb84d;
-  --warning-soft: rgb(255 184 77 / 0.16);
-  --shadow-surface: 0 0 0 1px rgb(255 255 255 / 4.5%);
-  --shadow-elevated: 0 10px 30px rgb(0 0 0 / 32%), 0 0 0 1px rgb(255 255 255 / 4%);
-  --shadow-popover: 0 18px 54px rgb(0 0 0 / 38%), 0 0 0 1px rgb(255 255 255 / 5%);
 }
 
 * { box-sizing: border-box; }

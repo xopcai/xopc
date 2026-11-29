@@ -11,10 +11,11 @@ enum MobileDesignTokens {
     static let groupGap: CGFloat = 12
     static let sectionGap: CGFloat = 24
 
-    static let radiusXs: CGFloat = 8
-    static let radiusSm: CGFloat = 12
-    static let radiusMd: CGFloat = 16
-    static let radiusLg: CGFloat = 20
+    static let radiusXs: CGFloat = GeneratedDesignTokens.radiusXs
+    static let radiusSm: CGFloat = GeneratedDesignTokens.radiusSm
+    static let radiusMd: CGFloat = GeneratedDesignTokens.radiusMd
+    static let radiusLg: CGFloat = GeneratedDesignTokens.radiusLg
+    static let radiusComposer: CGFloat = GeneratedDesignTokens.radiusComposer
 
     static let buttonHeightSm: CGFloat = 36
     static let buttonHeightMd: CGFloat = 44

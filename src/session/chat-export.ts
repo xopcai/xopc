@@ -2,6 +2,8 @@
  * Helpers for exporting chat session transcripts to workspace files (HTML wrapper).
  */
 
+import { renderStandaloneBaseCssVars } from '../shared/standalone-html-tokens.js';
+
 export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -20,12 +22,10 @@ export function wrapMarkdownExportAsHtml(title: string, markdownBody: string): s
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>${safeTitle}</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
-    pre { white-space: pre-wrap; word-break: break-word; background: #f4f4f5; padding: 1rem; border-radius: 8px; }
-    @media (prefers-color-scheme: dark) {
-      body { background: #18181b; color: #e4e4e7; }
-      pre { background: #27272a; }
-    }
+    ${renderStandaloneBaseCssVars()}
+    body { font-family: var(--font-sans); background: var(--canvas); color: var(--text); max-width: 52rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }
+    h1 { font-weight: 600; letter-spacing: -0.02em; }
+    pre { white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); background: var(--panel); padding: 1.25rem; border-radius: var(--radius-xl); box-shadow: var(--shadow-surface); }
   </style>
 </head>
 <body>
@@ -34,5 +34,4 @@ export function wrapMarkdownExportAsHtml(title: string, markdownBody: string): s
 </body>
 </html>
 `;
-
 }

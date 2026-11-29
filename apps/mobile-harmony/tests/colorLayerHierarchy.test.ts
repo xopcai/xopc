@@ -95,16 +95,18 @@ describe('color-based visual hierarchy', () => {
     ) as { color: Array<{ name: string; value: string }> };
     const colorByName = new Map(colorResources.color.map((entry) => [entry.name, entry.value]));
     const palette = readFileSync(new URL('../entry/src/main/ets/common/themePalette.ets', import.meta.url), 'utf8');
+    const generatedTokens = readFileSync(new URL('../entry/src/main/ets/common/generatedTokens.ets', import.meta.url), 'utf8');
     const ability = readFileSync(new URL('../entry/src/main/ets/entryability/EntryAbility.ets', import.meta.url), 'utf8');
     const index = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
     const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
     const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
 
+    expect(palette).toContain('xopcGeneratedSurfaceHex(scheme, dark)');
     for (const scheme of ['default', 'porcelain', 'emerald', 'clay']) {
       for (const mode of ['light', 'dark']) {
         const expectedHex = colorByName.get(`theme_${scheme}_surface_${mode}`);
         expect(expectedHex, `theme_${scheme}_surface_${mode}`).toBeTruthy();
-        expect(palette).toContain(expectedHex);
+        expect(generatedTokens).toContain(expectedHex);
       }
     }
 

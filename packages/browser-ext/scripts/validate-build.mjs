@@ -135,8 +135,8 @@ for (const sourcePath of collectSourceFiles(join(packageRoot, 'src'))) {
   }
 }
 
-const gatewayThemeSource = readFileSync(join(repositoryRoot, 'web/src/styles/globals.css'), 'utf8');
-const extensionThemeSource = readFileSync(join(packageRoot, 'src/sidepanel/styles.css'), 'utf8');
+const gatewayThemeSource = readFileSync(join(repositoryRoot, 'web/src/styles/tokens.generated.css'), 'utf8');
+const extensionThemeSource = readFileSync(join(packageRoot, 'src/sidepanel/tokens.generated.css'), 'utf8');
 const gatewayThemeBlocks = {
   light: cssBlock(gatewayThemeSource, '@theme'),
   dark: cssBlock(gatewayThemeSource, 'html.dark'),

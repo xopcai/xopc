@@ -292,7 +292,7 @@ export function OnboardingAboutRevealStep({
                       type="button"
                       onClick={() => setCalibrationAnswers((prev) => ({ ...prev, [q.id]: opt }))}
                       className={cn(
-                        'rounded-full border px-3 py-1 text-xs transition-all duration-150 active:scale-[0.97]',
+                        'rounded-full border px-3 py-1 text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
                         calibrationAnswers[q.id] === opt
                           ? 'border-accent/60 bg-accent-soft text-accent-fg'
                           : 'border-edge bg-surface-base/60 text-fg-muted hover:text-fg',

@@ -36,12 +36,13 @@ if (!validTargets.has(target)) {
   throw new Error(`Unknown --target value ${JSON.stringify(target)}. Use ${[...validTargets].join(', ')}.`);
 }
 
-const DARK = '#0B0D10';
-const LIGHT = '#F8FAFC';
-const AI_LIGHT = '#1D1D1F';
-const AI_DARK = '#F5F5F7';
-const HUMAN_LIGHT = '#007AFF';
-const HUMAN_DARK = '#0A84FF';
+// Unified brand colors sourced from packages/design-tokens (Calm Intelligence).
+const DARK = '#14171C';
+const LIGHT = '#F2F4F7';
+const AI_LIGHT = '#111827';
+const AI_DARK = '#F4F6F8';
+const HUMAN_LIGHT = '#2F5EF6';
+const HUMAN_DARK = '#6F91FF';
 const SOURCE_HUMAN = '#007AFF';
 // Keep the mobile glyph inside the conservative iOS/Android launcher safe zone.
 // The canonical mark occupies ~78% of its source canvas, so 0.76 yields a

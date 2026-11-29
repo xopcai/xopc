@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="brand_surface">#EEF1F5</color>
+    <color name="brand_surface">#F2F4F7</color>
     <!-- Launcher artwork stays light in both system appearances, matching HarmonyOS. -->
-    <color name="launcher_surface">#EEF1F5</color>
+    <color name="launcher_surface">#F2F4F7</color>
 </resources>

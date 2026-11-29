@@ -188,6 +188,7 @@
     "timelineOpen": "Open timeline",
     "timelineClose": "Close timeline",
     "timelineCurrent": "Current",
+    "conversationActions": "Conversation actions",
     "find": {
       "input": "Find in conversation",
       "previous": "Previous result",

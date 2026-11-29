@@ -4,9 +4,10 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers';
 import { parseChartSpec } from '../src/index.js';
 import { compileChartOption } from '../src/option.js';
+import { resolveGeneratedChartColors } from '../src/generated-palettes.js';
 
 use([LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
-type Payload = { id: string; revision: number; source: string; dark: boolean; fontSize?: number; expanded?: boolean };
+type Payload = { id: string; revision: number; source: string; dark: boolean; scheme?: string; fontSize?: number; expanded?: boolean };
 type Bridge = { postMessage: (message: string) => void };
 declare global {
   interface Window {
@@ -36,10 +37,9 @@ function update(payload: Payload) {
   element('data').hidden = true;
   try {
     const spec = parseChartSpec(payload.source);
-    const colors = payload.dark
-      ? { foreground: '#eeeeee', muted: '#aaaaaa', border: '#454545', background: '#191919', accent: '#85a4ff' }
-      : { foreground: '#111111', muted: '#666666', border: '#dddddd', background: '#ffffff', accent: '#3a6bff' };
+    const colors = resolveGeneratedChartColors(payload.scheme, payload.dark);
     document.documentElement.style.color = colors.foreground;
+    document.documentElement.style.background = colors.background;
     document.documentElement.style.colorScheme = payload.dark ? 'dark' : 'light';
     document.documentElement.style.fontSize = `${Math.min(28, Math.max(12, payload.fontSize || 14))}px`;
     element('title').textContent = spec.title;
@@ -83,7 +83,8 @@ window.xopcChart = {
   update, dispose,
   exportImage() {
     if (!chart) return;
-    send({ type: 'image', data: chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: current?.dark ? '#191919' : '#ffffff' }) });
+    const colors = resolveGeneratedChartColors(current?.scheme, Boolean(current?.dark));
+    send({ type: 'image', data: chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: colors.background }) });
   },
 };
 new ResizeObserver(() => { chart?.resize(); measure(); }).observe(document.body);

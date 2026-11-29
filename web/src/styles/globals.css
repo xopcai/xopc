@@ -1,106 +1,16 @@
 /**
- * xopc workstation — design tokens (see DESIGN.md).
+ * xopc workstation — design tokens (see DESIGN.md & packages/design-tokens).
  * Tailwind v4: semantic --color-* names map to bg-*, text-*, border-* utilities.
- * Default theme: Calm Intelligence — quiet neutrals, Loop Blue signals, restrained elevation.
+ * Generated palette, radius, shadow, and system font tokens live in ./tokens.generated.css.
  */
 
 @import "tailwindcss";
+@import "./tokens.generated.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  /* Figtree first for the default, Emerald, and Porcelain themes; system fallbacks elsewhere. */
-  --font-sans:
-    "Figtree Variable", Figtree, ui-sans-serif, system-ui, -apple-system,
-    BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto,
-    "Helvetica Neue", "PingFang SC",
-    "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", 微软雅黑,
-    sans-serif;
-  --font-mono:
-    ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-  /* Surfaces — light: muted canvas + white operational surface */
-  --color-surface-base: #f7f8fa;
-  --color-surface-rail: #eef1f5;
-  --color-surface-panel: #ffffff;
-  --color-surface-overlay: #ffffff;
-  --color-surface-inset: #f1f3f6;
-  /* Terminal canvas stays neutral across application color schemes. */
-  --color-surface-terminal: #ffffff;
-  /* Device hardware stays distinct from both the stage and streamed pixels. */
-  --color-phone-shell: #303743;
-  --color-phone-rim: #68758a;
-  --shadow-phone-device: 0 12px 28px rgb(17 24 39 / 0.16), 0 2px 4px rgb(17 24 39 / 0.12);
-  --color-surface-hover: #e8ecf1;
-  --color-surface-active: #dfe5ec;
-
-  /* Foreground — calm label hierarchy (light) */
-  --color-fg: #111111;
-  --color-fg-muted: #666666;
-  --color-fg-subtle: #999999;
-  --color-fg-disabled: #b8b8b8;
-
-  /* Borders */
-  --color-edge-subtle: #f2f2f2;
-  --color-edge: #ececec;
-  --color-edge-strong: #d8dce8;
-
-  /* Brand — Loop Blue, with Indigo/Cyan available for rare brand details */
-  --color-accent: #3a6bff;
-  --color-accent-hover: #315ce6;
-  --color-accent-soft: #eef3ff;
-  --color-accent-fg: #2f5ef6;
-  --color-on-accent: #ffffff;
-  --color-loop-indigo: #5b57ff;
-  --color-momentum-cyan: #2ed8ff;
-
-  /**
-   * Checkbox checked fill (used with custom `appearance: none` + tick).
-   * Light: graphite — clear on white without reading as a harsh black slab.
-   */
-  --color-checkbox-accent: #4a4a52;
-  /** SVG tick on filled checkboxes (white stroke). */
-  --checkbox-icon-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2 5 8.7 9.5 3.8' stroke='%23ffffff' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-
-  /* Semantic */
-  --color-success: #2ccb7f;
-  --color-success-soft: #e7fbf1;
-  --color-danger: #ff5d5d;
-  --color-danger-soft: #fff0f0;
-  --color-warning: #ffb84d;
-  --color-warning-soft: #fff7e8;
-
-  /* Modal / drawer dimming */
-  --color-scrim: rgb(0 0 0 / 0.36);
-
-  /* Radii — compact controls first; large curves are reserved for large surfaces. */
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.625rem;
-  --radius-xl: 0.875rem;
-  --radius-pill: 9999px;
-
-  /* Elevation — nearly flat; hierarchy comes from surface color, spacing, and restrained lift */
-  --shadow-surface:
-    0 1px 2px rgb(17 17 17 / 0.04), 0 6px 18px rgb(17 17 17 / 0.04);
-  --shadow-elevated:
-    0 2px 10px rgb(17 17 17 / 0.06), 0 8px 28px rgb(17 17 17 / 0.06);
-  --shadow-float:
-    0 8px 24px rgb(17 17 17 / 0.08), 0 18px 48px rgb(17 17 17 / 0.08);
-  --shadow-popover:
-    0 10px 32px rgb(17 17 17 / 0.1), 0 2px 10px rgb(17 17 17 / 0.06);
-
-  /* Main column under AppShell <main> — docs/design/ui-design-system.md §13.1 Web */
-  --max-width-app-main: 72rem;
-  /** Chat frame, assistant reading measure, and user prompt measure. */
-  --max-width-chat-frame: 52rem;
-  --max-width-chat-reading: 50rem;
-  --max-width-chat-user: 42rem;
-}
-
-:root {
-  --app-chrome-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
-  --app-chrome-sidebar-bg: var(--app-chrome-bg);
+.bg-accent:active:not(:disabled) {
+  background-color: var(--color-accent-active);
 }
 
 .chat-messages[data-chat-find-open] [data-chat-find-text] {
@@ -142,61 +52,7 @@
   }
 }
 
-/* Dark — lifted workstation gray, restrained rim light, Loop Blue signals */
-html.dark {
-  color-scheme: dark;
-  --color-surface-base: #14171c;
-  --color-surface-rail: #111318;
-  --color-surface-panel: #1b1f26;
-  --color-surface-overlay: #20252d;
-  --color-surface-inset: #171b21;
-  --color-surface-terminal: #181818;
-  --color-phone-shell: #252d39;
-  --color-phone-rim: #7b899e;
-  --shadow-phone-device: 0 6px 16px rgb(0 0 0 / 0.24);
-  --color-surface-hover: #242933;
-  --color-surface-active: #2e3440;
-
-  --color-fg: #f4f6f8;
-  --color-fg-muted: #b8bec8;
-  --color-fg-subtle: #87909d;
-  --color-fg-disabled: #626b78;
-
-  --color-edge-subtle: #252932;
-  --color-edge: #323844;
-  --color-edge-strong: #465061;
-
-  --color-accent: #3a6bff;
-  --color-accent-hover: #6f91ff;
-  --color-accent-soft: rgb(58 107 255 / 0.2);
-  --color-accent-fg: #adc0ff;
-  --color-on-accent: #ffffff;
-  --color-loop-indigo: #7b78ff;
-  --color-momentum-cyan: #64e3ff;
-
-  /* Dark: mid neutral (not near-white) so a white tick stays legible without another blue hotspot. */
-  --color-checkbox-accent: #788292;
-
-  --color-success: #2ccb7f;
-  --color-success-soft: rgb(44 203 127 / 0.16);
-  --color-danger: #ff5d5d;
-  --color-danger-soft: rgb(255 93 93 / 0.16);
-  --color-warning: #ffb84d;
-  --color-warning-soft: rgb(255 184 77 / 0.16);
-
-  --color-scrim: rgb(8 10 14 / 0.5);
-
-  --shadow-surface: 0 0 0 1px rgb(255 255 255 / 0.045);
-  --shadow-elevated:
-    0 10px 30px rgb(0 0 0 / 0.32), 0 0 0 1px rgb(255 255 255 / 0.04);
-  --shadow-float:
-    0 16px 48px rgb(0 0 0 / 0.4), 0 0 0 1px rgb(255 255 255 / 0.045);
-  --shadow-popover:
-    0 18px 54px rgb(0 0 0 / 0.38), 0 0 0 1px rgb(255 255 255 / 0.05);
-
-  --app-chrome-bg: linear-gradient(var(--color-surface-rail), var(--color-surface-rail));
-  --app-chrome-sidebar-bg: var(--app-chrome-bg);
-}
+/* Dark tokens are generated in ./tokens.generated.css. */
 
 @layer base {
   * {
@@ -341,17 +197,12 @@ html.dark {
   }
 
   /**
-   * Chat composer — selected skill token (light: cream + olive; dark: muted).
+   * Chat composer — selected skill token.
    */
   .chat-skill-pill {
     @apply inline-flex max-w-full shrink-0 items-center rounded-full px-2.5 py-0.5 align-baseline text-[0.9375rem] font-medium leading-5;
-    background-color: #f5f5e6;
-    color: #8a8a2e;
-  }
-
-  html.dark .chat-skill-pill {
-    background-color: rgb(45 45 36);
-    color: rgb(196 196 122);
+    background-color: var(--color-warning-soft);
+    color: var(--color-warning-fg);
   }
 
   /** Slash commands from palette (`/help`, `/new`, …) — composer + user bubble. */
@@ -1224,348 +1075,7 @@ html.dark {
   }
 }
 
-/*
- * Light-green palette (internal id: emerald) — void-black canvas, green accent, terminal-native radii.
- * Applied via html[data-color-scheme="emerald"] (light) and html.dark[data-color-scheme="emerald"] (dark).
- */
-html[data-color-scheme="emerald"] {
-  --color-surface-base: #f0fdf4;
-  --color-surface-panel: #ffffff;
-  --color-surface-overlay: #ffffff;
-  --color-surface-inset: #e8f8ed;
-  --color-surface-hover: #dcfce7;
-  --color-surface-active: #bbf7d0;
-
-  --color-fg: #052e16;
-  --color-fg-muted: #166534;
-  --color-fg-subtle: #15803d;
-  --color-fg-disabled: #86efac;
-
-  --color-edge-subtle: #bbf7d0;
-  --color-edge: #86efac;
-  --color-edge-strong: #4ade80;
-
-  --color-accent: #059669;
-  --color-accent-hover: #047857;
-  --color-accent-soft: #d1fae5;
-  --color-accent-fg: #047857;
-  --color-on-accent: #001a0d;
-
-  --color-checkbox-accent: #059669;
-
-  --color-success: #059669;
-  --color-success-soft: #d1fae5;
-  --color-danger: #dc2626;
-  --color-danger-soft: #fee2e2;
-  --color-warning: #d97706;
-  --color-warning-soft: #fef3c7;
-
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-
-  --app-chrome-sidebar-bg: linear-gradient(
-    160deg,
-    color-mix(in oklab, var(--color-surface-base) 88%, var(--color-accent) 12%)
-      0%,
-    var(--color-surface-base) 48%,
-    color-mix(in oklab, var(--color-surface-base) 90%, var(--color-success) 10%)
-      100%
-  );
-}
-
-html.dark[data-color-scheme="emerald"] {
-  --color-surface-base: #000000;
-  --color-surface-panel: #0a0a0a;
-  --color-surface-overlay: #101a14;
-  --color-surface-inset: #050b07;
-  --color-surface-hover: #111111;
-  --color-surface-active: #1a1a1a;
-
-  --color-fg: #d1fae5;
-  --color-fg-muted: #6ee7b7;
-  --color-fg-subtle: #34d399;
-  --color-fg-disabled: #065f46;
-
-  --color-edge-subtle: #0d2818;
-  --color-edge: #134e2a;
-  --color-edge-strong: #166534;
-
-  --color-accent: #10b981;
-  --color-accent-hover: #34d399;
-  --color-accent-soft: rgb(6 78 59 / 0.6);
-  --color-accent-fg: #34d399;
-  --color-on-accent: #052e16;
-
-  --color-checkbox-accent: #10b981;
-
-  --color-success: #34d399;
-  --color-success-soft: rgb(6 78 59 / 0.5);
-  --color-danger: #f87171;
-  --color-danger-soft: rgb(127 29 29 / 0.5);
-  --color-warning: #fbbf24;
-  --color-warning-soft: rgb(113 63 18 / 0.5);
-
-  --color-scrim: rgb(0 0 0 / 0.72);
-
-  --shadow-surface: 0 0 0 1px rgb(16 185 129 / 0.1);
-  --shadow-elevated:
-    0 8px 32px rgb(0 0 0 / 0.8), 0 0 0 1px rgb(16 185 129 / 0.07);
-  --shadow-float:
-    0 12px 48px rgb(0 0 0 / 0.9), 0 0 0 1px rgb(16 185 129 / 0.06);
-  --shadow-popover:
-    0 16px 48px rgb(0 0 0 / 0.85), 0 0 0 1px rgb(16 185 129 / 0.12);
-
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-
-  --app-chrome-sidebar-bg: linear-gradient(
-    160deg,
-    color-mix(in oklab, var(--color-surface-base) 82%, var(--color-accent) 18%)
-      0%,
-    var(--color-surface-base) 54%,
-    color-mix(in oklab, var(--color-surface-base) 86%, var(--color-success) 14%)
-      100%
-  );
-}
-
-/*
- * Clay-inspired — cream canvas (#fffaf0), near-black ink CTAs, generous radii, Inter stack.
- * html[data-color-scheme="clay"] / html.dark[data-color-scheme="clay"]
- */
-html[data-color-scheme="clay"] {
-  --font-sans:
-    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB",
-    "Noto Sans CJK SC", "Microsoft YaHei", 微软雅黑, sans-serif;
-
-  --color-surface-base: #fffaf0;
-  --color-surface-panel: #ffffff;
-  --color-surface-overlay: #fffefb;
-  --color-surface-inset: #f7f0e4;
-  --color-surface-hover: #faf5e8;
-  --color-surface-active: #f5f0e0;
-
-  --color-fg: #0a0a0a;
-  --color-fg-muted: #6a6a6a;
-  --color-fg-subtle: #9a9a9a;
-  --color-fg-disabled: #c8c4bc;
-
-  --color-edge-subtle: #f0ebe0;
-  --color-edge: #e5e5e5;
-  --color-edge-strong: #d8d3c8;
-
-  --color-accent: #0a0a0a;
-  --color-accent-hover: #1a1a1a;
-  --color-accent-soft: #f5f0e0;
-  --color-accent-fg: #1a3a3a;
-  --color-on-accent: #ffffff;
-
-  --color-checkbox-accent: #0a0a0a;
-
-  --color-success: #22c55e;
-  --color-success-soft: #dcfce7;
-  --color-danger: #ef4444;
-  --color-danger-soft: #fee2e2;
-  --color-warning: #f59e0b;
-  --color-warning-soft: #fef3c7;
-
-  --color-scrim: rgb(10 10 10 / 0.36);
-
-  --shadow-surface: none;
-  --shadow-elevated: 0 2px 8px rgb(10 10 10 / 0.04);
-  --shadow-float: 0 4px 16px rgb(10 10 10 / 0.06);
-  --shadow-popover: 0 8px 24px rgb(10 10 10 / 0.08);
-
-  --radius-sm: 0.375rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.5rem;
-
-  --app-chrome-sidebar-bg: linear-gradient(
-    160deg,
-    color-mix(in oklab, var(--color-surface-base) 88%, var(--color-warning) 12%)
-      0%,
-    var(--color-surface-base) 46%,
-    color-mix(
-        in oklab,
-        var(--color-surface-base) 92%,
-        var(--color-accent-fg) 8%
-      )
-      100%
-  );
-}
-
-html[data-color-scheme="clay"] body {
-  letter-spacing: -0.01em;
-}
-
-html.dark[data-color-scheme="clay"] {
-  --font-sans:
-    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    "Segoe UI", Roboto, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB",
-    "Noto Sans CJK SC", "Microsoft YaHei", 微软雅黑, sans-serif;
-
-  --color-surface-base: #0a1a1a;
-  --color-surface-panel: #1a2a2a;
-  --color-surface-overlay: #223333;
-  --color-surface-inset: #142222;
-  --color-surface-hover: #243636;
-  --color-surface-active: #2e4040;
-
-  --color-fg: #fffaf0;
-  --color-fg-muted: #a4d4c5;
-  --color-fg-subtle: #6a8a80;
-  --color-fg-disabled: #4a5a56;
-
-  --color-edge-subtle: #1f2f2f;
-  --color-edge: #2a3a3a;
-  --color-edge-strong: #3a4a4a;
-
-  --color-accent: #ffb084;
-  --color-accent-hover: #ffc9a8;
-  --color-accent-soft: rgb(26 58 58 / 0.55);
-  --color-accent-fg: #ffb084;
-  --color-on-accent: #0a1a1a;
-
-  --color-checkbox-accent: #a4d4c5;
-
-  --color-success: #34d399;
-  --color-success-soft: rgb(6 78 59 / 0.45);
-  --color-danger: #f87171;
-  --color-danger-soft: rgb(127 29 29 / 0.45);
-  --color-warning: #fbbf24;
-  --color-warning-soft: rgb(113 63 18 / 0.45);
-
-  --color-scrim: rgb(0 0 0 / 0.65);
-
-  --shadow-surface: 0 0 0 1px rgb(164 212 197 / 0.08);
-  --shadow-elevated: 0 8px 28px rgb(0 0 0 / 0.55);
-  --shadow-float: 0 12px 40px rgb(0 0 0 / 0.6);
-  --shadow-popover: 0 16px 48px rgb(0 0 0 / 0.55);
-
-  --radius-sm: 0.375rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.5rem;
-
-  --app-chrome-sidebar-bg: linear-gradient(
-    160deg,
-    color-mix(in oklab, var(--color-surface-base) 84%, var(--color-accent) 16%)
-      0%,
-    var(--color-surface-base) 50%,
-    color-mix(
-        in oklab,
-        var(--color-surface-base) 88%,
-        var(--color-fg-muted) 12%
-      )
-      100%
-  );
-}
-
-/* Warm Porcelain — opaque reading surfaces with oatmeal and rose edge light. */
-html[data-color-scheme="porcelain"] {
-  --color-surface-base: #f6f0e7;
-  --color-surface-rail: #f1eae1;
-  --color-surface-panel: #fffcf7;
-  --color-surface-overlay: #fffcf7;
-  --color-surface-inset: #f1eae1;
-  --color-surface-hover: #efe5dc;
-  --color-surface-active: #e8d9cf;
-
-  --color-fg: #352e2a;
-  --color-fg-muted: #665b54;
-  --color-fg-subtle: #776b63;
-  --color-fg-disabled: #a79a90;
-
-  --color-edge-subtle: #eee6dd;
-  --color-edge: #e4dcd3;
-  --color-edge-strong: #d5c6ba;
-
-  --color-accent: #985d4d;
-  --color-accent-hover: #874f41;
-  --color-accent-active: #754337;
-  --color-accent-soft: #e8d9cf;
-  --color-accent-fg: #874f41;
-  --color-on-accent: #fffcf7;
-  --color-loop-indigo: #98777d;
-  --color-momentum-cyan: #526d80;
-  --color-checkbox-accent: #985d4d;
-
-  --color-success: #4f6b56;
-  --color-success-soft: #eaf0e8;
-  --color-warning: #87601e;
-  --color-warning-soft: #f7eedb;
-  --color-danger: #a34444;
-  --color-danger-soft: #f7e8e5;
-  --color-scrim: rgb(53 46 42 / 0.36);
-
-  --shadow-surface: 0 1px 2px rgb(53 46 42 / 0.04);
-  --shadow-elevated: 0 4px 16px rgb(53 46 42 / 0.06);
-  --shadow-float: 0 12px 32px rgb(53 46 42 / 0.1);
-  --shadow-popover: 0 8px 28px rgb(53 46 42 / 0.1);
-
-  --app-chrome-bg:
-    radial-gradient(ellipse at 0% 0%, #e9d8c8, transparent 68%),
-    radial-gradient(ellipse at 100% 100%, #e6d3d0, transparent 60%),
-    linear-gradient(#f6f0e7, #f6f0e7);
-  --app-chrome-sidebar-bg: var(--app-chrome-bg);
-}
-
-html[data-color-scheme="porcelain"] .bg-accent:active:not(:disabled) {
-  background-color: var(--color-accent-active);
-}
-
-/* Warm charcoal and lifted clay surfaces preserve the palette in system dark mode. */
-html.dark[data-color-scheme="porcelain"] {
-  --color-surface-base: #211c19;
-  --color-surface-rail: #1d1916;
-  --color-surface-panel: #2b2420;
-  --color-surface-overlay: #342b26;
-  --color-surface-inset: #241e1a;
-  --color-surface-hover: #3b3029;
-  --color-surface-active: #493a32;
-
-  --color-fg: #f3eae1;
-  --color-fg-muted: #c5b5a8;
-  --color-fg-subtle: #af9e91;
-  --color-fg-disabled: #7e7065;
-
-  --color-edge-subtle: #382f29;
-  --color-edge: #4a3e35;
-  --color-edge-strong: #6a5749;
-
-  --color-accent: #d4a08c;
-  --color-accent-hover: #e2b39f;
-  --color-accent-active: #c18d79;
-  --color-accent-soft: #493a32;
-  --color-accent-fg: #e2b39f;
-  --color-on-accent: #211c19;
-  --color-loop-indigo: #c5a4ab;
-  --color-momentum-cyan: #a1b9ca;
-  --color-checkbox-accent: #985d4d;
-
-  --color-success: #a3c0a5;
-  --color-success-soft: #29372c;
-  --color-warning: #dcbc7d;
-  --color-warning-soft: #3c3222;
-  --color-danger: #e8a19a;
-  --color-danger-soft: #432b29;
-  --color-scrim: rgb(15 12 10 / 0.6);
-
-  --shadow-surface: 0 0 0 1px rgb(243 234 225 / 0.05);
-  --shadow-elevated: 0 8px 24px rgb(0 0 0 / 0.22);
-  --shadow-float: 0 16px 40px rgb(0 0 0 / 0.3);
-  --shadow-popover: 0 12px 32px rgb(0 0 0 / 0.3);
-
-  --app-chrome-bg:
-    radial-gradient(ellipse at 0% 0%, #382b23, transparent 68%),
-    radial-gradient(ellipse at 100% 100%, #37282c, transparent 60%),
-    linear-gradient(#211c19, #211c19);
-}
+/* Color scheme overrides (emerald, clay, porcelain) are generated in ./tokens.generated.css. */
 
 ::-webkit-scrollbar {
   width: 6px;
@@ -2440,7 +1950,7 @@ html[data-desktop-pet="true"] body {
   position: relative;
   display: flex;
   min-width: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .desktop-pet-session-open {
@@ -2451,7 +1961,7 @@ html[data-desktop-pet="true"] body {
   align-items: start;
   column-gap: 9px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   padding: 6px 26px 6px 7px;
   background: transparent;
   color: var(--color-fg);

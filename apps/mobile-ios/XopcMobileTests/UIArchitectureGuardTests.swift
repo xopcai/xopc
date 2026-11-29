@@ -32,6 +32,7 @@ struct UIArchitectureGuardTests {
         #expect(MobileDesignTokens.radiusSm == 12)
         #expect(MobileDesignTokens.radiusMd == 16)
         #expect(MobileDesignTokens.radiusLg == 20)
+        #expect(MobileDesignTokens.radiusComposer == 24)
         #expect(MobileDesignTokens.buttonHeightSm == 36)
         #expect(MobileDesignTokens.buttonHeightMd == 44)
         #expect(MobileDesignTokens.buttonHeightLg == 48)
@@ -180,12 +181,12 @@ struct UIArchitectureGuardTests {
     }
 
     @Test func auxiliarySemanticColorsAndSheetDetentsMatchThreePlatformSpec() throws {
-        let themeSource = try String(
-            contentsOf: Self.iosSourceRoot.appendingPathComponent("Core/Views/MobileTheme.swift"),
+        let generatedTokensSource = try String(
+            contentsOf: Self.iosSourceRoot.deletingLastPathComponent().appendingPathComponent("Shared/GeneratedTokens.swift"),
             encoding: .utf8
         )
         for hex in ["0x382124", "0xFDECEC", "0x352C22", "0xFFF2D2", "0xFFBC63", "0x734600", "0x66D89A", "0x176141", "0x1A2F24", "0xE6F5EC"] {
-            #expect(themeSource.contains(hex), "MobileTheme must define canonical three-platform RGB \(hex)")
+            #expect(generatedTokensSource.contains(hex), "GeneratedTokens must define canonical cross-platform RGB \(hex)")
         }
 
         let sheetSource = try String(

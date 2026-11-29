@@ -313,7 +313,7 @@ export function SharePreviewPage() {
           </div>
         ) : meta?.kind === 'note' && noteView ? (
           <article className="mx-auto w-full max-w-3xl rounded-xl border border-edge-subtle bg-surface-panel px-6 py-8 shadow-surface sm:px-10 sm:py-10">
-            <h1 className="text-3xl font-bold tracking-tight text-fg">{noteView.title}</h1>
+            <h1 className="text-3xl font-semibold tracking-tight text-fg">{noteView.title}</h1>
             <div className="mt-2 text-xs text-fg-muted">
               {t.sharedAt}{' '}{new Date(noteView.snapshotAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
               {' · '}{t.expiresAt}{' '}{new Date(noteView.expiresAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
@@ -327,7 +327,7 @@ export function SharePreviewPage() {
         ) : meta?.kind === 'session' && sessionView ? (
           <article className="mx-auto w-full max-w-4xl rounded-xl border border-edge-subtle bg-surface-panel px-4 py-7 shadow-surface sm:px-8 sm:py-9">
             <header className="mx-auto max-w-3xl border-b border-edge-subtle pb-5">
-              <h1 className="text-2xl font-bold tracking-tight text-fg sm:text-3xl">{sessionView.title}</h1>
+              <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{sessionView.title}</h1>
               <div className="mt-2 text-xs text-fg-muted">
                 {t.sharedAt}{' '}{new Date(sessionView.snapshotAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}
                 {' · '}{t.expiresAt}{' '}{new Date(sessionView.expiresAt).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US')}

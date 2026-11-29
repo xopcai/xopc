@@ -44,7 +44,7 @@ export function OnboardingProviderGrid({
           onClick={() => onSelect(recommended.id)}
           className="group flex w-full items-center gap-3.5 rounded-xl border border-accent/30 bg-accent-soft/45 p-3.5 text-left transition-[border-color,background-color] duration-200 hover:border-accent/55 hover:bg-accent-soft/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
         >
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-edge-subtle bg-surface-base/70">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-edge-subtle bg-surface-base/70">
             <ProviderLogo providerId={recommended.id} className="size-7" />
           </span>
           <span className="min-w-0 flex-1">
@@ -64,7 +64,7 @@ export function OnboardingProviderGrid({
         onClick={onBrowseProviders}
         className="mt-3 flex min-h-16 w-full items-center gap-3.5 rounded-xl border border-edge bg-surface-base/65 p-3.5 text-left transition-[border-color,background-color] duration-200 hover:border-edge-strong hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
       >
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-edge-subtle bg-surface-panel text-fg-muted">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-edge-subtle bg-surface-panel text-fg-muted">
           <KeyRound className="size-5" aria-hidden />
         </span>
         <span className="min-w-0 flex-1">

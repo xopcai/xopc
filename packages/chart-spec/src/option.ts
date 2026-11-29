@@ -1,4 +1,5 @@
 import type { ChartSpec } from './index.js';
+import { GENERATED_CHART_EXTRA_SERIES } from './generated-palettes.js';
 
 export type ChartColors = { foreground: string; muted: string; border: string; background: string; accent: string };
 
@@ -7,7 +8,7 @@ export function compileChartOption(spec: ChartSpec, colors: ChartColors) {
   return {
     animation: false,
     backgroundColor: colors.background,
-    color: [colors.accent, colors.muted, '#659c95', '#b49166', '#927daf'],
+    color: [colors.accent, colors.muted, ...GENERATED_CHART_EXTRA_SERIES],
     textStyle: { color: colors.foreground, fontFamily: 'sans-serif' },
     grid: { left: 16, right: 24, top: 84, bottom: 48, outerBoundsMode: 'same', outerBoundsContain: 'all' },
     legend: { type: 'scroll', top: 8, textStyle: { color: colors.foreground, width: 160, overflow: 'truncate' } },

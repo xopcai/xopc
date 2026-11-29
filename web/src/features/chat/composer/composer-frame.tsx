@@ -14,7 +14,7 @@ export function ComposerFrame({
   return (
     <div
       className={cn(
-        'chat-composer-surface relative flex min-h-0 w-full flex-col overflow-hidden rounded-2xl shadow-elevated ring-1 ring-inset ring-edge-subtle focus-within:ring-edge dark:shadow-surface',
+        'chat-composer-surface relative flex min-h-0 w-full flex-col overflow-hidden rounded-[var(--radius-composer)] shadow-elevated ring-1 ring-inset ring-edge-subtle focus-within:ring-edge dark:shadow-surface',
         dragging && 'ring-2 ring-accent ring-inset',
         className,
       )}

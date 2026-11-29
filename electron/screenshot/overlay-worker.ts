@@ -367,7 +367,7 @@ function bootOverlay(): void {
       mainCtx.fillStyle = 'rgba(0, 0, 0, 0.28)';
       mainCtx.fillRect(0, 0, vw, vh);
       mainCtx.clearRect(selection.x, selection.y, selection.width, selection.height);
-      mainCtx.strokeStyle = '#22c55e';
+      mainCtx.strokeStyle = '#6f91ff';
       mainCtx.lineWidth = 2;
       mainCtx.setLineDash([7, 5]);
       mainCtx.strokeRect(selection.x - 1, selection.y - 1, selection.width + 2, selection.height + 2);
@@ -431,11 +431,11 @@ function bootOverlay(): void {
       }
 
       // Crisp WeChat green selection border + 8 resize handles.
-      mainCtx.strokeStyle = '#07c160';
+      mainCtx.strokeStyle = '#6f91ff';
       mainCtx.lineWidth = 1.5;
       mainCtx.strokeRect(selection.x + 0.5, selection.y + 0.5, selection.width - 1, selection.height - 1);
 
-      mainCtx.fillStyle = '#07c160';
+      mainCtx.fillStyle = '#6f91ff';
       mainCtx.strokeStyle = '#ffffff';
       mainCtx.lineWidth = 1;
       for (const h of handlePositions(selection)) {
@@ -444,7 +444,7 @@ function bootOverlay(): void {
       }
     } else if (hoveredSnap) {
       const r = hoveredSnap.localRect;
-      mainCtx.strokeStyle = '#07c160';
+      mainCtx.strokeStyle = '#6f91ff';
       mainCtx.lineWidth = 2;
       mainCtx.strokeRect(r.x + 1, r.y + 1, Math.max(0, r.width - 2), Math.max(0, r.height - 2));
     }
@@ -540,7 +540,7 @@ function bootOverlay(): void {
       loupeCtx.lineTo(loupeCanvas.width, cy * cellH);
       loupeCtx.stroke();
     }
-    loupeCtx.strokeStyle = '#07c160';
+    loupeCtx.strokeStyle = '#6f91ff';
     loupeCtx.lineWidth = 1.5;
     loupeCtx.strokeRect(halfX * cellW, halfY * cellH, cellW, cellH);
 
@@ -984,8 +984,8 @@ function bootOverlay(): void {
       <div class="drawer-header">
         <div style="display:flex;align-items:center;gap:6px">
           <span>${t.translateTitle}</span>
-          <button type="button" data-lang="zh" class="pill-action" style="padding:2px 6px;font-size:10.5px;${targetLanguage === 'zh' ? 'border-color:#60a5fa' : ''}">→ 中文</button>
-          <button type="button" data-lang="en" class="pill-action" style="padding:2px 6px;font-size:10.5px;${targetLanguage === 'en' ? 'border-color:#60a5fa' : ''}">→ EN</button>
+          <button type="button" data-lang="zh" class="pill-action" style="padding:2px 6px;font-size:10.5px;${targetLanguage === 'zh' ? 'border-color:#6f91ff' : ''}">→ 中文</button>
+          <button type="button" data-lang="en" class="pill-action" style="padding:2px 6px;font-size:10.5px;${targetLanguage === 'en' ? 'border-color:#6f91ff' : ''}">→ EN</button>
         </div>
         <button type="button" id="drawer-close" class="tb-btn" style="width:22px;height:22px">${SVG_ICONS['cancel']}</button>
       </div>
@@ -1076,7 +1076,7 @@ function bootOverlay(): void {
 
     scrollDock.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600">
-        <span style="color:#4ade80">${scrollMode.pixelWidth} × ${scrollMode.pixelHeight}px</span>
+        <span style="color:#66d89a">${scrollMode.pixelWidth} × ${scrollMode.pixelHeight}px</span>
         <span style="font-size:11px;color:#9ca3af">${scrollMode.frameCount} ${t.screensSuffix}</span>
       </div>
       ${

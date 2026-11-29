@@ -1,15 +1,17 @@
+import { STANDALONE_TOKENS, renderStandaloneBaseCssVars } from '../../shared/standalone-html-tokens.js';
+
 const XOPC_LOOP_MARK_SVG = `<svg class="logo-mark" viewBox="0 0 1024 1024" fill="none" aria-hidden="true">
   <circle cx="512" cy="512" r="330" stroke="currentColor" stroke-linecap="round" stroke-width="136" stroke-dasharray="1419.162121 654.289030" transform="rotate(11.8 512 512)" />
-  <circle cx="512" cy="512" r="330" stroke="var(--logo-accent)" stroke-linecap="round" stroke-width="136" stroke-dasharray="354.790530 1718.660621" transform="rotate(284.2 512 512)" />
+  <circle cx="512" cy="512" r="330" stroke="var(--accent)" stroke-linecap="round" stroke-width="136" stroke-dasharray="354.790530 1718.660621" transform="rotate(284.2 512 512)" />
 </svg>`;
 
 const XOPC_FAVICON_DATA_URI =
   'data:image/svg+xml,' +
   encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">' +
-      '<rect width="944" height="944" x="40" y="40" fill="#f8fafc" rx="216"/>' +
-      '<circle cx="512" cy="512" r="300" stroke="#1d1d1f" stroke-dasharray="1290 595" stroke-linecap="round" stroke-width="124" transform="rotate(11.8 512 512)"/>' +
-      '<circle cx="512" cy="512" r="300" stroke="#007aff" stroke-dasharray="322 1563" stroke-linecap="round" stroke-width="124" transform="rotate(284.2 512 512)"/>' +
+      `<rect width="944" height="944" x="40" y="40" fill="${STANDALONE_TOKENS.light.canvas}" rx="216"/>` +
+      `<circle cx="512" cy="512" r="300" stroke="${STANDALONE_TOKENS.light.fg}" stroke-dasharray="1290 595" stroke-linecap="round" stroke-width="124" transform="rotate(11.8 512 512)"/>` +
+      `<circle cx="512" cy="512" r="300" stroke="${STANDALONE_TOKENS.light.accent}" stroke-dasharray="322 1563" stroke-linecap="round" stroke-width="124" transform="rotate(284.2 512 512)"/>` +
       '</svg>',
   );
 
@@ -72,23 +74,10 @@ export function renderOAuthCallbackPage(options: OAuthCallbackPageOptions): stri
   <link rel="icon" type="image/svg+xml" href="${XOPC_FAVICON_DATA_URI}" />
   <title>${safeTitle} · xopc</title>
   <style>
+    ${renderStandaloneBaseCssVars()}
     :root {
-      color-scheme: light dark;
-      --accent: #3a6bff;
-      --accent-hover: #315ce6;
-      --logo-accent: #007aff;
-      --canvas: #f7f8fa;
-      --panel: #ffffff;
-      --inset: #f1f3f6;
-      --text: #111111;
-      --muted: #666666;
-      --subtle: #8a9099;
-      --edge: rgba(17, 17, 17, 0.08);
-      --edge-subtle: rgba(17, 17, 17, 0.06);
-      --status: ${options.tone === 'success' ? '#17864b' : '#d64242'};
-      --status-soft: ${options.tone === 'success' ? '#e7fbf1' : '#fff0f0'};
-      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --status: ${options.tone === 'success' ? 'var(--success-fg)' : 'var(--danger-fg)'};
+      --status-soft: ${options.tone === 'success' ? 'var(--success-soft)' : 'var(--danger-soft)'};
     }
     * { box-sizing: border-box; }
     html, body { min-height: 100%; }
@@ -99,10 +88,7 @@ export function renderOAuthCallbackPage(options: OAuthCallbackPageOptions): stri
       place-items: center;
       overflow-x: hidden;
       padding: 24px;
-      background:
-        radial-gradient(circle at 18% 16%, rgba(58, 107, 255, 0.09), transparent 34rem),
-        radial-gradient(circle at 82% 84%, rgba(0, 122, 255, 0.07), transparent 32rem),
-        var(--canvas);
+      background: var(--canvas);
       color: var(--text);
       font-family: var(--font-sans);
       -webkit-font-smoothing: antialiased;
@@ -112,9 +98,9 @@ export function renderOAuthCallbackPage(options: OAuthCallbackPageOptions): stri
       width: min(100%, 468px);
       padding: 32px;
       border: 1px solid var(--edge);
-      border-radius: 20px;
+      border-radius: var(--radius-2xl);
       background: var(--panel);
-      box-shadow: 0 20px 64px rgba(17, 24, 39, 0.08), 0 2px 10px rgba(17, 24, 39, 0.04);
+      box-shadow: var(--shadow-elevated);
     }
     .brand {
       display: flex;
@@ -192,10 +178,10 @@ export function renderOAuthCallbackPage(options: OAuthCallbackPageOptions): stri
       justify-content: center;
       margin-top: 22px;
       min-height: 40px;
-      border-radius: 10px;
+      border-radius: var(--radius-lg);
       padding: 0 16px;
       background: var(--accent);
-      color: #ffffff;
+      color: var(--on-accent);
       font-size: 14px;
       font-weight: 600;
       text-decoration: none;
@@ -225,32 +211,9 @@ export function renderOAuthCallbackPage(options: OAuthCallbackPageOptions): stri
       stroke-linecap: round;
       stroke-linejoin: round;
     }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --accent-hover: #537dff;
-        --logo-accent: #0a84ff;
-        --canvas: #14171c;
-        --panel: #1b1f26;
-        --inset: #171b21;
-        --text: #f4f6f8;
-        --muted: #b8bec8;
-        --subtle: #87909d;
-        --edge: rgba(255, 255, 255, 0.09);
-        --edge-subtle: rgba(255, 255, 255, 0.06);
-        --status: ${options.tone === 'success' ? '#63d69a' : '#ff8484'};
-        --status-soft: ${options.tone === 'success' ? 'rgba(44, 203, 127, 0.14)' : 'rgba(255, 93, 93, 0.14)'};
-      }
-      body {
-        background:
-          radial-gradient(circle at 18% 16%, rgba(58, 107, 255, 0.11), transparent 34rem),
-          radial-gradient(circle at 82% 84%, rgba(10, 132, 255, 0.09), transparent 32rem),
-          var(--canvas);
-      }
-      .card { box-shadow: 0 24px 72px rgba(0, 0, 0, 0.42); }
-    }
     @media (max-width: 520px) {
       body { padding: 16px; }
-      .card { padding: 24px 20px; border-radius: 18px; }
+      .card { padding: 24px 20px; border-radius: var(--radius-2xl); }
       .brand { margin-bottom: 24px; }
     }
     @media (prefers-reduced-motion: no-preference) {

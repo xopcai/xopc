@@ -10,6 +10,15 @@ export interface EndpointIdentity {
 
 let memoryEndpointId: string | undefined;
 
+export function readStoredEndpointId(): string | undefined {
+  if (memoryEndpointId) return memoryEndpointId;
+  try {
+    return sessionStorage.getItem(ENDPOINT_ID_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getEndpointId(principalId: string): string {
   if (memoryEndpointId?.startsWith(`${principalId}:`)) return memoryEndpointId;
   const stored = sessionStorage.getItem(ENDPOINT_ID_KEY);

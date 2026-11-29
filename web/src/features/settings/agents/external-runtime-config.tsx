@@ -182,7 +182,7 @@ export function ExternalRuntimeRateLimitsSummary({
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
               <div
                 className={cn(
-                  'h-full rounded-full transition-all',
+                  'h-full rounded-full transition-[width,background-color] duration-200',
                   pct >= 90 ? 'bg-red-500' : pct >= 75 ? 'bg-amber-500' : 'bg-accent',
                 )}
                 style={{ width: `${pct}%` }}

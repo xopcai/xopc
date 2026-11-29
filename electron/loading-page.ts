@@ -5,6 +5,16 @@
  * Copy mirrors web default-locale rule: `en` / `en-*` → English UI; otherwise Chinese.
  */
 
+import {
+  SHELL_FONT_MONO,
+  SHELL_FONT_SANS,
+  SHELL_PALETTES,
+  SHELL_RADII,
+  SHELL_SHADOWS,
+  SHELL_STATUS,
+  normalizeShellColorScheme,
+  type ShellColorScheme,
+} from './generated/shell-tokens.js';
 import type { GatewayStartupFailure } from './startup-failure.js';
 
 function uiLangFromAppLocale(locale: string): 'en' | 'zh' {
@@ -182,6 +192,8 @@ function recoveryCopy(lang: 'en' | 'zh', failure: GatewayStartupFailure): Record
 export function getStartupRecoveryPageDataUrl(
   appLocale: string,
   failure: GatewayStartupFailure,
+  themePreference: 'light' | 'dark' | 'system' = 'system',
+  colorScheme: ShellColorScheme = 'default',
 ): string {
   const lang = uiLangFromAppLocale(appLocale || 'en');
   const isEn = lang === 'en';
@@ -189,6 +201,16 @@ export function getStartupRecoveryPageDataUrl(
   const copy = recoveryCopy(lang, failure);
   const diagnostic = JSON.stringify(failure, null, 2);
   const showUpdatePrimary = Boolean(failure.isPackaged);
+  const scheme = normalizeShellColorScheme(colorScheme);
+  const light = SHELL_PALETTES[scheme].light;
+  const dark = SHELL_PALETTES[scheme].dark;
+  const radii = SHELL_RADII[scheme];
+  const darkMediaQuery =
+    themePreference === 'dark'
+      ? 'all'
+      : themePreference === 'light'
+        ? 'not all'
+        : '(prefers-color-scheme: dark)';
   const devCommand = [
     'pnpm install',
     'pnpm run build',
@@ -204,6 +226,23 @@ export function getStartupRecoveryPageDataUrl(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>xopc</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: ${light.surface.canvas};
+      --panel: ${light.surface.panel};
+      --grouped: ${light.surface.grouped};
+      --inset: ${light.surface.inset};
+      --text: ${light.text.fg};
+      --muted: ${light.text.muted};
+      --subtle: ${light.text.subtle};
+      --edge: ${light.edge.default};
+      --accent: ${light.accent.solid};
+      --accent-hover: ${light.accent.hover};
+      --accent-soft: ${light.accent.soft};
+      --accent-fg: ${light.accent.fg};
+      --on-accent: ${light.accent.on};
+      --shadow: ${SHELL_SHADOWS.light.elevated};
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -212,36 +251,37 @@ export function getStartupRecoveryPageDataUrl(
       align-items: center;
       justify-content: center;
       padding: 2rem;
-      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
+      font-family: ${SHELL_FONT_SANS};
+      background: var(--canvas);
+      color: var(--text);
       -webkit-app-region: drag;
     }
     main {
       width: min(48rem, 100%);
-      border: 1px solid #cbd5e1;
-      border-radius: 0.75rem;
-      background: #ffffff;
+      border: 1px solid var(--edge);
+      border-radius: ${radii.xl}px;
+      background: var(--panel);
       padding: 1.5rem;
-      box-shadow: 0 18px 45px rgba(15, 23, 42, 0.10);
+      box-shadow: var(--shadow);
       -webkit-app-region: no-drag;
     }
     .eyebrow {
       margin: 0 0 0.5rem;
       font-size: 0.75rem;
-      font-weight: 700;
+      font-weight: 600;
       text-transform: uppercase;
-      color: #2563eb;
+      letter-spacing: 0.06em;
+      color: var(--accent-fg);
     }
     h1 {
       margin: 0;
       font-size: 1.5rem;
       line-height: 1.25;
-      font-weight: 700;
+      font-weight: 600;
     }
     p {
       margin: 0.75rem 0 0;
-      color: #475569;
+      color: var(--muted);
       line-height: 1.6;
       font-size: 0.9375rem;
     }
@@ -251,18 +291,17 @@ export function getStartupRecoveryPageDataUrl(
       gap: 0.5rem 1rem;
       margin: 1.25rem 0;
       padding: 1rem;
-      border: 1px solid #e2e8f0;
-      border-radius: 0.5rem;
-      background: #f8fafc;
+      border-radius: ${radii.lg}px;
+      background: var(--grouped);
       font-size: 0.875rem;
     }
-    dt { color: #64748b; }
+    dt { color: var(--subtle); }
     dd {
       margin: 0;
       min-width: 0;
-      color: #0f172a;
+      color: var(--text);
       word-break: break-word;
-      font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+      font-family: ${SHELL_FONT_MONO};
     }
     .actions {
       display: flex;
@@ -271,24 +310,29 @@ export function getStartupRecoveryPageDataUrl(
       margin-top: 1.25rem;
     }
     button {
-      border: 1px solid #cbd5e1;
-      border-radius: 0.5rem;
-      background: #fff;
-      color: #0f172a;
+      border: 1px solid var(--edge);
+      border-radius: ${radii.md}px;
+      background: var(--panel);
+      color: var(--text);
       padding: 0.625rem 0.875rem;
       font: inherit;
       font-size: 0.875rem;
+      font-weight: 500;
       cursor: pointer;
     }
     button.primary {
-      border-color: #2563eb;
-      background: #2563eb;
-      color: #fff;
-      font-weight: 650;
+      border-color: var(--accent);
+      background: var(--accent);
+      color: var(--on-accent);
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
     }
     button:disabled {
       cursor: not-allowed;
-      opacity: 0.6;
+      opacity: 0.55;
     }
     .dev {
       display: ${failure.isPackaged ? 'none' : 'block'};
@@ -296,10 +340,9 @@ export function getStartupRecoveryPageDataUrl(
     }
     .notice {
       margin-top: 1rem;
-      border: 1px solid #bfdbfe;
-      border-radius: 0.5rem;
-      background: #eff6ff;
-      color: #1e3a8a;
+      border-radius: ${radii.md}px;
+      background: var(--accent-soft);
+      color: var(--accent-fg);
       padding: 0.75rem 0.875rem;
       font-size: 0.875rem;
       line-height: 1.5;
@@ -308,10 +351,11 @@ export function getStartupRecoveryPageDataUrl(
       overflow: auto;
       max-height: 11rem;
       margin: 0.75rem 0 0;
-      border-radius: 0.5rem;
-      background: #0f172a;
-      color: #e2e8f0;
+      border-radius: ${radii.md}px;
+      background: var(--inset);
+      color: var(--text);
       padding: 0.875rem;
+      font-family: ${SHELL_FONT_MONO};
       font-size: 0.8125rem;
       line-height: 1.5;
       white-space: pre-wrap;
@@ -319,7 +363,7 @@ export function getStartupRecoveryPageDataUrl(
     }
     details {
       margin-top: 1.25rem;
-      color: #475569;
+      color: var(--muted);
       font-size: 0.875rem;
     }
     summary { cursor: pointer; }
@@ -327,19 +371,25 @@ export function getStartupRecoveryPageDataUrl(
       margin-top: 1rem;
       min-height: 1.25rem;
       font-size: 0.875rem;
-      color: #475569;
+      color: var(--muted);
     }
-    @media (prefers-color-scheme: dark) {
-      body { background: #020617; color: #e2e8f0; }
-      main { border-color: #334155; background: #0f172a; box-shadow: none; }
-      p, details, #status { color: #94a3b8; }
-      .notice { border-color: #1d4ed8; background: rgba(30, 64, 175, 0.18); color: #bfdbfe; }
-      dl { border-color: #334155; background: #111827; }
-      dt { color: #94a3b8; }
-      dd { color: #e2e8f0; }
-      button { border-color: #475569; background: #111827; color: #e2e8f0; }
-      button.primary { border-color: #3b82f6; background: #2563eb; color: #fff; }
-      pre { background: #020617; }
+    @media ${darkMediaQuery} {
+      :root {
+        --canvas: ${dark.surface.canvas};
+        --panel: ${dark.surface.panel};
+        --grouped: ${dark.surface.grouped};
+        --inset: ${dark.surface.inset};
+        --text: ${dark.text.fg};
+        --muted: ${dark.text.muted};
+        --subtle: ${dark.text.subtle};
+        --edge: ${dark.edge.default};
+        --accent: ${dark.accent.solid};
+        --accent-hover: ${dark.accent.hover};
+        --accent-soft: ${dark.accent.soft};
+        --accent-fg: ${dark.accent.fg};
+        --on-accent: ${dark.accent.on};
+        --shadow: ${SHELL_SHADOWS.dark.elevated};
+      }
     }
   </style>
 </head>
@@ -474,10 +524,15 @@ export function getStartupRecoveryPageDataUrl(
 export function getLoadingPageDataUrl(
   appLocale: string,
   themePreference: 'light' | 'dark' | 'system' = 'system',
+  colorScheme: ShellColorScheme = 'default',
 ): string {
   const lang = uiLangFromAppLocale(appLocale || 'en');
   const isEn = lang === 'en';
   const htmlLang = isEn ? 'en' : 'zh-CN';
+  const scheme = normalizeShellColorScheme(colorScheme);
+  const light = SHELL_PALETTES[scheme].light;
+  const dark = SHELL_PALETTES[scheme].dark;
+  const radii = SHELL_RADII[scheme];
   const eyebrow = isEn ? 'LOCAL SERVICE' : '本地服务';
   const title = isEn ? 'Starting xopc' : '正在启动 xopc';
   const hint = isEn ? 'Preparing local services…' : '正在准备本地服务…';
@@ -520,19 +575,21 @@ export function getLoadingPageDataUrl(
   <style>
     :root {
       --startup-progress: 8%;
-      --canvas: #f7f8fa;
-      --ink: #111111;
-      --muted: #666666;
-      --faint: #87909d;
-      --edge: rgba(60, 60, 67, 0.13);
-      --track: rgba(60, 60, 67, 0.11);
-      --glass: rgba(255, 255, 255, 0.72);
-      --ai: #111111;
-      --ai-highlight: #57575c;
-      --ai-shadow: #070708;
-      --human: #3a6bff;
-      --human-highlight: #6f91ff;
-      --human-shadow: #2f5ef6;
+      --canvas: ${light.surface.canvas};
+      --panel: ${light.surface.panel};
+      --ink: ${light.text.fg};
+      --muted: ${light.text.muted};
+      --faint: ${light.text.subtle};
+      --edge: ${light.edge.default};
+      --track: ${light.surface.inset};
+      --ai: ${light.text.fg};
+      --ai-highlight: ${light.text.muted};
+      --ai-shadow: ${light.text.fg};
+      --human: ${light.accent.solid};
+      --human-highlight: ${light.accent.hover};
+      --human-shadow: ${light.accent.fg};
+      --success-dot: ${SHELL_STATUS.light.success.solid};
+      --card-shadow: ${SHELL_SHADOWS.light.elevated};
     }
     * { box-sizing: border-box; }
     body {
@@ -542,36 +599,20 @@ export function getLoadingPageDataUrl(
       place-items: center;
       padding: 2rem;
       overflow: hidden;
-      background:
-        radial-gradient(circle at 50% 38%, rgba(0, 122, 255, 0.09), transparent 24rem),
-        linear-gradient(180deg, #fafafa 0%, var(--canvas) 100%);
+      background: var(--canvas);
       color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: ${SHELL_FONT_SANS};
       -webkit-font-smoothing: antialiased;
-    }
-    body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      background:
-        radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.9), transparent 24rem),
-        radial-gradient(circle at 78% 76%, rgba(0, 122, 255, 0.035), transparent 25rem);
     }
     .card {
       position: relative;
       z-index: 1;
-      width: min(31rem, 100%);
+      width: min(30rem, 100%);
       padding: 2.25rem 2.25rem 2rem;
-      border: 1px solid rgba(255, 255, 255, 0.78);
-      border-radius: 2rem;
-      background: var(--glass);
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.86),
-        0 1.5rem 5rem rgba(0, 0, 0, 0.08);
+      border-radius: ${radii.xl}px;
+      background: var(--panel);
+      box-shadow: var(--card-shadow);
       text-align: center;
-      -webkit-backdrop-filter: blur(32px) saturate(150%);
-      backdrop-filter: blur(32px) saturate(150%);
       transition:
         opacity 120ms ease,
         transform 140ms cubic-bezier(0.4, 0, 1, 1);
@@ -583,9 +624,9 @@ export function getLoadingPageDataUrl(
     .eyebrow {
       margin-bottom: 1.35rem;
       color: var(--faint);
-      font-size: 0.66rem;
-      font-weight: 650;
-      letter-spacing: 0.16em;
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
     }
     .mark-wrap {
       position: relative;
@@ -599,12 +640,8 @@ export function getLoadingPageDataUrl(
       content: "";
       position: absolute;
       inset: 0.45rem;
-      border: 1px solid rgba(0, 122, 255, 0.12);
       border-radius: 50%;
-      background: rgba(255, 255, 255, 0.36);
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.72),
-        0 0 3.5rem rgba(0, 122, 255, 0.13);
+      background: color-mix(in srgb, var(--human) 8%, transparent);
       animation: shell-breathe 2.4s ease-in-out infinite;
     }
     .loop-logo {
@@ -694,8 +731,7 @@ export function getLoadingPageDataUrl(
       inset: 0 auto 0 0;
       width: var(--startup-progress);
       border-radius: inherit;
-      background: linear-gradient(90deg, var(--human-shadow), var(--human-highlight));
-      box-shadow: 0 0 0.8rem rgba(0, 122, 255, 0.28);
+      background: linear-gradient(90deg, var(--human-shadow), var(--human));
       transition: width 520ms cubic-bezier(.2, .8, .2, 1);
     }
     .progress-fill::after {
@@ -727,8 +763,7 @@ export function getLoadingPageDataUrl(
       width: 0.34rem;
       height: 0.34rem;
       border-radius: 50%;
-      background: #34c759;
-      box-shadow: 0 0 0 0.2rem rgba(52, 199, 89, 0.1);
+      background: var(--success-dot);
     }
     @keyframes shell-breathe {
       0%, 100% { opacity: 0.76; transform: scale(0.96); }
@@ -779,42 +814,24 @@ export function getLoadingPageDataUrl(
     }
     @media ${darkMediaQuery} {
       :root {
-        --canvas: #14171c;
-        --ink: #f4f6f8;
-        --muted: #b8bec8;
-        --faint: #87909d;
-        --edge: rgba(255, 255, 255, 0.11);
-        --track: rgba(255, 255, 255, 0.1);
-        --glass: rgba(27, 31, 38, 0.74);
-        --ai: #f4f6f8;
+        --canvas: ${dark.surface.canvas};
+        --panel: ${dark.surface.panel};
+        --ink: ${dark.text.fg};
+        --muted: ${dark.text.muted};
+        --faint: ${dark.text.subtle};
+        --edge: ${dark.edge.default};
+        --track: ${dark.surface.inset};
+        --ai: ${dark.text.fg};
         --ai-highlight: #ffffff;
-        --ai-shadow: #c9c9ce;
-        --human: #3a6bff;
-        --human-highlight: #6f91ff;
-        --human-shadow: #2f5ef6;
-      }
-      body {
-        background:
-          radial-gradient(circle at 50% 38%, rgba(58, 107, 255, 0.13), transparent 25rem),
-          linear-gradient(180deg, #161a21 0%, var(--canvas) 100%);
-      }
-      body::before {
-        background:
-          radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.025), transparent 23rem),
-          radial-gradient(circle at 78% 76%, rgba(10, 132, 255, 0.055), transparent 25rem);
+        --ai-shadow: ${dark.text.muted};
+        --human: ${dark.accent.solid};
+        --human-highlight: ${dark.accent.hover};
+        --human-shadow: ${dark.accent.fg};
+        --success-dot: ${SHELL_STATUS.dark.success.solid};
+        --card-shadow: ${SHELL_SHADOWS.dark.elevated};
       }
       .card {
-        border-color: var(--edge);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.08),
-          0 2rem 6rem rgba(0, 0, 0, 0.34);
-      }
-      .mark-wrap::before {
-        border-color: rgba(10, 132, 255, 0.13);
-        background: rgba(255, 255, 255, 0.025);
-        box-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.07),
-          0 0 4rem rgba(10, 132, 255, 0.16);
+        border: 1px solid var(--edge);
       }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -911,11 +928,21 @@ export function getLoadingPageDataUrl(
 export function getRendererCrashPageDataUrl(
   appLocale: string,
   detail: string,
-  options: { openedExternal?: boolean } = {},
+  options: { openedExternal?: boolean; themePreference?: 'light' | 'dark' | 'system'; colorScheme?: ShellColorScheme } = {},
 ): string {
   const lang = uiLangFromAppLocale(appLocale || 'en');
   const isEn = lang === 'en';
   const htmlLang = isEn ? 'en' : 'zh-CN';
+  const scheme = normalizeShellColorScheme(options.colorScheme);
+  const light = SHELL_PALETTES[scheme].light;
+  const dark = SHELL_PALETTES[scheme].dark;
+  const radii = SHELL_RADII[scheme];
+  const darkMediaQuery =
+    options.themePreference === 'dark'
+      ? 'all'
+      : options.themePreference === 'light'
+        ? 'not all'
+        : '(prefers-color-scheme: dark)';
   const title = isEn ? 'Renderer crashed' : '渲染进程已崩溃';
   const body = isEn
     ? 'The local service is running, but the desktop view crashed while loading.'
@@ -945,6 +972,16 @@ export function getRendererCrashPageDataUrl(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>xopc</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: ${light.surface.canvas};
+      --panel: ${light.surface.panel};
+      --inset: ${light.surface.inset};
+      --text: ${light.text.fg};
+      --muted: ${light.text.muted};
+      --edge: ${light.edge.default};
+      --shadow: ${SHELL_SHADOWS.light.elevated};
+    }
     body {
       margin: 0;
       min-height: 100vh;
@@ -952,28 +989,41 @@ export function getRendererCrashPageDataUrl(
       align-items: center;
       justify-content: center;
       padding: 2rem;
-      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: #0f172a;
-      color: #e2e8f0;
+      font-family: ${SHELL_FONT_SANS};
+      background: var(--canvas);
+      color: var(--text);
     }
     main {
       width: min(42rem, 100%);
-      border: 1px solid #334155;
-      border-radius: 1rem;
-      background: #111827;
+      border: 1px solid var(--edge);
+      border-radius: ${radii.xl}px;
+      background: var(--panel);
+      box-shadow: var(--shadow);
       padding: 1.5rem;
     }
-    h1 { margin: 0; font-size: 1.25rem; }
-    p { color: #94a3b8; line-height: 1.55; }
+    h1 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+    p { color: var(--muted); line-height: 1.55; }
     pre {
       overflow: auto;
-      border-radius: 0.75rem;
-      background: #020617;
-      color: #cbd5e1;
+      border-radius: ${radii.md}px;
+      background: var(--inset);
+      color: var(--text);
       padding: 1rem;
+      font-family: ${SHELL_FONT_MONO};
       font-size: 0.8125rem;
       white-space: pre-wrap;
       word-break: break-word;
+    }
+    @media ${darkMediaQuery} {
+      :root {
+        --canvas: ${dark.surface.canvas};
+        --panel: ${dark.surface.panel};
+        --inset: ${dark.surface.inset};
+        --text: ${dark.text.fg};
+        --muted: ${dark.text.muted};
+        --edge: ${dark.edge.default};
+        --shadow: ${SHELL_SHADOWS.dark.elevated};
+      }
     }
   </style>
 </head>

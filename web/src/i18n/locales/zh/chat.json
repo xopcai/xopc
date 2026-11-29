@@ -188,6 +188,7 @@
     "timelineOpen": "打开时间线",
     "timelineClose": "关闭时间线",
     "timelineCurrent": "当前",
+    "conversationActions": "对话操作",
     "find": {
       "input": "在对话中查找",
       "previous": "上一个结果",

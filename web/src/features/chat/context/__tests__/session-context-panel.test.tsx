@@ -11,7 +11,7 @@ import { fetchJson } from '@/lib/fetch';
 import { useGatewayStore } from '@/stores/gateway-store';
 
 import { mergeContextSources } from '../merge-context-sources';
-import { SessionContextPanel, type SessionContextPanelProps } from '../session-context-panel';
+import { formatDisplayPath, SessionContextPanel, type SessionContextPanelProps } from '../session-context-panel';
 
 vi.mock('@/lib/fetch', () => ({ fetchJson: vi.fn() }));
 vi.mock('../../session/local-session-drafts', () => ({ readLocalSessionDraft: vi.fn(async () => undefined) }));
@@ -170,5 +170,39 @@ describe('session context panel', () => {
     await toggle();
     expect(document.querySelector('a[href="/chat/new?projectId=one"]')?.textContent).toContain('another environment');
     expect(document.querySelector('[aria-label="New session environment"]')).toBeNull();
+  });
+
+  it('shortens home paths for display while preserving full path tooltip and shows agent/independent badges', async () => {
+    expect(formatDisplayPath('/Users/alice/.xopc/workspace/main')).toBe('~/.xopc/workspace/main');
+    expect(formatDisplayPath('/home/alice/repo')).toBe('~/repo');
+    expect(formatDisplayPath('/tmp/worktree')).toBe('/tmp/worktree');
+
+    vi.mocked(fetchJson).mockResolvedValue({
+      summary: {
+        conversationId: 'one',
+        observedAt: new Date().toISOString(),
+        work: {},
+        sources: [],
+        sourcesHasMore: false,
+        unavailableSections: [],
+        environment: { kind: 'local_checkout', rootPath: '/Users/alice/.xopc/workspace/main', available: true },
+      },
+    });
+    await render({ agentName: 'Assistant', temporary: true, executionDeviceAction: <div data-testid="device-picker">Devices</div> });
+    await toggle();
+    expect(document.body.textContent).toContain('Independent chat');
+    expect(document.body.textContent).toContain('Temporary');
+    expect(document.body.textContent).toContain('Assistant');
+    expect(document.body.textContent).toContain('~/.xopc/workspace/main');
+    expect(document.querySelector('[title="/Users/alice/.xopc/workspace/main"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="device-picker"]')).not.toBeNull();
+  });
+
+  it('defers executionDeviceAction while session context is loading', async () => {
+    vi.mocked(fetchJson).mockImplementation(() => new Promise(() => {}));
+    await render({ executionDeviceAction: <div data-testid="device-picker">Devices</div> });
+    await toggle();
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="device-picker"]')).toBeNull();
   });
 });

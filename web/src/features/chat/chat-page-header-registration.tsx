@@ -30,7 +30,7 @@ import { useMediaQuery } from '@/lib/use-media-query';
 import { useTerminalPanelStore } from '@/stores/terminal-panel-store';
 import { NewChatLink } from '@/features/chat/session/new-chat-navigation';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
-import { ChatTitleMenu } from '@/features/chat/chat-title-menu';
+import { ChatSessionMenu } from '@/features/chat/chat-session-menu';
 
 const MAX_MD = '(max-width: 767px)';
 
@@ -192,16 +192,13 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
         </NewChatLink>
       ) : null,
       main: (
-        <div className="flex w-full min-w-0 max-w-(--max-width-chat-frame) items-center gap-3 px-3 sm:px-5 xl:px-6">
-          <ChatTitleMenu
-            key={activeConversationId}
-            title={chatHeadline}
-            centered={showNewChatLink}
-            conversationId={activeConversationId}
-            hasMessages={hasMessages}
-            pinned={pinned}
-            onFindOpen={onFindOpen}
-          />
+        <div className="flex w-full min-w-0 max-w-(--max-width-chat-frame) items-center px-3 sm:px-5 xl:px-6">
+          <h1 className={cn(
+            'flex h-8 min-w-0 flex-1 items-center px-2 text-[0.9375rem] font-semibold leading-5 tracking-tight text-fg',
+            showNewChatLink && 'md:justify-center',
+          )}>
+            <span className="min-w-0 truncate" title={chatHeadline}>{chatHeadline}</span>
+          </h1>
         </div>
       ),
       end: (
@@ -224,10 +221,21 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
               blankChatLabel={m.chat.handoffBlankChatTooltip}
             />
           ) : null}
+          {activeConversationId ? (
+            <ChatSessionMenu
+              key={`menu:${activeConversationId}`}
+              title={chatHeadline}
+              conversationId={activeConversationId}
+              hasMessages={hasMessages}
+              pinned={pinned}
+              onFindOpen={onFindOpen}
+            />
+          ) : null}
           {showContextControls ? <SessionContextPanel
             key={`context:${activeConversationId ?? context?.project?.id ?? 'new'}`}
             {...context}
             agentId={chatAgentId}
+            agentName={selectedChatAgent?.name || selectedChatAgent?.id}
             externalRuntime={selectedChatAgent?.execution}
             externalContextAccess={selectedChatAgent?.contextAccess}
             executionDeviceAction={activeConversationId ? <ExecutionDevicePicker conversationId={activeConversationId} disabled={chatAgentDisabled} /> : null}
@@ -257,7 +265,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
               }}
             />
           ) : null}
-
         </div>
       ),
   }), [

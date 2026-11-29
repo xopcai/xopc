@@ -518,7 +518,7 @@ export function ExternalRuntimesOnboardingSection({
                           aria-label={zh ? `选择接入 ${externalRuntimeDisplayName(kind)}` : `Select ${externalRuntimeDisplayName(kind)}`}
                           aria-pressed={selected}
                           className={cn(
-                            'flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-all duration-200',
+                            'flex size-[18px] shrink-0 items-center justify-center rounded-full border transition-colors duration-200',
                             selected ? 'xopc-check-pop border-accent bg-accent text-on-accent' : 'border-edge-strong bg-transparent',
                           )}
                         >

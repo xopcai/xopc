@@ -1,9 +1,9 @@
 # xopc 工作站 · 产品设计系统 (Design System)
 
-> **版本**: v1.5 · **建立时间**: 2026-03 · **修订**: 2026-09-02（聊天阅读层、轻量导航表面、紧凑圆角）
+> **版本**: v2.0 · **建立时间**: 2026-03 · **修订**: 2026-11-29（全端单一真源 Design Tokens、WCAG AA 语义三元组、Apple 柔和圆角与纯原生系统字体）
 > 本文档是 xopc 所有产品的设计宪法，所有 UI 决策应以此为准。
 >
-> **工程实现：** 网关 Web 应用中的 **`globals.css`**（Tailwind v4 `@theme`）为语义 token 的单一来源；本文数值与其保持一致。
+> **工程实现：** [`packages/design-tokens`](../../packages/design-tokens/src/index.ts) 是全端语义 Token 的**唯一真源**；通过 `pnpm run generate:tokens` 自动生成 Web (`web/src/styles/tokens.generated.css`)、Electron、Chrome 扩展、iOS、Android、鸿蒙、TUI、图表与独立 HTML 的 Token 文件，CI 通过 `pnpm run check:tokens` 强校验一致性。
 
 ---
 
@@ -68,76 +68,73 @@ xopc 的色彩体系遵循**"灰色是主角，蓝色是信号"**的原则。界
 
 ### 2.1 背景与层级色阶 (Backgrounds & Elevation)
 
-通过灰度色阶的微妙变化来表达界面层级；小组件可辅以柔和阴影（见 §5.2）。
+通过灰度色阶的微妙变化来表达界面层级；常规卡片与侧栏靠表面色阶分层（不加装饰性边框），桌面端浮层/下拉/输入框可辅以 1px `border-edge` 与柔和阴影（见 §5.2）。
 
-**语义 Token（Tailwind / CSS 变量）** — 实现名称以 **网关控制台的 `globals.css`** 为准：
+**语义 Token（由 `packages/design-tokens` 自动生成至 `web/src/styles/tokens.generated.css`）**：
 
 | 层级语义 | Utility / 变量 | Light Hex | Dark Hex |
 |----------|----------------|-----------|----------|
-| 全局底层 App Background | `bg-surface-base` / `--color-surface-base` | `#f7f8fa` | `#14171c` |
-| 侧栏 Rail | `bg-surface-rail` / `--color-surface-rail` | `#eef1f5` | `#111318` |
-| 主内容区 / 卡片面板 | `bg-surface-panel` / `--color-surface-panel` | `#ffffff` | `#1b1f26` |
-| 弹窗 / 浮层 | `bg-surface-overlay` / `--color-surface-overlay` | `#ffffff` | `#20252d` |
-| 内嵌表单 / 分组 | `bg-surface-inset` / `--color-surface-inset` | `#f1f3f6` | `#171b21` |
-| 终端画布（不随彩色主题偏色） | `bg-surface-terminal` / `--color-surface-terminal` | `#ffffff` | `#181818` |
-| 悬浮 Hover | `bg-surface-hover` / `--color-surface-hover` | `#e8ecf1` | `#242933` |
-| 次级激活 Active | `bg-surface-active` / `--color-surface-active` | `#dfe5ec` | `#2e3440` |
+| 全局底层 App Background | `bg-surface-base` / `--color-surface-base` | `#F2F4F7` | `#14171C` |
+| 侧栏 Rail | `bg-surface-rail` / `--color-surface-rail` | `#E9EDF3` | `#111318` |
+| 主内容区 / 卡片面板 | `bg-surface-panel` / `--color-surface-panel` | `#FFFFFF` | `#1B1F26` |
+| 弹窗 / 浮层 | `bg-surface-overlay` / `--color-surface-overlay` | `#FFFFFF` | `#20252D` |
+| 分组表面 | `bg-surface-grouped` / `--color-surface-grouped` | `#F7F9FC` | `#171B21` |
+| 内嵌表单 / 输入槽 | `bg-surface-inset` / `--color-surface-inset` | `#E0E6EF` | `#242933` |
+| 终端画布（不随彩色主题偏色） | `bg-surface-terminal` / `--color-surface-terminal` | `#FFFFFF` | `#181818` |
+| 悬浮 Hover | `bg-surface-hover` / `--color-surface-hover` | `#E6EBF2` | `#262C37` |
+| 次级激活 Active | `bg-surface-active` / `--color-surface-active` | `#DCE3EE` | `#323B4A` |
 
-> **层级规律**：有卡片的页面用 `bg-surface-base` 作画布，卡片用 `bg-surface-panel`。浅色和深色模式的卡片均比画布亮。卡片内的摘要与分组用 `bg-surface-inset`；同级区块用标题和留白组织。密集列表可用 `border-edge-subtle` 分隔行（见 §2.3）。
-
-> **应用壳（侧栏 + 主区）**：这一层级的分区靠**背景色阶（区块色）**表达。边框用于密集列表的行分隔、输入控件与浮层轮廓，见 [4.2](#42-应用壳左侧导航与主工作区区块色块与边框边界)。
+> **四套配色预设**：`default`、`porcelain`（暖瓷）、`emerald`（祖母绿）、`clay`（陶土）全端共享同一份精确色表与统一圆角缩放倍率（`1.0 / 1.0 / 0.8 / 1.2`），均由 `packages/design-tokens` 统一生成并通过 280+ 项 WCAG AA 与无边框明度差自动校验。
 
 ---
 
 ### 2.2 品牌强调色：蓝色点缀 (Accent Blue)
 
-蓝色是 xopc 唯一的彩色，代表"智能"与"行动"。**严格限制使用场景**：主要操作按钮（每页最多 1 个）、选中/激活指示、超链接、AI 功能标识。
+蓝色是默认主题唯一的彩色，代表"智能"与"行动"。**严格限制使用场景**：主要操作按钮（每页最多 1 个）、选中/激活指示、超链接、AI 功能标识。
 
-| 用途 | Light Token | Light Hex | Dark Token | Dark Hex |
-|------|-------------|-----------|------------|----------|
-| 主操作按钮 | `bg-accent` | `#3a6bff` | `dark:bg-accent` | `#3a6bff` |
-| 主操作按钮文字 | `text-on-accent` | `#ffffff` | `dark:text-on-accent` | `#ffffff` |
-| 按钮悬浮态 | `bg-accent-hover` | `#315ce6` | `dark:bg-accent-hover` | `#6f91ff` |
-| 柔和强调背景 | `bg-accent-soft` | `#eef3ff` | `dark:bg-accent-soft` | `rgba(58,107,255,0.2)` |
-| 蓝色文字/链接 | `text-accent-fg` | `#2f5ef6` | `dark:text-accent-fg` | `#adc0ff` |
+| 用途 | Token | Light Hex | Dark Hex |
+|------|-------|-----------|----------|
+| 主操作按钮 | `bg-accent` / `--color-accent` | `#2F5EF6` | `#6F91FF` |
+| 主操作按钮文字 | `text-on-accent` / `--color-on-accent` | `#FFFFFF` | `#0E1320` |
+| 按钮悬浮态 | `bg-accent-hover` / `--color-accent-hover` | `#244FE0` | `#86A3FF` |
+| 柔和强调背景 | `bg-accent-soft` / `--color-accent-soft` | `#E8F0FF` | `#1E2A48` |
+| 蓝色文字/链接 | `text-accent-fg` / `--color-accent-fg` | `#224FE0` | `#A8BCFF` |
 
-> ⚠️ **克制原则**：一个页面超过 3 处蓝色即为滥用，必须重新审视。Dark 模式下蓝色整体提亮一档（600→500），保证对比度。
+> ⚠️ **克制原则**：一个页面超过 3 处蓝色即为滥用，必须重新审视。
 
 ---
 
 ### 2.3 文本与中性色阶 (Typography & Neutrals)
 
-文本色阶是界面信息层级的骨架，必须严格遵守。**Gateway Web** 使用语义色名（与 Apple 标签层级相近），勿在产品界面中硬编码 `slate-*` 作为主中性色。
+文本色阶是界面信息层级的骨架，必须严格遵守。禁止在产品界面中硬编码 `slate-*` / `gray-*` 作为中性色。
 
 | 层级 | Utility / 变量 | Light Hex | Dark Hex | 用途 |
 |------|----------------|-----------|----------|------|
-| 主要文本 | `text-fg` / `--color-fg` | `#111111` | `#f4f6f8` | 标题、核心正文、重要数据 |
-| 次要文本 | `text-fg-muted` / `--color-fg-muted` | `#666666` | `#b8bec8` | 正文说明、描述性文字 |
-| 辅助文本 | `text-fg-subtle` / `--color-fg-subtle` | `#999999` | `#87909d` | 时间戳、元信息、占位符 |
-| 弱化 / 禁用 | `text-fg-disabled` / `--color-fg-disabled` | `#b8b8b8` | `#626b78` | 禁用状态、极弱提示 |
+| 主要文本 | `text-fg` / `--color-fg` | `#111827` | `#F4F6F8` | 标题、核心正文、重要数据 |
+| 次要文本 | `text-fg-muted` / `--color-fg-muted` | `#475569` | `#B8BEC8` | 正文说明、描述性文字 |
+| 辅助文本 | `text-fg-subtle` / `--color-fg-subtle` | `#526074` | `#9099A8` | 时间戳、元信息、占位符（与 `inset` 对比度 ≥ 4.5:1） |
+| 弱化 / 禁用 | `text-fg-disabled` / `--color-fg-disabled` | `#94A3B8` | `#626B78` | 禁用状态、极弱提示 |
 
-**边框色阶：**
+**边框色阶（仅用于桌面浮层、输入框与密集分隔）：**
 
 | 层级 | Utility / 变量 | Light Hex | Dark Hex | 用途 |
 |------|----------------|-----------|----------|------|
-| 细边框 | `border-edge-subtle` / `--color-edge-subtle` | `#f2f2f2` | `#252932` | 列表项分割、内部细节 |
-| 主边框 | `border-edge` / `--color-edge` | `#ececec` | `#323844` | 输入控件、浮层轮廓、需要明确边界的交互区域 |
-| 强调边框 | `border-edge-strong` / `--color-edge-strong` | `#d8dce8` | `#465061` | 需要明确区分的容器 |
-
-> **Dark 模式边框策略**：浮层以 `border-edge` 勾勒轮廓（Rim Light）；弥散阴影在深色下减弱，与 `web` 中 `html.dark` 的 `--shadow-*` 定义一致（见 §5.2）。
+| 细边框 | `border-edge-subtle` / `--color-edge-subtle` | `#ECEFF4` | `#252932` | 列表项分割、内部细节 |
+| 主边框 | `border-edge` / `--color-edge` | `#DCE2EC` | `#323844` | 输入控件、浮层轮廓 |
+| 强调边框 | `border-edge-strong` / `--color-edge-strong` | `#C4CEDC` | `#465061` | 需要明确区分的浮层/交互容器 |
 
 ---
 
 ### 2.4 语义色彩 (Semantic Colors)
 
-语义色彩仅用于传达状态，不用于装饰。Light 模式用"浅色背景 + 深色文字"，Dark 模式用"极暗透明背景 + 提亮文字"。
+语义色彩采用跨 4 套主题一致的 **三元组 Token（`fg` / `solid` / `soft`）**，全端通过 WCAG AA（≥ 4.5:1）校验。禁止在业务组件中手写原生 Tailwind `red-*` / `amber-*` / `emerald-*` / `blue-*` 色类。
 
-| 状态 | Light 文字 | Light 背景 | Dark 文字 | Dark 背景 | 使用场景 |
-|------|-----------|-----------|----------|----------|----------|
-| 成功 | `text-emerald-700` | `bg-emerald-50` | `dark:text-emerald-400` | `dark:bg-emerald-950/50` | 操作完成、同步成功 |
-| 错误 | `text-red-600` | `bg-red-50` | `dark:text-red-400` | `dark:bg-red-950/50` | 操作失败、必填未填 |
-| 警告 | `text-amber-700` | `bg-amber-50` | `dark:text-amber-400` | `dark:bg-amber-950/50` | 注意提示、即将过期 |
-| 信息 | `text-blue-600` | `bg-blue-50` | `dark:text-blue-400` | `dark:bg-blue-950/50` | 中性提示、AI 建议 |
+| 状态 | 前景 / 实心 / 柔底 Token | Light (`fg` / `solid` / `soft`) | Dark (`fg` / `solid` / `soft`) | 使用场景 |
+|------|--------------------------|----------------------------------|--------------------------------|----------|
+| 成功 | `text-success-fg` / `bg-success-solid` / `bg-success-soft` | `#176141` / `#1E8E5A` / `#E6F5EC` | `#66D89A` / `#2CCB7F` / `#1A2F24` | 操作完成、同步成功 |
+| 警告 | `text-warning-fg` / `bg-warning-solid` / `bg-warning-soft` | `#734600` / `#D9820B` / `#FFF2D2` | `#FFBC63` / `#FFB84D` / `#352C22` | 注意提示、待确认 |
+| 错误 | `text-danger-fg` / `bg-danger-solid` / `bg-danger-soft` | `#A12632` / `#D63B47` / `#FDECEC` | `#FF8383` / `#FF5D5D` / `#382124` | 操作失败、破坏性确认 |
+| 信息 | `text-info-fg` / `bg-info-solid` / `bg-info-soft` | 跟随当前主题 `accent` | 跟随当前主题 `accent` | 中性提示、AI 建议 |
 
 ---
 
@@ -313,15 +310,17 @@ Gateway 控制台等工作台界面采用 **左侧导航 + 右侧主内容** 结
 ## 5. 形状与阴影 (Shapes & Elevation)
 
 ### 5.1 有机感圆角 (Border Radius)
-圆角用于表达容器层级，不作为普遍装饰。控件保持紧凑，大型曲线只用于消息、输入器和浮层。
+桌面端采用偏 Apple 柔和的语义圆角阶梯，并与移动端共享同一套主题倍率（`default ×1.0`、`porcelain ×1.0`、`emerald ×0.8`、`clay ×1.2`），由 `packages/design-tokens` 统一生成：
 
-| 元素类型 | Token | 大小 | 说明 |
-|----------|-------|------|------|
-| 卡片、弹窗、大容器 | `rounded-xl` / `rounded-2xl` | 14–16px | 主要容器与消息表面 |
-| 按钮、输入框 | `rounded-md` / `rounded-lg` | 8–10px | 常规交互组件 |
-| **分段控件**（顶栏语言 / 主题、列表网格切换等） | 轨道 `rounded-full` + 滑块 `rounded-full` | CSS `--radius-pill` → `rounded-pill` | 灰色轨道 (`bg-surface-hover`)、浅色浮起滑块 (`bg-surface-panel` + 轻阴影)，与参考图一致的大圆角「胶囊」语义，不是直角分段 |
-| 小型标签、Badge | `rounded-sm` / `rounded-md` | 6–8px | 微小元素 |
-| 头像、图标容器 | `rounded-full` | 50% | 完全圆形，用于人物和品牌标识 |
+| 元素类型 | Desktop Token | Desktop 基准 | Mobile 基准 (`pt=dp=vp`) | 说明 |
+|----------|---------------|--------------|--------------------------|------|
+| 小型标签、内联代码、微块 | `rounded-sm` (`--radius-sm`) | `6px` | `8` | 微小元素 |
+| 紧凑控件、下拉选项 | `rounded-md` (`--radius-md`) | `8px` | `12` | 列表行内交互件 |
+| **按钮、输入框、导航项** | `rounded-lg` (`--radius-lg`) | `10px`（`clay` 下 `12px`） | `12 / 14` | 常规交互组件对齐 |
+| 卡片、分组容器、菜单面板 | `rounded-xl` (`--radius-xl`) | `14px` | `16` | 标准容器 |
+| 弹窗、抽屉、主消息气泡 | `rounded-2xl` (`--radius-2xl`) | `18px` | `20` | 大型浮层与对话表面 |
+| 对话输入容器 | `rounded-[var(--radius-composer)]` | `22px` | `24` | 桌面与三端移动对齐 |
+| **分段控件**、胶囊、徽章、头像 | `rounded-pill` / `rounded-full` | `9999px` | `999` / `Capsule` | 全圆角胶囊与圆形 |
 
 **分段控件实现约定（Gateway / Web）**：轨道与每项使用同一套 class，避免顶栏各开关风格漂移。共享常量见 分段控件共享样式常量（网关 Web 源码中的 `segmented-styles` 模块）（`segmentedTrackClassName`、`segmentedThumbBaseClassName`、`segmentedThumbActiveClassName`）。**Tab 与单选分段切换必须复用公共滑块组件**：普通页面使用 `PageTabs`，标准胶囊分段使用 `SlidingSegmented`；需要路由链接、自定义标签或独立关闭按钮时使用 `SlidingTabList`。三者共用 `SlidingIndicator` 的位置测量、滑动过渡及减少动态效果适配，禁止再单独实现选中背景切换。自定义容器通过 `aria-selected`、`aria-pressed`、`aria-current` 标记选中项；带关闭按钮的整项使用 `data-sliding-active`，让滑块覆盖整个标签。选中项需要强调色时在外层追加 `text-accent-fg`（如主题、图标型分段）。
 
