@@ -195,7 +195,7 @@ export function DesktopGatewayConnection() {
           {cloudDiscovery?.managedRuntime ? (
             <div className="rounded-lg border border-edge-subtle bg-surface-panel px-3 py-2.5 text-xs">
               {cloudDiscovery.hasSavedCloudToken ? (
-                <p className="flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+                <p className="flex items-center gap-1.5 font-medium text-success-fg">
                   <Check className="size-3.5 shrink-0" aria-hidden />
                   <span>
                     {zh
