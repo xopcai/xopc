@@ -162,119 +162,6 @@ enum ChatHeaderPresentation {
         )?.fullText
     }
 
-    static func shortModelName(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmedInput = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedInput.isEmpty else { return nil }
-
-        let postSlash = trimmedInput.split(separator: "/").last.map(String.init)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? trimmedInput
-        guard !postSlash.isEmpty else { return nil }
-
-        var candidate = postSlash
-
-        // Strip leading "Vendor: " prefix when short and alphabetic (e.g. "Anthropic: Claude Sonnet 4.5").
-        if let colonIndex = candidate.firstIndex(of: ":") {
-            let prefix = candidate[..<colonIndex].trimmingCharacters(in: .whitespacesAndNewlines)
-            let remainder = candidate[candidate.index(after: colonIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !prefix.isEmpty,
-               prefix.count <= 24,
-               prefix.rangeOfCharacter(from: .decimalDigits) == nil,
-               !remainder.isEmpty,
-               candidate[candidate.index(after: colonIndex)...].first == " " {
-                candidate = remainder
-            }
-        }
-
-        // Strip OpenRouter-style trailing tag (e.g. ":free", ":beta", ":thinking").
-        if let strippedTag = stripPattern(candidate, pattern: #":[A-Za-z0-9_-]+$"#), !strippedTag.isEmpty {
-            candidate = strippedTag
-        }
-
-        // Strip parenthetical and bracketed qualifiers (e.g. "(20250514)", "(Preview)", "(Thinking)").
-        candidate = candidate.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
-        candidate = candidate.replacingOccurrences(of: #"\s*\[[^\]]*\]"#, with: "", options: .regularExpression)
-        candidate = collapseSpaces(candidate)
-
-        // Repeatedly strip trailing date stamps and release qualifiers.
-        let trailingPatterns = [
-            #"[\s_-]+20\d{2}(?:[-_.]?\d{2}){1,2}$"#,
-            #"[\s_-]+(?:0[1-9]|1[0-2])[-_](?:0[1-9]|[12]\d|3[01])$"#,
-            #"[\s_-]+(?:preview|latest|exp|experimental|beta|alpha|stable)$"#
-        ]
-        var changed = true
-        while changed {
-            changed = false
-            for pattern in trailingPatterns {
-                if let next = stripPattern(candidate, pattern: pattern), next != candidate, !next.isEmpty {
-                    candidate = next
-                    changed = true
-                }
-            }
-        }
-
-        // Strip redundant vendor prefix before a distinctive model family name.
-        candidate = replaceFirstGroup(
-            candidate,
-            pattern: #"^(?:anthropic|openai|google|meta|xai|alibaba|moonshotai|moonshot|zhipu|bytedance)[\s-]+([A-Za-z].+)$"#
-        ) ?? candidate
-
-        // Simplify Claude family names: "Claude 3.7 Sonnet" -> "Sonnet 3.7", "Claude Sonnet 4.6" -> "Sonnet 4.6".
-        if let reordered = reorderClaudeVersionFamily(candidate) {
-            candidate = reordered
-        } else if let strippedClaude = replaceFirstGroup(candidate, pattern: #"^claude[\s-]+([A-Za-z].+)$"#) {
-            candidate = strippedClaude
-        }
-
-        candidate = collapseSpaces(candidate)
-        return candidate.isEmpty ? postSlash : candidate
-    }
-
-    private static func collapseSpaces(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func stripPattern(_ text: String, pattern: String) -> String? {
-        let stripped = text.replacingOccurrences(
-            of: pattern,
-            with: "",
-            options: [.regularExpression, .caseInsensitive]
-        )
-        return collapseSpaces(stripped)
-    }
-
-    private static func replaceFirstGroup(_ text: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              match.numberOfRanges > 1,
-              let groupRange = Range(match.range(at: 1), in: text) else {
-            return nil
-        }
-        let result = String(text[groupRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return result.isEmpty ? nil : result
-    }
-
-    private static func reorderClaudeVersionFamily(_ text: String) -> String? {
-        let pattern = #"^claude([\s-]+)(\d+(?:[.-]\d+)?)[\s-]+(opus|sonnet|haiku)(.*)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              match.numberOfRanges > 4,
-              let sepRange = Range(match.range(at: 1), in: text),
-              let versionRange = Range(match.range(at: 2), in: text),
-              let familyRange = Range(match.range(at: 3), in: text),
-              let tailRange = Range(match.range(at: 4), in: text) else {
-            return nil
-        }
-        let sep = text[sepRange].contains("-") && !text.contains(" ") ? "-" : " "
-        let version = text[versionRange]
-        let family = text[familyRange]
-        let tail = text[tailRange]
-        return "\(family)\(sep)\(version)\(tail)"
-    }
-
     static func headerIdentity(_ input: ChatHeaderIdentityInput) -> ChatHeaderIdentityModel {
         let isZh = input.locale.language.languageCode?.identifier == "zh"
         let shortModel = shortModelName(input.modelParts?.name)
@@ -291,8 +178,8 @@ enum ChatHeaderPresentation {
             hasConversationTitle ? trimmedTitle : nil,
             (!isDefaultAgent && !trimmedAgent.isEmpty) ? trimmedAgent : nil
         ]
-            .compactMap { $0 }
-            .joined(separator: "，")
+        .compactMap(\.self)
+        .joined(separator: "，")
 
         return ChatHeaderIdentityModel(
             primaryText: primaryText,
@@ -392,64 +279,6 @@ enum ChatHeaderPresentation {
     static func shouldShowRuntimeBadge(agentName: String, badge: String?) -> Bool {
         guard let badge, !badge.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         return !agentName.localizedCaseInsensitiveContains(badge)
-    }
-}
-
-struct ChatHeaderBarLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard subviews.count == 3 else {
-            return subviews.first?.sizeThatFits(proposal) ?? .zero
-        }
-        let leading = subviews[0].sizeThatFits(.unspecified)
-        let trailing = subviews[2].sizeThatFits(.unspecified)
-        let startSpace = leading.width > 0 ? leading.width + spacing : 0
-        let endSpace = trailing.width > 0 ? trailing.width + spacing : 0
-        let centerProposal: ProposedViewSize = if let totalWidth = proposal.width {
-            ProposedViewSize(width: max(0, totalWidth - startSpace - endSpace), height: proposal.height)
-        } else {
-            .unspecified
-        }
-        let center = subviews[1].sizeThatFits(centerProposal)
-        let width = proposal.width ?? (startSpace + center.width + endSpace)
-        let height = max(leading.height, center.height, trailing.height)
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 3 else { return }
-        let leadingSize = subviews[0].sizeThatFits(.unspecified)
-        let trailingSize = subviews[2].sizeThatFits(.unspecified)
-        let startSpace = leadingSize.width > 0 ? leadingSize.width + spacing : 0
-        let endSpace = trailingSize.width > 0 ? trailingSize.width + spacing : 0
-        let availableCenter = max(0, bounds.width - startSpace - endSpace)
-        let centerSize = subviews[1].sizeThatFits(ProposedViewSize(width: availableCenter, height: bounds.height))
-
-        if leadingSize.width > 0 {
-            subviews[0].place(
-                at: CGPoint(x: bounds.minX, y: bounds.midY),
-                anchor: .leading,
-                proposal: ProposedViewSize(leadingSize)
-            )
-        }
-        if trailingSize.width > 0 {
-            subviews[2].place(
-                at: CGPoint(x: bounds.maxX, y: bounds.midY),
-                anchor: .trailing,
-                proposal: ProposedViewSize(trailingSize)
-            )
-        }
-        if centerSize.width > 0 {
-            let clampedWidth = min(centerSize.width, availableCenter)
-            let centeredX = bounds.minX + (bounds.width - clampedWidth) / 2
-            let clampedX = min(max(centeredX, bounds.minX + startSpace), bounds.maxX - endSpace - clampedWidth)
-            subviews[1].place(
-                at: CGPoint(x: clampedX, y: bounds.midY),
-                anchor: .leading,
-                proposal: ProposedViewSize(width: clampedWidth, height: centerSize.height)
-            )
-        }
     }
 }
 
