@@ -129,10 +129,11 @@ extension DeviceEndpointHost {
         let calendar = request.toolName.hasPrefix("mobile.calendar.")
         let isArtifactExport = request.toolName == "mobile.artifact.export"
         let isArtifactImport = request.toolName == "mobile.artifact.import"
-        guard request.confirmationRequired == (["mobile.calendar.create_event", "mobile.media.add_to_album", "mobile.artifact.export", "mobile.artifact.import"].contains(request.toolName)) else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+        let confirmationTools = ["mobile.calendar.create_event", "mobile.media.add_to_album", "mobile.artifact.export", "mobile.artifact.import"]
+        guard request.confirmationRequired == confirmationTools.contains(request.toolName) else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
         if isArtifactExport {
             guard let rel = request.arguments.relativePath, !rel.isEmpty, rel.utf8.count <= 4096,
-                  let up = request.arguments.uploadUrl, up.count >= 8, up.count <= 2048
+                  let uploadURL = request.arguments.uploadUrl, uploadURL.count >= 8, uploadURL.count <= 2048
             else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
         }
         if isArtifactImport {

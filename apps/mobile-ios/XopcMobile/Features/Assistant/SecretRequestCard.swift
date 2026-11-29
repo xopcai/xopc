@@ -71,7 +71,7 @@ struct SecretRequestCard: View {
         if request.isPending {
             pendingCard
                 .onChange(of: request.canUseReference) { _, allowed in
-                    if !allowed && inputMode == .onePassword {
+                    if !allowed, inputMode == .onePassword {
                         inputMode = .value
                         referenceText = ""
                         localError = nil
@@ -403,7 +403,7 @@ private struct SecretValueInputRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Group {
-                if isSecret && !revealed {
+                if isSecret, !revealed {
                     SecureField(placeholder, text: $text)
                 } else {
                     TextField(placeholder, text: $text)

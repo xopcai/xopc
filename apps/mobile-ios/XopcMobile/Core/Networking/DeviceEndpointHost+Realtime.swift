@@ -127,7 +127,7 @@ extension DeviceEndpointHost {
         guard inner["protocolVersion"] as? Int == 3 else { return (false, nil) }
         let messageType = inner["type"] as? String
         if messageType == "provider.catalog.ack" {
-            return (try await acceptProviderCatalog(request, socket: socket), nil)
+            return try await (acceptProviderCatalog(request, socket: socket), nil)
         }
         try await handleEndpointInvocation(type: messageType, request: request)
         return (true, nil)

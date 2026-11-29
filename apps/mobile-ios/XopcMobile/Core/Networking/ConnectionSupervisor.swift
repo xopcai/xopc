@@ -177,8 +177,7 @@ struct ConnectionSupervisor: Sendable {
 
     @discardableResult
     mutating func markStableConnected(generation: Int) -> Bool {
-        guard generation == self.generation, phase == .connected, let connectedAtMs else { return false }
-        guard nowMs() - connectedAtMs >= ConnectionBackoffPolicy.stabilityResetAfterMs else { return false }
+        guard generation == self.generation, phase == .connected, let connectedAtMs, nowMs() - connectedAtMs >= ConnectionBackoffPolicy.stabilityResetAfterMs else { return false }
         isStableConnected = true
         failureCount = 0
         return true
@@ -207,7 +206,9 @@ struct ConnectionSupervisor: Sendable {
 
         if established {
             lastFailure = nil
-            if stable { failureCount = 0 }
+            if stable {
+                failureCount = 0
+            }
         } else {
             lastFailure = classification.detail
         }
@@ -219,11 +220,13 @@ struct ConnectionSupervisor: Sendable {
         }
         if failedProbe {
             resetBackoffState()
-            if effectiveNetwork == .offline { ignoreOfflineForNextAttempt = true }
+            if effectiveNetwork == .offline {
+                ignoreOfflineForNextAttempt = true
+            }
             phase = .connecting(stage: .preparing)
             return .reconnectImmediately
         }
-        if effectiveNetwork == .offline && !ignoreOfflineForNextAttempt {
+        if effectiveNetwork == .offline, !ignoreOfflineForNextAttempt {
             phase = .offline
             return .parkedOffline
         }

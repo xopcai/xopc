@@ -67,7 +67,9 @@ actor RealtimeRunSocket {
             }
             guard let event = extractValidEvent(from: frame, lastSequence: lastSequence) else { continue }
             guard !Task.isCancelled else { return }
-            if let onAccept, !(try await onAccept(event)) { continue }
+            if let onAccept, try await !onAccept(event) {
+                continue
+            }
             guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
             // Atomic cursor commit: advance sequence only after parsing, filtering, acceptance, and enqueue succeed.
             lastSequence = event.sequence
@@ -117,7 +119,7 @@ actor RealtimeRunSocket {
         if let conversationID {
             guard ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
                    "session.next-turn-suggestion.changed"].contains(eventName),
-                  frame.payload.data?.conversationId == conversationID
+                frame.payload.data?.conversationId == conversationID
             else {
                 return nil
             }
@@ -309,16 +311,16 @@ extension GatewayClient {
             do {
                 let subscription = try await host.subscribeToRunStream(runID, after: sequence)
                 for try await event in subscription.stream {
-                    guard !Task.isCancelled else { return }
-                    guard case .enqueued = continuation.yield(event) else { return }
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, case .enqueued = continuation.yield(event), !Task.isCancelled else { return }
                     if await host.commitRunCursor(
                         topic: topic, id: subscription.id,
                         ownerGeneration: subscription.ownerGeneration, sequence: event.sequence
                     ) {
                         sequence = max(sequence, event.sequence)
                     }
-                    if event.isTerminal { return }
+                    if event.isTerminal {
+                        return
+                    }
                 }
                 return
             } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
@@ -337,8 +339,7 @@ extension GatewayClient {
             let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
             do {
                 for try await event in try await host.subscribeToTaskResults(conversationID: conversationID) {
-                    guard !Task.isCancelled else { return }
-                    guard case .enqueued = continuation.yield(event) else { return }
+                    guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
                 }
                 return
             } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {

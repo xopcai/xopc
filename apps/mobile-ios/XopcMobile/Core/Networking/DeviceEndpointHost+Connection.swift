@@ -79,8 +79,10 @@ extension DeviceEndpointHost {
 
     func origin() async throws -> DeviceEndpointOrigin {
         guard !retired else { throw CancellationError() }
-        if let claim { return claim }
-        if connectionState.supervisor.effectiveNetwork == .offline && !connectionState.supervisor.ignoreOfflineForNextAttempt {
+        if let claim {
+            return claim
+        }
+        if connectionState.supervisor.effectiveNetwork == .offline, !connectionState.supervisor.ignoreOfflineForNextAttempt {
             throw GatewayClientError.transport
         }
         if case let .blocked(reason) = connectionState.supervisor.phase {

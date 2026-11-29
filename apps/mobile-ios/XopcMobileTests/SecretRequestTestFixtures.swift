@@ -56,14 +56,18 @@ actor SecretRespondGate {
         entered = true
         enteredContinuation?.resume()
         enteredContinuation = nil
-        if released { return }
+        if released {
+            return
+        }
         await withCheckedContinuation { continuation in
             releaseContinuation = continuation
         }
     }
 
     func waitUntilEntered() async {
-        if entered { return }
+        if entered {
+            return
+        }
         await withCheckedContinuation { continuation in
             enteredContinuation = continuation
         }

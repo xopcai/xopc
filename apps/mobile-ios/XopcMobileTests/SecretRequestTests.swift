@@ -466,6 +466,15 @@ struct SecretRequestLifecycleTests {
     }
 }
 
+private func secretResumeEvents(messageId: String, text: String) -> [RunStreamEvent] {
+    [
+        RunStreamEvent(name: "assistant_delta", sequence: 1, messageId: messageId, delta: text,
+                       offset: 0, status: nil, errorMessage: nil, toolName: nil, stage: nil),
+        RunStreamEvent(name: "run_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
+                       status: "success", errorMessage: nil, toolName: nil, stage: nil)
+    ]
+}
+
 @MainActor
 struct SecretRequestConcurrencyTests {
     @Test func activePollReconcilesResumedRunAcrossConcurrentRealtimeSubscribedRefresh() async throws {
@@ -478,12 +487,7 @@ struct SecretRequestConcurrencyTests {
         let activeRunGate = SecretRespondGate()
         let stub = SecretRequestGatewayStub(
             fetchedRequests: [pending],
-            streamEvents: [
-                RunStreamEvent(name: "assistant_delta", sequence: 1, messageId: "msg-resumed", delta: "Resumed reply",
-                               offset: 0, status: nil, errorMessage: nil, toolName: nil, stage: nil),
-                RunStreamEvent(name: "run_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
-                               status: "success", errorMessage: nil, toolName: nil, stage: nil)
-            ],
+            streamEvents: secretResumeEvents(messageId: "msg-resumed", text: "Resumed reply"),
             taskResultStream: taskResultStream.stream
         )
 
@@ -495,7 +499,9 @@ struct SecretRequestConcurrencyTests {
             state.pauseConversation()
         }
 
-        while await stub.secretRequestFetchCount() < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        while await stub.secretRequestFetchCount() < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         await stub.setHistoryMessages([
             WireMessage(id: "msg-resumed", messageId: nil, turnId: "run-2", role: "assistant", content: .text("Resumed reply"),
                         deliveries: nil, rawContent: nil, toolCalls: nil, attachments: nil, media: nil, metadata: nil)
@@ -511,12 +517,16 @@ struct SecretRequestConcurrencyTests {
             name: "realtime.subscribed", sequence: 1, messageId: nil, delta: nil,
             offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil
         ))
-        while await stub.secretRequestFetchCount() == fetchesAtSuspension { try await Task.sleep(for: .milliseconds(5)) }
+        while await stub.secretRequestFetchCount() == fetchesAtSuspension {
+            try await Task.sleep(for: .milliseconds(5))
+        }
         await state.refreshSecretRequests(for: conversation, using: stub)
         await stub.setActiveRunGate(nil)
         await activeRunGate.release()
 
-        for _ in 0 ..< 80 where state.messages.last?.text != "Resumed reply" { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0 ..< 80 where state.messages.last?.text != "Resumed reply" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(state.activePendingSecretRequest == nil)
         #expect(state.answeredSecretRequests.map(\.status) == [.saved])
         #expect(state.messages.last?.text == "Resumed reply")
@@ -537,12 +547,7 @@ struct SecretRequestConcurrencyTests {
         )
         let stubB = SecretRequestGatewayStub(
             fetchedRequests: [pendingB],
-            streamEvents: [
-                RunStreamEvent(name: "assistant_delta", sequence: 1, messageId: "msg-b-resumed", delta: "Conv B resumed",
-                               offset: 0, status: nil, errorMessage: nil, toolName: nil, stage: nil),
-                RunStreamEvent(name: "run_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
-                               status: "success", errorMessage: nil, toolName: nil, stage: nil)
-            ]
+            streamEvents: secretResumeEvents(messageId: "msg-b-resumed", text: "Conv B resumed")
         )
 
         await state.loadConversation(convA, using: stubA)
@@ -556,7 +561,9 @@ struct SecretRequestConcurrencyTests {
         await state.loadConversation(convB, using: stubB)
         defer { state.pauseConversation() }
         #expect(state.activePendingSecretRequest?.requestId == "req-b")
-        while await stubB.secretRequestFetchCount() < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        while await stubB.secretRequestFetchCount() < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
 
         await stubA.setSecretRequestFetchGate(nil)
         await fetchGateA.release()
@@ -572,7 +579,9 @@ struct SecretRequestConcurrencyTests {
         await stubB.setActiveRun(ActiveRun(active: true, runId: "run-b2"))
         await stubB.setFetchedOnSubsequentCalls([savedB])
 
-        for _ in 0 ..< 80 where state.messages.last?.text != "Conv B resumed" { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0 ..< 80 where state.messages.last?.text != "Conv B resumed" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(await stubB.secretRequestFetchCount() > fetchesBeforeTransition)
         #expect(state.activePendingSecretRequest == nil)
         #expect(state.answeredSecretRequests.map(\.requestId) == ["req-b"])
@@ -617,14 +626,16 @@ struct SecretRequestConcurrencyTests {
         await stub.setActiveRun(ActiveRun(active: true, runId: "run-2"))
         await stub.setFetchedOnSubsequentCalls([saved])
 
-        for _ in 0 ..< 80 where state.messages.last?.text != "Same conv resumed" { try await Task.sleep(for: .milliseconds(25)) }
+        for _ in 0 ..< 80 where state.messages.last?.text != "Same conv resumed" {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         #expect(await stub.secretRequestFetchCount() > fetchesAfterCancel)
         #expect(state.activePendingSecretRequest == nil)
         #expect(state.answeredSecretRequests.map(\.status) == [.saved])
         #expect(state.messages.last?.text == "Same conv resumed")
     }
 
-    @Test func switchingConversationsDuringResumeClearsIsSendingAndAllowsSendingOnNewConversation() async throws {
+    @Test func switchingConversationsDuringResumeClearsIsSendingAndAllowsSendingOnNewConversation() async {
         let state = AssistantState()
         let convA = makeSecretConversation(id: "conv-a", transcriptId: "transcript-a")
         let convB = makeSecretConversation(id: "conv-b", transcriptId: "transcript-b")
