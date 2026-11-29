@@ -10,21 +10,18 @@ export type ActivityTiming = {
 };
 
 /**
- * Derive a stable turn-level activity window from tool lifecycle metadata.
- * Tool timestamps are supplied by the current stream and transcript formats.
+ * Derive a stable turn-level activity window from tool and thinking lifecycle metadata.
+ * Timestamps are supplied by the current stream and transcript formats.
  */
 export function getActivityTiming(
   blocks: ReadonlyArray<ThinkingContent | ToolUseContent>,
   activityEndedAt?: number,
 ): ActivityTiming {
-  const tools = blocks.filter(
-    (block): block is ToolUseContent => block.type === 'tool_use',
-  );
-  const starts = tools
-    .map((tool) => tool.startedAt)
+  const starts = blocks
+    .map((block) => block.startedAt)
     .filter((value): value is number => Number.isFinite(value));
-  const completions = tools
-    .map((tool) => tool.completedAt)
+  const completions = blocks
+    .map((block) => block.completedAt)
     .filter((value): value is number => Number.isFinite(value));
 
   const startedAt = starts.length > 0 ? Math.min(...starts) : undefined;

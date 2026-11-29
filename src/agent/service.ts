@@ -39,6 +39,7 @@ import type { EmbeddedStreamEvent, RunXopcEmbeddedTurnResult } from './embedded/
 import type { EmbeddedTranscriptRuntime } from './embedded/transcript-runtime.js';
 import { runWithEmbeddedExecutionSession } from './embedded/execution-context.js';
 import { resolveAgentTurnTimeoutMs } from './orchestration/run-agent-turn-with-timeout.js';
+import { formatChannelAmbientToolStatus } from './messaging/public-tool-status.js';
 
 import {
   MessageRouter,
@@ -370,6 +371,13 @@ export class AgentService {
       onEmbeddedStreamEvent: (conversationId, event) => {
         const ctx = this.sessionContextManager.getContext();
         if (!ctx || ctx.conversationId !== conversationId) {
+          return;
+        }
+        if (event.type === 'tool_execution_start') {
+          const status = formatChannelAmbientToolStatus(event.toolName, event.args);
+          if (status) {
+            this.streamManager.updateReasoning(status);
+          }
           return;
         }
         if (event.type === 'message_update' && event.message.role === 'assistant') {

@@ -12,7 +12,7 @@
 // Cards never throw on missing fields: if `details`/`text` is unavailable they
 // degrade to the minimum readable info (e.g. just the path).
 
-import { memo, useMemo } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { cn } from '@/lib/cn';
 import type { ToolUseContent } from '@/features/chat/messages/messages.types';
@@ -44,7 +44,10 @@ export type ToolCardLabels = {
   hideOutput: string;
   viewContent: string;
   hideContent: string;
+  showAllLines?: string;
+  showLessLines?: string;
   linesBadge: string;
+  charsBadge?: string;
   linesPartial: string;
   diffStats: string;
   sizeBadge: string;
@@ -66,6 +69,50 @@ function interpolate(tmpl: string, values: Record<string, string | number>): str
 
 function detailsAsRecord(parsed: ParsedToolResult): Record<string, unknown> {
   return parsed.details ?? {};
+}
+
+function formatCharCount(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return '0';
+  if (n < 1000) return String(Math.round(n));
+  return `${(n / 1000).toFixed(1)}k`;
+}
+
+function ExpandablePreviewPre({
+  text,
+  limit = 12,
+  labels,
+}: {
+  text: string;
+  limit?: number;
+  labels: Pick<ToolCardLabels, 'showAllLines' | 'showLessLines'>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const { lines, hasMore, preview } = useMemo(() => {
+    const split = text.split('\n');
+    const over = split.length > limit;
+    return {
+      lines: split.length,
+      hasMore: over,
+      preview: over ? `${split.slice(0, limit).join('\n')}\n…` : text,
+    };
+  }, [text, limit]);
+
+  return (
+    <div className="space-y-1.5">
+      <ToolCardPre>{expanded ? text : preview}</ToolCardPre>
+      {hasMore ? (
+        <button
+          type="button"
+          className="text-xs font-medium text-accent-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded
+            ? (labels.showLessLines ?? 'Show less')
+            : interpolate(labels.showAllLines ?? 'Show all ({{count}} lines)', { count: lines })}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 /* ------------------------------- read_file -------------------------------- */
@@ -102,13 +149,6 @@ export const ReadFileCard = memo(function ReadFileCard({
     if (!body) return 0;
     return body.split('\n').length;
   }, [body, marker]);
-  const previewLineLimit = 12;
-  const previewText = useMemo(() => {
-    if (!body) return '';
-    const lines = body.split('\n');
-    if (lines.length <= previewLineLimit) return body;
-    return `${lines.slice(0, previewLineLimit).join('\n')}\n…`;
-  }, [body]);
 
   return (
     <div className="content-block-action-scope space-y-1.5">
@@ -127,7 +167,7 @@ export const ReadFileCard = memo(function ReadFileCard({
       </div>
       {body ? (
         <ToolCardCollapsible summary={labels.viewContent}>
-          <ToolCardPre>{previewText}</ToolCardPre>
+          <ExpandablePreviewPre text={body} limit={12} labels={labels} />
         </ToolCardCollapsible>
       ) : null}
     </div>
@@ -302,18 +342,6 @@ export const WriteFileCard = memo(function WriteFileCard({
 
 /* ------------------------------ exec_command ------------------------------ */
 
-const COMMAND_PREVIEW_LINE_LIMIT = 12;
-
-function commandOutputPreview(text: string): { preview: string; truncated: boolean } {
-  if (!text) return { preview: '', truncated: false };
-  const lines = text.split('\n');
-  if (lines.length <= COMMAND_PREVIEW_LINE_LIMIT) return { preview: text, truncated: false };
-  return {
-    preview: `${lines.slice(0, COMMAND_PREVIEW_LINE_LIMIT).join('\n')}\n…`,
-    truncated: true,
-  };
-}
-
 function formatCommandDuration(durationMs: unknown): string | null {
   if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) return null;
   if (durationMs < 1_000) return `${Math.round(durationMs)}ms`;
@@ -341,7 +369,6 @@ export const CommandCard = memo(function CommandCard({
     typeof details.aggregatedOutput === 'string' && details.aggregatedOutput.length > 0
       ? details.aggregatedOutput
       : parsed.text;
-  const { preview } = useMemo(() => commandOutputPreview(output), [output]);
 
   return (
     <div className="content-block-action-scope space-y-1.5">
@@ -375,7 +402,7 @@ export const CommandCard = memo(function CommandCard({
       </div>
       {output ? (
         <ToolCardCollapsible summary={labels.viewOutput}>
-          <ToolCardPre>{preview}</ToolCardPre>
+          <ExpandablePreviewPre text={output} limit={12} labels={labels} />
         </ToolCardCollapsible>
       ) : block.status !== 'running' ? (
         <p className="text-xs text-fg-disabled">{labels.noOutput}</p>
@@ -397,12 +424,6 @@ export const FetchUrlCard = memo(function FetchUrlCard({
   const parsed = useMemo(() => parseToolResult(block.result), [block.result]);
   const details = detailsAsRecord(parsed);
   const charCount = typeof details.extractedLength === 'number' ? details.extractedLength : null;
-  const preview = useMemo(() => {
-    if (!parsed.text) return '';
-    const lines = parsed.text.split('\n');
-    if (lines.length <= 12) return parsed.text;
-    return `${lines.slice(0, 12).join('\n')}\n…`;
-  }, [parsed.text]);
 
   return (
     <div className="space-y-1.5">
@@ -420,13 +441,13 @@ export const FetchUrlCard = memo(function FetchUrlCard({
         ) : null}
         {charCount != null && charCount > 0 ? (
           <ToolCardBadge>
-            {interpolate(labels.linesBadge, { count: charCount })}
+            {interpolate(labels.charsBadge ?? '{{count}} chars', { count: formatCharCount(charCount) })}
           </ToolCardBadge>
         ) : null}
       </div>
-      {preview ? (
+      {parsed.text ? (
         <ToolCardCollapsible summary={labels.viewContent}>
-          <ToolCardPre>{preview}</ToolCardPre>
+          <ExpandablePreviewPre text={parsed.text} limit={12} labels={labels} />
         </ToolCardCollapsible>
       ) : null}
     </div>

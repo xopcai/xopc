@@ -115,6 +115,8 @@ export struct XopcWorkspaceView {
   private chatRepository: XopcChatRepository = new XopcChatRepository();
   @Local expandedInstructionId: string = '';
   @Local automationAdvancedSchedule: boolean = false;
+  @Local expandedTaskGoalId: string = '';
+  @Local expandedTaskDetailsId: string = '';
 
   aboutToAppear(): void {
     if (this.embeddedInWorkbench) this.searchOpen = this.workbenchSearchOpen;
@@ -441,6 +443,8 @@ export struct XopcWorkspaceView {
   }
 
   private taskStatusLabel(item: XopcWorkspaceItem): ResourceStr {
+    const presentationStatus = item.taskDetail?.presentation?.status;
+    if (presentationStatus) return this.statusLabel(presentationStatus);
     if (item.status === 'closed' && item.resolution === 'done') return $r('app.string.complete');
     if (item.status === 'closed' && item.resolution === 'cancelled') return $r('app.string.status_cancelled');
     return this.statusLabel(item.status);
@@ -455,7 +459,7 @@ export struct XopcWorkspaceView {
 
   private projectName(id?: string): ResourceStr {
     if (!id) return $r('app.string.task_no_project');
-    return this.projects.find((project: XopcWorkspaceItem): boolean => project.id === id)?.title || id;
+    return this.projects.find((project: XopcWorkspaceItem): boolean => project.id === id)?.title || $r('app.string.workspace_project');
   }
 
   private async loadProjects(): Promise<void> {
@@ -487,26 +491,30 @@ export struct XopcWorkspaceView {
   @Builder
   taskActionBar(item: XopcWorkspaceItem) {
     Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        Button($r('app.string.task_adjust_status')).id('task-adjust-status').layoutWeight(1).height(48)
-          .backgroundColor(this.colors.input).fontColor(this.colors.foreground).enabled(!this.model.busy)
-          .onClick((): void => { this.openSheet('status'); })
-        Button($r('app.string.edit')).id('task-edit').layoutWeight(1).height(48)
-          .backgroundColor(this.colors.input).fontColor(this.colors.foreground).enabled(!this.model.busy && item.editable)
-          .onClick((): void => { this.model.editing = true; })
-        Button($r('app.string.task_conversation_short')).layoutWeight(1).height(48)
-          .backgroundColor(this.colors.accentSoft).fontColor(this.colors.accent).enabled(!this.model.busy)
-          .onClick((): void => { this.onNavigate({ page: 'task-chat', itemId: item.id, title: item.title, projectId: item.projectId }); })
-      }.width('100%')
       if (this.primaryTaskAction(item)) {
-        Button(this.label(this.primaryTaskAction(item))).width('100%').height(48)
+        Button(this.label(this.primaryTaskAction(item))).width('100%').height(46)
+          .borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
           .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent).enabled(!this.model.busy)
           .onClick((): void => {
             if (this.primaryTaskAction(item) === 'start') this.openSheet('status');
             else this.action(this.primaryTaskAction(item));
           })
       }
-    }.width('100%').padding({ left: 20, right: 20, top: 12, bottom: 12 }).backgroundColor(this.colors.panel)
+      Row({ space: 8 }) {
+        Button($r('app.string.task_adjust_status')).id('task-adjust-status').layoutWeight(1).height(44)
+          .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+          .backgroundColor(this.colors.input).fontColor(this.colors.foreground).enabled(!this.model.busy)
+          .onClick((): void => { this.openSheet('status'); })
+        Button($r('app.string.edit')).id('task-edit').layoutWeight(1).height(44)
+          .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+          .backgroundColor(this.colors.input).fontColor(this.colors.foreground).enabled(!this.model.busy && item.editable)
+          .onClick((): void => { this.model.editing = true; })
+        Button($r('app.string.task_conversation_short')).layoutWeight(1).height(44)
+          .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+          .backgroundColor(this.colors.accentSoft).fontColor(this.colors.accent).enabled(!this.model.busy)
+          .onClick((): void => { this.onNavigate({ page: 'task-chat', itemId: item.id, title: item.title, projectId: item.projectId }); })
+      }.width('100%')
+    }.width('100%').padding({ left: 20, right: 20, top: 10, bottom: 12 }).backgroundColor(this.colors.panel)
   }
 
   @Builder
@@ -991,41 +999,63 @@ export struct XopcWorkspaceView {
     }.layoutWeight(1).width('100%').padding({ left: 20, right: 20 }).scrollBar(BarState.Off)
   }
 
+  private taskHasDeliverables(info: XopcMobileTaskDetail): boolean {
+    return info.context.some((edge: XopcMobileTaskContext): boolean =>
+      edge.role === 'deliverable' || edge.role === 'evidence') || this.taskArtifacts(info).length > 0;
+  }
+
+  private taskHasReason(info: XopcMobileTaskDetail): boolean {
+    const reason = (info.presentation?.reason ?? '').trim();
+    if (!reason) return false;
+    return !info.attention.some((entry: XopcMobileTaskAttention): boolean => entry.summary.trim() === reason);
+  }
+
+  private taskGoalDominates(info: XopcMobileTaskDetail): boolean {
+    return info.attention.length === 0
+      && !this.latestTaskReceipt(info)
+      && !this.taskHasDeliverables(info)
+      && (info.acceptanceChecks?.length ?? 0) === 0;
+  }
+
   @Builder
   taskDetailView(item: XopcWorkspaceItem, info: XopcMobileTaskDetail) {
     List({ space: 12 }) {
       ListItem() {
-        Column({ space: 12 }) {
+        Column({ space: 10 }) {
           Button({ type: ButtonType.Normal }) {
-            Row({ space: 8 }) {
-              Text(this.taskStatusLabel(item)).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(13).fontColor([this.colors.accent])
-            }.padding({ left: 12, right: 12 })
-          }.height(44).padding(0).borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12)).backgroundColor(this.colors.accentSoft)
+            Row({ space: 6 }) {
+              Text(this.taskStatusLabel(item)).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+              SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([this.colors.accent])
+            }.padding({ left: 10, right: 10 })
+          }.height(34).padding(0).borderRadius(this.colors.corner(10)).clipShape(this.colors.cornerClip(10)).backgroundColor(this.colors.accentSoft)
             .accessibilityText($r('app.string.task_adjust_status')).enabled(!this.model.busy)
             .onClick((): void => { this.openSheet('status'); })
-          Text(item.title || $r('app.string.untitled')).fontSize(21).lineHeight(29).fontWeight(FontWeight.Bold)
+          Text(item.title || $r('app.string.untitled')).fontSize(20).lineHeight(28).fontWeight(FontWeight.Bold)
             .fontColor(this.colors.foreground).width('100%')
-          if (item.projectId) {
-            Text(this.projectName(item.projectId)).fontSize(13).fontColor(this.colors.secondary).width('100%')
+          if (this.taskHasReason(info)) {
+            Text(info.presentation?.reason ?? '').fontSize(14).lineHeight(20).fontColor(this.colors.secondary).width('100%')
           }
-          Row({ space: 8 }) {
-            Text($r('app.string.workspace_priority')).fontSize(13).fontColor(this.colors.secondary)
-            Text(this.priorityLabel(item.priority || 'normal')).fontSize(13).fontColor(this.colors.foreground)
-          }
-          if (item.dueAt !== undefined) {
-            Row({ space: 8 }) {
-              Text($r('app.string.task_due_date')).fontSize(13).fontColor(this.colors.secondary)
-              Text(this.formatTime(item.dueAt)).fontSize(13).fontColor(this.colors.foreground)
-            }
+          if (item.projectId || item.priority === 'high' || item.priority === 'critical' || item.dueAt !== undefined) {
+            Row({ space: 10 }) {
+              if (item.projectId) {
+                Text(this.projectName(item.projectId)).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
+              }
+              if (item.priority === 'high' || item.priority === 'critical') {
+                Text(this.priorityLabel(item.priority)).fontSize(12).fontWeight(FontWeight.Medium)
+                  .fontColor(item.priority === 'critical' ? this.colors.danger : this.colors.attentionForeground)
+              }
+              if (item.dueAt !== undefined) {
+                Text(this.formatTime(item.dueAt)).fontSize(12).fontColor(this.colors.secondary)
+              }
+            }.width('100%')
           }
         }.width('100%').padding(18).alignItems(HorizontalAlign.Start)
           .borderRadius(this.colors.corner(20)).backgroundColor(this.colors.panel)
       }
       if (info.attention.length > 0) {
         ListItem() {
-          Column({ space: 9 }) {
-            Text($r('app.string.task_needs_attention')).fontSize(15).fontWeight(FontWeight.Medium)
+          Column({ space: 8 }) {
+            Text($r('app.string.task_needs_attention')).fontSize(14).fontWeight(FontWeight.Medium)
               .fontColor(this.colors.attentionForeground)
             ForEach(info.attention, (attention: XopcMobileTaskAttention) => {
               Text(attention.summary).fontSize(14).lineHeight(21).fontColor(this.colors.foreground).width('100%')
@@ -1034,85 +1064,21 @@ export struct XopcWorkspaceView {
             .backgroundColor(this.colors.attentionFill).borderRadius(this.colors.corner(16))
         }
       }
-      if (this.latestTaskReceipt(info)) {
+      if (this.latestTaskReceipt(info) || this.taskHasDeliverables(info)) {
         ListItem() {
-          Column({ space: 9 }) {
-            Text($r('app.string.task_latest_result')).fontSize(15).fontWeight(FontWeight.Medium)
+          Column({ space: 10 }) {
+            Text($r('app.string.task_deliverables')).fontSize(15).fontWeight(FontWeight.Medium)
               .fontColor(this.colors.foreground)
-            Text(this.latestTaskReceipt(info)?.summary ?? '').fontSize(14).lineHeight(21)
-              .fontColor(this.colors.foreground).width('100%')
+            if (this.latestTaskReceipt(info)?.summary) {
+              Text(this.latestTaskReceipt(info)?.summary ?? '').fontSize(14).lineHeight(21)
+                .fontColor(this.colors.foreground).width('100%')
+            }
             if ((this.latestTaskReceipt(info)?.remainingWork.length ?? 0) > 0) {
               Text($r('app.string.task_remaining_work')).fontSize(12).fontColor(this.colors.secondary)
               ForEach(this.latestTaskReceipt(info)?.remainingWork ?? [], (work: string, index: number) => {
                 Text('• ' + work).fontSize(13).lineHeight(19).fontColor(this.colors.secondary).width('100%')
               }, (work: string, index: number): string => index.toString() + ':' + work)
             }
-          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-        }
-      }
-      ListItem() {
-        Column({ space: 12 }) {
-          Row({ space: 8 }) {
-            Text($r('app.string.task_goal_acceptance')).fontSize(16).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground).layoutWeight(1)
-            if ((info.acceptanceChecks?.length ?? 0) > 0) {
-              Text(this.passedCount(info).toString() + '/' + (info.acceptanceChecks?.length ?? 0).toString())
-                .fontSize(12).fontColor(this.colors.secondary).padding({ left: 9, right: 9, top: 4, bottom: 4 })
-                .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
-            }
-          }.width('100%')
-          Text(info.contract?.objective || item.title).fontSize(15).lineHeight(23).fontColor(this.colors.foreground)
-            .width('100%')
-          if (info.presentation?.reason) {
-            Text(info.presentation?.reason ?? '').fontSize(14).fontColor(this.colors.secondary).width('100%')
-          }
-          if ((info.acceptanceChecks?.length ?? 0) > 0) {
-            ForEach(info.acceptanceChecks ?? [], (check: XopcTaskAcceptanceCheck, index: number) => {
-              Row({ space: 10 }) {
-                SymbolGlyph(this.criterionState(info, check.criterion, index) === 'passed' ? $r('sys.symbol.checkmark_circle')
-                  : this.criterionState(info, check.criterion, index) === 'failed' ? $r('sys.symbol.exclamationmark_circle')
-                  : $r('sys.symbol.circle')).fontSize(18)
-                  .fontColor([this.criterionState(info, check.criterion, index) === 'passed' ? this.colors.accent
-                    : this.criterionState(info, check.criterion, index) === 'failed' ? this.colors.danger : this.colors.tertiary])
-                Column({ space: 3 }) {
-                  Text(check.criterion).fontSize(14).lineHeight(20).fontColor(this.colors.foreground).width('100%')
-                  Text(this.criterionState(info, check.criterion, index) === 'passed' ? $r('app.string.task_criterion_passed')
-                    : this.criterionState(info, check.criterion, index) === 'failed' ? $r('app.string.task_criterion_failed')
-                    : $r('app.string.task_criterion_pending')).fontSize(12).fontColor(this.colors.secondary)
-                  if (this.hasHumanReview(info, index)) {
-                    Text($r('app.string.task_human_review')).fontSize(11).fontColor(this.colors.tertiary)
-                  } else if (this.criterionState(info, check.criterion, index) === 'passed') {
-                    Text($r('app.string.task_verified_evidence')).fontSize(11).fontColor(this.colors.tertiary)
-                  }
-                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                if (taskReviewAction(item, check.id, this.criterionState(info, check.criterion, index))) {
-                  Button(this.criterionState(info, check.criterion, index) === 'passed'
-                    ? $r('app.string.task_criterion_clear_review') : $r('app.string.task_criterion_mark_passed'))
-                    .buttonStyle(ButtonStyleMode.TEXTUAL).enabled(!this.model.busy)
-                    .onClick((): void => { this.action(taskReviewAction(item, check.id, this.criterionState(info, check.criterion, index))); })
-                }
-              }.width('100%').alignItems(VerticalAlign.Top)
-            }, (check: XopcTaskAcceptanceCheck): string => check.id)
-          } else {
-            Text($r('app.string.task_no_acceptance')).fontSize(13).fontColor(this.colors.secondary)
-          }
-          if ((info.contract?.expectedOutputs.length ?? 0) > 0) {
-            Text($r('app.string.task_expected_outputs')).fontSize(13).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.secondary).margin({ top: 4 })
-            ForEach(info.contract?.expectedOutputs ?? [], (output: string, index: number) => {
-              Text('• ' + output).fontSize(14).lineHeight(20).fontColor(this.colors.foreground).width('100%')
-            }, (output: string, index: number): string => index.toString() + ':' + output)
-          }
-        }.width('100%').padding(18).alignItems(HorizontalAlign.Start)
-          .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.panel)
-      }
-      if (info.context.some((edge: XopcMobileTaskContext): boolean => edge.role === 'deliverable' || edge.role === 'evidence')
-        || this.taskArtifacts(info).length > 0) {
-        ListItem() {
-          Column({ space: 10 }) {
-            Text($r('app.string.task_deliverables')).fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground)
             ForEach(info.context.filter((edge: XopcMobileTaskContext): boolean =>
               edge.role === 'deliverable' || edge.role === 'evidence'), (edge: XopcMobileTaskContext) => {
               Row({ space: 9 }) {
@@ -1132,13 +1098,100 @@ export struct XopcWorkspaceView {
             .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
         }
       }
-      if (info.sessions.length > 0 || info.runs.length > 0 || info.dependencies.length > 0 || info.dependents.length > 0) {
+      if ((info.acceptanceChecks?.length ?? 0) > 0) {
+        ListItem() {
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              Text($r('app.string.task_goal_acceptance')).fontSize(15).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.foreground).layoutWeight(1)
+              Text(this.passedCount(info).toString() + '/' + (info.acceptanceChecks?.length ?? 0).toString())
+                .fontSize(12).fontColor(this.colors.secondary).padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.input)
+            }.width('100%')
+            ForEach(info.acceptanceChecks ?? [], (check: XopcTaskAcceptanceCheck, index: number) => {
+              Row({ space: 10 }) {
+                SymbolGlyph(this.criterionState(info, check.criterion, index) === 'passed' ? $r('sys.symbol.checkmark_circle')
+                  : this.criterionState(info, check.criterion, index) === 'failed' ? $r('sys.symbol.exclamationmark_circle')
+                  : $r('sys.symbol.circle')).fontSize(18)
+                  .fontColor([this.criterionState(info, check.criterion, index) === 'passed' ? this.colors.accent
+                    : this.criterionState(info, check.criterion, index) === 'failed' ? this.colors.danger : this.colors.tertiary])
+                Column({ space: 3 }) {
+                  Text(check.criterion).fontSize(14).lineHeight(20).fontColor(this.colors.foreground).width('100%')
+                  if (this.hasHumanReview(info, index)) {
+                    Text($r('app.string.task_human_review')).fontSize(11).fontColor(this.colors.tertiary)
+                  } else if (this.criterionState(info, check.criterion, index) === 'passed') {
+                    Text($r('app.string.task_verified_evidence')).fontSize(11).fontColor(this.colors.tertiary)
+                  }
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                if (taskReviewAction(item, check.id, this.criterionState(info, check.criterion, index))) {
+                  Button(this.criterionState(info, check.criterion, index) === 'passed'
+                    ? $r('app.string.task_criterion_clear_review') : $r('app.string.task_criterion_mark_passed'))
+                    .buttonStyle(ButtonStyleMode.TEXTUAL).enabled(!this.model.busy)
+                    .onClick((): void => { this.action(taskReviewAction(item, check.id, this.criterionState(info, check.criterion, index))); })
+                }
+              }.width('100%').alignItems(VerticalAlign.Top)
+            }, (check: XopcTaskAcceptanceCheck): string => check.id)
+          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+        }
+      }
+      if ((info.contract?.objective && info.contract.objective !== item.title) || item.body || (info.contract?.expectedOutputs.length ?? 0) > 0) {
         ListItem() {
           Column({ space: 10 }) {
-            Text($r('app.string.task_related_work')).fontSize(15).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground)
+            Row({ space: 8 }) {
+              Text($r('app.string.workspace_description')).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor(this.colors.secondary).layoutWeight(1)
+              if (!this.taskGoalDominates(info)) {
+                Text(this.expandedTaskGoalId === item.id ? '−' : '+').fontSize(16).fontColor(this.colors.secondary)
+              }
+            }.width('100%').onClick((): void => {
+              if (!this.taskGoalDominates(info)) {
+                this.expandedTaskGoalId = this.expandedTaskGoalId === item.id ? '' : item.id;
+              }
+            })
+            if (this.taskGoalDominates(info) || this.expandedTaskGoalId === item.id) {
+              if (info.contract?.objective && info.contract.objective !== item.title) {
+                Text(info.contract.objective).fontSize(14).lineHeight(21).fontColor(this.colors.foreground).width('100%')
+              }
+              if (item.body && item.body !== info.contract?.objective) {
+                XopcMarkdownView({ content: item.body })
+              }
+              if ((info.contract?.expectedOutputs.length ?? 0) > 0) {
+                Text($r('app.string.task_expected_outputs')).fontSize(12).fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.secondary).margin({ top: 4 })
+                ForEach(info.contract?.expectedOutputs ?? [], (output: string, index: number) => {
+                  Text('• ' + output).fontSize(14).lineHeight(20).fontColor(this.colors.foreground).width('100%')
+                }, (output: string, index: number): string => index.toString() + ':' + output)
+              }
+            }
+          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+        }
+      }
+      ListItem() {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text($r('app.string.workspace_details')).fontSize(14).fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.secondary).layoutWeight(1)
+            Text(this.expandedTaskDetailsId === item.id ? '−' : '+').fontSize(16).fontColor(this.colors.secondary)
+          }.width('100%').onClick((): void => {
+            this.expandedTaskDetailsId = this.expandedTaskDetailsId === item.id ? '' : item.id;
+          })
+          if (this.expandedTaskDetailsId === item.id) {
+            if (item.priority) {
+              Row({ space: 8 }) {
+                Text($r('app.string.workspace_priority')).fontSize(13).fontColor(this.colors.secondary)
+                Text(this.priorityLabel(item.priority)).fontSize(13).fontColor(this.colors.foreground)
+              }
+            }
+            if (item.updatedAt) {
+              Row({ space: 8 }) {
+                Text($r('app.string.workspace_updated')).fontSize(13).fontColor(this.colors.secondary)
+                Text(this.formatTime(item.updatedAt)).fontSize(13).fontColor(this.colors.secondary)
+              }
+            }
             if (info.sessions.length > 0) {
-              Text($r('app.string.task_conversations')).fontSize(12).fontColor(this.colors.secondary)
+              Text($r('app.string.task_conversations')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
               ForEach(info.sessions, (session: XopcMobileTaskSession) => {
                 Button({ type: ButtonType.Normal }) {
                   Row({ space: 8 }) {
@@ -1148,7 +1201,7 @@ export struct XopcWorkspaceView {
                       .fontSize(14).fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
                     SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(13).fontColor([this.colors.tertiary])
                   }.width('100%').padding({ left: 12, right: 12 })
-                }.width('100%').height(44).padding(0).borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12)).backgroundColor(this.colors.input)
+                }.width('100%').height(42).padding(0).borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12)).backgroundColor(this.colors.input)
                   .onClick((): void => {
                     if (session.conversationId === info.activeConversationId) {
                       this.onNavigate({ page: 'task-chat', itemId: item.id, title: item.title, projectId: item.projectId });
@@ -1158,16 +1211,10 @@ export struct XopcWorkspaceView {
                   })
               }, (session: XopcMobileTaskSession): string => session.id)
             }
-            if (info.runs.length > 0) {
-              Row({ space: 6 }) {
-                Text($r('app.string.task_run_count')).fontSize(13).fontColor(this.colors.secondary)
-                Text(info.runs.length.toString()).fontSize(13).fontColor(this.colors.foreground)
-              }
-            }
             if (info.dependencies.length > 0 || info.dependents.length > 0) {
-              Text($r('app.string.task_dependencies')).fontSize(12).fontColor(this.colors.secondary)
+              Text($r('app.string.task_dependencies')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
               ForEach(info.dependencies, (dependency: XopcMobileTaskDependency) => {
-                Button(dependency.title).width('100%').height(44).backgroundColor(this.colors.input)
+                Button(dependency.title).width('100%').height(42).backgroundColor(this.colors.input)
                   .fontColor(this.colors.foreground).onClick((): void => {
                     this.onNavigate({ page: 'tasks', itemId: dependency.id });
                   })
@@ -1179,54 +1226,27 @@ export struct XopcWorkspaceView {
                 }
               }
             }
-          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-        }
-      }
-      if (item.body && item.body !== info.contract?.objective) {
-        ListItem() {
-          Column({ space: 8 }) {
-            Text($r('app.string.workspace_description')).fontSize(14).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.secondary)
-            XopcMarkdownView({ content: item.body })
-          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-        }
-      }
-      if (item.priority || item.updatedAt || info.operationalState) {
-        ListItem() {
-          Column({ space: 8 }) {
-            Text($r('app.string.workspace_details')).fontSize(14).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.secondary)
-            if (info.operationalState) {
-              Row({ space: 8 }) {
-                Text($r('app.string.task_execution_state')).fontSize(13).fontColor(this.colors.secondary)
-                Text(this.statusLabel(info.operationalState)).fontSize(13).fontColor(this.colors.foreground)
+            if (info.runs.length > 0) {
+              Row({ space: 6 }) {
+                Text($r('app.string.task_run_count')).fontSize(13).fontColor(this.colors.secondary)
+                Text(info.runs.length.toString()).fontSize(13).fontColor(this.colors.foreground)
               }
             }
-            if (item.priority) { Text(this.priorityLabel(item.priority)).fontSize(13).fontColor(this.colors.foreground) }
-            if (item.updatedAt) { Text(this.formatTime(item.updatedAt)).fontSize(13).fontColor(this.colors.secondary) }
-          }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
-            .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-        }
-      }
-      if ((info.phaseChanges?.length ?? 0) > 0) {
-        ForEach(info.phaseChanges ?? [], (change: XopcTaskPhaseChange) => {
-          ListItem() {
-            Column({ space: 8 }) {
-              Text($r('app.string.task_change_log')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-              Row({ space: 6 }) {
-                Text(this.statusLabel(change.fromPhase)).fontColor(this.colors.foreground)
-                if (change.fromResolution) { Text(change.fromResolution).fontSize(12).fontColor(this.colors.secondary) }
-                Text('→').fontColor(this.colors.secondary)
-                Text(this.statusLabel(change.toPhase)).fontColor(this.colors.foreground)
-              }
-              Text(change.actor.kind + ' · ' + (change.actor.id ?? '') + ' · ' + change.source + ' · ' + this.formatTime(change.createdAt))
-                .fontSize(12).fontColor(this.colors.secondary)
-              if (change.toResolution) { Text(change.toResolution).fontSize(12).fontColor(this.colors.secondary) }
-            }.width('100%').padding(16).alignItems(HorizontalAlign.Start).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            if ((info.phaseChanges?.length ?? 0) > 0) {
+              Text($r('app.string.task_change_log')).fontSize(12).fontColor(this.colors.secondary).margin({ top: 4 })
+              ForEach(info.phaseChanges ?? [], (change: XopcTaskPhaseChange) => {
+                Row({ space: 6 }) {
+                  Text(this.statusLabel(change.fromPhase)).fontSize(13).fontColor(this.colors.foreground)
+                  Text('→').fontSize(13).fontColor(this.colors.secondary)
+                  Text(this.statusLabel(change.toPhase)).fontSize(13).fontColor(this.colors.foreground)
+                  Blank().layoutWeight(1)
+                  Text(this.formatTime(change.createdAt)).fontSize(12).fontColor(this.colors.tertiary)
+                }.width('100%')
+              }, (change: XopcTaskPhaseChange): string => change.id)
+            }
           }
-        }, (change: XopcTaskPhaseChange): string => change.id)
+        }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+          .borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
       }
       ListItem() { Column().height(24) }
     }.id('workspace-task-detail').layoutWeight(1).width('100%').padding({ left: 20, right: 20, bottom: 20 }).scrollBar(BarState.Off)
@@ -1382,13 +1402,13 @@ export struct XopcWorkspaceView {
               if (item.projectId) {
                 Row({ space: 10 }) {
                   Text($r('app.string.workspace_project')).fontSize(13).fontColor(this.colors.tertiary)
-                  Text(item.projectId).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.End)
+                  Text(this.projectName(item.projectId)).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.End)
                 }.width('100%')
               }
               if (item.priority) {
                 Row({ space: 10 }) {
                   Text($r('app.string.workspace_priority')).fontSize(13).fontColor(this.colors.tertiary)
-                  Text(item.priority).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.End)
+                  Text(this.priorityLabel(item.priority)).fontSize(14).fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.End)
                 }.width('100%')
               }
               if (item.updatedAt) {
