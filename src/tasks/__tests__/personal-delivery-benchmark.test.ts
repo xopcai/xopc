@@ -94,14 +94,17 @@ describe('personal delivery benchmark v1', () => {
     expect(tasks[0]!.body).toContain(input.description);
   });
 
-  it('D04-explicit: explicit acceptance criteria survive submission', async () => {
+  it('D04-explicit: preserves requested outputs and constraints with host-generated acceptance criteria', async () => {
     const main = createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } });
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => main.key,
       getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     await tool.execute('submit', { command: 'submit', objective: '比较方案', description: '给明确模型和逐条来源。',
-      expectedOutputs: ['report.md'], acceptanceCriteria: ['结论逐条引用来源'], constraints: ['不编造报价'] });
-    expect(new TaskRepository().list()[0]!.contract).toMatchObject({ expectedOutputs: ['report.md'],
-      acceptanceCriteria: ['结论逐条引用来源'], constraints: ['不编造报价'] });
+      expectedOutputs: ['report.md'], constraints: ['结论逐条引用来源', '不编造报价'] });
+    expect(new TaskRepository().list()[0]!.contract).toMatchObject({
+      expectedOutputs: ['report.md'],
+      acceptanceCriteria: expect.arrayContaining([expect.stringContaining('比较方案')]),
+      constraints: ['结论逐条引用来源', '不编造报价'],
+    });
   });
 
   it('B01-partial: partial research stays partial after delivery and composition', async () => {

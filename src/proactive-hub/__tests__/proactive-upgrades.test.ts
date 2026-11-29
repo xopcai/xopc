@@ -229,8 +229,9 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       getConfig: () => config,
       onMatterMutated,
     });
-    expect((tool.parameters as { anyOf?: unknown; properties: { command: { anyOf: Array<{ const: string }> } } }).properties.command.anyOf.map(item => item.const))
-      .toEqual(['follow', 'update', 'check', 'stop', 'list', 'settings']);
+    expect(tool.parameters).toMatchObject({
+      properties: { command: { type: 'string', enum: ['follow', 'update', 'check', 'stop', 'list', 'settings'] } },
+    });
 
     appendTranscriptEntry(conversationId, {
       role: 'user',

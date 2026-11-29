@@ -56,6 +56,7 @@ function runtime(bound = false) {
       )),
     },
     targets: {
+      getDefaultEndpoint: vi.fn(() => undefined),
       get: vi.fn(() => bound ? { conversationId: 'session-1', endpointId, selectedAt: 1 } : undefined),
       resolve: vi.fn(() => bound ? endpoint : undefined),
     },

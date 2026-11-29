@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { complete } = vi.hoisted(() => ({ complete: vi.fn() }));
 vi.mock('../../providers/model-call.js', () => ({ completeWithResolvedCredentials: complete }));
 vi.mock('../../providers/index.js', () => ({ resolveModel: () => ({ provider: 'fixture', id: 'fixture' }) }));
-vi.mock('../../config/agent-profile.js', () => ({ resolveEffectiveAgentConfigForSession: () => ({ config: { models: { chat: { primary: 'fixture/model' } } } }) }));
+vi.mock('../../config/agent-profile.js', () => ({ extractProfileAgentId: () => undefined }));
+vi.mock('../../config/agent-model-intents.js', () => ({ resolveModelRouteForRole: () => ({ primary: 'fixture/model', fallbacks: [] }) }));
 import { reviewResearchResult } from '../task-research-result.js';
 
 const result: TaskResearchResult = { version: 1, contractVersion: 1, instructionSequence: 0, review: 'unavailable',
