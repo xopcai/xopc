@@ -392,6 +392,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   gateway: {
     connection: () => ipcRenderer.invoke('gateway:connection'),
     switchConnection: (input: { mode: 'local' | 'remote'; origin?: string; credential?: string }) => ipcRenderer.invoke('gateway:switch', input),
+    discoverCloud: (input?: { platformUrl?: string }) => ipcRenderer.invoke('gateway:discover-cloud', input),
+    connectCloud: (input?: { platformUrl?: string; credential?: string }) => ipcRenderer.invoke('gateway:connect-cloud', input),
     getCredential: () => ipcRenderer.invoke('gateway:get-credential') as Promise<string | undefined>,
     onExited: (
       callback: (detail: {
