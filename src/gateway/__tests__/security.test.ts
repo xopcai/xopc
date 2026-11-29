@@ -483,14 +483,32 @@ describe('Gateway Security Fixes', () => {
         headers: {
           'Content-Type': 'multipart/form-data; boundary=xopc',
           Authorization: 'Bearer test',
-          'Content-Length': String(26 * 1024 * 1024),
+          'Content-Length': String(34 * 1024 * 1024),
         },
         body: 'x',
       });
 
       expect(res.status).toBe(413);
       const json = await res.json();
-      expect(json.maxSize).toBe('25MB');
+      expect(json.maxSize).toBe('33MB');
+    });
+
+    it('should allow large side-chat attachment payloads through the API body limit', async () => {
+      const service = createMockService();
+      const app = createHonoApp({ service, token: 'test' });
+      const body = JSON.stringify({ content: 'inspect', attachments: [{ name: 'img.webp', data: 'a'.repeat(2 * 1024 * 1024) }] });
+
+      const res = await app.request('/api/side-chats/side-1/inputs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test',
+          'Content-Length': String(Buffer.byteLength(body)),
+        },
+        body,
+      });
+
+      expect(res.status).not.toBe(413);
     });
 
     it('should allow multipart voice transcription payloads through the API body limit', async () => {

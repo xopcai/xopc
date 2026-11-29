@@ -88,7 +88,7 @@ class ExternalFileIntake private constructor(context: Context) {
   fun commit(batch: ExternalFileBatch, gateway: String, conversation: String): List<ChatAttachment> {
     try { return attachments.appendIntake(batch.id, gateway, conversation) }
     catch (error: IllegalArgumentException) {
-      if (error.message in setOf("ATTACHMENT_LIMIT_10", "ATTACHMENT_TOTAL_LIMIT_20_MB")) {
+      if (error.message in setOf("ATTACHMENT_LIMIT_10", "ATTACHMENT_TOTAL_LIMIT_40_MB")) {
         save(batch.copy(targetGateway = null, targetDevice = null, targetConversation = null)); refresh()
       }
       throw error

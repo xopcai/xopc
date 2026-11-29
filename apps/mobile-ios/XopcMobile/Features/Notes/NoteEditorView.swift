@@ -417,17 +417,34 @@ extension NoteEditorView {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
+            let rawMime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            let canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mimeType: rawMime, fileName: url.lastPathComponent)
             if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-               size > AttachmentPolicy.maximumBytes
+               size > (canOptimize ? ImageUploadOptimizer.maxSourceBytes : AttachmentPolicy.maximumBytes)
             {
                 throw NoteUploadError.tooLarge
             }
-            let data = try Data(contentsOf: url)
-            guard data.count <= AttachmentPolicy.maximumBytes else { throw NoteUploadError.tooLarge }
+            let prepared: OptimizedImageUpload
+            if canOptimize {
+                prepared = try ImageUploadOptimizer.optimizeFile(
+                    at: url,
+                    name: url.lastPathComponent,
+                    mimeType: rawMime,
+                    hardMaxBytes: AttachmentPolicy.maximumBytes
+                )
+            } else {
+                prepared = OptimizedImageUpload(
+                    data: try Data(contentsOf: url),
+                    name: url.lastPathComponent,
+                    mimeType: rawMime,
+                    optimized: false
+                )
+            }
+            guard !prepared.data.isEmpty, prepared.data.count <= AttachmentPolicy.maximumBytes else { throw NoteUploadError.tooLarge }
             stagedAttachments.append(StagedNoteAttachment(
-                name: url.lastPathComponent,
-                mimeType: UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream",
-                data: data
+                name: prepared.name,
+                mimeType: prepared.mimeType,
+                data: prepared.data
             ))
         } catch {
             errorTitle = "附件无法添加"

@@ -10,6 +10,12 @@ export const MAX_CHAT_INLINE_TEXT_BYTES = 256 * 1024;
  */
 export const MAX_WEBCHAT_ATTACHMENT_FILE_BYTES = 32 * 1024 * 1024;
 
+/** Max raw bytes per note media upload (`POST /api/notes/:id/media` and multipart `POST /api/notes`). */
+export const MAX_NOTE_MEDIA_FILE_BYTES = MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
+
+/** Max raw bytes per workspace file-space upload (`POST /api/files/spaces/:id/upload`). */
+export const MAX_FILE_SPACE_UPLOAD_BYTES = MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
+
 export function validateWebchatAttachments(attachments: unknown[] | undefined): string | null {
   if (!attachments) return null;
   if (attachments.length > MAX_CHAT_ATTACHMENTS) {

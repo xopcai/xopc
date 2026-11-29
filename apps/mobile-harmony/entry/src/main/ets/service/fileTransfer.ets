@@ -20,7 +20,7 @@ export class XopcFileTransfer {
     let data: ArrayBuffer;
     try {
       const stat = await fs.stat(file.fd);
-      if (stat.size > 8 * 1024 * 1024) throw new Error('UPLOAD_LIMIT_8_MB');
+      if (stat.size > 32 * 1024 * 1024) throw new Error('UPLOAD_LIMIT_32_MB');
       data = new ArrayBuffer(stat.size);
       const read = await fs.read(file.fd, data);
       if (read !== stat.size) throw new Error('INCOMPLETE_FILE_READ');

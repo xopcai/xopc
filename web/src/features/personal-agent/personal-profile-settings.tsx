@@ -10,6 +10,7 @@ import { bosonVoiceSettingsUrl, fetchBosonVoiceSettings } from '@/features/setti
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { optimizeImageForUpload } from '@/lib/image-upload-optimizer';
 import { PersonalAvatar, type PersonalAppearance } from './personal-avatar';
 import { PersonalCallSettings } from './personal-call-settings';
 import { PersonalModelSetting } from './personal-model-setting';
@@ -130,22 +131,34 @@ export function PersonalProfileSettings({ zh, onOpenVoiceServices, showMessageRe
       setError(zh ? '请选择 PNG、JPEG 或 WebP 图片。' : 'Choose a PNG, JPEG, or WebP image.');
       return;
     }
-    if (file.size === 0 || file.size > 512 * 1024) {
+    if (file.size === 0) {
       setError(zh ? '图片大小不能超过 512 KB。' : 'Image must be 512 KB or smaller.');
       return;
     }
     setUploadingAvatar(true);
     setError(null);
     try {
+      const prepared = file.size > 512 * 1024
+        ? (await optimizeImageForUpload(file, {
+            targetBytes: 512 * 1024,
+            hardMaxBytes: 512 * 1024,
+            maxDimension: 512,
+            skipBelowBytes: 0,
+          })).file
+        : file;
+      if (prepared.size === 0 || prepared.size > 512 * 1024) {
+        setError(zh ? '图片大小不能超过 512 KB。' : 'Image must be 512 KB or smaller.');
+        return;
+      }
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
         reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(prepared);
       });
       await fetchJson<ApiResult<{ agentId: string }>>(apiUrl(`/api/agents/${encodeURIComponent(record.agentId)}/avatar`), {
         method: 'PUT',
-        body: JSON.stringify({ base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mimeType: file.type }),
+        body: JSON.stringify({ base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mimeType: prepared.type }),
       });
       bumpAgentAvatarCacheRevision(record.agentId);
       setAppearance('custom');

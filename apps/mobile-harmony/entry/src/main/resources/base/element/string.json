@@ -957,7 +957,7 @@
     },
     {
       "name": "transfer_limits",
-      "value": "Upload ≤ 8 MB · Download ≤ 16 MB"
+      "value": "Upload ≤ 32 MB · Download ≤ 16 MB"
     },
     {
       "name": "settings",

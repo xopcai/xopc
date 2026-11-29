@@ -8,6 +8,8 @@ import { XopcNoteAttachment } from '../model/note';
 import { pickChatAttachment } from './chatAttachmentPicker';
 import { pickChatPhoto } from './chatPhotoPicker';
 import { gatewaySession } from './gatewaySession';
+import { IMAGE_OPTIMIZE_MAX_SOURCE_BYTES, isOptimizableRasterImage } from '../common/imageOptimization';
+import { optimizeImageForUpload } from './imageUploadOptimizer';
 import { XopcHttpError } from './transport';
 
 interface XopcNoteMediaHeaders { Authorization: string; 'Content-Type': string; 'Idempotency-Key': string; }
@@ -31,15 +33,22 @@ export class XopcNoteMediaService {
   }
 
   async uploadFile(noteId: string, path: string, name: string, mimeType: string, mutationId: string): Promise<XopcNoteAttachment> {
+    const canOptimize = isOptimizableRasterImage(mimeType, name);
+    const maxNoteBytes = 32 * 1024 * 1024;
+    const readLimit = canOptimize ? IMAGE_OPTIMIZE_MAX_SOURCE_BYTES : maxNoteBytes;
     const file = await fs.open(path, fs.OpenMode.READ_ONLY);
     let data: ArrayBuffer;
     try {
       const size = (await fs.stat(file.fd)).size;
-      if (size <= 0 || size > 8 * 1024 * 1024) throw new Error('UPLOAD_LIMIT_8_MB');
+      if (size <= 0 || size > readLimit) throw new Error('UPLOAD_LIMIT_32_MB');
       data = new ArrayBuffer(size);
       if (await fs.read(file.fd, data) !== size) throw new Error('INCOMPLETE_FILE_READ');
     } finally { await fs.close(file); }
-    return this.uploadBytes(noteId, name, mimeType, data, mutationId);
+    const prepared = canOptimize
+      ? await optimizeImageForUpload(data, name, mimeType, maxNoteBytes)
+      : { name, mimeType, data, optimized: false };
+    if (prepared.data.byteLength <= 0 || prepared.data.byteLength > maxNoteBytes) throw new Error('UPLOAD_LIMIT_32_MB');
+    return this.uploadBytes(noteId, prepared.name, prepared.mimeType, prepared.data, mutationId);
   }
 
   private async uploadBytes(noteId: string, name: string, mimeType: string, data: ArrayBuffer,

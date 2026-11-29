@@ -132,7 +132,7 @@ export class XopcVoiceCapture {
       let data: ArrayBuffer;
       try {
         const size = (await fs.stat(file.fd)).size;
-        if (size <= 0 || size > 4 * 1024 * 1024) throw new Error('INVALID_RECORDING_SIZE');
+        if (size <= 0 || size > 10 * 1024 * 1024) throw new Error('INVALID_RECORDING_SIZE');
         data = new ArrayBuffer(size);
         if (await fs.read(file.fd, data) !== size) throw new Error('INCOMPLETE_RECORDING');
       } finally { await fs.close(file); }
@@ -196,7 +196,7 @@ export class XopcVoiceCapture {
       let data: ArrayBuffer;
       try {
         const size = (await fs.stat(file.fd)).size;
-        if (size <= 0 || size > 4 * 1024 * 1024) throw new Error('INVALID_RECORDING_SIZE');
+        if (size <= 0 || size > 10 * 1024 * 1024) throw new Error('INVALID_RECORDING_SIZE');
         data = new ArrayBuffer(size);
         if (await fs.read(file.fd, data) !== size) throw new Error('INCOMPLETE_RECORDING');
       } finally { await fs.close(file); }

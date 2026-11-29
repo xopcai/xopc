@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { fetchJson } from '@/lib/fetch';
+import { optimizeImageForUpload } from '@/lib/image-upload-optimizer';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -72,16 +73,28 @@ export function UserAvatarField() {
       setError(zh ? '仅支持 PNG、JPEG 或 WebP 格式图片。' : 'Only PNG, JPEG, or WebP images are supported.');
       return;
     }
-    if (file.size <= 0 || file.size > MAX_BYTES) {
-      setError(zh ? '头像图片需小于 2 MB。' : 'Avatar image must be 2 MB or smaller.');
+    if (file.size <= 0) {
+      setError(zh ? '头像图片不能为空。' : 'Avatar image cannot be empty.');
       return;
     }
     setBusy(true);
     try {
-      const base64 = await fileToBase64(file);
+      const prepared = file.size > MAX_BYTES
+        ? (await optimizeImageForUpload(file, {
+            targetBytes: MAX_BYTES,
+            hardMaxBytes: MAX_BYTES,
+            maxDimension: 1024,
+            skipBelowBytes: 0,
+          })).file
+        : file;
+      if (prepared.size <= 0 || prepared.size > MAX_BYTES || !ALLOWED_TYPES.has(prepared.type)) {
+        setError(zh ? '头像图片需小于 2 MB。' : 'Avatar image must be 2 MB or smaller.');
+        return;
+      }
+      const base64 = await fileToBase64(prepared);
       await fetchJson(apiUrl('/api/user-context/avatar'), {
         method: 'PUT',
-        body: JSON.stringify({ base64, mimeType: file.type }),
+        body: JSON.stringify({ base64, mimeType: prepared.type }),
       });
       await loadAvatar();
     } catch (err) {
