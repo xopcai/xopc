@@ -315,7 +315,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
           replacementName = name.orEmpty()
         } else {
           conflictUri = null
-          uploadIssue = if (error.message == "UPLOAD_LIMIT_8_MB") R.string.file_space_upload_limit else R.string.file_space_upload_failed
+          uploadIssue = if (error.message == "UPLOAD_LIMIT_32_MB") R.string.file_space_upload_limit else R.string.file_space_upload_failed
         }
       } finally { uploadBusy = false }
     }

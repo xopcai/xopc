@@ -1,7 +1,7 @@
 import Foundation
 
 enum FileTransferLimit {
-    static let uploadBytes = 8 * 1024 * 1024
+    static let uploadBytes = 32 * 1024 * 1024
     static let downloadBytes = 16 * 1024 * 1024
 }
 
@@ -41,7 +41,7 @@ enum FileTransferError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .tooLargeForUpload: AppLocalization.string("上传文件不能超过 8 MiB", locale: AppLocalization.selectedLocale)
+        case .tooLargeForUpload: AppLocalization.string("上传文件不能超过 32 MiB", locale: AppLocalization.selectedLocale)
         case .tooLargeForDownload: AppLocalization.string("下载文件不能超过 16 MiB", locale: AppLocalization.selectedLocale)
         }
     }

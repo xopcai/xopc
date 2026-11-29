@@ -13,9 +13,9 @@ describe('native chat attachment contract', () => {
   });
   it('rejects empty/oversized files and excessive attachment counts or total bytes', () => {
     expect(() => validateAttachmentSize(0, [])).toThrow('EMPTY_ATTACHMENT');
-    expect(() => validateAttachmentSize(MAX_ATTACHMENT_BYTES + 1, [])).toThrow('ATTACHMENT_LIMIT_10_MB');
+    expect(() => validateAttachmentSize(MAX_ATTACHMENT_BYTES + 1, [])).toThrow('ATTACHMENT_LIMIT_20_MB');
     expect(() => validateAttachmentSize(1, Array(10).fill(file))).toThrow('ATTACHMENT_LIMIT_10');
-    expect(() => validateAttachmentSize(1, [{ ...file, size: 20 * 1024 * 1024 }])).toThrow('ATTACHMENT_TOTAL_LIMIT_20_MB');
+    expect(() => validateAttachmentSize(1, [{ ...file, size: 40 * 1024 * 1024 }])).toThrow('ATTACHMENT_TOTAL_LIMIT_40_MB');
     expect(() => validateAttachmentSize(MAX_ATTACHMENT_BYTES, [])).not.toThrow();
   });
   it('keeps retry identity stable only while text and attachment content are unchanged', () => {

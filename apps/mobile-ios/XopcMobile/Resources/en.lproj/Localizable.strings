@@ -605,7 +605,7 @@
 "文件名" = "File Name";
 "无法下载文件" = "Could Not Download File";
 "无法读取文件夹" = "Could Not Load Folder";
-"上传文件不能超过 8 MiB" = "Uploads cannot exceed 8 MiB";
+"上传文件不能超过 32 MiB" = "Uploads cannot exceed 32 MiB";
 "下载文件不能超过 16 MiB" = "Downloads cannot exceed 16 MiB";
 "计划运行已加入队列" = "Scheduled run queued";
 "手动运行已加入队列" = "Manual run queued";
@@ -784,8 +784,8 @@
 "试听" = "Preview Audio";
 "停止试听" = "Stop Preview";
 "录音最长 120 秒，请完成录制" = "Recording is limited to 120 seconds. Finish the recording.";
-"聊天附件单个不能超过 10 MiB" = "Each chat attachment must be 10 MiB or smaller.";
-"聊天附件合计不能超过 20 MiB" = "Chat attachments cannot exceed 20 MiB in total.";
+"聊天附件单个不能超过 20 MiB" = "Each chat attachment must be 20 MiB or smaller.";
+"聊天附件合计不能超过 40 MiB" = "Chat attachments cannot exceed 40 MiB in total.";
 "附件无法读取或已失效" = "The attachment is unavailable or has expired.";
 "附件超过 16 MiB，无法在聊天中预览" = "Attachments over 16 MiB cannot be previewed in chat.";
 "HTML 文件超过 4 MiB，无法预览" = "HTML files over 4 MiB cannot be previewed.";

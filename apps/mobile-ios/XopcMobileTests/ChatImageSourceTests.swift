@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 @testable import XopcMobile
 
@@ -119,14 +121,71 @@ struct ChatImageSourceTests {
             MessageAttachment(type: "file", name: "file.txt", mimeType: "text/plain", size: size, data: "")
         }
         #expect(throws: AttachmentImportError.self) {
-            try AttachmentPolicy.validateChat(size: 10 * 1024 * 1024 + 1, current: [])
+            try AttachmentPolicy.validateChat(size: 20 * 1024 * 1024 + 1, current: [])
         }
-        try AttachmentPolicy.validateChat(size: 10 * 1024 * 1024, current: [])
+        try AttachmentPolicy.validateChat(size: 20 * 1024 * 1024, current: [])
         #expect(throws: AttachmentImportError.self) {
-            try AttachmentPolicy.validateChat(size: 1, current: [attachment(size: 20 * 1024 * 1024)])
+            try AttachmentPolicy.validateChat(size: 1, current: [attachment(size: 40 * 1024 * 1024)])
         }
         #expect(throws: AttachmentImportError.self) {
             try AttachmentPolicy.validateChat(size: 1, current: Array(repeating: attachment(size: 1), count: 10))
         }
+    }
+
+    @Test func imageUploadOptimizerDownscalesOversizedRasterImage() throws {
+        let width = 3000
+        let height = 2000
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            Issue.record("Could not create test bitmap context")
+            return
+        }
+        context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1.0)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cgImage = try #require(context.makeImage())
+        let rawPNG = NSMutableData()
+        let dest = try #require(CGImageDestinationCreateWithData(rawPNG, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let result = ImageUploadOptimizer.optimize(
+            data: rawPNG as Data,
+            name: "photo.png",
+            mimeType: "image/png",
+            targetBytes: 2 * 1024 * 1024,
+            maxDimension: 2048,
+            hardMaxBytes: 20 * 1024 * 1024,
+            skipBelowBytes: 0
+        )
+        #expect(result.optimized)
+        #expect(result.mimeType == "image/jpeg")
+        #expect(result.name == "photo.jpg")
+        #expect(result.data.count <= 2 * 1024 * 1024)
+
+        let source = try #require(CGImageSourceCreateWithData(result.data as CFData, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let outW = try #require((props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue)
+        let outH = try #require((props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue)
+        #expect(max(outW, outH) <= 2048)
+    }
+
+    @Test func imageUploadOptimizerSkipsGIFAndSmallImages() {
+        let gif = Data(repeating: 0x47, count: 3 * 1024 * 1024)
+        let gifResult = ImageUploadOptimizer.optimize(data: gif, name: "anim.gif", mimeType: "image/gif")
+        #expect(!gifResult.optimized)
+        #expect(gifResult.data == gif)
+
+        let small = Data(repeating: 0xFF, count: 64 * 1024)
+        let smallResult = ImageUploadOptimizer.optimize(data: small, name: "tiny.jpg", mimeType: "image/jpeg")
+        #expect(!smallResult.optimized)
+        #expect(smallResult.data == small)
     }
 }

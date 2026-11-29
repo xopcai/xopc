@@ -10,6 +10,7 @@ vi.mock('@kit.NetworkKit', () => ({ http: {
   RequestMethod: { POST: 'POST' }, HttpDataType: { STRING: 'string' },
 } }));
 vi.mock('@kit.CoreFileKit', () => ({ fileIo: {} }));
+vi.mock('@kit.ImageKit', () => ({ image: {} }));
 vi.mock('../entry/src/main/ets/service/chatAttachmentPicker.ets', () => ({ pickChatAttachment: vi.fn() }));
 vi.mock('../entry/src/main/ets/service/chatPhotoPicker.ets', () => ({ pickChatPhoto: vi.fn() }));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: {

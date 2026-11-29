@@ -957,7 +957,7 @@
     },
     {
       "name": "transfer_limits",
-      "value": "上传 ≤ 8 MB · 下载 ≤ 16 MB"
+      "value": "上传 ≤ 32 MB · 下载 ≤ 16 MB"
     },
     {
       "name": "settings",

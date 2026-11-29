@@ -117,4 +117,4 @@ class FileRepository(private val gateway: GatewaySession) {
   private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 }
 
-internal const val FILE_UPLOAD_LIMIT = 8 * 1024 * 1024
+internal const val FILE_UPLOAD_LIMIT = 32 * 1024 * 1024

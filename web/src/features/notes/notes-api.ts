@@ -1,4 +1,10 @@
+import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '@/features/chat/constants';
 import { apiFetch, fetchJson } from '@/lib/fetch';
+import {
+  CLIENT_IMAGE_SOURCE_MAX_BYTES,
+  isOptimizableRasterImage,
+  optimizeImageForUpload,
+} from '@/lib/image-upload-optimizer';
 import { apiUrl } from '@/lib/url';
 
 import {
@@ -452,9 +458,24 @@ export async function createTaskNote(
   return result.note;
 }
 
+async function prepareNoteUploadFile(file: File): Promise<File> {
+  const canOptimize = isOptimizableRasterImage(file.type, file.name);
+  if (file.size > (canOptimize ? CLIENT_IMAGE_SOURCE_MAX_BYTES : MAX_WEBCHAT_ATTACHMENT_FILE_BYTES)) {
+    throw new Error('Uploaded file exceeds 32 MB limit');
+  }
+  const prepared = canOptimize
+    ? (await optimizeImageForUpload(file, { hardMaxBytes: MAX_WEBCHAT_ATTACHMENT_FILE_BYTES })).file
+    : file;
+  if (prepared.size > MAX_WEBCHAT_ATTACHMENT_FILE_BYTES) {
+    throw new Error('Uploaded file exceeds 32 MB limit');
+  }
+  return prepared;
+}
+
 export async function uploadNoteMedia(noteId: string, file: File, idempotencyKey?: string): Promise<NoteAttachment> {
+  const prepared = await prepareNoteUploadFile(file);
   const form = new FormData();
-  form.append('file', file);
+  form.append('file', prepared);
   const result = await postNoteFormData<{ attachment: NoteAttachment }>(
     apiUrl(`/api/notes/${encodeURIComponent(noteId)}/media`),
     form,
@@ -467,8 +488,9 @@ export async function createNoteWithMedia(
   file: File,
   opts?: { markdown?: string; channel?: string; kind?: NoteKind; duration?: number },
 ): Promise<Note> {
+  const prepared = await prepareNoteUploadFile(file);
   const form = new FormData();
-  form.append('file', file);
+  form.append('file', prepared);
   if (opts?.markdown) {
     form.append('markdown', opts.markdown);
   }

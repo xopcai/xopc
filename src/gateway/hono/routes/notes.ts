@@ -28,6 +28,7 @@ import { z } from 'zod';
 
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import { CapabilityError } from '../../../capabilities/runtime/dispatcher.js';
+import { MAX_NOTE_MEDIA_FILE_BYTES } from '../../chat-limits.js';
 import { createProductDispatcher } from '../../../capabilities/runtime/product.js';
 import { resolveGatewayEffectiveHost } from '../../../config/gateway-bind.js';
 import { parseDiscussionShareOptions } from '../../../discussions/share-projection.js';
@@ -220,6 +221,30 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
           const projectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : undefined;
           if (projectId && !service.projects.get(projectId)) return c.json({ error: 'Project not found' }, 400);
 
+          const file = body.file;
+          let buf: Buffer | null = null;
+          let fileName = 'upload';
+          let mimeType = 'application/octet-stream';
+          if (file && typeof file === 'object') {
+            if (file instanceof File) {
+              if (file.size > MAX_NOTE_MEDIA_FILE_BYTES) {
+                return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
+              }
+              buf = Buffer.from(await file.arrayBuffer());
+              fileName = file.name || fileName;
+              mimeType = file.type || mimeType;
+            } else if (typeof (file as Blob).arrayBuffer === 'function') {
+              const blob = file as Blob;
+              if (blob.size > MAX_NOTE_MEDIA_FILE_BYTES) {
+                return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
+              }
+              buf = Buffer.from(await blob.arrayBuffer());
+            }
+            if (buf && buf.byteLength > MAX_NOTE_MEDIA_FILE_BYTES) {
+              return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
+            }
+          }
+
           const { note } = await invokeNote(c, 'xopc.notes.create', {
             markdown,
             kind: kindRaw && VALID_KINDS.has(kindRaw as NoteKind) ? (kindRaw as NoteKind) : undefined,
@@ -228,36 +253,21 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
             projectId,
           }, idempotencyKey);
 
-          const file = body.file;
-          if (file && typeof file === 'object') {
-            let buf: Buffer | null = null;
-            let fileName = 'upload';
-            let mimeType = 'application/octet-stream';
-
-            if (file instanceof File) {
-              buf = Buffer.from(await file.arrayBuffer());
-              fileName = file.name || fileName;
-              mimeType = file.type || mimeType;
-            } else if (typeof (file as Blob).arrayBuffer === 'function') {
-              buf = Buffer.from(await (file as Blob).arrayBuffer());
-            }
-
-            if (buf) {
-              const durationRaw = body.duration;
-              const duration =
-                typeof durationRaw === 'string'
-                  ? parseInt(durationRaw, 10)
-                  : typeof durationRaw === 'number'
-                    ? durationRaw
-                    : undefined;
-              await service.notesServiceInstance.addAttachment(note.id, {
-                name: fileName,
-                buffer: buf,
-                mimeType,
-                duration: Number.isFinite(duration) ? duration : undefined,
-                retainWithoutReference: kindRaw === 'voice',
-              }, idempotencyKey);
-            }
+          if (buf) {
+            const durationRaw = body.duration;
+            const duration =
+              typeof durationRaw === 'string'
+                ? parseInt(durationRaw, 10)
+                : typeof durationRaw === 'number'
+                  ? durationRaw
+                  : undefined;
+            await service.notesServiceInstance.addAttachment(note.id, {
+              name: fileName,
+              buffer: buf,
+              mimeType,
+              duration: Number.isFinite(duration) ? duration : undefined,
+              retainWithoutReference: kindRaw === 'voice',
+            }, idempotencyKey);
           }
 
           const full = await service.notesServiceInstance.getNote(note.id);
@@ -846,13 +856,26 @@ export function registerNotesRoutes(authenticated: Hono, deps: AuthenticatedRout
       let mimeType = 'application/octet-stream';
 
       if (file instanceof File) {
+        if (file.size > MAX_NOTE_MEDIA_FILE_BYTES) {
+          return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
+        }
         buf = Buffer.from(await file.arrayBuffer());
         fileName = file.name || fileName;
         mimeType = file.type || mimeType;
       } else if (typeof (file as Blob).arrayBuffer === 'function') {
-        buf = Buffer.from(await (file as Blob).arrayBuffer());
+        const blob = file as Blob;
+        if (blob.size > MAX_NOTE_MEDIA_FILE_BYTES) {
+          return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
+        }
+        buf = Buffer.from(await blob.arrayBuffer());
       } else {
         return c.json({ error: 'Invalid file upload' }, 400);
+      }
+      if (buf.byteLength === 0) {
+        return c.json({ error: 'Uploaded file is empty' }, 400);
+      }
+      if (buf.byteLength > MAX_NOTE_MEDIA_FILE_BYTES) {
+        return c.json({ error: 'Uploaded file exceeds 32 MB limit' }, 413);
       }
 
       const durationRaw = body.duration;

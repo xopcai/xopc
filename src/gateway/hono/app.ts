@@ -20,7 +20,11 @@ import { createLogger } from '../../utils/logger.js';
 import type { GatewayService } from '../service.js';
 import { resolveAllowedBrowserOrigins, resolveGatewayServiceListenPort } from '../host.js';
 import { loadTunnelState } from '../../tunnel/tunnel-state.js';
-import { maxSessionInputRequestBodyBytes } from '../chat-limits.js';
+import {
+  MAX_FILE_SPACE_UPLOAD_BYTES,
+  MAX_NOTE_MEDIA_FILE_BYTES,
+  maxSessionInputRequestBodyBytes,
+} from '../chat-limits.js';
 import { HTML_PREVIEW_PATH } from '../html-preview-shell.js';
 import { buildGatewayConsoleCspHeader } from '../security/csp.js';
 import { checkBrowserOrigin } from '../security/origin-check.js';
@@ -257,7 +261,8 @@ export function createHonoApp(config: HonoAppConfig): Hono {
 
   const DEFAULT_API_BODY_MAX = 1 * 1024 * 1024;
   const SKILL_UPLOAD_BODY_MAX = 10 * 1024 * 1024;
-  const NOTE_MEDIA_BODY_MAX = 25 * 1024 * 1024;
+  const NOTE_MEDIA_BODY_MAX = MAX_NOTE_MEDIA_FILE_BYTES + 1024 * 1024;
+  const FILE_UPLOAD_BODY_MAX = MAX_FILE_SPACE_UPLOAD_BYTES + 1024 * 1024;
   const MEDIA_UPLOAD_BODY_MAX = 33 * 1024 * 1024;
   const VOICE_TRANSCRIBE_BODY_MAX = 26 * 1024 * 1024;
   const SESSION_INPUT_BODY_MAX = maxSessionInputRequestBodyBytes();
@@ -311,6 +316,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     const contentType = c.req.header('content-type');
     const isAttachmentInputRequest = (c.req.method === 'POST' && c.req.path === '/api/tasks')
       || (c.req.method === 'POST' && /^\/api\/sessions\/[^/]+\/inputs$/.test(c.req.path))
+      || (c.req.method === 'POST' && /^\/api\/side-chats\/[^/]+\/inputs$/.test(c.req.path))
       || (c.req.method === 'POST' && /^\/api\/tasks\/[^/]+\/inputs$/.test(c.req.path))
       || (c.req.method === 'PATCH' && /^\/api\/sessions\/[^/]+\/inputs\/[^/]+$/.test(c.req.path));
     const isEndpointUpload = c.req.method === 'POST'
@@ -338,7 +344,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
           : isNoteMediaUploadRequest(c.req.path, c.req.method, contentType)
             ? NOTE_MEDIA_BODY_MAX
             : isFileUploadRequest(c.req.path, c.req.method, contentType)
-              ? NOTE_MEDIA_BODY_MAX
+              ? FILE_UPLOAD_BODY_MAX
               : discussionUploadBodyMax(c.req.path, c.req.method, contentType)
                 ?? DEFAULT_API_BODY_MAX;
     const maxSizeMb = Math.ceil(maxSize / (1024 * 1024));

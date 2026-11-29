@@ -32,7 +32,7 @@ struct ExternalIntakeBatch: Codable, Equatable, Identifiable, Sendable {
 struct ExternalIntakeStore: Sendable {
     var baseDirectory: URL? = nil
     static let groupID = "group.ai.xopc.xopc"
-    static let maximumBytes = 10 * 1024 * 1024
+    static let maximumBytes = 20 * 1024 * 1024
 
     private func root() throws -> URL {
         guard let container = baseDirectory ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Self.groupID) else {
@@ -58,18 +58,33 @@ struct ExternalIntakeStore: Sendable {
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= Self.maximumBytes else {
-            throw CocoaError(.fileReadTooLarge, userInfo: [NSLocalizedDescriptionKey: "文件须小于 10 MB，且不能为空"])
-        }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
-        guard !data.isEmpty, data.count <= Self.maximumBytes else { throw CocoaError(.fileReadTooLarge) }
-        let id = UUID()
         let type = UTType(filenameExtension: url.pathExtension)
-        try data.write(to: directory(batchID).appendingPathComponent(id.uuidString), options: [.atomic, .completeFileProtection])
-        return ExternalIntakeFile(id: id, name: url.lastPathComponent,
-            mimeType: type?.preferredMIMEType ?? "application/octet-stream", size: data.count)
+        let rawMime = type?.preferredMIMEType ?? "application/octet-stream"
+        let canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mimeType: rawMime, fileName: url.lastPathComponent)
+        let preCheckLimit = canOptimize ? ImageUploadOptimizer.maxSourceBytes : Self.maximumBytes
+        guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= preCheckLimit else {
+            throw CocoaError(.fileReadTooLarge, userInfo: [NSLocalizedDescriptionKey: "文件须小于 20 MB，且不能为空"])
+        }
+        let prepared: OptimizedImageUpload
+        if canOptimize {
+            prepared = try ImageUploadOptimizer.optimizeFile(
+                at: url,
+                name: url.lastPathComponent,
+                mimeType: rawMime,
+                hardMaxBytes: Self.maximumBytes
+            )
+        } else {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
+            prepared = OptimizedImageUpload(data: data, name: url.lastPathComponent, mimeType: rawMime, optimized: false)
+        }
+        guard !prepared.data.isEmpty, prepared.data.count <= Self.maximumBytes else {
+            throw CocoaError(.fileReadTooLarge, userInfo: [NSLocalizedDescriptionKey: "文件须小于 20 MB，且不能为空"])
+        }
+        let id = UUID()
+        try prepared.data.write(to: directory(batchID).appendingPathComponent(id.uuidString), options: [.atomic, .completeFileProtection])
+        return ExternalIntakeFile(id: id, name: prepared.name, mimeType: prepared.mimeType, size: prepared.data.count)
     }
 
     func save(_ batch: ExternalIntakeBatch) throws {

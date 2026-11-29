@@ -81,7 +81,9 @@ class GatewayTransport : GatewayHttp {
     val url = URL(PairingProtocol.secureOrigin(origin) + apiPath(path))
     require(method in setOf("GET", "POST", "PATCH", "PUT", "DELETE")) { "INVALID_METHOD" }
     require(method != "GET" || body.isEmpty()) { "INVALID_BODY" }
-    require(body.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "REQUEST_TOO_LARGE" }
+    val bodyBytes = body.toByteArray(Charsets.UTF_8)
+    val maxRequestBytes = if (isAttachmentInputPath(path, method)) MAX_ATTACHMENT_REQUEST_BYTES else MAX_BYTES
+    require(bodyBytes.size <= maxRequestBytes) { "REQUEST_TOO_LARGE" }
     val connection = url.openConnection() as HttpsURLConnection
     try {
       connection.requestMethod = method
@@ -237,7 +239,14 @@ class GatewayTransport : GatewayHttp {
 
   companion object {
     private const val MAX_BYTES = 5 * 1024 * 1024
+    private const val MAX_ATTACHMENT_REQUEST_BYTES = 56 * 1024 * 1024
     private val pathPattern = Regex("^/api/[A-Za-z0-9_./%-]+(?:\\?[A-Za-z0-9_&=%+.-]*)?$")
+
+    private fun isAttachmentInputPath(path: String, method: String): Boolean {
+      val clean = path.substringBefore('?')
+      return (method == "POST" && clean == "/api/tasks") ||
+        ((method == "POST" || method == "PATCH") && clean.contains("/inputs"))
+    }
 
     fun apiPath(path: String): String {
       require(pathPattern.matches(path)) { "INVALID_API_PATH" }

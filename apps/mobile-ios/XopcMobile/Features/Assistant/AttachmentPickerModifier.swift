@@ -6,8 +6,9 @@ import UniformTypeIdentifiers
 enum AttachmentPolicy {
     static let maximumCount = 10
     static let maximumBytes = 32 * 1024 * 1024
-    static let maximumChatBytes = 10 * 1024 * 1024
-    static let maximumChatTotalBytes = 20 * 1024 * 1024
+    static let maximumChatBytes = 20 * 1024 * 1024
+    static let maximumChatTotalBytes = 40 * 1024 * 1024
+    static let maximumImageSourceBytes = ImageUploadOptimizer.maxSourceBytes
 
     static func validateChat(size: Int, current: [MessageAttachment]) throws {
         guard current.count < maximumCount else { throw AttachmentImportError.tooMany }
@@ -131,12 +132,31 @@ struct AttachmentPickerModifier: ViewModifier {
                         url.stopAccessingSecurityScopedResource()
                     }
                 }
-                if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                    try AttachmentPolicy.validateChat(size: size, current: attachments)
-                }
-                let data = try Data(contentsOf: url)
                 let contentType = UTType(filenameExtension: url.pathExtension) ?? .data
-                try append(data: data, name: url.lastPathComponent, contentType: contentType)
+                let mimeType = contentType.preferredMIMEType ?? "application/octet-stream"
+                let canOptimize = ImageUploadOptimizer.isOptimizableRasterImage(mimeType: mimeType, fileName: url.lastPathComponent)
+                if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                    if canOptimize {
+                        guard size > 0, size <= AttachmentPolicy.maximumImageSourceBytes else {
+                            throw AttachmentImportError.tooLarge
+                        }
+                    } else {
+                        try AttachmentPolicy.validateChat(size: size, current: attachments)
+                    }
+                }
+                if canOptimize {
+                    let optimized = try ImageUploadOptimizer.optimizeFile(
+                        at: url,
+                        name: url.lastPathComponent,
+                        mimeType: mimeType,
+                        hardMaxBytes: AttachmentPolicy.maximumChatBytes
+                    )
+                    let finalType = UTType(mimeType: optimized.mimeType) ?? contentType
+                    try append(data: optimized.data, name: optimized.name, contentType: finalType, alreadyOptimized: true)
+                } else {
+                    let data = try Data(contentsOf: url)
+                    try append(data: data, name: url.lastPathComponent, contentType: contentType, alreadyOptimized: true)
+                }
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -144,14 +164,27 @@ struct AttachmentPickerModifier: ViewModifier {
     }
 
     @MainActor
-    private func append(data: Data, name: String, contentType: UTType) throws {
-        try AttachmentPolicy.validateChat(size: data.count, current: attachments)
+    private func append(data: Data, name: String, contentType: UTType, alreadyOptimized: Bool = false) throws {
+        let initialMime = contentType.preferredMIMEType ?? "application/octet-stream"
+        let prepared: OptimizedImageUpload
+        if !alreadyOptimized, ImageUploadOptimizer.isOptimizableRasterImage(mimeType: initialMime, fileName: name) {
+            prepared = ImageUploadOptimizer.optimize(
+                data: data,
+                name: name,
+                mimeType: initialMime,
+                hardMaxBytes: AttachmentPolicy.maximumChatBytes
+            )
+        } else {
+            prepared = OptimizedImageUpload(data: data, name: name, mimeType: initialMime, optimized: false)
+        }
+        try AttachmentPolicy.validateChat(size: prepared.data.count, current: attachments)
+        let resolvedType = UTType(mimeType: prepared.mimeType) ?? contentType
         attachments.append(MessageAttachment(
-            type: contentType.conforms(to: .image) ? "image" : "file",
-            name: name,
-            mimeType: contentType.preferredMIMEType ?? "application/octet-stream",
-            size: data.count,
-            data: data.base64EncodedString()
+            type: resolvedType.conforms(to: .image) ? "image" : "file",
+            name: prepared.name,
+            mimeType: prepared.mimeType,
+            size: prepared.data.count,
+            data: prepared.data.base64EncodedString()
         ))
     }
 }
@@ -233,9 +266,9 @@ enum AttachmentImportError: LocalizedError {
         case .unreadable:
             "无法读取所选附件"
         case .tooLarge:
-            AppLocalization.resolve("聊天附件单个不能超过 10 MiB")
+            AppLocalization.resolve("聊天附件单个不能超过 20 MiB")
         case .totalTooLarge:
-            AppLocalization.resolve("聊天附件合计不能超过 20 MiB")
+            AppLocalization.resolve("聊天附件合计不能超过 40 MiB")
         case .tooMany:
             "最多添加 10 个附件"
         }

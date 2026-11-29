@@ -100,7 +100,7 @@ export function decodeShareHandoff(payload: string): XopcIncomingShare | undefin
     if (Array.isArray(handoff.attachments)) {
       for (const item of handoff.attachments) {
         if (!item || typeof item.path !== 'string' || typeof item.name !== 'string' || typeof item.mimeType !== 'string'
-          || typeof item.size !== 'number' || item.size <= 0 || item.size > 10 * 1024 * 1024
+          || typeof item.size !== 'number' || item.size <= 0 || item.size > 20 * 1024 * 1024
           || !/\/files\/share-[0-9a-f-]{36}-[^/]+$/i.test(item.path) || item.name.includes('/') || item.name.includes('\\')) {
           return undefined;
         }
@@ -218,7 +218,7 @@ export class XopcShareIntake {
       let attachment: XopcIncomingShareAttachment;
       try {
         const size = (await fs.stat(file.fd)).size;
-        if (size <= 0 || size > 10 * 1024 * 1024) throw new Error('File must be between 1 byte and 10 MB');
+        if (size <= 0 || size > 20 * 1024 * 1024) throw new Error('File must be between 1 byte and 20 MB');
         const name = (new fileUri.FileUri(uri).name || 'attachment').replace(/[\\/]/g, '_');
         path = directory + '/share-' + util.generateRandomUUID() + '-' + name;
         const target = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
