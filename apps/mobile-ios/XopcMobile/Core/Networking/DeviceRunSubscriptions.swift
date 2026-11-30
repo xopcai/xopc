@@ -191,7 +191,7 @@ struct DeviceRunSubscriptions: Sendable {
             name: "realtime.subscribed", sequence: 0, messageId: nil, delta: nil,
             offset: nil, status: nil, errorMessage: nil, toolName: nil, stage: nil
         )
-        for observer in observers.values where observer.conversationID != nil {
+        for observer in observers.values {
             observer.continuation.yield(subscribed)
         }
     }
@@ -210,6 +210,10 @@ struct DeviceRunSubscriptions: Sendable {
     }
 
     private mutating func publishSessionEvent(_ event: RunStreamEvent, conversationID: String?) {
+        if ["session.unread.updated", "run.started", "run.completed"].contains(event.name) {
+            publish(event, to: "sessions", conversationID: nil, globalSessionsOnly: true)
+            return
+        }
         guard let conversationID,
               ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
                "session.next-turn-suggestion.changed"].contains(event.name)
@@ -217,11 +221,18 @@ struct DeviceRunSubscriptions: Sendable {
         publish(event, to: "sessions", conversationID: conversationID)
     }
 
-    private mutating func publish(_ event: RunStreamEvent, to topic: String, conversationID: String? = nil) {
+    private mutating func publish(
+        _ event: RunStreamEvent,
+        to topic: String,
+        conversationID: String? = nil,
+        globalSessionsOnly: Bool = false
+    ) {
         guard var observers = topics[topic] else { return }
         let topicOwner = cursorRegistry.snapshot(for: topic).ownerGeneration
         for (id, observer) in observers where observer.deliveredSequence < event.sequence {
-            if let conversationID, observer.conversationID != conversationID {
+            if globalSessionsOnly {
+                if observer.conversationID != nil { continue }
+            } else if let conversationID, observer.conversationID != conversationID {
                 continue
             }
             guard case .enqueued = observer.continuation.yield(event) else {

@@ -120,6 +120,7 @@
 		800599201C666AC41E255809 /* AutomationSetupChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C332D9D16212A784C54FF7 /* AutomationSetupChat.swift */; };
 		81BAC3CFA81816058F703D55 /* AssistantView+Sending.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C4B5F30CF6DFD4AA19B2AC /* AssistantView+Sending.swift */; };
 		82B8CCD87B5ADCC33C7BFC7C /* AutomationEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09373E594B14AFE76B9C5CA8 /* AutomationEditorView.swift */; };
+		8326FAFB740EB8B2570A8DAF /* ChatTimestampTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B592013D6E59A4A47E317B /* ChatTimestampTests.swift */; };
 		838D10F7A7DC24C33711BFE0 /* ImageUploadOptimizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 935E0034FD36EC9D0D5F8A5F /* ImageUploadOptimizer.swift */; };
 		8505A6EEFA9E228FD7CC4004 /* MobileDesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 040D04763331EC668B4206B8 /* MobileDesignTokens.swift */; };
 		85803E8C956E79A637D5FDB9 /* ChatImageSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D13D27FE4A5FEC485141F446 /* ChatImageSource.swift */; };
@@ -202,6 +203,7 @@
 		DF78DCC6F1D9FBC363A4E81E /* TaskEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74B5BF8D4118453BB4A02656 /* TaskEditorView.swift */; };
 		DF9F0C469B316D137D0FC6E0 /* AssistantActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E0EF82A86C1136F64C5FB4 /* AssistantActivity.swift */; };
 		DFCD7746D70C907AE1712BE4 /* ComposerDraftStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A164510E62DE74FB8A22F552 /* ComposerDraftStore.swift */; };
+		E0845999A71134715B558440 /* ChatTimestampFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B30DF4A45854F4855476B34 /* ChatTimestampFormatter.swift */; };
 		E12625938BE53168F7CD29D3 /* MessageBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9329B786AE1D1FD018CE9DE /* MessageBubble.swift */; };
 		E3310ACBC6DC0082E5AFC7EB /* ConnectionProbeRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD0F8928C67F70AFA408A813 /* ConnectionProbeRunner.swift */; };
 		E948DEDC7561CA33FF750A31 /* RealtimeVoiceCallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C60A2CB1866CC9F7F23E108 /* RealtimeVoiceCallView.swift */; };
@@ -400,6 +402,7 @@
 		86581CF7946F4A56601345FE /* HoldToSpeakBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldToSpeakBar.swift; sourceTree = "<group>"; };
 		87AFFC731003CDBDAF75F823 /* PersonalAgentOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalAgentOverview.swift; sourceTree = "<group>"; };
 		88DE6C7F9E831EF475D46AB8 /* GatewayClientError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewayClientError.swift; sourceTree = "<group>"; };
+		8B30DF4A45854F4855476B34 /* ChatTimestampFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTimestampFormatter.swift; sourceTree = "<group>"; };
 		8D6F01B616406DFB58C80DA4 /* NoteEditorDiscardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteEditorDiscardUITests.swift; sourceTree = "<group>"; };
 		8FDDA0C2E058A5B28288921F /* ChatImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatImageLoader.swift; sourceTree = "<group>"; };
 		90227F2F1C9C630E0A6B7AD9 /* DeviceRunSubscriptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceRunSubscriptions.swift; sourceTree = "<group>"; };
@@ -425,6 +428,7 @@
 		A40219CC081AE988636C9E09 /* ChatImageSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatImageSourceTests.swift; sourceTree = "<group>"; };
 		A611D3A4CE2F811623AE065E /* FileTransferIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransferIntegrationTests.swift; sourceTree = "<group>"; };
 		A8D791DF361327CBB69D5A7D /* AppLocalizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLocalizationTests.swift; sourceTree = "<group>"; };
+		A9B592013D6E59A4A47E317B /* ChatTimestampTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatTimestampTests.swift; sourceTree = "<group>"; };
 		AA672E8236C1ED26A94B8172 /* ProjectTaskMutation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTaskMutation.swift; sourceTree = "<group>"; };
 		AAE37390D9DE228209D0D9C2 /* NoteAttachmentsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteAttachmentsSection.swift; sourceTree = "<group>"; };
 		AB3272B6C344527204C77174 /* GatewayCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatewayCommands.swift; sourceTree = "<group>"; };
@@ -548,6 +552,7 @@
 				1B0768AAB1F9B001F2F0A781 /* ChatScrollInteraction.swift */,
 				20FB76E0D6D3CEB098CAA57D /* ChatSelectableText.swift */,
 				F4334EC0967CCE3842C57872 /* ChatStreamBuffer.swift */,
+				8B30DF4A45854F4855476B34 /* ChatTimestampFormatter.swift */,
 				DFADEE49AC582A3AA6647297 /* ClarificationCard.swift */,
 				BEA8CB4D8C0DB90A3B30F28C /* ClarificationWizard.swift */,
 				E544E250A14760B5021EDF66 /* ConfirmedAnswerView.swift */,
@@ -680,6 +685,7 @@
 				A40219CC081AE988636C9E09 /* ChatImageSourceTests.swift */,
 				2CA8346AD8995A5CB9631366 /* ChatReadAloudTests.swift */,
 				5D8446A360C6F405C7881D93 /* ChatRenderingTests.swift */,
+				A9B592013D6E59A4A47E317B /* ChatTimestampTests.swift */,
 				D68CBBC1C602DFC7544A836B /* ClarificationV2Tests.swift */,
 				740F13FA25C6CE95B53B3A55 /* ComposerErrorRecoveryTests.swift */,
 				E60E961EFBD7BB49A60EDB1E /* ConnectionRemediationTests.swift */,
@@ -1119,6 +1125,7 @@
 				19AA4D701CB9A096603B16C8 /* ChatSelectableText.swift in Sources */,
 				5453C45B50467376733522BB /* ChatSidebarView.swift in Sources */,
 				980EEC73AC9439DA59A453D4 /* ChatStreamBuffer.swift in Sources */,
+				E0845999A71134715B558440 /* ChatTimestampFormatter.swift in Sources */,
 				0B755942056EE4838FBFDF79 /* ClarificationCard.swift in Sources */,
 				488823A91EA8A914959BF43B /* ClarificationModels.swift in Sources */,
 				F70561A5CED65FBC673C7BE9 /* ClarificationWizard.swift in Sources */,
@@ -1274,6 +1281,7 @@
 				5283D70224A70160D71353E8 /* ChatImageSourceTests.swift in Sources */,
 				A94A844BC3FF498E2443BCB0 /* ChatReadAloudTests.swift in Sources */,
 				985067485C392B18AD9E4277 /* ChatRenderingTests.swift in Sources */,
+				8326FAFB740EB8B2570A8DAF /* ChatTimestampTests.swift in Sources */,
 				3C3DBB0B45F85FDA8DD8B7E5 /* ClarificationV2Tests.swift in Sources */,
 				F0E62B6BAF0C225DA8104522 /* ComposerErrorRecoveryTests.swift in Sources */,
 				87AF5783F96256B25306310B /* ConnectionRemediationTests.swift in Sources */,

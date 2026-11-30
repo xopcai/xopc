@@ -79,6 +79,7 @@ import { CHAT_MESSAGE_TAP_SLOP_VP, CHAT_SIDEBAR_PAN_DISTANCE_VP, CHAT_SIDEBAR_PA
   canStartChatSidebarPan } from '../common/chatSidebarGesture';
 import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { chatPresentationRows } from '../common/chatPresentation';
+import { chatTimeSeparatorLabels, formatChatTimeSeparator } from '../common/chatTime';
 import { XopcBrandLoading } from './MobileComponents';
 import { XopcPersonalAgentRecord, XopcPersonalReadTarget, XopcPersonalUnreadSnapshot } from '../model/personalAgent';
 import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
@@ -225,6 +226,9 @@ export struct XopcChatView {
   @Param personalUnread: XopcPersonalUnreadSnapshot | null = null;
   @Event onPersonalReadTargetChange: (target?: XopcPersonalReadTarget) => void =
     (_target?: XopcPersonalReadTarget): void => {};
+  @Param sessionUnread: XopcPersonalUnreadSnapshot | null = null;
+  @Event onSessionReadTargetChange: (target?: XopcPersonalReadTarget) => void =
+    (_target?: XopcPersonalReadTarget): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Local chat: XopcChatViewModel = new XopcChatViewModel();
   @Local options: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
@@ -355,8 +359,16 @@ export struct XopcChatView {
   @Computed get latestMessageId(): string {
     return latestChatMessageId(this.presentationRows);
   }
+  @Local timestampNowMs: number = Date.now();
   @Computed get presentationRows(): XopcChatRow[] {
     return chatPresentationRows(this.chat.rows, this.chat.liveRow || this.chat.liveActivityRow, this.chat.runId);
+  }
+  @Computed get presentationTimeSeparators(): string[] {
+    return chatTimeSeparatorLabels(
+      this.presentationRows.map((row: XopcChatRow): number | undefined => row.timestampMs),
+      this.timestampNowMs,
+      appSettings.effectiveLanguage(),
+    );
   }
   private reactionFor(row: XopcChatRow): XopcAgentReaction | undefined {
     if (!this.personalConversation || !this.chat.reactionsAllowed
@@ -1015,10 +1027,11 @@ export struct XopcChatView {
     if (this.activePage && this.chat.selectedId) this.onConversationChange(this.chat.selectedId);
   }
 
-  @Monitor('personalConversation', 'chat.transcriptId', 'chat.loading', 'chat.cachedHistory', 'chat.error',
+  @Monitor('personalConversation', 'chat.selectedId', 'chat.transcriptId', 'chat.loading', 'chat.cachedHistory', 'chat.error',
     'chat.historyLastSeq', 'activePage', 'searchOpen', 'phonePage')
   onPersonalReadViewChange(): void {
     this.onPersonalReadTargetChange(this.personalReadTarget());
+    this.onSessionReadTargetChange(this.sessionReadTarget());
   }
 
   private personalReadTarget(): XopcPersonalReadTarget | undefined {
@@ -1027,12 +1040,25 @@ export struct XopcChatView {
     return { conversationId: this.chat.selectedId, transcriptId: this.chat.transcriptId, lastSeq: this.chat.historyLastSeq };
   }
 
-  @Monitor('personalUnread')
+  private sessionReadTarget(): XopcPersonalReadTarget | undefined {
+    if (!this.activePage || this.personalConversation || !this.chat.selectedId || this.chat.loading || this.chat.cachedHistory ||
+      !!this.chat.error || this.phonePage !== 0 || this.searchOpen || !this.chat.transcriptId) return undefined;
+    return { conversationId: this.chat.selectedId, transcriptId: this.chat.transcriptId, lastSeq: this.chat.historyLastSeq };
+  }
+
+  @Monitor('personalUnread', 'sessionUnread')
   onPersonalUnreadSnapshot(): void {
     const unread = this.personalUnread;
     const target = this.personalReadTarget();
     if (unread && unread.unreadCount > 0 && target?.conversationId === unread.conversationId &&
       (target.transcriptId !== unread.transcriptId || target.lastSeq < unread.lastSeq)) {
+      void this.chat.loadHistory(false);
+      return;
+    }
+    const sessionUnread = this.sessionUnread;
+    const sessionTarget = this.sessionReadTarget();
+    if (sessionUnread && sessionUnread.unreadCount > 0 && sessionTarget?.conversationId === sessionUnread.conversationId &&
+      (sessionTarget.transcriptId !== sessionUnread.transcriptId || sessionTarget.lastSeq < sessionUnread.lastSeq)) {
       void this.chat.loadHistory(false);
     }
   }
@@ -1057,6 +1083,9 @@ export struct XopcChatView {
     if (this.visible && !this.chat.loading && this.chat.selectedId && this.optionsId !== id) {
       this.optionsId = id; this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
       this.context.load(this.chat.selectedId); this.prompt.start(this.chat.selectedId);
+    } else if (this.visible && !this.chat.loading && this.chat.selectedId && this.optionsId === id
+      && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
+      void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
     }
   }
   @Monitor('chat.auxiliaryRevision')
@@ -1070,9 +1099,16 @@ export struct XopcChatView {
     if (!this.visible || !this.layout.foreground) this.connectionWait.pause();
   }
   @Monitor('chat.runId', 'chat.connection')
-  onConnectionWaitRun(): void { if (this.visible && !this.chat.loading) void this.connectionWait.refresh(); }
+  onConnectionWaitRun(): void {
+    if (this.visible && !this.chat.loading) void this.connectionWait.refresh();
+    if (this.visible && !this.chat.loading && this.chat.connection === 'connected' && this.chat.selectedId
+      && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
+      void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
+    }
+  }
   @Monitor('layout.foreground')
   onConnectionWaitForeground(): void {
+    if (this.layout.foreground) this.timestampNowMs = Date.now();
     if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); }
     else { this.chat.pause(); this.connectionWait.pause(); }
   }
@@ -1773,6 +1809,10 @@ export struct XopcChatView {
       }
       Repeat<XopcChatRow>(this.presentationRows).each((item: RepeatItem<XopcChatRow>) => {
         ListItem() {
+          Column() {
+          if (this.presentationTimeSeparators[item.index]) {
+            this.messageTimeSeparator(this.presentationTimeSeparators[item.index], item.item.id, item.index === 0)
+          }
           if (item.item.role === 'user') {
             Column({ space: 2 }) {
               Row() {
@@ -1879,6 +1919,7 @@ export struct XopcChatView {
                 onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
+          }.width('100%')
         }.onAreaChange((previous: Area, current: Area): void => {
           this.onMessageRowLayoutChange(item.item.id, previous, current);
         })
@@ -2911,6 +2952,22 @@ export struct XopcChatView {
   }
 
   @Builder
+  messageTimeSeparator(label: string, rowId: string, first: boolean) {
+    Row() {
+      Text(label)
+        .fontSize(12)
+        .fontColor(this.colors.tertiary)
+        .fontFeature('"tnum" 1')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .id('chat-time-separator-' + rowId)
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: 8, right: 8, top: first ? 0 : 4, bottom: 12 })
+  }
+
+  @Builder
   messageDetailSheet() {
     Column() {
       Row({ space: 12 }) {
@@ -2920,8 +2977,18 @@ export struct XopcChatView {
           .accessibilityText($r('app.string.chat_close')).onClick((): void => { this.messageDetailOpen = false; })
         Column({ space: 2 }) {
           Text($r('app.string.chat_message_detail')).fontSize(20).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-          Text(this.messageDetailRow.role === 'user' ? $r('app.string.chat_user_message') : $r('app.string.chat_ai_response'))
-            .fontSize(12).fontColor(this.colors.secondary)
+          Row({ space: 6 }) {
+            Text(this.messageDetailRow.role === 'user' ? $r('app.string.chat_user_message') : $r('app.string.chat_ai_response'))
+              .fontSize(12).fontColor(this.colors.secondary)
+            if (this.messageDetailRow.timestampMs !== undefined) {
+              Text('·').fontSize(12).fontColor(this.colors.tertiary)
+              Text(formatChatTimeSeparator(this.messageDetailRow.timestampMs, this.timestampNowMs, appSettings.effectiveLanguage()))
+                .id('chat-message-detail-timestamp')
+                .fontSize(12)
+                .fontColor(this.colors.tertiary)
+                .fontFeature('"tnum" 1')
+            }
+          }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 12 }).alignItems(VerticalAlign.Center)
       Scroll() {
@@ -3037,10 +3104,25 @@ export struct XopcChatView {
         ForEach(this.presentationRows.filter((row: XopcChatRow): boolean => this.messageSearchMatches(row)),
           (row: XopcChatRow) => {
             ListItem() {
-              Text(this.messageSearchContent(row)).fontSize(16).fontColor(this.colors.foreground)
-                .maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis }).padding(16)
-                .width('100%').backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-                .onClick((): void => { this.closeMessageSearch(); this.openMessageDetail(row); }, SEGMENTED_PAGE_TAP_SLOP_VP)
+              Column({ space: 6 }) {
+                Text(this.messageSearchContent(row)).fontSize(16).fontColor(this.colors.foreground)
+                  .maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+                if (row.timestampMs !== undefined) {
+                  Text(formatChatTimeSeparator(row.timestampMs, this.timestampNowMs, appSettings.effectiveLanguage()))
+                    .id('chat-search-time-' + row.id)
+                    .fontSize(12)
+                    .fontColor(this.colors.tertiary)
+                    .fontFeature('"tnum" 1')
+                    .maxLines(1)
+                }
+              }
+              .padding(16)
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .backgroundColor(this.colors.panel)
+              .borderRadius(this.colors.corner(16))
+              .clipShape(this.colors.cornerClip(16))
+              .onClick((): void => { this.closeMessageSearch(); this.openMessageDetail(row); }, SEGMENTED_PAGE_TAP_SLOP_VP)
             }
           }, (row: XopcChatRow): string => row.id)
         if (this.searchQuery.trim() && !this.presentationRows.some((row: XopcChatRow): boolean => this.messageSearchMatches(row))) {

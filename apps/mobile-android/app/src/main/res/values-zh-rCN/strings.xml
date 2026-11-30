@@ -627,6 +627,14 @@
     <plurals name="personal_unread_messages">
         <item quantity="other">%d 条未读消息</item>
     </plurals>
+    <plurals name="conversations_unread_messages">
+        <item quantity="other">%d 条未读消息</item>
+    </plurals>
+    <string name="conversations_mark_read">标为已读</string>
+    <string name="conversations_mark_all_read">全部已读</string>
+    <string name="conversations_replying">回复中…</string>
+    <string name="conversations_active_run_desc">有对话正在回答</string>
+    <string name="in_app_banner_fallback_body">收到一条新消息</string>
     <string name="personal_agent_description">与你的个人助手持续对话。</string>
     <string name="personal_agent_create">开始对话</string>
     <string name="personal_agent_open">继续对话</string>
@@ -954,6 +962,13 @@
     <string name="progress_task_signoff">确认验收</string>
     <string name="progress_task_mark_passed">标记通过</string>
     <string name="progress_task_clear_review">撤销判定</string>
+    <string name="progress_deliverables">交付物</string>
+    <string name="progress_evidence">验证依据</string>
+    <string name="progress_evidence_verified">已验证</string>
+    <string name="progress_evidence_observed">待核验</string>
+    <string name="progress_evidence_more">展开其余 %1$d 条依据</string>
+    <string name="progress_evidence_less">收起部分依据</string>
+    <string name="progress_remaining_work">待继续事项</string>
     <string name="agent_personal_description">了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。</string>
     <string name="agent_builtin_assistant_name">通用助手</string>
     <string name="agent_builtin_assistant_description">解答常见问题，协助处理日常事务。</string>

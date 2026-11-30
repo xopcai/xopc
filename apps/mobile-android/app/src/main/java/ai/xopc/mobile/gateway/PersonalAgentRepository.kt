@@ -12,6 +12,31 @@ data class PersonalVoiceOption(val id: String, val name: String, val displayName
 internal data class PersonalUnreadSnapshot(val conversationId: String, val transcriptId: String,
   val lastSeq: Long, val unreadCount: Int)
 
+data class ConversationUnreadItem(
+  val conversationId: String,
+  val transcriptId: String,
+  val lastSeq: Long,
+  val unreadCount: Int,
+  val hasActiveRun: Boolean = false,
+)
+
+data class ConversationUnreadSummary(
+  val ada: ConversationUnreadItem?,
+  val totalUnreadCount: Int,
+  val unreadConversationCount: Int,
+  val activeRunCount: Int,
+  val byConversation: Map<String, ConversationUnreadItem>,
+)
+
+data class InAppMessageBannerItem(
+  val id: String,
+  val conversationId: String,
+  val domain: String,
+  val title: String,
+  val previewText: String,
+  val unreadCount: Int,
+)
+
 data class PersonalVoiceChoices(val provider: String, val model: String,
   val voices: List<PersonalVoiceOption>)
 
@@ -28,9 +53,30 @@ class PersonalAgentRepository(private val gateway: GatewaySession) {
   internal fun unread(gatewayId: String): PersonalUnreadSnapshot? =
     parseUnread(gateway.request("/api/personal-agent/unread", expectedGatewayId = gatewayId))
 
+  internal fun unreadSummary(gatewayId: String): ConversationUnreadSummary =
+    parseUnreadSummary(gateway.request("/api/sessions/unread-summary", expectedGatewayId = gatewayId))
+
   internal fun markRead(gatewayId: String, transcriptId: String, lastSeq: Long): PersonalUnreadSnapshot? {
     val body = JSONObject().put("transcriptId", transcriptId).put("lastSeq", lastSeq)
     return parseUnread(gateway.request("/api/personal-agent/read", "POST", body.toString(),
+      expectedGatewayId = gatewayId))
+  }
+
+  internal fun markConversationRead(
+    gatewayId: String,
+    conversationId: String,
+    transcriptId: String,
+    lastSeq: Long,
+  ): PersonalUnreadSnapshot? {
+    val body = JSONObject().put("transcriptId", transcriptId).put("lastSeq", lastSeq)
+    val encoded = java.net.URLEncoder.encode(conversationId, "UTF-8")
+    return parseUnread(gateway.request("/api/sessions/$encoded/read", "POST", body.toString(),
+      expectedGatewayId = gatewayId))
+  }
+
+  internal fun markAllOrdinaryConversationsRead(gatewayId: String): ConversationUnreadSummary {
+    val body = JSONObject().put("scope", "conversations")
+    return parseUnreadSummary(gateway.request("/api/sessions/read-all", "POST", body.toString(),
       expectedGatewayId = gatewayId))
   }
 
@@ -40,6 +86,46 @@ class PersonalAgentRepository(private val gateway: GatewaySession) {
     val payload = response.optJSONObject("payload") ?: return null
     return PersonalUnreadSnapshot(payload.getString("conversationId"), payload.getString("transcriptId"),
       payload.getLong("lastSeq"), payload.getInt("unreadCount"))
+  }
+
+  private fun parseUnreadSummary(raw: String): ConversationUnreadSummary {
+    val response = JSONObject(raw)
+    require(response.optBoolean("ok")) { "UNREAD_SUMMARY_UNAVAILABLE" }
+    val payload = response.getJSONObject("payload")
+    val adaObj = payload.optJSONObject("ada")
+    val ada = adaObj?.let {
+      ConversationUnreadItem(
+        conversationId = it.getString("conversationId"),
+        transcriptId = it.optString("transcriptId"),
+        lastSeq = it.optLong("lastSeq", 0L),
+        unreadCount = it.optInt("unreadCount", 0),
+        hasActiveRun = it.optBoolean("hasActiveRun", false),
+      )
+    }
+    val convObj = payload.getJSONObject("conversations")
+    val rows = convObj.optJSONArray("byConversation")
+    val map = linkedMapOf<String, ConversationUnreadItem>()
+    if (rows != null) {
+      for (i in 0 until rows.length()) {
+        val row = rows.optJSONObject(i) ?: continue
+        val cid = row.optString("conversationId")
+        if (cid.isBlank()) continue
+        map[cid] = ConversationUnreadItem(
+          conversationId = cid,
+          transcriptId = row.optString("transcriptId"),
+          lastSeq = row.optLong("lastSeq", 0L),
+          unreadCount = row.optInt("unreadCount", 0),
+          hasActiveRun = row.optBoolean("hasActiveRun", false),
+        )
+      }
+    }
+    return ConversationUnreadSummary(
+      ada = ada,
+      totalUnreadCount = convObj.optInt("totalUnreadCount", 0),
+      unreadConversationCount = convObj.optInt("unreadConversationCount", 0),
+      activeRunCount = convObj.optInt("activeRunCount", 0),
+      byConversation = map,
+    )
   }
 
   fun avatar(agent: PersonalAgentRecord): ByteArray? {

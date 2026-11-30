@@ -454,8 +454,10 @@ export function registerModelsRoutes(authenticated: Hono, deps: AuthenticatedRou
         const configured = resolveEffectiveAgentConfigForAgent(agentId).config.models.chat.primary;
         const matches = models.filter(model => model.id === configured || model.id.endsWith(`/${configured}`));
         defaultId = models.find(model => model.id === configured)?.id ?? (matches.length === 1 ? matches[0].id : configured);
+      } catch {
+        // Historical sessions can reference a disabled or deleted agent; still return the catalog.
+        defaultId = undefined;
       }
-      catch (error) { return c.json({ ok: false, error: { message: error instanceof Error ? error.message : 'Invalid agent' } }, 400); }
     }
     return c.json({ ok: true, payload: { models, ...(defaultId ? { defaultId } : {}) } });
   });

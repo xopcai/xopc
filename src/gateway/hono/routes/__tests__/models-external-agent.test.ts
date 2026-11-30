@@ -72,4 +72,30 @@ describe('GET /api/models external agent routing', () => {
       }),
     ]);
   });
+
+  it('returns the available model catalog instead of 400 when agentId is unknown or disabled', async () => {
+    initializeTestAgentCatalog();
+
+    const app = new Hono();
+    registerModelsRoutes(app, {
+      service: {
+        isGatewayReady: () => true,
+        getModelCatalogSync: () => ({}),
+      } as unknown as GatewayService,
+      strictRateLimitMiddleware: async (_c, next) => next(),
+    } as never);
+
+    const res = await app.request('/api/models?agentId=removed-agent');
+    expect(res.status).toBe(200);
+    const body = await res.json() as {
+      ok: boolean;
+      payload: {
+        defaultId?: string;
+        models: unknown[];
+      };
+    };
+    expect(body.ok).toBe(true);
+    expect(Array.isArray(body.payload.models)).toBe(true);
+    expect(body.payload.defaultId).toBeUndefined();
+  });
 });

@@ -193,7 +193,13 @@ struct AssistantSessionActionsView: View {
                     AssistantOptionPicker(configuration: configuration, conversation: conversation,
                                           state: options, pickingModel: true, onSave: onConversationUpdated)
                 } label: {
-                    optionRow("模型", value: options.selectedModel?.localizedName(locale) ?? AppLocalization.string("默认模型", locale: locale), symbol: "waveform")
+                    optionRow(
+                        "模型",
+                        value: options.selectedModel?.localizedName(locale)
+                            ?? options.selectedModelID.split(separator: "/").last.map(String.init)
+                            ?? AppLocalization.string("默认模型", locale: locale),
+                        symbol: "waveform"
+                    )
                 }.disabled(options.isLoading)
                 NavigationLink {
                     AssistantOptionPicker(configuration: configuration, conversation: conversation,

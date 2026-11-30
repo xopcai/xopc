@@ -3,6 +3,7 @@ import type { XopcTurnClaim } from './realtime';
 export interface XopcSessionItem {
   key: string; name?: string; title?: string; displayName?: string; messageCount: number;
   updatedAt: string; status?: string; projectId?: string; agentId?: string;
+  transcriptId?: string; unreadCount?: number; lastSeq?: number; hasActiveRun?: boolean;
   customData?: XopcSessionCustomData;
 }
 export interface XopcSessionHandoffFromMeta {
@@ -87,6 +88,7 @@ export interface XopcAgentReaction {
   runId: string; emoji: string; actorName: string; createdAtMs: number;
 }
 export interface XopcMessage { display?: boolean; id?: string; messageId?: string; role: string; content: string | XopcContentBlock[];
+  timestamp?: number | string;
   transcriptEntryId?: string; agentReaction?: XopcAgentReaction;
   deliveries?: XopcProductDelivery[];
   generatedMediaIds?: string[];
@@ -131,6 +133,7 @@ export interface XopcExecutionStep { id: string; kind: string; category?: string
 export interface XopcExecutionDetail { turnId: string; steps: XopcExecutionStep[]; }
 export interface XopcLiveActivityTool { id: string; kind: string; status: string; }
 export interface XopcChatRow { id: string; role: string; text: string; thinking?: string; tools?: string; media?: XopcHistoryMedia[]; refs?: XopcContextRef[];
+  timestampMs?: number;
   transcriptEntryId?: string; agentReaction?: XopcAgentReaction;
   deliveries?: XopcProductDelivery[];
   generatedMediaIds?: string[];

@@ -15,6 +15,7 @@ struct WireMessage: Decodable, Sendable {
     var deliveries: [HistoryProductDelivery]?
     var generatedMediaIds: [String]?
     var agentReaction: AgentMessageReaction?
+    var timestamp: FlexibleTimestamp?
     let rawContent: MessageContent?
     let toolCalls: [HistoryToolCall]?
     let attachments: [HistoryAttachment]?
@@ -194,6 +195,7 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var generatedMediaIds: [String] = []
     var agentReaction: AgentMessageReaction?
     var clientMessageID: String?
+    var timestampMs: Int64?
 
     var scrollID: String {
         clientMessageID ?? id

@@ -11,6 +11,8 @@ struct FloatingTabBar: View {
     let personalAgent: PersonalAgentRecord?
     let personalUnread: Int
     let personalWorking: Bool
+    var conversationsUnread: Int = 0
+    var conversationsWorking: Bool = false
     let pendingAttention: Int
     let hasPendingRecording: Bool
     var bottomPadding: CGFloat = 0
@@ -41,6 +43,8 @@ struct FloatingTabBar: View {
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: selectedTab)
+        .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: personalUnread)
+        .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
         .sensoryFeedback(.selection, trigger: selectedTab)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mobile-floating-tab-bar")
@@ -139,6 +143,12 @@ struct FloatingTabBar: View {
             } else if personalWorking {
                 dotBadge(color: mobileTheme.action)
             }
+        case .conversations:
+            if conversationsUnread > 0 {
+                countBadge(conversationsUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
+            } else if conversationsWorking {
+                dotBadge(color: mobileTheme.action)
+            }
         case .workbench:
             if pendingAttention > 0 {
                 countBadge(pendingAttention, fill: mobileTheme.onAttention, foreground: mobileTheme.panel)
@@ -147,7 +157,7 @@ struct FloatingTabBar: View {
             if hasPendingRecording {
                 dotBadge(color: mobileTheme.onAttention)
             }
-        case .conversations, .library, .pinnedSpace:
+        case .library, .pinnedSpace:
             EmptyView()
         }
     }
@@ -197,6 +207,14 @@ struct FloatingTabBar: View {
             } else {
                 return Text("")
             }
+        case .conversations:
+            if conversationsUnread > 0 {
+                return Text("\(conversationsUnread) 条未读消息")
+            } else if conversationsWorking {
+                return Text("有对话正在回答")
+            } else {
+                return Text("")
+            }
         case .workbench:
             if pendingAttention > 0 {
                 return Text("有 \(pendingAttention) 项待你处理")
@@ -207,7 +225,7 @@ struct FloatingTabBar: View {
                 return Text("待恢复录音")
             }
             return Text("")
-        case .conversations, .library, .pinnedSpace:
+        case .library, .pinnedSpace:
             return Text("")
         }
     }
@@ -235,5 +253,94 @@ extension View {
                 Color.black
             }
         }
+    }
+}
+
+struct InAppMessageBannerView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let configuration: GatewayConfiguration
+    let banner: InAppMessageBannerItem
+    let personalAgent: PersonalAgentRecord?
+    let onTap: () -> Void
+    let onDismiss: () -> Void
+
+    @State private var dragOffsetY: CGFloat = 0
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                if banner.domain == "ada" {
+                    PersonalAgentAvatar(
+                        configuration: configuration,
+                        agent: personalAgent,
+                        size: 32,
+                        active: true,
+                        working: false
+                    )
+                    .accessibilityHidden(true)
+                } else {
+                    ZStack {
+                        Circle()
+                            .fill(mobileTheme.action.opacity(0.14))
+                            .frame(width: 32, height: 32)
+                        Image(systemName: "bubble.left.and.bubble.right.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
+                    }
+                    .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: banner.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                    Text(verbatim: banner.previewText)
+                        .font(.footnote)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if banner.unreadCount > 0 {
+                    Text(verbatim: banner.unreadCount > 99 ? "99+" : String(banner.unreadCount))
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(mobileTheme.onAction)
+                        .padding(.horizontal, banner.unreadCount > 9 ? 6 : 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(mobileTheme.action, in: Capsule())
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: 420)
+            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(20), style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: mobileTheme.corner(20), style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .offset(y: min(0, dragOffsetY))
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { value in
+                    dragOffsetY = min(0, value.translation.height)
+                }
+                .onEnded { value in
+                    if value.translation.height < -24 || value.predictedEndTranslation.height < -60 {
+                        onDismiss()
+                    } else {
+                        MobileMotion.perform(MobileMotion.microDuration, reduceMotion: reduceMotion) {
+                            dragOffsetY = 0
+                        }
+                    }
+                }
+        )
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("\(banner.title)：\(banner.previewText)"))
+        .accessibilityHint("轻点查看对话，向上轻扫关闭")
+        .accessibilityIdentifier("in-app-message-banner")
     }
 }

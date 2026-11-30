@@ -718,10 +718,19 @@ export class XopcChatViewModel {
 
   private updateSendState(input: XopcPendingChatSend, state: string): void {
     if (!this.outbox.has(input.row.id)) return;
-    input.row = { id: input.row.id, role: 'user', text: input.row.text, media: input.row.media, refs: input.refs, sendState: state };
+    input.row = { id: input.row.id, role: 'user', text: input.row.text, media: input.row.media, refs: input.refs,
+      sendState: state, timestampMs: input.row.timestampMs };
     if (input.conversationId === this.selectedId && !this.disposed) {
       this.rows = this.rows.map((row: XopcChatRow): XopcChatRow => row.id === input.row.id ? input.row : row);
     }
+  }
+
+  private nextLocalTimestampMs(): number {
+    let latest: number = 0;
+    this.rows.forEach((row: XopcChatRow): void => {
+      if (row.timestampMs !== undefined && row.timestampMs > latest) latest = row.timestampMs;
+    });
+    return Math.max(Date.now(), latest);
   }
 
   private suggestionScope(): string {
@@ -797,7 +806,8 @@ export class XopcChatViewModel {
     const media = attachments.map((file: XopcChatAttachment, index: number): XopcHistoryMedia => ({
       id: id + ':attachment:' + index, name: file.name, type: file.type, mimeType: file.mimeType,
       size: file.size, uri: file.uri || '', data: file.data, workspaceRelativePath: file.workspaceRelativePath, duration: file.duration }));
-    const row: XopcChatRow = { id, role: 'user', text: content, media: chatAttachments(media, id), refs: refs.slice(), sendState: 'sending' };
+    const row: XopcChatRow = { id, role: 'user', text: content, media: chatAttachments(media, id), refs: refs.slice(),
+      sendState: 'sending', timestampMs: this.nextLocalTimestampMs() };
     const accepted = this.acceptedSuggestion;
     const suggestion = accepted && accepted.scope === this.suggestionScope() && content.trim()
       && accepted.suggestion.conversationId === this.selectedId && accepted.suggestion.transcriptId === this.transcriptId
