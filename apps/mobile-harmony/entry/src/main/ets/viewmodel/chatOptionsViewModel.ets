@@ -123,8 +123,8 @@ export class XopcChatOptionsViewModel {
       if (draft?.creation.model?.trim() && !this.modelId.trim()) {
         this.modelId = draft.creation.model.trim();
       }
-      const configPromise: Promise<XopcConfigLoadOutcome> | undefined = draft
-        ? undefined
+      const configPromise: Promise<XopcConfigLoadOutcome> = draft
+        ? Promise.resolve<XopcConfigLoadOutcome>({})
         : this.repository.config(id).then(
           (value: XopcAgentConfig): XopcConfigLoadOutcome => ({ config: value }),
           (err: Error): XopcConfigLoadOutcome => ({ error: err }),
@@ -149,7 +149,7 @@ export class XopcChatOptionsViewModel {
       if (draft) {
         config = { model: draft.creation.model, thinkingLevel: draft.creation.thinkingLevel, serviceTier: draft.creation.serviceTier };
       } else {
-        const outcome: XopcConfigLoadOutcome = await configPromise!;
+        const outcome: XopcConfigLoadOutcome = await configPromise;
         if (generation !== this.generation) return;
         if (outcome.error) {
           this.modelId = this.modelId.trim() || fallbackModelId;
