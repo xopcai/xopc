@@ -20,6 +20,8 @@ class MessageActionsTest {
     assertEquals(listOf(MessageMarkdownLink("Task", "/tasks/task-1")),
       extractMessageMarkdownLinks("Open [Task](/tasks/task-1)"))
     assertEquals("task", messageLinkTarget("xopc://open?kind=task&id=task-1")?.kind)
+    assertEquals("task-detail", messageLinkTarget("xopc://open?kind=task&id=task-1&view=detail")?.kind)
+    assertEquals("task", messageLinkTarget("xopc://open?kind=task&id=task-1&view=chat")?.kind)
     assertEquals("note-1", messageLinkTarget("#/notes/note-1")?.id)
     assertNull(messageLinkTarget("/notes/../secret"))
     assertNull(messageLinkTarget("javascript:alert(1)"))

@@ -96,6 +96,25 @@ describe('media routes', () => {
     },
   );
 
+  it('serves HTML media with sandbox CSP and attachment disposition', async () => {
+    const htmlPath = resolveMediaBufferPath('report---1.html', 'outbound');
+    await mkdir(dirname(htmlPath), { recursive: true });
+    await writeFile(htmlPath, '<!doctype html><title>Report</title><p>Hello</p>');
+    try {
+      const response = await createApp().request(
+        '/api/media/read?uri=media%3A%2F%2Foutbound%2Freport---1.html&conversationId=chat-1',
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+      expect(response.headers.get('Content-Disposition')).toBe('attachment');
+      expect(response.headers.get('Content-Security-Policy')).toContain('sandbox');
+      expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      await expect(response.text()).resolves.toContain('<p>Hello</p>');
+    } finally {
+      await rm(htmlPath, { force: true });
+    }
+  });
+
   it('persists multipart bytes and returns a media reference', async () => {
     const form = new FormData();
     form.append('file', new File(['voice'], 'voice.m4a', { type: 'audio/mp4' }));

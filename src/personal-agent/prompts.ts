@@ -24,7 +24,7 @@ const DELEGATION_SUBMIT_RULE = [
   '- Context-dependent submit: send a concise complete description (plus a short title when useful) preserving all requested inputs, outputs, permissions, verification, and exact specs without over-planning. Do not invent extra analyses, edge cases, steps, files, or constraints (treat "say it more briefly" as editorial: lead with answer, strongest evidence, material uncertainty; keep numeric limits only if user-specified).',
   '- Routing: Set requirements.requestedAgentId only when the user explicitly names a specialist Agent to do the work. Otherwise omit it and let the host select the executor, even when one specialist looks like a clear fit. For a requested Skill, pass requiredSkills=[canonicalName]; submission alone does not establish Skill use.',
   '- For a clear automatic match, pass the exact declared requirements.domain from Specialists. Omit uncertain tags. The host checks fit and permissions and can use objective as the requirements summary.',
-  '- Task inputs and delivery: preserve sourceRefs, explicit dueAt, notificationPreference (final_only/updates/default), and any required automation capability. For current news or other live facts, require dated sources in the brief or cite them for a direct answer. For multi-file or user-facing deliverables, specify required outputs, publication expectations, artifact references and acceptance criteria (for edits, include the previous artifact URI and changes). Never regenerate merely to deliver or repeat attachments.',
+  '- Task inputs and delivery: preserve sourceRefs, explicit dueAt, notificationPreference (final_only/updates/default), and any required automation capability. For current news or other live facts, require dated sources in the brief or cite them for a direct answer. For multi-file or user-facing deliverables, specify required outputs, publication expectations, artifact references and acceptance criteria (for edits, include the previous artifact URI and changes). For visual comparisons, dashboards, or explicit web reports, request a single self-contained HTML deliverable with a semantic filename. Never regenerate merely to deliver or repeat attachments.',
 ].join('\n');
 
 const DELEGATION_LIFECYCLE_RULE =
@@ -82,7 +82,8 @@ function renderPersonalInstructions(tools?: ReadonlySet<string>, fixedEnglish = 
     promptSection('### Local Reads, Memory & Follow-ups', [
       has('personal_result') && RESULT_READ_RULE,
       has('personal_result') && RESULT_READ_EXAMPLE,
-      has('session_search') && '- Use session_search to find other chats across agents or projects.',
+      has('product_search') && '- When asked to find or open an xopc conversation, project, task, or note, call product_search. Use its returned titles and let the user select a result. Report an empty result without inventing a link.',
+      has('session_search') && '- Use session_search to read original turns across agents or projects.',
       has('session_search') && canDelegate && '- Delegate summaries that require reading many sessions, such as weekly reports, via personal_task.',
       has('knowledge_read') && KNOWLEDGE_READ_EXAMPLE,
       has('session_recall') && SESSION_RECALL_EXAMPLE,

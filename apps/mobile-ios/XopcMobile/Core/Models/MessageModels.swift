@@ -192,6 +192,7 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var resultLinks: [HistoryResultLink] = []
     var unavailableOutputs: [String] = []
     var taskReceipts: [HistoryTaskReceipt] = []
+    var productResults: [HistoryProductReference] = []
     var generatedMediaIds: [String] = []
     var agentReaction: AgentMessageReaction?
     var clientMessageID: String?
@@ -212,14 +213,36 @@ struct TimelineDetail: Equatable, Identifiable, Sendable {
 struct HistoryProductDelivery: Decodable, Sendable {
     let operation: String
     let primary: HistoryProductReference?
+    let presentation: HistoryProductPresentation?
 }
 
-struct HistoryProductReference: Decodable, Sendable {
+struct HistoryProductPresentation: Decodable, Sendable {
+    let kind: String
+    let query: String?
+    let items: [HistoryProductReference]?
+}
+
+struct HistoryProductReference: Decodable, Equatable, Sendable {
     let kind: String
     let id: String
     let title: String
     let status: String?
     let capabilities: [String]?
+    let summary: String?
+    let projectTitle: String?
+
+    var resultKey: String { "\(kind):\(id)" }
+
+    func url(taskView: String? = nil) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = "xopc"
+        parts.host = "open"
+        parts.queryItems = [URLQueryItem(name: "kind", value: kind), URLQueryItem(name: "id", value: id)]
+        if let taskView {
+            parts.queryItems?.append(URLQueryItem(name: "view", value: taskView))
+        }
+        return parts.url
+    }
 }
 
 struct HistoryTaskReceipt: Equatable, Identifiable, Sendable {

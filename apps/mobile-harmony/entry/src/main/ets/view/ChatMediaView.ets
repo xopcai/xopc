@@ -872,6 +872,9 @@ export struct XopcChatMediaView {
                   this.allowInitialHtmlNavigation = false;
                   return false;
                 }
+                if (url.startsWith('#') || url.startsWith('about:blank#') || (url.startsWith('data:text/html') && url.includes('#'))) {
+                  return false;
+                }
                 return event.data.isMainFrame() && !!url && url !== 'about:blank';
               })
           }

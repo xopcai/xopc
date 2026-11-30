@@ -14,7 +14,7 @@ import {
   scrollChatToEnd,
 } from '@/features/chat/scroll/chat-scroll-geometry';
 import type { Message } from '@/features/chat/messages/messages.types';
-import { readChatScrollAnchor, restoreChatScrollAnchor, type ChatScrollAnchor } from './chat-scroll-anchor';
+import { readChatScrollAnchor, restoreChatScrollAnchor, takeLinkedChatPosition, type ChatScrollAnchor } from './chat-scroll-anchor';
 
 /** WebKit/Chromium: wheel deltas flipped relative to device default (e.g. some mice on macOS). */
 function wheelDeltaImpliesTowardOlderMessages(e: WheelEvent): boolean {
@@ -35,6 +35,7 @@ function sameMessageRow(a: Message | undefined, b: Message | undefined): boolean
 
 export interface UseChatScrollViewportArgs {
   hasToken: boolean;
+  linkedOriginPath?: string;
   showSessionLoading: boolean;
   conversationId: string | null;
   chatMessages: Message[];
@@ -68,6 +69,7 @@ export interface UseChatScrollViewportResult {
  */
 export function useChatScrollViewport({
   hasToken,
+  linkedOriginPath,
   showSessionLoading,
   conversationId,
   chatMessages,
@@ -341,9 +343,19 @@ export function useChatScrollViewport({
       pendingReplyAnchorRef.current = null;
     }
     if (replySpaceRef.current) replySpaceRef.current.style.height = '0px';
-    setFollowing(true);
-    scrollToEnd({ force: true });
-  }, [conversationId, hasToken, showSessionLoading, setFollowing, scrollToEnd]);
+    const viewport = scrollRef.current;
+    const position = viewport && takeLinkedChatPosition(linkedOriginPath);
+    if (viewport && position) {
+      setFollowing(false);
+      if (!restoreChatScrollAnchor(viewport, position.anchor)) viewport.scrollTop = position.top;
+      readingAnchorRef.current = readChatScrollAnchor(viewport);
+      scrollbarTopRef.current = viewport.scrollTop;
+      updateAtBottom(isNearChatBottom(viewport));
+    } else {
+      setFollowing(true);
+      scrollToEnd({ force: true });
+    }
+  }, [conversationId, hasToken, showSessionLoading, setFollowing, scrollToEnd, updateAtBottom, linkedOriginPath]);
 
   useLayoutEffect(() => {
     if (showSessionLoading) return;

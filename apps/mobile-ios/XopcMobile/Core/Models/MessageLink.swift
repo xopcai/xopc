@@ -66,7 +66,7 @@ enum ChatMessageLink: Equatable, Identifiable {
         let pages = ["note": "notes", "task": "tasks", "project": "projects", "session": "chat",
                      "automation": "automations", "file": "files"]
         guard let page = pages[query["kind"] ?? ""], let id = query["id"] ?? query["key"], validResourceID(id) else { return nil }
-        return .route(page: page, itemID: id)
+        return .route(page: page == "tasks" && query["view"] == "detail" ? "task-detail" : page, itemID: id)
     }
 
     private static func mcpSetupRoute(_ query: [String: String]) -> ChatMessageLink? {

@@ -80,12 +80,27 @@ describe('media store', () => {
     expect(() => parseMediaUri('media://other/id')).toThrow();
   });
 
-  it('preserves Office MIME types for generated deliverables', () => {
+  it('preserves Office and HTML MIME types for generated deliverables', async () => {
     expect(mimeTypeFromMediaPath('/workspace/report.xlsx'))
       .toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     expect(mimeTypeFromMediaPath('/workspace/deck.pptx'))
       .toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation');
     expect(mimeTypeFromMediaPath('/workspace/document.docx'))
       .toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    expect(mimeTypeFromMediaPath('/workspace/summary.html')).toBe('text/html');
+    expect(mimeTypeFromMediaPath('/workspace/summary.htm')).toBe('text/html');
+
+    prevStateDir = process.env.XOPC_STATE_DIR;
+    const work = join(tmpdir(), `xopc-media-html-${Date.now()}`);
+    process.env.XOPC_STATE_DIR = work;
+    await mkdir(work, { recursive: true });
+    const saved = await saveMediaBuffer(Buffer.from('<!doctype html><title>Hi</title>'), {
+      bucket: 'outbound',
+      contentType: 'text/html',
+      originalFilename: '发布总结.html',
+    });
+    expect(saved.id).toMatch(/发布总结---.+\.html$/);
+    expect(saved.contentType).toBe('text/html');
+    expect(mimeTypeFromMediaPath(saved.path)).toBe('text/html');
   });
 });

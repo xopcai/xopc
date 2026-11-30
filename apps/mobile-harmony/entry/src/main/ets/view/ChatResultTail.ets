@@ -66,13 +66,30 @@ export struct XopcChatResultTail {
     if (delivery.primary?.status === 'inbox') return $r('app.string.chat_product_inbox');
     return this.operationLabel(delivery.operation);
   }
+  private productSubtitle(delivery: XopcProductDelivery): ResourceStr {
+    if (!delivery.searchResult || !delivery.primary) return this.productState(delivery);
+    const zh = appSettings.effectiveLanguage().startsWith('zh');
+    const kind = delivery.primary.kind;
+    const label = kind === 'task' ? (zh ? '查看任务' : 'View task')
+      : kind === 'session' ? (zh ? '对话' : 'Conversation')
+      : kind === 'project' ? (zh ? '项目' : 'Project') : (zh ? '笔记' : 'Note');
+    const parts: string[] = [label];
+    if (delivery.primary.projectTitle) parts.push(delivery.primary.projectTitle);
+    if (delivery.primary.summary) parts.push(delivery.primary.summary);
+    return parts.join(' · ');
+  }
+  private canContinueTask(delivery: XopcProductDelivery): boolean {
+    return !!delivery.searchResult && delivery.primary?.kind === 'task'
+      && chatProductCapability(delivery.primary, 'continue_in_chat');
+  }
   private canOpenProduct(reference?: XopcProductReference): boolean {
     return !!this.productPage(reference)
       || (!!this.conversationId && chatProductCapability(reference, 'continue_in_chat'));
   }
-  private openProduct(reference?: XopcProductReference): void {
+  private openProduct(delivery: XopcProductDelivery): void {
+    const reference = delivery.primary;
     if (!reference) return;
-    const page = this.productPage(reference);
+    const page = delivery.searchResult && reference.kind === 'task' ? 'task-detail' : this.productPage(reference);
     if (page) {
       this.onNavigate({ page, itemId: reference.id });
       return;
@@ -117,10 +134,18 @@ export struct XopcChatResultTail {
             }
           }).key((artifact: XopcArtifact): string => artifact.artifactId)
           Repeat<XopcProductDelivery>(this.visibleDeliveries).each((item: RepeatItem<XopcProductDelivery>) => {
-            XopcChatResultCapsule({ title: item.item.primary?.title || '', subtitle: this.productState(item.item),
-              successful: item.item.operation === 'completed',
-              canOpen: this.canOpenProduct(item.item.primary), entryId: 'chat-product-' + item.item.primary?.id,
-              onOpen: (): void => { this.openProduct(item.item.primary); } })
+            Column({ space: 4 }) {
+              XopcChatResultCapsule({ title: item.item.primary?.title || '', subtitle: this.productSubtitle(item.item),
+                successful: item.item.operation === 'completed',
+                canOpen: this.canOpenProduct(item.item.primary), entryId: 'chat-product-' + item.item.primary?.id,
+                onOpen: (): void => { this.openProduct(item.item); } })
+              if (this.canContinueTask(item.item)) {
+                Button($r('app.string.chat_search_continue_task')).height(44).fontSize(13)
+                  .id('chat-product-continue-' + item.item.primary?.id)
+                  .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                  .onClick((): void => { this.onNavigate({ page: 'task-chat', itemId: item.item.primary?.id || '' }); })
+              }
+            }.alignItems(HorizontalAlign.Start)
           }).key((delivery: XopcProductDelivery): string => delivery.operation + ':' + delivery.primary?.kind + ':' + delivery.primary?.id)
           if (this.hiddenCount > 0) {
             Button(this.expanded ? $r('app.string.chat_fewer_deliverables') : $r('app.string.chat_more_deliverables', this.hiddenCount))

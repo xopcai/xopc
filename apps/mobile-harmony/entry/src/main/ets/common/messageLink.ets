@@ -53,7 +53,8 @@ export function internalMessageLink(raw: string): XopcMessageLink | undefined {
         const section = (query['id'] ?? '').trim();
         return SETTINGS_SECTIONS.includes(section) ? { kind: 'route', page: 'settings', itemId: section, path: '' } : undefined;
       }
-      const page = Object.keys(PRODUCT_PAGES).includes(kind) ? PRODUCT_PAGES[kind] : '';
+      const page = kind === 'task' && query['view'] === 'detail' ? 'task-detail'
+        : Object.keys(PRODUCT_PAGES).includes(kind) ? PRODUCT_PAGES[kind] : '';
       const itemId = (query['id'] || (kind === 'session' ? query['key'] : '') || '').trim();
       if (page && validRelativeSegments(itemId)) return { kind: 'route', page, itemId, path: '' };
       return undefined;

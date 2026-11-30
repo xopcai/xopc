@@ -45,13 +45,14 @@ export const ProductReferenceSchema = z.object({
   status: z.string().optional(),
   revision: z.string().optional(),
   projectId: z.string().optional(),
+  projectTitle: z.string().optional(),
   runId: z.string().min(1).optional(),
   capabilities: z.array(ProductCapabilitySchema).default([]),
 });
 
 export type ProductReference = z.infer<typeof ProductReferenceSchema>;
 
-export type ProductReferenceLocator = Pick<ProductReference, 'kind' | 'id' | 'runId'>;
+export type ProductReferenceLocator = Pick<ProductReference, 'kind' | 'id' | 'runId'> & { taskView?: 'detail' | 'chat' };
 
 export const ProductDeliveryOperationSchema = z.enum([
   'created',
@@ -65,7 +66,7 @@ export const ProductDeliveryOperationSchema = z.enum([
 export type ProductDeliveryOperation = z.infer<typeof ProductDeliveryOperationSchema>;
 
 export const ProductDeliveryPresentationSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('table'), items: z.array(ProductReferenceSchema).max(50), truncated: z.boolean() }),
+  z.object({ kind: z.literal('table'), items: z.array(ProductReferenceSchema).max(50), truncated: z.boolean(), query: z.string().max(500).optional() }),
   z.object({ kind: z.literal('diff'), title: z.string().max(2000), truncated: z.boolean(),
     edits: z.array(z.object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative(),
       text: z.string().max(16000) }).refine(edit => edit.to >= edit.from, 'Invalid replacement range')).max(20)
@@ -128,13 +129,17 @@ export function appendProductDeliveryText(
   delivery: ProductDeliveryEnvelope | undefined,
 ): string {
   if (!delivery) return text;
-  const openableItems = delivery.presentation?.kind === 'table'
-    ? delivery.presentation.items.filter(item => productReferenceRoute(item) !== null)
+  const table = delivery.presentation?.kind === 'table' ? delivery.presentation : undefined;
+  const openableItems = table
+    ? table.items.filter(item => productReferenceRoute(item) !== null)
     : [];
   const accessLink = delivery.primary && productReferenceRoute(delivery.primary) !== null
     ? `\nOpen in xopc: [Open](${productReferenceDeepLink(delivery.primary)})`
     : openableItems.length
-      ? `\nOpen in xopc: ${openableItems.map((item, index) => `[${index + 1}](${productReferenceDeepLink(item)})`).join(' · ')}`
+      ? `\nOpen in xopc: ${openableItems.map((item, index) => {
+        const locator = table?.query && item.kind === 'task' ? { ...item, taskView: 'detail' as const } : item;
+        return `[${index + 1}](${productReferenceDeepLink(locator)})`;
+      }).join(' · ')}`
     : '';
   return `${text}${accessLink}\n${PRODUCT_DELIVERY_TEXT_PREFIX}${encodeURIComponent(JSON.stringify(delivery))}`;
 }
@@ -151,13 +156,13 @@ export function parseProductDeliveryText(text: string): ProductDeliveryEnvelope 
   }
 }
 
-export function productReferenceRoute(reference: ProductReference): string | null {
+export function productReferenceRoute(reference: ProductReference & Pick<ProductReferenceLocator, 'taskView'>): string | null {
   const id = encodeURIComponent(reference.id);
   switch (reference.kind) {
     case 'agent':
       return `/capabilities/agents/${id}`;
     case 'task':
-      return `/tasks/${id}`;
+      return reference.taskView === 'chat' ? `/chat/task/${id}` : `/tasks/${id}`;
     case 'project':
       return `/projects/${id}`;
     case 'note':
@@ -189,7 +194,7 @@ export function productReferenceRoute(reference: ProductReference): string | nul
  * Resolve the user-facing "open" intent. Local apps need a transient route so the
  * console can choose between the installed app and its draft workbench at click time.
  */
-export function productReferenceOpenRoute(reference: ProductReference): string | null {
+export function productReferenceOpenRoute(reference: ProductReference & Pick<ProductReferenceLocator, 'taskView'>): string | null {
   if (reference.kind !== 'local_app') return productReferenceRoute(reference);
   const params = new URLSearchParams({ kind: reference.kind, id: reference.id });
   return `/open?${params.toString()}`;
@@ -197,6 +202,7 @@ export function productReferenceOpenRoute(reference: ProductReference): string |
 
 export function productReferenceDeepLink(reference: ProductReferenceLocator): string {
   const params = new URLSearchParams({ kind: reference.kind, id: reference.id });
+  if (reference.kind === 'task' && reference.taskView) params.set('view', reference.taskView);
   if (reference.kind === 'automation' && reference.runId) {
     params.set('view', 'run');
     params.set('runId', reference.runId);
@@ -213,7 +219,13 @@ export function parseProductReferenceDeepLink(value: string): ProductReferenceLo
     const id = url.searchParams.get('id')?.trim()
       || (kind.success && kind.data === 'session' ? url.searchParams.get('key')?.trim() : undefined);
     const runId = url.searchParams.get('runId')?.trim() || url.searchParams.get('run')?.trim();
-    return kind.success && id ? { kind: kind.data, id, ...(kind.data === 'automation' && runId ? { runId } : {}) } : null;
+    const view = url.searchParams.get('view');
+    if (!kind.success || !id) return null;
+    return {
+      kind: kind.data, id,
+      ...(kind.data === 'automation' && runId ? { runId } : {}),
+      ...(kind.data === 'task' && (view === 'detail' || view === 'chat') ? { taskView: view } : {}),
+    };
   } catch {
     return null;
   }

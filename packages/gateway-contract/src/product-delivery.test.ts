@@ -116,6 +116,15 @@ describe('product delivery contract', () => {
     expect(parseProductDeliveryEnvelope({ version: 1 })).toBeNull();
   });
 
+  it('keeps task detail and task chat distinct in portable links', () => {
+    const task = { kind: 'task' as const, id: 'a b', title: 'Review', capabilities: ['open' as const] };
+    for (const [taskView, route] of [['detail', '/tasks/a%20b'], ['chat', '/chat/task/a%20b']] as const) {
+      const link = productReferenceDeepLink({ ...task, taskView });
+      expect(parseProductReferenceDeepLink(link)).toEqual({ kind: 'task', id: 'a b', taskView });
+      expect(productReferenceRoute({ ...task, taskView })).toBe(route);
+    }
+  });
+
   it('builds encoded product routes and portable deep links', () => {
     expect(productReferenceRoute(delivery.primary!)).toBe('/notes/note%2Fwith%20spaces');
     expect(productReferenceDeepLink(delivery.primary!)).toBe(

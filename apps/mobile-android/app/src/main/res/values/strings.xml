@@ -1256,4 +1256,9 @@
     <string name="secret_request_status_declined">Declined</string>
     <string name="secret_request_status_cancelled">Cancelled</string>
     <string name="secret_request_submit_failed">Could not save secret. Try again.</string>
+    <string name="chat_search_view_task">View task</string>
+    <string name="chat_search_continue_task">Continue task</string>
+    <string name="chat_search_result_session">Conversation</string>
+    <string name="chat_search_result_project">Project</string>
+    <string name="chat_search_result_note">Note</string>
 </resources>

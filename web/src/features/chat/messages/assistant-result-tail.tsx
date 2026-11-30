@@ -59,7 +59,7 @@ function resultAttachmentIcon(attachment: MessageAttachment) {
   if (mime.startsWith('video/') || type === 'video') return FileVideo;
   if (mime.includes('spreadsheet') || ['spreadsheet', 'csv', 'xlsx', 'xls'].includes(type)) return FileSpreadsheet;
   if (mime.includes('zip') || ['archive', 'zip'].includes(type)) return Archive;
-  if (type === 'site') return Globe2;
+  if (type === 'site' || mime === 'text/html') return Globe2;
   return FileText;
 }
 
@@ -183,18 +183,27 @@ function ResultAttachmentGroup({
   );
 }
 
-function outcomeAttachments(outcome: TurnOutcome | undefined, language: 'en' | 'zh'): ResultAttachment[] {
+function outcomeAttachments(
+  outcome: TurnOutcome | undefined,
+  language: 'en' | 'zh',
+  resultRevision?: number,
+): ResultAttachment[] {
   if (!outcome) return [];
   const t = messages(language).chat.turnOutcome;
   return outcome.deliverables.map((deliverable) => {
     const attachment = attachmentFromDeliverable(deliverable);
+    const isWebPage = deliverable.kind === 'site' || deliverable.mimeType?.split(';', 1)[0]?.trim().toLowerCase() === 'text/html';
+    const isAvailable = deliverable.availability === 'available';
     return {
       key: `outcome:${deliverable.artifactId}`,
       attachment,
       href: deliverable.shareUrl,
       failed: deliverable.availability === 'failed' || deliverable.availability === 'missing',
       meta: [
-        t.availability[deliverable.availability],
+        isWebPage && isAvailable
+          ? (language === 'zh' ? '网页' : 'Web page')
+          : t.availability[deliverable.availability],
+        isWebPage && resultRevision && resultRevision > 1 ? `v${resultRevision}` : null,
         deliverable.sizeBytes !== undefined ? formatFileSize(deliverable.sizeBytes) : null,
       ].filter(Boolean).join(' · '),
     };
@@ -255,7 +264,7 @@ export function AssistantResultTail({
   }
   const productCount = productDeliveryReferences(visibleDeliveries, supersededFileReferences).length;
   const allAttachments = [
-    ...outcomeAttachments(view.outcome, language),
+    ...outcomeAttachments(view.outcome, language, view.resultRevision),
     ...standaloneAttachments(view.attachments, language),
   ];
   const isVersionedResult = (attachment: MessageAttachment) => Boolean(

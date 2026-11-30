@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
+import { rememberLinkedChatPosition } from '@/features/chat/scroll/chat-scroll-anchor';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
 
 import { withDetailReturnTo } from './navigation-return';
@@ -18,7 +19,15 @@ export function useAppLinkOpener() {
     const intent = resolveAppLink(href);
     if (intent.kind === 'internal-route') {
       const backgroundPath = `${location.pathname}${location.search}`;
-      navigate(withDetailReturnTo(chatProductHref(backgroundPath, intent.route), backgroundPath));
+      const destination = withDetailReturnTo(chatProductHref(backgroundPath, intent.route), backgroundPath);
+      const opensLinkedChat = destination.startsWith('/chat/') && destination.split('?')[0] !== location.pathname;
+      const fromChat = location.pathname.startsWith('/chat/') || location.pathname === '/personal';
+      if (opensLinkedChat && fromChat) {
+        rememberLinkedChatPosition(location.pathname, document.querySelector<HTMLElement>('[data-app-chat-scroll]'));
+        navigate(destination, { state: { linkedChatOrigin: backgroundPath } });
+      } else {
+        navigate(destination);
+      }
       return { ok: true, kind: intent.kind };
     }
     if (intent.kind === 'external-http') {

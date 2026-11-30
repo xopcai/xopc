@@ -82,6 +82,7 @@ import {
   type MarketplaceSkillInstallToolResult,
 } from './index.js';
 import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
+import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
 import { createPersonalReadTool } from './personal-read-tool.js';
 import { createPersonalNoteTool } from './personal-note-tool.js';
@@ -984,6 +985,11 @@ export class AgentToolsFactory {
               ...(personalToolsConfigured ? { maxOutputChars: LOCAL_READ_MAX_CHARS } : {}),
             }),
           ]
+        : []),
+      ...(this.deps.getSessionStore && (this.deps.getProjectService || this.deps.getNotesService)
+        ? [createProductSearchTool(productToolDeps,
+          () => ({ agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId() }),
+          () => currentAccess().crossSessionHistory)]
         : []),
       ...(this.deps.getSessionStore && getPrimary
         ? [

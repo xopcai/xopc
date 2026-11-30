@@ -46,7 +46,7 @@ struct MessageBubble: View {
 
     var body: some View {
         if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
-            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty || !message.taskReceipts.isEmpty
+            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
         {
             messageContent
         }
@@ -64,6 +64,9 @@ struct MessageBubble: View {
                     } else {
                         taskReceiptLabel(receipt)
                     }
+                }
+                ForEach(message.productResults, id: \.resultKey) { result in
+                    productResult(result)
                 }
                 ForEach(message.resultLinks) { result in
                     Link(destination: result.url) { ChatResultCapsuleLabel(title: result.title, systemImage: "doc", canOpen: true) }
@@ -166,7 +169,7 @@ struct MessageBubble: View {
         }
         let maximumWidth = message.role == "user" ? min(availableWidth, 360) : availableWidth
         if !message.attachments.isEmpty || !message.references.isEmpty || !message.taskReceipts.isEmpty
-            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty || showsPreview
+            || !message.resultLinks.isEmpty || !message.productResults.isEmpty || !message.unavailableOutputs.isEmpty || showsPreview
         {
             return maximumWidth
         }
@@ -202,6 +205,34 @@ struct MessageBubble: View {
                 Button("再次编辑", systemImage: "pencil") { onReuseUserText(message.text) }
                     .accessibilityIdentifier("chat-user-reuse-\(message.id)")
             }
+        }
+    }
+
+    @ViewBuilder private func productResult(_ result: HistoryProductReference) -> some View {
+        let isTask = result.kind == "task"
+        let icon = switch result.kind {
+        case "task": "checkmark.circle"
+        case "session": "bubble.left"
+        case "project": "folder"
+        default: "note.text"
+        }
+        let kindLabel = switch result.kind {
+        case "task": AppLocalization.resolve("查看任务")
+        case "session": AppLocalization.resolve("对话")
+        case "project": AppLocalization.resolve("项目")
+        default: AppLocalization.resolve("笔记")
+        }
+        let status = [kindLabel, result.projectTitle, result.summary].compactMap { $0 }.joined(separator: " · ")
+        if let url = result.url(taskView: isTask ? "detail" : nil) {
+            Link(destination: url) {
+                ChatResultCapsuleLabel(title: result.title, systemImage: icon, status: status)
+            }.buttonStyle(.plain)
+        }
+        if isTask, result.capabilities?.contains("continue_in_chat") == true, let url = result.url(taskView: "chat") {
+            Link("继续任务", destination: url)
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44, alignment: .leading)
         }
     }
 

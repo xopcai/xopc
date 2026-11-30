@@ -6,7 +6,7 @@ import type {
   ProductReference,
   ProductReferenceKind,
 } from '@xopcai/gateway-contract';
-import { productReferenceOpenRoute } from '@xopcai/gateway-contract';
+import { productReferenceDeepLink, productReferenceOpenRoute } from '@xopcai/gateway-contract';
 import {
   AppWindow,
   Bell,
@@ -39,6 +39,7 @@ import { agentListDisplayName } from '@/features/settings/agents/agent-display-n
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
+import { useAppLinkOpener } from '@/lib/use-app-link-opener';
 import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
 import { withDetailReturnTo } from '@/lib/navigation-return';
@@ -139,6 +140,7 @@ function DeliveryRow({
   fullTitle?: boolean;
 }) {
   const navigate = useNavigate();
+  const openAppLink = useAppLinkOpener();
   const location = useLocation();
   const setPreviewPath = useWorkspacePreviewStore((state) => state.setPath);
   const Icon = KIND_ICON[reference.kind];
@@ -147,6 +149,9 @@ function DeliveryRow({
     ? workspacePathFromFileResourceId(reference.id) : null;
   const canPreviewFile = Boolean(filePath && (conversationId?.trim() || projectId?.trim()));
   const canOpen = canPreviewFile || Boolean(route && reference.capabilities.includes('open'));
+  const searchResult = delivery.presentation?.kind === 'table' && Boolean(delivery.presentation.query);
+  const canContinueTask = searchResult && reference.kind === 'task' && reference.capabilities.includes('continue_in_chat');
+  const viewTask = language === 'zh' ? '查看任务' : 'View task';
   const canContinue = reference.kind !== 'note' && reference.kind !== 'task'
     && reference.capabilities.includes('continue_in_chat');
   const isFailure = delivery.operation === 'failed';
@@ -155,12 +160,12 @@ function DeliveryRow({
   const { data: agents } = useSWR(agentLabels && token ? ['gateway-chat-agents', token] : null, fetchChatAgents);
   const agent = agents?.items.find((item) => item.id === reference.id);
   const title = agentLabels && agent ? agentListDisplayName(agent, agentLabels) : reference.title;
-  const taskDetail = useSWR(reference.kind === 'task' ? ['task-delivery', reference.id, token] : null,
+  const taskDetail = useSWR(reference.kind === 'task' && !searchResult ? ['task-delivery', reference.id, token] : null,
     () => fetchTask(reference.id), { revalidateOnFocus: true });
   const [retrying, setRetrying] = useState(false);
   const [retryFeedback, setRetryFeedback] = useState('');
   useEffect(() => {
-    if (reference.kind !== 'task') return;
+    if (reference.kind !== 'task' || searchResult) return;
     const refresh = (event: Event) => {
       const taskId = (event as CustomEvent<{ taskId?: string }>).detail?.taskId;
       if (!taskId || taskId === reference.id) void taskDetail.mutate();
@@ -171,8 +176,10 @@ function DeliveryRow({
       window.removeEventListener('task-changed-v2', refresh);
       window.removeEventListener('gateway-realtime-connected', refresh);
     };
-  }, [reference.kind, reference.id, taskDetail.mutate]);
-  const description = reference.kind === 'task'
+  }, [reference.kind, reference.id, searchResult, taskDetail.mutate]);
+  const description = searchResult
+    ? [reference.kind === 'task' ? viewTask : messages(language).chat.productDelivery.kinds[reference.kind], reference.projectTitle, reference.summary].filter(Boolean).join(' · ')
+    : reference.kind === 'task'
     ? taskDeliveryMeta(delivery, {
       phase: taskDetail.data?.task.phase,
       resolution: taskDetail.data?.task.resolution,
@@ -213,6 +220,10 @@ function DeliveryRow({
   }
 
   const open = () => {
+    if (searchResult) {
+      void openAppLink(productReferenceDeepLink(reference));
+      return;
+    }
     if (filePath && canPreviewFile) {
       setPreviewPath(filePath, null, projectId, conversationId);
       return;
@@ -238,7 +249,7 @@ function DeliveryRow({
         type="button"
         onClick={canOpen ? open : undefined}
         disabled={!canOpen}
-        title={[title, description, reference.summary?.trim()].filter(Boolean).join(' · ')}
+        title={[title, description, searchResult ? undefined : reference.summary?.trim()].filter(Boolean).join(' · ')}
         className={cn(assistantCapsuleClassName, canOpen ? 'cursor-pointer' : 'cursor-default', isFailure && 'text-danger')}
       >
         <AssistantCapsuleContent
@@ -250,6 +261,10 @@ function DeliveryRow({
           trailing={canOpen ? <ChevronRight className="size-3.5 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden /> : null}
         />
       </button>
+      {canContinueTask && <button type="button" className={assistantCapsuleClassName}
+        onClick={() => void openAppLink(productReferenceDeepLink({ ...reference, taskView: 'chat' }))}>
+        {language === 'zh' ? '继续任务' : 'Continue task'}
+      </button>}
       {retryRunId && <button type="button" className={assistantCapsuleClassName} disabled={retrying}
         onClick={() => void retry(retryRunId)}>
         {connectionRunId ? (language === 'zh' ? '检查连接并继续' : 'Check connection and resume')

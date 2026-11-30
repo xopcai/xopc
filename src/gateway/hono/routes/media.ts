@@ -71,9 +71,16 @@ export function registerMediaRoutes(authenticated: Hono, deps: AuthenticatedRout
       const file = await stat(path);
       const maxBytes = bucket === 'outbound' ? MEDIA_ARTIFACT_MAX_BYTES : MAX_WEBCHAT_ATTACHMENT_FILE_BYTES;
       if (!file.isFile() || file.size > maxBytes) throw new Error('Media unavailable');
+      const contentType = mimeTypeFromMediaPath(path);
+      const isHtml = contentType === 'text/html';
       return fileRangeResponse(path, file.size, c.req.header('Range'), {
         'Cache-Control': 'private, max-age=3600',
-        'Content-Type': mimeTypeFromMediaPath(path),
+        'Content-Type': isHtml ? 'text/html; charset=utf-8' : contentType,
+        ...(isHtml ? {
+          'Content-Disposition': 'attachment',
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'X-Content-Type-Options': 'nosniff',
+        } : {}),
       }, c.req.method === 'HEAD');
     } catch (err) {
       const em = err instanceof Error ? err.message : String(err);

@@ -23,7 +23,7 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp',
   'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/webm',
   'video/mp4', 'video/webm', 'video/quicktime',
-  'application/pdf', 'text/plain', 'text/markdown',
+  'application/pdf', 'text/plain', 'text/markdown', 'text/html',
 ]);
 
 export interface HostedSessionShareManifest {

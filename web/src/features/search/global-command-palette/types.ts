@@ -5,6 +5,7 @@ export type GlobalHitKind =
   | 'project'
   | 'task'
   | 'session'
+  | 'note'
   | 'file'
   | 'command'
   | 'skill'
