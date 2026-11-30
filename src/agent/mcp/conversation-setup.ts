@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
 import { weixinSetupScope, type WeixinSetupScope } from './weixin-setup-scope.js';
 import { CredentialResolver } from '../../auth/credentials.js';
-import type { Config } from '../../config/schema.js';
+import type { Config, McpServerConfig } from '../../config/schema.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
 import { connectorSecretProviderId } from '../../connectors/secret-store.js';
 import { isManagedConnectorServer } from '../../connectors/materialize.js';
@@ -31,6 +32,92 @@ const targetSchema = z.object({ serverId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}
   secretFields: secretFieldsSchema.optional(), execution: localExecutionSchema.optional(), helpUrl: z.string().url().optional(), objective: z.enum(['connect_only', 'complete_task']).optional() }).strict();
 const setupSchema = z.object({ setupId: identity, expectedVersion: z.number().int().positive().optional() }).strict();
 const serverSchema = z.object({ serverId: identity, expectedRevision: z.string(), enabled: z.boolean().optional() }).strict();
+const reauthSchema = z.object({
+  serverId: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  expectedRevision: z.string().min(1),
+  purpose: z.string().min(1).max(1000),
+  objective: z.enum(['connect_only', 'complete_task']).optional(),
+}).strict();
+const flexibleAuthMethodSchema = z.enum(['bearer', 'apiKey', 'headers', 'oauth', 'none']);
+type FlexibleAuthMethod = z.infer<typeof flexibleAuthMethodSchema>;
+type SavedAuthHeader = { id: string; name: string; prefix: string };
+const transportHeaders = new Set([
+  'accept', 'connection', 'content-length', 'content-type', 'expect', 'host', 'keep-alive', 'last-event-id',
+  'mcp-protocol-version', 'mcp-session-id', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
+
+function detectReauthDefaultMethod(server: McpServerConfig): FlexibleAuthMethod {
+  const entries = Object.entries(server.headers ?? {});
+  if (entries.length === 1) {
+    const [name, value] = entries[0]!;
+    if (name.toLowerCase() === 'authorization') {
+      const isBearer = typeof value === 'string'
+        ? /^Bearer\s+/i.test(value)
+        : typeof value === 'object' && value !== null && 'xopcSecretRef' in value
+          && /^Bearer\s+/i.test(value.xopcSecretRef.prefix ?? '');
+      return isBearer ? 'bearer' : 'headers';
+    }
+    return 'apiKey';
+  }
+  if (entries.length > 1) return 'headers';
+  if (server.oauth) return 'oauth';
+  return 'bearer';
+}
+
+function parseFlexibleHeaderEntries(entries: [string, string][]): Array<{ id: string; name: string; prefix: string; secret: string }> {
+  const seen = new Set<string>();
+  const nonEmpty = entries.filter(([name, value]) => name.trim() || value.trim());
+  if (!nonEmpty.length || nonEmpty.length > 16) {
+    throw new McpDraftError(400, 'Enter between 1 and 16 request headers.');
+  }
+  return nonEmpty.map(([rawName, rawValue], index) => {
+    const name = rawName.trim();
+    const value = rawValue.trim();
+    const normalized = name.toLowerCase();
+    try {
+      validateHeaderName(name);
+      validateHeaderValue(name, value);
+      if (name.length > 128 || value.length > 4096 || !value || seen.has(normalized) || transportHeaders.has(normalized)
+        || ['__proto__', 'constructor', 'prototype'].includes(normalized)) {
+        throw new Error();
+      }
+    } catch {
+      throw new McpDraftError(400, 'Check the header names, values, and duplicates.');
+    }
+    seen.add(normalized);
+    const bearerPrefix = normalized === 'authorization' ? /^Bearer /i.exec(value)?.[0] : undefined;
+    const secret = bearerPrefix ? value.slice(bearerPrefix.length) : value;
+    if (!secret) throw new McpDraftError(400, 'Check the header names, values, and duplicates.');
+    return { id: `header-${index}`, name, prefix: bearerPrefix ?? '', secret };
+  });
+}
+
+function parseFlexibleAuthSubmission(values: Record<string, string>):
+  | { method: 'oauth' }
+  | { method: 'none' }
+  | { method: 'bearer' | 'apiKey' | 'headers'; headers: Array<{ id: string; name: string; prefix: string; secret: string }> } {
+  const parsedMethod = flexibleAuthMethodSchema.safeParse(values.method);
+  if (!parsedMethod.success) throw new McpDraftError(400, 'Choose an authentication method.');
+  const method = parsedMethod.data;
+  if (method === 'oauth') return { method: 'oauth' };
+  if (method === 'none') return { method: 'none' };
+  if (method === 'bearer') {
+    const token = (values.token ?? '').trim().replace(/^Bearer\s+/i, '');
+    if (!/^[!-~]+$/.test(token) || token.length > 4096) {
+      throw new McpDraftError(400, 'Enter the Bearer token provided by the service.');
+    }
+    return { method: 'bearer', headers: [{ id: 'token', name: 'Authorization', prefix: 'Bearer ', secret: token }] };
+  }
+  if (method === 'apiKey') {
+    return { method: 'apiKey', headers: parseFlexibleHeaderEntries([[values.apiKeyHeader ?? 'X-API-Key', values.apiKey ?? '']]) };
+  }
+  let rawRows: unknown;
+  try { rawRows = values.requestHeaders ? JSON.parse(values.requestHeaders) : []; } catch { rawRows = undefined; }
+  const parsedRows = z.array(z.tuple([z.string(), z.string()])).safeParse(rawRows);
+  if (!parsedRows.success) throw new McpDraftError(400, 'Check the header names and values.');
+  return { method: 'headers', headers: parseFlexibleHeaderEntries(parsedRows.data.map(([k, v]) => [k, v])) };
+}
+
 function configuredServer(config: Config, id: string) {
   const servers = config.mcp?.servers;
   return servers && Object.hasOwn(servers, id) ? servers[id] : undefined;
@@ -39,6 +126,7 @@ type Phase = 'approval_required' | 'planned' | 'oauth_required' | 'authorizing' 
 type Goal = { id: string; conversationId: string; transcriptId: string; agentId: string; serverId: string; url: string;
   displayName?: string; reply?: { runId: string; text: string; status: 'pending' | 'failed' | 'delivered' }; channel?: WeixinSetupScope; approvedBy?: string; callbackConsumedForAttempt?: string;
   purpose: string; expectedRevision: string; version: number; phase: Phase; expiresAt: number;
+  reauth?: boolean; defaultAuthMethod?: FlexibleAuthMethod; authHeaders?: SavedAuthHeader[]; useOAuth?: boolean; clearAuth?: boolean;
   authentication?: 'auto' | 'bearer' | 'header' | 'none'; tokenProvider?: string; secretProviders?: Record<string, string>; secretFields?: SetupSecretField[];
   transport?: 'streamable-http' | 'sse' | 'stdio'; execution?: LocalExecution; helpUrl?: string; objective?: 'connect_only' | 'complete_task';
   reviewRequired?: boolean; publicOnly?: boolean; sources?: Array<{ url: string; hash: string }>; documentedTokenPortal?: boolean;
@@ -114,6 +202,8 @@ export class McpConversationSetup {
       : `Use exactly ${interactionLink} and stop. Credentials belong in that secure form. The host resumes after verification.`;
     return { setupId: goal.id, serverId: goal.serverId, displayName: goal.displayName, version: goal.version, phase: goal.phase,
       expired, reloadRequired: goal.reloadRequired === true, canProvideToken: this.canProvideToken(goal),
+      reauth: goal.reauth === true,
+      ...(goal.reauth && goal.defaultAuthMethod ? { defaultAuthMethod: goal.defaultAuthMethod } : {}),
       approveWithToken, documentedTokenPortal: goal.documentedTokenPortal,
       secretFields: goal.secretFields, helpUrl: goal.helpUrl, objective: goal.objective,
       planApproval: goal.reviewRequired ? { sources: goal.sources ?? [], execution: goal.execution, endpoint: goal.transport === 'stdio' ? goal.execution?.command : goal.url, purpose: goal.purpose } : undefined,
@@ -125,6 +215,10 @@ export class McpConversationSetup {
       continuationQueued: goal.resumed === true, replyDelivery: goal.reply?.status,
       instruction: goal.phase === 'cancelled' ? 'This setup is cancelled. Do not continue or revive it. Cancellation does not undo configuration already saved.'
         : expired ? 'This request expired. Start a new objective instead of reusing authorization.'
+        : goal.reauth && goal.phase === 'token_required'
+          ? showSetupCard
+            ? 'The app displays a secure re-authorization card in this chat for this installed MCP server (supporting Bearer Token, API Key, custom Authorization/headers, and OAuth). Briefly tell the user to tap the card to update authorization and stop without printing a settings link or requesting credentials in chat. The host resumes the original task automatically after verification.'
+            : `Use exactly ${interactionLink} and stop. The user can update Bearer Token, API Key, custom Authorization/headers, or OAuth in that secure form, and the host resumes automatically after verification.`
         : goal.phase === 'approval_required' ? goal.channel
           ? 'Send the exact trusted interactionPath to the user. The paired Weixin user has requested this service; an authenticated Gateway owner must approve this exact request on that page before any probe, credential submission or configuration change. Never ask for keys, callback URLs or a continue reply in chat. The result returns to this original Weixin conversation automatically.'
           : approveWithToken
@@ -207,8 +301,60 @@ export class McpConversationSetup {
       const interactionPath = 'xopc://capabilities/mcp?' + new URLSearchParams({ id: args.serverId, url: url.href });
       return { interactionPath, state: 'mobile_form_required', instruction: `Reply with a tappable Markdown link to exactly ${interactionPath}. The user will review the address, test and authorize in the native App before anything is saved. Stop here and do not request credentials or claim the connection is installed.` };
     }
-    if (!context.canConfigure && !channel && !(mobileReview && command === 'start')) {
+    if (!context.canConfigure && !channel && !(mobileReview && (command === 'start' || command === 'reauth'))) {
       throw new McpDraftError(409, 'An active owner App or local CLI turn is required for MCP configuration.');
+    }
+    if (command === 'reauth') {
+      if (!localOwner || channel) throw new McpDraftError(409, 'Updating an existing connection requires an owner conversation.');
+      const waiting = getActiveConnectionWait(context.conversationId);
+      if (waiting) throw new McpDraftError(409, 'Another connection objective is waiting. Finish or cancel it before starting a separate MCP setup.');
+      const args = reauthSchema.parse(input);
+      const server = configuredServer(this.options.readConfig(), args.serverId);
+      if (!server) throw new McpDraftError(404, 'MCP server not found.');
+      if (isManagedConnectorServer(server) || server.xopcPlugin) {
+        throw new McpDraftError(409, 'Manage this service through its owning connector or plugin.');
+      }
+      if (typeof server.url !== 'string') {
+        throw new McpDraftError(400, 'In-chat re-authorization is only available for remote HTTP MCP servers.');
+      }
+      const revision = mcpConfigRevision(server);
+      if (revision !== args.expectedRevision) {
+        throw new McpDraftError(409, 'Read inspect and provide the current server revision before updating authorization.');
+      }
+      if (dryRun) return { dryRun: true, serverId: args.serverId, authentication: 'token_required' };
+      const session = getSessionMetadata(context.conversationId);
+      if (!session?.transcriptId || session.agentId !== context.agentId) throw new McpDraftError(409, 'Conversation identity changed.');
+      const objective = args.objective ?? 'complete_task';
+      const existing = this.goals.values().find(goal => goal.reauth === true
+        && goal.conversationId === context.conversationId && goal.transcriptId === session.transcriptId
+        && goal.serverId === args.serverId && goal.expectedRevision === revision
+        && goal.purpose === args.purpose && (goal.objective ?? 'complete_task') === objective
+        && goal.phase !== 'cancelled' && goal.phase !== 'ready' && goal.expiresAt > Date.now());
+      if (existing) return this.view(existing, showSetupCard);
+      for (const previous of this.goals.values().filter(item => item.conversationId === context.conversationId && (item.phase !== 'ready' || !item.resumed) && item.phase !== 'cancelled')) {
+        this.cancelGoal(previous);
+      }
+      const goal: Goal = {
+        id: randomUUID(),
+        conversationId: context.conversationId,
+        transcriptId: session.transcriptId,
+        agentId: context.agentId,
+        serverId: args.serverId,
+        displayName: server.displayName ?? args.serverId,
+        url: server.url,
+        purpose: args.purpose,
+        reauth: true,
+        defaultAuthMethod: detectReauthDefaultMethod(server),
+        transport: server.type === 'sse' ? 'sse' : 'streamable-http',
+        objective,
+        expectedRevision: revision,
+        version: 1,
+        phase: 'token_required',
+        expiresAt: Date.now() + 15 * 60_000,
+      };
+      this.goals.set(goal.id, goal);
+      this.notify(goal);
+      return this.view(goal, showSetupCard);
     }
     if (command === 'repair') {
       const args = setupSchema.extend({ planId: z.string().uuid(), expectedPlanVersion: z.number().int().positive() }).strict().parse(input);
@@ -304,14 +450,28 @@ export class McpConversationSetup {
       });
     }
     const args = setupSchema.parse(input), goal = this.get(args.setupId, context.conversationId);
-    if (!['advance', 'cancel'].includes(command)) throw new McpDraftError(400, 'Supported MCP setup commands: inspect, start, get, advance, cancel, set_enabled, remove.');
+    if (!['advance', 'cancel'].includes(command)) throw new McpDraftError(400, 'Supported MCP setup commands: inspect, start, reauth, get, advance, cancel, set_enabled, remove.');
     if (args.expectedVersion !== goal.version) throw new McpDraftError(409, 'Setup changed. Read get before retrying.');
     if (dryRun) return { dryRun: true, ...this.view(goal, showSetupCard) };
     if (command === 'cancel') { this.cancelGoal(goal); return this.view(goal, showSetupCard); }
     return this.advance(goal, showSetupCard);
   }
 
-  private async advance(goal: Goal, showSetupCard = false) {
+  private startDraftAuthorization(goal: Goal, draftId: string, mobileCallbackOrigin?: string) {
+    let callbackRelayUrl = goal.channel ? `${goal.channel.origin}/mcp-setup/callback/${goal.id}` : undefined;
+    if (!callbackRelayUrl && mobileCallbackOrigin) {
+      callbackRelayUrl = registerMobileMcpCallbackRelay(mobileCallbackOrigin, callbackUrl => {
+        this.drafts.redirect('local-owner', draftId, callbackUrl);
+      }).callbackRelayUrl;
+    }
+    this.drafts.authorize('local-owner', draftId, callbackRelayUrl ? { callbackRelayUrl } : undefined);
+    goal.phase = 'authorizing';
+    this.save(goal);
+    this.settleAuthorization(goal.id);
+    return this.view(goal);
+  }
+
+  private async advance(goal: Goal, showSetupCard = false, options?: { mobileCallbackOrigin?: string }) {
     this.current(goal);
     if (goal.phase === 'approval_required') return this.view(goal, showSetupCard);
     if (goal.channel && !goal.approvedBy) throw new McpDraftError(409, 'Owner approval is required.');
@@ -326,23 +486,60 @@ export class McpConversationSetup {
         goal.phase = 'ready'; goal.committedRevision = mcpConfigRevision(published); this.save(goal); await this.resume(goal); return this.view(goal, showSetupCard);
       }
       if (mcpConfigRevision(published) !== goal.expectedRevision) throw new McpDraftError(409, 'Server changed. Start again from the current configuration.');
+      const awaitingReauthInput = goal.reauth === true
+        && !goal.secretProviders && !goal.tokenProvider && !goal.useOAuth && !goal.clearAuth;
+      if (awaitingReauthInput) {
+        goal.phase = 'token_required'; goal.errorCode = undefined; this.save(goal); return this.view(goal, showSetupCard);
+      }
       let draftId = this.draftIds.get(goal.id);
       if (!draftId) {
-        const fields = goal.secretFields?.length ? goal.secretFields : [{ id: 'token', name: 'Authorization', location: 'header' as const, prefix: 'Bearer ', label: 'Token' }];
         const secretConfig: Record<string, Record<string, unknown>> = {};
-        for (const field of fields) {
-          const provider = goal.secretProviders?.[field.id] ?? (field.id === 'token' ? goal.tokenProvider : undefined);
-          if (provider) (secretConfig[field.location === 'env' ? 'env' : 'headers'] ??= {})[field.name] = { xopcSecretRef: { provider, fieldKey: field.id, prefix: field.prefix } };
+        if (goal.authHeaders?.length) {
+          for (const header of goal.authHeaders) {
+            const provider = goal.secretProviders?.[header.id];
+            if (provider) {
+              (secretConfig.headers ??= {})[header.name] = {
+                xopcSecretRef: { provider, fieldKey: header.id, prefix: header.prefix },
+              };
+            }
+          }
+        } else if (!goal.useOAuth && !goal.clearAuth) {
+          const fields = goal.secretFields?.length ? goal.secretFields : [{ id: 'token', name: 'Authorization', location: 'header' as const, prefix: 'Bearer ', label: 'Token' }];
+          for (const field of fields) {
+            const provider = goal.secretProviders?.[field.id] ?? (field.id === 'token' ? goal.tokenProvider : undefined);
+            if (provider) (secretConfig[field.location === 'env' ? 'env' : 'headers'] ??= {})[field.name] = { xopcSecretRef: { provider, fieldKey: field.id, prefix: field.prefix } };
+          }
         }
+        const serverPayload = goal.reauth && published
+          ? {
+              ...published,
+              headers: undefined,
+              auth: undefined,
+              oauth: goal.useOAuth ? (published.oauth ?? {}) : undefined,
+              enabled: true,
+              xopcSetupId: goal.id,
+              ...secretConfig,
+            }
+          : {
+              ...(goal.transport === 'stdio' ? { ...goal.execution, sourceUrl: undefined, type: 'stdio', xopcManagedStdio: true } : { url: goal.url, type: goal.transport ?? 'streamable-http' }),
+              displayName: goal.displayName,
+              enabled: true,
+              xopcSetupId: goal.id,
+              xopcPublicOnly: goal.publicOnly,
+              ...(goal.useOAuth ? { oauth: {} } : {}),
+              ...secretConfig,
+            };
         const draft = await this.drafts.create('local-owner', { serverId: goal.serverId,
           ...(published ? { sourceServerId: goal.serverId, expectedServer: published } : {}),
-          server: { ...(goal.transport === 'stdio' ? { ...goal.execution, sourceUrl: undefined, type: 'stdio', xopcManagedStdio: true } : { url: goal.url, type: goal.transport ?? 'streamable-http' }),
-            displayName: goal.displayName, enabled: true, xopcSetupId: goal.id, xopcPublicOnly: goal.publicOnly, ...secretConfig } });
+          server: serverPayload });
         this.current(goal); draftId = draft.id; this.draftIds.set(goal.id, draftId);
         if (goal.phase === 'authorizing') { goal.phase = 'planned'; this.save(goal); }
       }
-      const missingDocumentedCredential = (goal.authentication === 'bearer' && !goal.secretFields?.length && !goal.tokenProvider && !goal.secretProviders?.token)
-        || goal.secretFields?.some(field => !goal.secretProviders?.[field.id]);
+      if (goal.useOAuth && goal.phase !== 'authorizing') {
+        return this.startDraftAuthorization(goal, draftId, options?.mobileCallbackOrigin);
+      }
+      const missingDocumentedCredential = !goal.reauth && ((goal.authentication === 'bearer' && !goal.secretFields?.length && !goal.tokenProvider && !goal.secretProviders?.token)
+        || goal.secretFields?.some(field => !goal.secretProviders?.[field.id]));
       if (!goal.publicOnly && missingDocumentedCredential) {
         goal.phase = 'token_required'; goal.errorCode = undefined; this.save(goal); return this.view(goal, showSetupCard);
       }
@@ -364,8 +561,9 @@ export class McpConversationSetup {
           const documentedCredentialNeeded = goal.publicOnly && missingDocumentedCredential
             && probe.state === 'auth_unknown' && probe.auth?.metadata === 'absent'
             && [401, 403].includes(probe.observation?.status ?? 0) && !probe.observation?.contentType.includes('html');
-          goal.phase = documentedCredentialNeeded ? 'token_required' : probe.state === 'error' ? 'blocked' : probe.state;
-          goal.errorCode = probe.state === 'token_required' && (goal.tokenProvider || goal.secretProviders) ? 'credential_rejected' : probe.errorCode;
+          const reauthRejected = goal.reauth === true && (probe.state === 'token_required' || probe.state === 'auth_unknown' || probe.errorCode === 'access_denied');
+          goal.phase = documentedCredentialNeeded || reauthRejected ? 'token_required' : probe.state === 'error' ? 'blocked' : probe.state;
+          goal.errorCode = (probe.state === 'token_required' || reauthRejected) && (goal.tokenProvider || goal.secretProviders) ? 'credential_rejected' : probe.errorCode;
           if ((probe.recovery?.kind === 'wait' || ['network', 'timeout', 'connection_refused'].includes(probe.errorCode ?? '')) && (goal.attempts ?? 0) < 3) {
             goal.nextRetryAt = probe.recovery?.retryAt ?? Date.now() + (goal.attempts === 1 ? 2000 : 5000);
           }
@@ -423,7 +621,7 @@ export class McpConversationSetup {
       if (draftId && goal.phase === 'authorizing' && goal.expiresAt > Date.now()) {
         const auth = this.drafts.authorization('local-owner', draftId); authorizationUrl = auth.authorizationUrl; authState = auth.state;
       }
-      return { ...this.view(goal), endpointOrigin: goal.transport === 'stdio' ? 'Gateway local process' : new URL(goal.url).origin, approval: goal.channel ? { ...goal.channel, endpoint: goal.url, purpose: goal.purpose } : undefined, canReplaceToken: Boolean(goal.tokenProvider || goal.secretProviders), authorizationUrl, authState, requiresRecheck: !draftId && goal.phase !== 'ready' && goal.phase !== 'cancelled' && goal.phase !== 'approval_required' };
+      return { ...this.view(goal), endpointOrigin: goal.transport === 'stdio' ? 'Gateway local process' : new URL(goal.url).origin, approval: goal.channel ? { ...goal.channel, endpoint: goal.url, purpose: goal.purpose } : undefined, canReplaceToken: Boolean(goal.reauth || goal.tokenProvider || goal.secretProviders), authorizationUrl, authState, requiresRecheck: !draftId && goal.phase !== 'ready' && goal.phase !== 'cancelled' && goal.phase !== 'approval_required' && !(goal.reauth && goal.phase === 'token_required') };
     }
     this.current(goal);
     if (action === 'retry_delivery' && goal.channel && goal.phase === 'ready' && goal.reply?.status === 'delivered') return this.view(goal);
@@ -441,42 +639,81 @@ export class McpConversationSetup {
     }
     if (goal.phase === 'approval_required' && !(action === 'token' && approveWithToken && ownerPrincipalId)) throw new McpDraftError(409, 'Approve the exact connection request before continuing.');
     if (action === 'token') {
-      if (!(approveWithToken || goal.phase === 'token_required' || goal.phase === 'blocked' && (goal.tokenProvider || goal.secretProviders) || this.canProvideToken(goal))) throw new McpDraftError(400, 'A token is required for this setup.');
+      if (!(approveWithToken || goal.phase === 'token_required' || goal.reauth === true || goal.phase === 'blocked' && (goal.tokenProvider || goal.secretProviders) || this.canProvideToken(goal))) throw new McpDraftError(400, 'A token is required for this setup.');
       if (goal.nextRetryAt && Date.now() < goal.nextRetryAt) throw new McpDraftError(409, 'The service cooldown has not expired. Wait before submitting credentials.');
-      const fields = goal.secretFields?.length ? goal.secretFields : [{ id: 'token', name: 'Authorization', location: 'header' as const, prefix: 'Bearer ', label: 'Token' }];
-      const values = typeof value === 'string' && fields.length === 1 ? { [fields[0].id]: value } : value;
-      if (!values || typeof values !== 'object' || Object.keys(values).length !== fields.length || fields.some(field => !Object.hasOwn(values, field.id) || typeof values[field.id] !== 'string' || !values[field.id].trim() || values[field.id].length > 16384 || /[\r\n\0]/.test(values[field.id]))) throw new McpDraftError(400, 'Provide every requested secret field without control characters.');
       if (this.busy.has(id)) throw new McpDraftError(409, 'A check is in progress.');
       const url = new URL(goal.url);
-      if (goal.transport !== 'stdio' && url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new McpDraftError(400, 'Token authentication requires HTTPS or a loopback server.');
-      // Claim this form version before any credential I/O so two submissions cannot overwrite it.
-      this.busy.add(id); this.save(goal);
-      const providers: Record<string, string> = {};
-      const credentials = new CredentialResolver();
-      try {
-        for (const field of fields) { const provider = connectorSecretProviderId(`mcp-setup-${id}-${goal.version}`, field.id); providers[field.id] = provider; await credentials.saveApiKey(provider, values[field.id].trim()); this.current(goal); }
-        const old = this.draftIds.get(id);
-        if (old) { try { this.drafts.remove('local-owner', old); } catch (error) { if (!(error instanceof McpDraftError) || error.status !== 404) throw error; } }
-        this.draftIds.delete(id); goal.secretProviders = providers; goal.tokenProvider = providers.token; goal.phase = 'planned'; goal.errorCode = undefined; goal.attempts = 0; goal.requestCounts = {}; goal.nextRetryAt = undefined;
-        if (approveWithToken) goal.approvedBy = ownerPrincipalId;
-        this.save(goal);
-      } catch (error) { await Promise.all(Object.values(providers).map(provider => credentials.deleteProfile(`${provider}:default`))); throw error; }
-      finally { this.busy.delete(id); }
+      const allowPrivateHttp = goal.reauth === true && Boolean(configuredServer(this.options.readConfig(), goal.serverId)?.xopcPrivateNetwork);
+      const isFlexibleObject = Boolean(
+        value && typeof value === 'object' && !Array.isArray(value) && typeof value.method === 'string'
+        && (goal.reauth === true || (!goal.secretFields?.length && goal.transport !== 'stdio')),
+      );
+      if (isFlexibleObject) {
+        const submission = parseFlexibleAuthSubmission(value as Record<string, string>);
+        if (submission.method !== 'oauth' && submission.method !== 'none'
+          && goal.transport !== 'stdio' && !allowPrivateHttp
+          && url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+          throw new McpDraftError(400, 'Token authentication requires HTTPS or a loopback server.');
+        }
+        this.busy.add(id); this.save(goal);
+        const providers: Record<string, string> = {};
+        const credentials = new CredentialResolver();
+        try {
+          if (submission.method === 'bearer' || submission.method === 'apiKey' || submission.method === 'headers') {
+            for (const header of submission.headers) {
+              const provider = connectorSecretProviderId(`mcp-setup-${id}-${goal.version}`, header.id);
+              providers[header.id] = provider;
+              await credentials.saveApiKey(provider, header.secret);
+              this.current(goal);
+            }
+          }
+          const old = this.draftIds.get(id);
+          if (old) { try { this.drafts.remove('local-owner', old); } catch (error) { if (!(error instanceof McpDraftError) || error.status !== 404) throw error; } }
+          this.draftIds.delete(id);
+          if (submission.method === 'oauth') {
+            goal.secretProviders = undefined; goal.tokenProvider = undefined; goal.authHeaders = undefined;
+            goal.useOAuth = true; goal.clearAuth = false; goal.defaultAuthMethod = 'oauth';
+          } else if (submission.method === 'none') {
+            goal.secretProviders = undefined; goal.tokenProvider = undefined; goal.authHeaders = undefined;
+            goal.useOAuth = false; goal.clearAuth = true; goal.defaultAuthMethod = 'none';
+          } else {
+            goal.secretProviders = providers;
+            goal.tokenProvider = providers.token;
+            goal.authHeaders = submission.headers.map(({ id: headerId, name, prefix }) => ({ id: headerId, name, prefix }));
+            goal.useOAuth = false; goal.clearAuth = false; goal.defaultAuthMethod = submission.method;
+          }
+          goal.phase = 'planned'; goal.errorCode = undefined; goal.attempts = 0; goal.requestCounts = {}; goal.nextRetryAt = undefined;
+          if (approveWithToken) goal.approvedBy = ownerPrincipalId;
+          this.save(goal);
+        } catch (error) { await Promise.all(Object.values(providers).map(provider => credentials.deleteProfile(`${provider}:default`))); throw error; }
+        finally { this.busy.delete(id); }
+      } else {
+        const fields = goal.secretFields?.length ? goal.secretFields : [{ id: 'token', name: 'Authorization', location: 'header' as const, prefix: 'Bearer ', label: 'Token' }];
+        const values = typeof value === 'string' && fields.length === 1 ? { [fields[0].id]: value } : value;
+        if (!values || typeof values !== 'object' || Object.keys(values).length !== fields.length || fields.some(field => !Object.hasOwn(values, field.id) || typeof values[field.id] !== 'string' || !values[field.id].trim() || values[field.id].length > 16384 || /[\r\n\0]/.test(values[field.id]))) throw new McpDraftError(400, 'Provide every requested secret field without control characters.');
+        if (goal.transport !== 'stdio' && !allowPrivateHttp && url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new McpDraftError(400, 'Token authentication requires HTTPS or a loopback server.');
+        // Claim this form version before any credential I/O so two submissions cannot overwrite it.
+        this.busy.add(id); this.save(goal);
+        const providers: Record<string, string> = {};
+        const credentials = new CredentialResolver();
+        try {
+          for (const field of fields) { const provider = connectorSecretProviderId(`mcp-setup-${id}-${goal.version}`, field.id); providers[field.id] = provider; await credentials.saveApiKey(provider, values[field.id].trim()); this.current(goal); }
+          const old = this.draftIds.get(id);
+          if (old) { try { this.drafts.remove('local-owner', old); } catch (error) { if (!(error instanceof McpDraftError) || error.status !== 404) throw error; } }
+          this.draftIds.delete(id); goal.secretProviders = providers; goal.tokenProvider = providers.token; goal.authHeaders = undefined; goal.useOAuth = false; goal.clearAuth = false; goal.phase = 'planned'; goal.errorCode = undefined; goal.attempts = 0; goal.requestCounts = {}; goal.nextRetryAt = undefined;
+          if (approveWithToken) goal.approvedBy = ownerPrincipalId;
+          this.save(goal);
+        } catch (error) { await Promise.all(Object.values(providers).map(provider => credentials.deleteProfile(`${provider}:default`))); throw error; }
+        finally { this.busy.delete(id); }
+      }
     }
     if (action === 'authorize') {
       if (goal.phase !== 'oauth_required') throw new McpDraftError(409, 'Recheck the server before authorization.');
       const draftId = this.draftIds.get(id);
-      if (!draftId) { goal.phase = 'planned'; this.save(goal); return this.advance(goal); }
-      let callbackRelayUrl = goal.channel ? `${goal.channel.origin}/mcp-setup/callback/${goal.id}` : undefined;
-      if (!callbackRelayUrl && options?.mobileCallbackOrigin) {
-        callbackRelayUrl = registerMobileMcpCallbackRelay(options.mobileCallbackOrigin, callbackUrl => {
-          this.drafts.redirect('local-owner', draftId, callbackUrl);
-        }).callbackRelayUrl;
-      }
-      this.drafts.authorize('local-owner', draftId, callbackRelayUrl ? { callbackRelayUrl } : undefined);
-      goal.phase = 'authorizing'; this.save(goal); this.settleAuthorization(goal.id); return this.view(goal);
+      if (!draftId) { goal.phase = 'planned'; this.save(goal); return this.advance(goal, false, options); }
+      return this.startDraftAuthorization(goal, draftId, options?.mobileCallbackOrigin);
     }
-    return this.advance(goal);
+    return this.advance(goal, false, options);
   }
 
   private settleAuthorization(id: string) {

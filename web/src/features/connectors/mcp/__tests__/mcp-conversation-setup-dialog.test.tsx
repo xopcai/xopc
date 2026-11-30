@@ -138,3 +138,38 @@ it('disables every recheck action and credential input during the service cooldo
   expect([...document.querySelectorAll('button')].filter(node => node.textContent === '重新检查').every(node => node.disabled)).toBe(true);
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
+
+it('supports flexible auth methods and custom headers for in-chat MCP re-authorization', async () => {
+  mocks.data = {
+    ...mocks.data,
+    displayName: 'open.teambition.com',
+    phase: 'token_required',
+    reauth: true,
+    defaultAuthMethod: 'headers',
+  };
+  await render();
+  expect(button('验证并继续').disabled).toBe(true);
+  const inputs = [...document.querySelectorAll<HTMLInputElement>('form input:not([hidden])')];
+  expect(inputs.length).toBeGreaterThanOrEqual(2);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(inputs[0]!, 'Authorization');
+    inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    const updatedInputs = [...document.querySelectorAll<HTMLInputElement>('form input:not([hidden])')];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(updatedInputs[1]!, 'Bearer tb-web-secret');
+    updatedInputs[1]!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(button('验证并继续').disabled).toBe(false);
+  await act(async () => {
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toEqual({
+    action: 'token',
+    expectedVersion: 3,
+    value: {
+      method: 'headers',
+      requestHeaders: JSON.stringify([['Authorization', 'Bearer tb-web-secret']]),
+    },
+  });
+});
