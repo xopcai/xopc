@@ -138,17 +138,9 @@ struct FloatingTabBar: View {
     private func tabBadge(for tab: MobileTab) -> some View {
         switch tab {
         case .ada:
-            if personalUnread > 0 {
-                countBadge(personalUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
-            } else if personalWorking {
-                dotBadge(color: mobileTheme.action)
-            }
+            unreadBadge(personalUnread, working: personalWorking)
         case .conversations:
-            if conversationsUnread > 0 {
-                countBadge(conversationsUnread, fill: mobileTheme.action, foreground: mobileTheme.onAction)
-            } else if conversationsWorking {
-                dotBadge(color: mobileTheme.action)
-            }
+            unreadBadge(conversationsUnread, working: conversationsWorking)
         case .workbench:
             if pendingAttention > 0 {
                 countBadge(pendingAttention, fill: mobileTheme.onAttention, foreground: mobileTheme.panel)
@@ -159,6 +151,15 @@ struct FloatingTabBar: View {
             }
         case .library, .pinnedSpace:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func unreadBadge(_ count: Int, working: Bool) -> some View {
+        if count > 0 {
+            countBadge(count, fill: mobileTheme.action, foreground: mobileTheme.onAction)
+        } else if working {
+            dotBadge(color: mobileTheme.action)
         }
     }
 
@@ -200,21 +201,9 @@ struct FloatingTabBar: View {
     private func accessibilityValue(for tab: MobileTab) -> Text {
         switch tab {
         case .ada:
-            if personalUnread > 0 {
-                return Text("\(personalUnread) 条未读消息")
-            } else if personalWorking {
-                return Text("正在回答")
-            } else {
-                return Text("")
-            }
+            return unreadAccessibilityValue(personalUnread, working: personalWorking, workingLabel: "正在回答")
         case .conversations:
-            if conversationsUnread > 0 {
-                return Text("\(conversationsUnread) 条未读消息")
-            } else if conversationsWorking {
-                return Text("有对话正在回答")
-            } else {
-                return Text("")
-            }
+            return unreadAccessibilityValue(conversationsUnread, working: conversationsWorking, workingLabel: "有对话正在回答")
         case .workbench:
             if pendingAttention > 0 {
                 return Text("有 \(pendingAttention) 项待你处理")
@@ -228,6 +217,13 @@ struct FloatingTabBar: View {
         case .library, .pinnedSpace:
             return Text("")
         }
+    }
+
+    private func unreadAccessibilityValue(_ count: Int, working: Bool, workingLabel: LocalizedStringKey) -> Text {
+        if count > 0 {
+            return Text("\(count) 条未读消息")
+        }
+        return working ? Text(workingLabel) : Text("")
     }
 }
 

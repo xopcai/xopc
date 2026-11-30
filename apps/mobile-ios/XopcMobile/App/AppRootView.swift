@@ -324,10 +324,12 @@ struct AppRootView: View {
                         unreadState.applyRealtimeEvent(
                             event,
                             using: configuration,
-                            adaConversationID: personalAgent.record(using: configuration)?.conversationId,
-                            viewedAda: personalUnreadLoad.viewed,
-                            viewedSession: activeSessionReadTarget,
-                            suppressBanner: suppressBanner
+                            context: ConversationUnreadEventContext(
+                                adaConversationID: personalAgent.record(using: configuration)?.conversationId,
+                                viewedAda: personalUnreadLoad.viewed,
+                                viewedSession: activeSessionReadTarget,
+                                suppressBanner: suppressBanner
+                            )
                         )
                         await unreadState.acknowledgeIfViewed(
                             using: configuration,

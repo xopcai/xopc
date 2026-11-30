@@ -480,22 +480,27 @@ struct ConversationsView: View {
                     onMarkRead(conversation, unreadItem)
                 }
             }
-            Button("重命名", systemImage: "pencil") {
-                renameText = conversation.displayName
-                renameTarget = conversation
-            }
-            Button { togglePin(conversation) } label: {
-                Label {
-                    Text(conversation.status == "pinned"
-                        ? LocalizedStringResource("取消置顶")
-                        : LocalizedStringResource("置顶"))
-                } icon: {
-                    Image(systemName: conversation.status == "pinned" ? "pin.slash" : "pin")
-                }
-            }
-            Button("归档", systemImage: "archivebox") { archive(conversation) }
-            Button("删除", systemImage: "trash", role: .destructive) { deleteTarget = conversation }
+            conversationActions(conversation)
         }
+    }
+
+    @ViewBuilder
+    private func conversationActions(_ conversation: ConversationSummary) -> some View {
+        Button("重命名", systemImage: "pencil") {
+            renameText = conversation.displayName
+            renameTarget = conversation
+        }
+        Button { togglePin(conversation) } label: {
+            Label {
+                Text(conversation.status == "pinned"
+                    ? LocalizedStringResource("取消置顶")
+                    : LocalizedStringResource("置顶"))
+            } icon: {
+                Image(systemName: conversation.status == "pinned" ? "pin.slash" : "pin")
+            }
+        }
+        Button("归档", systemImage: "archivebox") { archive(conversation) }
+        Button("删除", systemImage: "trash", role: .destructive) { deleteTarget = conversation }
     }
 
     private func conversationListRow(_ conversation: ConversationSummary, page: ConversationHistoryMode) -> some View {
