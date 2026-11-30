@@ -3,6 +3,7 @@ import SwiftUI
 struct TaskDetailResult: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAllEvidence = false
     let configuration: GatewayConfiguration
     let conversationID: String?
@@ -120,7 +121,7 @@ struct TaskDetailResult: View {
             }
             if items.count > 3 {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(MobileMotion.animation(0.2, reduceMotion: reduceMotion)) {
                         showAllEvidence.toggle()
                     }
                 } label: {
@@ -158,20 +159,7 @@ struct TaskDetailResult: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(verified ? mobileTheme.success : mobileTheme.action)
                     .padding(.top, 2)
-                if let externalURL {
-                    Button { openURL(externalURL) } label: {
-                        Text(item.title.isEmpty ? (item.uri ?? "查看来源") : item.title)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(mobileTheme.action)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Text(item.title.isEmpty ? "执行依据" : item.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(mobileTheme.foreground)
-                        .multilineTextAlignment(.leading)
-                }
+                evidenceTitle(item, externalURL: externalURL)
                 Spacer(minLength: 6)
                 Text(verified ? "已验证" : "待核验")
                     .font(.caption2.weight(.medium))
@@ -194,6 +182,24 @@ struct TaskDetailResult: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: mobileTheme.corner(12)))
+    }
+
+    @ViewBuilder
+    private func evidenceTitle(_ item: TaskEvidenceDisplay, externalURL: URL?) -> some View {
+        if let externalURL {
+            Button { openURL(externalURL) } label: {
+                Text(item.title.isEmpty ? (item.uri ?? "查看来源") : item.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(mobileTheme.action)
+                    .multilineTextAlignment(.leading)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Text(item.title.isEmpty ? "执行依据" : item.title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .multilineTextAlignment(.leading)
+        }
     }
 
     private func markdown(_ text: String, conversationID: String?) -> some View {

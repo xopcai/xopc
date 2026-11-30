@@ -70,7 +70,7 @@ struct PersonalAgentTests {
         #expect(body?["timezone"] as? String == "UTC")
     }
 
-    @Test func decodesUnreadSummaryAndAppliesRealtimeUnreadEvents() throws {
+    @Test func decodesUnreadSummary() throws {
         let summaryData = Data(#"""
         {
           "ok": true,
@@ -93,7 +93,9 @@ struct PersonalAgentTests {
         #expect(envelope.payload?.ada?.unreadCount == 2)
         #expect(envelope.payload?.conversations.totalUnreadCount == 3)
         #expect(envelope.payload?.conversations.activeRunCount == 1)
+    }
 
+    @Test func appliesRealtimeUnreadEvents() throws {
         let frameData = Data(#"""
         {
           "kind": "realtime.event",
@@ -125,10 +127,12 @@ struct PersonalAgentTests {
         state.applyRealtimeEvent(
             event,
             using: config,
-            adaConversationID: "ada-1",
-            viewedAda: nil,
-            viewedSession: nil,
-            suppressBanner: false
+            context: ConversationUnreadEventContext(
+                adaConversationID: "ada-1",
+                viewedAda: nil,
+                viewedSession: nil,
+                suppressBanner: false
+            )
         )
         #expect(state.conversationsTotal(using: config) == 4)
         #expect(state.itemsByConversation(using: config)["c-9"]?.unreadCount == 1)

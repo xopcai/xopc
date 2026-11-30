@@ -202,32 +202,7 @@ extension TaskConversationView {
         let allowed = detail.allowedCommands ?? []
         let primary = contextualPrimaryAction(detail, allowed: allowed)
         return HStack(spacing: 10) {
-            Button {
-                primary.action()
-            } label: {
-                HStack(spacing: 8) {
-                    if actionBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(mobileTheme.onAction)
-                    } else {
-                        Image(systemName: primary.systemImage)
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    Text(primary.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(mobileTheme.onAction)
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(mobileTheme.action, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(actionBusy)
-            .opacity(actionBusy ? 0.72 : 1)
-            .accessibilityIdentifier(primary.accessibilityID)
+            primaryActionButton(primary)
 
             if opensDetails, primary.accessibilityID != "task-detail-open-chat" {
                 dockIconButton(
@@ -263,6 +238,35 @@ extension TaskConversationView {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 10)
+    }
+
+    private func primaryActionButton(_ primary: PrimaryTaskAction) -> some View {
+        Button {
+            primary.action()
+        } label: {
+            HStack(spacing: 8) {
+                if actionBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(mobileTheme.onAction)
+                } else {
+                    Image(systemName: primary.systemImage)
+                        .font(.subheadline.weight(.semibold))
+                }
+                Text(primary.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(mobileTheme.onAction)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(mobileTheme.action, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(actionBusy)
+        .opacity(actionBusy ? 0.72 : 1)
+        .accessibilityIdentifier(primary.accessibilityID)
     }
 
     private func dockIconButton(
