@@ -8,7 +8,7 @@ import { DISCUSSION_AUDIO_MAX_BYTES, DISCUSSION_CHUNK_MAX_BYTES, DISCUSSION_MAX_
 import { resolveNoteMediaDir } from '../notes/paths.js';
 import type { NotesService } from '../notes/service.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
-import { forEachNormalizedAudioSegment } from '../voice/audio/normalize.js';
+import { forEachNormalizedAudioSegment, probeAudioDurationMs } from '../voice/audio/normalize.js';
 import { decodeWavToMonoFloat32 } from '../voice/audio/wav.js';
 
 import { pcmEpoch, probeMediaEpoch, type MediaEpoch, type RecordingTimeline } from './media-timeline.js';
@@ -143,12 +143,19 @@ export async function completeRecording(capture: DiscussionCapture, input: Discu
     }
     await file.sync();
   } finally { await file.close(); }
-    // Decode all media before accepting it, with bounded memory and duration.
+    // Prefer fast container/WAV header duration probe to avoid decoding the entire recording twice;
+    // fall back to bounded full-decode validation when metadata duration is missing or out of bounds.
     let durationMs = epochs?.reduce((total, epoch) => total + epoch.durationMs, 0) ?? 0;
     if (!epochs) {
-      await forEachNormalizedAudioSegment({ filePath: target, segmentSeconds: 30, maxDurationSeconds: DISCUSSION_MAX_SAVED_DURATION_MS / 1_000, signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]) }, async buffer => {
-        durationMs += decodeWavToMonoFloat32(buffer).durationSeconds * 1_000;
-      });
+      const decodeSignal = AbortSignal.any([signal, AbortSignal.timeout(180_000)]);
+      const probedMs = await probeAudioDurationMs(target, decodeSignal);
+      if (probedMs !== undefined && probedMs >= 1_000 && probedMs <= DISCUSSION_MAX_SAVED_DURATION_MS) {
+        durationMs = probedMs;
+      } else {
+        await forEachNormalizedAudioSegment({ filePath: target, segmentSeconds: 60, maxDurationSeconds: DISCUSSION_MAX_SAVED_DURATION_MS / 1_000, signal: decodeSignal }, async buffer => {
+          durationMs += decodeWavToMonoFloat32(buffer).durationSeconds * 1_000;
+        });
+      }
     }
     if (durationMs < 1_000) throw invalid('Recording must contain at least one second of audio');
     const latest = getDiscussionCapture(capture.id);

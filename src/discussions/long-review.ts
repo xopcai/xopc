@@ -55,7 +55,7 @@ export async function longRecordingReview(id: string, notes: NotesService, optio
   const duration = capture.durationMs ?? Math.max(0,...sourceSegments.map(s => s.endedAtMs));
   const run = getProcessingRun(id);
   const checkpoints = run && run.audio_sha256 === (capture.audioSha256 ?? null)
-    ? getSqliteDatabase().prepare('SELECT started_at_ms,ended_at_ms,result_json FROM discussion_transcription_checkpoints WHERE run_id=? ORDER BY started_at_ms').all(run.run_id) as { started_at_ms: number; ended_at_ms: number; result_json: string }[] : [];
+    ? getSqliteDatabase().prepare("SELECT started_at_ms,ended_at_ms,result_json FROM discussion_transcription_checkpoints WHERE run_id=? AND status='confirmed' ORDER BY started_at_ms").all(run.run_id) as { started_at_ms: number; ended_at_ms: number; result_json: string }[] : [];
   const scope = chapterScope(id);
   const chunks = getSqliteDatabase().prepare(`SELECT chapter_json FROM discussion_chapter_progress WHERE discussion_id=? AND source_sha256=? AND transcript_revision=? AND transcript_sha256=? ORDER BY position`)
     .all(id,scope.source,scope.revision,scope.transcript) as { chapter_json: string }[];

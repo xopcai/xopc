@@ -10,6 +10,12 @@ import { getNoteAgentContextRecord, upsertNoteAgentContextRecord } from '../stor
 import { extractDocumentText } from '../document-understanding/extract.js';
 import { describeImagesWithFallback } from '../agent/image/understanding/runtime.js';
 import { resolveImageModelConfigForTool } from '../agent/image/tool-model-config.js';
+import {
+  forEachNormalizedAudioSegment,
+  isMostlySilentPcm,
+  probeAudioDurationMs,
+} from '../voice/audio/normalize.js';
+import { decodeWavToMonoFloat32 } from '../voice/audio/wav.js';
 import { isSTTAvailable, mergeSttConfigFromAppConfig, transcribe } from '../voice/stt/index.js';
 import type { Note, NoteAttachment, SnapshotTrigger } from './types.js';
 
@@ -109,10 +115,62 @@ async function ensureMediaTranscript(params: {
 
   const sttConfig = mergeSttConfigFromAppConfig(params.config?.tools?.media?.audio, params.config?.tools?.media);
   if (!isSTTAvailable(sttConfig)) return undefined;
-  const buffer = await readAttachmentBuffer(params.notesService, params.note.id, params.att);
-  if (!buffer) return undefined;
-  const result = await transcribe(buffer, sttConfig);
-  const transcript = result.text?.trim();
+  const located = await params.notesService.getAttachmentPath(params.note.id, params.att.id);
+  if (!located) return undefined;
+
+  const probedDurationMs = await probeAudioDurationMs(located.filePath).catch(() => undefined);
+  const needsChunking = (probedDurationMs !== undefined && probedDurationMs > 75_000)
+    || (params.att.size > 2 * 1024 * 1024);
+
+  let transcript = '';
+  if (needsChunking) {
+    const pieces = new Map<number, string>();
+    const inFlight = new Set<Promise<void>>();
+    const maxConcurrency = 4;
+    let firstError: unknown;
+    try {
+      await forEachNormalizedAudioSegment(
+        { filePath: located.filePath, segmentSeconds: 75, mergeShortTailSeconds: 20, maxDurationSeconds: 120 * 60 },
+        async (chunkBuffer, index) => {
+          if (firstError) throw firstError;
+          const decoded = decodeWavToMonoFloat32(chunkBuffer);
+          if (isMostlySilentPcm(decoded.samples)) return;
+          while (inFlight.size >= maxConcurrency) {
+            await Promise.race(inFlight);
+            if (firstError) throw firstError;
+          }
+          const task = transcribe(chunkBuffer, sttConfig, {
+            mime: 'audio/wav',
+            fileName: `note-media-${index}.wav`,
+          }).then((res) => {
+            const text = res.text?.trim();
+            if (text) pieces.set(index, text);
+          }).catch((err) => {
+            firstError ??= err;
+          }).finally(() => {
+            inFlight.delete(task);
+          });
+          inFlight.add(task);
+        },
+      );
+      while (inFlight.size > 0) await Promise.race(inFlight);
+      if (firstError && pieces.size === 0) throw firstError;
+      transcript = [...pieces.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, text]) => text)
+        .join('\n')
+        .trim();
+    } catch {
+      const buffer = await readFile(located.filePath).catch(() => null);
+      if (!buffer) return undefined;
+      transcript = (await transcribe(buffer, sttConfig)).text?.trim() ?? '';
+    }
+  } else {
+    const buffer = await readFile(located.filePath).catch(() => null);
+    if (!buffer) return undefined;
+    transcript = (await transcribe(buffer, sttConfig)).text?.trim() ?? '';
+  }
+
   if (!transcript) return undefined;
   const attachments = (params.note.attachments ?? []).map((item) =>
     item.id === params.att.id ? { ...item, transcript } : item,

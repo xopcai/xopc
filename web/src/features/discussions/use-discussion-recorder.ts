@@ -49,6 +49,19 @@ function cancelLiveSegmenter(segmenter: LivePcmSegmenter | null): void {
   try { segmenter?.cancel(); } catch { /* Live capture teardown must never block original audio. */ }
 }
 
+function flushLiveSegmenter(segmenter: LivePcmSegmenter | null, allowFlush: boolean): number {
+  if (!segmenter) return -1;
+  try {
+    if (allowFlush && typeof segmenter.flushTailAndCancel === 'function') {
+      return segmenter.flushTailAndCancel();
+    }
+    segmenter.cancel();
+    return typeof segmenter.lastSequence === 'number' ? segmenter.lastSequence : -1;
+  } catch {
+    return -1;
+  }
+}
+
 export function useDiscussionRecorder() {
   const recordingLease = useRef<(() => void) | null>(null);
   const releaseRecordingLease = () => { recordingLease.current?.(); recordingLease.current = null; };
@@ -68,10 +81,12 @@ export function useDiscussionRecorder() {
   const recorderStoppedRef = useRef<Promise<void>>(Promise.resolve());
   const segmenterRef = useRef<LivePcmSegmenter | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const acquiredStreamsRef = useRef<{ stream: MediaStream; micStream?: MediaStream; systemStream?: MediaStream } | null>(null);
   const audioCleanupRef = useRef<(() => void) | null>(null);
   const [audioMode, setAudioMode] = useState<DiscussionAudioCaptureMode>('microphone');
   const draftRef = useRef<DiscussionDraft | null>(null);
   const chunkIndexRef = useRef(0);
+  const lastEmittedSequenceRef = useRef(-1);
   const clockRef = useRef(new CaptureClock());
   const persistQueueRef = useRef(Promise.resolve());
   const pendingBytesRef = useRef(0);
@@ -131,6 +146,7 @@ export function useDiscussionRecorder() {
     audioCleanupRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    acquiredStreamsRef.current = null;
     recorderRef.current = null;
   }, []);
 
@@ -225,8 +241,9 @@ export function useDiscussionRecorder() {
     setElapsedMs(clockRef.current.elapsedMs);
     const segmenter = segmenterRef.current;
     segmenterRef.current = null;
-    // Original audio must stop and reach durable storage independently of live STT.
-    cancelLiveSegmenter(segmenter);
+    // Synchronously flush buffered live speech tail and cancel live capture so original
+    // audio always reaches durable storage immediately without waiting on AudioContext teardown.
+    const flushedLastSequence = flushLiveSegmenter(segmenter, !storageErrorRef.current && !interruptedRef.current);
     let stopError: Error | undefined;
     try {
       if (recorder) {
@@ -251,8 +268,11 @@ export function useDiscussionRecorder() {
     await persistQueueRef.current;
     const current = draftRef.current;
     if (!current) return null;
+    const finalLastSequence = Math.max(flushedLastSequence, lastEmittedSequenceRef.current);
     const stopped: DiscussionDraft = {
-      ...current, state: 'stopped', lastSequence: -1,
+      ...current, state: 'stopped',
+      lastSequence: finalLastSequence,
+      nextLiveSequence: finalLastSequence >= 0 ? finalLastSequence + 1 : current.nextLiveSequence,
       // Persisted chunk metadata is the recovery boundary, never the UI clock.
       durationMs: current.durationMs, updatedAt: Date.now(), endedAt: Date.now(),
       saveOutcome: storageErrorRef.current || stopError || !current.chunkCount ? 'incomplete' : interruptedRef.current ? 'interrupted' : 'complete',
@@ -342,6 +362,11 @@ export function useDiscussionRecorder() {
       if (generation !== captureGeneration.current) { acquired.cleanup(); releaseMicrophoneLease(microphoneOwner.current); releaseRecordingLease(); return null; }
       audioCleanupRef.current = acquired.cleanup;
       streamRef.current = stream;
+      acquiredStreamsRef.current = {
+        stream,
+        ...(acquired.micStream ? { micStream: acquired.micStream } : {}),
+        ...(acquired.systemStream ? { systemStream: acquired.systemStream } : {}),
+      };
       setAudioMode(acquired.mode);
       const selectedMimeType = pickAudioMimeType();
       const recorder = selectedMimeType
@@ -355,6 +380,11 @@ export function useDiscussionRecorder() {
         epochs[epochs.length - 1] = { ...epochs[epochs.length - 1], savedThroughMs: previous.mediaCoverage?.committedChunkCount === previous.chunkCount ? previous.mediaCoverage.verifiedThroughMs : undefined };
         epochs.push({ firstChunk: previous.chunkCount, mimeType, startedAt: now, previousEndedAt: previous.endedAt ?? previous.updatedAt });
       }
+      const initialLiveSequence = previous
+        ? (previous.nextLiveSequence ?? (previous.lastSequence >= 0 ? previous.lastSequence + 1 : 0))
+        : 0;
+      const timelineOffsetMs = previous?.durationMs ?? 0;
+      lastEmittedSequenceRef.current = initialLiveSequence - 1;
       const nextDraft: DiscussionDraft = {
         id: previous?.id ?? crypto.randomUUID(),
         ...previous,
@@ -370,7 +400,8 @@ export function useDiscussionRecorder() {
         updatedAt: now,
         durationMs: previous?.durationMs ?? 0,
         chunkCount: previous?.chunkCount ?? 0,
-        lastSequence: -1,
+        lastSequence: previous?.lastSequence ?? -1,
+        nextLiveSequence: initialLiveSequence,
         state: 'recording',
       };
       if (!recordingLease.current) recordingLease.current = await acquireRecordingLease(nextDraft.id);
@@ -424,18 +455,18 @@ export function useDiscussionRecorder() {
       recorder.start(5_000);
       let lastLevelAt = -Infinity;
       void LivePcmSegmenter.start(stream, (segment) => {
-        if (previous) return; // Rebuild resumed text from sealed source; never overwrite prior live sequence IDs.
+        lastEmittedSequenceRef.current = Math.max(lastEmittedSequenceRef.current, segment.sequence);
         return input.onLiveSegment(nextDraft.id, segment);
       }, level => {
         if (generation !== captureGeneration.current || recorder.state !== 'recording') return;
         lastAudioAtRef.current = performance.now();
         setPhase(current => current === 'waiting_for_audio' ? 'recording' : current);
         if (performance.now() - lastLevelAt >= 200) { lastLevelAt = performance.now(); setInputLevel(level); }
-      })
+      }, { initialSequence: initialLiveSequence, timelineOffsetMs })
         .then((segmenter) => {
           if (generation !== captureGeneration.current || recorder.state === 'inactive') { cancelLiveSegmenter(segmenter); return; }
           segmenterRef.current = segmenter;
-          setLiveTranscriptionAvailable(!previous);
+          setLiveTranscriptionAvailable(true);
         }).catch(() => setLiveTranscriptionAvailable(false));
       setDraft(nextDraft);
       setElapsedMs(nextDraft.durationMs);
@@ -574,6 +605,8 @@ export function useDiscussionRecorder() {
     setPhase('idle');
   }, []);
 
+  const getActiveStreams = useCallback(() => acquiredStreamsRef.current, []);
+
   return {
     phase,
     draft,
@@ -583,6 +616,7 @@ export function useDiscussionRecorder() {
     liveTranscriptionAvailable,
     inputLevel,
     audioMode,
+    getActiveStreams,
     mark, markerMessage, markerError,
     start,
     pause,

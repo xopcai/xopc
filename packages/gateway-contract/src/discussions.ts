@@ -5,6 +5,8 @@ export const DISCUSSION_MAX_SAVED_DURATION_MS = DISCUSSION_MAX_DURATION_MS + 5_0
 export const DISCUSSION_AUDIO_MAX_BYTES = 1024 * 1024 * 1024;
 export const DISCUSSION_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 export const DISCUSSION_SEGMENT_MAX_BYTES = 2 * 1024 * 1024;
+export const DISCUSSION_MAX_SEGMENT_SEQUENCE = 50_000;
+export type DiscussionAudioTrack = 'mix' | 'mic' | 'system';
 export interface DiscussionRecordingPreflight {
   available: boolean;
   platform: string;
@@ -18,6 +20,9 @@ export interface DiscussionRecordingManifest {
   containerMode?: 'independent_wav';
   events?: { recordedAt: number; kind: string; savedMs: number }[];
   epochs?: { firstChunk: number; mimeType: string; startedAt: number; previousEndedAt?: number }[];
+  liveCoverageMs?: number;
+  deferredGaps?: Array<{ startedAtMs: number; endedAtMs: number }>;
+  dualTrack?: boolean;
 }
 export interface DiscussionRecordingJob {
   id: string;
@@ -103,6 +108,7 @@ export type DiscussionRetryMode = 'resume' | 'from_audio';
 export interface DiscussionProcessingProgress {
   fromAudio: boolean;
   completedChunks: number;
+  failedChunks?: number;
   transcribedMs: number;
   attemptCount: number;
   maxAttempts: number;
@@ -156,6 +162,8 @@ export interface DiscussionTranscriptSegment {
   provider?: string;
   confidence?: number;
   speakerLabel?: string;
+  track?: DiscussionAudioTrack;
+  isGapPlaceholder?: boolean;
   revision: number;
   correctedByUser: boolean;
   correctedAt?: number;
