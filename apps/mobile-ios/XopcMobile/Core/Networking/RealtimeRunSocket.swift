@@ -234,10 +234,28 @@ struct RealtimeServerFrame: Decodable {
     var runEvent: RunStreamEvent? {
         guard kind == "realtime.event", let name = payload.event, let sequence = payload.seq else { return nil }
         let body = payload.data?.payload
+        let sessionUnread: SessionUnreadEvent? = if name == "session.unread.updated", let d = payload.data,
+            let domain = d.domain, let reason = d.reason
+        {
+            SessionUnreadEvent(
+                conversationId: d.conversationId ?? "",
+                domain: domain,
+                transcriptId: d.transcriptId ?? "",
+                lastSeq: d.lastSeq ?? 0,
+                unreadCount: d.unreadCount ?? 0,
+                totalDomainUnread: d.totalDomainUnread ?? 0,
+                unreadConversationCount: d.unreadConversationCount ?? 0,
+                preview: d.preview,
+                reason: reason
+            )
+        } else {
+            nil
+        }
         return RunStreamEvent(
             name: name, sequence: sequence, messageId: body?.messageId, delta: body?.delta,
-            offset: body?.offset, status: body?.status, errorMessage: body?.message,
-            toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation
+            offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.message,
+            toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation,
+            conversationId: payload.data?.conversationId, sessionUnread: sessionUnread
         )
     }
 }
@@ -254,6 +272,15 @@ struct RealtimeRunEnvelope: Decodable {
     let type: String?
     let payload: RealtimeRunPayload?
     let conversationId: String?
+    let domain: String?
+    let transcriptId: String?
+    let lastSeq: Int?
+    let unreadCount: Int?
+    let totalDomainUnread: Int?
+    let unreadConversationCount: Int?
+    let preview: ConversationUnreadPreview?
+    let reason: String?
+    let status: String?
 }
 
 struct RealtimeRunPayload: Decodable {
@@ -302,6 +329,23 @@ extension GatewayClient {
         }
     }
 
+    func streamSessionUnreadUpdates() -> AsyncThrowingStream<RunStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                let host = await DeviceEndpointPool.shared.host(for: self)
+                do {
+                    try await Self.followSessionUpdates(on: host, into: continuation)
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     private static func followRun(_ runID: String, on host: DeviceEndpointHost, into continuation: DeviceRunSubscriptions.Continuation) async throws {
         var sequence = 0
         var failedGeneration: Int?
@@ -339,6 +383,24 @@ extension GatewayClient {
             let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
             do {
                 for try await event in try await host.subscribeToTaskResults(conversationID: conversationID) {
+                    guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
+                }
+                return
+            } catch where error is DeviceRunStreamError || error is URLError || (error as? GatewayClientError) == .transport {
+                failedGeneration = connectedGeneration
+            }
+        }
+    }
+
+    private static func followSessionUpdates(
+        on host: DeviceEndpointHost,
+        into continuation: DeviceRunSubscriptions.Continuation
+    ) async throws {
+        var failedGeneration: Int?
+        while !Task.isCancelled {
+            let (_, connectedGeneration) = try await host.awaitConnectedOrigin(afterGeneration: failedGeneration)
+            do {
+                for try await event in try await host.subscribeToSessionUpdates() {
                     guard !Task.isCancelled, case .enqueued = continuation.yield(event) else { return }
                 }
                 return

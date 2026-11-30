@@ -9,6 +9,8 @@ struct RunStreamEvent: Equatable, Sendable {
     let toolName: String?
     let stage: String?
     var presentation: String?
+    var conversationId: String?
+    var sessionUnread: SessionUnreadEvent?
 
     var isTerminal: Bool {
         name == "run_end" || name == "error"

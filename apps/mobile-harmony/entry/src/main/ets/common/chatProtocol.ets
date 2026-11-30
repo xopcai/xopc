@@ -1,6 +1,7 @@
 import type { XopcHistory, XopcChatRow, XopcContentBlock, XopcContextRef, XopcChatTool, XopcChatBlock, XopcHistoryMedia } from '../model/chat';
 import { chatMedia, chatOutcome, chatReview, chatAttachments, chatHistoryAudio, refreshChatRow } from './chatRichContent';
 import { stripUserMessageForDisplay } from './chatDisplay';
+import { parseChatTimestamp } from './chatTime';
 
 function toolText(name: string, input?: Object, result?: Object): string {
   return name + (input !== undefined ? '\n' + JSON.stringify(input).slice(0, 6000) : '')
@@ -109,7 +110,8 @@ export function historyRows(history: XopcHistory, page: string = 'latest'): Xopc
     if (text || thinking || tools || blocks.length || outcome || message.deliveries?.length || message.generatedMediaIds?.length || media.length || refs.length || message.role === 'tool' || message.role === 'toolResult') {
       const row: XopcChatRow = { id: rowId, role: message.role === 'user-with-attachments' ? 'user' : message.role,
         text: text.trim(), thinking: thinking.trim(), tools: tools.trim(), media, blocks, outcome, turnId: message.turnId, deliveries: message.deliveries,
-        generatedMediaIds: message.generatedMediaIds, transcriptEntryId: message.transcriptEntryId, agentReaction: reaction };
+        generatedMediaIds: message.generatedMediaIds, transcriptEntryId: message.transcriptEntryId, agentReaction: reaction,
+        timestampMs: parseChatTimestamp(message.timestamp) };
       if (row.role === 'assistant') {
         blocks.forEach((block: XopcChatBlock): void => { if (block.kind === 'text' && !block.presentation) block.presentation = calls.length ? 'narration' : 'answer'; });
         refreshChatRow(row);

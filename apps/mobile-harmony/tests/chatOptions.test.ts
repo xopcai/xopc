@@ -81,4 +81,33 @@ describe('chat options and preparation', () => {
     await vi.advanceTimersByTimeAsync(15000); expect(mock.inputState).toHaveBeenCalledOnce(); model.pause(); mock.inputState.mockClear();
     await vi.advanceTimersByTimeAsync(30000); expect(mock.inputState).not.toHaveBeenCalled(); model.dispose();
   });
+  it('falls back to catalog default when agent config is blank or fails, and tolerates agents failure', async () => {
+    mock.agents.mockRejectedValueOnce(new Error('agents down'));
+    mock.models.mockResolvedValueOnce({ defaultId: 'anthropic/claude-sonnet-4-6', models: [{ id: 'anthropic/claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }] });
+    mock.config.mockRejectedValueOnce(new Error('config down'));
+    const model = new XopcChatOptionsViewModel();
+    await model.load('one', 'main');
+    expect(model.modelId).toBe('anthropic/claude-sonnet-4-6');
+    expect(model.modelName('zh')).toBe('Claude Sonnet 4.6');
+    expect(model.error).toBe('config down');
+
+    mock.agents.mockResolvedValueOnce({ agents: [{ id: 'main', name: 'Main' }], defaultId: 'main' });
+    mock.models.mockResolvedValueOnce({ defaultId: 'anthropic/claude-sonnet-4-6', models: [{ id: 'anthropic/claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }] });
+    mock.config.mockResolvedValueOnce({ model: '   ', configVersion: 2 });
+    const reload = model.load('one', 'main');
+    expect(model.modelId).toBe('anthropic/claude-sonnet-4-6');
+    await reload;
+    expect(model.modelId).toBe('anthropic/claude-sonnet-4-6');
+    expect(model.error).toBe('');
+    model.dispose();
+  });
+  it('matches bare model IDs without provider prefix', async () => {
+    mock.models.mockResolvedValueOnce({ models: [{ id: 'anthropic/claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }] });
+    mock.config.mockResolvedValueOnce({ model: 'claude-sonnet-4-6' });
+    const model = new XopcChatOptionsViewModel();
+    await model.load('one', 'main');
+    expect(model.selectedModel()?.id).toBe('anthropic/claude-sonnet-4-6');
+    expect(model.modelName('zh')).toBe('Claude Sonnet 4.6');
+    model.dispose();
+  });
 });

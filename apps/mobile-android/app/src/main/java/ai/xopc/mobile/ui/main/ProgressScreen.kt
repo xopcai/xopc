@@ -15,15 +15,22 @@ import ai.xopc.mobile.gateway.ProgressHomeAction
 import ai.xopc.mobile.gateway.ProgressTask
 import ai.xopc.mobile.gateway.ProgressProject
 import ai.xopc.mobile.gateway.ProgressProjectSession
+import ai.xopc.mobile.gateway.TaskDeliverableItem
+import ai.xopc.mobile.gateway.TaskEvidenceItem
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -1127,7 +1134,8 @@ internal fun TaskOverviewBody(
   projects: List<ProgressProject> = emptyList(),
   onOpenStatus: (() -> Unit)? = null,
 ) {
-  val hasResult = task.latestResult.isNotBlank() || task.remainingWork.isNotEmpty()
+  val hasResult = task.latestResult.isNotBlank() || task.remainingWork.isNotEmpty() ||
+    task.deliverables.isNotEmpty() || task.evidence.isNotEmpty()
   val hasAttention = task.attention.isNotEmpty()
   val hasCriteria = task.criteria.isNotEmpty()
   val primaryText = task.objective.ifBlank { task.body }.trim()
@@ -1135,6 +1143,8 @@ internal fun TaskOverviewBody(
   val goalDominates = !hasResult && !hasAttention && !hasCriteria
   var goalExpanded by rememberSaveable(task.id) { mutableStateOf(goalDominates) }
   var detailsExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
+  var showAllEvidence by rememberSaveable(task.id) { mutableStateOf(false) }
+  val uriHandler = LocalUriHandler.current
   val projectName = task.projectId?.let { id -> projects.firstOrNull { it.id == id }?.name }
   val reasonText = task.presentationReason?.trim()?.takeIf { reason ->
     reason.isNotEmpty() && task.attention.none { it.trim() == reason }
@@ -1146,10 +1156,13 @@ internal fun TaskOverviewBody(
     else -> MaterialTheme.colorScheme.onSurfaceVariant
   }
 
-  Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+  Card(
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+  ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Surface(
-        shape = MaterialTheme.shapes.small,
+        shape = CircleShape,
         color = statusTint.copy(alpha = 0.14f),
         onClick = { onOpenStatus?.invoke() },
         enabled = !busy && onOpenStatus != null,
@@ -1179,55 +1192,119 @@ internal fun TaskOverviewBody(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
-      task.signoffResultId?.let { resultId ->
-        Button(
-          onClick = { onCommand("signoff:$resultId") },
-          enabled = !busy,
-          modifier = Modifier.fillMaxWidth().testTag("progress-task-signoff"),
-        ) {
-          Text(stringResource(R.string.progress_task_signoff))
-        }
-      }
     }
   }
 
   if (hasAttention) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f))) {
-      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.42f)),
+    ) {
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
           stringResource(R.string.task_chat_attention),
           style = MaterialTheme.typography.labelLarge,
           color = MaterialTheme.colorScheme.onErrorContainer,
         )
         task.attention.forEach { item ->
-          Text(item, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+          MarkdownContent(item, modifier = Modifier.fillMaxWidth())
         }
       }
     }
   }
 
   if (hasResult) {
-    Card {
-      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(stringResource(R.string.progress_latest_result), style = MaterialTheme.typography.labelLarge)
-        if (task.latestResult.isNotBlank()) MarkdownContent(task.latestResult)
-        task.remainingWork.forEach { work ->
-          Text("• $work", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (task.latestResult.isNotBlank()) {
+          MarkdownContent(task.latestResult, modifier = Modifier.fillMaxWidth())
+        }
+        if (task.deliverables.isNotEmpty()) {
+          Text(
+            stringResource(R.string.progress_deliverables),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            task.deliverables.forEach { deliverable ->
+              TaskDeliverableRow(deliverable) { url -> runCatching { uriHandler.openUri(url) } }
+            }
+          }
+        }
+        if (task.evidence.isNotEmpty()) {
+          val visibleEvidence = if (showAllEvidence) task.evidence else task.evidence.take(3)
+          Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              stringResource(R.string.progress_evidence),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+              Text(
+                task.evidence.size.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              )
+            }
+          }
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            visibleEvidence.forEach { item ->
+              TaskEvidenceCard(item) { url -> runCatching { uriHandler.openUri(url) } }
+            }
+          }
+          if (task.evidence.size > 3) {
+            TextButton(
+              onClick = { showAllEvidence = !showAllEvidence },
+              contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+              Text(
+                if (showAllEvidence) stringResource(R.string.progress_evidence_less)
+                else stringResource(R.string.progress_evidence_more, task.evidence.size - 3),
+                style = MaterialTheme.typography.labelMedium,
+              )
+            }
+          }
+        }
+        if (task.remainingWork.isNotEmpty()) {
+          Text(
+            stringResource(R.string.progress_remaining_work),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          MarkdownContent(
+            task.remainingWork.joinToString("\n") { "- $it" },
+            modifier = Modifier.fillMaxWidth(),
+          )
         }
       }
     }
   }
 
   if (hasCriteria) {
-    Card {
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
       Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
           Text(stringResource(R.string.progress_acceptance_criteria), style = MaterialTheme.typography.labelLarge)
-          Text(
-            stringResource(R.string.progress_criteria_passed, task.criteria.count { it.status == "passed" }, task.criteria.size),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+            Text(
+              stringResource(R.string.progress_criteria_passed, task.criteria.count { it.status == "passed" }, task.criteria.size),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
         }
         task.criteria.forEachIndexed { index, criterion ->
           Row(Modifier.fillMaxWidth().testTag("task-criterion-$index"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1254,7 +1331,10 @@ internal fun TaskOverviewBody(
   }
 
   if (primaryText.isNotEmpty() || task.expectedOutputs.isNotEmpty()) {
-    Card {
+    Card(
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
       Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (goalDominates) {
           Text(stringResource(R.string.progress_description), style = MaterialTheme.typography.labelLarge)
@@ -1276,16 +1356,20 @@ internal fun TaskOverviewBody(
           }
           if (task.expectedOutputs.isNotEmpty()) {
             Text(stringResource(R.string.task_chat_outputs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            task.expectedOutputs.forEach { output ->
-              Text("• $output", style = MaterialTheme.typography.bodyMedium)
-            }
+            MarkdownContent(
+              task.expectedOutputs.joinToString("\n") { "- $it" },
+              modifier = Modifier.fillMaxWidth(),
+            )
           }
         }
       }
     }
   }
 
-  Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+  Card(
+    shape = RoundedCornerShape(18.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+  ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       TextButton(
         onClick = { detailsExpanded = !detailsExpanded },
@@ -1298,7 +1382,7 @@ internal fun TaskOverviewBody(
         }
       }
       if (detailsExpanded) {
-        extraBody?.let { MarkdownContent(it) }
+        extraBody?.let { MarkdownContent(it, modifier = Modifier.fillMaxWidth()) }
         projectName?.let { Text(stringResource(R.string.progress_task_project, it), style = MaterialTheme.typography.bodySmall) }
         task.priority?.let { Text(stringResource(R.string.progress_task_priority, taskPriorityLabel(it)), style = MaterialTheme.typography.bodySmall) }
         task.dueAt?.let {
@@ -1334,6 +1418,308 @@ internal fun TaskOverviewBody(
   }
 }
 
+@Composable
+private fun TaskDeliverableRow(item: TaskDeliverableItem, onOpenUrl: (String) -> Unit) {
+  val externalUri = item.uri?.takeIf {
+    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+  }
+  val isExternal = externalUri != null
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    onClick = { externalUri?.let(onOpenUrl) },
+    enabled = isExternal,
+  ) {
+    Row(
+      Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.size(32.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            painterResource(if (isExternal) R.drawable.action_link else R.drawable.material_description),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          item.title,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (!item.uri.isNullOrBlank() && item.uri != item.title) {
+          Text(
+            item.uri,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      if (isExternal) {
+        Icon(
+          painterResource(R.drawable.action_chevron_right),
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(16.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun TaskEvidenceCard(item: TaskEvidenceItem, onOpenUrl: (String) -> Unit) {
+  val verified = item.strength == "verified"
+  val externalUri = item.uri?.takeIf {
+    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+  }
+  val isExternal = externalUri != null
+  val iconRes = when (item.kind) {
+    "artifact" -> R.drawable.material_description
+    "test" -> R.drawable.action_check_circle
+    "source" -> R.drawable.action_link
+    else -> R.drawable.action_lightbulb
+  }
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+  ) {
+    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          painterResource(iconRes),
+          contentDescription = null,
+          tint = if (verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(16.dp),
+        )
+        val titleText = item.title.ifBlank { item.uri.orEmpty() }
+        if (externalUri != null) {
+          TextButton(
+            onClick = { onOpenUrl(externalUri) },
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Text(
+              titleText,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Medium,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
+        } else {
+          Text(
+            titleText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Surface(
+          shape = CircleShape,
+          color = if (verified) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+          Text(
+            stringResource(if (verified) R.string.progress_evidence_verified else R.string.progress_evidence_observed),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (verified) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+      }
+      if (item.summary.isNotBlank()) {
+        MarkdownContent(item.summary, modifier = Modifier.fillMaxWidth())
+      }
+      if (!isExternal && !item.uri.isNullOrBlank() && item.uri != item.title) {
+        Text(
+          item.uri,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+internal fun TaskActionDock(
+  task: ProgressTask,
+  busy: Boolean,
+  chatBusy: Boolean = false,
+  onCommand: (String) -> Unit,
+  onOpenStatus: () -> Unit,
+  onEdit: () -> Unit,
+  onOpenTaskChat: ((String) -> Unit)? = null,
+  statusTag: String,
+  editTag: String,
+  chatTag: String? = null,
+  floating: Boolean = false,
+) {
+  val signoffId = task.signoffResultId
+  val canResume = task.pausedWaitId != null && "resolve_wait" in task.allowedCommands
+  val primaryIsSignoff = signoffId != null
+  val primaryIsResume = !primaryIsSignoff && canResume
+  val primaryIsChat = !primaryIsSignoff && !primaryIsResume && onOpenTaskChat != null
+  val primaryIsStatus = !primaryIsSignoff && !primaryIsResume && onOpenTaskChat == null
+
+  val primaryLabel = when {
+    primaryIsSignoff -> stringResource(R.string.progress_task_signoff)
+    primaryIsResume -> stringResource(R.string.task_resume)
+    primaryIsChat -> stringResource(R.string.progress_task_chat_short)
+    else -> stringResource(R.string.progress_adjust_status)
+  }
+  val primaryIcon = when {
+    primaryIsSignoff -> R.drawable.action_check_circle
+    primaryIsResume -> R.drawable.action_bolt
+    primaryIsChat -> R.drawable.tab_conversations
+    else -> R.drawable.settings_sliders
+  }
+  val primaryTag = when {
+    primaryIsSignoff -> "progress-task-signoff"
+    primaryIsResume -> "progress-task-resume"
+    primaryIsChat -> chatTag ?: "progress-task-chat"
+    else -> statusTag
+  }
+  val primaryEnabled = when {
+    primaryIsChat -> !busy && !chatBusy
+    else -> !busy
+  }
+  val primaryOnClick: () -> Unit = when {
+    primaryIsSignoff -> { { onCommand("signoff:$signoffId") } }
+    primaryIsResume -> { { onCommand("resume_task") } }
+    primaryIsChat -> { { onOpenTaskChat(task.id) } }
+    else -> onOpenStatus
+  }
+
+  val dockRow: @Composable () -> Unit = {
+    Row(
+      Modifier.fillMaxWidth().padding(horizontal = if (floating) 10.dp else 16.dp, vertical = if (floating) 10.dp else 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Button(
+        onClick = primaryOnClick,
+        enabled = primaryEnabled,
+        shape = CircleShape,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+        modifier = Modifier.weight(1f).height(48.dp).testTag(primaryTag),
+      ) {
+        Icon(
+          painterResource(primaryIcon),
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+          primaryLabel,
+          style = MaterialTheme.typography.labelLarge,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+
+      if (onOpenTaskChat != null && !primaryIsChat && chatTag != null) {
+        TaskDockIconButton(
+          iconRes = R.drawable.tab_conversations,
+          label = stringResource(R.string.progress_task_chat_short),
+          enabled = !busy && !chatBusy,
+          emphasized = true,
+          tag = chatTag,
+          onClick = { onOpenTaskChat(task.id) },
+        )
+      }
+
+      TaskDockIconButton(
+        iconRes = R.drawable.action_new_chat,
+        label = stringResource(R.string.progress_edit_task),
+        enabled = !busy && task.version > 0,
+        emphasized = false,
+        tag = editTag,
+        onClick = onEdit,
+      )
+
+      if (!primaryIsStatus) {
+        TaskDockIconButton(
+          iconRes = R.drawable.settings_sliders,
+          label = stringResource(R.string.progress_adjust_status),
+          enabled = !busy,
+          emphasized = false,
+          tag = statusTag,
+          onClick = onOpenStatus,
+        )
+      }
+    }
+  }
+
+  if (floating) {
+    Surface(
+      shape = RoundedCornerShape(32.dp),
+      color = MaterialTheme.colorScheme.surfaceContainer,
+      modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp),
+    ) {
+      dockRow()
+    }
+  } else {
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        dockRow()
+      }
+    }
+  }
+}
+
+@Composable
+private fun TaskDockIconButton(
+  iconRes: Int,
+  label: String,
+  enabled: Boolean,
+  emphasized: Boolean,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  val container = if (emphasized) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+  val contentTint = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    shape = CircleShape,
+    color = container,
+    modifier = Modifier.size(48.dp).semantics { contentDescription = label }.testTag(tag),
+  ) {
+    Box(contentAlignment = Alignment.Center) {
+      Icon(
+        painterResource(iconRes),
+        contentDescription = null,
+        tint = if (enabled) contentTint else contentTint.copy(alpha = 0.38f),
+        modifier = Modifier.size(20.dp),
+      )
+    }
+  }
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError: Boolean,
@@ -1357,17 +1743,21 @@ internal fun ProgressTaskDetail(task: ProgressTask, busy: Boolean, commandError:
   Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
     TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = projects, onOpenStatus = { statusOpen = true })
+    Spacer(Modifier.height(4.dp))
   }
-  Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    OutlinedButton(onClick = { statusOpen = true }, enabled = !busy,
-      modifier = Modifier.weight(1f).testTag("progress-task-status")) {
-      Text(stringResource(R.string.progress_adjust_status))
-    }
-    OutlinedButton(onClick = onEdit, enabled = !busy && task.version > 0,
-      modifier = Modifier.weight(1f).testTag("progress-task-edit")) { Text(stringResource(R.string.progress_edit_task)) }
-    Button(onClick = { onOpenTaskChat(task.id) }, enabled = !taskChatBusy && !busy,
-      modifier = Modifier.weight(1f).testTag("progress-task-chat")) { Text(stringResource(R.string.progress_task_chat_short)) }
-  }
+  TaskActionDock(
+    task = task,
+    busy = busy,
+    chatBusy = taskChatBusy,
+    onCommand = onCommand,
+    onOpenStatus = { statusOpen = true },
+    onEdit = onEdit,
+    onOpenTaskChat = onOpenTaskChat,
+    statusTag = "progress-task-status",
+    editTag = "progress-task-edit",
+    chatTag = "progress-task-chat",
+    floating = true,
+  )
   }
   if (statusOpen) XopcBottomSheet(XopcSheetPreset.Medium,
     onDismissRequest = { if (!busy) { statusOpen = false; onStatusDismiss() } }) {

@@ -497,4 +497,41 @@ extension ProductStateTests {
             agentID: "", defaultAgentID: "main", agent: nil, locale: locale
         ) == nil)
     }
+
+    @Test func sessionOptionFallsBackToCatalogDefaultWhenAgentConfigIsBlankOrFails() async {
+        let conversation = ConversationSelection.existing(id: "session", title: "Options", agentId: "main")
+        let options = AssistantOptionsState()
+        var gateway = GatewayStub()
+        gateway.modelCatalogOverride = ChatModelCatalog(
+            defaultId: "anthropic/claude-sonnet-4-6",
+            models: [
+                ChatModel(
+                    id: "anthropic/claude-sonnet-4-6",
+                    name: "Claude Sonnet 4.6",
+                    provider: "anthropic",
+                    reasoning: true,
+                    vision: true,
+                    thinking: nil
+                )
+            ]
+        )
+
+        gateway.agentConfigModel = "   "
+        await options.load(conversation, using: gateway)
+        #expect(options.selectedModelID == "anthropic/claude-sonnet-4-6")
+        #expect(options.selectedModel?.name == "Claude Sonnet 4.6")
+        #expect(options.failedOperation == nil)
+
+        let optionsOnConfigError = AssistantOptionsState()
+        gateway.agentConfigFails = true
+        await optionsOnConfigError.load(conversation, using: gateway)
+        #expect(optionsOnConfigError.selectedModelID == "anthropic/claude-sonnet-4-6")
+        #expect(optionsOnConfigError.failedOperation == .load)
+
+        let optionsBareModelID = AssistantOptionsState()
+        gateway.agentConfigFails = false
+        gateway.agentConfigModel = "claude-sonnet-4-6"
+        await optionsBareModelID.load(conversation, using: gateway)
+        #expect(optionsBareModelID.selectedModel?.id == "anthropic/claude-sonnet-4-6")
+    }
 }

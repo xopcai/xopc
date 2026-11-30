@@ -628,6 +628,15 @@
         <item quantity="one">%d unread message</item>
         <item quantity="other">%d unread messages</item>
     </plurals>
+    <plurals name="conversations_unread_messages">
+        <item quantity="one">%d unread message</item>
+        <item quantity="other">%d unread messages</item>
+    </plurals>
+    <string name="conversations_mark_read">Mark as read</string>
+    <string name="conversations_mark_all_read">Mark all read</string>
+    <string name="conversations_replying">Replying…</string>
+    <string name="conversations_active_run_desc">Replying in a conversation</string>
+    <string name="in_app_banner_fallback_body">New message received</string>
     <string name="personal_agent_description">A lasting conversation with your personal assistant.</string>
     <string name="personal_agent_create">Start conversation</string>
     <string name="personal_agent_open">Continue conversation</string>
@@ -955,6 +964,13 @@
     <string name="progress_task_signoff">Accept result</string>
     <string name="progress_task_mark_passed">Mark passed</string>
     <string name="progress_task_clear_review">Clear review</string>
+    <string name="progress_deliverables">Deliverables</string>
+    <string name="progress_evidence">Supporting evidence</string>
+    <string name="progress_evidence_verified">Verified</string>
+    <string name="progress_evidence_observed">Unverified</string>
+    <string name="progress_evidence_more">Show %1$d more</string>
+    <string name="progress_evidence_less">Show fewer</string>
+    <string name="progress_remaining_work">Remaining work</string>
     <string name="agent_personal_description">A personal AI that adapts to your preferences and coordinates your work.</string>
     <string name="agent_builtin_assistant_name">General assistant</string>
     <string name="agent_builtin_assistant_description">Answers general questions and helps with everyday work.</string>

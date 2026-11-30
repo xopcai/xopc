@@ -35,7 +35,11 @@ internal class ChatStreamBuffer {
 
   fun append(id: String, runId: String, visible: List<ConversationMessage>, delta: String,
     offset: Int?): Boolean {
-    val previous = pending[id] ?: Pending(visible.firstOrNull { it.id == id } ?: ConversationMessage(id, "assistant", "", runId, answerConfirmed = false))
+    val nowMs = maxOf(System.currentTimeMillis(), visible.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
+    val previous = pending[id] ?: Pending(
+      visible.firstOrNull { it.id == id }
+        ?: ConversationMessage(id, "assistant", "", runId, answerConfirmed = false, timestampMs = nowMs)
+    )
     val text = previous.text
     val received = offset ?: text.length
     if (received < 0 || received > text.length) return false
@@ -68,7 +72,8 @@ internal fun chatPresentationMessages(history: List<ConversationMessage>, live: 
       rows[rows.lastIndex] = previous.copy(id = part.id, renderId = previous.renderId,
         text = listOf(previous.text, part.text).filter(String::isNotBlank).joinToString("\n"),
         sourceIds = previous.sourceIds + part.sourceIds,
-        generatedMediaIds = (previous.generatedMediaIds + part.generatedMediaIds).distinct())
+        generatedMediaIds = (previous.generatedMediaIds + part.generatedMediaIds).distinct(),
+        timestampMs = previous.timestampMs ?: part.timestampMs)
     } else rows += part
   }
   return rows

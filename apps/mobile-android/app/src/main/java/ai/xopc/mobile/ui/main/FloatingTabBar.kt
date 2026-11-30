@@ -1,11 +1,14 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.InAppMessageBannerItem
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
+import ai.xopc.mobile.theme.themedCorners
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ColorScheme
@@ -26,7 +30,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -51,8 +59,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 internal val FLOATING_TAB_BAR_HEIGHT: Dp = 54.dp
 internal val FLOATING_TAB_BAR_TOP_PADDING: Dp = 2.dp
@@ -113,6 +123,8 @@ internal fun FloatingTabBar(
   personalAppearance: String,
   personalUnread: Int,
   personalActive: Boolean,
+  conversationsUnread: Int = 0,
+  conversationsActive: Boolean = false,
   workbenchAttention: Int,
   notesPendingRecording: Boolean,
   modifier: Modifier = Modifier,
@@ -187,18 +199,25 @@ internal fun FloatingTabBar(
           )
         }
 
+        val conversationsUnreadDesc = when {
+          conversationsUnread > 0 -> pluralStringResource(
+            R.plurals.conversations_unread_messages, conversationsUnread, conversationsUnread
+          )
+          conversationsActive -> stringResource(R.string.conversations_active_run_desc)
+          else -> null
+        }
         FloatingTabSlot(
           label = conversationsLabel,
           isSelected = selectedTab == MobileTab.Conversations,
           tag = "floating-tab-conversations",
-          badgeCount = 0,
+          badgeCount = conversationsUnread,
           badgeFill = scheme.primary,
           badgeTextColor = scheme.onPrimary,
-          badgeTag = null,
-          badgeContentDescription = null,
-          showDot = false,
-          dotColor = scheme.primary,
-          dotTag = null,
+          badgeTag = "floating-tab-conversations-badge",
+          badgeContentDescription = conversationsUnreadDesc,
+          showDot = conversationsActive && conversationsUnread == 0,
+          dotColor = chatColors.action,
+          dotTag = "floating-tab-conversations-active-dot",
           dotDescription = null,
           onClick = {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -389,6 +408,113 @@ private fun FloatingTabSlot(
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
       )
+    }
+  }
+}
+
+@Composable
+internal fun InAppMessageBanner(
+  banner: InAppMessageBannerItem,
+  personalAvatar: Bitmap?,
+  personalAppearance: String,
+  onClick: () -> Unit,
+  onDismiss: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+  var dragOffsetY by remember(banner.id) { mutableFloatStateOf(0f) }
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .statusBarsPadding()
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    Surface(
+      shape = themedCorners(20),
+      color = scheme.surface,
+      modifier = Modifier
+        .fillMaxWidth()
+        .widthIn(max = 420.dp)
+        .offset { IntOffset(0, dragOffsetY.roundToInt().coerceAtMost(0)) }
+        .pointerInput(banner.id) {
+          detectVerticalDragGestures(
+            onVerticalDrag = { _, dragAmount ->
+              dragOffsetY = (dragOffsetY + dragAmount).coerceAtMost(0f)
+            },
+            onDragEnd = {
+              if (dragOffsetY < -36f) onDismiss() else dragOffsetY = 0f
+            },
+            onDragCancel = { dragOffsetY = 0f },
+          )
+        }
+        .clip(themedCorners(20))
+        .clickable(onClick = onClick)
+        .testTag("in-app-message-banner"),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (banner.domain == "ada") {
+          PersonalAgentAvatar(
+            avatar = personalAvatar,
+            appearance = personalAppearance,
+            extent = 32.dp,
+            active = true,
+          )
+        } else {
+          Box(
+            modifier = Modifier
+              .size(32.dp)
+              .clip(CircleShape)
+              .background(scheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              painter = painterResource(R.drawable.tab_conversations),
+              contentDescription = null,
+              tint = scheme.primary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(
+            text = banner.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = banner.previewText.ifBlank { stringResource(R.string.in_app_banner_fallback_body) },
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        if (banner.unreadCount > 0) {
+          Text(
+            text = if (banner.unreadCount > 99) "99+" else banner.unreadCount.toString(),
+            color = scheme.onPrimary,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier
+              .background(scheme.primary, CircleShape)
+              .padding(horizontal = 6.dp, vertical = 2.dp),
+          )
+        }
+      }
     }
   }
 }

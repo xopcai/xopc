@@ -69,4 +69,72 @@ struct PersonalAgentTests {
         #expect(body?["quietStart"] as? Int == 0)
         #expect(body?["timezone"] as? String == "UTC")
     }
+
+    @Test func decodesUnreadSummaryAndAppliesRealtimeUnreadEvents() throws {
+        let summaryData = Data(#"""
+        {
+          "ok": true,
+          "payload": {
+            "ada": { "conversationId": "ada-1", "transcriptId": "tr-ada", "lastSeq": 10, "unreadCount": 2, "hasActiveRun": false },
+            "conversations": {
+              "totalUnreadCount": 3,
+              "unreadConversationCount": 2,
+              "activeRunCount": 1,
+              "byConversation": [
+                { "conversationId": "c-1", "transcriptId": "tr-1", "lastSeq": 8, "unreadCount": 2, "hasActiveRun": false },
+                { "conversationId": "c-2", "transcriptId": "tr-2", "lastSeq": 4, "unreadCount": 1, "hasActiveRun": true }
+              ]
+            }
+          }
+        }
+        """#.utf8)
+        let envelope = try JSONDecoder().decode(GatewayEnvelope<ConversationUnreadSummary>.self, from: summaryData)
+        #expect(envelope.isSuccessful)
+        #expect(envelope.payload?.ada?.unreadCount == 2)
+        #expect(envelope.payload?.conversations.totalUnreadCount == 3)
+        #expect(envelope.payload?.conversations.activeRunCount == 1)
+
+        let frameData = Data(#"""
+        {
+          "kind": "realtime.event",
+          "payload": {
+            "topic": "sessions",
+            "seq": 5,
+            "event": "session.unread.updated",
+            "data": {
+              "conversationId": "c-9",
+              "domain": "conversations",
+              "transcriptId": "tr-9",
+              "lastSeq": 14,
+              "unreadCount": 1,
+              "totalDomainUnread": 4,
+              "unreadConversationCount": 3,
+              "preview": { "title": "Launch", "text": "Build succeeded" },
+              "reason": "assistant_reply"
+            }
+          }
+        }
+        """#.utf8)
+        let frame = try JSONDecoder().decode(RealtimeServerFrame.self, from: frameData)
+        let event = try #require(frame.runEvent)
+        #expect(event.sessionUnread?.domain == "conversations")
+        #expect(event.sessionUnread?.totalDomainUnread == 4)
+
+        let state = ConversationUnreadState()
+        let config = GatewayConfiguration.local
+        state.applyRealtimeEvent(
+            event,
+            using: config,
+            adaConversationID: "ada-1",
+            viewedAda: nil,
+            viewedSession: nil,
+            suppressBanner: false
+        )
+        #expect(state.conversationsTotal(using: config) == 4)
+        #expect(state.itemsByConversation(using: config)["c-9"]?.unreadCount == 1)
+        #expect(state.activeBanner?.conversationID == "c-9")
+        #expect(state.activeBanner?.previewText == "Build succeeded")
+        state.dismissBanner()
+        #expect(state.activeBanner == nil)
+    }
 }

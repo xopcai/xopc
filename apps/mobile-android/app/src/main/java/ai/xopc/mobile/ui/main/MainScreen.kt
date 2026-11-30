@@ -25,6 +25,7 @@ import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.widget.Toast
 import java.net.URI
 import ai.xopc.mobile.R
@@ -130,6 +131,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -450,6 +452,10 @@ internal fun MainScreen(
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
   onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
+  onUpdateUnreadViewingContext: (String?, String?, String?, String?, Boolean) -> Unit = { _, _, _, _, _ -> },
+  onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
+  onMarkAllConversationsRead: () -> Unit = {},
+  onDismissInAppMessageBanner: () -> Unit = {},
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
@@ -820,6 +826,10 @@ internal fun MainScreen(
     onRefreshConversations = onRefreshConversations,
     onRefreshRecentConversations = onRefreshRecentConversations,
     onRefreshPersonalUnread = onRefreshPersonalUnread,
+    onUpdateUnreadViewingContext = onUpdateUnreadViewingContext,
+    onMarkConversationRead = onMarkConversationRead,
+    onMarkAllConversationsRead = onMarkAllConversationsRead,
+    onDismissInAppMessageBanner = onDismissInAppMessageBanner,
     onLoadMoreRecentConversations = onLoadMoreRecentConversations,
     onLoadCapabilities = onLoadCapabilities, onCapabilityPanel = onCapabilityPanel,
     onCapabilitySetupChat = onCapabilitySetupChat,
@@ -1033,6 +1043,10 @@ internal fun MainContent(
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
   onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
+  onUpdateUnreadViewingContext: (String?, String?, String?, String?, Boolean) -> Unit = { _, _, _, _, _ -> },
+  onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
+  onMarkAllConversationsRead: () -> Unit = {},
+  onDismissInAppMessageBanner: () -> Unit = {},
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
@@ -1793,6 +1807,7 @@ internal fun MainContent(
   }
   val layoutDirection = LocalLayoutDirection.current
   val refreshPersonalUnread by rememberUpdatedState(onRefreshPersonalUnread)
+  val updateUnreadViewingContext by rememberUpdatedState(onUpdateUnreadViewingContext)
   val canMarkPersonalRead = navState.shouldMarkPersonalRead(
     appInForeground = true,
     fullScreenOverlayActive = fullScreenOverlayActive || messageSearchOpen,
@@ -1802,13 +1817,32 @@ internal fun MainContent(
       conversationId == personalConversationId
   }
   val personalLastSeq = if (personalTranscript != null) activeChatConnection.historyLastSeq else null
+  val canMarkOrdinaryRead = isChatRoute && conversationId != null && conversationId != personalConversationId &&
+    !sidebar.open && !fullScreenOverlayActive && !messageSearchOpen
+  val ordinaryTranscript = activeChatConnection.historyTranscriptId?.takeIf {
+    canMarkOrdinaryRead && !activeChatConnection.historyLoading && !activeChatConnection.chatError
+  }
+  val ordinaryLastSeq = if (ordinaryTranscript != null) activeChatConnection.historyLastSeq else null
+  val suppressBanner = fullScreenOverlayActive || voiceExpanded || musicPlayerOpen
+  LaunchedEffect(personalTranscript, ordinaryTranscript, conversationId, suppressBanner, sidebar.open) {
+    updateUnreadViewingContext(
+      conversationId.takeIf { personalTranscript != null },
+      personalTranscript,
+      conversationId.takeIf { ordinaryTranscript != null },
+      ordinaryTranscript,
+      suppressBanner,
+    )
+  }
   LaunchedEffect(connection.profile?.deviceId, gatewayId, sidebar.open, personalTranscript, personalLastSeq,
-    connection.realtimeStatus) {
+    ordinaryTranscript, ordinaryLastSeq, connection.realtimeStatus) {
     if (gatewayId == null) return@LaunchedEffect
     lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      while (true) {
-        refreshPersonalUnread(gatewayId, conversationId.takeIf { personalTranscript != null }, personalTranscript)
-        delay(30_000)
+      refreshPersonalUnread(gatewayId, conversationId.takeIf { personalTranscript != null }, personalTranscript)
+      if (connection.realtimeStatus != "connected") {
+        while (true) {
+          delay(30_000)
+          refreshPersonalUnread(gatewayId, conversationId.takeIf { personalTranscript != null }, personalTranscript)
+        }
       }
     }
   }
@@ -1956,7 +1990,9 @@ internal fun MainContent(
       personalAvatar = connection.personal.agentAvatar,
       personalAppearance = connection.personal.agent?.appearance ?: "loopi",
       personalUnread = connection.personal.unreadCount,
-      personalActive = adaRunning,
+      personalActive = adaRunning || connection.adaActiveRun,
+      conversationsUnread = connection.conversationUnreadTotal,
+      conversationsActive = connection.conversationsActiveRunCount > 0,
       workbenchAttention = workbenchAttention,
       notesPendingRecording = notesPendingVoiceCount > 0,
     )
@@ -2296,6 +2332,8 @@ internal fun MainContent(
                 onBeginRename = onBeginRename,
                 onTogglePin = onTogglePin,
                 onToggleArchive = onToggleArchive,
+                onMarkRead = onMarkConversationRead,
+                onMarkAllRead = onMarkAllConversationsRead,
                 onBatchConversations = onBatchConversations,
                 onBeginShare = onBeginConversationShare,
                 onScheduleDelete = onScheduleDelete,
@@ -2574,6 +2612,8 @@ internal fun MainContent(
                 onBeginRename = onBeginRename,
                 onTogglePin = onTogglePin,
                 onToggleArchive = onToggleArchive,
+                onMarkRead = onMarkConversationRead,
+                onMarkAllRead = onMarkAllConversationsRead,
                 onBatchConversations = onBatchConversations,
                 onBeginShare = onBeginConversationShare,
                 onScheduleDelete = onScheduleDelete,
@@ -3087,9 +3127,33 @@ internal fun MainContent(
             else -> if (voiceCall.speaking) R.string.voice_speaking else R.string.voice_listening
           }), style = MaterialTheme.typography.bodySmall)
         }
-        TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
-          modifier = Modifier.testTag("voice-mini-end")) { Text(stringResource(R.string.voice_end)) }
+    TextButton(onClick = { voiceScope.launch { voiceCall.stop() } },
+      modifier = Modifier.testTag("voice-mini-end")) { Text(stringResource(R.string.voice_end)) }
       }
+    }
+  }
+  connection.inAppMessageBanner?.let { banner ->
+    Popup(
+      alignment = Alignment.TopCenter,
+      properties = PopupProperties(focusable = false),
+    ) {
+      InAppMessageBanner(
+        banner = banner,
+        personalAvatar = connection.personal.agentAvatar,
+        personalAppearance = connection.personal.agent?.appearance ?: "loopi",
+        onClick = {
+          onDismissInAppMessageBanner()
+          sidebar.open = false
+          if (banner.domain == "ada") {
+            navState.selectTab(MobileTab.Ada)
+            navState.popToRoot(MobileTab.Ada)
+            onOpenPersonalAgent()
+          } else {
+            openConversationRoute(banner.conversationId)
+          }
+        },
+        onDismiss = onDismissInAppMessageBanner,
+      )
     }
   }
 }
@@ -3765,11 +3829,34 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   var contextInitialKind by remember(connection.selectedConversationId) { mutableStateOf("note") }
   var optionsOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
 
+  val optimisticSentAtMs = remember(connection.chatSendMessageId) {
+    maxOf(System.currentTimeMillis(), connection.messages.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
+  }
   val optimisticUser = connection.chatSendMessageId?.takeIf { id ->
     connection.optimisticText.isNotBlank() && connection.messages.none { it.renderId == id }
-  }?.let { ConversationMessage(it, "user", connection.optimisticText) }
+  }?.let { ConversationMessage(it, "user", connection.optimisticText, timestampMs = optimisticSentAtMs) }
   val displayMessages = remember(connection.messages, connection.liveMessages, optimisticUser) {
     chatPresentationMessages(connection.messages + listOfNotNull(optimisticUser), connection.liveMessages)
+  }
+  val is24HourFormat = DateFormat.is24HourFormat(context)
+  var timestampNowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+  val timestampLifecycle = LocalLifecycleOwner.current.lifecycle
+  DisposableEffect(timestampLifecycle) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        timestampNowMs = System.currentTimeMillis()
+      }
+    }
+    timestampLifecycle.addObserver(observer)
+    onDispose { timestampLifecycle.removeObserver(observer) }
+  }
+  val messageTimeSeparators = remember(displayMessages, timestampNowMs, locale, is24HourFormat) {
+    ChatTimeFormatter.separatorLabels(
+      timestamps = displayMessages.map { it.timestampMs },
+      nowMs = timestampNowMs,
+      locale = locale,
+      is24Hour = is24HourFormat,
+    )
   }
   val isPersonalChat = connection.personal.agent?.let {
     it.state == "ready" && it.conversationId == connection.selectedConversationId
@@ -4297,12 +4384,20 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         val latestMessageId = displayMessages.lastOrNull {
           it.role == "user" || it.role == "assistant"
         }?.id
-        items(displayMessages, key = { it.renderId }) { message ->
+        itemsIndexed(displayMessages, key = { _, message -> message.renderId }) { index, message ->
           val isLive = message.sourceIds.any(liveMessageIds::contains)
+          val timeSeparator = messageTimeSeparators.getOrNull(index)
           val tailMeasurement = if (message.renderId == displayMessages.lastOrNull()?.renderId) {
             Modifier.onSizeChanged { timelineTailHeight = it.height }
           } else Modifier
           Column(tailMeasurement.then(if (isLive) Modifier.testTag("assistant-live-output") else Modifier)) {
+          if (timeSeparator != null) {
+            ChatTimeSeparator(
+              label = timeSeparator,
+              messageId = message.id,
+              topPadding = if (index == 0) 0.dp else 4.dp,
+            )
+          }
           ChatMessageCard(message, onReading = { followBottom = false },
             streaming = followBottom && connection.activeRunId != null && isLive,
             actionsEnabled = message.id in historyMessageIds,
@@ -4528,7 +4623,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       val headerAgentId = connection.selectedAgentId.ifBlank { selected?.agentId.orEmpty().ifBlank { connection.defaultAgentId } }
       val headerAgent = connection.agents.firstOrNull { it.id == headerAgentId }
       val headerAgentName = headerAgent?.let { agentDisplayName(it) } ?: headerAgentId.ifBlank { "Main" }
-      val headerModel = connection.models.firstOrNull { it.id == connection.selectedModelId }
+      val selectedModelKey = connection.selectedModelId.trim()
+      val headerModel = connection.models.firstOrNull { it.id == selectedModelKey }
+        ?: connection.models.filter { selectedModelKey.isNotEmpty() && it.id.endsWith("/$selectedModelKey") }
+          .singleOrNull()
       val headerFastTier = headerModel?.fastServiceTier()
       val headerFastEnabled = headerFastTier != null && connection.serviceTier.isNotBlank() &&
         connection.serviceTier != "default" &&
@@ -5267,6 +5365,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       .padding(start = 12.dp, end = 12.dp, bottom = 16.dp).testTag("message-detail-panel")) {
       Column(modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(messageDetailScroll)
         .testTag("message-detail-scroll")) {
+        detailMessage.timestampMs?.let { ts ->
+          Text(
+            text = ChatTimeFormatter.formatSeparator(ts, nowMs = timestampNowMs, locale = locale, is24Hour = is24HourFormat),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+            color = LocalChatColors.current.tertiary,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("message-detail-timestamp"),
+          )
+        }
         ChatMessageCard(detailMessage, onMore = {}, onOpenTarget = onOpenMessageTarget,
           onOpenPreview = { media, gallery -> connection.selectedConversationId?.let {
             previewRequest = MessagePreviewRequest(it, media, gallery)
@@ -5553,6 +5659,8 @@ private fun ConversationsScreen(
   onBeginRename: (String) -> Unit,
   onTogglePin: (String) -> Unit,
   onToggleArchive: (String) -> Unit,
+  onMarkRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
+  onMarkAllRead: () -> Unit = {},
   onBatchConversations: (List<String>, String) -> Unit,
   onBeginShare: (String) -> Unit,
   onScheduleDelete: (String) -> Unit,
@@ -5667,6 +5775,19 @@ private fun ConversationsScreen(
       verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(menuConversation.title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+      val menuUnread = connection.conversationUnreadById[menuConversation.id]?.unreadCount ?: menuConversation.unreadCount
+      if (menuUnread > 0) {
+        val unreadItem = connection.conversationUnreadById[menuConversation.id]
+        TextButton(onClick = {
+          menuConversationId = null
+          onMarkRead(menuConversation.id, unreadItem?.transcriptId ?: menuConversation.transcriptId,
+            unreadItem?.lastSeq ?: menuConversation.lastSeq)
+        },
+          enabled = managementEnabled,
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("mark-read-conversation-${menuConversation.id}")) {
+          Text(stringResource(R.string.conversations_mark_read), modifier = Modifier.fillMaxWidth())
+        }
+      }
       TextButton(onClick = { menuConversationId = null; onBeginShare(menuConversation.id) },
         enabled = managementEnabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("share-conversation-${menuConversation.id}")) {
@@ -5881,6 +6002,22 @@ private fun ConversationsScreen(
               modifier = Modifier.testTag("conversations-selection-cancel"),
             )
           }
+          if (!selecting && !searchOpen && connection.conversationUnreadTotal > 0) {
+            val markAllReadLabel = stringResource(R.string.conversations_mark_all_read)
+            XopcHeaderIconButton(
+              onClick = onMarkAllRead,
+              modifier = Modifier
+                .semantics { contentDescription = markAllReadLabel }
+                .testTag("conversations-mark-all-read"),
+            ) {
+              Icon(
+                painterResource(R.drawable.action_check_circle),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(XopcDesignTokens.IconHeader),
+              )
+            }
+          }
           if (!selecting && !searchOpen) XopcHeaderIconButton(onClick = { searchOpen = true },
             modifier = Modifier.semantics { contentDescription = searchLabel }
               .testTag("conversations-open-search")) {
@@ -6083,12 +6220,17 @@ private fun ConversationsScreen(
                 defaultAgentId = connection.defaultAgentId,
                 displayName = rowAgentName,
               )
+              val unreadItem = connection.conversationUnreadById[conversation.id]
+              val rowUnreadCount = unreadItem?.unreadCount ?: conversation.unreadCount
+              val rowActiveRun = unreadItem?.hasActiveRun ?: conversation.hasActiveRun
               ConversationCard(conversation, showTime = true,
                 agentAvatar = connection.agentAvatars[rowAgentId],
                 agentAvatarRef = rowAgent?.avatar.orEmpty(),
                 agentId = rowAgentId,
                 agentFallbackName = rowAgentName,
                 secondaryAgentName = secondaryAgentName,
+                unreadCount = rowUnreadCount,
+                hasActiveRun = rowActiveRun,
                 taskGroup = taskGroup, taskExpanded = taskExpanded,
                 onToggleTasks = if (taskGroup == null) null else ({
                   if (taskExpanded) {
@@ -6191,6 +6333,7 @@ private fun ConversationsScreen(
 private fun ConversationCard(conversation: ConversationSummary, showTime: Boolean = false,
   agentAvatar: Bitmap? = null, agentAvatarRef: String = "", agentId: String = "main",
   agentFallbackName: String = agentId, secondaryAgentName: String? = null,
+  unreadCount: Int = 0, hasActiveRun: Boolean = false,
   onDiscard: (() -> Unit)? = null, onMenu: (() -> Unit)? = null, selected: Boolean = false,
   selectionMode: Boolean = false, selectionSelected: Boolean = false,
   taskGroup: ConversationTaskGroup? = null, taskExpanded: Boolean = false,
@@ -6246,20 +6389,47 @@ private fun ConversationCard(conversation: ConversationSummary, showTime: Boolea
               ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
             }
             Text(if (conversation.isLocalDraft) stringResource(R.string.assistant_new_conversation) else conversation.title,
-              style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+              style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = if (unreadCount > 0) FontWeight.SemiBold else MaterialTheme.typography.titleMedium.fontWeight,
+              ), maxLines = 1, overflow = TextOverflow.Ellipsis,
               modifier = Modifier.weight(1f))
           }
-          val meta = listOfNotNull(
-            secondaryAgentName,
-            if (conversation.status == "archived") stringResource(R.string.conversations_archived) else null,
-          ).joinToString(" · ")
-          if (meta.isNotEmpty()) {
-            Text(meta, style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          if (hasActiveRun) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+              Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+              Text(stringResource(R.string.conversations_replying), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            }
+          } else {
+            val meta = listOfNotNull(
+              secondaryAgentName,
+              if (conversation.status == "archived") stringResource(R.string.conversations_archived) else null,
+            ).joinToString(" · ")
+            if (meta.isNotEmpty()) {
+              Text(meta, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
           }
         }
-        if (showTime) Text(conversationAgeLabel(conversation.updatedAt), style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          if (showTime) Text(conversationAgeLabel(conversation.updatedAt), style = MaterialTheme.typography.bodySmall,
+            color = if (unreadCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1)
+          if (unreadCount > 0) {
+            Text(
+              text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+              color = MaterialTheme.colorScheme.onPrimary,
+              fontSize = 10.sp,
+              lineHeight = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              modifier = Modifier
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                .padding(horizontal = 5.dp, vertical = 1.dp)
+                .testTag("conversation-unread-${conversation.id}"),
+            )
+          }
+        }
       }
       if (!showTime) Text(stringResource(R.string.conversations_message_count, conversation.messageCount),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

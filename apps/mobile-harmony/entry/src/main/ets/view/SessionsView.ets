@@ -29,7 +29,7 @@ import { appSettings } from '../service/settings';
 import { XopcConversationShare } from './ConversationShare';
 import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
 import { XopcSessionRenameForm } from './SessionRenameForm';
-import { XopcPersonalAgentRecord } from '../model/personalAgent';
+import { XopcConversationUnreadItem, XopcPersonalAgentRecord } from '../model/personalAgent';
 
 import { XopcChatRepository } from '../repository/chatRepository';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
@@ -88,6 +88,8 @@ struct XopcSessionManagerRow {
   @Param selected: boolean = false;
   @Param current: boolean = false;
   @Param locked: boolean = false;
+  @Param unreadCount: number = 0;
+  @Param hasActiveRun: boolean = false;
   @Event onOpen: (item: XopcSessionItem) => void = (_item: XopcSessionItem): void => {};
   @Event onMenu: (item: XopcSessionItem) => void = (_item: XopcSessionItem): void => {};
   @Event onToggle: (id: string) => void = (_id: string): void => {};
@@ -151,12 +153,18 @@ struct XopcSessionManagerRow {
               SymbolGlyph($r('sys.symbol.pin')).fontSize(13).fontColor([this.colors.accent])
             }
             Text(this.entry.session.displayName || this.entry.session.name || this.entry.session.title || $r('app.string.untitled'))
-              .fontSize(16).fontWeight(FontWeight.Medium)
+              .fontSize(16).fontWeight(this.unreadCount > 0 ? FontWeight.Bold : FontWeight.Medium)
               .fontColor(this.colors.light && (this.selected || this.current) ? this.colors.accent
                 : this.entry.session.status === 'archived' ? this.colors.secondary : this.colors.foreground)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Center)
-          if (this.entry.secondaryAgentName || this.entry.session.status === 'archived') {
+          if (this.hasActiveRun) {
+            Row({ space: 5 }) {
+              Circle().width(6).height(6).fill(this.colors.accent)
+              Text($r('app.string.sessions_replying'))
+                .fontSize(12).fontColor(this.colors.accent).maxLines(1)
+            }.width('100%').alignItems(VerticalAlign.Center)
+          } else if (this.entry.secondaryAgentName || this.entry.session.status === 'archived') {
             Row({ space: 4 }) {
               if (this.entry.secondaryAgentName) {
                 Text(this.entry.secondaryAgentName)
@@ -173,7 +181,22 @@ struct XopcSessionManagerRow {
             }.width('100%').alignItems(VerticalAlign.Center)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Text(this.time()).fontSize(12).fontColor(this.colors.tertiary).maxLines(1)
+        Column({ space: 4 }) {
+          Text(this.time()).fontSize(12)
+            .fontColor(this.unreadCount > 0 ? this.colors.accent : this.colors.tertiary).maxLines(1)
+          if (this.unreadCount > 0) {
+            Text(this.unreadCount > 99 ? '99+' : this.unreadCount.toString())
+              .fontSize(10).fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.onAccent)
+              .backgroundColor(this.colors.accent)
+              .padding({ left: 6, right: 6 })
+              .constraintSize({ minWidth: 18, minHeight: 18 })
+              .borderRadius(9)
+              .textAlign(TextAlign.Center)
+              .maxLines(1)
+              .id('sessions-unread-' + this.entry.session.key)
+          }
+        }.alignItems(HorizontalAlign.End)
       }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .backgroundColor(this.selected || this.current ? this.colors.active : this.colors.panel)
         .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16)).margin({ bottom: 8 })
@@ -201,12 +224,18 @@ export struct XopcSessionsView {
   @Param startSearching: boolean = false;
   @Param currentId: string = '';
   @Param personalAgent: XopcPersonalAgentRecord | null = null;
+  @Param unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
+  @Param unreadVersion: number = 0;
+  @Param totalUnreadCount: number = 0;
   @Event onExit: () => void = (): void => {};
   @Event onOpenSidebar: () => void = (): void => {};
   @Event onBackHandler: (handler?: () => boolean) => void = (_handler?: () => boolean): void => {};
   @Event onOpen: (id: string) => void = (_id: string): void => {};
   @Event onTask: (id: string) => void = (_id: string): void => {};
   @Event onNew: (id: string) => void = (_id: string): void => {};
+  @Event onMarkRead: (conversationId: string, transcriptId: string, lastSeq: number) => void =
+    (_cid: string, _tid: string, _seq: number): void => {};
+  @Event onMarkAllRead: () => void = (): void => {};
   @Event onDelete: (id: string) => void = (_id: string): void => {};
   @Local sessions: XopcSessionsViewModel = new XopcSessionsViewModel();
   @Local historyMode: string = 'recent';
@@ -520,7 +549,28 @@ export struct XopcSessionsView {
     this.getUIContext().getFocusController().clearFocus();
     this.menuItem = item; this.pendingMenuAction = ''; this.menuOpen = true;
   }
+  private rowUnreadCount(item?: XopcSessionItem): number {
+    if (!item) return 0;
+    const _v = this.unreadVersion;
+    const live = this.unreadByConversation.get(item.key);
+    if (live !== undefined) return live.unreadCount;
+    return item.unreadCount ?? 0;
+  }
+  private rowActiveRun(item?: XopcSessionItem): boolean {
+    if (!item) return false;
+    const _v = this.unreadVersion;
+    const live = this.unreadByConversation.get(item.key);
+    if (live !== undefined) return live.hasActiveRun;
+    return item.hasActiveRun ?? false;
+  }
+  private menuActions(): string[] {
+    const actions: string[] = [];
+    if (this.rowUnreadCount(this.menuItem) > 0) actions.push('mark-read');
+    actions.push('share', 'rename', 'pin', 'archive', 'select', 'delete');
+    return actions;
+  }
   private menuLabel(action: string): Resource {
+    if (action === 'mark-read') return $r('app.string.sessions_mark_read');
     if (action === 'share') return $r('app.string.chat_share');
     if (action === 'rename') return $r('app.string.sessions_rename');
     if (action === 'pin') return this.menuItem?.status === 'pinned' ? $r('app.string.unpin') : $r('app.string.pin');
@@ -536,7 +586,12 @@ export struct XopcSessionsView {
     this.pendingMenuAction = ''; this.menuItem = undefined;
     if (!item || !action || this.sessions.busy) return;
     // Open follow-up dialogs only after the action sheet has fully dismissed.
-    if (action === 'share') this.shareSession(item);
+    if (action === 'mark-read') {
+      const live = this.unreadByConversation.get(item.key);
+      const transcriptId = live?.transcriptId || item.transcriptId || '';
+      const lastSeq = live?.lastSeq ?? item.lastSeq ?? 0;
+      if (transcriptId) this.onMarkRead(item.key, transcriptId, lastSeq);
+    } else if (action === 'share') this.shareSession(item);
     else if (action === 'rename') this.renameItem(item);
     else if (action === 'pin') this.sessions.act([item], item.status === 'pinned' ? 'unpin' : 'pin');
     else if (action === 'archive') this.sessions.act([item], 'archive');
@@ -567,7 +622,7 @@ export struct XopcSessionsView {
         .padding({ left: 16, right: 16, top: 8, bottom: 4 })
       Scroll() {
         Column({ space: 4 }) {
-          ForEach(['share', 'rename', 'pin', 'archive', 'select', 'delete'], (action: string) => {
+          ForEach(this.menuActions(), (action: string) => {
             Button({ type: ButtonType.Normal }) {
               Text(this.menuLabel(action)).fontSize(16)
                 .fontColor(action === 'delete' ? this.colors.danger : this.colors.foreground)
@@ -790,6 +845,8 @@ export struct XopcSessionsView {
                         XopcSessionManagerRow({ entry: row.item, selecting: this.sessions.selecting,
                           selected: this.sessions.selected.includes(row.item.key), current: row.item.key === this.currentId,
                           locked: this.sessions.busy,
+                          unreadCount: this.rowUnreadCount(row.item.session),
+                          hasActiveRun: this.rowActiveRun(row.item.session),
                           onOpen: (item: XopcSessionItem): void => { this.open(item); }, onMenu: (item: XopcSessionItem): void => { this.menu(item); },
                           onToggle: (id: string): void => { this.toggleTasks(id); },
                           onOpenTask: (id: string): void => { this.openTask(id); } })
@@ -877,12 +934,25 @@ export struct XopcSessionsView {
             if (this.searchOpen) this.closeSearch(); else this.searchOpen = true;
           },
         })
-        if (this.groupId) {
-          Row() {
-            Button(this.groupText(this.groupName) + ' ×').onClick((): void => { this.clearGroup(); })
-              .height(40).padding({ left: 14, right: 14 }).borderRadius(20)
-              .backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-              .hitTestBehavior(HitTestMode.Default)
+        if (this.groupId || (!this.sessions.selecting && !this.searchOpen && this.totalUnreadCount > 0)) {
+          Row({ space: 8 }) {
+            if (this.groupId) {
+              Button(this.groupText(this.groupName) + ' ×').onClick((): void => { this.clearGroup(); })
+                .height(36).padding({ left: 14, right: 14 }).borderRadius(18)
+                .backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
+                .hitTestBehavior(HitTestMode.Default)
+            }
+            Blank()
+            if (!this.sessions.selecting && !this.searchOpen && this.totalUnreadCount > 0) {
+              Button($r('app.string.sessions_mark_all_read'))
+                .id('sessions-mark-all-read')
+                .fontSize(13).fontWeight(FontWeight.Medium)
+                .height(36).padding({ left: 14, right: 14 }).borderRadius(18)
+                .backgroundColor(this.colors.panel).fontColor(this.colors.accent)
+                .clickEffect(xopcClickEffect())
+                .hitTestBehavior(HitTestMode.Default)
+                .onClick((): void => { this.onMarkAllRead(); })
+            }
           }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
             .hitTestBehavior(HitTestMode.None)
         }

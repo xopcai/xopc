@@ -28,6 +28,9 @@ import ai.xopc.mobile.gateway.SecretSubmission
 import ai.xopc.mobile.gateway.ConversationRepository
 import ai.xopc.mobile.gateway.NextTurnSuggestion
 import ai.xopc.mobile.gateway.ConversationSummary
+import ai.xopc.mobile.gateway.ConversationUnreadItem
+import ai.xopc.mobile.gateway.ConversationUnreadSummary
+import ai.xopc.mobile.gateway.InAppMessageBannerItem
 import ai.xopc.mobile.gateway.ConversationTaskGroup
 import ai.xopc.mobile.gateway.ConversationSharePreview
 import ai.xopc.mobile.gateway.ConversationShare
@@ -340,6 +343,11 @@ data class ConnectionUiState(
   val confirmationCode: String? = null,
   val error: String? = null,
   val conversations: List<ConversationSummary> = emptyList(),
+  val conversationUnreadTotal: Int = 0,
+  val conversationUnreadById: Map<String, ConversationUnreadItem> = emptyMap(),
+  val conversationsActiveRunCount: Int = 0,
+  val adaActiveRun: Boolean = false,
+  val inAppMessageBanner: InAppMessageBannerItem? = null,
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),
   val conversationSearch: String = "",
   val selectedConversationId: String? = null,
@@ -706,6 +714,12 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var sharesRevision = 0
   private var personalJob: Job? = null
   private var personalAgentJob: Job? = null
+  private var bannerDismissJob: Job? = null
+  @Volatile private var viewedAdaConversationId: String? = null
+  @Volatile private var viewedAdaTranscriptId: String? = null
+  @Volatile private var viewedSessionConversationId: String? = null
+  @Volatile private var viewedSessionTranscriptId: String? = null
+  @Volatile private var suppressInAppBanner: Boolean = false
   private var personalRevision = 0
   private var personalListJob: Job? = null
   private var personalListRevision = 0
@@ -849,28 +863,298 @@ class GatewayViewModel internal constructor(application: Application, private va
 
   fun openPersonalAgent() = openPersonalAgent(remember = true)
 
+  fun updateUnreadViewingContext(
+    adaConversationId: String?,
+    adaTranscriptId: String?,
+    sessionConversationId: String?,
+    sessionTranscriptId: String?,
+    suppressBanner: Boolean,
+  ) {
+    viewedAdaConversationId = adaConversationId
+    viewedAdaTranscriptId = adaTranscriptId
+    viewedSessionConversationId = sessionConversationId
+    viewedSessionTranscriptId = sessionTranscriptId
+    suppressInAppBanner = suppressBanner
+    val currentBanner = mutableState.value.inAppMessageBanner
+    if (currentBanner != null && (currentBanner.conversationId == adaConversationId ||
+        currentBanner.conversationId == sessionConversationId)) {
+      dismissInAppMessageBanner()
+    }
+  }
+
+  fun dismissInAppMessageBanner() {
+    bannerDismissJob?.cancel()
+    bannerDismissJob = null
+    mutableState.update { it.copy(inAppMessageBanner = null) }
+  }
+
+  private fun showInAppMessageBanner(banner: InAppMessageBannerItem) {
+    bannerDismissJob?.cancel()
+    mutableState.update { it.copy(inAppMessageBanner = banner) }
+    bannerDismissJob = viewModelScope.launch {
+      delay(3_500)
+      mutableState.update { state ->
+        if (state.inAppMessageBanner?.id == banner.id) state.copy(inAppMessageBanner = null) else state
+      }
+    }
+  }
+
+  fun markConversationRead(conversationId: String, transcriptId: String?, lastSeq: Long?) {
+    val profile = mutableState.value.profile ?: return
+    val gatewayId = profile.gatewayId
+    val existing = mutableState.value.conversationUnreadById[conversationId]
+    val resolvedTranscript = transcriptId?.takeIf { it.isNotBlank() } ?: existing?.transcriptId ?: return
+    val resolvedSeq = lastSeq ?: existing?.lastSeq ?: 0L
+    val prevMap = mutableState.value.conversationUnreadById
+    val prevTotal = mutableState.value.conversationUnreadTotal
+    if (existing != null && existing.unreadCount > 0 && resolvedSeq >= existing.lastSeq) {
+      val nextMap = prevMap.toMutableMap().apply {
+        if (existing.hasActiveRun) put(conversationId, existing.copy(unreadCount = 0))
+        else remove(conversationId)
+      }
+      mutableState.update {
+        it.copy(
+          conversationUnreadById = nextMap,
+          conversationUnreadTotal = nextMap.values.sumOf { item -> item.unreadCount },
+          inAppMessageBanner = if (it.inAppMessageBanner?.conversationId == conversationId) null else it.inAppMessageBanner,
+        )
+      }
+    }
+    viewModelScope.launch {
+      try {
+        val result = runInterruptible(Dispatchers.IO) {
+          personalAgentRepository.markConversationRead(gatewayId, conversationId, resolvedTranscript, resolvedSeq)
+        }
+        if (mutableState.value.profile != profile) return@launch
+        if (result != null) {
+          mutableState.update { state ->
+            val currentItem = state.conversationUnreadById[conversationId]
+            val activeRun = currentItem?.hasActiveRun == true
+            val nextMap = state.conversationUnreadById.toMutableMap()
+            if (result.unreadCount > 0 || activeRun) {
+              nextMap[conversationId] = ConversationUnreadItem(
+                conversationId = result.conversationId,
+                transcriptId = result.transcriptId,
+                lastSeq = result.lastSeq,
+                unreadCount = result.unreadCount,
+                hasActiveRun = activeRun,
+              )
+            } else {
+              nextMap.remove(conversationId)
+            }
+            state.copy(
+              conversationUnreadById = nextMap,
+              conversationUnreadTotal = nextMap.values.sumOf { item -> item.unreadCount },
+              conversationsActiveRunCount = nextMap.values.count { item -> item.hasActiveRun },
+            )
+          }
+        }
+      } catch (error: CancellationException) { throw error }
+      catch (_: Exception) {
+        if (mutableState.value.profile == profile) {
+          mutableState.update { it.copy(conversationUnreadById = prevMap, conversationUnreadTotal = prevTotal) }
+        }
+      }
+    }
+  }
+
+  fun markAllOrdinaryConversationsRead() {
+    val profile = mutableState.value.profile ?: return
+    val gatewayId = profile.gatewayId
+    val prevMap = mutableState.value.conversationUnreadById
+    val prevTotal = mutableState.value.conversationUnreadTotal
+    val optimisticMap = prevMap.mapNotNull { (k, v) -> if (v.hasActiveRun) k to v.copy(unreadCount = 0) else null }.toMap()
+    mutableState.update {
+      it.copy(
+        conversationUnreadById = optimisticMap,
+        conversationUnreadTotal = 0,
+        inAppMessageBanner = if (it.inAppMessageBanner?.domain == "conversations") null else it.inAppMessageBanner,
+      )
+    }
+    viewModelScope.launch {
+      try {
+        val summary = runInterruptible(Dispatchers.IO) {
+          personalAgentRepository.markAllOrdinaryConversationsRead(gatewayId)
+        }
+        if (mutableState.value.profile == profile) applyUnreadSummary(summary)
+      } catch (error: CancellationException) { throw error }
+      catch (_: Exception) {
+        if (mutableState.value.profile == profile) {
+          mutableState.update { it.copy(conversationUnreadById = prevMap, conversationUnreadTotal = prevTotal) }
+        }
+      }
+    }
+  }
+
+  private fun applyUnreadSummary(summary: ConversationUnreadSummary) {
+    mutableState.update { state ->
+      state.copy(
+        personal = state.personal.copy(unreadCount = summary.ada?.unreadCount ?: 0),
+        adaActiveRun = summary.ada?.hasActiveRun ?: false,
+        conversationUnreadTotal = summary.totalUnreadCount,
+        conversationUnreadById = summary.byConversation,
+        conversationsActiveRunCount = summary.activeRunCount,
+      )
+    }
+  }
+
+  private fun handleSessionsTopicEvent(eventName: String, data: JSONObject?) {
+    if (data == null) return
+    val profile = mutableState.value.profile ?: return
+    val gatewayId = profile.gatewayId
+    if (eventName == "run.started" || eventName == "run.completed") {
+      val cid = data.optString("conversationId")
+      if (cid.isBlank()) return
+      val active = eventName == "run.started"
+      val adaCid = mutableState.value.personal.agent?.conversationId
+      if (cid == adaCid) {
+        mutableState.update { it.copy(adaActiveRun = active) }
+      } else {
+        mutableState.update { state ->
+          val nextMap = state.conversationUnreadById.toMutableMap()
+          val existing = nextMap[cid] ?: ConversationUnreadItem(cid, "", 0L, 0, active)
+          val updated = existing.copy(hasActiveRun = active)
+          if (updated.unreadCount > 0 || updated.hasActiveRun) nextMap[cid] = updated else nextMap.remove(cid)
+          state.copy(
+            conversationUnreadById = nextMap,
+            conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
+          )
+        }
+      }
+      return
+    }
+    if (eventName != "session.unread.updated") return
+    val domain = data.optString("domain")
+    val cid = data.optString("conversationId")
+    val transcriptId = data.optString("transcriptId")
+    val lastSeq = data.optLong("lastSeq", 0L)
+    val unreadCount = data.optInt("unreadCount", 0).coerceAtLeast(0)
+    val totalDomainUnread = data.optInt("totalDomainUnread", 0).coerceAtLeast(0)
+    val reason = data.optString("reason")
+    val isIncoming = reason in setOf("assistant_reply", "proactive", "task_result") && unreadCount > 0
+    val previewObj = data.optJSONObject("preview")
+    val previewTitle = previewObj?.optString("title").orEmpty().trim()
+    val previewText = previewObj?.optString("text").orEmpty().trim()
+
+    if (domain == "ada") {
+      mutableState.update { it.copy(personal = it.personal.copy(unreadCount = unreadCount)) }
+      val viewingAda = cid.isNotBlank() && cid == viewedAdaConversationId
+      if (viewingAda && unreadCount > 0) {
+        viewModelScope.launch {
+          refreshPersonalUnread(gatewayId, viewedAdaConversationId, viewedAdaTranscriptId)
+        }
+      } else if (viewingAda || unreadCount == 0) {
+        if (mutableState.value.inAppMessageBanner?.conversationId == cid) dismissInAppMessageBanner()
+      } else if (isIncoming && !suppressInAppBanner) {
+        val fallbackTitle = mutableState.value.personal.agent?.displayName?.takeIf { it.isNotBlank() } ?: "Ada"
+        showInAppMessageBanner(
+          InAppMessageBannerItem(
+            id = "$cid:$lastSeq:$unreadCount",
+            conversationId = cid,
+            domain = "ada",
+            title = previewTitle.ifBlank { fallbackTitle },
+            previewText = previewText,
+            unreadCount = unreadCount,
+          ),
+        )
+      }
+    } else if (domain == "conversations") {
+      if (cid.isBlank() && reason == "marked_read") {
+        mutableState.update { state ->
+          val nextMap = state.conversationUnreadById.mapNotNull { (k, v) ->
+            if (v.hasActiveRun) k to v.copy(unreadCount = 0) else null
+          }.toMap()
+          state.copy(
+            conversationUnreadById = nextMap,
+            conversationUnreadTotal = 0,
+            conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
+            inAppMessageBanner = if (state.inAppMessageBanner?.domain == "conversations") null else state.inAppMessageBanner,
+          )
+        }
+        return
+      }
+      mutableState.update { state ->
+        val nextMap = state.conversationUnreadById.toMutableMap()
+        val activeRun = nextMap[cid]?.hasActiveRun == true
+        if (reason == "deleted" || reason == "archived") {
+          nextMap.remove(cid)
+        } else if (unreadCount > 0 || activeRun) {
+          nextMap[cid] = ConversationUnreadItem(cid, transcriptId, lastSeq, unreadCount, activeRun)
+        } else {
+          nextMap.remove(cid)
+        }
+        state.copy(
+          conversationUnreadById = nextMap,
+          conversationUnreadTotal = totalDomainUnread,
+          conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
+        )
+      }
+      if (isIncoming && searchJob?.isActive != true) {
+        loadConversations()
+      }
+      val viewingSession = cid.isNotBlank() && cid == viewedSessionConversationId
+      if (viewingSession && unreadCount > 0) {
+        val current = mutableState.value
+        if (transcriptId != current.historyTranscriptId || lastSeq > (current.historyLastSeq ?: 0L)) {
+          if (historyJob?.isActive != true) refreshSelectedHistory(cid)
+        } else {
+          markConversationRead(cid, transcriptId, minOf(lastSeq, current.historyLastSeq ?: lastSeq))
+        }
+      } else if (viewingSession || unreadCount == 0) {
+        if (mutableState.value.inAppMessageBanner?.conversationId == cid) dismissInAppMessageBanner()
+      } else if (isIncoming && !suppressInAppBanner) {
+        val title = previewTitle.ifBlank { mutableState.value.conversationSummary(cid)?.title.orEmpty() }.ifBlank { "对话" }
+        showInAppMessageBanner(
+          InAppMessageBannerItem(
+            id = "$cid:$lastSeq:$unreadCount",
+            conversationId = cid,
+            domain = "conversations",
+            title = title,
+            previewText = previewText,
+            unreadCount = unreadCount,
+          ),
+        )
+      }
+    }
+  }
+
   suspend fun refreshPersonalUnread(gatewayId: String, viewedConversationId: String?, viewedTranscriptId: String?) {
     val profile = mutableState.value.profile ?: return
     if (profile.gatewayId != gatewayId) return
     try {
-      val snapshot = runInterruptible(Dispatchers.IO) { personalAgentRepository.unread(gatewayId) }
+      val summary = runInterruptible(Dispatchers.IO) { personalAgentRepository.unreadSummary(gatewayId) }
       if (mutableState.value.profile != profile) return
-      mutableState.update { it.copy(personal = it.personal.copy(unreadCount = snapshot?.unreadCount ?: 0)) }
+      applyUnreadSummary(summary)
+      val adaSnap = summary.ada
       val current = mutableState.value
-      if (snapshot == null || snapshot.unreadCount == 0 || snapshot.conversationId != viewedConversationId ||
-        snapshot.conversationId != current.selectedConversationId || current.historyLoading || current.chatError) return
-      if (snapshot.transcriptId != current.historyTranscriptId || snapshot.lastSeq > (current.historyLastSeq ?: 0)) {
-        if (historyJob?.isActive != true) refreshSelectedHistory(snapshot.conversationId)
+      if (adaSnap != null && adaSnap.unreadCount > 0 && adaSnap.conversationId == viewedConversationId &&
+        adaSnap.conversationId == current.selectedConversationId && !current.historyLoading && !current.chatError) {
+        if (adaSnap.transcriptId != current.historyTranscriptId || adaSnap.lastSeq > (current.historyLastSeq ?: 0)) {
+          if (historyJob?.isActive != true) refreshSelectedHistory(adaSnap.conversationId)
+        } else if (adaSnap.transcriptId == viewedTranscriptId && adaSnap.transcriptId == current.historyTranscriptId) {
+          val lastSeq = minOf(adaSnap.lastSeq, current.historyLastSeq ?: 0L)
+          if (lastSeq > 0) {
+            val result = runInterruptible(Dispatchers.IO) {
+              personalAgentRepository.markRead(gatewayId, adaSnap.transcriptId, lastSeq)
+            }
+            if (mutableState.value.profile == profile) mutableState.update {
+              it.copy(personal = it.personal.copy(unreadCount = result?.unreadCount ?: 0))
+            }
+          }
+        }
       }
-      if (snapshot.transcriptId != viewedTranscriptId || snapshot.transcriptId != current.historyTranscriptId) return
-      val lastSeq = minOf(snapshot.lastSeq, current.historyLastSeq ?: return)
-      if (lastSeq <= 0) return
-
-      val result = runInterruptible(Dispatchers.IO) {
-        personalAgentRepository.markRead(gatewayId, snapshot.transcriptId, lastSeq)
-      }
-      if (mutableState.value.profile == profile) mutableState.update {
-        it.copy(personal = it.personal.copy(unreadCount = result?.unreadCount ?: 0))
+      val sessionCid = viewedSessionConversationId
+      val sessionSnap = sessionCid?.let { summary.byConversation[it] }
+      if (sessionSnap != null && sessionSnap.unreadCount > 0 &&
+        sessionSnap.conversationId == current.selectedConversationId && !current.historyLoading && !current.chatError) {
+        if (sessionSnap.transcriptId != current.historyTranscriptId || sessionSnap.lastSeq > (current.historyLastSeq ?: 0)) {
+          if (historyJob?.isActive != true) refreshSelectedHistory(sessionSnap.conversationId)
+        } else if (sessionSnap.transcriptId == viewedSessionTranscriptId && sessionSnap.transcriptId == current.historyTranscriptId) {
+          val lastSeq = minOf(sessionSnap.lastSeq, current.historyLastSeq ?: 0L)
+          if (lastSeq > 0) {
+            markConversationRead(sessionSnap.conversationId, sessionSnap.transcriptId, lastSeq)
+          }
+        }
       }
     } catch (error: CancellationException) { throw error }
     catch (_: Exception) { /* Keep the last server-confirmed count until the next refresh. */ }
@@ -2966,6 +3250,9 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     refreshSelectedHistory(id)
     refreshRunState(id)
+    if (!current.modelsLoading && (current.modelError || current.selectedModelId.isBlank())) {
+      loadModels(id)
+    }
     refreshClarification()
     refreshSecretRequests()
   }
@@ -2997,6 +3284,15 @@ class GatewayViewModel internal constructor(application: Application, private va
         },
         onConnectionVerified = {
           mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
+          mutableState.value.profile?.gatewayId?.let { gid ->
+            viewModelScope.launch { refreshPersonalUnread(gid, viewedAdaConversationId, viewedAdaTranscriptId) }
+          }
+        },
+        onTopicEventApplied = { topic, eventName, data ->
+          if (topic == "sessions") {
+            handleSessionsTopicEvent(eventName, data)
+          }
+          true
         },
         hasCachedData = { topic ->
           val current = mutableState.value
@@ -3749,6 +4045,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         }
         if (local != null) {
           if (revision == historyRevision) mutableState.update { it.copy(historyLoading = false,
+            selectedModelId = local.model.trim().ifBlank { it.selectedModelId },
             draftModelLoading = local.model.isBlank(), draftModelReady = local.model.isNotBlank()) }
           if (local.model.isBlank()) {
             runInterruptible(Dispatchers.IO) { conversations.prepareDraftModel(id) }
@@ -3760,7 +4057,10 @@ class GatewayViewModel internal constructor(application: Application, private va
           if (revision == historyRevision) loadModels(id)
           if (revision == historyRevision) loadAgents(id)
         } else {
+          if (revision == historyRevision) loadModels(id)
           val history = runInterruptible(Dispatchers.IO) { conversations.history(id) }
+          val previousAgentId = mutableState.value.conversationSummary(id)?.agentId?.takeIf(String::isNotBlank)
+            ?: mutableState.value.selectedAgentId.takeIf(String::isNotBlank)
           if (revision == historyRevision) {
             wakeRealtimeIfAuthBlocked()
             mutableState.update { it.copy(messages = history.messages,
@@ -3773,7 +4073,14 @@ class GatewayViewModel internal constructor(application: Application, private va
               selectedAgentId = history.agentId ?: it.conversationSummary(id)?.agentId.orEmpty()) }
           }
           if (revision == historyRevision) refreshRunState(id)
-          if (revision == historyRevision) loadModels(id)
+          val resolvedAgentId = history.agentId?.takeIf(String::isNotBlank)
+          if (revision == historyRevision && (
+              (resolvedAgentId != null && resolvedAgentId != previousAgentId) ||
+                mutableState.value.modelError ||
+                mutableState.value.selectedModelId.isBlank()
+            )) {
+            loadModels(id)
+          }
           if (revision == historyRevision) loadAgents(id)
           if (revision == historyRevision) loadContext()
           if (revision == historyRevision) refreshConnectionWait()
@@ -4386,7 +4693,9 @@ class GatewayViewModel internal constructor(application: Application, private va
     mutableState.update { it.copy(modelsLoading = true, modelError = false) }
     modelJob = viewModelScope.launch {
       try {
-        val agentId = mutableState.value.conversationSummary(id)?.agentId
+        val stateSnapshot = mutableState.value
+        val agentId = stateSnapshot.conversationSummary(id)?.agentId?.takeIf(String::isNotBlank)
+          ?: stateSnapshot.selectedAgentId.takeIf(String::isNotBlank)
         val selection = runInterruptible(Dispatchers.IO) { conversations.modelSelection(id, agentId) }
         if (mutableState.value.selectedConversationId == id) mutableState.update { it.copy(
           models = selection.models, selectedModelId = selection.selectedId,

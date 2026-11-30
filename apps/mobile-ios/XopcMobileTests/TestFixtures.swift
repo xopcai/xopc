@@ -41,6 +41,9 @@ extension GatewayServing {
 
 struct GatewayStub: GatewayServing {
     var modelLoadFails = false
+    var agentConfigFails = false
+    var agentConfigModel: String? = "model"
+    var modelCatalogOverride: ChatModelCatalog?
     var modelSaveFails = false
     var agentConfigVersion: Int?
     var serviceTierSaveFails = false
@@ -162,11 +165,14 @@ struct GatewayStub: GatewayServing {
         if modelLoadFails {
             throw URLError(.notConnectedToInternet)
         }
-        return modelCatalog(serviceTiers: modelServiceTiers)
+        return modelCatalogOverride ?? modelCatalog(serviceTiers: modelServiceTiers)
     }
 
     func fetchAgentConfiguration(conversationID _: String) async throws -> SessionAgentConfiguration {
-        SessionAgentConfiguration(model: "model", thinkingLevel: "off", configVersion: agentConfigVersion ?? 1)
+        if agentConfigFails {
+            throw URLError(.notConnectedToInternet)
+        }
+        return SessionAgentConfiguration(model: agentConfigModel, thinkingLevel: "off", configVersion: agentConfigVersion ?? 1)
     }
 
     func updateAgentConfiguration(conversationID _: String, model: String, thinkingLevel: String, configVersion: Int?) async throws -> SessionAgentConfiguration {

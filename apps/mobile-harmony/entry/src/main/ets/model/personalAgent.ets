@@ -31,6 +31,57 @@ export interface XopcPersonalUnreadSnapshot extends XopcPersonalReadTarget {
   unreadCount: number;
 }
 
+export interface XopcConversationUnreadItem extends XopcPersonalUnreadSnapshot {
+  hasActiveRun: boolean;
+}
+
+export interface XopcConversationUnreadBucket {
+  totalUnreadCount: number;
+  unreadConversationCount: number;
+  activeRunCount: number;
+  byConversation: XopcConversationUnreadItem[];
+}
+
+export interface XopcConversationUnreadSummary {
+  ada: XopcConversationUnreadItem | null;
+  conversations: XopcConversationUnreadBucket;
+}
+
+export interface XopcConversationUnreadSummaryResponse {
+  ok: boolean;
+  payload: XopcConversationUnreadSummary | null;
+}
+
+export interface XopcConversationUnreadPreview {
+  title?: string;
+  text?: string;
+}
+
+export interface XopcSessionUnreadEventData {
+  conversationId?: string;
+  domain?: string;
+  transcriptId?: string;
+  lastSeq?: number;
+  unreadCount?: number;
+  totalDomainUnread?: number;
+  unreadConversationCount?: number;
+  preview?: XopcConversationUnreadPreview;
+  reason?: string;
+}
+
+export interface XopcInAppMessageBannerItem {
+  id: string;
+  conversationId: string;
+  domain: string;
+  title: string;
+  previewText: string;
+  unreadCount: number;
+}
+
+export interface XopcReadAllConversationsRequest {
+  scope: string;
+}
+
 export interface XopcPersonalUnreadResponse {
   ok: boolean;
   payload: XopcPersonalUnreadSnapshot | null;

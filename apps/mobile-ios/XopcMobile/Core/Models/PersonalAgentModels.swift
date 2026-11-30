@@ -90,9 +90,59 @@ struct PersonalUnreadSnapshot: Decodable, Hashable, Sendable {
     let unreadCount: Int
 }
 
+struct ConversationUnreadItem: Decodable, Hashable, Sendable {
+    let conversationId: String
+    let transcriptId: String
+    let lastSeq: Int
+    var unreadCount: Int
+    var hasActiveRun: Bool
+
+    var asPersonalUnreadSnapshot: PersonalUnreadSnapshot {
+        PersonalUnreadSnapshot(
+            conversationId: conversationId,
+            transcriptId: transcriptId,
+            lastSeq: lastSeq,
+            unreadCount: unreadCount
+        )
+    }
+}
+
+struct ConversationUnreadBucket: Decodable, Hashable, Sendable {
+    var totalUnreadCount: Int
+    var unreadConversationCount: Int
+    var activeRunCount: Int
+    var byConversation: [ConversationUnreadItem]
+}
+
+struct ConversationUnreadSummary: Decodable, Hashable, Sendable {
+    var ada: ConversationUnreadItem?
+    var conversations: ConversationUnreadBucket
+}
+
+struct ConversationUnreadPreview: Decodable, Hashable, Sendable {
+    let title: String
+    let text: String
+}
+
+struct SessionUnreadEvent: Equatable, Sendable {
+    let conversationId: String
+    let domain: String
+    let transcriptId: String
+    let lastSeq: Int
+    let unreadCount: Int
+    let totalDomainUnread: Int
+    let unreadConversationCount: Int
+    let preview: ConversationUnreadPreview?
+    let reason: String
+}
+
 private struct PersonalReadRequest: Encodable {
     let transcriptId: String
     let lastSeq: Int
+}
+
+private struct ReadAllConversationsRequest: Encodable {
+    let scope: String
 }
 
 extension GatewayClient {
@@ -102,6 +152,14 @@ extension GatewayClient {
         return response.payload
     }
 
+    func fetchUnreadSummary() async throws -> ConversationUnreadSummary {
+        let response: GatewayEnvelope<ConversationUnreadSummary> = try await request(path: "/api/sessions/unread-summary")
+        guard response.isSuccessful, let payload = response.payload else {
+            throw GatewayClientError.server(response.error?.message ?? "无法读取未读消息")
+        }
+        return payload
+    }
+
     func markPersonalRead(transcriptID: String, lastSeq: Int) async throws -> PersonalUnreadSnapshot? {
         let body = try JSONEncoder().encode(PersonalReadRequest(transcriptId: transcriptID, lastSeq: lastSeq))
         let response: GatewayEnvelope<PersonalUnreadSnapshot> = try await request(
@@ -109,6 +167,27 @@ extension GatewayClient {
         )
         guard response.isSuccessful else { throw GatewayClientError.server(response.error?.message ?? "无法标记已读") }
         return response.payload
+    }
+
+    func markConversationRead(conversationID: String, transcriptID: String, lastSeq: Int) async throws -> PersonalUnreadSnapshot? {
+        let body = try JSONEncoder().encode(PersonalReadRequest(transcriptId: transcriptID, lastSeq: lastSeq))
+        let encoded = conversationID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversationID
+        let response: GatewayEnvelope<PersonalUnreadSnapshot> = try await request(
+            path: "/api/sessions/\(encoded)/read", method: "POST", body: body
+        )
+        guard response.isSuccessful else { throw GatewayClientError.server(response.error?.message ?? "无法标记已读") }
+        return response.payload
+    }
+
+    func markAllOrdinaryConversationsRead() async throws -> ConversationUnreadSummary {
+        let body = try JSONEncoder().encode(ReadAllConversationsRequest(scope: "conversations"))
+        let response: GatewayEnvelope<ConversationUnreadSummary> = try await request(
+            path: "/api/sessions/read-all", method: "POST", body: body
+        )
+        guard response.isSuccessful, let payload = response.payload else {
+            throw GatewayClientError.server(response.error?.message ?? "无法全部标为已读")
+        }
+        return payload
     }
 
     func fetchPersonalAgent() async throws -> PersonalAgentRecord? {

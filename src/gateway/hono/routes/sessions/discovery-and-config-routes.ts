@@ -1,9 +1,17 @@
 import type { Hono } from 'hono';
+import { z } from 'zod';
 import { SessionDiscoveryQuerySchema } from '@xopcai/gateway-contract';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
 import { patchChatModelConfig } from '../chat-model-config.js';
+import { getPersonalOwnerId } from '../../../security/gateway-principal.js';
+import { getPersonalAgent } from '../../../../personal-agent/repository.js';
 import { summarizeAiUsageByConversations } from '../../../../storage/sqlite/ai-usage-repository.js';
+import {
+  markAllOrdinaryConversationsRead,
+  readConversationUnreadMap,
+  readConversationUnreadSummary,
+} from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
 import { ensureGatewayReadyForSessions, isSessionType } from './shared.js';
 
@@ -50,21 +58,66 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       offset: query.offset ? parseInt(query.offset) : undefined,
     });
     const usageByConversation = summarizeAiUsageByConversations(result.items.map((item) => item.key));
+    const unreadByConversation = readConversationUnreadMap(result.items.map((item) => item.key));
+    const activeRunIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
     return c.json({
       ...result,
       ...(query.rootConversationsOnly === 'true'
         ? { childrenByConversationId: listSidebarTaskGroups(result.items.map((item) => item.key)) }
         : {}),
-      items: result.items.map((item) => ({
-        ...item,
-        usage: usageByConversation.get(item.key) ?? {
-          calls: 0,
-          unknownCostCalls: 0,
-          totalTokens: 0,
-          knownCostUsd: '0',
-          costCompleteness: 'unknown' as const,
-        },
-      })),
+      items: result.items.map((item) => {
+        const unread = unreadByConversation.get(item.key);
+        return {
+          ...item,
+          unreadCount: unread?.unreadCount ?? 0,
+          ...(unread ? { lastSeq: unread.lastSeq } : {}),
+          hasActiveRun: activeRunIds.has(item.key),
+          usage: usageByConversation.get(item.key) ?? {
+            calls: 0,
+            unknownCostCalls: 0,
+            totalTokens: 0,
+            knownCostUsd: '0',
+            costCompleteness: 'unknown' as const,
+          },
+        };
+      }),
+    });
+  });
+
+  // GET /api/sessions/unread-summary - Aggregated unread & active run snapshot for Ada + Conversations tabs
+  authenticated.get('/api/sessions/unread-summary', (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) {
+      return blocked;
+    }
+    const ownerId = getPersonalOwnerId(c);
+    const adaConversationId = ownerId ? getPersonalAgent(ownerId)?.conversationId ?? null : null;
+    const activeRunConversationIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
+    return c.json({
+      ok: true,
+      payload: readConversationUnreadSummary({ adaConversationId, activeRunConversationIds }),
+    });
+  });
+
+  // POST /api/sessions/read-all - Mark all visible ordinary conversations read (never clears Ada)
+  authenticated.post('/api/sessions/read-all', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) {
+      return blocked;
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = z.object({ scope: z.literal('conversations').default('conversations') }).strict().safeParse(body);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Invalid read-all scope' }, 400);
+    }
+    markAllOrdinaryConversationsRead();
+    service.publishAllOrdinaryConversationsRead?.();
+    const ownerId = getPersonalOwnerId(c);
+    const adaConversationId = ownerId ? getPersonalAgent(ownerId)?.conversationId ?? null : null;
+    const activeRunConversationIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
+    return c.json({
+      ok: true,
+      payload: readConversationUnreadSummary({ adaConversationId, activeRunConversationIds }),
     });
   });
 
