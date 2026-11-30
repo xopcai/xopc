@@ -16,6 +16,7 @@ import { createLogger } from '../../utils/logger.js';
 import { checkUrlSafety } from '../tools/url-safety.js';
 import { McpConnectionDrafts, McpDraftError, mcpConfigRevision } from './connection-drafts.js';
 import { classifyMcpConnectionError } from './connection-errors.js';
+import { registerMobileMcpCallbackRelay } from './mobile-oauth-relay.js';
 import { McpDiscovery, createMcpResearch, type McpResearch } from './discovery.js';
 import { localExecutionSchema, secretFieldsSchema, type SetupSecretField, type LocalExecution } from './setup-plan.js';
 import { findManagedMcpIntegrations } from './managed-discovery.js';
@@ -401,7 +402,14 @@ export class McpConversationSetup {
   }
 
   /** Owner-only UI; secret values and OAuth URLs never pass through the model API. */
-  async interact(id: string, action: 'get' | 'advance' | 'token' | 'authorize' | 'cancel' | 'approve' | 'retry_delivery', value?: string | Record<string, string>, expectedVersion?: number, ownerPrincipalId = 'local-owner') {
+  async interact(
+    id: string,
+    action: 'get' | 'advance' | 'token' | 'authorize' | 'cancel' | 'approve' | 'retry_delivery',
+    value?: string | Record<string, string>,
+    expectedVersion?: number,
+    ownerPrincipalId = 'local-owner',
+    options?: { mobileCallbackOrigin?: string },
+  ) {
     const goal = this.get(id);
     if (!goal.channel && !connectorPrincipalForSession(goal.conversationId).isLocalOwner) throw new McpDraftError(404, 'Owner conversation required.');
     if (action === 'get') {
@@ -459,7 +467,14 @@ export class McpConversationSetup {
       if (goal.phase !== 'oauth_required') throw new McpDraftError(409, 'Recheck the server before authorization.');
       const draftId = this.draftIds.get(id);
       if (!draftId) { goal.phase = 'planned'; this.save(goal); return this.advance(goal); }
-      this.drafts.authorize('local-owner', draftId, goal.channel ? { callbackRelayUrl: `${goal.channel.origin}/mcp-setup/callback/${goal.id}` } : undefined); goal.phase = 'authorizing'; this.save(goal); this.settleAuthorization(goal.id); return this.view(goal);
+      let callbackRelayUrl = goal.channel ? `${goal.channel.origin}/mcp-setup/callback/${goal.id}` : undefined;
+      if (!callbackRelayUrl && options?.mobileCallbackOrigin) {
+        callbackRelayUrl = registerMobileMcpCallbackRelay(options.mobileCallbackOrigin, callbackUrl => {
+          this.drafts.redirect('local-owner', draftId, callbackUrl);
+        }).callbackRelayUrl;
+      }
+      this.drafts.authorize('local-owner', draftId, callbackRelayUrl ? { callbackRelayUrl } : undefined);
+      goal.phase = 'authorizing'; this.save(goal); this.settleAuthorization(goal.id); return this.view(goal);
     }
     return this.advance(goal);
   }

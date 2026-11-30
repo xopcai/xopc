@@ -532,6 +532,16 @@ private struct CapabilityPanelPayload: Decodable {
         let visibleWhen: Visibility?
         let presentation: String?
         let retain: Bool?
+        let pasteable: Bool?
+    }
+
+    struct InlineCard: Decodable {
+        let title: String
+        let subtitle: String?
+        let phase: String
+        let actionLabel: String
+        let actionId: String?
+        let tone: String?
     }
 
     struct Action: Decodable, Identifiable {
@@ -567,6 +577,7 @@ private struct CapabilityPanelPayload: Decodable {
     let message: String?
     let details: String?
     let authorizationUrl: URL?
+    let autoOpen: Bool?
     let deviceVerificationCode: String?
     let qrUrl: String?
     let expiresAt: Double?
@@ -575,6 +586,7 @@ private struct CapabilityPanelPayload: Decodable {
     let pollAction: String?
     let results: [Result]?
     let chatPrompt: String?
+    let inlineCard: InlineCard?
 }
 
 struct ConversationMcpAction: View {
@@ -583,21 +595,61 @@ struct ConversationMcpAction: View {
     let activeRun: Bool
 
     @Environment(\.locale) private var locale
+    @Environment(\.mobileTheme) private var theme
     @State private var available = false
+    @State private var card: CapabilityPanelPayload.InlineCard?
     @State private var panelConversationID: String?
     @State private var revision = 0
     private var title: String {
-        AppLocalization.string("capability_mcp_continue", locale: locale)
+        card?.title ?? AppLocalization.string("capability_mcp_continue", locale: locale)
     }
 
     var body: some View {
         Group {
             if available {
-                Button("capability_mcp_continue", systemImage: "link") { panelConversationID = conversationID }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .accessibilityIdentifier("chat-mcp-setup")
+                if let card {
+                    HStack(spacing: 12) {
+                        Image(systemName: card.tone == "success" ? "checkmark.circle.fill" : "link.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(card.tone == "success" ? Color.green : theme.action)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: card.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.foreground)
+                                .lineLimit(1)
+                            if let subtitle = card.subtitle, !subtitle.isEmpty {
+                                Text(verbatim: subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(theme.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            panelConversationID = conversationID
+                        } label: {
+                            Text(verbatim: card.actionLabel)
+                                .font(.footnote.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .tint(theme.action)
+                        .accessibilityIdentifier("chat-mcp-setup")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(theme.panel, in: .rect(cornerRadius: theme.corner(16)))
+                    .padding(.horizontal, 16)
                     .padding(.bottom, 6)
+                } else {
+                    Button("capability_mcp_continue", systemImage: "link") { panelConversationID = conversationID }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("chat-mcp-setup")
+                        .padding(.bottom, 6)
+                }
             }
         }
         .task(id: "\(conversationID):\(activeRun):\(revision)") {
@@ -609,9 +661,10 @@ struct ConversationMcpAction: View {
             )
             if !Task.isCancelled {
                 available = response?.payload?.available == true
+                card = available ? response?.payload?.inlineCard : nil
             }
         }
-        .onChange(of: conversationID) { available = false; panelConversationID = nil }
+        .onChange(of: conversationID) { available = false; card = nil; panelConversationID = nil }
         .sheet(isPresented: Binding(get: { panelConversationID != nil }, set: {
             if !$0 {
                 panelConversationID = nil; revision += 1
@@ -643,7 +696,7 @@ struct LinkedMcpSetupView: View {
         CapabilitySettingsPanel(configuration: configuration, category: "connections", itemID: "mcp:setup",
                                 name: AppLocalization.string("capability_add_mcp", locale: locale), summary: "",
                                 onChanged: {}, onClose: onClose, onUseInChat: onUseInChat,
-                                initialFields: ["id": name, "url": serverURL])
+                                initialFields: ["id": name, "target": serverURL, "url": serverURL])
         {
             CapabilityLogo(reference: nil, origin: configuration.baseURL, label: "", symbol: "link", extent: 44)
         }
@@ -865,8 +918,9 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
 
     private func pollSetupStatus() async {
         guard let action = panel?.pollAction else { return }
-        for _ in 0 ..< 75 {
-            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+        for attempt in 0 ..< 90 {
+            let interval: Double = attempt < 10 ? 1.5 : 3.0
+            do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             guard panel?.pollAction == action else { return }
             await load(action, polling: true)
         }
@@ -1188,7 +1242,7 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
             || (advanced && (!extraFields.isEmpty || !extraActions.isEmpty))
             || (detailsOpen && panel?.details?.isEmpty == false)
             || shownFields.count >= 3
-            || shownFields.contains { ["multiline", "list", "headers"].contains($0.type) }
+            || shownFields.contains { ["list", "headers"].contains($0.type) || ($0.type == "multiline" && $0.id != "target") }
             || (panel?.results?.count ?? 0) >= 3
     }
 
@@ -1382,10 +1436,26 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
     }
 
     private func textInput(_ field: CapabilityPanelPayload.Field, value: Binding<String>) -> some View {
-        let isUrl = field.format == "url" || (itemID == "mcp:setup" && field.id == "url")
+        let isUrl = field.format == "url" || (itemID == "mcp:setup" && (field.id == "url" || field.id == "target"))
         let isCode = field.format == "code" || isUrl || itemID == "mcp:setup"
         return VStack(alignment: .leading, spacing: 6) {
-            fieldTitle(field)
+            HStack(spacing: 8) {
+                fieldTitle(field)
+                Spacer(minLength: 0)
+                if field.pasteable == true {
+                    Button {
+                        if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                            value.wrappedValue = text
+                        }
+                    } label: {
+                        Label(t("粘贴", "Paste"), systemImage: "doc.on.clipboard")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.action)
+                    .accessibilityIdentifier("capability-paste-\(field.id)")
+                }
+            }
             if field.type == "secret", itemID == "mcp:setup" {
                 McpCredentialInput(
                     label: field.label, placeholder: field.hint ?? field.label,
@@ -1555,12 +1625,12 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
                                                                  ?? ($0.type == "secret" ? "" : $0.value ?? "")) },
                                 uniquingKeysWith: { first, _ in first })
             errorMessage = nil
-            if openWhenReady, let url = verifiedURL, url != openedURL {
+            if (openWhenReady || result.autoOpen == true), let url = verifiedURL, url != openedURL {
                 openWhenReady = false
                 openAuthorization(url)
             }
             if itemID == "mcp:setup" {
-                if action == "save", result.actions?.contains(where: { $0.dismiss == true }) == true {
+                if result.tone == "success" || (action == "save" && result.actions?.contains(where: { $0.dismiss == true }) == true) {
                     onChanged()
                 }
             } else if !polling && action != "search" && action != nil || polling && before != nil && result.pollAction == nil {

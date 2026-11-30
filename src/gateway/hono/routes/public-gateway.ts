@@ -2,6 +2,11 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 
 import type { Hono } from 'hono';
 
+import {
+  consumeMobileMcpCallbackRelay,
+  renderMobileMcpCallbackHtml,
+  resolveMobileMcpCallbackOrigin,
+} from '../../../agent/mcp/mobile-oauth-relay.js';
 import { composioLogoResponse } from '../../../connectors/composio-logo.js';
 import {
   appendComposioTriggerEvent,
@@ -42,6 +47,22 @@ function secretsEqual(actual: string, expected: string): boolean {
 }
 
 export function registerPublicGatewayRoutes(app: Hono, service: GatewayService): void {
+  app.get('/mcp-setup/callback/mobile/:token', c => {
+    c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
+    try {
+      const incoming = new URL(c.req.url);
+      if (incoming.search.length > 8192 || [...incoming.searchParams.keys()].some(key => !['code', 'state', 'iss', 'error', 'error_description'].includes(key)
+        || incoming.searchParams.getAll(key).length !== 1)) return c.html(renderMobileMcpCallbackHtml(false), 400);
+      const origin = resolveMobileMcpCallbackOrigin(service.currentConfig.gateway.publicUrl);
+      if (!origin) return c.html(renderMobileMcpCallbackHtml(false), 400);
+      const token = c.req.param('token');
+      const target = new URL(`/mcp-setup/callback/mobile/${encodeURIComponent(token)}`, origin);
+      target.search = incoming.search;
+      const accepted = consumeMobileMcpCallbackRelay(token, target.href);
+      return c.html(renderMobileMcpCallbackHtml(accepted), accepted ? 200 : 400);
+    } catch { return c.html(renderMobileMcpCallbackHtml(false), 400); }
+  });
+
   app.get('/mcp-setup/callback/:id', c => {
     c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
     try {
