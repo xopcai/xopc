@@ -393,6 +393,7 @@ export struct XopcChatView {
   }
   @Local atBottom: boolean = true;
   @Local showJumpBottom: boolean = false;
+  private scrolledTowardLatest: boolean = false;
   private jumpingToBottom: boolean = false;
   @Local bottomRegionHeight: number = 0;
   private messageViewportHeight: number = 0;
@@ -620,7 +621,12 @@ export struct XopcChatView {
   }
   private updateJumpButton(): void {
     if (!this.visible || !this.messageViewportHeight || this.initialScrollPending) return;
-    this.showJumpBottom = !this.atBottom && !this.isLatestVisible();
+    if (this.atBottom || this.isLatestVisible()) {
+      this.scrolledTowardLatest = false;
+      this.showJumpBottom = false;
+      return;
+    }
+    this.showJumpBottom = this.scrolledTowardLatest === true;
   }
   private pauseAutomaticScroll(): void {
     this.atBottom = false;
@@ -632,7 +638,7 @@ export struct XopcChatView {
     clearTimeout(this.scrollTimer); this.scrollTimer = -1; this.messageScrollFromUser = false;
     this.jumpingToBottom = false;
     this.initialScrollPending = true; this.initialScrollAttempts = 0;
-    this.atBottom = true; this.showJumpBottom = false;
+    this.atBottom = true; this.scrolledTowardLatest = false; this.showJumpBottom = false;
     // A pending prepend may still update rows, but must not restore an obsolete reading anchor.
     this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false;
   }
@@ -679,6 +685,7 @@ export struct XopcChatView {
     }
     if (!this.messageScrollFromUser
       || this.loadingOlder || (this.chat.loading && !this.chat.cachedHistory) || state === ScrollState.Idle) return;
+    if (offset !== 0) this.scrolledTowardLatest = offset > 0;
     this.atBottom = offset > 0 && this.isLatestVisible();
     this.updateJumpButton();
     if (offset < 0 && this.messagesScroller.currentOffset().yOffset < 960 && !this.olderFailed) this.loadOlder();
@@ -686,6 +693,8 @@ export struct XopcChatView {
   private async loadOlder(): Promise<void> {
     if (this.loadingOlder || !this.chat.hasOlder || this.chat.loading || this.initialScrollPending) return;
     this.pauseAutomaticScroll();
+    this.scrolledTowardLatest = false;
+    this.showJumpBottom = false;
     this.loadingOlder = true;
     this.olderFailed = false;
     const conversationId = this.chat.selectedId;
@@ -1995,6 +2004,7 @@ export struct XopcChatView {
           this.initialScrollPending = false;
           this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false;
           this.jumpingToBottom = true;
+          this.scrolledTowardLatest = false;
           this.showJumpBottom = false;
           const last = this.presentationRows.length + (this.chat.hasOlder ? 1 : 0);
           this.messagesScroller.scrollToIndex(last, true, ScrollAlign.END);

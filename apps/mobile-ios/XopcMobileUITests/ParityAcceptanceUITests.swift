@@ -2257,10 +2257,16 @@ final class MobileLayoutParityUITests: XCTestCase {
         let jump = app.buttons["chat-jump-bottom"]
         let dragStart = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.32))
         let dragEnd = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.83, dy: 0.76))
-        for _ in 0 ..< 4 where !jump.exists {
+        for _ in 0 ..< 4 where latest.isHittable {
             dragStart.press(forDuration: 0.05, thenDragTo: dragEnd, withVelocity: .slow, thenHoldForDuration: 0)
         }
+        XCTAssertFalse(latest.isHittable)
+        XCTAssertFalse(jump.exists)
+        let downwardStart = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.58))
+        let downwardEnd = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47))
+        downwardStart.press(forDuration: 0.05, thenDragTo: downwardEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
         capture("long-timeline-after-drag")
+        XCTAssertTrue(jump.waitForExistence(timeout: 5))
         XCTAssertTrue(jump.isHittable)
         XCTAssertFalse(app.buttons["chat-sidebar-close"].isHittable)
         XCTAssertFalse(latest.isHittable)
@@ -3756,9 +3762,12 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     private func revealJumpToLatest(_ jump: XCUIElement) {
         let timeline = app.scrollViews["chat-message-timeline"]
-        for _ in 0 ..< 4 where !jump.isHittable {
-            timeline.swipeDown()
-        }
+        timeline.swipeDown()
+        timeline.swipeDown()
+        XCTAssertFalse(jump.exists)
+        let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.58))
+        let end = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
     }
 
     func testGlobalModelSettingsSearchAndPersist() {
