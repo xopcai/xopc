@@ -2,7 +2,7 @@
   "name": "@xopc/web",
   "private": true,
   "type": "module",
-  "version": "0.0.518",
+  "version": "0.0.519",
   "scripts": {
     "dev": "vite",
     "dev:host": "vite --host",
