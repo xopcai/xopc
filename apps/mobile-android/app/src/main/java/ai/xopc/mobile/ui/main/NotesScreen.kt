@@ -774,7 +774,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
             } else {
               selectedId = id; onOpen(id)
             }
-          }, onLoadMore, Modifier.fillMaxSize().floatingTabBottomEdgeFade(enabled = isNotesRoot),
+          }, onLoadMore, Modifier.fillMaxSize(),
           { id ->
             if (onNavigateRoute != null && isNotesRoot) {
               onOpenDraft(id)
