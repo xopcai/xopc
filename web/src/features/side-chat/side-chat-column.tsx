@@ -478,7 +478,7 @@ export function SideChatConversation({
   const kbdRef = useRef({} as ComposerKbdContext);
   const {
     scrollRef,
-    atBottom,
+    showScrollToBottom,
     registerListContentRef,
     scrollToBottom,
     onScroll,
@@ -871,6 +871,7 @@ export function SideChatConversation({
           ref={scrollRef}
           data-side-chat-scroll-viewport
           onScroll={onScroll}
+          tabIndex={0}
           className="chat-messages h-full overflow-y-auto overflow-x-hidden px-5 py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
         >
           {loading && !messages.length ? (
@@ -905,7 +906,7 @@ export function SideChatConversation({
           {truncated && ended ? <p className="mt-3 text-xs text-fg-muted">{sideChatMessages.partialReading}</p> : null}
         </div>
         <ScrollToBottomDock
-          visible={!atBottom}
+          visible={showScrollToBottom}
           onClick={() => scrollToBottom(true)}
           edge="bottom"
           running={running}

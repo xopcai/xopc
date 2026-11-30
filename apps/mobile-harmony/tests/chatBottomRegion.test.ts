@@ -82,9 +82,10 @@ describe('chat bottom region composition', () => {
     expect(jump).toContain('this.resetMessagePosition(); this.saveReadingPosition(); this.onMessageChange();');
   });
 
-  it('shows the jump button when the reader leaves the latest messages', () => {
+  it('gates the jump button on downward scrolling away from the latest message', () => {
     expect(chat).toContain('@Local showJumpBottom: boolean = false;');
-    expect(chat).toContain('this.showJumpBottom = !this.atBottom && !this.isLatestVisible();');
+    expect(chat).toContain('if (offset !== 0) this.scrolledTowardLatest = offset > 0;');
+    expect(chat).toContain('this.showJumpBottom = this.scrolledTowardLatest === true;');
     expect(chat).toContain('if (!this.atBottom && this.showJumpBottom)');
     expect(chat).toContain('this.resetMessagePosition(); this.saveReadingPosition(); this.onMessageChange();');
   });

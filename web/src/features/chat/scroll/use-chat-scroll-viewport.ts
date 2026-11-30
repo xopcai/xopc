@@ -347,9 +347,10 @@ export function useChatScrollViewport({
     const position = viewport && takeLinkedChatPosition(linkedOriginPath);
     if (viewport && position) {
       setFollowing(false);
+      setTowardLatest(false);
+      scrollbarTopRef.current = null;
       if (!restoreChatScrollAnchor(viewport, position.anchor)) viewport.scrollTop = position.top;
       readingAnchorRef.current = readChatScrollAnchor(viewport);
-      scrollbarTopRef.current = viewport.scrollTop;
       updateAtBottom(isNearChatBottom(viewport));
     } else {
       setFollowing(true);
@@ -418,15 +419,24 @@ export function useChatScrollViewport({
       lastTouch = e.touches.length === 1 ? e.touches[0] : null;
     };
     const onTouchMove = (e: TouchEvent) => {
-      const previous = lastTouch;
-      onTouchStart(e);
-      if (!previous || !lastTouch) return;
-      const dy = lastTouch.clientY - previous.clientY;
-      const dx = lastTouch.clientX - previous.clientX;
+      if (e.touches.length !== 1) {
+        lastTouch = null;
+        return;
+      }
+      const current = e.touches[0];
+      if (!lastTouch) {
+        lastTouch = current;
+        return;
+      }
+      const dy = current.clientY - lastTouch.clientY;
+      const dx = current.clientX - lastTouch.clientX;
+      if (Math.abs(dy) <= 2 && Math.abs(dx) <= 2) return;
+      lastTouch = current;
       if (Math.abs(dy) <= 2 || Math.abs(dy) < Math.abs(dx)) return;
       if (dy > 2) stopFollowing();
       setTowardLatest(dy < 0 && !isNearChatBottom(root));
     };
+    const onTouchEnd = () => { lastTouch = null; };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target !== root || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -459,12 +469,19 @@ export function useChatScrollViewport({
       readingAnchorRef.current = readChatScrollAnchor(root);
     };
 
-    root.addEventListener('chat-scroll-reading', stopFollowing);
+    const pauseForReading = () => {
+      stopFollowing();
+      setTowardLatest(false);
+    };
+
+    root.addEventListener('chat-scroll-reading', pauseForReading);
     root.addEventListener('wheel', onWheel, { passive: true });
     root.addEventListener('keydown', onKeyDown);
     root.addEventListener('pointerdown', onPointerDown);
     root.addEventListener('touchstart', onTouchStart, { passive: true });
     root.addEventListener('touchmove', onTouchMove, { passive: true });
+    root.addEventListener('touchend', onTouchEnd, { passive: true });
+    root.addEventListener('touchcancel', onTouchEnd, { passive: true });
     root.addEventListener('click', pauseForDisclosure, true);
     document.addEventListener('selectionchange', pauseForSelection);
     window.addEventListener('pointerup', endScrollbarDrag, true);
@@ -472,12 +489,14 @@ export function useChatScrollViewport({
     return () => {
       endScrollbarDrag();
       viewportObserver.disconnect();
-      root.removeEventListener('chat-scroll-reading', stopFollowing);
+      root.removeEventListener('chat-scroll-reading', pauseForReading);
       root.removeEventListener('wheel', onWheel);
       root.removeEventListener('keydown', onKeyDown);
       root.removeEventListener('pointerdown', onPointerDown);
       root.removeEventListener('touchstart', onTouchStart);
       root.removeEventListener('touchmove', onTouchMove);
+      root.removeEventListener('touchend', onTouchEnd);
+      root.removeEventListener('touchcancel', onTouchEnd);
       root.removeEventListener('click', pauseForDisclosure, true);
       document.removeEventListener('selectionchange', pauseForSelection);
       window.removeEventListener('pointerup', endScrollbarDrag, true);
