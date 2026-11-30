@@ -222,7 +222,7 @@ struct MessageBubble: View {
         case "project": AppLocalization.resolve("项目")
         default: AppLocalization.resolve("笔记")
         }
-        let status = [kindLabel, result.projectTitle, result.summary].compactMap { $0 }.joined(separator: " · ")
+        let status = [kindLabel, result.projectTitle, result.summary].compactMap(\.self).joined(separator: " · ")
         if let url = result.url(taskView: isTask ? "detail" : nil) {
             Link(destination: url) {
                 ChatResultCapsuleLabel(title: result.title, systemImage: icon, status: status)

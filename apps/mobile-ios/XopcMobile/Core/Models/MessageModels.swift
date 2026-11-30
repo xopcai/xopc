@@ -231,7 +231,9 @@ struct HistoryProductReference: Decodable, Equatable, Sendable {
     let summary: String?
     let projectTitle: String?
 
-    var resultKey: String { "\(kind):\(id)" }
+    var resultKey: String {
+        "\(kind):\(id)"
+    }
 
     func url(taskView: String? = nil) -> URL? {
         var parts = URLComponents()

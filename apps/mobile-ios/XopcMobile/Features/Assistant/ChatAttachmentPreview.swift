@@ -125,7 +125,9 @@ struct ChatAttachmentPreview: View {
     }
 
     private var isTextPreview: Bool {
-        if isHTML { return true }
+        if isHTML {
+            return true
+        }
         let mime = attachment.mimeType?.lowercased() ?? ""
         let name = attachment.name?.lowercased() ?? ""
         return mime.hasPrefix("text/") || mime == "application/json" || mime == "application/xml" ||
