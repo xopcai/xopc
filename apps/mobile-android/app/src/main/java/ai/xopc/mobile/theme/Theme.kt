@@ -86,6 +86,7 @@ internal data class ChatColors(
   val action: Color,
   val onAction: Color,
   val reaction: Color,
+  val tertiary: Color,
 )
 
 internal val LocalChatColors = staticCompositionLocalOf { chatColors("default", false, xopcPalette("default", false)) }
@@ -192,4 +193,5 @@ private fun chatColors(
   action = palette.accentFg,
   onAction = palette.onAccent,
   reaction = palette.chatReaction,
+  tertiary = palette.tertiary,
 )

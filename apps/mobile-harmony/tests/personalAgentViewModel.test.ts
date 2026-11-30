@@ -46,19 +46,69 @@ describe('Personal AI on HarmonyOS', () => {
 
   it('keeps the badge until the matching, visible transcript can acknowledge a loaded snapshot', async () => {
     const snapshot = { conversationId: record.conversationId, transcriptId: 'transcript-2', lastSeq: 12, unreadCount: 3 };
-    const envelope = (payload: typeof snapshot) => JSON.stringify({ ok: true, payload });
-    mocks.request.mockResolvedValue(envelope(snapshot));
+    const summaryEnvelope = (ada: typeof snapshot, convUnread = 0) => JSON.stringify({
+      ok: true,
+      payload: {
+        ada: { ...ada, hasActiveRun: false },
+        conversations: {
+          totalUnreadCount: convUnread,
+          unreadConversationCount: convUnread > 0 ? 1 : 0,
+          activeRunCount: 0,
+          byConversation: convUnread > 0
+            ? [{ conversationId: 'conv-1', transcriptId: 'tr-c1', lastSeq: 5, unreadCount: convUnread, hasActiveRun: false }]
+            : [],
+        },
+      },
+    });
+    const readEnvelope = (payload: typeof snapshot) => JSON.stringify({ ok: true, payload });
+    mocks.request.mockResolvedValue(summaryEnvelope(snapshot, 2));
     const model = new XopcPersonalAgentViewModel();
 
     await model.refreshUnread(() => undefined);
     await model.refreshUnread(() => ({ ...snapshot, transcriptId: 'transcript-1' }));
     expect(model.unreadSnapshot?.unreadCount).toBe(3);
-    expect(mocks.request.mock.calls).toEqual([['/api/personal-agent/unread'], ['/api/personal-agent/unread']]);
+    expect(model.conversationsTotalUnread).toBe(2);
+    expect(mocks.request.mock.calls).toEqual([['/api/sessions/unread-summary'], ['/api/sessions/unread-summary']]);
 
-    mocks.request.mockResolvedValueOnce(envelope(snapshot)).mockResolvedValueOnce(envelope({ ...snapshot, unreadCount: 1 }));
+    mocks.request.mockResolvedValueOnce(summaryEnvelope(snapshot, 2)).mockResolvedValueOnce(readEnvelope({ ...snapshot, unreadCount: 1 }));
     await model.refreshUnread(() => ({ ...snapshot, lastSeq: 10 }));
     expect(mocks.request).toHaveBeenLastCalledWith('/api/personal-agent/read', 'POST',
       JSON.stringify({ transcriptId: 'transcript-2', lastSeq: 10 }));
     expect(model.unreadSnapshot?.unreadCount).toBe(1);
+  });
+
+  it('updates unread badges and in-app banner immediately on realtime session.unread.updated events', () => {
+    const model = new XopcPersonalAgentViewModel();
+    model.handleSessionsEvent(
+      {
+        topic: 'sessions',
+        seq: 1,
+        event: 'session.unread.updated',
+        data: {
+          conversationId: 'conv-42',
+          domain: 'conversations',
+          transcriptId: 'tr-42',
+          lastSeq: 9,
+          unreadCount: 2,
+          totalDomainUnread: 4,
+          unreadConversationCount: 2,
+          preview: { title: 'Launch', text: 'Build is green' },
+          reason: 'assistant_reply',
+        },
+      },
+      () => undefined,
+      () => undefined,
+      false,
+    );
+    expect(model.conversationsTotalUnread).toBe(4);
+    expect(model.unreadItemFor('conv-42')?.unreadCount).toBe(2);
+    expect(model.activeBanner).toMatchObject({
+      conversationId: 'conv-42',
+      domain: 'conversations',
+      title: 'Launch',
+      previewText: 'Build is green',
+      unreadCount: 2,
+    });
+    model.dispose();
   });
 });

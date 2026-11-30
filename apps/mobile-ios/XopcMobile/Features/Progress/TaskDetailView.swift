@@ -45,7 +45,6 @@ struct TaskConversationView: View {
         VStack(spacing: 0) {
             if let detail {
                 TaskDetailOverview(configuration: configuration, detail: detail, projectName: projectName) { self.detail = $0 }
-                Divider()
                 taskActions(detail)
             } else if let error {
                 ContentUnavailableView {
@@ -202,44 +201,89 @@ extension TaskConversationView {
     private func taskActions(_ detail: TaskDetailEnvelope) -> some View {
         let allowed = detail.allowedCommands ?? []
         let primary = contextualPrimaryAction(detail, allowed: allowed)
-        return VStack(spacing: 8) {
-            if let primary {
-                Button {
-                    primary.action()
-                } label: {
+        return HStack(spacing: 10) {
+            Button {
+                primary.action()
+            } label: {
+                HStack(spacing: 8) {
+                    if actionBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(mobileTheme.onAction)
+                    } else {
+                        Image(systemName: primary.systemImage)
+                            .font(.subheadline.weight(.semibold))
+                    }
                     Text(primary.title)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(mobileTheme.onAction)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(actionBusy)
-                .accessibilityIdentifier(primary.accessibilityID)
+                .foregroundStyle(mobileTheme.onAction)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(mobileTheme.action, in: Capsule())
+                .contentShape(Capsule())
             }
-            HStack(spacing: 8) {
-                if opensDetails, primary?.accessibilityID != "task-detail-open-chat" {
-                    Button {
-                        openTaskChat()
-                    } label: {
-                        Text("任务对话").frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("task-detail-open-chat")
+            .buttonStyle(.plain)
+            .disabled(actionBusy)
+            .opacity(actionBusy ? 0.72 : 1)
+            .accessibilityIdentifier(primary.accessibilityID)
+
+            if opensDetails, primary.accessibilityID != "task-detail-open-chat" {
+                dockIconButton(
+                    systemImage: "bubble.left.and.bubble.right",
+                    label: "任务对话",
+                    accessibilityID: "task-detail-open-chat",
+                    emphasized: true
+                ) {
+                    openTaskChat()
                 }
-                Button { editingTask = detail.task } label: {
-                    Text("编辑任务").frame(maxWidth: .infinity, minHeight: 40)
+            }
+
+            dockIconButton(
+                systemImage: "pencil",
+                label: "编辑任务",
+                accessibilityID: "task-chat-edit"
+            ) {
+                editingTask = detail.task
+            }
+
+            if primary.accessibilityID != "task-chat-status" {
+                dockIconButton(
+                    systemImage: "slider.horizontal.3",
+                    label: "调整状态",
+                    accessibilityID: "task-chat-status"
+                ) {
+                    showingStatus = true
                 }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("task-chat-edit")
-                Button { showingStatus = true } label: {
-                    Text("调整状态").frame(maxWidth: .infinity, minHeight: 40)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("task-chat-status")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
+        .padding(10)
+        .background(mobileTheme.panel, in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private func dockIconButton(
+        systemImage: String,
+        label: LocalizedStringKey,
+        accessibilityID: String,
+        emphasized: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(emphasized ? mobileTheme.action : mobileTheme.foreground)
+                .frame(width: 48, height: 48)
+                .background(emphasized ? mobileTheme.accentSoft : mobileTheme.card, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(actionBusy)
+        .accessibilityLabel(Text(label))
+        .accessibilityIdentifier(accessibilityID)
     }
 
     private func openTaskChat() {
@@ -252,40 +296,48 @@ extension TaskConversationView {
 
     private struct PrimaryTaskAction {
         let title: LocalizedStringKey
+        let systemImage: String
         let accessibilityID: String
         let action: () -> Void
     }
 
-    private func contextualPrimaryAction(_ detail: TaskDetailEnvelope, allowed: [String]) -> PrimaryTaskAction? {
+    private func contextualPrimaryAction(_ detail: TaskDetailEnvelope, allowed: [String]) -> PrimaryTaskAction {
         if let resultID = detail.signoffResultID {
-            return PrimaryTaskAction(title: "确认验收", accessibilityID: "task-signoff") {
+            return PrimaryTaskAction(title: "确认验收", systemImage: "checkmark.seal.fill", accessibilityID: "task-signoff") {
                 Task { await runCommand(detail.task, command: "signoff", resultID: resultID) }
             }
         }
         if let pausedWaitID = detail.pausedWaitID, allowed.contains("resolve_wait") {
-            return PrimaryTaskAction(title: "继续执行", accessibilityID: "task-primary-resume") {
+            return PrimaryTaskAction(title: "继续执行", systemImage: "play.fill", accessibilityID: "task-primary-resume") {
                 Task { await runCommand(detail.task, command: "resolve_wait", waitID: pausedWaitID) }
             }
         }
         let displayStatus = detail.displayStatus
         if opensDetails, ["running", "verifying", "queued", "allocating"].contains(displayStatus) {
-            return PrimaryTaskAction(title: "查看执行对话", accessibilityID: "task-detail-open-chat") {
+            return PrimaryTaskAction(title: "查看执行对话", systemImage: "bubble.left.and.bubble.right.fill", accessibilityID: "task-detail-open-chat") {
                 openTaskChat()
             }
         }
         if detail.task.phase == "closed", allowed.contains("reopen") {
-            return PrimaryTaskAction(title: "重新打开", accessibilityID: "task-primary-reopen") {
+            return PrimaryTaskAction(title: "重新打开", systemImage: "arrow.counterclockwise", accessibilityID: "task-primary-reopen") {
                 Task { await runCommand(detail.task, command: "reopen", phase: "ready") }
             }
         }
         if allowed.contains("start"), let agentID = detail.conversation?.currentExecutorAgentId ?? detail.task.delegateAgentId, !agentID.isEmpty,
            detail.task.phase != "review"
         {
-            return PrimaryTaskAction(title: "开始执行", accessibilityID: "task-primary-start") {
+            return PrimaryTaskAction(title: "开始执行", systemImage: "play.fill", accessibilityID: "task-primary-start") {
                 Task { await runCommand(detail.task, command: "start", agentID: agentID) }
             }
         }
-        return nil
+        if opensDetails {
+            return PrimaryTaskAction(title: "进入任务对话", systemImage: "bubble.left.and.bubble.right.fill", accessibilityID: "task-detail-open-chat") {
+                openTaskChat()
+            }
+        }
+        return PrimaryTaskAction(title: "调整状态", systemImage: "slider.horizontal.3", accessibilityID: "task-chat-status") {
+            showingStatus = true
+        }
     }
 
     @MainActor private func runCommand(_ task: TaskRecord, command: String, phase: String? = nil,

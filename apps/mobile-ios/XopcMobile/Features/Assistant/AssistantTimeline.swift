@@ -67,7 +67,8 @@ extension AssistantState {
                 taskReceipts: receipts,
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
-                clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil
+                clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,
+                timestampMs: message.timestamp?.milliseconds ?? old?.timestampMs
             )
         }
     }

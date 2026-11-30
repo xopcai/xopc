@@ -25,7 +25,9 @@ import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
 import { XopcChatSidebar } from './ChatSidebar';
-import { XopcFloatingTabBar } from './FloatingTabBar';
+import { XopcFloatingTabBar, XopcInAppMessageBanner } from './FloatingTabBar';
+import { XopcEvent } from '../model/realtime';
+import { realtimeClient } from '../service/realtimeClient';
 import {
   canStartChatSidebarPan,
   CHAT_SIDEBAR_PAN_DISTANCE_VP,
@@ -161,6 +163,8 @@ export struct XopcHomeView {
   private navigationRevision: number = 0;
   private readonly onMotionChange = (reduced: boolean): void => { layoutState.reduceMotion = reduced; };
   private attentionTimer: number = -1;
+  private stopSessionUnreadListener?: () => void;
+  private sessionReadTarget?: XopcPersonalReadTarget;
 
   @Computed get activeStackDepth(): number {
     if (this.selectedTab === 'conversations') return this.conversationsDepth;
@@ -206,6 +210,13 @@ export struct XopcHomeView {
       this.layout.foreground, this.fullScreenOverlayActive)) {
       return undefined;
     }
+    return target;
+  }
+
+  private viewedSessionTarget(): XopcPersonalReadTarget | undefined {
+    const target = this.sessionReadTarget;
+    if (!target || !this.layout.foreground || this.sidebarMounted || this.fullScreenOverlayActive) return undefined;
+    if (target.conversationId === this.adaConversationId) return undefined;
     return target;
   }
 
@@ -327,13 +338,25 @@ export struct XopcHomeView {
     notificationNavigation.consume();
     void this.attention.refresh();
     this.refreshPersonalUnread();
+    this.stopSessionUnreadListener = realtimeClient.addSessionListener((event: XopcEvent): void => {
+      if (this.disposed) return;
+      this.personalAgent.handleSessionsEvent(
+        event,
+        (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedPersonal,
+        (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
+        this.fullScreenOverlayActive || !this.layout.foreground,
+        (): void => { void this.chatRepository.refreshRecent().catch((): void => {}); },
+      );
+    });
     void this.chatRepository.restoreRecent().catch((): void => {});
     void this.chatRepository.refreshRecent().catch((): void => {});
     void this.restoreInitialChat();
     this.attentionTimer = setInterval((): void => {
       if (!this.layout.foreground) return;
       void this.attention.refresh();
-      this.refreshPersonalUnread();
+      if (realtimeClient.currentState() !== 'connected') {
+        this.refreshPersonalUnread();
+      }
       notificationNavigation.flush();
     }, 15000);
   }
@@ -341,6 +364,9 @@ export struct XopcHomeView {
   aboutToDisappear(): void {
     chatDraftIntake.clear();
     this.disposed = true;
+    this.stopSessionUnreadListener?.();
+    this.stopSessionUnreadListener = undefined;
+    this.personalAgent.dispose();
     layoutState.dismissSidebar = undefined;
     layoutState.handleBackPress = undefined;
     layoutState.bottomChromeInset = 0;
@@ -682,8 +708,10 @@ export struct XopcHomeView {
   @Monitor('layout.foreground', 'sidebarMounted', 'selectedTab', 'adaDepth', 'fullScreenOverlayActive', 'adaChatReady')
   refreshPersonalUnread(): void {
     if (this.disposed || !this.layout.foreground) return;
-    void this.personalAgent.refreshUnread((): XopcPersonalReadTarget | undefined =>
-      this.disposed ? undefined : this.viewedPersonal);
+    void this.personalAgent.refreshUnread(
+      (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedPersonal,
+      (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
+    );
   }
 
   private openSidebar(): void {
@@ -877,9 +905,17 @@ export struct XopcHomeView {
           intakeText: (param as XopcMobileRoute).prompt ?? '',
           personalAgent: this.personalAgent.record,
           sessionChat: true,
+          sessionUnread: this.personalAgent.unreadSnapshotFor((param as XopcMobileRoute).itemId),
           activePage: isActiveMobileDestination(this.selectedTab, this.tabTopEntries, (param as XopcMobileRoute).stackEntryId),
           bottomChromeInset: 0,
           onSessionClose: (): void => { this.popActiveStack(); },
+          onSessionReadTargetChange: (target?: XopcPersonalReadTarget): void => {
+            const previous = this.sessionReadTarget;
+            this.sessionReadTarget = target;
+            if (target || previous) {
+              void this.personalAgent.acknowledgeCurrentTargets(this.viewedPersonal, this.viewedSessionTarget());
+            }
+          },
           onNewOrdinaryChat: (): void => { void this.openOrdinaryChat(); },
           onOpenPersonalAgent: (): void => { this.switchToAdaRoot(); },
           onLocalChatCreated: (id: string): void => {
@@ -1172,6 +1208,9 @@ export struct XopcHomeView {
         activePage: this.selectedTab === 'conversations' && this.conversationsDepth === 0 && this.layout.foreground,
         currentId: this.visibleConversationId,
         personalAgent: this.personalAgent.record,
+        unreadByConversation: this.personalAgent.unreadByConversation,
+        unreadVersion: this.personalAgent.unreadVersion,
+        totalUnreadCount: this.personalAgent.conversationsTotalUnread,
         bottomChromeInset: 0,
         scrollTopRevision: this.conversationsScrollRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
@@ -1179,6 +1218,12 @@ export struct XopcHomeView {
         onOpen: (id: string): void => { this.openSessionChat(id); },
         onTask: (id: string): void => { this.navigate({ page: 'task-chat', itemId: id }); },
         onNew: (id: string): void => { this.openSessionChat(id, '', true); },
+        onMarkRead: (cid: string, tid: string, seq: number): void => {
+          void this.personalAgent.markConversationRead(cid, tid, seq);
+        },
+        onMarkAllRead: (): void => {
+          void this.personalAgent.markAllOrdinaryConversationsRead();
+        },
         onDelete: (id: string): void => { this.onSessionChatUnavailable(id); },
       })
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
@@ -1290,6 +1335,9 @@ export struct XopcHomeView {
             selectedTab: this.selectedTab,
             personalAgent: this.personalAgent.record,
             personalUnread: this.personalAgent.unreadSnapshot?.unreadCount ?? 0,
+            personalActive: this.personalAgent.adaActiveRun,
+            conversationsUnread: this.personalAgent.conversationsTotalUnread,
+            conversationsActive: this.personalAgent.conversationsActiveRunCount > 0,
             pendingAttention: this.pendingAttention,
             recordingAvailable: this.recordingAvailable,
             recordingActive: this.capture.phase === 'recording',
@@ -1298,6 +1346,25 @@ export struct XopcHomeView {
         }
       }.width('100%').height('100%').backgroundColor(this.colors.surface)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+      if (this.personalAgent.activeBanner) {
+        Column() {
+          XopcInAppMessageBanner({
+            banner: this.personalAgent.activeBanner,
+            personalAgent: this.personalAgent.record,
+            topInset: this.getUIContext().px2vp(this.layout.systemTopInsetPx),
+            onTap: (): void => {
+              const target = this.personalAgent.activeBanner;
+              this.personalAgent.dismissBanner();
+              this.closeSidebar();
+              if (!target) return;
+              if (target.domain === 'ada') this.switchToAdaRoot();
+              else this.openSessionChat(target.conversationId);
+            },
+            onDismiss: (): void => { this.personalAgent.dismissBanner(); },
+          })
+        }.width('100%').zIndex(60).hitTestBehavior(HitTestMode.Transparent)
+      }
 
       if (this.sidebarMounted) {
         Stack() {

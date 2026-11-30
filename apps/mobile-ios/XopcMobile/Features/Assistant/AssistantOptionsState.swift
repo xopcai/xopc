@@ -16,12 +16,19 @@ final class AssistantOptionsState {
     private(set) var errorMessage: String?
     private(set) var failedOperation: FailedOperation?
     private var configVersion: Int?
+    private var loadedConversationID: String?
     var selectedModelID = ""
     var thinkingLevel = "off"
     var serviceTier = "default"
 
     var selectedModel: ChatModel? {
-        models.first { $0.id == selectedModelID }
+        let target = selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
+        if let exact = models.first(where: { $0.id == target }) {
+            return exact
+        }
+        let matches = models.filter { $0.id.hasSuffix("/\(target)") }
+        return matches.count == 1 ? matches.first : nil
     }
 
     var thinkingOptions: [String] {
@@ -57,21 +64,42 @@ final class AssistantOptionsState {
         isLoading = true
         errorMessage = nil
         failedOperation = nil
+        if loadedConversationID != conversation.id {
+            loadedConversationID = conversation.id
+            configVersion = nil
+            selectedModelID = firstNonEmpty(conversation.model) ?? ""
+            thinkingLevel = firstNonEmpty(conversation.thinkingLevel) ?? "off"
+            serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
+        } else if selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let preset = firstNonEmpty(conversation.model)
+        {
+            selectedModelID = preset
+        }
         defer { isLoading = false }
         do {
             let catalog = try await gateway.fetchModels(agentID: conversation.agentId)
             models = catalog.models
+            let catalogFallback = firstNonEmpty(catalog.defaultId, models.first?.id)
             if conversation.isDraft {
                 configVersion = nil
-                selectedModelID = conversation.model ?? catalog.defaultId ?? models.first?.id ?? ""
+                selectedModelID = firstNonEmpty(conversation.model, catalogFallback) ?? ""
                 selectThinking(conversation.thinkingLevel)
-                serviceTier = conversation.serviceTier ?? "default"
+                serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
             } else {
-                let configuration = try await gateway.fetchAgentConfiguration(conversationID: conversation.id)
-                configVersion = configuration.configVersion
-                selectedModelID = configuration.model ?? catalog.defaultId ?? models.first?.id ?? ""
-                selectThinking(configuration.thinkingLevel)
-                serviceTier = configuration.serviceTier ?? "default"
+                do {
+                    let configuration = try await gateway.fetchAgentConfiguration(conversationID: conversation.id)
+                    configVersion = configuration.configVersion
+                    selectedModelID = firstNonEmpty(configuration.model, conversation.model, catalogFallback) ?? ""
+                    selectThinking(configuration.thinkingLevel)
+                    serviceTier = firstNonEmpty(configuration.serviceTier) ?? "default"
+                } catch {
+                    if !Task.isCancelled {
+                        selectedModelID = firstNonEmpty(selectedModelID, conversation.model, catalogFallback) ?? ""
+                        selectThinking(thinkingLevel)
+                        errorMessage = error.localizedDescription
+                        failedOperation = .load
+                    }
+                }
             }
         } catch {
             if !Task.isCancelled {
@@ -79,6 +107,15 @@ final class AssistantOptionsState {
                 failedOperation = .load
             }
         }
+    }
+
+    private func firstNonEmpty(_ candidates: String?...) -> String? {
+        for candidate in candidates {
+            if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return nil
     }
 
     func selectModel(_ id: String) {

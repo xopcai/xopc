@@ -37,44 +37,76 @@ export class XopcChatOptionsViewModel {
   }
   async load(id: string, agentId: string = '', locale: string = ''): Promise<void> {
     this.pause(); const generation = ++this.generation;
-    this.preparationRequest++; this.conversationId = id; this.agentId = agentId;
-    this.preparation = undefined; this.preparationError = ''; this.preparationBusy = false;
-    this.configVersion = undefined;
-    this.models = []; this.agents = []; this.modelId = ''; this.thinkingLevel = 'off'; this.serviceTier = 'default'; this.error = ''; this.loading = true;
+    const sameConversation = this.conversationId === id;
+    this.preparationRequest++; this.conversationId = id; this.agentId = agentId || (sameConversation ? this.agentId : '');
+    if (!sameConversation) {
+      this.preparation = undefined; this.preparationError = ''; this.preparationBusy = false;
+      this.configVersion = undefined;
+      this.models = []; this.agents = []; this.modelId = ''; this.thinkingLevel = 'off'; this.serviceTier = 'default';
+    }
+    this.error = ''; this.loading = true;
     this.resume();
     try {
       // Freeze draft identity before slower catalog requests. The first input may
       // materialize the draft while those requests are in flight.
       const draft: XopcLocalSession | undefined = await this.repository.draft(id);
       if (generation !== this.generation) return;
-      const agents = await this.repository.agents(locale);
-      if (generation !== this.generation) return;
-      this.agents = agents.agents; this.defaultAgentId = agents.defaultId || 'main'; this.agentId = agentId || agents.defaultId;
+      if (draft?.creation.model?.trim() && !this.modelId.trim()) {
+        this.modelId = draft.creation.model.trim();
+      }
+      try {
+        const agents = await this.repository.agents(locale);
+        if (generation !== this.generation) return;
+        this.agents = agents.agents; this.defaultAgentId = agents.defaultId || 'main';
+        this.agentId = agentId || agents.defaultId || this.agentId;
+      } catch (_) {
+        if (generation !== this.generation) return;
+        this.agentId = agentId || this.agentId || this.defaultAgentId || 'main';
+      }
       const models = await this.repository.models(this.agentId);
       if (generation !== this.generation) return;
       this.models = models.models ?? models.items ?? [];
-      const config: XopcAgentConfig = draft
-        ? { model: draft.creation.model, thinkingLevel: draft.creation.thinkingLevel, serviceTier: draft.creation.serviceTier }
-        : await this.repository.config(id);
-      if (generation !== this.generation) return;
+      const fallbackModelId = (models.defaultId?.trim() || this.models[0]?.id?.trim() || '');
+      let config: XopcAgentConfig | undefined;
+      if (draft) {
+        config = { model: draft.creation.model, thinkingLevel: draft.creation.thinkingLevel, serviceTier: draft.creation.serviceTier };
+      } else {
+        try {
+          config = await this.repository.config(id);
+          if (generation !== this.generation) return;
+        } catch (configError) {
+          if (generation !== this.generation) return;
+          this.modelId = this.modelId.trim() || fallbackModelId;
+          const fallbackModel = this.selectedModel();
+          this.thinkingLevel = this.supportedThinking(fallbackModel, this.thinkingLevel);
+          this.error = (configError as Error).message;
+          return;
+        }
+      }
       this.configVersion = config.configVersion;
-      this.modelId = config.model || models.defaultId || this.models[0]?.id || '';
-      const currentModel = this.models.find((item: XopcChatModel): boolean => item.id === this.modelId);
+      this.modelId = config.model?.trim() || fallbackModelId;
+      const currentModel = this.selectedModel();
       this.thinkingLevel = this.supportedThinking(currentModel, config.thinkingLevel);
       this.serviceTier = config.serviceTier?.trim() || 'default';
-      if (!config.model && this.modelId && draft) {
-        const selected = this.models.find((item: XopcChatModel): boolean => item.id === this.modelId);
-        this.thinkingLevel = selected?.thinking?.initialValue ?? 'off';
+      if (!config.model?.trim() && this.modelId && draft) {
+        this.thinkingLevel = currentModel?.thinking?.initialValue ?? 'off';
         await this.repository.setModel(id, this.modelId, this.thinkingLevel);
       }
     } catch (error) { if (generation === this.generation) this.error = (error as Error).message; }
     finally { if (generation === this.generation) this.loading = false; }
   }
   modelName(language: string): string {
-    const model = this.models.find((item: XopcChatModel): boolean => item.id === this.modelId);
+    const model = this.selectedModel();
     return model?.displayNames?.[language.startsWith('zh') ? 'zh-CN' : 'en'] || model?.name || this.modelId.split('/').pop() || 'xopc';
   }
-  selectedModel(): XopcChatModel | undefined { return this.models.find((item: XopcChatModel): boolean => item.id === this.modelId); }
+  selectedModel(): XopcChatModel | undefined {
+    const target = this.modelId.trim();
+    if (!target) return undefined;
+    const exact = this.models.find((item: XopcChatModel): boolean => item.id === target);
+    if (exact) return exact;
+    const suffixMatches = this.models.filter((item: XopcChatModel): boolean => item.id.endsWith('/' + target));
+    return suffixMatches.length === 1 ? suffixMatches[0] : undefined;
+  }
   fastTier(): XopcModelServiceTier | undefined {
     const tiers = this.selectedModel()?.serviceTiers ?? [];
     if (!tiers.length) return undefined;

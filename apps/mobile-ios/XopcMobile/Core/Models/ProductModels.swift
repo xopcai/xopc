@@ -317,6 +317,8 @@ struct TaskDetailEnvelope: Decodable, Sendable {
     let allowedCommands: [String]?
     let runs: [TaskRun]?
     let receipts: [TaskReceipt]?
+    let deliverables: [TaskDeliverableItem]?
+    let context: [TaskContextEdge]?
     let conversation: TaskConversation?
     let attention: [TaskAttention]?
     let criterionReviews: [TaskCriterionReview]?
@@ -325,6 +327,46 @@ struct TaskDetailEnvelope: Decodable, Sendable {
     let presentation: TaskDetailPresentation?
     let waits: [TaskWait]?
     var phaseChanges: [TaskPhaseChange]?
+}
+
+struct TaskContextEdge: Decodable, Sendable, Identifiable {
+    let id: String
+    let role: String
+    let targetKind: String
+    let targetId: String
+    let title: String?
+}
+
+struct TaskDeliverableItem: Decodable, Sendable, Identifiable {
+    let id: String
+    let artifact: Artifact?
+    let reference: Reference?
+
+    struct Artifact: Decodable, Sendable {
+        let title: String?
+        let uri: String?
+        let shareUrl: String?
+        let workspaceRelativePath: String?
+        let kind: String?
+    }
+
+    struct Reference: Decodable, Sendable {
+        let title: String?
+        let kind: String?
+        let id: String?
+    }
+
+    var displayTitle: String {
+        let candidate = artifact?.title ?? reference?.title ?? artifact?.workspaceRelativePath ?? id
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? id : trimmed
+    }
+
+    var displayURI: String? {
+        let raw = artifact?.shareUrl ?? artifact?.uri ?? artifact?.workspaceRelativePath
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmed?.isEmpty == false) ? trimmed : nil
+    }
 }
 
 struct TaskAcceptanceCheck: Decodable, Sendable, Identifiable {
@@ -435,7 +477,9 @@ struct TaskReceipt: Decodable, Identifiable, Sendable {
 struct TaskEvidence: Decodable, Sendable {
     let kind: String
     let title: String
+    let summary: String?
     let strength: String
+    let provenance: String?
     let uri: String?
 }
 

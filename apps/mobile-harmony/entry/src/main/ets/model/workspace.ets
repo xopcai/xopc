@@ -25,7 +25,18 @@ export interface XopcMobileTaskReview {
   contractVersion: number; criterionIndex: number; status: string; reviewedAt: number;
 }
 export interface XopcMobileTaskCheck { checkId?: string; criterion: string; status: string; evidenceTitles: string[]; }
-export interface XopcMobileTaskEvidence { kind: string; title: string; strength: string; verifies?: string[]; uri?: string; }
+export interface XopcMobileTaskEvidence {
+  kind: string; title: string; summary?: string; strength: string; provenance?: string; verifies?: string[]; uri?: string;
+}
+export interface XopcMobileTaskDeliverableArtifact {
+  title?: string; uri?: string; shareUrl?: string; workspaceRelativePath?: string; kind?: string;
+}
+export interface XopcMobileTaskDeliverableReference {
+  title?: string; kind?: string; id?: string;
+}
+export interface XopcMobileTaskDeliverable {
+  id: string; artifact?: XopcMobileTaskDeliverableArtifact; reference?: XopcMobileTaskDeliverableReference;
+}
 export interface XopcMobileTaskVerification { checks: XopcMobileTaskCheck[]; }
 export interface XopcMobileTaskReceipt {
   runId: string; summary: string; status: string; finalizedAt: number; evidence: XopcMobileTaskEvidence[];
@@ -56,7 +67,7 @@ export interface XopcMobileTaskDetail {
   contract?: XopcTaskContract; latestContractVersion: number; operationalState?: string; waits?: XopcMobileTaskWait[];
   attention: XopcMobileTaskAttention[]; criterionReviews: XopcMobileTaskReview[];
   acceptanceChecks?: XopcTaskAcceptanceCheck[]; acceptanceTarget?: XopcTaskAcceptanceTarget; presentation?: XopcTaskPresentation;
-  receipts: XopcMobileTaskReceipt[]; context: XopcMobileTaskContext[];
+  receipts: XopcMobileTaskReceipt[]; deliverables?: XopcMobileTaskDeliverable[]; context: XopcMobileTaskContext[];
   sessions: XopcMobileTaskSession[]; dependencies: XopcMobileTaskDependency[];
   dependents: XopcMobileTaskDependency[]; runs: XopcMobileTaskRun[]; activeConversationId?: string;
 }
@@ -65,7 +76,7 @@ export interface XopcMobileTaskDetailResult extends XopcTaskResult {
   operationalState?: string; waits?: XopcMobileTaskWait[];
   attention: XopcMobileTaskAttention[]; criterionReviews: XopcMobileTaskReview[];
   acceptanceChecks?: XopcTaskAcceptanceCheck[]; acceptanceTarget?: XopcTaskAcceptanceTarget; presentation?: XopcTaskPresentation;
-  receipts: XopcMobileTaskReceipt[]; context: XopcMobileTaskContext[];
+  receipts: XopcMobileTaskReceipt[]; deliverables?: XopcMobileTaskDeliverable[]; context: XopcMobileTaskContext[];
   sessions: XopcMobileTaskSession[]; dependencies: XopcMobileTaskDependency[];
   dependents: XopcMobileTaskDependency[]; runs: XopcMobileTaskRun[];
   conversation?: XopcMobileTaskConversation;

@@ -18,6 +18,14 @@ struct MessageDetailView: View {
             )
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let timestampMs = message.timestampMs {
+                        Text(verbatim: ChatTimestamp.formatSeparator(timestampMs, locale: locale))
+                            .mobileTextStyle(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(mobileTheme.tertiary)
+                            .padding(.top, 14)
+                            .accessibilityIdentifier("message-detail-timestamp")
+                    }
                     if !message.markdownParts.isEmpty {
                         MarkdownBodyView(parts: message.markdownParts, configuration: configuration, conversationID: conversationID)
                             .padding(.vertical, 22)
