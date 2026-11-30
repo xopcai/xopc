@@ -102,6 +102,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
   }));
   registerMobileCapabilityPanels(app, deps, drafts, { search: searchSkills, install: installSkill });
 
+  /** @deprecated Superseded by the SDUI panel route `/api/capabilities/mobile-actions/panel/connections?id=mcp:setup`. Kept for older mobile clients. */
   app.post(prefix + '/mcp', strictRateLimitMiddleware, guard(async c => {
     const input = httpMcp.parse(await c.req.json());
     const url = new URL(input.url);

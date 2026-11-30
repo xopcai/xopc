@@ -315,18 +315,19 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
     expect(composioUnready.body.payload.message).toContain('电脑端');
     expect(composioUnready.body.payload.steps?.join('\n')).toContain('Composio');
 
-    // mcp:setup exposes copyable enable command when allowStdio is false and structured field metadata
+    // mcp:setup exposes a single lightweight omni-input on first paint and keeps advanced options collapsed
     const mcpSetup = await getPanel('connections', 'mcp:setup', 'zh-CN');
     expect(mcpSetup.status).toBe(200);
-    expect(mcpSetup.body.payload.copyable).toMatchObject({
-      content: 'xopc config set gateway.mobileMcpAllowStdio true',
-      visibleWhen: { field: 'mcp-mode', value: 'stdio' },
-    });
+    expect(mcpSetup.body.payload.copyable).toBeUndefined();
+    expect(mcpSetup.body.payload.actions).toEqual([
+      expect.objectContaining({ id: 'connect', label: '连接' }),
+    ]);
     expect(mcpSetup.body.payload.fields).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'url', format: 'url', required: true, description: expect.any(String) }),
-      expect.objectContaining({ id: 'mcp-json', format: 'json', required: true, description: expect.any(String) }),
-      expect.objectContaining({ id: 'mcp-env', keyLabel: '变量名', valueLabel: '变量值', maxItems: 32 }),
+      expect.objectContaining({ id: 'target', format: 'url', required: true, pasteable: true, description: expect.any(String) }),
+      expect.objectContaining({ id: 'authMethod', advanced: true }),
+      expect.objectContaining({ id: 'transport', advanced: true }),
     ]));
+    expect(mcpSetup.body.payload.fields.filter((f: { advanced?: boolean }) => !f.advanced)).toHaveLength(1);
 
     // Existing custom MCP exposes safe transport subtitle and removal without leaking URL or headers
     const existingMcp = await getPanel('connections', 'mcp:notes', 'zh-CN');
