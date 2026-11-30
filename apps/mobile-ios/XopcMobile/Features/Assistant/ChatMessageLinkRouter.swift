@@ -28,7 +28,9 @@ import SwiftUI
         guard page == "chat" else { destination = link; return }
         let configuration = appState.gatewayConfiguration
         let sourceID = appState.activeConversation?.id
-        if sourceID == id { return }
+        if sourceID == id {
+            return
+        }
         let sourceTab = appState.selectedTab
         let sourcePath = appState.activeStack
         lookup = Task {
