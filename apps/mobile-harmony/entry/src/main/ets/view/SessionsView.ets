@@ -11,7 +11,6 @@ import { groupChatSessions, secondarySessionAgentName, sessionAge } from '../com
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBatchActionBar,
-  XopcBottomEdgeFade,
   XopcEmptyHint,
   XopcErrorState,
   XopcHubRow,
@@ -880,9 +879,6 @@ export struct XopcSessionsView {
           .disableSwipe(true)
           .onChange((index: number): void => { this.commitMode(index); })
           .width('100%').height('100%')
-          if (this.rootTab && !this.sessions.selecting && !this.sessions.undoId) {
-            XopcBottomEdgeFade()
-          }
           if (!this.sessions.selecting && !this.sessions.undoId) {
             this.captureActions()
           }

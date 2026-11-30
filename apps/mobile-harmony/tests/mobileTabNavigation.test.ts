@@ -325,7 +325,10 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(home).toContain('initialCategory: (param as XopcMobileRoute).itemId');
     expect(home).toContain('XopcFloatingTabBar({');
     expect(home).toContain(".width('100%').layoutWeight(1).clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)");
-    expect(home).toContain('XopcBottomEdgeFade()');
+    expect(home).not.toContain('XopcBottomEdgeFade');
+    expect(sessions).not.toContain('XopcBottomEdgeFade');
+    expect(notes).not.toContain('XopcBottomEdgeFade');
+    expect(library).not.toContain('XopcBottomEdgeFade');
     expect(tabBar).toContain('.backgroundColor(Color.Transparent)');
     expect(tabBar).not.toContain('.backgroundColor(this.colors.surface)');
     expect(tabBar).not.toContain('HitTestMode.Transparent');

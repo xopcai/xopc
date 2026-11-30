@@ -104,7 +104,6 @@ struct ConversationsView: View {
                 }
             }
             .accessibilityIdentifier("sessions-mode-pager")
-            .mobileBottomEdgeFade()
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
