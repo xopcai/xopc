@@ -156,7 +156,7 @@ struct NoteInlineVoiceClipSheet: View {
                 .appendingPathComponent("note-clip-\(UUID().uuidString.lowercased()).m4a")
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 24_000,
+                AVSampleRateKey: 24000,
                 AVNumberOfChannelsKey: 1,
                 AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
             ]

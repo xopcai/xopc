@@ -42,13 +42,19 @@ private struct PersonalStatusMarqueeText: View {
     let active: Bool
     let foregroundColor: Color
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var containerWidth: CGFloat = 0
     @State private var textWidth: CGFloat = 0
     @State private var scrolling = false
 
     private let gap: CGFloat = 32
-    private var overflows: Bool { containerWidth > 0 && textWidth > containerWidth + 1 }
-    private var shouldScroll: Bool { active && overflows }
+    private var overflows: Bool {
+        containerWidth > 0 && textWidth > containerWidth + 1
+    }
+
+    private var shouldScroll: Bool {
+        active && overflows && !reduceMotion
+    }
 
     var body: some View {
         ZStack(alignment: shouldScroll ? .leading : .center) {
@@ -111,7 +117,7 @@ private struct PersonalStatusMarqueeText: View {
             try? await Task.sleep(nanoseconds: 1_100_000_000)
             guard !Task.isCancelled else { return }
             let duration = min(20, max(5.5, Double(textWidth + gap) / 36.0))
-            withAnimation(.linear(duration: duration).repeatForever(autoreverses: false)) {
+            withAnimation(reduceMotion ? nil : .linear(duration: duration).repeatForever(autoreverses: false)) {
                 scrolling = true
             }
         }
@@ -146,7 +152,8 @@ private struct PersonalWorkPillFill: View {
     private func updatePulse() {
         if animate {
             highlighted = false
-            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+            let animation = Animation.easeInOut(duration: 1.4).repeatForever(autoreverses: true)
+            withAnimation(animation) {
                 highlighted = true
             }
         } else {
@@ -232,7 +239,7 @@ struct PersonalChatActivityBar: View {
                 try? await Task.sleep(nanoseconds: PersonalChatActivityPresentation.carouselIntervalNanoseconds)
                 guard !Task.isCancelled, working.count > 1 else { break }
                 let nextID = PersonalChatActivityPresentation.nextSlideID(after: visibleTaskID, items: working)
-                withAnimation(.easeInOut(duration: 0.24)) {
+                MobileMotion.perform(0.24, reduceMotion: reduceMotion) {
                     visibleTaskID = nextID
                 }
             }

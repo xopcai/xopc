@@ -79,7 +79,7 @@ struct NoteAiPatch: Decodable, Equatable, Sendable {
 struct NotePatchOperation: Decodable, Equatable, Sendable {
     let type: String
     let from: Int?
-    let to: Int?
+    let toOffset: Int?
     let offset: Int?
     let sectionId: String?
     let heading: String?
@@ -87,6 +87,11 @@ struct NotePatchOperation: Decodable, Equatable, Sendable {
     let title: String?
     let tags: [String]?
     let status: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case type, from, offset, sectionId, heading, markdown, title, tags, status
+        case toOffset = "to"
+    }
 }
 
 struct NoteConversationEnvelope: Decodable, Sendable {
