@@ -124,7 +124,6 @@ struct SpaceLibraryView: View {
 
     var body: some View {
         libraryList
-            .mobileBottomEdgeFade(active: undo == nil)
             .sensoryFeedback(.selection, trigger: scope)
             .sheet(item: $selectedItem) { item in
                 SpaceLibraryDetail(configuration: configuration, item: item, searchHit: item.hit, onOpenSource: onOpenSource,

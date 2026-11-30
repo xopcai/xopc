@@ -21,7 +21,6 @@ import { activeListScope, XopcListSnapshots } from '../service/listSnapshots';
 import { XopcChatMediaView } from './ChatMediaView';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
-  XopcBottomEdgeFade,
   XopcEmptyHint,
   XopcErrorState,
   XopcInlineBanner,
@@ -615,21 +614,16 @@ export struct XopcSpaceLibraryView {
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
-        Stack({ alignContent: Alignment.Bottom }) {
-          Swiper(this.pager) {
-            ForEach(this.pages, (page: XopcLibraryScopeState) => {
-              Column() {
-                this.fileList(page)
-              }.width('100%').height('100%').accessibilityLevel(page.scope === this.scope ? 'auto' : 'no-hide-descendants')
-            }, (page: XopcLibraryScopeState): string => page.scope)
-          }.id('space-library-pager').index(this.scopeIndex).loop(false).indicator(false).cachedCount(2)
-            .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
-            .onChange((index: number): void => { this.commitScope(index); })
-            .width('100%').height('100%').clip(true)
-          if (this.rootTab && !this.undo && !(!this.detailOpen && this.error)) {
-            XopcBottomEdgeFade()
-          }
-        }.width('100%').layoutWeight(1)
+        Swiper(this.pager) {
+          ForEach(this.pages, (page: XopcLibraryScopeState) => {
+            Column() {
+              this.fileList(page)
+            }.width('100%').height('100%').accessibilityLevel(page.scope === this.scope ? 'auto' : 'no-hide-descendants')
+          }, (page: XopcLibraryScopeState): string => page.scope)
+        }.id('space-library-pager').index(this.scopeIndex).loop(false).indicator(false).cachedCount(2)
+          .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
+          .onChange((index: number): void => { this.commitScope(index); })
+          .width('100%').layoutWeight(1).clip(true)
         if (this.undo) {
           Column() {
             XopcUndoBar({

@@ -59,7 +59,6 @@ struct WorkPagesView: View {
                 .accessibilityHidden(page != .projects)
         }
         .accessibilityIdentifier("work-page-pager")
-        .mobileBottomEdgeFade()
         .onChange(of: retapToken) {
             guard retapToken > 0 else { return }
             if page != .progress {

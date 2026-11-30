@@ -68,7 +68,6 @@ import { XopcProgressViewModel } from '../viewmodel/homeViewModel';
 import { accessibility } from '@kit.AccessibilityKit';
 import { chatDraftIntake } from '../service/chatDraftIntake';
 import {
-  XopcBottomEdgeFade,
   XopcBrandLoading,
   XopcErrorState,
   XopcPageHeader,
@@ -1516,43 +1515,40 @@ struct XopcWorkbenchView {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
-      Stack({ alignContent: Alignment.Bottom }) {
-        Swiper(this.pager) {
-          XopcProgressView({
-            activePage: this.activePage,
-            model: this.progress,
-            bottomChromeInset: this.bottomChromeInset,
-            scrollTopRevision: this.progressScrollTopRevision,
-            onSelectWorkPage: (page: string): void => { this.selectPage(page); },
-            onNavigate: this.onNavigate,
-          })
-          XopcWorkspaceView({
-            section: 'tasks',
-            heading: $r('app.string.tasks'),
-            embeddedInWorkbench: true,
-            workbenchRefresh: this.refreshRevision,
-            workbenchSearchOpen: this.taskSearchOpen,
-            bottomChromeInset: this.bottomChromeInset,
-            onNavigate: this.onNavigate,
-          })
-          XopcWorkspaceView({
-            section: 'projects',
-            heading: $r('app.string.projects'),
-            embeddedInWorkbench: true,
-            workbenchRefresh: this.refreshRevision,
-            workbenchSearchOpen: this.projectSearchOpen,
-            bottomChromeInset: this.bottomChromeInset,
-            onNavigate: this.onNavigate,
-          })
-        }.id('work-page-pager').index(this.selectedIndex).loop(false).indicator(false).cachedCount(2)
-          .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
-          .width('100%').height('100%').clip(true)
-          .onChange((index: number): void => {
-            this.selectedIndex = index;
-            this.getUIContext().getFocusController().clearFocus();
-          })
-        XopcBottomEdgeFade()
-      }.width('100%').height('100%')
+      Swiper(this.pager) {
+        XopcProgressView({
+          activePage: this.activePage,
+          model: this.progress,
+          bottomChromeInset: this.bottomChromeInset,
+          scrollTopRevision: this.progressScrollTopRevision,
+          onSelectWorkPage: (page: string): void => { this.selectPage(page); },
+          onNavigate: this.onNavigate,
+        })
+        XopcWorkspaceView({
+          section: 'tasks',
+          heading: $r('app.string.tasks'),
+          embeddedInWorkbench: true,
+          workbenchRefresh: this.refreshRevision,
+          workbenchSearchOpen: this.taskSearchOpen,
+          bottomChromeInset: this.bottomChromeInset,
+          onNavigate: this.onNavigate,
+        })
+        XopcWorkspaceView({
+          section: 'projects',
+          heading: $r('app.string.projects'),
+          embeddedInWorkbench: true,
+          workbenchRefresh: this.refreshRevision,
+          workbenchSearchOpen: this.projectSearchOpen,
+          bottomChromeInset: this.bottomChromeInset,
+          onNavigate: this.onNavigate,
+        })
+      }.id('work-page-pager').index(this.selectedIndex).loop(false).indicator(false).cachedCount(2)
+        .duration(xopcPagerDuration(this.layout.reduceMotion)).disableSwipe(true)
+        .width('100%').height('100%').clip(true)
+        .onChange((index: number): void => {
+          this.selectedIndex = index;
+          this.getUIContext().getFocusController().clearFocus();
+        })
       XopcPageHeader({
         heading: WORK_PAGE_OPTIONS[this.selectedIndex].label,
         titleOptions: WORK_PAGE_OPTIONS,

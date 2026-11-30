@@ -66,24 +66,22 @@ describe('reply-result dual-engine HTML report generation', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('uses tiered thresholds so medium prose stays inline while structured/long reports become HTML pages', () => {
-    const mediumPlain = '这是一段普通说明文字。'.repeat(85); // ~935 chars, no sections/tables
-    expect(isLongPersonalReport(mediumPlain)).toBe(false);
+  it('uses strict short-bubble thresholds so brief replies stay inline while long or structured reports become HTML pages', () => {
+    const shortPlain = '这是一段简短结论说明。'.repeat(20); // ~220 chars, no sections/tables
+    expect(isLongPersonalReport(shortPlain)).toBe(false);
 
     const structured = [
       '# 发布核对',
       '## 指标',
-      '内容说明。'.repeat(70),
+      '核心指标达标，崩溃率保持在阈值以下。'.repeat(8),
       '## 风险',
-      '风险详情。'.repeat(70),
-      '## 下一步',
-      '后续动作。'.repeat(70),
+      'Android 离线恢复队列偶发超时，需要继续观察。'.repeat(8),
     ].join('\n\n');
-    expect(structured.length).toBeGreaterThan(750);
-    expect(structured.length).toBeLessThan(1200);
+    expect(structured.length).toBeGreaterThan(280);
+    expect(structured.length).toBeLessThan(450);
     expect(isLongPersonalReport(structured)).toBe(true);
 
-    const longPlain = '长文本明细。'.repeat(220); // > 1200 chars
+    const longPlain = '长文本明细。'.repeat(90); // > 450 chars
     expect(isLongPersonalReport(longPlain)).toBe(true);
   });
 

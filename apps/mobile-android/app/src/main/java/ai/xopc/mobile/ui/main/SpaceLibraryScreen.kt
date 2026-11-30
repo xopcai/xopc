@@ -210,7 +210,7 @@ internal fun SpaceLibraryScreen(insets: PaddingValues, profile: GatewayProfile, 
   ) { headerTopPadding ->
     androidx.compose.foundation.pager.HorizontalPager(
       state = scopePager,
-      modifier = Modifier.fillMaxSize().floatingTabBottomEdgeFade(enabled = isLibraryRoot && undo == null),
+      modifier = Modifier.fillMaxSize(),
       key = { scopes[it].value },
       userScrollEnabled = false,
       flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(scopePager, snapPositionalThreshold = 0.33f),

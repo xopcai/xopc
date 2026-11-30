@@ -155,7 +155,6 @@ extension NotesView {
                     }
                 }
             }
-            .mobileBottomEdgeFade()
         }
         .background(mobileTheme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
