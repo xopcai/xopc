@@ -45,6 +45,8 @@ const MIME_BY_EXT: Record<string, string> = {
   '.zip': 'application/zip',
   '.txt': 'text/plain',
   '.md': 'text/markdown',
+  '.html': 'text/html',
+  '.htm': 'text/html',
   '.json': 'application/json',
   '.webm': 'audio/webm',
   '.ogg': 'audio/ogg',
@@ -74,6 +76,8 @@ function extFromMime(mimeType: string | undefined, fallbackName?: string): strin
     if (m === 'audio/webm') return '.webm';
     if (m === 'audio/mp4') return '.m4a';
     if (m === 'text/plain') return '.txt';
+    if (m === 'text/markdown') return '.md';
+    if (m === 'text/html') return '.html';
   }
   const fromName = fallbackName ? extname(fallbackName).toLowerCase() : '';
   if (fromName && fromName.length <= 10) return fromName;

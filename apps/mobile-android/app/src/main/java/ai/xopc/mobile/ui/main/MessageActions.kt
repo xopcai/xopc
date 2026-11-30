@@ -85,7 +85,7 @@ internal fun messageLinkTarget(raw: String): ConversationTarget? = runCatching {
           messageTarget("settings", query["id"].orEmpty())
         } else if (kind in messageProductKinds) {
           val id = query["id"] ?: query["key"]?.takeIf { kind == "session" }
-          id?.let { messageTarget(kind, it) }
+          id?.let { messageTarget(if (kind == "task" && query["view"] == "detail") "task-detail" else kind, it) }
         } else null
       } else null
       "settings" -> messageTarget("settings", path.removePrefix("/"))

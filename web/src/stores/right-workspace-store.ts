@@ -65,6 +65,7 @@ function persist(state: Stored) {
 const localAttachments = new WeakMap<MessageAttachment, string>();
 function attachmentKey(attachment?: MessageAttachment): string {
   if (!attachment) return '';
+  if (attachment.sourceFileId) return `source:${attachment.sourceFileId}`;
   if (attachment.id || attachment.uri) return attachment.id || attachment.uri!;
   if (!localAttachments.has(attachment)) localAttachments.set(attachment, crypto.randomUUID());
   return localAttachments.get(attachment)!;
@@ -97,6 +98,8 @@ type State = Stored & {
   setOpen: (open: boolean, scope?: string) => void;
   activate: (id: string | null, scope?: string) => void;
   openFile: (file: Omit<FileTab, 'id' | 'kind' | 'title' | 'visitedAt'>, scope?: string) => string;
+  /** Refresh any open preview tab that shares `attachment.sourceFileId` with a newer published revision. */
+  syncDeliverableAttachment: (scope: string, attachment: MessageAttachment, resultRevision?: number) => void;
   finishFileReference: (id: string, scope: string, request: FileReferencePreview, file: Pick<FileTab, 'path' | 'line' | 'projectId' | 'conversationId' | 'agentId' | 'reference' | 'resolvedFile'>) => boolean;
   addSideChat: (sideChatId: string, title: string, scope: string, activate?: boolean) => void;
   resolveFileIdentity: (id: string, resourceId: string) => void;
@@ -252,6 +255,31 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           ...(p.open && p.activeId === PERSONAL_TASKS_TAB_ID ? { personalDetailsOpen: true } : {}) };
       });
       return id;
+    },
+    syncDeliverableAttachment: (scope, attachment, resultRevision) => {
+      if (!attachment.sourceFileId || !attachment.uri) return;
+      const pane = get().panes[scope];
+      if (!pane) return;
+      const hasMatch = pane.tabs.some(
+        (t) =>
+          t.kind === 'file'
+          && t.attachment?.sourceFileId === attachment.sourceFileId
+          && (t.attachment?.uri !== attachment.uri || (resultRevision !== undefined && t.resultRevision !== resultRevision)),
+      );
+      if (!hasMatch) return;
+      commit(scope, (p) => ({
+        ...p,
+        tabs: p.tabs.map((t) =>
+          t.kind === 'file' && t.attachment?.sourceFileId === attachment.sourceFileId
+            ? {
+              ...t,
+              title: attachment.name || t.title,
+              attachment: { ...t.attachment, ...attachment },
+              ...(resultRevision !== undefined ? { resultRevision } : {}),
+            }
+            : t,
+        ),
+      }));
     },
     finishFileReference: (id, scope, request, file) => {
       const pane = get().panes[scope];

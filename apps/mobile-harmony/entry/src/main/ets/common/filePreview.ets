@@ -54,7 +54,16 @@ export function htmlPreviewTextLimit(text: string): string {
 export function safeHtmlPreview(html: string): string {
   const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; connect-src 'none'; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; style-src 'unsafe-inline' https:; object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'";
   const meta = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy
-    + '"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{min-height:100%;margin:0;padding:0}body{box-sizing:border-box;background:#fff;color:#111;overflow-wrap:anywhere}*,*:before,*:after{box-sizing:inherit}img,video,canvas,svg{max-width:100%;height:auto}</style>';
-  if (/<head[\s>]/i.test(html)) return html.replace(/<head([^>]*)>/i, '<head$1>' + meta);
-  return '<!doctype html><html><head>' + meta + '</head><body>' + html + '</body></html>';
+    + '"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{color-scheme:light dark}html,body{min-height:100%;margin:0;padding:0}body{box-sizing:border-box;overflow-wrap:anywhere}*,*:before,*:after{box-sizing:inherit}img,video,canvas,svg{max-width:100%;height:auto}</style>';
+  const withoutDoctype = html.replace(/^\s*<!doctype[^>]*>/i, '');
+  const headMatch = /<head(?:\s[^>]*)?>/i.exec(withoutDoctype);
+  if (headMatch && headMatch.index !== undefined) {
+    const beforeHead = withoutDoctype.slice(0, headMatch.index);
+    const strippedPrefix = beforeHead.replace(/<html(?:\s[^>]*)?>/i, '').trim();
+    if (!strippedPrefix) {
+      const insertAt = headMatch.index + headMatch[0].length;
+      return '<!doctype html>' + withoutDoctype.slice(0, insertAt) + meta + withoutDoctype.slice(insertAt);
+    }
+  }
+  return '<!doctype html><html><head>' + meta + '</head><body>' + withoutDoctype + '</body></html>';
 }

@@ -51,6 +51,7 @@ import { resolveAgentProfileDir } from '../agent/agent-scope.js';
 import { loadProfileBootstrapFiles } from '../agent/bootstrap/load-bootstrap-files.js';
 import { hasPersonalResultFileLinks, sanitizePersonalResultFileLinks } from './result-file-links.js';
 import { isLongPersonalReport, preparePersonalReplyResult, releasePersonalReplyResult, type PersonalReplyResult } from './reply-result.js';
+import { stripInlineMarkdown } from './reply-report-title.js';
 
 const log = createLogger('PersonalReplyComposer');
 const TIMEOUT_MS = 12_000;
@@ -248,8 +249,42 @@ function preserveInlineResult(packet: PersonalReplyPacket): boolean {
     && (/^(?:```|~~~)/u.test(packet.report.trimStart()) || /代码|脚本|\b(?:code|script|sql)\b/iu.test(request));
 }
 
+function extractLeadingSummaryParagraph(report: string): string | undefined {
+  const lines = report.replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  let inFence = false;
+  while (i < lines.length) {
+    const trimmed = lines[i]!.trim();
+    if (/^(?:```|~~~)/u.test(trimmed)) {
+      inFence = !inFence;
+      i += 1;
+      continue;
+    }
+    if (inFence || !trimmed || /^#{1,6}\s+/u.test(trimmed) || /^\|.+\|$/u.test(trimmed)) {
+      i += 1;
+      continue;
+    }
+    const paragraph: string[] = [];
+    while (i < lines.length) {
+      const current = lines[i]!.trim();
+      if (!current || /^#{1,6}\s+/u.test(current) || /^(?:```|~~~)/u.test(current) || /^\|.+\|$/u.test(current)) break;
+      paragraph.push(current.replace(/^(?:[-*+•]|\d+[.)、])\s+/u, ''));
+      i += 1;
+    }
+    const plain = stripInlineMarkdown(paragraph.join(' ')).replace(/\s+/g, ' ').trim();
+    if (plain) {
+      const chars = Array.from(plain);
+      if (chars.length <= 160) return plain;
+      const sliced = chars.slice(0, 160).join('');
+      const cut = Math.max(sliced.lastIndexOf('。'), sliced.lastIndexOf('. '), sliced.lastIndexOf('；'));
+      return (cut >= 40 ? sliced.slice(0, cut + 1) : `${sliced.trimEnd()}…`).trim();
+    }
+  }
+  return undefined;
+}
+
 function fallbackReply(packet: PersonalReplyPacket, result: PersonalReplyResult | undefined): string {
-  const zh = /[\u3400-\u9fff]/u.test(packet.objective);
+  const zh = /[\u3400-\u9fff]/u.test(packet.objective) || /[\u3400-\u9fff]/u.test(packet.report);
   const report = sanitizePersonalResultFileLinks(packet.preservedText ?? packet.report);
   if (!result) return report || (zh ? '暂时没有可读的结果。' : 'No readable result is available yet.');
 
@@ -259,15 +294,27 @@ function fallbackReply(packet: PersonalReplyPacket, result: PersonalReplyResult 
     try { return parsePersonalReplyDraft(line, packet); }
     catch { return undefined; }
   };
-  const finding = report.split('\n').find(line => /^(?:#{1,6}\s+)?(?:\*\*)?(?:结论|Conclusion|Finding)\s*[:：]/iu.test(line.trim()));
+  const finding = report.split('\n').find(line => /^(?:#{1,6}\s+)?(?:\*\*)?(?:结论|核心结论|摘要|Conclusion|Finding|Summary|TL;DR)\s*[:：]/iu.test(line.trim()));
   const receipt = new TaskRunRepository().getReceipt(packet.delivery.taskRunId);
-  const summary = shortLine(finding?.trim()) ?? shortLine(receipt?.summary);
+  const summary = shortLine(finding?.trim())
+    ?? shortLine(receipt?.summary)
+    ?? shortLine(extractLeadingSummaryParagraph(report));
   const action = receipt?.needsUser ? shortLine(receipt.nextAction) : undefined;
   const remaining = packet.delivery.outcome.status !== 'succeeded' ? shortLine(receipt?.remainingWork[0]) : undefined;
   const detail = action ?? remaining;
+  const hasLimitation = packet.delivery.outcome.status !== 'succeeded';
+  const pointer = result.displayTitle
+    ? zh
+      ? (hasLimitation
+        ? `完整结果与限制已整理为《${result.displayTitle}》，可在下方网页查看。`
+        : `完整内容已整理为《${result.displayTitle}》，可在下方网页查看。`)
+      : (hasLimitation
+        ? `See "${result.displayTitle}" below for the full result and limitations.`
+        : `See "${result.displayTitle}" below for the full report.`)
+    : (zh ? '完整结果与限制见附件。' : 'See the attachments for the full result and limitations.');
   return [summary, detail && !summary?.includes(detail)
     ? `${action ? zh ? '下一步：' : 'Next step: ' : zh ? '还有一项没完成：' : 'Still open: '}${detail}` : undefined,
-    zh ? '完整结果与限制见附件。' : 'See the attachments for the full result and limitations.'].filter(Boolean).join('\n\n');
+    pointer].filter(Boolean).join('\n\n');
 }
 
 function replyDelivery(packet: PersonalReplyPacket, text: string, result: PersonalReplyResult | undefined): TaskResultDelivery {
@@ -332,7 +379,13 @@ export class PersonalReplyComposer {
             timestamp: Date.now(),
           });
           markReplyDeliveredWithEntry(id, entry.entry_id, { replyText: text, clearLease: true }, db);
-          archiveSpaceTaskDelivery(db, { ...packet.delivery, text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text) }, entry.entry_id);
+          archiveSpaceTaskDelivery(db, {
+            ...packet.delivery,
+            outcome: result?.attachment
+              ? { ...packet.delivery.outcome, deliverables: [...packet.delivery.outcome.deliverables, result.attachment] }
+              : packet.delivery.outcome,
+            text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text),
+          }, entry.entry_id);
           if (packet.requestId) linkPersonalRequestDeliveryEntry(packet.requestId, entry.entry_id, db);
           recordPersonalPerformance({
             phase: 'busy_fallback',
@@ -459,7 +512,13 @@ export class PersonalReplyComposer {
               timestamp: Date.now(),
             });
             markReplyDeliveredWithEntry(row.delivery_id, entry.entry_id, undefined, db);
-            archiveSpaceTaskDelivery(db, { ...packet.delivery, text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text!) }, entry.entry_id);
+            archiveSpaceTaskDelivery(db, {
+              ...packet.delivery,
+              outcome: result?.attachment
+                ? { ...packet.delivery.outcome, deliverables: [...packet.delivery.outcome.deliverables, result.attachment] }
+                : packet.delivery.outcome,
+              text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text!),
+            }, entry.entry_id);
             if (packet.requestId) linkPersonalRequestDeliveryEntry(packet.requestId, entry.entry_id, db);
             return true;
           });

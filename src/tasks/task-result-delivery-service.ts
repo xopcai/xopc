@@ -13,6 +13,7 @@ import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
 import { createLogger } from '../utils/logger.js';
 import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
 import { enqueuePersonalReply } from '../personal-agent/reply-composer.js';
+import { isGenericReportFileName, resolvePersonalReportTitle } from '../personal-agent/reply-report-title.js';
 import { warmPersonalResult } from '../personal-agent/result-reader.js';
 import { recordPersonalPerformance } from '../personal-agent/performance.js';
 import { personalRequestForTask } from '../personal-agent/request-repository.js';
@@ -88,37 +89,59 @@ export class TaskResultDeliveryService {
               this.#repository.markStale(row.delivery_id, db);
               return false;
             }
-            const available = deliverables.filter(item => item.availability === 'available').length;
-            const outcome = { ...delivery.outcome, deliverables,
-              status: deliverables.length > 0 && available === 0 ? 'failed' as const : available < deliverables.length
-                ? 'partial' as const : delivery.outcome.status };
             const currentTask = tasks.require(delivery.taskId);
             const zh = resolveTaskLocale(currentTask) === 'zh';
+            const personal = getPersonalAgentByConversation(delivery.conversationId);
+            const reportText = delivery.text?.trim() || delivery.outcome.summary?.trim() || '';
+            const normalizedDeliverables = personal ? deliverables.map((item) => {
+              const isHtml = item.kind === 'site'
+                || item.mimeType?.split(';', 1)[0]?.trim().toLowerCase() === 'text/html'
+                || /\.html?$/i.test(item.title);
+              if (!isHtml || item.availability !== 'available') return item;
+              const title = isGenericReportFileName(item.title)
+                ? resolvePersonalReportTitle({
+                  report: reportText,
+                  taskTitle: delivery.taskTitle,
+                  objective: currentTask.contract?.objective ?? delivery.taskTitle,
+                  zh,
+                }).fileName
+                : item.title;
+              return {
+                ...item,
+                title,
+                kind: 'site' as const,
+                mimeType: 'text/html',
+                sourceFileId: item.sourceFileId ?? `personal-report:${delivery.taskId}`,
+              };
+            }) : deliverables;
+            const available = normalizedDeliverables.filter(item => item.availability === 'available').length;
+            const outcome = { ...delivery.outcome, deliverables: normalizedDeliverables,
+              status: normalizedDeliverables.length > 0 && available === 0 ? 'failed' as const : available < normalizedDeliverables.length
+                ? 'partial' as const : delivery.outcome.status };
             const statusText = zh
               ? `${delivery.taskTitle}：${outcome.status === 'failed' ? '请求未完成' : outcome.status === 'partial' ? '部分内容已完成'
-                : deliverables.length ? '成果已生成' : '结果已返回'}。`
+                : normalizedDeliverables.length ? '成果已生成' : '结果已返回'}。`
               : `${delivery.taskTitle}: ${outcome.status === 'failed' ? 'Request incomplete' : outcome.status === 'partial' ? 'Partial results ready'
-                : deliverables.length ? 'Results ready' : 'Result returned'}.`;
-            const personal = getPersonalAgentByConversation(delivery.conversationId);
+                : normalizedDeliverables.length ? 'Results ready' : 'Result returned'}.`;
             if (personal) warmPersonalResult(delivery.conversationId, delivery.deliveryId);
             if (personal && (delivery.text || !outcome.research?.finalText) && !personalRequestForTask(delivery.taskId)) enqueuePersonalReply({ delivery: { ...delivery, outcome },
-              report: delivery.text?.trim() || delivery.outcome.summary?.trim() || statusText,
+              report: reportText || statusText,
               objective: currentTask.contract?.objective ?? delivery.taskTitle });
             const nonPersonalBody = delivery.text?.trim() || outcome.summary?.trim();
             const content = personal || !nonPersonalBody ? statusText
               : delivery.text === outcome.research?.finalText ? delivery.text : `${statusText}\n\n${nonPersonalBody}`;
             const details = { ...delivery, outcome };
             if (personal) delete details.text;
-            const entry = !personal || deliverables.length ? appendTranscriptEntry(delivery.conversationId, {
+            const entry = !personal || normalizedDeliverables.length ? appendTranscriptEntry(delivery.conversationId, {
               role: 'custom', customType: TASK_RESULT_DELIVERY_TYPE, content, display: true,
               details, timestamp: Date.now(),
             }) : undefined;
             this.#repository.markDelivered(row.delivery_id, JSON.stringify({ ...delivery, outcome }), entry?.entry_id ?? null, Date.now(), db);
             archiveSpaceTaskDelivery(db, { ...delivery, outcome }, entry?.entry_id);
-            if (deliverables.length > 0) {
+            if (normalizedDeliverables.length > 0) {
               promoteEphemeralTaskToDurable(currentTask.id, 'deliverables_produced', db);
             }
-            if (deliverables.length && currentTask.phase === 'review') enqueueTaskChangedEvent(db, {
+            if (normalizedDeliverables.length && currentTask.phase === 'review') enqueueTaskChangedEvent(db, {
               taskId: currentTask.id, projectId: currentTask.projectId, version: currentTask.version,
               changedFields: ['acceptance', 'receipts'], source: 'runtime',
             });

@@ -93,9 +93,10 @@ describe('task detail stage-adaptive layout', () => {
     expect(container.querySelector('[aria-label="任务管理"]')).toBeNull();
   });
 
-  it('renders Markdown in current progress when the latest run failed', async () => {
+  it('renders Markdown in current progress when the latest run failed and keeps the action bar focused on retry', async () => {
     const summary = '[查看报告](https://example.com/report)\n\n**建议：**优先选择宁海。\n\n| 方案 | 交通 |\n| --- | --- |\n| 宁海 | 高铁 |';
-    state.detail.presentation = { status: 'failed', reason: summary };
+    state.detail.presentation = { status: 'failed', reason: summary, primaryAction: { type: 'retry_run', runId: 'run-1' } };
+    state.detail.allowedCommands = ['add_wait', 'close'];
     state.detail.attention = [{ kind: 'run_failed', summary }];
     await render();
 
@@ -104,6 +105,28 @@ describe('task detail stage-adaptive layout', () => {
     expect(progress.querySelector('a')?.getAttribute('href')).toBe('https://example.com/report');
     expect(progress.querySelector('strong')?.textContent).toBe('建议：');
     expect(progress.querySelector('table tbody td')?.textContent).toBe('宁海');
+
+    const toolbar = container.querySelector('[aria-label="任务操作"]')!;
+    expect(toolbar.textContent).toContain('重试任务');
+    expect(toolbar.textContent).not.toContain(copy.pauseTask);
+    expect(toolbar.textContent).not.toContain('设置执行时间');
+
+    const more = container.querySelector<HTMLButtonElement>(`[aria-label="${copy.moreActions}"]`)!;
+    act(() => more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(document.body.textContent).toContain(copy.pauseTask);
+    expect(document.body.textContent).toContain('设置执行时间');
+  });
+
+  it('surfaces pause directly in the toolbar while a run is actively executing', async () => {
+    state.detail.presentation = { status: 'running' };
+    state.detail.operationalState = 'running';
+    state.detail.allowedCommands = ['add_wait', 'close'];
+    state.detail.runs = [{ id: 'run-1', status: 'running', version: 1, contractVersion: 1 }] as TaskDetail['runs'];
+    await render();
+
+    const toolbar = container.querySelector('[aria-label="任务操作"]')!;
+    expect(toolbar.textContent).toContain(copy.pauseTask);
+    expect(toolbar.textContent).not.toContain('设置执行时间');
   });
 
   it('moves the task name into the dialog header after the large title scrolls away', async () => {

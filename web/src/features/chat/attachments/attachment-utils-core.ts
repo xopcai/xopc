@@ -5,6 +5,7 @@ import type { MessageAttachment } from '@/features/chat/messages/messages.types'
 export function attachmentFromDeliverable(deliverable: TurnOutcomeDeliverable): MessageAttachment {
   return {
     id: deliverable.artifactId,
+    sourceFileId: deliverable.sourceFileId,
     name: deliverable.title,
     type: deliverable.kind,
     mimeType: deliverable.mimeType,

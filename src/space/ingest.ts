@@ -66,8 +66,8 @@ export function archiveSpaceContent(db: DatabaseSync, origin: Origin, identity: 
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(versionId, itemId, ordinal, content.fileName, content.mimeType, content.size,
       content.mediaId ?? null, content.body ?? null, content.sha256 ?? null, origin.createdAt);
   if (existing && origin.createdAt >= Number(existing.created_at)) {
-    db.prepare('UPDATE space_items SET current_version_id = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
-      .run(versionId, origin.createdAt, itemId);
+    db.prepare('UPDATE space_items SET current_version_id = ?, title = ?, updated_at = ?, revision = revision + 1 WHERE id = ?')
+      .run(versionId, title.slice(0, 240), origin.createdAt, itemId);
   }
   insertOrigin(db, origin, itemId, versionId);
   if (mediaKey && !db.prepare('SELECT 1 FROM space_origins WHERE source_key = ?').get(mediaKey)) {
@@ -92,7 +92,9 @@ function archiveFile(db: DatabaseSync, origin: Origin, file: TurnOutcomeDelivera
   const path = resolveMediaBufferPath(media.id, media.bucket);
   const stat = safeMediaStat(path);
   if (!stat?.isFile() || stat.size > MEDIA_ARTIFACT_MAX_BYTES || (file.sizeBytes !== undefined && file.sizeBytes !== stat.size)) return;
-  const identity = db.prepare('SELECT i.identity_key FROM space_versions v JOIN space_items i ON i.id = v.item_id WHERE v.media_id = ? LIMIT 1').get(media.id)?.identity_key;
+  const identity = file.sourceFileId?.startsWith('personal-report:')
+    ? file.sourceFileId
+    : db.prepare('SELECT i.identity_key FROM space_versions v JOIN space_items i ON i.id = v.item_id WHERE v.media_id = ? LIMIT 1').get(media.id)?.identity_key;
   archiveSpaceContent(db, origin, typeof identity === 'string' ? identity : `media:${media.id}`, file.title, {
     kind: file.kind, mediaId: media.id, fileName: file.title,
     mimeType: file.mimeType ?? mimeTypeFromMediaPath(path), size: stat.size, sha256: file.sha256,

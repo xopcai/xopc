@@ -22,7 +22,7 @@ export function useTaskDetailQuery(taskId: string, options?: SWRConfiguration<Ta
   return useSWR(taskDetailSWRKey(taskId, token), () => fetchTask(taskId), options);
 }
 
-export function useTaskDetail(taskId: string) {
+export function useTaskDetail(taskId: string, { ensureConversation = true } = {}) {
   const [lastChange, setLastChange] = useState<TaskChangedEvent | null>(null);
   const [conversationLoading, setConversationLoading] = useState(false);
   const [conversationError, setConversationError] = useState<unknown>(null);
@@ -49,7 +49,7 @@ export function useTaskDetail(taskId: string) {
 
   useEffect(() => {
     const detail = swr.data;
-    if (!detail || detail.conversation.activeConversationId || detail.allocation && detail.allocation.status !== 'assigned') return;
+    if (!ensureConversation || !detail || detail.conversation.activeConversationId || detail.allocation && detail.allocation.status !== 'assigned') return;
     const marker = `${taskId}:${detail.task.version}`;
     if (ensureMarkerRef.current === marker) return;
     ensureMarkerRef.current = marker;
@@ -63,7 +63,7 @@ export function useTaskDetail(taskId: string) {
       .finally(() => {
         if (ensureMarkerRef.current === marker) setConversationLoading(false);
       });
-  }, [swr.data, swr.mutate, taskId]);
+  }, [ensureConversation, swr.data, swr.mutate, taskId]);
 
   useEffect(() => {
     let refreshTimer: number | undefined;

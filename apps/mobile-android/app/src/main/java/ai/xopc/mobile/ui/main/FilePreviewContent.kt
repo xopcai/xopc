@@ -162,9 +162,13 @@ private fun HtmlFilePreview(html: String, modifier: Modifier, enableScripts: Boo
       settings.setSupportMultipleWindows(false)
       settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
       webViewClient = object : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+        private fun isInPageAnchor(target: String?): Boolean =
+          target != null && (target.startsWith("#") || target.startsWith("about:blank#"))
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+          !isInPageAnchor(request.url?.toString())
         @Deprecated("Compatibility with API 26 WebView callbacks")
-        override fun shouldOverrideUrlLoading(view: WebView, url: String) = true
+        override fun shouldOverrideUrlLoading(view: WebView, url: String) = !isInPageAnchor(url)
       }
       loadDataWithBaseURL(null, safePreviewHtml(html, enableScripts), "text/html", "UTF-8", null)
     }

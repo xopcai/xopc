@@ -25,6 +25,8 @@ import { defaultSessionMeta } from '@/features/chat/session/chat-session-default
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import { cloneMessageForRender, hasRenderableAssistantContent } from '@/features/chat/messages/streaming';
 import { assistantAnswerContent } from '@/features/chat/messages/assistant-turn-content';
+import { attachmentFromDeliverable } from '@/features/chat/attachments/attachment-utils-core';
+import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 
 /** Per-session chat UI and agent config. @see docs/web/chat-session-semantics.md */
 export type SessionHistoryStatus = 'unknown' | 'loading' | 'ready';
@@ -533,6 +535,21 @@ export const useChatSessionStore = create<ChatSessionStoreState & ChatSessionSto
           },
         };
       });
+      // Living Page sync: refresh any open RightWorkspace report tab when a newer task revision arrives.
+      const workspace = useRightWorkspaceStore.getState();
+      for (const message of data.messages) {
+        const delivery = message.taskResultDelivery;
+        if (!delivery) continue;
+        for (const item of delivery.outcome.deliverables) {
+          if (item.availability === 'available' && item.sourceFileId?.startsWith('personal-report:') && item.uri) {
+            workspace.syncDeliverableAttachment(
+              key,
+              { ...attachmentFromDeliverable(item), taskId: delivery.taskId },
+              delivery.resultRevision,
+            );
+          }
+        }
+      }
     },
 
     updateSessionMessages: (conversationId, updater) => {
