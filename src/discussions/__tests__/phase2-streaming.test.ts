@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,34 +38,45 @@ import { listRollingChapters, maybeGenerateRollingChapter } from '../rolling-cha
 import { DiscussionService } from '../service.js';
 import { getOrComputeDiscussionWaveform } from '../waveform.js';
 
-function createToneSilenceToneWav(): Buffer {
+function createToneSilenceToneWav(channels: number): Buffer {
   const sampleRate = 16_000;
   // 2.0s tone + 2.4s silence + 2.0s tone = 6.4s total
   const tone1Samples = sampleRate * 2;
   const silenceSamples = Math.round(sampleRate * 2.4);
   const tone2Samples = sampleRate * 2;
   const totalSamples = tone1Samples + silenceSamples + tone2Samples;
-  const buffer = Buffer.alloc(44 + totalSamples * 2);
+  const frameBytes = channels * 2;
+  const dataBytes = totalSamples * frameBytes;
+  const buffer = Buffer.alloc(44 + dataBytes);
   buffer.write('RIFF', 0);
-  buffer.writeUInt32LE(36 + totalSamples * 2, 4);
+  buffer.writeUInt32LE(36 + dataBytes, 4);
   buffer.write('WAVEfmt ', 8);
   buffer.writeUInt32LE(16, 16);
   buffer.writeUInt16LE(1, 20);
-  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt16LE(channels, 22);
   buffer.writeUInt32LE(sampleRate, 24);
-  buffer.writeUInt32LE(sampleRate * 2, 28);
-  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt32LE(sampleRate * frameBytes, 28);
+  buffer.writeUInt16LE(frameBytes, 32);
   buffer.writeUInt16LE(16, 34);
   buffer.write('data', 36);
-  buffer.writeUInt32LE(totalSamples * 2, 40);
+  buffer.writeUInt32LE(dataBytes, 40);
 
   for (let i = 0; i < totalSamples; i += 1) {
     const inSilence = i >= tone1Samples && i < tone1Samples + silenceSamples;
     const val = inSilence ? 0 : Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.4;
-    buffer.writeInt16LE(Math.round(val * 32_767), 44 + i * 2);
+    for (let channel = 0; channel < channels; channel += 1) {
+      buffer.writeInt16LE(Math.round(val * 32_767), 44 + i * frameBytes + channel * 2);
+    }
   }
   return buffer;
 }
+
+const ffmpeg = process.env.XOPC_FFMPEG_PATH?.trim() || 'ffmpeg';
+const hasFfmpeg = spawnSync(ffmpeg, ['-version'], { stdio: 'ignore', timeout: 5_000 }).status === 0;
+const waveformInputs = [
+  { format: 'native mono WAV', channels: 1 },
+  ...(hasFfmpeg ? [{ format: 'stereo WAV through FFmpeg', channels: 2 }] : []),
+];
 
 describe('Phase 2 streaming, waveform, rolling chapters & live copilot', () => {
   let stateDir: string;
@@ -173,8 +185,8 @@ describe('Phase 2 streaming, waveform, rolling chapters & live copilot', () => {
     await gateway.close();
   });
 
-  it('computes 240 waveform peaks, detects silence ranges >= 1200ms, and caches in SQLite', async () => {
-    const wav = createToneSilenceToneWav();
+  it.each(waveformInputs)('computes and caches the waveform for $format', async ({ channels }) => {
+    const wav = createToneSilenceToneWav(channels);
     const created = await service.create({
       clientRequestId: 'waveform-req-1',
       consentPolicyVersion: service.settings().consentPolicyVersion,
@@ -189,6 +201,9 @@ describe('Phase 2 streaming, waveform, rolling chapters & live copilot', () => {
       lastSequence: -1,
     });
     await service.processRecordingJob();
+
+    const cancelled = AbortSignal.abort();
+    expect(await getOrComputeDiscussionWaveform(created.discussion.id, notes, cancelled)).toBeNull();
 
     const first = await getOrComputeDiscussionWaveform(created.discussion.id, notes);
     expect(first).not.toBeNull();
