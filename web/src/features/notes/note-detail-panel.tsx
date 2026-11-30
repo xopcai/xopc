@@ -13,6 +13,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ProductAutomationFeedback } from '@/features/automations/product-automation-feedback';
 import { getDiscussionForNote } from '@/features/discussions/discussion-api';
 import { DiscussionNoteSections } from '@/features/discussions/discussion-note-sections';
+import { useLiveCaptureStore } from '@/features/discussions/live-capture-store';
+import { RecordingWorkbench } from '@/features/discussions/recording-workbench';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -487,6 +489,10 @@ function NoteDetailPanelInner({
     titleComposingRef.current = false;
     if (pendingTitleRef.current !== null) scheduleSave();
   };
+
+  const liveRecordingThisNote = useLiveCaptureStore(
+    (s) => s.active && s.noteId === noteId,
+  );
 
   const handleSave = useCallback((content: string) => {
     stopNoteReading();
@@ -1133,7 +1139,19 @@ function NoteDetailPanelInner({
           }}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-edge-subtle bg-surface-panel"
         >
-          {meeting ? <DiscussionNoteSections
+          {liveRecordingThisNote ? (
+            <RecordingWorkbench
+              noteTitle={voiceTitleEditor}
+              personalNotes={personalEditor}
+              zh={language === 'zh'}
+              onInsertQuote={(quoteMarkdown) => {
+                const current = pendingMarkdownRef.current ?? note?.markdown ?? '';
+                const next = current.trim() ? `${current.trimEnd()}\n\n${quoteMarkdown}\n` : `${quoteMarkdown}\n`;
+                handleSave(next);
+                setPopulatedGen((c) => c + 1);
+              }}
+            />
+          ) : meeting ? <DiscussionNoteSections
             noteId={noteId}
             noteTitle={voiceTitleEditor}
             personalNotes={personalEditor}
@@ -1172,7 +1190,7 @@ function NoteDetailPanelInner({
               busy: deleting || saving || catalyzing || openingChat,
             }}
           /> : null}
-          {!meeting ? personalEditor : null}
+          {!liveRecordingThisNote && !meeting ? personalEditor : null}
         </div>
       </div>
 

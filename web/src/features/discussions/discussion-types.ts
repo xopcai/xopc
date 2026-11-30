@@ -20,6 +20,9 @@ export interface DiscussionDraft {
   durationMs: number;
   chunkCount: number;
   lastSequence: number;
+  nextLiveSequence?: number;
+  uploadedThroughChunk?: number;
+  deferredGaps?: Array<{ startedAtMs: number; endedAtMs: number }>;
   state: 'recording' | 'stopped' | 'upload_failed';
   mediaCoverage?: import('./recording-media-coverage').RecordingMediaCoverage & { committedChunkCount: number };
   saveOutcome?: 'complete' | 'interrupted' | 'incomplete';
@@ -29,6 +32,7 @@ export interface DiscussionDraftChunk {
   draftId: string;
   index: number;
   blob: Blob;
+  sha256?: string;
   createdAt: number;
 }
 

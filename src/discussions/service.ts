@@ -1,7 +1,9 @@
 import { longRecordingReview } from './long-review.js';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { DISCUSSION_MAX_DURATION_MS, DISCUSSION_SEGMENT_MAX_BYTES, type DiscussionRecordingManifest } from '@xopcai/gateway-contract';
+import { DISCUSSION_MAX_DURATION_MS, DISCUSSION_MAX_SEGMENT_SEQUENCE, DISCUSSION_SEGMENT_MAX_BYTES, type DiscussionRecordingManifest } from '@xopcai/gateway-contract';
+
+import type { Config } from '../config/schema.js';
 
 import { ObjectLinkService } from '../activity/service.js';
 import type { NotesService } from '../notes/service.js';
@@ -26,6 +28,7 @@ import {
   listDiscussionCaptures,
   listDiscussionTranscriptSegments,
   updateDiscussionCapture,
+  updateRecoveredTranscriptSegment,
 } from './repository.js';
 import type {
   CreateDiscussionInput,
@@ -41,10 +44,12 @@ import { discussionAudioClip } from './audio-clip.js';
 import { diarizeDiscussionSegments } from './diarization.js';
 import { putAnnotation, resolvedAnnotations, evidenceFor } from './review.js';
 import { readDiscussionVocabulary, updateDiscussionVocabulary } from './vocabulary.js';
+import { missingAudioRanges } from './audio-repair.js';
 import { editMeeting } from './edits.js';
-import { createProcessingRun, processingProgress, resetProcessingRetry } from './processing.js';
-import { saveTranscriptRevision, readTranscriptRevision, refreshCanonicalTranscript } from './revisions.js';
-import { assembleDiscussionTranscript } from './transcript.js';
+import { createProcessingRun, getProcessingRun, listConfirmedCheckpoints, processingProgress, resetProcessingRetry, type RecoveredTranscriptSegment } from './processing.js';
+import { saveTranscriptRevision, readTranscriptRevision, refreshCanonicalTranscript, replaceTranscriptSegments } from './revisions.js';
+import { formatGapPlaceholderText, retrySingleDiscussionSegment } from './sealer.js';
+import { appendTranscriptWithoutOverlap, assembleDiscussionTranscript } from './transcript.js';
 
 import { DiscussionServiceError } from './errors.js';
 import { listRecordingChunks, saveRecordingChunk, completeRecording, removeRecordingChunks, validateRecordingManifest } from './recording.js';
@@ -256,11 +261,12 @@ export class DiscussionService {
     if (!acceptsSegments && !originalRecordingSupersedesSegment) {
       throw new DiscussionServiceError('conflict', 'Discussion no longer accepts transcript segments');
     }
-    if (!Number.isInteger(input.sequence) || input.sequence < 0 || input.sequence > 2_000) {
+    if (!Number.isInteger(input.sequence) || input.sequence < 0 || input.sequence > DISCUSSION_MAX_SEGMENT_SEQUENCE) {
       throw new DiscussionServiceError('invalid_input', 'Invalid segment sequence');
     }
-    if (input.file.mimeType !== 'audio/wav' && input.file.mimeType !== 'audio/x-wav') {
-      throw new DiscussionServiceError('invalid_input', 'Live transcript segments must be WAV audio');
+    const baseMime = input.file.mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+    if (!['audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm'].includes(baseMime)) {
+      throw new DiscussionServiceError('invalid_input', 'Live transcript segments must be WAV or Opus audio');
     }
     if (input.file.buffer.length === 0 || input.file.buffer.length > DISCUSSION_SEGMENT_MAX_BYTES) {
       throw new DiscussionServiceError('invalid_input', 'Live transcript segment is empty or too large');
@@ -375,7 +381,7 @@ export class DiscussionService {
   }
 
   async sealRecording(id: string, input: DiscussionRecordingManifest) {
-    if (!Number.isInteger(input.lastSequence) || input.lastSequence < -1 || input.lastSequence > 2_000) throw new DiscussionServiceError('invalid_input', 'Invalid final segment sequence');
+    if (!Number.isInteger(input.lastSequence) || input.lastSequence < -1 || input.lastSequence > DISCUSSION_MAX_SEGMENT_SEQUENCE) throw new DiscussionServiceError('invalid_input', 'Invalid final segment sequence');
     return this.enqueueMutation(id, async () => {
       const capture = getDiscussionCapture(id);
       if (!capture) throw new DiscussionServiceError('not_found', 'Discussion not found');
@@ -468,6 +474,112 @@ export class DiscussionService {
         }, [capture.status]);
       });
       if (!updated) throw new DiscussionServiceError('conflict', 'Discussion changed while retrying');
+      this.emit?.('discussion.updated', updated);
+      return this.detail(updated);
+    });
+  }
+
+  async retrySegment(
+    id: string,
+    sequence: number,
+    getConfig: () => Config,
+    signal?: AbortSignal,
+  ): Promise<DiscussionTranscript> {
+    return this.enqueueMutation(id, async () => {
+      const capture = getDiscussionCapture(id);
+      if (!capture) throw new DiscussionServiceError('not_found', 'Discussion not found');
+      if (!['completed', 'needs_attention', 'organizing'].includes(capture.status)) {
+        throw new DiscussionServiceError('conflict', 'Wait until processing settles before retrying a segment');
+      }
+      const segment = getDiscussionTranscriptSegment(id, sequence);
+      if (!segment) throw new DiscussionServiceError('not_found', 'Transcript segment not found');
+      const result = await retrySingleDiscussionSegment({
+        capture,
+        segment,
+        notes: this.notes,
+        getConfig,
+        signal,
+      });
+      const text = result.text || (segment.displayText ?? segment.rawText ?? '');
+      const updated = runSqliteWriteTransaction(() => {
+        saveTranscriptRevision(id);
+        const row = updateRecoveredTranscriptSegment(id, sequence, text, result.provider, result.speakerLabel);
+        if (!row) throw new DiscussionServiceError('conflict', 'Transcript segment could not be updated');
+        if (capture.canonicalTranscript) refreshCanonicalTranscript(id);
+        saveTranscriptRevision(id);
+        return this.transcript(id)!;
+      });
+      syncNoteDiscussionIndex(capture.noteId);
+      this.emit?.('discussion.segment.updated', {
+        discussionId: id,
+        noteId: capture.noteId,
+        transcriptRevision: updated.revision,
+      });
+      return updated;
+    });
+  }
+
+  async skipFailedAndSeal(id: string): Promise<DiscussionDetail | null> {
+    return this.enqueueMutation(id, async () => {
+      const capture = getDiscussionCapture(id);
+      if (!capture) return null;
+      if (!['sealing', 'needs_attention'].includes(capture.status)) {
+        throw new DiscussionServiceError('conflict', 'Only sealing or failed transcriptions can skip remaining gaps');
+      }
+      const confirmed = listDiscussionTranscriptSegments(id)
+        .filter(segment => segment.status === 'confirmed' && !segment.isGapPlaceholder);
+      const run = getProcessingRun(id);
+      const checkpoints = run && run.audio_sha256 === (capture.audioSha256 ?? null)
+        ? listConfirmedCheckpoints(run.run_id)
+        : [];
+      const segments: RecoveredTranscriptSegment[] = [
+        ...confirmed.map(segment => ({
+          text: segment.displayText ?? segment.rawText ?? '',
+          rawText: segment.rawText,
+          startedAtMs: segment.startedAtMs,
+          endedAtMs: segment.endedAtMs,
+          speakerLabel: segment.speakerLabel,
+          correctedByUser: segment.correctedByUser,
+          track: segment.track,
+        })),
+        ...checkpoints.flatMap(cp => cp.result.segments),
+      ];
+      const hasSpokenText = segments.some(segment => segment.text.trim().length > 0);
+      if (!hasSpokenText) {
+        throw new DiscussionServiceError('conflict', 'No confirmed transcription text is available yet');
+      }
+      const durationMs = capture.durationMs ?? Math.max(0, ...segments.map(segment => segment.endedAtMs));
+      const covered = [
+        ...confirmed.map(segment => ({ startedAtMs: segment.startedAtMs, endedAtMs: segment.endedAtMs })),
+        ...checkpoints.map(cp => ({ startedAtMs: cp.startedAtMs, endedAtMs: cp.endedAtMs })),
+      ];
+      const remainingGaps = durationMs > 0 ? missingAudioRanges(0, durationMs, covered) : [];
+      for (const gap of remainingGaps) {
+        if (gap.endedAtMs - gap.startedAtMs < 500) continue;
+        segments.push({
+          text: formatGapPlaceholderText(gap.startedAtMs, gap.endedAtMs),
+          startedAtMs: gap.startedAtMs,
+          endedAtMs: gap.endedAtMs,
+          isGapPlaceholder: true,
+        });
+      }
+      segments.sort((a, b) => a.startedAtMs - b.startedAtMs);
+      const text = segments.reduce((acc, segment) => appendTranscriptWithoutOverlap(acc, segment.text), '').trim();
+      const updated = runSqliteWriteTransaction(() => {
+        replaceTranscriptSegments(id, segments);
+        saveTranscriptRevision(id);
+        resetProcessingRetry(id);
+        return updateDiscussionCapture(id, {
+          status: 'organizing',
+          canonicalTranscript: text,
+          canonicalTranscriptSha256: createHash('sha256').update(text).digest('hex'),
+          failureStage: undefined,
+          failureCode: undefined,
+          failureMessage: undefined,
+        }, ['sealing', 'needs_attention']);
+      });
+      if (!updated) throw new DiscussionServiceError('conflict', 'Discussion changed while sealing');
+      syncNoteDiscussionIndex(updated.noteId);
       this.emit?.('discussion.updated', updated);
       return this.detail(updated);
     });

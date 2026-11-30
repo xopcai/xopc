@@ -7,6 +7,8 @@ const LEGACY_PREFERRED_AUDIO_MODE_KEY = 'xopc.discussions.preferredAudioMode';
 export interface AcquiredDiscussionAudio {
   stream: MediaStream;
   mode: DiscussionAudioCaptureMode;
+  micStream?: MediaStream;
+  systemStream?: MediaStream;
   cleanup: () => void;
 }
 
@@ -130,18 +132,22 @@ export async function acquireDiscussionAudioStream(
     compressor.release.value = 0.15;
     compressor.connect(destination);
 
+    const micTrackStream = new MediaStream(micStream.getAudioTracks());
+    const sysTrackStream = new MediaStream(systemAudioTracks);
+
     const micGain = audioContext.createGain();
     micGain.gain.value = 1.0;
-    const micSource = audioContext.createMediaStreamSource(
-      new MediaStream(micStream.getAudioTracks()),
-    );
+    const micSource = audioContext.createMediaStreamSource(micTrackStream);
     micSource.connect(micGain);
-    micGain.connect(compressor);
 
     const sysGain = audioContext.createGain();
     sysGain.gain.value = 1.0;
-    const sysSource = audioContext.createMediaStreamSource(new MediaStream(systemAudioTracks));
+    const sysSource = audioContext.createMediaStreamSource(sysTrackStream);
     sysSource.connect(sysGain);
+
+    // Keep mono-compatible compressed mix for MediaRecorder while preserving separate mic/system
+    // streams for zero-error dual-track live speaker attribution ("Me" vs "Remote").
+    micGain.connect(compressor);
     sysGain.connect(compressor);
 
     let cleanedUp = false;
@@ -167,6 +173,8 @@ export async function acquireDiscussionAudioStream(
     return {
       stream: destination.stream,
       mode: 'meeting_mix',
+      micStream: micTrackStream,
+      systemStream: sysTrackStream,
       cleanup,
     };
   } catch (err) {

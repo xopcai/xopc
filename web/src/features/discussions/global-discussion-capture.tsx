@@ -2,6 +2,9 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { RecordingOutcomeCard, recordingOutcomeInput } from './recording-outcome-card';
 import { LiveTranscriptView } from './live-transcript-view';
+import { DiscussionLiveStreamClient, type LiveNetworkTier } from './live-stream-client';
+import { useLiveCaptureStore } from './live-capture-store';
+import { NetworkTierPill } from './network-tier-pill';
 import { Bookmark, FileText, Mic, MonitorSpeaker, Pause, Play, Square, Unlink, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -49,6 +52,30 @@ import { acquireRecordingLease } from './recording-lease';
 import { exportLocalRecording } from './recording-local-export';
 import { uploadDraftRecording } from './recording-upload';
 import { useDiscussionRecorder } from './use-discussion-recorder';
+
+const PREFLIGHT_CACHE_KEY = 'xopc:discussion-preflight-ok:v1';
+
+function hasCachedRecordingPreflight(gatewayUrl: string | undefined): boolean {
+  try {
+    const raw = globalThis.localStorage?.getItem(PREFLIGHT_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { gatewayUrl?: string; ok?: boolean };
+    return parsed.ok === true && (parsed.gatewayUrl ?? '') === (gatewayUrl ?? '');
+  } catch {
+    return false;
+  }
+}
+
+function rememberRecordingPreflight(gatewayUrl: string | undefined): void {
+  try {
+    globalThis.localStorage?.setItem(
+      PREFLIGHT_CACHE_KEY,
+      JSON.stringify({ gatewayUrl: gatewayUrl ?? '', ok: true, at: Date.now() }),
+    );
+  } catch {
+    /* Optional cache for offline start. */
+  }
+}
 
 function isConsentError(error: unknown): boolean {
   return error instanceof Error && /Recording consent (must be acknowledged first|policy changed)/.test(error.message);
@@ -125,6 +152,10 @@ export function GlobalDiscussionCaptureHost() {
   const segmentQueueAbortRef = useRef<AbortController | null>(null);
   const segmentQueuePromiseRef = useRef<Promise<void> | null>(null);
   const restartSegmentQueueRef = useRef<() => void>(() => {});
+  const liveStreamClientRef = useRef<DiscussionLiveStreamClient | null>(null);
+  const [networkTier, setNetworkTier] = useState<LiveNetworkTier>('tier2_degraded');
+  const liveStoreWaveform = useLiveCaptureStore((s) => s.waveformHistory);
+  const liveStoreInterims = useLiveCaptureStore((s) => s.interimByTrack);
 
   const ensureSegmentQueueDrain = useCallback((): Promise<void> => {
     const existing = segmentQueuePromiseRef.current;
@@ -139,7 +170,7 @@ export function GlobalDiscussionCaptureHost() {
       remove: (draftId, segment) => deleteDiscussionLiveSegment(draftId, segment.sequence),
       onTranscript: setTranscript,
       onPendingCount: setPendingSegmentCount,
-    }, controller.signal).finally(() => {
+    }, controller.signal, { liveFirst: true }).finally(() => {
       if (segmentQueuePromiseRef.current !== running) return;
       segmentQueuePromiseRef.current = null;
       if (segmentQueueAbortRef.current === controller) segmentQueueAbortRef.current = null;
@@ -177,6 +208,8 @@ export function GlobalDiscussionCaptureHost() {
     draftId: string,
     segment: { sequence: number; blob: Blob; startedAtMs: number; endedAtMs: number; sha256: string },
   ) => {
+    // When Tier 1 WS live streaming is active, avoid duplicating batch WAV uploads and competing for bandwidth.
+    if (liveStreamClientRef.current?.isStreamingActive) return;
     await saveDiscussionLiveSegment({ draftId, ...segment, createdAt: Date.now() });
     setPendingSegmentCount((count) => count + 1);
     void ensureSegmentQueueDrain();
@@ -197,16 +230,23 @@ export function GlobalDiscussionCaptureHost() {
   }, []);
 
   const requireRecordingDecoder = useCallback(async () => {
-    const result = await getDiscussionRecordingPreflight().catch(() => {
+    let result: { available: boolean; platform: string } | undefined;
+    try {
+      result = await getDiscussionRecordingPreflight();
+    } catch {
+      if (hasCachedRecordingPreflight(gatewayUrl)) return;
       throw new Error(copy.preflight.unreachable);
-    });
-    if (result.available === true) return;
+    }
+    if (result.available === true) {
+      rememberRecordingPreflight(gatewayUrl);
+      return;
+    }
     const platform = result.platform;
     const guidance = platform === 'darwin' ? copy.preflight.macos
       : platform === 'win32' ? copy.preflight.windows
         : platform === 'linux' ? copy.preflight.linux : copy.preflight.other;
     throw new Error(`${copy.preflight.unavailable} ${guidance}`);
-  }, [copy.preflight]);
+  }, [copy.preflight, gatewayUrl]);
 
   const beginRecording = useCallback(async (projectId: string | undefined, policyVersion: number, acquiredAudio?: AcquiredDiscussionAudio) => {
     openedResultNote.current = false; setCaptureSyncError(null);
@@ -281,7 +321,143 @@ export function GlobalDiscussionCaptureHost() {
     } finally { startInFlight.current = false; setPreparing(false); }
   };
 
-  useEffect(() => () => segmentQueueAbortRef.current?.abort(), []);
+  useEffect(() => () => {
+    segmentQueueAbortRef.current?.abort();
+    liveStreamClientRef.current?.cancel();
+    liveStreamClientRef.current = null;
+  }, []);
+
+  // Push live audio input level samples into the shared rolling waveform store.
+  useEffect(() => {
+    if (recorder.phase === 'recording' && recorder.inputLevel != null) {
+      useLiveCaptureStore.getState().pushWaveformLevel(recorder.inputLevel);
+    }
+  }, [recorder.phase, recorder.inputLevel]);
+
+  // Attach Tier 1 WebSocket live streaming (with automatic fallback to Tier 2/3) once discussion & streams exist.
+  useEffect(() => {
+    const discussionId = detail?.discussion.id;
+    const isLivePhase = ['recording', 'waiting_for_audio', 'paused'].includes(recorder.phase);
+    if (!discussionId || !isLivePhase) {
+      if (liveStreamClientRef.current) {
+        liveStreamClientRef.current.cancel();
+        liveStreamClientRef.current = null;
+      }
+      return;
+    }
+    const streams = recorder.getActiveStreams?.();
+    if (!streams) return;
+    const client = new DiscussionLiveStreamClient({
+      discussionId,
+      stream: streams.stream,
+      micStream: streams.micStream,
+      systemStream: streams.systemStream,
+      language,
+      initialSequence: Math.max(0, (recorder.draft?.lastSequence ?? -1) + 1),
+      timelineOffsetMs: recorder.draft?.durationMs ?? 0,
+      onTierChange: (tier) => {
+        setNetworkTier(tier);
+        useLiveCaptureStore.getState().syncSnapshot({ networkTier: tier });
+      },
+      onInterim: (utterance) => {
+        useLiveCaptureStore.getState().upsertInterim(utterance);
+      },
+      onFinal: (evt) => {
+        useLiveCaptureStore.getState().clearInterimForTrack(evt.track);
+        const seg = {
+          discussionId,
+          sequence: evt.sequence,
+          audioSha256: '',
+          startedAtMs: evt.startedAtMs,
+          endedAtMs: evt.endedAtMs,
+          status: 'confirmed' as const,
+          rawText: evt.text,
+          displayText: evt.text,
+          speakerLabel: evt.speakerLabel,
+          track: evt.track,
+          revision: 1,
+          correctedByUser: false,
+          attemptCount: 1,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        useLiveCaptureStore.getState().appendFinalSegment(seg);
+        setTranscript((prev) => {
+          const nextSegments = [
+            ...(prev?.segments ?? []).filter((s) => s.sequence !== seg.sequence),
+            seg,
+          ].sort((a, b) => a.sequence - b.sequence);
+          return {
+            discussionId,
+            revision: Math.max(prev?.revision ?? 0, evt.transcriptRevision),
+            segments: nextSegments,
+            text: nextSegments.map((s) => s.displayText ?? s.rawText ?? '').filter(Boolean).join('\n'),
+            stats: {
+              ...(prev?.stats ?? { uploaded: 0, transcribing: 0, confirmed: 0, failed: 0 }),
+              confirmed: nextSegments.length,
+            },
+          };
+        });
+      },
+      onRollingChapter: (chapter) => {
+        useLiveCaptureStore.getState().addRollingChapter(chapter);
+      },
+    });
+    liveStreamClientRef.current = client;
+    void client.start();
+    return () => {
+      if (liveStreamClientRef.current === client) liveStreamClientRef.current = null;
+      client.cancel();
+    };
+  }, [detail?.discussion.id, recorder.audioMode, language]);
+
+  // Keep Tier 1 stream paused/resumed in sync with recorder phase.
+  useEffect(() => {
+    if (recorder.phase === 'paused') liveStreamClientRef.current?.pause();
+    else if (recorder.phase === 'recording') liveStreamClientRef.current?.resume(recorder.elapsedMs);
+  }, [recorder.phase]);
+
+  // Sync online/offline into networkTier when WS client is not active.
+  useEffect(() => {
+    if (!online) {
+      setNetworkTier('tier3_offline');
+      useLiveCaptureStore.getState().syncSnapshot({ networkTier: 'tier3_offline' });
+    } else if (networkTier === 'tier3_offline') {
+      const next: LiveNetworkTier = liveStreamClientRef.current?.isStreamingActive ? 'tier1_streaming' : 'tier2_degraded';
+      setNetworkTier(next);
+      useLiveCaptureStore.getState().syncSnapshot({ networkTier: next });
+    }
+  }, [online]);
+
+  // Mirror active recording state into the shared live-capture store for the in-note RecordingWorkbench.
+  useEffect(() => {
+    const store = useLiveCaptureStore.getState();
+    const isActivelyCapturing = ['recording', 'waiting_for_audio', 'paused'].includes(recorder.phase);
+    if (!isActivelyCapturing) {
+      if (store.active) store.resetLive();
+      return;
+    }
+    store.syncSnapshot({
+      active: true,
+      discussionId: detail?.discussion.id ?? null,
+      noteId: detail?.note.id ?? null,
+      phase: recorder.phase,
+      elapsedMs: recorder.elapsedMs,
+      audioMode: recorder.audioMode ?? 'microphone',
+      networkTier,
+      pendingSegments: pendingSegmentCount,
+      ...(transcript?.segments ? { segments: transcript.segments, liveText: transcript.text } : {}),
+    });
+  }, [
+    recorder.phase,
+    recorder.elapsedMs,
+    recorder.audioMode,
+    detail?.discussion.id,
+    detail?.note.id,
+    networkTier,
+    pendingSegmentCount,
+    transcript,
+  ]);
 
   useEffect(() => {
     const noteId = detail?.note.id;
@@ -324,6 +500,51 @@ export function GlobalDiscussionCaptureHost() {
     window.addEventListener(OPEN_DISCUSSION_CAPTURE_EVENT, handler);
     return () => window.removeEventListener(OPEN_DISCUSSION_CAPTURE_EVENT, handler);
   }, [prepareStart]);
+
+  useEffect(() => {
+    const draft = recorder.draft;
+    if (!draft || detail || !online || !activeRecording || consentVersion != null) return;
+    if (syncStage !== 'failed') return;
+    let cancelled = false;
+    let attempt = 0;
+    let timer: number | undefined;
+    const schedule = () => {
+      const delay = Math.min(20_000, 3_000 * 2 ** Math.min(attempt, 3));
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        attempt += 1;
+        const creation = createDiscussion({
+          clientRequestId: draft.id,
+          ...(draft.projectId ? { contextProjectId: draft.projectId } : {}),
+          consentPolicyVersion: draft.consentPolicyVersion ?? 1,
+          source: isElectron() ? 'electron' : 'web',
+          recordedAt: draft.startedAt,
+        });
+        createPromiseRef.current = creation;
+        void creation.then(async (created) => {
+          if (cancelled) return;
+          setDetail(created);
+          setSyncStage('pending');
+          setCaptureSyncError(null);
+          await recorder.setServerDiscussionId(created.discussion.id);
+          void connectSegmentQueue(draft.id, created.discussion.id);
+          if (liveOutlineDirtyRef.current) void flushLiveOutline(created.note.id);
+        }).catch((error) => {
+          if (cancelled) return;
+          if (isConsentError(error)) {
+            forgetDiscussionConsent();
+            return;
+          }
+          schedule();
+        });
+      }, delay);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [activeRecording, connectSegmentQueue, consentVersion, detail, flushLiveOutline, online, recorder, syncStage]);
 
   useEffect(() => {
     const draft = recorder.draft;
@@ -389,8 +610,14 @@ export function GlobalDiscussionCaptureHost() {
     let releaseLease: (() => void) | undefined;
     let stoppedDraftId: string | undefined;
     try {
-      const stopped = await recorder.stop();
-      if (!stopped) throw new Error(copy.emptyRecording);
+      const streamClient = liveStreamClientRef.current;
+      liveStreamClientRef.current = null;
+      const committedStreamSeq = streamClient ? await streamClient.commitAndStop().catch(() => -1) : -1;
+      const stoppedRaw = await recorder.stop();
+      if (!stoppedRaw) throw new Error(copy.emptyRecording);
+      const stopped = committedStreamSeq > stoppedRaw.lastSequence
+        ? { ...stoppedRaw, lastSequence: committedStreamSeq }
+        : stoppedRaw;
       stoppedDraftId = stopped.id;
       setLocalReleased(false); setLocallyFinalized(stopped);
       releaseLease = await acquireRecordingLease(stopped.id);
@@ -664,6 +891,32 @@ export function GlobalDiscussionCaptureHost() {
     window.addEventListener('open-recording-recoveries', open);
     return () => window.removeEventListener('open-recording-recoveries', open);
   }, [recorder.refreshRecoverableDrafts]);
+  // Register live controls bridge so RecordingWorkbench inside the note page can drive the active recording.
+  const controlsRef = useRef({
+    pause: recorder.pause,
+    resume: recorder.resume,
+    stop: () => { void finish(); },
+    mark: () => { void recorder.mark(); },
+    selectAudioMode: (mode: DiscussionAudioCaptureMode) => { void selectAudioMode(mode); },
+  });
+  controlsRef.current = {
+    pause: recorder.pause,
+    resume: recorder.resume,
+    stop: () => { void finish(); },
+    mark: () => { void recorder.mark(); },
+    selectAudioMode: (mode: DiscussionAudioCaptureMode) => { void selectAudioMode(mode); },
+  };
+  useEffect(() => {
+    useLiveCaptureStore.getState().syncSnapshot({
+      controls: {
+        pause: () => controlsRef.current.pause(),
+        resume: () => controlsRef.current.resume(),
+        stop: () => controlsRef.current.stop(),
+        mark: () => controlsRef.current.mark(),
+        selectAudioMode: (mode) => controlsRef.current.selectAudioMode(mode),
+      },
+    });
+  }, []);
   if (showRecoveries) return <div className="fixed inset-0 z-[135] flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true" aria-label={copy.recoveredTitle}>
     <section className="flex h-[min(40rem,85vh)] w-[min(40rem,95vw)] flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay">
       <header className="flex items-center justify-between border-b border-edge p-4"><h2>{copy.recoveredTitle}</h2><Button onClick={() => { setOperationError(null); setShowRecoveries(false); }}>{copy.close}</Button></header>
@@ -739,6 +992,16 @@ export function GlobalDiscussionCaptureHost() {
       {startIssue ? <p role="alert" className="text-sm text-fg">{startIssue.message}</p> : null}
       <div className="flex justify-end gap-2">
         <Button onClick={() => { setStartIssue(null); setSharedAudioStart(null); setVisible(false); }}>{copy.close}</Button>
+        {startIssue && startIssue.message === copy.preflight.unreachable ? (
+          <Button onClick={() => {
+            const issue = startIssue;
+            setStartIssue(null);
+            const cached = readDiscussionConsent();
+            void beginRecording(issue.projectId, cached?.consentPolicyVersion ?? 1);
+          }}>
+            {language === 'zh' ? '离线先开始录音' : 'Record offline'}
+          </Button>
+        ) : null}
         {startIssue ? <Button variant="primary" onClick={() => void prepareStart(startIssue.projectId, startIssue.audioMode)}>{copy.preflight.retry}</Button>
           : <Button variant="primary" onClick={() => void startSharedAudio()}>{copy.preflight.shareAudio}</Button>}
       </div>
@@ -746,6 +1009,9 @@ export function GlobalDiscussionCaptureHost() {
   </RecordingFloatingPanel>;
 
   const active = ['recording', 'paused', 'requesting_permission', 'waiting_for_audio'].includes(recorder.phase);
+  // When the user is already inside this recording's immersive Note workbench, hide the redundant floating panel.
+  const viewingActiveNoteWorkbench = active && Boolean(detail?.note.id) && pathname === `/notes/${encodeURIComponent(detail?.note.id ?? '')}`;
+  if (viewingActiveNoteWorkbench) return null;
   if (!active && (finishing || locallyFinalized || recorder.phase === 'stopping' || recorder.phase === 'error')) {
     const input = recordingOutcomeInput(detail, status.localComplete ? 'complete' : localReleased ? 'unknown' : recorder.phase === 'stopping' ? 'saving' : (recorder.draft ?? locallyFinalized)?.chunkCount ? 'partial' : 'failed', status.sync);
     const retryOutcome = async (mode: string) => {
@@ -829,39 +1095,54 @@ export function GlobalDiscussionCaptureHost() {
       {recorder.markerMessage ? <p role="status" className="px-3 pb-2 text-xs text-accent-fg">{zh ? '已标重点' : 'Highlighted'}</p> : null}
     </> : <>
       <div className="space-y-3 px-4 pb-3 pt-3.5">
-        {/* Hero Timer + Live Waveform */}
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-baseline gap-2">
-            <p className="font-mono text-[2.125rem] font-semibold leading-none tracking-tight tabular-nums text-fg">
-              {formatDuration(recorder.elapsedMs)}
-            </p>
-            {recorder.phase === 'paused' ? (
-              <span className="rounded-md bg-surface-inset px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
-                {zh ? '已暂停' : 'Paused'}
-              </span>
-            ) : null}
+        {/* Hero Timer + Real Rolling Waveform + Network Tier Pill */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2">
+              <p className="font-mono text-[2.125rem] font-semibold leading-none tracking-tight tabular-nums text-fg">
+                {formatDuration(recorder.elapsedMs)}
+              </p>
+              {recorder.phase === 'paused' ? (
+                <span className="rounded-md bg-surface-inset px-1.5 py-0.5 text-[11px] font-medium text-fg-muted">
+                  {zh ? '已暂停' : 'Paused'}
+                </span>
+              ) : null}
+            </div>
+            <div
+              role="meter"
+              aria-label={copy.status.level}
+              aria-valuemin={0}
+              aria-valuemax={1}
+              aria-valuenow={recorder.inputLevel ?? 0}
+              className="flex h-7 items-center gap-[3px]"
+            >
+              {(liveStoreWaveform.length >= 12 ? liveStoreWaveform.slice(-12) : waveWeights.map((w) => Math.min(1, level * 3.2) * w)).map((sample, index) => {
+                const barHeight = Math.round(4 + Math.min(1, sample) * 20);
+                const lit = status.capture === 'recording' && sample > 0.16;
+                return (
+                  <span
+                    key={index}
+                    className={`w-[3px] rounded-full transition-[height,background-color] duration-150 ${
+                      lit ? 'bg-accent' : 'bg-surface-active'
+                    }`}
+                    style={{ height: barHeight }}
+                  />
+                );
+              })}
+            </div>
           </div>
-          <div
-            role="meter"
-            aria-label={copy.status.level}
-            aria-valuemin={0}
-            aria-valuemax={1}
-            aria-valuenow={recorder.inputLevel ?? 0}
-            className="flex h-7 items-center gap-[3px]"
-          >
-            {waveWeights.map((weight, index) => {
-              const barHeight = Math.round(4 + Math.min(1, level * 3.2) * weight * 20);
-              const lit = status.capture === 'recording' && level * 3.2 * weight > 0.16;
-              return (
-                <span
-                  key={index}
-                  className={`w-[3px] rounded-full transition-[height,background-color] duration-150 ${
-                    lit ? 'bg-accent' : 'bg-surface-active'
-                  }`}
-                  style={{ height: barHeight }}
-                />
-              );
-            })}
+          <div className="flex items-center justify-between gap-2">
+            <NetworkTierPill tier={networkTier} zh={zh} compact />
+            {detail ? (
+              <button
+                type="button"
+                onClick={openNote}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-accent-fg hover:bg-surface-hover"
+              >
+                <FileText className="size-3" aria-hidden />
+                <span>{zh ? '进入工作台' : 'Workbench'}</span>
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -971,6 +1252,7 @@ export function GlobalDiscussionCaptureHost() {
           {captureTab === 'transcript' ? (
             <LiveTranscriptView
               text={transcript?.text ?? ''}
+              interimUtterances={Object.values(liveStoreInterims)}
               placeholder={recorder.liveTranscriptionAvailable ? copy.waitingTranscript : copy.liveUnavailable}
               zh={zh}
             />

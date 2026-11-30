@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
@@ -71,6 +71,8 @@ type SegmentRow = {
   last_error: string | null;
   created_at: number;
   updated_at: number;
+  track?: string | null;
+  is_gap_placeholder?: number | null;
 };
 
 type OrganizationRow = {
@@ -147,6 +149,8 @@ function segmentFromRow(row: SegmentRow): DiscussionTranscriptSegment {
     ...optional(row.provider, { provider: row.provider! }),
     ...optional(row.confidence != null, { confidence: row.confidence! }),
     ...optional(row.speaker_label, { speakerLabel: row.speaker_label! }),
+    ...optional(row.track && row.track !== 'mix', { track: row.track as DiscussionTranscriptSegment['track'] }),
+    ...optional(row.is_gap_placeholder === 1, { isGapPlaceholder: true }),
     revision: row.revision,
     correctedByUser: row.corrected_by_user === 1,
     ...optional(row.corrected_at != null, { correctedAt: row.corrected_at! }),
@@ -362,10 +366,31 @@ export function completeDiscussionTranscriptSegment(
     const changed = db.prepare(`UPDATE discussion_transcript_segments SET status='confirmed',
       raw_text=?, display_text=?, provider=?, language=?, confidence=?, audio_blob=NULL,
       lease_owner=NULL, lease_expires_at=NULL, next_attempt_at=NULL, last_error=NULL,
-      revision=revision+1, updated_at=? WHERE discussion_id=? AND sequence=?
+      is_gap_placeholder=0, revision=revision+1, updated_at=? WHERE discussion_id=? AND sequence=?
       AND status='transcribing' AND lease_owner=?
-      AND EXISTS (SELECT 1 FROM discussion_captures d WHERE d.id=discussion_id AND d.status IN ('recording','stopping'))`)
+      AND EXISTS (SELECT 1 FROM discussion_captures d WHERE d.id=discussion_id AND d.status IN ('recording','stopping','sealing'))`)
       .run(text, text, provider, language ?? null, confidence ?? null, now, discussionId, sequence, owner).changes;
+    if (changed) db.prepare('UPDATE discussion_captures SET transcript_revision=transcript_revision+1, updated_at=? WHERE id=?')
+      .run(now, discussionId);
+    return changed;
+  });
+  return changes ? getDiscussionTranscriptSegment(discussionId, sequence) : null;
+}
+
+export function updateRecoveredTranscriptSegment(
+  discussionId: string,
+  sequence: number,
+  text: string,
+  provider: string,
+  speakerLabel?: string,
+): DiscussionTranscriptSegment | null {
+  const now = Date.now();
+  const changes = runSqliteWriteTransaction((db) => {
+    const changed = db.prepare(`UPDATE discussion_transcript_segments SET status='confirmed',
+      raw_text=?, display_text=?, provider=?, speaker_label=COALESCE(?, speaker_label),
+      is_gap_placeholder=0, last_error=NULL, revision=revision+1, updated_at=?
+      WHERE discussion_id=? AND sequence=?`)
+      .run(text, text, provider, speakerLabel ?? null, now, discussionId, sequence).changes;
     if (changed) db.prepare('UPDATE discussion_captures SET transcript_revision=transcript_revision+1, updated_at=? WHERE id=?')
       .run(now, discussionId);
     return changed;
@@ -390,16 +415,73 @@ export function correctDiscussionTranscriptSegment(
 }
 
 export function retryOrFailDiscussionTranscriptSegment(
-  discussionId: string, sequence: number, owner: string, error: string, exhausted: boolean,
+  discussionId: string,
+  sequence: number,
+  owner: string,
+  error: string,
+  exhausted: boolean,
+  retryDelayMs = 2_000,
 ): DiscussionTranscriptSegment | null {
   const now = Date.now();
   const changes = runSqliteWriteTransaction((db) => db.prepare(`UPDATE discussion_transcript_segments SET
     status=?, lease_owner=NULL, lease_expires_at=NULL, next_attempt_at=?, last_error=?,
     audio_blob=CASE WHEN ? THEN NULL ELSE audio_blob END, revision=revision+1, updated_at=?
     WHERE discussion_id=? AND sequence=? AND status='transcribing' AND lease_owner=?`)
-    .run(exhausted ? 'failed' : 'uploaded', exhausted ? null : now + 2_000,
+    .run(exhausted ? 'failed' : 'uploaded', exhausted ? null : now + Math.max(500, retryDelayMs),
       error.slice(0, 1_000), exhausted ? 1 : 0, now, discussionId, sequence, owner).changes);
   return changes ? getDiscussionTranscriptSegment(discussionId, sequence) : null;
+}
+
+export function insertConfirmedStreamSegment(input: {
+  discussionId: string;
+  sequence?: number;
+  text: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  provider: string;
+  language?: string;
+  speakerLabel?: string;
+  track?: 'mix' | 'mic' | 'system';
+}): { segment: DiscussionTranscriptSegment; transcriptRevision: number } | null {
+  const now = Date.now();
+  const cleanText = input.text.trim();
+  if (!cleanText) return null;
+  return runSqliteWriteTransaction((db) => {
+    const capture = db.prepare('SELECT status, transcript_revision FROM discussion_captures WHERE id=?')
+      .get(input.discussionId) as { status: string; transcript_revision: number } | undefined;
+    if (!capture || !['recording', 'stopping', 'sealing'].includes(capture.status)) return null;
+    const maxRow = db.prepare('SELECT COALESCE(MAX(sequence), -1) maxSeq FROM discussion_transcript_segments WHERE discussion_id=?')
+      .get(input.discussionId) as { maxSeq: number };
+    const sequence = input.sequence !== undefined && input.sequence > maxRow.maxSeq
+      ? input.sequence
+      : maxRow.maxSeq + 1;
+    const sha = createHash('sha256').update(`${sequence}:${input.startedAtMs}:${cleanText}`).digest('hex');
+    db.prepare(`INSERT OR REPLACE INTO discussion_transcript_segments
+      (discussion_id, sequence, audio_sha256, audio_blob, started_at_ms, ended_at_ms, status,
+       raw_text, display_text, language, provider, speaker_label, track, is_gap_placeholder,
+       revision, corrected_by_user, attempt_count, created_at, updated_at)
+      VALUES (?, ?, ?, NULL, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, 0, 1, 0, 1, ?, ?)`)
+      .run(
+        input.discussionId,
+        sequence,
+        sha,
+        Math.max(0, Math.round(input.startedAtMs)),
+        Math.max(Math.round(input.startedAtMs) + 1, Math.round(input.endedAtMs)),
+        cleanText,
+        cleanText,
+        input.language ?? null,
+        input.provider,
+        input.speakerLabel ?? null,
+        input.track ?? 'mix',
+        now,
+        now,
+      );
+    db.prepare('UPDATE discussion_captures SET transcript_revision=transcript_revision+1, updated_at=? WHERE id=?')
+      .run(now, input.discussionId);
+    const segment = getDiscussionTranscriptSegment(input.discussionId, sequence);
+    if (!segment) return null;
+    return { segment, transcriptRevision: capture.transcript_revision + 1 };
+  });
 }
 
 export function deleteDiscussionSegmentAudio(discussionId: string): void {

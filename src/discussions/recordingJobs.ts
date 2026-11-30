@@ -25,7 +25,18 @@ export function getRecordingJobInput(discussionId: string): DiscussionRecordingM
 }
 
 export function submitRecordingJob(discussionId: string, input: DiscussionRecordingManifest): DiscussionRecordingJob {
-  const inputJson = JSON.stringify({ chunkCount: input.chunkCount, mimeType: input.mimeType, fileName: input.fileName, lastSequence: input.lastSequence, ...(input.events ? { events: input.events } : {}), ...(input.epochs ? { epochs: input.epochs } : {}), ...(input.containerMode ? { containerMode: input.containerMode } : {}) });
+  const inputJson = JSON.stringify({
+    chunkCount: input.chunkCount,
+    mimeType: input.mimeType,
+    fileName: input.fileName,
+    lastSequence: input.lastSequence,
+    ...(input.events ? { events: input.events } : {}),
+    ...(input.epochs ? { epochs: input.epochs } : {}),
+    ...(input.containerMode ? { containerMode: input.containerMode } : {}),
+    ...(input.liveCoverageMs !== undefined ? { liveCoverageMs: input.liveCoverageMs } : {}),
+    ...(input.deferredGaps?.length ? { deferredGaps: input.deferredGaps } : {}),
+    ...(input.dualTrack !== undefined ? { dualTrack: input.dualTrack } : {}),
+  });
   return runSqliteWriteTransaction(db => {
     const chunks = listRecordingChunks(discussionId);
     const manifestHash = createHash('sha256').update(inputJson).update(JSON.stringify(chunks)).digest('hex');

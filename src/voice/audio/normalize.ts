@@ -37,6 +37,167 @@ function ffmpegCommand(): string {
   return process.env.XOPC_FFMPEG_PATH?.trim() || 'ffmpeg';
 }
 
+function ffprobeCommand(): string {
+  const explicit = process.env.XOPC_FFPROBE_PATH?.trim();
+  if (explicit) return explicit;
+  const ffmpeg = process.env.XOPC_FFMPEG_PATH?.trim();
+  if (ffmpeg && ffmpeg.endsWith('ffmpeg')) return `${ffmpeg.slice(0, -6)}ffprobe`;
+  return 'ffprobe';
+}
+
+/** Fast local energy check to skip pure silence/floor-noise chunks before calling STT. */
+export function isMostlySilentPcm(
+  samples: Float32Array,
+  rmsThreshold = 0.0035,
+  peakThreshold = 0.015,
+): boolean {
+  if (samples.length === 0) return true;
+  let sumSq = 0;
+  let peak = 0;
+  // Stride by 2 for 16kHz audio — cuts CPU in half with negligible energy error.
+  const stride = samples.length > 32_000 ? 2 : 1;
+  let count = 0;
+  for (let i = 0; i < samples.length; i += stride) {
+    const value = samples[i]!;
+    const abs = value < 0 ? -value : value;
+    if (abs > peak) peak = abs;
+    sumSq += value * value;
+    count += 1;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, count));
+  return rms < rmsThreshold && peak < peakThreshold;
+}
+
+async function readNativePcmWavInfo(filePath: string): Promise<{ header: Buffer; dataBytes: number; durationMs: number } | undefined> {
+  const file = await open(filePath, 'r');
+  try {
+    const header = Buffer.alloc(44);
+    if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length
+      || header.toString('ascii', 0, 4) !== 'RIFF'
+      || header.toString('ascii', 8, 12) !== 'WAVE'
+      || header.toString('ascii', 12, 16) !== 'fmt '
+      || header.readUInt32LE(16) !== 16
+      || header.readUInt16LE(20) !== 1
+      || header.readUInt16LE(22) !== 1
+      || header.readUInt32LE(24) !== TARGET_SAMPLE_RATE
+      || header.readUInt16LE(34) !== 16
+      || header.toString('ascii', 36, 40) !== 'data') return undefined;
+    const dataBytes = header.readUInt32LE(40);
+    const fileSize = (await file.stat()).size;
+    if (!dataBytes || dataBytes % 2 !== 0 || fileSize !== dataBytes + 44) return undefined;
+    return { header, dataBytes, durationMs: (dataBytes / (TARGET_SAMPLE_RATE * 2)) * 1_000 };
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Fast metadata-only duration probe (WAV header or ffprobe) to avoid full-file FFmpeg
+ * decoding just to verify duration. Returns undefined when container lacks duration metadata.
+ */
+export async function probeAudioDurationMs(
+  filePath: string,
+  signal?: AbortSignal,
+): Promise<number | undefined> {
+  signal?.throwIfAborted();
+  const native = await readNativePcmWavInfo(filePath).catch(() => undefined);
+  if (native) return Math.round(native.durationMs);
+
+  const result = await runProcess({
+    program: ffprobeCommand(),
+    args: [
+      '-v', 'error',
+      '-show_entries', 'format=duration:stream=codec_type,duration',
+      '-of', 'json',
+      filePath,
+    ],
+    timeoutMs: 10_000,
+    maxOutputBytes: 65_536,
+    signal,
+  }).catch(() => undefined);
+  if (!result || result.exitCode !== 0 || result.timedOut || result.aborted) return undefined;
+  try {
+    const parsed = JSON.parse(result.stdout) as {
+      format?: { duration?: string | number };
+      streams?: Array<{ codec_type?: string; duration?: string | number }>;
+    };
+    const audioStream = parsed.streams?.find((stream) => stream.codec_type === 'audio');
+    if (!audioStream) return undefined;
+    const raw = audioStream.duration ?? parsed.format?.duration;
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+    return Math.round(seconds * 1_000);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Extract a specific [startMs, endMs] window directly to a 16kHz mono PCM16 WAV buffer. */
+export async function extractAudioWindowToWav(input: {
+  filePath: string;
+  startMs: number;
+  endMs: number;
+  signal?: AbortSignal;
+}): Promise<Buffer> {
+  const startMs = Math.max(0, input.startMs);
+  const durationMs = Math.max(0, input.endMs - startMs);
+  if (durationMs <= 0) return Buffer.alloc(0);
+
+  const native = await readNativePcmWavInfo(input.filePath).catch(() => undefined);
+  if (native) {
+    const startByte = Math.min(native.dataBytes, Math.floor((startMs / 1_000) * TARGET_SAMPLE_RATE) * 2);
+    const endByte = Math.min(native.dataBytes, Math.ceil((input.endMs / 1_000) * TARGET_SAMPLE_RATE) * 2);
+    const bytes = Math.max(0, endByte - startByte);
+    if (bytes === 0) return Buffer.alloc(0);
+    const segment = Buffer.allocUnsafe(44 + bytes);
+    native.header.copy(segment, 0);
+    segment.writeUInt32LE(bytes + 36, 4);
+    segment.writeUInt32LE(bytes, 40);
+    const file = await open(input.filePath, 'r');
+    try {
+      let read = 0;
+      while (read < bytes) {
+        input.signal?.throwIfAborted();
+        const result = await file.read(segment, 44 + read, bytes - read, 44 + startByte + read);
+        if (!result.bytesRead) break;
+        read += result.bytesRead;
+      }
+      if (read < bytes) {
+        segment.writeUInt32LE(read + 36, 4);
+        segment.writeUInt32LE(read, 40);
+        return segment.subarray(0, 44 + read);
+      }
+      return segment;
+    } finally {
+      await file.close();
+    }
+  }
+
+  return runFfmpeg([
+    ...LOCAL_AUDIO_INPUT_OPTIONS,
+    '-ss', (startMs / 1_000).toFixed(3),
+    '-i', input.filePath,
+    '-t', (durationMs / 1_000).toFixed(3),
+    '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(TARGET_SAMPLE_RATE),
+    '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1',
+  ], { signal: input.signal });
+}
+
+function concatTwoPcm16Wavs(first: Buffer, second: Buffer): Buffer {
+  if (first.length <= 44) return second;
+  if (second.length <= 44) return first;
+  const firstData = first.subarray(44);
+  const secondData = second.subarray(44);
+  const totalDataBytes = firstData.length + secondData.length;
+  const combined = Buffer.allocUnsafe(44 + totalDataBytes);
+  first.copy(combined, 0, 0, 44);
+  combined.writeUInt32LE(totalDataBytes + 36, 4);
+  combined.writeUInt32LE(totalDataBytes, 40);
+  firstData.copy(combined, 44);
+  secondData.copy(combined, 44 + firstData.length);
+  return combined;
+}
+
 /** Reports whether compressed browser/mobile recordings can be decoded on this host. */
 export async function getAudioDecoderStatus(signal?: AbortSignal): Promise<AudioDecoderStatus> {
   const command = ffmpegCommand();
@@ -170,12 +331,14 @@ export async function forEachNormalizedAudioSegment(
   input: {
     filePath: string;
     segmentSeconds?: number;
+    mergeShortTailSeconds?: number;
     maxDurationSeconds?: number;
     signal?: AbortSignal;
   },
   consume: (buffer: Buffer, index: number) => Promise<void>,
 ): Promise<number> {
   const segmentSeconds = input.segmentSeconds ?? 20;
+  const mergeShortTailSeconds = input.mergeShortTailSeconds ?? 0;
   const maxDurationSeconds = input.maxDurationSeconds ?? MAX_SEGMENTED_DURATION_SECONDS;
   if (!Number.isFinite(segmentSeconds) || segmentSeconds <= 0) {
     throw new AudioNormalizationError('Audio segment duration must be positive');
@@ -183,7 +346,13 @@ export async function forEachNormalizedAudioSegment(
   if (!Number.isFinite(maxDurationSeconds) || maxDurationSeconds <= 0) {
     throw new AudioNormalizationError('Maximum audio duration must be positive');
   }
-  const nativeCount = await forEachNativePcmWavSegment(input, segmentSeconds, maxDurationSeconds, consume);
+  const nativeCount = await forEachNativePcmWavSegment(
+    input,
+    segmentSeconds,
+    mergeShortTailSeconds,
+    maxDurationSeconds,
+    consume,
+  );
   if (nativeCount !== undefined) return nativeCount;
   const directory = await mkdtemp(join(tmpdir(), 'xopc-audio-'));
   const outputPattern = join(directory, 'segment-%05d.wav');
@@ -198,9 +367,11 @@ export async function forEachNormalizedAudioSegment(
     const files = (await readdir(directory)).filter((name) => name.endsWith('.wav')).sort();
     if (files.length === 0) throw new AudioNormalizationError('Audio decoder produced no segments');
     let decodedDurationSeconds = 0;
+    let lastDurationSeconds = 0;
     for (const file of files) {
       input.signal?.throwIfAborted();
       const decoded = decodeWavToMonoFloat32(await readFile(join(directory, file)));
+      lastDurationSeconds = decoded.durationSeconds;
       decodedDurationSeconds += decoded.durationSeconds;
       if (decodedDurationSeconds > maxDurationSeconds + 0.05) {
         throw new AudioNormalizationError(
@@ -208,11 +379,21 @@ export async function forEachNormalizedAudioSegment(
         );
       }
     }
-    for (let index = 0; index < files.length; index += 1) {
+    const shouldMergeTail =
+      mergeShortTailSeconds > 0
+      && files.length >= 2
+      && lastDurationSeconds < mergeShortTailSeconds;
+    const emitCount = shouldMergeTail ? files.length - 1 : files.length;
+    for (let index = 0; index < emitCount; index += 1) {
       input.signal?.throwIfAborted();
-      await consume(await readFile(join(directory, files[index]!)), index);
+      let buf: Buffer = await readFile(join(directory, files[index]!));
+      if (shouldMergeTail && index === emitCount - 1) {
+        const tailBuf: Buffer = await readFile(join(directory, files[files.length - 1]!));
+        buf = concatTwoPcm16Wavs(buf, tailBuf);
+      }
+      await consume(buf, index);
     }
-    return files.length;
+    return emitCount;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -221,6 +402,7 @@ export async function forEachNormalizedAudioSegment(
 async function forEachNativePcmWavSegment(
   input: { filePath: string; signal?: AbortSignal },
   segmentSeconds: number,
+  mergeShortTailSeconds: number,
   maxDurationSeconds: number,
   consume: (buffer: Buffer, index: number) => Promise<void>,
 ): Promise<number | undefined> {
@@ -243,11 +425,17 @@ async function forEachNativePcmWavSegment(
     if (dataBytes / (TARGET_SAMPLE_RATE * 2) > maxDurationSeconds + 0.05) {
       throw new AudioNormalizationError(`Decoded audio exceeds the ${Math.round(maxDurationSeconds)} second limit`);
     }
-    const segmentBytes = Math.max(2, Math.floor(Math.min(segmentSeconds, 30) * TARGET_SAMPLE_RATE) * 2);
+    const segmentBytes = Math.max(2, Math.floor(Math.min(segmentSeconds, 120) * TARGET_SAMPLE_RATE) * 2);
+    const mergeTailBytes = Math.max(0, Math.floor(mergeShortTailSeconds * TARGET_SAMPLE_RATE) * 2);
     let count = 0;
-    for (let offset = 0; offset < dataBytes; offset += segmentBytes) {
+    let offset = 0;
+    while (offset < dataBytes) {
       input.signal?.throwIfAborted();
-      const bytes = Math.min(segmentBytes, dataBytes - offset);
+      let bytes = Math.min(segmentBytes, dataBytes - offset);
+      const remainingAfter = dataBytes - (offset + bytes);
+      if (mergeTailBytes > 0 && remainingAfter > 0 && remainingAfter < mergeTailBytes) {
+        bytes += remainingAfter;
+      }
       const segment = Buffer.allocUnsafe(44 + bytes);
       header.copy(segment, 0);
       segment.writeUInt32LE(bytes + 36, 4);
@@ -259,6 +447,7 @@ async function forEachNativePcmWavSegment(
         read += result.bytesRead;
       }
       await consume(segment, count++);
+      offset += bytes;
     }
     return count;
   } finally { await file.close(); }

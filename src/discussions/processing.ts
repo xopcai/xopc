@@ -12,6 +12,8 @@ export interface RecoveredTranscriptSegment {
   speakerLabel?: string;
   correctedByUser?: boolean;
   rawText?: string;
+  track?: 'mix' | 'mic' | 'system';
+  isGapPlaceholder?: boolean;
 }
 export interface TranscriptionCheckpoint { segments: RecoveredTranscriptSegment[]; language?: string }
 export interface ProcessingRun {
@@ -56,11 +58,21 @@ export function resetProcessingRetry(id: string): void {
 export function processingProgress(id: string): DiscussionProcessingProgress | undefined {
   const run = getProcessingRun(id);
   if (!run) return undefined;
-  const row = getSqliteDatabase().prepare(`SELECT COUNT(*) count, COALESCE(SUM(ended_at_ms-started_at_ms),0) duration
-    FROM discussion_transcription_checkpoints WHERE run_id=?`).get(run.run_id) as { count: number; duration: number };
-  return { fromAudio: run.force_audio === 1, completedChunks: row.count, transcribedMs: Math.round(row.duration),
-    attemptCount: run.attempt_count, maxAttempts: PROCESSING_MAX_ATTEMPTS,
-    ...(run.next_attempt_at !== null ? { nextAttemptAt: run.next_attempt_at } : {}) };
+  const row = getSqliteDatabase().prepare(`SELECT
+    SUM(CASE WHEN status='confirmed' THEN 1 ELSE 0 END) count,
+    SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failedCount,
+    COALESCE(SUM(CASE WHEN status='confirmed' THEN ended_at_ms-started_at_ms ELSE 0 END),0) duration
+    FROM discussion_transcription_checkpoints WHERE run_id=?`).get(run.run_id) as { count: number | null; failedCount: number | null; duration: number };
+  const failedChunks = Number(row.failedCount ?? 0);
+  return {
+    fromAudio: run.force_audio === 1,
+    completedChunks: Number(row.count ?? 0),
+    ...(failedChunks > 0 ? { failedChunks } : {}),
+    transcribedMs: Math.round(row.duration),
+    attemptCount: run.attempt_count,
+    maxAttempts: PROCESSING_MAX_ATTEMPTS,
+    ...(run.next_attempt_at !== null ? { nextAttemptAt: run.next_attempt_at } : {}),
+  };
 }
 
 export function claimSealingCapture(owner: string, now: number): DiscussionCapture | null {
@@ -93,13 +105,34 @@ export function assertProcessingRun(run: ProcessingRun, owner: string, signal: A
 }
 
 export function readCheckpoint(runId: string, start: number, end: number): TranscriptionCheckpoint | undefined {
-  const row = getSqliteDatabase().prepare('SELECT result_json FROM discussion_transcription_checkpoints WHERE run_id=? AND started_at_ms=? AND ended_at_ms=?')
-    .get(runId, start, end) as { result_json: string } | undefined;
+  const row = getSqliteDatabase().prepare(
+    "SELECT result_json FROM discussion_transcription_checkpoints WHERE run_id=? AND started_at_ms=? AND ended_at_ms=? AND status='confirmed'",
+  ).get(runId, start, end) as { result_json: string } | undefined;
   return row ? JSON.parse(row.result_json) as TranscriptionCheckpoint : undefined;
 }
 export function saveCheckpoint(runId: string, start: number, end: number, result: TranscriptionCheckpoint): void {
-  getSqliteDatabase().prepare(`INSERT INTO discussion_transcription_checkpoints (run_id,started_at_ms,ended_at_ms,result_json,created_at) VALUES (?,?,?,?,?)`)
-    .run(runId, start, end, JSON.stringify(result), Date.now());
+  getSqliteDatabase().prepare(
+    `INSERT OR REPLACE INTO discussion_transcription_checkpoints
+      (run_id, started_at_ms, ended_at_ms, result_json, created_at, status, attempt_count, next_attempt_at, last_error)
+      VALUES (?, ?, ?, ?, ?, 'confirmed', 0, NULL, NULL)`,
+  ).run(runId, start, end, JSON.stringify(result), Date.now());
+}
+export function saveFailedCheckpoint(runId: string, start: number, end: number, attemptCount: number, errorMessage: string): void {
+  getSqliteDatabase().prepare(
+    `INSERT OR REPLACE INTO discussion_transcription_checkpoints
+      (run_id, started_at_ms, ended_at_ms, result_json, created_at, status, attempt_count, next_attempt_at, last_error)
+      VALUES (?, ?, ?, ?, ?, 'failed', ?, NULL, ?)`,
+  ).run(runId, start, end, JSON.stringify({ segments: [] }), Date.now(), attemptCount, errorMessage.slice(0, 1_000));
+}
+export function listConfirmedCheckpoints(runId: string): Array<{ startedAtMs: number; endedAtMs: number; result: TranscriptionCheckpoint }> {
+  const rows = getSqliteDatabase().prepare(
+    "SELECT started_at_ms, ended_at_ms, result_json FROM discussion_transcription_checkpoints WHERE run_id=? AND status='confirmed' ORDER BY started_at_ms",
+  ).all(runId) as Array<{ started_at_ms: number; ended_at_ms: number; result_json: string }>;
+  return rows.map(row => ({
+    startedAtMs: row.started_at_ms,
+    endedAtMs: row.ended_at_ms,
+    result: JSON.parse(row.result_json) as TranscriptionCheckpoint,
+  }));
 }
 
 export function isTransientProcessingError(error: unknown, depth = 0): boolean {

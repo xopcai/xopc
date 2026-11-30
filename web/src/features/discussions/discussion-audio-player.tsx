@@ -1,4 +1,4 @@
-import { Pause, Play, Repeat, RotateCcw, RotateCw } from 'lucide-react';
+import { FastForward, Pause, Play, Repeat, RotateCcw, RotateCw } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -44,6 +44,10 @@ export interface DiscussionAudioPlayerProps {
   durationMs: number;
   segments: DiscussionTranscriptSegment[];
   markers?: DiscussionPlayerMarker[];
+  waveformPeaks?: number[];
+  silenceRanges?: Array<[number, number]>;
+  skipSilence?: boolean;
+  onToggleSkipSilence?: () => void;
   continuousMode: boolean;
   onToggleContinuousMode: () => void;
   autoFollow: boolean;
@@ -65,6 +69,10 @@ export function DiscussionAudioPlayer({
   durationMs,
   segments,
   markers = [],
+  waveformPeaks,
+  silenceRanges = [],
+  skipSilence = false,
+  onToggleSkipSilence,
   continuousMode,
   onToggleContinuousMode,
   autoFollow,
@@ -86,9 +94,20 @@ export function DiscussionAudioPlayer({
 
   const progressRatio = Math.min(1, Math.max(0, positionMs / effectiveDurationMs));
 
-  // Build 48 density bars representing speech energy / transcript coverage across the timeline
+  // Prefer real audio amplitude peaks when available; fall back to transcript text density bars.
   const waveformBars = useMemo(() => {
-    const count = 48;
+    const count = 64;
+    if (waveformPeaks && waveformPeaks.length > 0) {
+      return Array.from({ length: count }, (_, idx) => {
+        const start = Math.floor((idx * waveformPeaks.length) / count);
+        const end = Math.max(start + 1, Math.floor(((idx + 1) * waveformPeaks.length) / count));
+        let peak = 0.08;
+        for (let j = start; j < end && j < waveformPeaks.length; j += 1) {
+          if (waveformPeaks[j] > peak) peak = waveformPeaks[j]!;
+        }
+        return Math.min(1, Math.max(0.1, peak));
+      });
+    }
     const bucketMs = effectiveDurationMs / count;
     return Array.from({ length: count }, (_, idx) => {
       const start = idx * bucketMs;
@@ -101,7 +120,7 @@ export function DiscussionAudioPlayer({
       if (chars === 0) return 0.22;
       return Math.min(1, 0.3 + Math.log10(chars + 1) * 0.36);
     });
-  }, [effectiveDurationMs, segments]);
+  }, [effectiveDurationMs, segments, waveformPeaks]);
 
   const togglePlayPause = () => {
     const player = audioRef.current;
@@ -265,7 +284,16 @@ export function DiscussionAudioPlayer({
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
         onDurationChange={onDurationChange}
-        onTimeUpdate={onTimeUpdate}
+        onTimeUpdate={(event) => {
+          if (skipSilence && silenceRanges.length > 0 && !event.currentTarget.paused) {
+            const currentMs = event.currentTarget.currentTime * 1_000;
+            const hit = silenceRanges.find(([s, e]) => currentMs >= s + 250 && currentMs < e - 150);
+            if (hit) {
+              event.currentTarget.currentTime = Math.max(0, (hit[1] - 100) / 1_000);
+            }
+          }
+          onTimeUpdate(event);
+        }}
         onLoadedMetadata={onLoadedMetadata}
         onError={onError}
       />
@@ -413,6 +441,24 @@ export function DiscussionAudioPlayer({
             <Repeat className="size-3" aria-hidden />
             <span>{continuousMode ? (zh ? '连播' : 'Cont.') : (zh ? '单句' : 'Clip')}</span>
           </button>
+
+          {onToggleSkipSilence && silenceRanges.length > 0 ? (
+            <button
+              type="button"
+              aria-pressed={skipSilence}
+              onClick={onToggleSkipSilence}
+              title={zh ? '自动跳过超过 1.2 秒的空白静音停顿' : 'Automatically skip silent pauses (>1.2s)'}
+              className={cn(
+                'hidden h-7 items-center gap-1 rounded-md border px-2 text-xs transition-colors lg:inline-flex',
+                skipSilence
+                  ? 'border-accent/40 bg-accent-soft text-accent-fg'
+                  : 'border-edge-subtle bg-surface-inset text-fg-muted hover:text-fg',
+              )}
+            >
+              <FastForward className="size-3" aria-hidden />
+              <span>{zh ? '跳过静音' : 'Skip silence'}</span>
+            </button>
+          ) : null}
 
           <button
             type="button"

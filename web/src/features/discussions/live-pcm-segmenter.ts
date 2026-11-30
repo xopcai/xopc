@@ -48,11 +48,18 @@ export class PcmSegmentAccumulator {
   private chunks: Float32Array[] = [];
   private bufferedSamples = 0;
   private segmentStartSample = 0;
-  private sequence = 0;
+  private sequence: number;
+  private readonly timelineOffsetMs: number;
   private silenceSamples = 0;
   private hasSpeech = false;
 
-  constructor(private readonly sampleRate: number) {}
+  constructor(
+    private readonly sampleRate: number,
+    options?: { initialSequence?: number; timelineOffsetMs?: number },
+  ) {
+    this.sequence = Math.max(0, options?.initialSequence ?? 0);
+    this.timelineOffsetMs = Math.max(0, options?.timelineOffsetMs ?? 0);
+  }
 
   add(samples: Float32Array): BufferedPcmSegment[] {
     if (samples.length === 0) return [];
@@ -106,8 +113,8 @@ export class PcmSegmentAccumulator {
       ? Math.min(take, this.sampleRate * MAX_SPLIT_OVERLAP_SECONDS)
       : 0;
     const remainder = merged.slice(take - overlap);
-    const startedAtMs = Math.round((this.segmentStartSample / this.sampleRate) * 1_000);
-    const endedAtMs = Math.round(((this.segmentStartSample + take) / this.sampleRate) * 1_000);
+    const startedAtMs = this.timelineOffsetMs + Math.round((this.segmentStartSample / this.sampleRate) * 1_000);
+    const endedAtMs = this.timelineOffsetMs + Math.round(((this.segmentStartSample + take) / this.sampleRate) * 1_000);
     const segment = { sequence: this.sequence++, samples, startedAtMs, endedAtMs };
 
     this.segmentStartSample += take - overlap;
@@ -146,6 +153,7 @@ export class LivePcmSegmenter {
     stream: MediaStream,
     onSegment: (segment: LivePcmSegment) => Promise<void> | void,
     onAudioFrame?: (level: number) => void,
+    options?: { initialSequence?: number; timelineOffsetMs?: number },
   ): Promise<LivePcmSegmenter> {
     const emitState: EmitState = { pending: new Set() };
     let segmenter: LivePcmSegmenter | undefined;
@@ -162,7 +170,7 @@ export class LivePcmSegmenter {
     });
     segmenter = new LivePcmSegmenter(
       capture,
-      new PcmSegmentAccumulator(capture.sampleRate),
+      new PcmSegmentAccumulator(capture.sampleRate, options),
       emitState,
       onSegment,
     );
@@ -170,6 +178,26 @@ export class LivePcmSegmenter {
       for (const segment of segmenter.accumulator.add(samples)) segmenter.emit(segment);
     }
     return segmenter;
+  }
+
+  get lastSequence(): number {
+    return this.accumulator.lastSequence;
+  }
+
+  /**
+   * Synchronously flush any buffered speech tail and cancel live capture without
+   * awaiting AudioContext teardown, so stop() never hangs on a stalled audio graph.
+   */
+  flushTailAndCancel(): number {
+    if (this.stopped) return this.accumulator.lastSequence;
+    this.stopped = true;
+    try {
+      for (const segment of this.accumulator.finish()) this.emit(segment);
+    } finally {
+      this.capture.cancel();
+      this.accumulator.cancel();
+    }
+    return this.accumulator.lastSequence;
   }
 
   pause(): void {
