@@ -231,7 +231,9 @@ struct DeviceRunSubscriptions: Sendable {
         let topicOwner = cursorRegistry.snapshot(for: topic).ownerGeneration
         for (id, observer) in observers where observer.deliveredSequence < event.sequence {
             if globalSessionsOnly {
-                if observer.conversationID != nil { continue }
+                if observer.conversationID != nil {
+                    continue
+                }
             } else if let conversationID, observer.conversationID != conversationID {
                 continue
             }

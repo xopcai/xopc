@@ -234,18 +234,18 @@ struct RealtimeServerFrame: Decodable {
     var runEvent: RunStreamEvent? {
         guard kind == "realtime.event", let name = payload.event, let sequence = payload.seq else { return nil }
         let body = payload.data?.payload
-        let sessionUnread: SessionUnreadEvent? = if name == "session.unread.updated", let d = payload.data,
-            let domain = d.domain, let reason = d.reason
+        let sessionUnread: SessionUnreadEvent? = if name == "session.unread.updated", let eventData = payload.data,
+                                                    let domain = eventData.domain, let reason = eventData.reason
         {
             SessionUnreadEvent(
-                conversationId: d.conversationId ?? "",
+                conversationId: eventData.conversationId ?? "",
                 domain: domain,
-                transcriptId: d.transcriptId ?? "",
-                lastSeq: d.lastSeq ?? 0,
-                unreadCount: d.unreadCount ?? 0,
-                totalDomainUnread: d.totalDomainUnread ?? 0,
-                unreadConversationCount: d.unreadConversationCount ?? 0,
-                preview: d.preview,
+                transcriptId: eventData.transcriptId ?? "",
+                lastSeq: eventData.lastSeq ?? 0,
+                unreadCount: eventData.unreadCount ?? 0,
+                totalDomainUnread: eventData.totalDomainUnread ?? 0,
+                unreadConversationCount: eventData.unreadConversationCount ?? 0,
+                preview: eventData.preview,
                 reason: reason
             )
         } else {

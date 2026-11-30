@@ -1625,7 +1625,7 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
                                                                  ?? ($0.type == "secret" ? "" : $0.value ?? "")) },
                                 uniquingKeysWith: { first, _ in first })
             errorMessage = nil
-            if (openWhenReady || result.autoOpen == true), let url = verifiedURL, url != openedURL {
+            if openWhenReady || result.autoOpen == true, let url = verifiedURL, url != openedURL {
                 openWhenReady = false
                 openAuthorization(url)
             }
