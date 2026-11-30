@@ -1,6 +1,7 @@
-import { Check, Loader2, Mic, Pause, Play, X } from 'lucide-react';
+import { Check, Loader2, Mic, Pause, Play, Radio, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { openDiscussionCapture } from '@/features/discussions/discussion-events';
 import { formatVoiceMemoLabel, noteAttachmentRef } from '@/features/notes/note-media';
 import { rebuildNoteAgentContext, uploadNoteMedia, type NoteAttachment } from '@/features/notes/notes-api';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -40,14 +41,18 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
   const [status, setStatus] = useState<'starting' | 'recording' | 'paused' | 'saving' | 'error'>('starting');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [levelBars, setLevelBars] = useState<number[]>(() => Array.from({ length: 12 }, () => 0.12));
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const startedAtRef = useRef<number>(0);
   const accumulatedMsRef = useRef<number>(0);
+  const meterCleanupRef = useRef<(() => void) | null>(null);
 
   const stopTracks = useCallback(() => {
+    meterCleanupRef.current?.();
+    meterCleanupRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
   }, []);
@@ -75,10 +80,38 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
             chunksRef.current.push(event.data);
           }
         };
-        recorder.start(250);
+        recorder.start(1_000);
         recorderRef.current = recorder;
         startedAtRef.current = Date.now();
         accumulatedMsRef.current = 0;
+        // Attach lightweight audio level meter so user sees live voice activity.
+        if (typeof AudioContext !== 'undefined') {
+          try {
+            const ctx = new AudioContext();
+            const source = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            source.connect(analyser);
+            const data = new Uint8Array(analyser.frequencyBinCount);
+            const timer = window.setInterval(() => {
+              if (recorderRef.current?.state !== 'recording') return;
+              analyser.getByteTimeDomainData(data);
+              let sumSq = 0;
+              for (let i = 0; i < data.length; i += 1) {
+                const v = (data[i] - 128) / 128;
+                sumSq += v * v;
+              }
+              const rms = Math.min(1, Math.sqrt(sumSq / data.length) * 3.5);
+              setLevelBars((prev) => [...prev.slice(1), Math.max(0.1, rms)]);
+            }, 120);
+            meterCleanupRef.current = () => {
+              window.clearInterval(timer);
+              void ctx.close().catch(() => undefined);
+            };
+          } catch {
+            /* Optional visual meter */
+          }
+        }
         setStatus('recording');
       } catch (err) {
         if (cancelled) return;
@@ -152,7 +185,21 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
       const blob = new Blob(chunksRef.current, { type: mimeType });
       const ext = extensionForMime(mimeType);
       const file = new File([blob], `voice-clip-${Date.now()}.${ext}`, { type: mimeType });
-      const attachment = await uploadNoteMedia(noteId, file);
+      // Retry upload up to 3 times with backoff so transient weak-network jitter never loses the recorded clip.
+      let attachment: NoteAttachment | undefined;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          attachment = await uploadNoteMedia(noteId, file);
+          break;
+        } catch (err) {
+          lastError = err;
+          if (attempt < 2) {
+            await new Promise((resolve) => window.setTimeout(resolve, 1_000 * 2 ** attempt));
+          }
+        }
+      }
+      if (!attachment) throw lastError ?? new Error('Upload failed');
       const href = noteAttachmentRef(noteId, attachment.id);
       const label = formatVoiceMemoLabel(durationSec);
       void rebuildNoteAgentContext(noteId).catch(() => undefined);
@@ -212,9 +259,33 @@ export function InlineVoiceRecorder({ noteId, onInserted, onCancel }: InlineVoic
                     : 'Recording audio clip'}
         </span>
         {(status === 'recording' || status === 'paused' || status === 'saving') ? (
-          <span className="rounded bg-surface-panel px-1.5 py-0.5 font-mono tabular-nums text-fg">
-            {formatClock(elapsedSec)}
-          </span>
+          <>
+            <span className="rounded bg-surface-panel px-1.5 py-0.5 font-mono tabular-nums text-fg">
+              {formatClock(elapsedSec)}
+            </span>
+            {status === 'recording' ? (
+              <div className="hidden h-4 items-center gap-[2px] sm:flex" aria-hidden>
+                {levelBars.map((bar, idx) => (
+                  <span
+                    key={idx}
+                    className={`w-[2px] rounded-full transition-[height] duration-100 ${bar > 0.2 ? 'bg-accent' : 'bg-edge'}`}
+                    style={{ height: `${Math.round(3 + bar * 13)}px` }}
+                  />
+                ))}
+              </div>
+            ) : null}
+            {elapsedSec >= 30 && status === 'recording' ? (
+              <button
+                type="button"
+                onClick={() => openDiscussionCapture()}
+                className="hidden items-center gap-1 rounded-full border border-accent/30 bg-accent-soft px-2 py-0.5 text-[11px] text-accent-fg hover:bg-accent-soft/80 md:inline-flex"
+                title={zh ? '长录音推荐使用会议录音模式，支持实时转写、双轨分人与断点防丢' : 'Use full meeting recording for live transcription & crash recovery'}
+              >
+                <Radio className="size-3" aria-hidden />
+                <span>{zh ? '长录音推荐实时转写模式' : 'Switch to live meeting mode'}</span>
+              </button>
+            ) : null}
+          </>
         ) : null}
       </div>
 

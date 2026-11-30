@@ -104,6 +104,7 @@ export class GatewayServer {
         try {
           if (this.service.voiceRealtime.handleUpgrade(req, socket, head)) return;
           if (this.service.phoneStreams.handleUpgrade(req, socket, head)) return;
+          if (this.service.discussionLiveStreams.handleUpgrade(req, socket, head)) return;
           if (this.service.realtime.handleUpgrade(req, socket, head)) return;
           if (handleSiteShareUpgrade(this.service, req, socket, head)) return;
           socket.destroy();

@@ -274,7 +274,7 @@ describe('saved original to Note recovery', () => {
   it('reuses validated analysis chapters after an LLM failure and a gateway restart', async () => {
     const detail = await recording(40_000); const id = detail.discussion.id;
     let section = 0;
-    await sealer(async () => recognized((section++ === 0 ? 'A' : 'B').repeat(5_000))).tick();
+    await sealer(async () => recognized((section++ === 0 ? 'A' : 'B').repeat(15_000))).tick();
     const response = (value: object) => ({ stopReason: 'stop', content: [{ type: 'text', text: JSON.stringify(value) }] });
     modelMocks.complete.mockResolvedValueOnce(response(organization('First chapter')))
       .mockResolvedValueOnce({ stopReason: 'error', errorMessage: '503 Service Unavailable', content: [] })
@@ -291,7 +291,7 @@ describe('saved original to Note recovery', () => {
     expect((await service.review(id)).chapters[0]?.text).toBe('First chapter');
     await worker().tick();
     expect(modelMocks.complete).toHaveBeenCalledTimes(4);
-    expect(modelMocks.complete.mock.calls[2][1].messages[0].content).toContain('B'.repeat(5_000));
+    expect(modelMocks.complete.mock.calls[2][1].messages[0].content).toContain('B'.repeat(15_000));
     expect((await service.get(id))?.organization?.organization?.summary).toBe('Final recovered overview');
     expect(getDiscussionCapture(id)?.status).toBe('completed');
   });

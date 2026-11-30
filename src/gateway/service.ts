@@ -27,11 +27,12 @@ import { getAgentDefaultModelRef, type Config } from '../config/schema.js';
 import { getWorkspacePath } from '../config/workspace-path-helpers.js';
 import { ConnectionRecoveryService } from '../connectors/connection-recovery-service.js';
 import type { ConnectorLearningCoordinator } from '../connectors/learning-coordinator.js';
-import type {
-  DiscussionLiveWorker,
-  DiscussionOrganizerWorker,
-  DiscussionSealer,
-  DiscussionService,
+import {
+  DiscussionLiveStreamGateway,
+  type DiscussionLiveWorker,
+  type DiscussionOrganizerWorker,
+  type DiscussionSealer,
+  type DiscussionService,
 } from '../discussions/index.js';
 import {
   EndpointToolRuntime,
@@ -214,6 +215,11 @@ export class GatewayService {
   });
   readonly realtime = new RealtimeRuntime(this.endpointTools, this.isRealtimePrincipalActive, this.browserPreviews);
   readonly phoneStreams = new PhoneStreamGateway(this.isRealtimePrincipalActive);
+  readonly discussionLiveStreams = new DiscussionLiveStreamGateway({
+    getConfig: () => this.config,
+    principalActive: this.isRealtimePrincipalActive,
+    emit: (type, payload) => this.emit(type, payload),
+  });
   readonly voiceRealtime: VoiceRealtimeRuntime = createGatewayVoiceRealtimeRuntime({
     getSessionIndex: () => this.sessionIndex,
     getConfig: () => this.config,
@@ -1050,6 +1056,7 @@ export class GatewayService {
     const { getPhoneRuntime } = await import('../phone/runtime.js');
     await getPhoneRuntime().shutdown();
     this.phoneStreams.close();
+    this.discussionLiveStreams.close();
     this.managedBrowserLive.close();
     const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');
     cancelAllPluginCliAuthorizations();

@@ -9,7 +9,9 @@ import { createLogger } from '../utils/logger.js';
 import { isSTTAvailable, mergeSttConfigFromAppConfig, transcribe } from '../voice/stt/index.js';
 
 import { enrichLiveDiscussion } from './analyzer.js';
+import { isTransientProcessingError } from './processing.js';
 import { acceptRankedProject, findExactProjectMention } from './project-inference.js';
+import { maybeGenerateRollingChapter } from './rolling-chapters.js';
 import { buildHotwordsPrompt } from './vocabulary.js';
 import {
   claimNextDiscussionTranscriptSegment,
@@ -101,19 +103,27 @@ export class DiscussionLiveWorker {
         await this.enrichOnce(segment.discussionId).catch((error) => {
           log.warn({ err: error, discussionId: segment.discussionId }, 'Live discussion enrichment failed');
         });
+        void maybeGenerateRollingChapter({
+          discussionId: segment.discussionId,
+          config: this.deps.getConfig(),
+        }).catch(() => undefined);
       } catch (error) {
-        const exhausted = segment.attemptCount >= MAX_ATTEMPTS;
+        const transient = isTransientProcessingError(error);
+        const exhausted = !transient || segment.attemptCount >= MAX_ATTEMPTS;
         const message = error instanceof Error ? error.message : String(error);
+        const backoffBase = 2_000 * 3 ** Math.max(0, segment.attemptCount - 1);
+        const retryDelayMs = Math.min(30_000, Math.round(backoffBase * (0.75 + Math.random() * 0.5)));
         const updated = retryOrFailDiscussionTranscriptSegment(
           segment.discussionId,
           segment.sequence,
           this.owner,
           message,
           exhausted,
+          retryDelayMs,
         );
         if (updated) this.deps.onTranscriptUpdated?.(updated);
         log.warn(
-          { err: error, discussionId: segment.discussionId, sequence: segment.sequence, exhausted },
+          { err: error, discussionId: segment.discussionId, sequence: segment.sequence, exhausted, retryDelayMs },
           `Live discussion transcription failed: ${message}`,
         );
       }
