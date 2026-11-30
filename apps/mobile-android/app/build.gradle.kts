@@ -28,8 +28,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 163
-        versionName = "0.0.163"
+        versionCode = 164
+        versionName = "0.0.164"
     }
 
     val releaseSigning = if (missingReleaseSigningKeys.isEmpty()) {
