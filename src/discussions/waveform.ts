@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
 import { open } from 'node:fs/promises';
 
 import type { NotesService } from '../notes/service.js';
+import { runProcess } from '../process/run-process.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -160,38 +160,28 @@ async function computeFromNativeWav(filePath: string, signal?: AbortSignal): Pro
 async function computeViaFfmpeg(filePath: string, expectedDurationMs?: number, signal?: AbortSignal): Promise<DiscussionWaveformData> {
   const sampleRate = 8_000;
   const acc = createPcm16Accumulator(sampleRate, expectedDurationMs);
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      ffmpegCommand(),
-      [
-        '-hide_banner', '-loglevel', 'error',
-        '-protocol_whitelist', 'file,pipe',
-        '-i', filePath,
-        '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(sampleRate),
-        '-f', 's16le', 'pipe:1',
-      ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    let settled = false;
-    const done = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      if (err) reject(err);
-      else resolve();
-    };
-    const onAbort = () => {
-      child.kill('SIGTERM');
-      done(new Error('Waveform computation aborted'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout?.on('data', (chunk: Buffer) => acc.pushPcm16(chunk));
-    child.once('error', (err) => done(err));
-    child.once('close', (code) => {
-      if (code === 0) done();
-      else done(new Error(`ffmpeg waveform scan exited with ${code}`));
-    });
+  const result = await runProcess({
+    program: ffmpegCommand(),
+    args: [
+      '-hide_banner', '-loglevel', 'error',
+      '-protocol_whitelist', 'file,pipe',
+      '-i', filePath,
+      '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(sampleRate),
+      '-f', 's16le', 'pipe:1',
+    ],
+    signal,
+    timeoutMs: 120_000,
+    maxOutputBytes: 4_096,
+    onOutput(stream, chunk) {
+      if (stream === 'stdout') acc.pushPcm16(chunk);
+    },
   });
+  signal?.throwIfAborted();
+  if (result.timedOut) throw new Error('ffmpeg waveform scan timed out');
+  if (result.exitCode !== 0) {
+    const cause = result.stderr.trim() || result.spawnErrorCode || result.signal || result.exitCode;
+    throw new Error('ffmpeg waveform scan failed: ' + String(cause));
+  }
   return acc.finish();
 }
 
