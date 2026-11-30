@@ -127,20 +127,24 @@ export async function summarizeMeetingOverview(
   return latest;
 }
 
+const DEFAULT_ANALYSIS_BATCH_CHARS = 24_000;
+const ANALYSIS_BATCH_CONCURRENCY = 3;
+
 export async function analyzeDiscussion(input: {
   config: Config; discussionId: string; reviewScope?: ChapterScope; transcript: string; segments: DiscussionTranscriptSegment[]; template?: DiscussionTemplate;
   languageHint?: string; projects?: Array<{ id: string; name: string }>; personalNotesMarkdown?: string; hotwords?: string[]; signal?: AbortSignal;
 }): Promise<{ organization: DiscussionOrganization; modelRef: string }> {
   const modelRef = getAgentDefaultModelRef();
   if (!modelRef) throw new Error('No model configured for discussion organization');
-  const batches = partitionDiscussionSegments(input.segments);
+  const batches = partitionDiscussionSegments(input.segments, DEFAULT_ANALYSIS_BATCH_CHARS);
   if (!batches.length) throw new Error('Discussion transcript is empty');
   const userOutline = input.personalNotesMarkdown?.trim().slice(0, 4_000) || undefined;
   const hotwordLine = input.hotwords?.length
     ? `Domain terms & participant names for exact spelling: ${input.hotwords.slice(0, 50).join(', ')}.`
     : undefined;
-  const results: DiscussionOrganization[] = [];
-  for (const batch of batches) {
+  const results = new Array<DiscussionOrganization>(batches.length);
+  const analyzeBatch = async (batchIndex: number): Promise<void> => {
+    const batch = batches[batchIndex]!;
     input.signal?.throwIfAborted();
     const cachePayload = userOutline
       ? [modelRef, input.template, 'meeting-evidence-v3', batch, userOutline]
@@ -149,8 +153,9 @@ export async function analyzeDiscussion(input: {
     const cached = getSqliteDatabase().prepare('SELECT result_json FROM discussion_analysis_chunks WHERE discussion_id=? AND input_hash=?').get(input.discussionId, cacheKey) as { result_json: string } | undefined;
     if (cached) {
       const chapter = JSON.parse(cached.result_json) as DiscussionOrganization;
-      if (input.reviewScope) saveReviewChapter(input.discussionId, cacheKey, results.length, chapter, input.reviewScope);
-      results.push(chapter); continue;
+      if (input.reviewScope) saveReviewChapter(input.discussionId, cacheKey, batchIndex, chapter, input.reviewScope);
+      results[batchIndex] = chapter;
+      return;
     }
     const response = await completeDiscussionModel(resolveModel(modelRef), {
       systemPrompt: [
@@ -181,9 +186,17 @@ export async function analyzeDiscussion(input: {
     validateDiscussionEvidence(organization, new Set(batch.map(segment => segment.sequence)));
     organization.chapters = [{ title: organization.title, summary: organization.summary, startedAtMs: batch[0]!.startedAtMs, endedAtMs: batch[batch.length-1]!.endedAtMs }];
     getSqliteDatabase().prepare('INSERT OR REPLACE INTO discussion_analysis_chunks (discussion_id, input_hash, result_json) VALUES (?, ?, ?)').run(input.discussionId, cacheKey, JSON.stringify(organization));
-    if (input.reviewScope) saveReviewChapter(input.discussionId, cacheKey, results.length, organization, input.reviewScope);
-    results.push(organization);
-  }
+    if (input.reviewScope) saveReviewChapter(input.discussionId, cacheKey, batchIndex, organization, input.reviewScope);
+    results[batchIndex] = organization;
+  };
+  let nextBatch = 0;
+  const workerCount = Math.min(ANALYSIS_BATCH_CONCURRENCY, batches.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextBatch < batches.length) {
+      const idx = nextBatch++;
+      await analyzeBatch(idx);
+    }
+  }));
   const unique = <T extends { id: string }>(items: T[]) => [...new Map(items.map(item => [item.id, item])).values()];
   const organization: DiscussionOrganization = {
     title: results[0]!.title,

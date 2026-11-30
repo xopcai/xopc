@@ -8,7 +8,14 @@ import type { Context, Hono } from 'hono';
 import { convertMeetingAction, meetingActionTasks, type ConvertMeetingActionOverrides } from '../../../discussions/action-tasks.js';
 import { MeetingEditSchema } from '../../../discussions/edits.js';
 import { exportDiscussion } from '../../../discussions/export.js';
-import { DISCUSSION_STATUSES, DiscussionServiceError, type DiscussionStatus } from '../../../discussions/index.js';
+import {
+  askDiscussionCopilot,
+  DISCUSSION_STATUSES,
+  DiscussionServiceError,
+  getOrComputeDiscussionWaveform,
+  listRollingChapters,
+  type DiscussionStatus,
+} from '../../../discussions/index.js';
 import { createLogger } from '../../../utils/logger.js';
 import { getAudioDecoderStatus } from '../../../voice/audio/normalize.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
@@ -304,8 +311,95 @@ export function registerDiscussionRoutes(authenticated: Hono, deps: Authenticate
         ...(body.events !== undefined ? { events: body.events as import('@xopcai/gateway-contract').DiscussionRecordingManifest['events'] } : {}),
         ...(body.epochs !== undefined ? { epochs: body.epochs as import('@xopcai/gateway-contract').DiscussionRecordingManifest['epochs'] } : {}),
         ...(body.containerMode === 'independent_wav' ? { containerMode: 'independent_wav' as const } : {}),
+        ...(typeof body.liveCoverageMs === 'number' && Number.isFinite(body.liveCoverageMs) ? { liveCoverageMs: body.liveCoverageMs } : {}),
+        ...(Array.isArray(body.deferredGaps) ? { deferredGaps: body.deferredGaps as Array<{ startedAtMs: number; endedAtMs: number }> } : {}),
+        ...(typeof body.dualTrack === 'boolean' ? { dualTrack: body.dualTrack } : {}),
       }), 202);
     } catch (error) { const response = errorResponse(error); if (response) return c.json(response.body, response.status); throw error; }
+  });
+
+  authenticated.post('/api/discussions/:id/segments/:sequence/retry', strictRateLimitMiddleware, async (c) => {
+    const sequence = Number.parseInt(c.req.param('sequence'), 10);
+    if (!Number.isInteger(sequence) || sequence < 0) return c.json({ error: 'Invalid segment sequence' }, 400);
+    try {
+      return c.json(await service.discussions.retrySegment(
+        c.req.param('id'),
+        sequence,
+        () => service.getConfig(),
+        c.req.raw.signal,
+      ));
+    } catch (error) {
+      const response = errorResponse(error);
+      if (response) return c.json(response.body, response.status);
+      throw error;
+    }
+  });
+
+  authenticated.post('/api/discussions/:id/seal/skip-failed', strictRateLimitMiddleware, async (c) => {
+    try {
+      const detail = await service.discussions.skipFailedAndSeal(c.req.param('id'));
+      return detail ? c.json(detail) : c.json({ error: 'Discussion not found' }, 404);
+    } catch (error) {
+      const response = errorResponse(error);
+      if (response) return c.json(response.body, response.status);
+      throw error;
+    }
+  });
+
+  authenticated.post('/api/discussions/:id/live-stream/ticket', strictRateLimitMiddleware, async (c) => {
+    const detail = await service.discussions.get(c.req.param('id'));
+    if (!detail) return c.json({ error: 'Discussion not found' }, 404);
+    if (!['recording', 'stopping'].includes(detail.discussion.status)) {
+      return c.json({ error: 'Discussion is not actively recording' }, 409);
+    }
+    const principal = getGatewayPrincipal(c);
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const origin = c.req.header('origin') || new URL(c.req.url).origin;
+    const issued = service.discussionLiveStreams.issue({
+      discussionId: detail.discussion.id,
+      noteId: detail.note.id,
+      origin,
+      principal: principal?.principalId ?? 'owner',
+      ...(typeof body.language === 'string' && body.language.trim() ? { language: body.language.trim() } : {}),
+    });
+    return c.json(issued);
+  });
+
+  authenticated.get('/api/discussions/:id/waveform', async (c) => {
+    const waveform = await getOrComputeDiscussionWaveform(
+      c.req.param('id'),
+      service.notesServiceInstance,
+      c.req.raw.signal,
+    );
+    if (!waveform) return c.json({ error: 'Waveform unavailable' }, 404);
+    c.header('Cache-Control', 'private, max-age=300');
+    return c.json(waveform);
+  });
+
+  authenticated.get('/api/discussions/:id/rolling-chapters', async (c) => {
+    const detail = await service.discussions.get(c.req.param('id'));
+    if (!detail) return c.json({ error: 'Discussion not found' }, 404);
+    return c.json({ chapters: listRollingChapters(detail.discussion.id) });
+  });
+
+  authenticated.post('/api/discussions/:id/live-ask', strictRateLimitMiddleware, async (c) => {
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const question = typeof body.question === 'string' ? body.question : '';
+    try {
+      const result = await askDiscussionCopilot({
+        discussionId: c.req.param('id'),
+        question,
+        notes: service.notesServiceInstance,
+        projects: service.projects,
+        config: service.getConfig(),
+        signal: c.req.raw.signal,
+      });
+      return c.json(result);
+    } catch (error) {
+      const response = errorResponse(error);
+      if (response) return c.json(response.body, response.status);
+      throw error;
+    }
   });
 
   authenticated.post('/api/discussions/:id/retry', strictRateLimitMiddleware, async (c) => {

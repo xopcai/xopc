@@ -5,8 +5,8 @@ import { useReadingPosition } from './use-reading-position';
 import { DiscussionLongReview } from './discussion-long-review';
 import type { DiscussionEvidence } from '@xopcai/gateway-contract';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Bookmark, Check, Play, Search, SquarePen, X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Bookmark, Check, Columns2, Loader2, Play, Search, Send, Sparkles, SquarePen, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -26,7 +26,15 @@ import { DiscussionAudioPlayer, type DiscussionPlayerMarker } from './discussion
 import { readReviewState, useDiscussionReviewState } from './discussion-review-state';
 import { MeetingEditDialog, type MeetingEditDraft } from './meeting-edit-dialog';
 import { discussionPageText } from './discussion-page-context';
-import { getDiscussionForNote, retryDiscussion } from './discussion-api';
+import {
+  askDiscussionLiveCopilot,
+  getDiscussionForNote,
+  getDiscussionWaveform,
+  retryDiscussion,
+  retryDiscussionSegment,
+  skipFailedDiscussionSeal,
+  type DiscussionLiveAskResponse,
+} from './discussion-api';
 import type { DiscussionFact, DiscussionTranscript, DiscussionTranscriptSegment, DiscussionTemplate } from './discussion-types';
 
 const clock = (ms: number) => `${String(Math.floor(ms / 60_000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
@@ -82,6 +90,14 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
   const [convertingAction, setConvertingAction] = useState<ActionConvertDraft | null>(null);
   const [continuousMode, setContinuousMode] = useState(true);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [skipSilence, setSkipSilence] = useState(false);
+  const [splitView, setSplitView] = useState(false);
+  const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const [askQuestion, setAskQuestion] = useState('');
+  const [askBusy, setAskBusy] = useState(false);
+  const [askResult, setAskResult] = useState<DiscussionLiveAskResponse | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
   const [userScrolledAway, setUserScrolledAway] = useState(false);
   const lastFollowedSequence = useRef<number | null>(null);
   const readingViewport = useRef<HTMLElement>(null);
@@ -90,6 +106,13 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
   const id = detail?.discussion.id;
   const base = `/api/discussions/${encodeURIComponent(id ?? '')}`;
   const { data: tasks = [], mutate: refreshTasks } = useSWR<ActionTask[]>(id ? `${base}/actions` : null, path => fetchJson(apiUrl(path)), { refreshInterval: 10_000 });
+  const waveformKey = id && detail?.discussion.audioAttachmentId && !detail.discussion.audioDeletedAt
+    ? ['discussion-waveform', id, detail.discussion.audioSha256 ?? detail.discussion.audioAttachmentId]
+    : null;
+  const { data: waveform } = useSWR(waveformKey, () => getDiscussionWaveform(id!).catch(() => null), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
   const review = useDiscussionReviewState(state => readReviewState(noteId,state.notes[noteId]));
   const updateReview = useDiscussionReviewState(state => state.update);
   const tab = review.tab; const setTab = (tab: typeof review.tab) => updateReview(noteId,{ tab });
@@ -274,6 +297,30 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
 
   const facts = (title: string, items: DiscussionFact[], kind: 'decisions' | 'risks' | 'openQuestions') => items.some(item => showIgnored || !item.ignored) ? <section className="space-y-2"><h3 className="font-semibold text-fg">{title}</h3>{items.filter(item => showIgnored || !item.ignored).map(item => <div data-reading-anchor={`fact:${item.id}`} key={item.id} className="flex items-start gap-3 text-sm"><p className="flex-1 whitespace-pre-wrap">{item.text}{item.supersededBy || item.disputedBy ? <span className="ml-2 text-xs text-fg-muted">{zh ? '有后续变更' : 'Later changes'}</span> : null}{item.editedByUser ? <span className="ml-2 text-xs text-fg-muted">{zh ? (item.ignored ? '已忽略' : '人工编辑') : (item.ignored ? 'Ignored' : 'Edited')}</span> : null}</p><button className="text-xs text-fg-muted" disabled={busy || hasUpdates} onClick={() => setEdit({ kind, itemId: item.id, text: item.text, ignored: item.ignored })}>{zh ? '编辑' : 'Edit'}</button>{item.evidenceSegmentIds.length ? sourceLink(item.evidenceSegmentIds, item.evidenceRevision) : <span className="text-xs text-fg-muted">{zh ? '暂无定位' : 'No source timing'}</span>}</div>)}</section> : null;
 
+  const speakerStats = useMemo(() => {
+    const segs = detail?.transcript.segments ?? [];
+    const totals = new Map<string, number>();
+    let totalMs = 0;
+    for (const seg of segs) {
+      if (seg.status !== 'confirmed' || seg.isGapPlaceholder) continue;
+      const label = seg.speakerLabel?.trim();
+      if (!label) continue;
+      const dur = Math.max(500, seg.endedAtMs - seg.startedAtMs);
+      totals.set(label, (totals.get(label) ?? 0) + dur);
+      totalMs += dur;
+    }
+    if (totals.size < 2 || totalMs <= 0) return [];
+    const palette = ['bg-accent', 'bg-purple-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500'];
+    return [...totals.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([speaker, ms], idx) => ({
+        speaker,
+        ms,
+        pct: Math.max(1, Math.round((ms / totalMs) * 100)),
+        colorClass: palette[idx % palette.length],
+      }));
+  }, [detail?.transcript.segments]);
+
   if (isLoading) return <Skeleton className="h-48 w-full" />;
   if (!detail) return null;
   const { discussion, transcript, organization: record } = detail;
@@ -289,7 +336,11 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
   const processing = ['stopping', 'sealing', 'organizing'].includes(discussion.status);
   const editable = !hasUpdates && ['recording', 'completed', 'needs_attention'].includes(discussion.status);
   const evidenceDrawerOpen = !!evidence || evidenceLoading;
-  const filtered = transcript.segments.filter(segment => (segment.displayText ?? segment.rawText ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase()) || segment.speakerLabel?.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const filtered = transcript.segments.filter(segment => {
+    if (speakerFilter && (segment.speakerLabel?.trim() ?? '') !== speakerFilter) return false;
+    return (segment.displayText ?? segment.rawText ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())
+      || segment.speakerLabel?.toLocaleLowerCase().includes(query.toLocaleLowerCase());
+  });
   const activePlayingSegment = review.positionMs > 0
     ? transcript.segments.find(seg => review.positionMs >= seg.startedAtMs && review.positionMs < seg.endedAtMs)
     : undefined;
@@ -328,6 +379,10 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
         durationMs={durationMs}
         segments={transcript.segments}
         markers={playerMarkers}
+        waveformPeaks={waveform?.peaks}
+        silenceRanges={waveform?.silenceRanges}
+        skipSilence={skipSilence}
+        onToggleSkipSilence={() => setSkipSilence(prev => !prev)}
         continuousMode={continuousMode}
         onToggleContinuousMode={() => {
           rangeEnd.current = null;
@@ -407,6 +462,34 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
         })}
       </nav>
       <div className="ml-auto flex items-center gap-1">
+        {!personalNotesActive && organization && transcript.segments.length > 0 ? (
+          <button
+            type="button"
+            aria-pressed={splitView}
+            onClick={() => setSplitView(v => !v)}
+            title={zh ? '宽屏分栏对照：左侧纪要、右侧同步逐字稿' : 'Split view: Summary + Transcript side by side'}
+            className={`hidden h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-accent @min-[62rem]/discussion:inline-flex ${
+              splitView ? 'bg-accent-soft font-medium text-accent-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg'
+            }`}
+          >
+            <Columns2 className="size-3.5" aria-hidden />
+            <span>{zh ? '分栏对照' : 'Split'}</span>
+          </button>
+        ) : null}
+        {transcript.segments.length > 0 ? (
+          <button
+            type="button"
+            aria-pressed={askOpen}
+            onClick={() => setAskOpen(v => !v)}
+            title={zh ? '针对本次录音提问 AI' : 'Ask AI about this recording'}
+            className={`inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-accent ${
+              askOpen ? 'bg-accent-soft font-medium text-accent-fg' : 'text-fg-muted hover:bg-surface-hover hover:text-fg'
+            }`}
+          >
+            <Sparkles className="size-3.5" aria-hidden />
+            <span className="hidden sm:inline">{zh ? '问 AI' : 'Ask AI'}</span>
+          </button>
+        ) : null}
         {!personalNotesActive ? (
           <button type="button" aria-label={zh ? '搜索' : 'Search'} aria-expanded={searchOpen || !!query}
             onClick={() => { setSearchOpen(open => !open); if (searchOpen) setQuery(''); }}
@@ -419,6 +502,65 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
     {error ? <details role="alert" className="px-4 py-2 text-sm text-danger"><summary>{zh ? '操作未完成，可以稍后重试' : 'Action incomplete. Try again later'}</summary><p className="mt-2 break-words text-xs text-fg-muted">{error}</p></details> : null}
 
     {(searchOpen || query) ? <label className={`mx-5 mb-2 shrink-0 items-center gap-2 rounded-xl bg-surface-inset px-3 sm:mx-7 ${personalNotesActive ? 'hidden @min-[58rem]/discussion:flex' : 'flex'}`}><Search className="size-4 text-fg-muted" /><input ref={searchInput} aria-label={zh ? '搜索录音内容' : 'Search recording'} className="min-h-11 min-w-0 w-full bg-transparent text-sm outline-none" maxLength={200} placeholder={zh ? '搜索录音内容' : 'Search recording'} value={query} onChange={event => { setQuery(event.target.value); setPage(1); }} /><button className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg focus-visible:ring-2 focus-visible:ring-accent" aria-label={zh ? '关闭搜索' : 'Close search'} onClick={() => { setQuery(''); setSearchOpen(false); }}><X className="size-4" /></button></label> : null}
+    {askOpen && id ? (
+      <div className="mx-5 mb-2 shrink-0 space-y-2 rounded-xl border border-accent/25 bg-surface-inset/70 p-3 sm:mx-7">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const q = askQuestion.trim();
+            if (!q || askBusy) return;
+            setAskBusy(true);
+            setAskError(null);
+            void askDiscussionLiveCopilot(id, q)
+              .then((res) => { setAskResult(res); })
+              .catch((err) => { setAskError(err instanceof Error ? err.message : String(err)); })
+              .finally(() => { setAskBusy(false); });
+          }}
+          className="flex items-center gap-2"
+        >
+          <Sparkles className="size-4 shrink-0 text-accent-fg" aria-hidden />
+          <input
+            type="text"
+            value={askQuestion}
+            onChange={(e) => setAskQuestion(e.target.value)}
+            disabled={askBusy}
+            placeholder={zh ? '针对本次录音提问（例如：关于排期和预算怎么定的？）' : 'Ask anything about this recording…'}
+            className="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-fg-muted"
+          />
+          <Button type="submit" variant="primary" disabled={askBusy || !askQuestion.trim()} className="h-8 gap-1 px-3 text-xs">
+            {askBusy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
+            <span>{zh ? '提问' : 'Ask'}</span>
+          </Button>
+          <button type="button" aria-label={zh ? '关闭问答' : 'Close Ask AI'} onClick={() => setAskOpen(false)} className="rounded p-1 text-fg-muted hover:bg-surface-hover hover:text-fg">
+            <X className="size-4" aria-hidden />
+          </button>
+        </form>
+        {askError ? <p className="text-xs text-danger">{askError}</p> : null}
+        {askResult ? (
+          <div className="space-y-1.5 rounded-lg border border-edge-subtle bg-surface-panel p-2.5 text-xs leading-5 text-fg">
+            <p className="whitespace-pre-wrap">{askResult.answer}</p>
+            {askResult.evidenceSegmentIds.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] text-fg-muted">{zh ? '依据原话：' : 'Sources:'}</span>
+                {askResult.evidenceSegmentIds.slice(0, 6).map((seq) => {
+                  const seg = transcript.segments.find((s) => s.sequence === seq);
+                  return (
+                    <button
+                      key={seq}
+                      type="button"
+                      onClick={() => void cite([seq])}
+                      className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-accent-fg hover:underline"
+                    >
+                      {seg ? clock(seg.startedAtMs) : `#${seq}`}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    ) : null}
     {returnAvailable ? <div className="flex shrink-0 items-center px-5 pb-2 text-xs text-fg-muted sm:px-7"><Button variant="ghost" onClick={returnToConclusion}>{evidenceOrigin.current?.review.tab === 'summary' ? (zh ? '返回结论' : 'Back to conclusion') : (zh ? '返回阅读位置' : 'Back to reading')}</Button></div> : null}
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
     {tab === 'transcript' && userScrolledAway && activePlayingSegment && audio.current && !audio.current.paused ? (
@@ -436,7 +578,43 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
     ) : null}
     <main ref={readingViewport} onWheel={() => { if (audio.current && !audio.current.paused && tab === 'transcript') setUserScrolledAway(true); }} onTouchMove={() => { if (audio.current && !audio.current.paused && tab === 'transcript') setUserScrolledAway(true); }} className={`min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto px-5 pb-6 pt-3 sm:px-7 ${personalNotesActive ? 'hidden' : evidenceDrawerOpen ? 'invisible @min-[58rem]/discussion:visible flex' : 'flex'}`}>
       {tab !== 'summary' && !query.trim() ? <div className="mx-auto flex w-full max-w-[46rem] items-center justify-end gap-1.5">{editable && transcript.segments.length >= 2 ? <Button variant="ghost" disabled={busy || processing} onClick={() => void operation(() => fetchJson(apiUrl(`${base}/diarize`), { method: 'POST' }))} className="min-h-11 text-xs text-fg-muted hover:text-fg">{zh ? '识别说话人' : 'Identify speakers'}</Button> : null}<Button variant="ghost" aria-pressed={tab === 'marks'} onClick={() => setTab(tab === 'marks' ? 'transcript' : 'marks')} className="min-h-11 gap-1.5 aria-pressed:bg-surface-inset"><Bookmark className="size-4" aria-hidden />{zh ? '我的标记' : 'My highlights'}</Button></div> : null}
-      {(discussion.status !== 'completed' || !organization || record?.transcriptRevision !== transcript.revision) && (discussion.status !== 'recording' || detail.recordingJob) ? <RecordingOutcomeCard context="note" nextAttemptAt={detail.processing?.nextAttemptAt} input={recordingOutcomeInput(detail)} zh={zh} busy={busy} onRetry={mode => void operation(() => mode === 'analyze' ? fetchJson(apiUrl(`${base}/organize`), { method: 'POST', body: JSON.stringify({ template }) }) : retryDiscussion(discussion.id, mode === 'regenerate' ? 'from_audio' : 'resume'))} /> : null}
+      {(discussion.status !== 'completed' || !organization || record?.transcriptRevision !== transcript.revision) && (discussion.status !== 'recording' || detail.recordingJob) ? (
+        <div className="mx-auto w-full max-w-[46rem] space-y-2">
+          {(discussion.status === 'sealing' || (discussion.status === 'needs_attention' && discussion.failureStage === 'transcript_sealing')) && detail.processing && detail.processing.completedChunks > 0 && durationMs > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge bg-surface-inset px-3.5 py-2.5 text-xs">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-fg">
+                  <span className="font-medium">
+                    {zh
+                      ? `转写进度 ${Math.min(100, Math.round((detail.processing.transcribedMs / durationMs) * 100))}%（${clock(detail.processing.transcribedMs)} / ${clock(durationMs)}）`
+                      : `Transcription ${Math.min(100, Math.round((detail.processing.transcribedMs / durationMs) * 100))}% (${clock(detail.processing.transcribedMs)} / ${clock(durationMs)})`}
+                  </span>
+                  {detail.processing.failedChunks ? (
+                    <span className="text-danger">
+                      {zh ? `${detail.processing.failedChunks} 段重试中` : `${detail.processing.failedChunks} chunk(s) retrying`}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-surface-hover">
+                  <div
+                    className="h-full bg-accent transition-[width]"
+                    style={{ width: `${Math.min(100, Math.round((detail.processing.transcribedMs / durationMs) * 100))}%` }}
+                  />
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void operation(() => skipFailedDiscussionSeal(discussion.id))}
+                className="shrink-0 text-xs text-accent-fg"
+              >
+                {zh ? '跳过剩余卡点，立即生成纪要' : 'Skip remaining gaps & summarize'}
+              </Button>
+            </div>
+          ) : null}
+          <RecordingOutcomeCard context="note" nextAttemptAt={detail.processing?.nextAttemptAt} input={recordingOutcomeInput(detail)} zh={zh} busy={busy} onRetry={mode => void operation(() => mode === 'analyze' ? fetchJson(apiUrl(`${base}/organize`), { method: 'POST', body: JSON.stringify({ template }) }) : retryDiscussion(discussion.id, mode === 'regenerate' ? 'from_audio' : 'resume'))} />
+        </div>
+      ) : null}
       <div className="mx-auto w-full max-w-[46rem]" hidden={!!query.trim()}>
       {tab === 'marks' ? <DiscussionAnnotations key={discussion.id} recordingId={discussion.clientRequestId} discussionId={discussion.id} zh={zh} onEvidence={showEvidence} onPlay={range => seek(range.startedAtMs,range.endedAtMs)} /> : tab === 'summary' ? organization ? <div className="mx-auto w-full max-w-[46rem] space-y-6">
         {detail.note.markdown.trim() ? (
@@ -512,10 +690,60 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
 
       </div> : <div className="mx-auto w-full max-w-[46rem] space-y-4 py-3"><p className="whitespace-pre-wrap text-[15px] leading-7 text-fg-muted">{transcript.text ? transcript.text.slice(0,400) + (transcript.text.length > 400 ? '…' : '') : null}</p>{transcript.text ? <Button className="min-h-11" onClick={() => setTab('transcript')}>{zh ? '查看转写' : 'View transcript'}</Button> : null}</div>
 
-      : <div className="divide-y divide-edge-subtle">{filtered.slice(0, page * 50).map(segment => <article data-reading-anchor={`segment:${segment.sequence}`} id={`discussion-segment-${segment.sequence}`} key={segment.sequence} className={`px-3 py-2 ${focused.includes(segment.sequence) || (review.anchor === segment.sequence && review.anchorRevision === transcript.revision) ? 'rounded-lg bg-accent-soft' : review.positionMs > 0 && review.positionMs >= segment.startedAtMs && review.positionMs < segment.endedAtMs ? 'rounded-lg bg-surface-inset' : ''}`}>
+      : <div className="space-y-3">
+        {speakerStats.length >= 2 ? (
+          <div className="space-y-2 rounded-xl border border-edge-subtle bg-surface-inset/55 p-3">
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-hover" aria-label={zh ? '说话人发言占比' : 'Speaker talk-time ratio'}>
+              {speakerStats.map((item) => (
+                <div
+                  key={item.speaker}
+                  style={{ width: `${item.pct}%` }}
+                  title={`${item.speaker}: ${item.pct}%`}
+                  className={`${item.colorClass} h-full transition-all`}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setSpeakerFilter(null)}
+                className={`rounded-full px-2 py-0.5 transition-colors ${
+                  speakerFilter === null ? 'bg-surface-panel font-medium text-fg shadow-2xs' : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                {zh ? '全部' : 'All'}
+              </button>
+              {speakerStats.map((item) => (
+                <button
+                  key={item.speaker}
+                  type="button"
+                  onClick={() => setSpeakerFilter((prev) => (prev === item.speaker ? null : item.speaker))}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 transition-colors ${
+                    speakerFilter === item.speaker ? 'bg-surface-panel font-medium text-fg shadow-2xs' : 'text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  <span className={`size-2 rounded-full ${item.colorClass}`} aria-hidden />
+                  <span>{item.speaker}</span>
+                  <span className="tabular-nums opacity-75">{item.pct}%</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+        <div className="divide-y divide-edge-subtle">{filtered.slice(0, page * 50).map(segment => <article data-reading-anchor={`segment:${segment.sequence}`} id={`discussion-segment-${segment.sequence}`} key={segment.sequence} className={`px-3 py-2 ${focused.includes(segment.sequence) || (review.anchor === segment.sequence && review.anchorRevision === transcript.revision) ? 'rounded-lg bg-accent-soft' : review.positionMs > 0 && review.positionMs >= segment.startedAtMs && review.positionMs < segment.endedAtMs ? 'rounded-lg bg-surface-inset' : ''}`}>
         <div className="flex flex-wrap items-center gap-x-2 text-xs text-fg-muted">
           <span>{segment.speakerLabel ?? (zh ? '未区分说话人' : 'Speaker unknown')}</span>
-          {segment.status === 'confirmed' && !hasUpdates ? <button type="button" className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent" onClick={() => void markSegment(segment)}><Bookmark className="size-3.5" aria-hidden />{zh ? '标记此段' : 'Highlight segment'}</button> : null}
+          {segment.isGapPlaceholder && audioAvailable ? (
+            <button
+              type="button"
+              disabled={busy}
+              className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-medium text-accent-fg hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+              onClick={() => void operation(() => retryDiscussionSegment(discussion.id, segment.sequence))}
+            >
+              {zh ? '单独重试这段' : 'Retry segment'}
+            </button>
+          ) : null}
+          {segment.status === 'confirmed' && !segment.isGapPlaceholder && !hasUpdates ? <button type="button" className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent" onClick={() => void markSegment(segment)}><Bookmark className="size-3.5" aria-hidden />{zh ? '标记此段' : 'Highlight segment'}</button> : null}
           {editable && segment.status === 'confirmed' ? <button type="button" className="min-h-11 rounded-lg px-2 hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent" onClick={() => setEditing({ segment, text: segment.displayText ?? segment.rawText ?? '', speaker: segment.speakerLabel ?? '' })}>{zh ? '校对' : 'Edit'}</button> : null}
         </div>
         {audioAvailable && segment.status === 'confirmed' ? (
@@ -527,11 +755,43 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
         ) : (
           <p className="flex gap-3 px-2 py-2 text-sm leading-6"><span className="shrink-0 text-xs tabular-nums text-fg-muted">{clock(segment.startedAtMs)}</span><span className="whitespace-pre-wrap break-words">{segment.displayText ?? segment.rawText ?? (zh ? '等待转写' : 'Awaiting transcription')}</span></p>
         )}
-      </article>)}{filtered.length > page * 50 ? <Button onClick={() => setPage(page + 1)}>{zh ? '加载更多' : 'More'}</Button> : null}</div>}
+      </article>)}{filtered.length > page * 50 ? <Button onClick={() => setPage(page + 1)}>{zh ? '加载更多' : 'More'}</Button> : null}</div></div>}
       </div>
       <div className="mx-auto w-full max-w-[46rem]">
       <DiscussionLongReview key={discussion.id} id={discussion.id} query={query.trim()} zh={zh} sourceKey={`${discussion.audioSha256}:${discussion.audioDeletedAt}`} active={processing || discussion.status === 'recording'} tab={tab} refreshKey={`${discussion.updatedAt}:${transcript.revision}:${record?.revision}`} onEvidence={showEvidence} onPlay={seek} /></div>
     </main>
+    {splitView && !personalNotesActive && !evidenceDrawerOpen && tab === 'summary' ? (
+      <aside aria-label={zh ? '同步逐字稿' : 'Synchronized transcript'} className="hidden min-h-0 w-[26rem] shrink-0 flex-col border-l border-edge-subtle bg-surface-inset/20 @min-[62rem]/discussion:flex">
+        <header className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-4 py-2.5 text-xs font-medium text-fg">
+          <span>{zh ? '同步逐字稿' : 'Transcript'} · {transcript.segments.length}</span>
+          <button type="button" onClick={() => setSplitView(false)} className="rounded p-1 text-fg-muted hover:bg-surface-hover hover:text-fg" aria-label={zh ? '关闭分栏' : 'Close split view'}>
+            <X className="size-3.5" aria-hidden />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 divide-y divide-edge-subtle overflow-y-auto px-3 py-2">
+          {filtered.slice(0, Math.max(100, page * 50)).map((segment) => (
+            <button
+              key={`split-${segment.sequence}`}
+              type="button"
+              onClick={() => void playTranscriptSegment(segment)}
+              className={`flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left text-xs transition-colors hover:bg-surface-hover ${
+                focused.includes(segment.sequence)
+                  ? 'bg-accent-soft'
+                  : review.positionMs > 0 && review.positionMs >= segment.startedAtMs && review.positionMs < segment.endedAtMs
+                    ? 'bg-surface-inset'
+                    : ''
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+                <span className="font-mono tabular-nums text-accent-fg">{clock(segment.startedAtMs)}</span>
+                {segment.speakerLabel ? <span className="font-medium text-fg">{segment.speakerLabel}</span> : null}
+              </span>
+              <span className="whitespace-pre-wrap leading-5 text-fg">{segment.displayText ?? segment.rawText}</span>
+            </button>
+          ))}
+        </div>
+      </aside>
+    ) : null}
       {personalNotes ? <div id={notesPanelId} aria-label={zh ? '笔记正文' : 'Note content'} hidden={!personalNotesActive}
         className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel ${personalNotesActive ? 'flex' : 'hidden'}`}
       >{personalNotes}</div> : null}
