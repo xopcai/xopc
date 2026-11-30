@@ -285,6 +285,8 @@ describe('chat bottom region composition', () => {
       personalChatActivity.indexOf('@Builder workingPill()'),
     );
     expect(workRow).toContain('.height(PERSONAL_WORK_PILL_HEIGHT)');
+    expect(workRow).toContain('TextOverflow.MARQUEE');
+    expect(workRow).toContain('.marqueeOptions({');
     expect(workRow).toContain('.borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))');
     expect(workRow).toContain(".responseRegion({ x: 0, y: -PERSONAL_WORK_TOUCH_INSET, width: '100%', height: PERSONAL_WORK_TOUCH_HEIGHT })");
     const compactAttention = personalChatActivity.slice(

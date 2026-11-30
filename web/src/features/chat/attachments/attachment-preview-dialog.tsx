@@ -1,6 +1,6 @@
 import { parseFileResourceArtifactUri } from '@xopcai/gateway-contract';
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useWorkspaceOwner } from '@/features/right-workspace/workspace-context';
 import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -38,6 +38,8 @@ function AttachmentPreviewContent({
   open,
   embedded = false,
   showEmbeddedClose = false,
+  embeddedExpand,
+  embeddedHeaderLeading,
   tabId,
   attachment,
   images = [],
@@ -51,6 +53,8 @@ function AttachmentPreviewContent({
   open: boolean;
   embedded?: boolean;
   showEmbeddedClose?: boolean;
+  embeddedExpand?: { expanded: boolean; onToggle: () => void };
+  embeddedHeaderLeading?: ReactNode;
   tabId?: string;
   attachment: MessageAttachment | null;
   images?: MessageAttachment[];
@@ -65,7 +69,7 @@ function AttachmentPreviewContent({
   const labels = messages(language).chat;
   const resolved = useAttachmentPreviewResolved({ open, attachment, authToken, conversationId, language });
   const share = useShareLink();
-  const { expanded, setExpanded } = useFilePreviewExpanded(open, share.dialogOpen);
+  const { expanded, setExpanded } = useFilePreviewExpanded(open && !embeddedExpand, share.dialogOpen);
   const [openingLocalApp, setOpeningLocalApp] = useState(false);
 
   const { preview, fileType, hasExtractedText } = resolved;
@@ -155,10 +159,11 @@ function AttachmentPreviewContent({
   const fileContent = <>
             <FilePreview
               header={{
-                expanded,
-                onToggleExpanded: canExpandPreview ? () => setExpanded((value) => !value) : undefined,
+                leading: embeddedHeaderLeading,
+                expanded: embeddedExpand ? embeddedExpand.expanded : expanded,
+                onToggleExpanded: embeddedExpand ? embeddedExpand.onToggle : (canExpandPreview ? () => setExpanded((value) => !value) : undefined),
                 hideClose: embedded && !showEmbeddedClose,
-                hideExpand: Boolean(tabId),
+                hideExpand: Boolean(tabId) && !embeddedExpand,
                 onClose: handleClose,
                 share: canShare ? { onClick: handleShare, loading: share.loading } : undefined,
                 openWithSystemApp: canOpenWithLocalApp ? {
@@ -231,7 +236,7 @@ function AttachmentPreviewContent({
             ) : null}
   </>;
   if (embedded) {
-    const panel = <FilePreviewSurface expanded={expanded}>{fileContent}</FilePreviewSurface>;
+    const panel = <FilePreviewSurface expanded={embeddedExpand ? false : expanded}>{fileContent}</FilePreviewSurface>;
     return <>{panel}
     <ShareLinkDialog
       open={share.dialogOpen}

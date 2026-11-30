@@ -449,10 +449,18 @@ private struct VoiceNoteRecoveryCard: View {
     }
 }
 
+enum DiscussionDisplayMode: Sendable {
+    case all
+    case summary
+    case transcript
+}
+
 struct DiscussionProcessingSection: View {
     let detail: DiscussionDetail
     let isRetrying: Bool
     let retryUsesLocalAudio: Bool
+    var displayMode: DiscussionDisplayMode = .all
+    var onSeekTimestamp: ((Double) -> Void)?
     let onRetry: () -> Void
 
     @Environment(\.mobileTheme) private var mobileTheme
@@ -462,76 +470,104 @@ struct DiscussionProcessingSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            processingCard
-            if let organization = detail.organization?.organization {
-                DiscussionSummarySection(organization: organization)
+            if displayMode == .all || displayMode == .summary {
+                processingCard
+                if let organization = detail.organization?.organization {
+                    DiscussionSummarySection(organization: organization)
+                } else if displayMode == .summary, detail.discussion.status == "completed" {
+                    Text("暂无讨论纪要")
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            if showsTranscriptSection {
-                Button {
-                    transcriptExpanded.toggle()
-                } label: {
-                    HStack {
-                        Text("逐字稿").font(.headline)
-                        Spacer()
-                        Image(systemName: transcriptExpanded ? "chevron.up" : "chevron.down")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("逐字稿")
-                .padding(.top, 4)
-                if transcriptExpanded {
-                    if !detail.transcript.segments.isEmpty {
-                        ForEach(detail.transcript.segments.prefix(visibleSegments)) { segment in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 8) {
-                                    if let startedAtMs = segment.startedAtMs {
-                                        Text(Self.captureTime(startedAtMs))
-                                            .font(.caption.weight(.medium).monospacedDigit())
-                                            .foregroundStyle(mobileTheme.action)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3)
-                                            .background(mobileTheme.active, in: .capsule)
-                                    }
-                                    if let speaker = segment.speakerLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !speaker.isEmpty {
-                                        Text(speaker)
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(mobileTheme.secondary)
-                                    }
-                                }
-                                Text(segment.displayText?.nonEmptyTranscript ?? segment.rawText?.nonEmptyTranscript
-                                    ?? AppLocalization.string("等待转写…", locale: AppLocalization.selectedLocale))
-                                    .foregroundStyle(mobileTheme.foreground)
-                                    .textSelection(.enabled)
+            if displayMode == .all || displayMode == .transcript {
+                if showsTranscriptSection {
+                    if displayMode == .all {
+                        Button {
+                            transcriptExpanded.toggle()
+                        } label: {
+                            HStack {
+                                Text("逐字稿").font(.headline)
+                                Spacer()
+                                Image(systemName: transcriptExpanded ? "chevron.up" : "chevron.down")
+                                    .foregroundStyle(.secondary)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(.rect)
                         }
-                        if detail.transcript.segments.count > visibleSegments {
-                            Button("加载更多") { visibleSegments += 20 }
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(mobileTheme.action)
-                        }
-                    } else if !detail.transcript.text.isEmpty {
-                        Text(detail.transcript.text).textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                            .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
-                    } else {
-                        Text(transcriptPlaceholder)
-                            .foregroundStyle(mobileTheme.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("逐字稿")
+                        .padding(.top, 4)
                     }
+                    if displayMode == .transcript || transcriptExpanded {
+                        if !detail.transcript.segments.isEmpty {
+                            ForEach(detail.transcript.segments.prefix(visibleSegments)) { segment in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        if let startedAtMs = segment.startedAtMs {
+                                            if let onSeekTimestamp {
+                                                Button {
+                                                    onSeekTimestamp(Double(max(0, startedAtMs)) / 1000.0)
+                                                } label: {
+                                                    HStack(spacing: 4) {
+                                                        Image(systemName: "play.fill")
+                                                            .font(.caption2)
+                                                        Text(Self.captureTime(startedAtMs))
+                                                            .font(.caption.weight(.medium).monospacedDigit())
+                                                    }
+                                                    .foregroundStyle(mobileTheme.action)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 3)
+                                                    .background(mobileTheme.active, in: .capsule)
+                                                }
+                                                .buttonStyle(.plain)
+                                            } else {
+                                                Text(Self.captureTime(startedAtMs))
+                                                    .font(.caption.weight(.medium).monospacedDigit())
+                                                    .foregroundStyle(mobileTheme.action)
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 3)
+                                                    .background(mobileTheme.active, in: .capsule)
+                                            }
+                                        }
+                                        if let speaker = segment.speakerLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !speaker.isEmpty {
+                                            Text(speaker)
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(mobileTheme.secondary)
+                                        }
+                                    }
+                                    Text(segment.displayText?.nonEmptyTranscript ?? segment.rawText?.nonEmptyTranscript
+                                        ?? AppLocalization.string("等待转写…", locale: AppLocalization.selectedLocale))
+                                        .foregroundStyle(mobileTheme.foreground)
+                                        .textSelection(.enabled)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+                            }
+                            if detail.transcript.segments.count > visibleSegments {
+                                Button("加载更多") { visibleSegments += 20 }
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(mobileTheme.action)
+                            }
+                        } else if !detail.transcript.text.isEmpty {
+                            Text(detail.transcript.text).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+                        } else {
+                            Text(transcriptPlaceholder)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
+                        }
+                    }
+                } else if detail.discussion.status == "completed", detail.organization?.organization == nil || displayMode == .transcript {
+                    Text("没有识别到可用的语音内容")
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            } else if detail.discussion.status == "completed", detail.organization?.organization == nil {
-                Text("没有识别到可用的语音内容")
-                    .foregroundStyle(mobileTheme.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

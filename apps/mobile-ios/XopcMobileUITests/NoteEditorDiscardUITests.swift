@@ -2,7 +2,7 @@ import XCTest
 
 @MainActor
 final class NoteEditorDiscardUITests: XCTestCase {
-    func testNoteEditorConfirmsDiscardOfUnsavedText() throws {
+    func testNoteEditorAutoSavesWithoutDiscardConfirmation() throws {
         guard let token = ProcessInfo.processInfo.environment["XOPC_E2E_GATEWAY_TOKEN"], !token.isEmpty else {
             throw XCTSkip("A Gateway token is required for the connected UI test")
         }
@@ -21,15 +21,13 @@ final class NoteEditorDiscardUITests: XCTestCase {
         app.selectPageOption("project-tab-notes", from: "project-tabs")
         app.buttons["新建项目笔记"].tap()
         XCTAssertTrue(app.navigationBars["新建笔记"].waitForExistence(timeout: 5))
-        let titleField = app.textFields["标题"]
+        let titleField = app.textFields["note-canvas-title"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
         titleField.tap()
-        titleField.typeText("Draft to discard")
-        app.buttons["取消"].tap()
-        XCTAssertTrue(app.buttons["继续编辑"].waitForExistence(timeout: 5))
-        app.buttons["继续编辑"].tap()
-        XCTAssertTrue(app.navigationBars["新建笔记"].exists)
-        app.buttons["取消"].tap()
-        app.buttons["放弃并关闭"].tap()
+        titleField.typeText("Auto-saved note draft")
+        // Closing should flush auto-save cleanly with zero discard confirmation alert
+        app.buttons["note-close"].tap()
+        XCTAssertFalse(app.buttons["放弃并关闭"].exists)
         XCTAssertTrue(app.navigationBars["新建笔记"].waitForNonExistence(timeout: 5))
     }
 }

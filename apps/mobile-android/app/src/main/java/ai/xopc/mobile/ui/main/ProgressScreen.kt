@@ -27,7 +27,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -82,9 +81,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -518,7 +514,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     when (target) {
       "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target)
       "tasks" -> ProgressTaskList(state, taskFilter, { taskFilter = it }, onRefreshTasks,
-        onLoadMore, onSearchChange, onSubmitSearch, taskSearchOpen && page == target, ::closeTaskSearch,
+        onLoadMore, onSearchChange, onSubmitSearch, taskSearchOpen, page == target,
         onCreateTaskWithChat) { task -> onOpenTaskChat(task.id) }
       "overview" -> ProgressOverview(state, onRefreshHome, onOpenChat, ::openAutomationsFromOverview,
         ::openAutomation, onOpenTaskChat,
@@ -577,11 +573,9 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
           accent = true,
           modifier = Modifier.testTag("project-open-actions")) {
           Icon(painterResource(R.drawable.action_add), stringResource(R.string.project_add_item))
-        } else if (page == "tasks") Row(horizontalArrangement = Arrangement.spacedBy(XopcDesignTokens.ItemGap)) {
-          if (!taskSearchOpen) XopcHeaderIconButton(onClick = { taskSearchOpen = true },
-            modifier = Modifier.testTag("progress-open-search")) {
-            Icon(painterResource(R.drawable.action_search), contentDescription = stringResource(R.string.progress_search),
-              modifier = Modifier.size(XopcDesignTokens.IconHeader), tint = MaterialTheme.colorScheme.onSurface)
+        } else if (page == "tasks") {
+          PageSearchButton(taskSearchOpen, R.string.progress_search, "progress-open-search") {
+            if (taskSearchOpen) closeTaskSearch() else taskSearchOpen = true
           }
           XopcHeaderIconButton(onClick = { createTask(null) }, accent = true,
             modifier = Modifier.testTag("progress-create-task")) {
@@ -1038,7 +1032,7 @@ private fun ProgressProjectDetail(project: ProgressProject, section: String, tas
 private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterChange: (String) -> Unit,
   onRefresh: () -> Unit,
   onLoadMore: () -> Unit, onSearchChange: (String) -> Unit, onSubmitSearch: () -> Unit,
-  searchOpen: Boolean, onCloseSearch: () -> Unit, onCreateTaskWithChat: () -> Unit,
+  searchOpen: Boolean, active: Boolean, onCreateTaskWithChat: () -> Unit,
   onOpenTask: (ProgressTask) -> Unit) {
   val shown = remember(state.tasks, filter) { state.tasks.filter { task -> when (filter) {
     "open" -> task.phase != "closed"
@@ -1046,36 +1040,22 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
     "closed" -> task.phase == "closed"
     else -> true
   } } }
+  val motionAllowed = rememberMotionAllowed()
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
-  Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding)) {
-    TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
-      modifier = Modifier.align(Alignment.End).testTag("progress-create-task-chat")) {
-      Text(stringResource(R.string.progress_create_task_in_chat))
-    }
-    if (searchOpen) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      BasicTextField(value = state.taskSearchText, onValueChange = onSearchChange,
-        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-          .background(MaterialTheme.colorScheme.surfaceContainer, themedCorners(24))
-          .padding(horizontal = 16.dp, vertical = 10.dp)
-          .then(if (searchOpen) searchInputFocus() else Modifier)
-          .testTag("progress-task-search"),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-        singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
-        decorationBox = { innerTextField ->
-          Box {
-            if (state.taskSearchText.isEmpty()) Text(stringResource(R.string.progress_search),
-              style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            innerTextField()
-          }
-        })
-      val clearLabel = stringResource(R.string.conversations_clear)
-      IconButton(onClick = onCloseSearch,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = clearLabel }
-          .testTag("progress-search-clear")) {
-        Text("×", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
+  Column(modifier = Modifier.fillMaxSize().padding(top = headerTopPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    androidx.compose.animation.AnimatedVisibility(
+      visible = searchOpen && active,
+      enter = xopcExpandPanelEnter(motionAllowed, Alignment.Top),
+      exit = xopcExpandPanelExit(motionAllowed, Alignment.Top),
+    ) {
+      XopcPageSearchField(
+        query = state.taskSearchText,
+        onQueryChange = onSearchChange,
+        placeholder = stringResource(R.string.progress_search),
+        tag = "progress-task-search",
+        autoFocus = active,
+        onSearch = onSubmitSearch,
+      )
     }
     SegmentedTabs(
       listOf(
@@ -1087,8 +1067,21 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
     )
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
     contentPadding = PaddingValues(bottom = 20.dp)) {
-    item { Text(stringResource(R.string.progress_loaded_count, state.tasks.size),
-      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(stringResource(R.string.progress_loaded_count, state.tasks.size),
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = onCreateTaskWithChat, enabled = !state.creatingTaskChat,
+          contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+          modifier = Modifier.testTag("progress-create-task-chat")) {
+          Text(stringResource(R.string.progress_create_task_in_chat))
+        }
+      }
+    }
     if (state.tasksError) item {
       XopcErrorState(
         message = stringResource(R.string.progress_load_failed),

@@ -154,6 +154,10 @@ class UiArchitectureGuardTest {
     }
     val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
     assertTrue("ProgressScreen workbench pager must disable horizontal swipe switching", progress.contains("userScrollEnabled = false"))
+    assertTrue("ProgressScreen tasks must use PageSearchButton in header",
+      progress.contains("PageSearchButton(taskSearchOpen, R.string.progress_search, \"progress-open-search\")"))
+    assertTrue("ProgressScreen tasks must use unified XopcPageSearchField",
+      progress.contains("tag = \"progress-task-search\""))
     val notes = File(uiMainDir(), "NotesScreen.kt").readText()
     assertTrue("NotesScreen must switch filters via PageTitleMenu without HorizontalPager",
       notes.contains("PageTitleMenu(") && !notes.contains("HorizontalPager("))

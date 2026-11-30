@@ -26,6 +26,7 @@ struct AssistantView<Dock: View>: View {
     var onOpenSidebar: (() -> Void)?
     var onOpenProgress: () -> Void = {}
     var onOpenPersonalOverview: (Bool) -> Void = { _ in }
+    var onOpenPersonalTask: (String) -> Void = { _ in }
     var onConversationUnavailable: (String) async -> Void = { _ in }
     var onPersonalReadTargetChanged: (PersonalReadTarget?) -> Void = { _ in }
     var personalUnread: PersonalUnreadSnapshot?
@@ -431,6 +432,9 @@ struct AssistantView<Dock: View>: View {
                 if let agent = state.agents.first(where: { $0.id == conversation?.agentId }) {
                     state.select(agent)
                 }
+                if let conversation, !isPersonalConversation {
+                    options.hydrate(for: conversation, scope: ComposerDraftStore.accountScope(configuration))
+                }
                 restoreComposerDraft()
                 isActionPanelExpanded = false
             }
@@ -548,7 +552,11 @@ struct AssistantView<Dock: View>: View {
                 isActive: isActive && !conversationSuspendedInBackground
             )) {
                 guard isActive, !conversationSuspendedInBackground, let conversation, !isPersonalConversation else { return }
-                await options.load(conversation, using: GatewayClient(configuration: configuration))
+                await options.load(
+                    conversation,
+                    using: GatewayClient(configuration: configuration),
+                    cacheScope: ComposerDraftStore.accountScope(configuration)
+                )
             }
             .task(id: DraftProjectKey(
                 configuration: configuration,
@@ -591,8 +599,9 @@ struct AssistantView<Dock: View>: View {
            !options.isLoading,
            options.failedOperation == .load || options.selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
+            let scope = ComposerDraftStore.accountScope(configuration)
             Task {
-                await options.load(conversation, using: client)
+                await options.load(conversation, using: client, cacheScope: scope)
             }
         }
         guard !conversation.isDraft else { return }
@@ -1390,13 +1399,29 @@ struct AssistantView<Dock: View>: View {
 
     private var currentModelParts: ChatHeaderModelParts? {
         let trimmedSelected = options.selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackID = trimmedSelected.isEmpty ? (conversation?.model ?? "") : trimmedSelected
-        let modelName = options.selectedModel?.localizedName(locale)
-            ?? fallbackID.split(separator: "/").last.map(String.init)
+        let cachedSnapshot: ChatModelOptionsCache.ResolvedSnapshot? = if trimmedSelected.isEmpty,
+                                                                         let conversation,
+                                                                         !isPersonalConversation
+        {
+            ChatModelOptionsCache.shared.peek(
+                conversation: conversation,
+                scope: ComposerDraftStore.accountScope(configuration)
+            )
+        } else {
+            nil
+        }
+        let effectiveModelID = trimmedSelected.isEmpty
+            ? (cachedSnapshot?.selectedModelID.isEmpty == false ? cachedSnapshot!.selectedModelID : (conversation?.model ?? ""))
+            : trimmedSelected
+        let matchedModel = options.selectedModel ?? cachedSnapshot?.models.first { model in
+            model.id == effectiveModelID || model.id.hasSuffix("/\(effectiveModelID)")
+        }
+        let modelName = matchedModel?.localizedName(locale)
+            ?? effectiveModelID.split(separator: "/").last.map(String.init)
         return ChatHeaderPresentation.modelSubtitleParts(
             modelName: modelName,
-            thinkingMode: options.selectedModel?.thinking?.mode,
-            thinkingLevel: options.thinkingLevel,
+            thinkingMode: matchedModel?.thinking?.mode,
+            thinkingLevel: trimmedSelected.isEmpty ? (cachedSnapshot?.thinkingLevel ?? options.thinkingLevel) : options.thinkingLevel,
             isFastEnabled: options.isFastModeEnabled,
             locale: locale
         )
@@ -1983,26 +2008,16 @@ struct AssistantView<Dock: View>: View {
             .buttonStyle(.plain)
             .accessibilityLabel("助理概览")
             .accessibilityIdentifier("chat-header-personal")
-            if pendingAttention > 0 {
-                Button(action: onOpenProgress) {
-                    VStack(spacing: 2) {
-                        Text(verbatim: currentAgentName).font(.headline).lineLimit(1)
-                        Label {
-                            Text("有 \(pendingAttention) 项待你处理").lineLimit(1)
-                        } icon: { Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6) }
-                            .font(.caption).foregroundStyle(mobileTheme.onAttention)
-                    }
-                    .padding(.horizontal, 14).frame(minHeight: 44)
-                    .background(mobileTheme.attention, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat-header-attention")
-            } else {
-                Text(verbatim: currentAgentName).font(.headline).lineLimit(1)
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(mobileTheme.card, in: Capsule())
-            }
+            PersonalChatActivityBar(
+                configuration: configuration,
+                conversationID: personalAgent?.conversationId ?? conversation?.id ?? "",
+                displayName: currentAgentName,
+                isActive: isActive && !showingMessageSearch,
+                pendingAttention: pendingAttention,
+                refreshToken: state.messages.count + (state.isRunActive ? 1 : 0) + pendingAttention,
+                onOpenAttention: onOpenProgress,
+                onOpenTask: onOpenPersonalTask
+            )
         }
     }
 

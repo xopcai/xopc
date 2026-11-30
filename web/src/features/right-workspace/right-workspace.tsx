@@ -91,7 +91,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const personalPreview = pathname === '/personal' && (active?.kind === 'file' || active?.kind === 'browser');
   const floatingPersonalTasks = visible && personalPreview && pane.personalDetailsOpen === true;
   const workspaceTabs = personalPreview ? pane.tabs.filter(tab => tab.kind !== 'personal-tasks') : pane.tabs;
-  const singleFileHeader = personalPreview && active?.kind === 'file' && workspaceTabs.length === 1;
+  const singleFileHeader = personalPreview && active?.kind === 'file' && !active.reference && workspaceTabs.length === 1;
   const showWorkspaceTabs = !singleFileHeader && (!personalTasks || workspaceTabs.length > 1);
   const taskDock = useRef<HTMLDivElement>(null);
   const taskOverlay = useRef<HTMLDivElement>(null);
@@ -224,6 +224,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   useEffect(() => { setTreeOverlay(false); }, [pane.activeId, scope]);
   useEffect(() => { if (canSplitTree) setTreeOverlay(false); }, [canSplitTree]);
   useEffect(() => { setSaveFailed(null); setDiscardRequested(false); setBrowserError(''); }, [scope]);
+  useEffect(() => { if (!visible || personalTasks) setExpanded(false); }, [personalTasks, visible]);
   useEffect(() => {
     const node = tabListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -347,6 +348,16 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const allFiles = Object.entries(panes).flatMap(([owner, p]) => p.tabs.filter((t): t is FileTab => t.kind === 'file').map((tab) => ({ owner, tab })));
 
   const retainedFiles = new Set([...allFiles].sort((a, b) => b.tab.visitedAt - a.tab.visitedAt).slice(0, 8).map(({ tab }) => tab.id));
+  const personalPreviewTasksButton = personalPreview && (single || workspaceExpanded) ? (
+    <button type="button" data-personal-preview-tasks className={cn(buttonClass, !singleFileHeader && 'mr-auto', 'w-auto gap-1 px-2 text-sm')}
+      aria-expanded={floatingPersonalTasks} aria-controls="personal-preview-details"
+      onClick={() => floatingPersonalTasks ? closeFloatingTasks(true) : store.openPersonalTasks(scope)}>
+      <ListTodo className="size-4" aria-hidden />{zh ? '智能体详情' : 'Agent details'}
+    </button>
+  ) : null;
+  const singleFileExpand = singleFileHeader && !single
+    ? { expanded: workspaceExpanded, onToggle: () => setExpanded((value) => !value) }
+    : undefined;
 
   return <>{visible && taskDrawer ? <button type="button" tabIndex={-1} aria-hidden className="absolute inset-0 z-[39] bg-scrim" onClick={closePersonalTasksPanel} /> : null}
     {floatingPersonalTasks ? <aside id="personal-preview-details" aria-label={zh ? '智能体详情' : 'Agent details'}
@@ -388,10 +399,8 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
         }
       }} /> : null}
     {resizing ? <div data-browser-occluder className="fixed inset-0 z-[120] cursor-col-resize" /> : null}
-    {!singleFileHeader || single || workspaceExpanded ? <div data-workspace-tab-bar className={cn('flex shrink-0 items-center justify-end gap-1 bg-surface-base px-2', personalTasks || singleFileHeader ? 'h-12 px-3' : 'h-14')}>
-      {personalPreview && (single || workspaceExpanded) ? <button type="button" data-personal-preview-tasks className={cn(buttonClass, 'mr-auto w-auto gap-1 px-2 text-sm')}
-        aria-expanded={floatingPersonalTasks} aria-controls="personal-preview-details"
-        onClick={() => floatingPersonalTasks ? closeFloatingTasks(true) : store.openPersonalTasks(scope)}><ListTodo className="size-4" aria-hidden />{zh ? '智能体详情' : 'Agent details'}</button> : null}
+    {!singleFileHeader ? <div data-workspace-tab-bar className={cn('flex shrink-0 items-center justify-end gap-1 bg-surface-base px-2', personalTasks ? 'h-12 px-3' : 'h-14')}>
+      {personalPreviewTasksButton}
       {showWorkspaceTabs ? <SlidingTabList ref={tabListRef} role="tablist" aria-label={zh ? '工作区标签' : 'Workspace tabs'} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onKeyDown={(event) => {
           const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
@@ -418,13 +427,13 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           </div>;
         })}
       </SlidingTabList> : null}
-      {!personalTasks && !singleFileHeader ? <button className={buttonClass} aria-label={zh ? '新建标签' : 'New tab'} title={zh ? '新建标签' : 'New tab'} onClick={() => store.openTools(scope)}><Plus className="size-5" aria-hidden /></button> : null}
+      {!personalTasks ? <button className={buttonClass} aria-label={zh ? '新建标签' : 'New tab'} title={zh ? '新建标签' : 'New tab'} onClick={() => store.openTools(scope)}><Plus className="size-5" aria-hidden /></button> : null}
 
-      {!personalTasks && !singleFileHeader ? <button className={buttonClass} aria-label={expanded ? (zh ? '还原工作区' : 'Restore workspace') : (zh ? '放大工作区' : 'Expand workspace')} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}</button> : null}
-      {!singleFileHeader ? <button className={cn(buttonClass, personalTasks && 'transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} data-personal-task-close={personalTasks || undefined}
+      {!personalTasks ? <button className={buttonClass} aria-label={expanded ? (zh ? '还原工作区' : 'Restore workspace') : (zh ? '放大工作区' : 'Expand workspace')} onClick={() => setExpanded(!expanded)}>{expanded ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}</button> : null}
+      <button className={cn(buttonClass, personalTasks && 'transition-[background-color,transform] duration-150 active:scale-90 motion-reduce:active:scale-100')} data-personal-task-close={personalTasks || undefined}
         title={personalTasks ? (zh ? '收起任务' : 'Close tasks') : (zh ? `收起工作区 · ${pane.tabs.length} 个标签` : `Collapse workspace · ${pane.tabs.length} tabs`)}
         aria-label={personalTasks ? (zh ? '收起任务' : 'Close tasks') : single ? (zh ? '返回聊天' : 'Back to chat') : (zh ? '收起工作区' : 'Collapse workspace')}
-        onClick={personalTasks ? closePersonalTasksPanel : () => store.setOpen(false, scope)}>{personalTasks ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button> : null}
+        onClick={personalTasks ? closePersonalTasksPanel : () => store.setOpen(false, scope)}>{personalTasks ? <X className="size-5" aria-hidden /> : <PanelRight className="size-5" aria-hidden />}</button>
     </div> : null}
     {notice ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{notice} <button className="text-accent" onClick={() => useSideChatStore.getState().requestCreate(scope)}>{zh ? '重试新建侧聊' : 'Retry new side chat'}</button></div> : null}
     {browserError ? <div role="alert" className="shrink-0 border-b border-edge px-3 py-2 text-sm text-fg-muted">{browserError} <button className="text-accent" onClick={() => setBrowserError('')}>{zh ? '关闭提示' : 'Dismiss'}</button></div> : null}
@@ -471,10 +480,10 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           const isActive = present && owner === scope && active?.id === tab.id;
           if (tab.reference) return isActive ? <FileReferencePreviewPanel key={tab.id} resolution={tab.reference}
             conversationId={tab.conversationId} onClose={() => void closeFile(tab.id)} /> : null;
-          if (tab.attachment) return isActive ? <AttachmentPreviewDialog key={tab.id} tabId={tab.id} embedded showEmbeddedClose={singleFileHeader} open attachment={tab.attachment} images={tab.images} onAttachmentChange={(attachment) => store.openFile({ attachment, images: tab.images, conversationId: tab.conversationId }, owner)} authToken={token} conversationId={tab.conversationId} onClose={() => void closeFile(tab.id)} /> : null;
+          if (tab.attachment) return isActive ? <AttachmentPreviewDialog key={tab.id} tabId={tab.id} embedded showEmbeddedClose={singleFileHeader} embeddedExpand={singleFileExpand} embeddedHeaderLeading={singleFileHeader ? personalPreviewTasksButton : undefined} open attachment={tab.attachment} images={tab.images} onAttachmentChange={(attachment) => store.openFile({ attachment, images: tab.images, conversationId: tab.conversationId }, owner)} authToken={token} conversationId={tab.conversationId} onClose={() => void closeFile(tab.id)} /> : null;
           const textual = ['code', 'text', 'markdown', 'html'].includes(detectPreviewFileType(tab.title));
           if (!isActive && (!textual || (!retainedFiles.has(tab.id) && !fileStatus[tab.id]))) return null;
-          return <WorkspaceFilePreviewPanel key={tab.id} tabId={tab.id} active={isActive} showEmbeddedClose={singleFileHeader} filePath={tab.path ?? null} projectId={tab.projectId} conversationId={tab.conversationId} agentId={tab.agentId} targetLine={tab.line} resultRevision={tab.resultRevision} resolvedFile={tab.resolvedFile} onClose={() => void closeFile(tab.id)} />;
+          return <WorkspaceFilePreviewPanel key={tab.id} tabId={tab.id} active={isActive} showEmbeddedClose={singleFileHeader} embeddedExpand={singleFileExpand} embeddedHeaderLeading={singleFileHeader ? personalPreviewTasksButton : undefined} filePath={tab.path ?? null} projectId={tab.projectId} conversationId={tab.conversationId} agentId={tab.agentId} targetLine={tab.line} resultRevision={tab.resultRevision} resolvedFile={tab.resolvedFile} onClose={() => void closeFile(tab.id)} />;
         })}
         </Suspense>
         </WorkspaceFileTargetsContext.Provider>

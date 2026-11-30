@@ -83,6 +83,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -93,17 +94,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -113,13 +103,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
 import java.text.DateFormat
 import java.util.Date
 import java.io.File
-
-private val NOTE_INLINE_EMPHASIS = Regex("""(\*\*|__)([^\n]+?)\1|(?<!\*)\*([^*\n]+)\*""")
-private val NOTE_EDITOR_HEADING = Regex("""(?m)^ {0,3}#{1,6} [^\n]+""")
-private val NOTE_LINE_PREFIX = Regex("""^(?:#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )""")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,6 +130,8 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     throw IllegalStateException("MEDIA_UNAVAILABLE")
   },
   onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
+  onToggleTask: (Int, Boolean) -> Unit = { _, _ -> },
+  onInsertBlockChange: (Int) -> Unit = {},
   onNoteFileSpaces: suspend () -> List<ManagedFileSpace> = { emptyList() },
   onNoteFiles: suspend (String?, String, String) -> List<ManagedFile> = { _, _, _ -> emptyList() },
   onNoteFileContent: suspend (String) -> ByteArray = { byteArrayOf() },
@@ -165,6 +154,9 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   val focusManager = LocalFocusManager.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val scope = rememberCoroutineScope()
+  val editorController = remember(state.gatewayId) { NoteRichEditorController() }
+  var initialEditorFocusBlock by remember(state.gatewayId) { mutableIntStateOf(0) }
+  var readingToolsOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var attachmentSheetOpen by rememberSaveable(state.gatewayId) { mutableStateOf(false) }
   var attachmentBusy by remember(state.gatewayId) { mutableStateOf(false) }
   var attachmentError by remember(state.gatewayId) { mutableStateOf(false) }
@@ -195,6 +187,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   fun attach(uri: Uri?) {
     attachmentSheetOpen = false
     if (uri == null) return
+    onInsertBlockChange(editorController.activeBlockIndex)
     scope.launch {
       attachmentBusy = true; attachmentError = false
       runCatching { onAttachFile(uri) }.onFailure { attachmentError = true }
@@ -447,10 +440,65 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
   LaunchedEffect(selectedId) {
     moreOpen = false; tagsOpen = false; historyOpen = false; restoreConfirmOpen = false
     aiOpen = false; aiPreview = null; aiError = false
+    readingToolsOpen = false
     previewAttachment = null
     noteVoice.cancel(); noteVoiceElapsed = 0
     deleteConfirmOpen = false
     onDismissShare()
+  }
+  val detailReader = remember(selectedId) { MarkdownNoteReadingState() }
+  if (readingToolsOpen) {
+    NoteReadingDialog(detailReader, onDismiss = { readingToolsOpen = false })
+  }
+  val activeDetail = state.detail?.takeIf { it.id == selectedId }
+  val canEditDetail = activeDetail != null && activeDetail.remoteVersion != null &&
+    !state.metadataBusy && !state.deleteBusy
+  fun enterEditing(blockIndex: Int = 0) {
+    if (!canEditDetail) return
+    initialEditorFocusBlock = blockIndex
+    editorOpen = true
+    onEditNote()
+  }
+  fun openAiEdit() {
+    if (!editorOpen) onEditNote()
+    aiInstruction = ""; aiPreview = null; aiError = false; aiOpen = true
+  }
+  fun openHistorySheet() {
+    historyTimestamp = null
+    historyOpen = true
+    onLoadHistory()
+  }
+  fun triggerContinueChat() {
+    val targetId = selectedId ?: return
+    if (!chatBusy) scope.launch {
+      chatBusy = true
+      runCatching { onContinueChat(targetId) }.onSuccess(onOpenChat)
+        .onFailure { aiError = true }
+      chatBusy = false
+    }
+  }
+  fun openNoteLink(link: String) {
+    val uri = Uri.parse(link)
+    when {
+      uri.scheme == "xopc-attachment" && uri.host == "notes" -> {
+        val parts = uri.pathSegments
+        if (parts.size == 2 && parts[0] == selectedId)
+          previewAttachment = state.detail?.attachments?.firstOrNull { it.id == parts[1] }
+      }
+      externalMessageLink(link) -> pendingExternalUrl = link
+      uri.scheme == "xopc" && uri.host == "workspace" && uri.path == "/file" -> {
+        val rawPath = uri.getQueryParameter("path").orEmpty()
+        val parts = rawPath.split('/')
+        if (!rawPath.startsWith('/') && !rawPath.endsWith('/') &&
+          parts.isNotEmpty() && parts.all { it.isNotBlank() && it != "." && it != ".." }) {
+          fileSpaceId = null
+          filePath = parts.dropLast(1).joinToString("/")
+          fileSearch = ""
+          selectedFile = null
+          fileBrowserOpen = true
+        }
+      }
+    }
   }
   if (voiceCapture && voiceNotes != null && voiceScope != null) {
     VoiceNoteCapture(voiceScope, voiceNotes, insets, recoveryOnly = recoveryOnly, onClose = {
@@ -502,15 +550,19 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         onBack = back,
         showBack = !isNotesRoot && (onExit != null || fileBrowserOpen || editorOpen || selectedId != null),
         leadingContent = if (isNotesRoot) ({ PageSidebarButton("notes-sidebar", onOpenSidebar!!) }) else null,
-        title = if (fileBrowserOpen) stringResource(R.string.notes_files) else stringResource(R.string.tab_notes),
+        title = when {
+          fileBrowserOpen -> stringResource(R.string.notes_files)
+          showingNotesList -> stringResource(R.string.tab_notes)
+          else -> null
+        },
         titleContent = if (showingNotesList) ({
           PageTitleMenu(noteStatusOptions, state.status, "notes-page-menu") { next ->
             onSearch(query.trim(), next)
           }
         }) else null,
       ) {
-        if (fileBrowserOpen || editorOpen || selectedId != null) {
-          if (fileBrowserOpen && selectedFile == null && onUploadSpaceFile != null &&
+        if (fileBrowserOpen) {
+          if (selectedFile == null && onUploadSpaceFile != null &&
             fileSpaces.any { it.id == fileSpaceId && it.writable }) {
             XopcHeaderPillButton(
               label = stringResource(R.string.file_space_upload),
@@ -522,23 +574,137 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               accent = true,
               modifier = Modifier.testTag("notes-file-upload"),
             )
-          } else if (!fileBrowserOpen) {
+          }
+        } else if (editorOpen) {
+          val draft = state.draft
+          val conflict = draft?.let { d -> state.draftConflict?.takeIf { it.id == d.id } }
+          val blocked = state.draftSaving && conflict != null
+          val showSyncPill = state.draftSaving || conflict != null ||
+            (draft != null && draft.version != state.draftSyncedVersion)
+          if (showSyncPill) {
+            Surface(
+              shape = CircleShape,
+              color = if (conflict != null) MaterialTheme.colorScheme.errorContainer
+                else floatingPillSurfaceColor(MaterialTheme.colorScheme),
+              modifier = Modifier.heightIn(min = 34.dp),
+            ) {
+              Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                Text(
+                  text = when {
+                    conflict != null -> stringResource(R.string.notes_conflict_title)
+                    state.draftSaving -> stringResource(R.string.notes_syncing)
+                    draft?.version == state.draftSavedVersion -> stringResource(R.string.notes_saved_locally)
+                    else -> stringResource(R.string.notes_saving_locally)
+                  },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (conflict != null) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+          XopcHeaderIconButton(
+            onClick = { editorController.undo() },
+            enabled = !blocked && editorController.canUndo,
+            modifier = Modifier.testTag("notes-undo"),
+          ) {
+            Text(
+              text = "↶",
+              style = MaterialTheme.typography.titleMedium,
+              color = if (!blocked && editorController.canUndo) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = XopcDesignTokens.DisabledAlpha),
+            )
+          }
+          XopcHeaderIconButton(
+            onClick = { editorController.redo() },
+            enabled = !blocked && editorController.canRedo,
+            modifier = Modifier.testTag("notes-redo"),
+          ) {
+            Text(
+              text = "↷",
+              style = MaterialTheme.typography.titleMedium,
+              color = if (!blocked && editorController.canRedo) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = XopcDesignTokens.DisabledAlpha),
+            )
+          }
+          if (activeDetail != null && activeDetail.remoteVersion != null) {
+            XopcHeaderIconButton(
+              onClick = ::openAiEdit,
+              enabled = !state.metadataBusy && !state.deleteBusy,
+              modifier = Modifier.testTag("note-detail-ai"),
+            ) {
+              ActionIcon(
+                R.drawable.action_lightbulb,
+                size = 18.dp,
+                color = MaterialTheme.colorScheme.primary,
+                contentDescription = stringResource(R.string.notes_ai_edit),
+              )
+            }
+          }
+          XopcHeaderPillButton(
+            label = stringResource(R.string.notes_save),
+            onClick = onSaveDraft,
+            enabled = draft != null && conflict == null &&
+              (draft.title.isNotBlank() || draft.markdown.isNotBlank() ||
+                draft.version == state.draftSyncedVersion),
+            accent = true,
+            modifier = Modifier.testTag("notes-draft-save"),
+          )
+        } else if (selectedId != null) {
+          val unsyncedDraft = state.draft?.takeIf { it.id == selectedId && it.version != state.draftSyncedVersion }
+          val showSyncPill = state.draftSaving || unsyncedDraft != null || state.draftConflict?.id == selectedId
+          if (showSyncPill) {
             Surface(
               shape = CircleShape,
               color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
-              modifier = Modifier.heightIn(min = 36.dp),
+              modifier = Modifier.heightIn(min = 34.dp),
             ) {
-              Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+              Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                 Text(
-                  if (!editorOpen || state.draft?.version == state.draftSyncedVersion) stringResource(R.string.notes_saved)
-                  else if (state.draftSaving) stringResource(R.string.notes_syncing)
-                  else if (state.draft?.version == state.draftSavedVersion) stringResource(R.string.notes_saved_locally)
-                  else stringResource(R.string.notes_saving_locally),
-                  style = MaterialTheme.typography.bodySmall,
+                  text = if (state.draftSaving) stringResource(R.string.notes_syncing)
+                    else stringResource(R.string.notes_saved_locally),
+                  style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 1,
                 )
               }
+            }
+          }
+          if (activeDetail != null && (activeDetail.markdown.isNotBlank() || detailReader.entries.isNotEmpty())) {
+            XopcHeaderIconButton(
+              onClick = { readingToolsOpen = true },
+              modifier = Modifier.testTag("note-reading-tools"),
+            ) {
+              ActionIcon(
+                R.drawable.action_search,
+                size = XopcDesignTokens.IconHeader,
+                contentDescription = stringResource(R.string.notes_reading_tools),
+              )
+            }
+          }
+          if (activeDetail != null) {
+            XopcHeaderIconButton(
+              onClick = ::triggerContinueChat,
+              enabled = !chatBusy && !state.deleteBusy,
+              modifier = Modifier.testTag("note-detail-chat"),
+            ) {
+              ActionIcon(
+                R.drawable.tab_conversations,
+                size = 18.dp,
+                contentDescription = stringResource(R.string.notes_continue_chat),
+              )
+            }
+            XopcHeaderIconButton(
+              onClick = { moreOpen = true },
+              enabled = activeDetail.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
+              modifier = Modifier.testTag("note-detail-more"),
+            ) {
+              ActionIcon(
+                R.drawable.action_more_horizontal,
+                size = XopcDesignTokens.IconHeader,
+                contentDescription = stringResource(R.string.notes_more),
+              )
             }
           }
         } else {
@@ -577,9 +743,25 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         if (file.kind == "directory") { fileSpaceId = file.spaceId; filePath = file.relativePath; fileSearch = "" }
         else selectedFile = file
       }, Modifier.weight(1f), search = fileSearch, onSearchChange = { fileSearch = it })
-    else if (editorOpen) NoteDraftContent(state, onDraftChange, onSaveDraft,
-      Modifier.weight(1f), onResolveConflict, onAddAttachment = { attachmentSheetOpen = true },
-      attachmentBusy = attachmentBusy, attachmentError = attachmentError)
+    else if (editorOpen) NoteDraftContent(
+      state = state,
+      onChange = onDraftChange,
+      onSave = onSaveDraft,
+      modifier = Modifier.weight(1f),
+      onResolveConflict = onResolveConflict,
+      onAddAttachment = {
+        onInsertBlockChange(editorController.activeBlockIndex)
+        attachmentSheetOpen = true
+      },
+      attachmentBusy = attachmentBusy,
+      attachmentError = attachmentError,
+      controller = editorController,
+      initialFocusBlock = initialEditorFocusBlock,
+      attachments = activeDetail?.attachments.orEmpty(),
+      onLoadAttachment = onLoadAttachment,
+      onPreviewAttachment = { previewAttachment = it },
+      onDismissEditing = closeEditor,
+    )
     else if (selectedId == null) {
       val effectiveBottomInset = if (isNotesRoot) bottomChromeInset else 0.dp
       Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -598,6 +780,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
               onOpenDraft(id)
               onNavigateRoute(MobileRoute.NoteEditor(noteId = id))
             } else {
+              initialEditorFocusBlock = 0
               editorOpen = true; onOpenDraft(id)
             }
           }, searchOpen = searchOpen,
@@ -640,6 +823,7 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
                 onNew()
                 onNavigateRoute(MobileRoute.NoteEditor())
               } else {
+                initialEditorFocusBlock = 0
                 editorOpen = true; onNew()
               }
             },
@@ -657,82 +841,56 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
       }
     } else if (discussion != null && voiceNotes != null && voiceScope != null) {
       val note = requireNotNull(discussion)
-      VoiceNoteResult(note, { file -> voiceNotes.downloadAudio(voiceScope, note, file) }, onRetry = {
-        if (!voiceBusy) scope.launch {
-          voiceBusy = true
-          voiceError = false
-          try {
-            if (note.canRetry) {
-              val updated = voiceNotes.retry(voiceScope, note)
-              discussion = updated
-              if (openedVoice?.noteId == updated.noteId) openedVoice = updated
-            }
-            voiceRevision++
-          } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-          catch (_: Exception) { voiceError = true }
-          finally { voiceBusy = false }
-        }
-      }, busy = voiceBusy, retryError = voiceError, modifier = Modifier.weight(1f),
-        note = state.detail?.takeIf { it.id == note.noteId })
-      state.detail?.takeIf { it.id == note.noteId }?.let { saved ->
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-          verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = { moreOpen = true }, modifier = Modifier.testTag("note-detail-more")) {
-            Icon(painterResource(R.drawable.action_more_horizontal), stringResource(R.string.notes_more))
+      VoiceNoteResult(
+        detail = note,
+        loadAudio = { file -> voiceNotes.downloadAudio(voiceScope, note, file) },
+        onRetry = {
+          if (!voiceBusy) scope.launch {
+            voiceBusy = true
+            voiceError = false
+            try {
+              if (note.canRetry) {
+                val updated = voiceNotes.retry(voiceScope, note)
+                discussion = updated
+                if (openedVoice?.noteId == updated.noteId) openedVoice = updated
+              }
+              voiceRevision++
+            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+            catch (_: Exception) { voiceError = true }
+            finally { voiceBusy = false }
           }
-          FilledTonalButton(onClick = { editorOpen = true; onEditNote() },
-            enabled = saved.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
-            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.primary),
-            modifier = Modifier.testTag("note-detail-edit")) {
-            Text(stringResource(R.string.notes_edit))
-          }
-        }
-      }
+        },
+        busy = voiceBusy,
+        retryError = voiceError,
+        modifier = Modifier.weight(1f),
+        note = state.detail?.takeIf { it.id == note.noteId },
+        canEdit = canEditDetail,
+        onEditNote = ::enterEditing,
+        onToggleTask = onToggleTask,
+        onOpenLink = ::openNoteLink,
+        noteReader = detailReader,
+      )
     } else if (voiceId != null && voiceNotes != null && !voiceLookupDone) {
       if (voiceError) OutlinedButton(onClick = { voiceError = false; voiceRevision++ },
         modifier = Modifier.testTag("voice-note-detail-retry")) { Text(stringResource(R.string.voice_note_load_error)) }
       else BrandLoadingPanel(modifier = Modifier.weight(1f))
-    } else NotesDetailContent(state, selectedId!!, { onOpen(selectedId!!) }, Modifier.weight(1f),
-      { editorOpen = true; onEditNote() }, { moreOpen = true }, {
-        historyTimestamp = null
-        historyOpen = true
-        onLoadHistory()
-      }, onAi = {
-        onEditNote()
-        aiInstruction = ""; aiPreview = null; aiError = false; aiOpen = true
+    } else NotesDetailContent(
+      state = state,
+      id = selectedId!!,
+      onRetry = { onOpen(selectedId!!) },
+      modifier = Modifier.weight(1f),
+      onEdit = ::enterEditing,
+      onToggleTask = onToggleTask,
+      onManageTags = {
+        tagsText = activeDetail?.tags?.joinToString(", ").orEmpty()
+        tagsOpen = true
       },
-      onContinueChat = {
-        if (!chatBusy) scope.launch {
-          chatBusy = true
-          runCatching { onContinueChat(selectedId!!) }.onSuccess(onOpenChat)
-            .onFailure { aiError = true }
-          chatBusy = false
-        }
-      }, chatBusy = chatBusy, onOpenLink = { link ->
-        val uri = Uri.parse(link)
-        when {
-          uri.scheme == "xopc-attachment" && uri.host == "notes" -> {
-            val parts = uri.pathSegments
-            if (parts.size == 2 && parts[0] == selectedId)
-              previewAttachment = state.detail?.attachments?.firstOrNull { it.id == parts[1] }
-          }
-          externalMessageLink(link) -> pendingExternalUrl = link
-          uri.scheme == "xopc" && uri.host == "workspace" && uri.path == "/file" -> {
-            val rawPath = uri.getQueryParameter("path").orEmpty()
-            val parts = rawPath.split('/')
-            if (!rawPath.startsWith('/') && !rawPath.endsWith('/') &&
-              parts.isNotEmpty() && parts.all { it.isNotBlank() && it != "." && it != ".." }) {
-              fileSpaceId = null
-              filePath = parts.dropLast(1).joinToString("/")
-              fileSearch = ""
-              selectedFile = null
-              fileBrowserOpen = true
-            }
-          }
-        }
-      }, onPreviewAttachment = { previewAttachment = it }, scroll = detailScroll)
+      onOpenLink = ::openNoteLink,
+      onLoadAttachment = onLoadAttachment,
+      onPreviewAttachment = { previewAttachment = it },
+      reader = detailReader,
+      scroll = detailScroll,
+    )
     }
   }
   pendingExternalUrl?.let { url ->
@@ -874,25 +1032,56 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         color = MaterialTheme.colorScheme.error)
     }
   }
-  if (attachmentSheetOpen) XopcBottomSheet(XopcSheetPreset.Compact, onDismissRequest = { attachmentSheetOpen = false },
+  if (attachmentSheetOpen) XopcBottomSheet(XopcSheetPreset.Medium, onDismissRequest = { attachmentSheetOpen = false },
     modifier = Modifier.testTag("note-attachment-sheet")) {
-    XopcSheetHeader(title = stringResource(R.string.notes_add_attachment), onClose = { attachmentSheetOpen = false })
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+    val canAttachMedia = !attachmentBusy && !state.draftSaving &&
+      state.draft?.let { it.title.isNotBlank() || it.markdown.isNotBlank() } == true
+    XopcSheetHeader(title = stringResource(R.string.notes_insert_title), onClose = { attachmentSheetOpen = false })
+    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+      .padding(horizontal = 20.dp, vertical = 4.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
       NoteSheetActionRow(R.drawable.action_photo, stringResource(R.string.assistant_action_photos),
-        tag = "note-attachment-photo") {
+        enabled = canAttachMedia, tag = "note-attachment-photo") {
+        onInsertBlockChange(editorController.activeBlockIndex)
         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
       }
       NoteSheetActionRow(R.drawable.action_folder, stringResource(R.string.assistant_action_local_files),
-        tag = "note-attachment-file") {
+        enabled = canAttachMedia, tag = "note-attachment-file") {
+        onInsertBlockChange(editorController.activeBlockIndex)
         filePicker.launch(arrayOf("*/*"))
       }
       NoteSheetActionRow(R.drawable.action_microphone, stringResource(R.string.notes_create_voice),
-        tag = "note-attachment-voice") {
+        enabled = canAttachMedia, tag = "note-attachment-voice") {
         attachmentSheetOpen = false
+        onInsertBlockChange(editorController.activeBlockIndex)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
           PackageManager.PERMISSION_GRANTED) noteVoice.start()
         else noteVoicePermission.launch(Manifest.permission.RECORD_AUDIO)
+      }
+      NoteSheetActionRow(R.drawable.action_task_list, stringResource(R.string.notes_insert_table),
+        tag = "note-insert-table") {
+        attachmentSheetOpen = false
+        editorController.dispatchInsert("table")
+      }
+      NoteSheetActionRow(R.drawable.action_lightbulb, stringResource(R.string.notes_insert_callout),
+        tag = "note-insert-callout") {
+        attachmentSheetOpen = false
+        editorController.dispatchInsert("callout")
+      }
+      NoteSheetActionRow(R.drawable.action_code, stringResource(R.string.notes_insert_code),
+        tag = "note-insert-code") {
+        attachmentSheetOpen = false
+        editorController.dispatchInsert("code")
+      }
+      NoteSheetActionRow(R.drawable.action_link, stringResource(R.string.notes_insert_link),
+        tag = "note-insert-link") {
+        attachmentSheetOpen = false
+        editorController.dispatchInsert("link")
+      }
+      NoteSheetActionRow(R.drawable.action_more_horizontal, stringResource(R.string.notes_insert_divider),
+        tag = "note-insert-divider") {
+        attachmentSheetOpen = false
+        editorController.dispatchInsert("divider")
       }
     }
   }
@@ -1016,11 +1205,24 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
     confirmTag = "note-confirm-delete",
     cancelTag = "note-cancel-delete",
   )
-  if (moreOpen && detail != null) XopcBottomSheet(XopcSheetPreset.Compact, onDismissRequest = { moreOpen = false },
+  if (moreOpen && detail != null) XopcBottomSheet(XopcSheetPreset.Medium, onDismissRequest = { moreOpen = false },
     modifier = Modifier.testTag("note-more-sheet")) {
     XopcSheetHeader(title = stringResource(R.string.notes_more), onClose = { moreOpen = false })
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+      .padding(horizontal = 20.dp, vertical = 4.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      NoteSheetActionRow(R.drawable.action_lightbulb, stringResource(R.string.notes_ai_edit),
+        enabled = detail.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
+        tag = "note-detail-ai") {
+        moreOpen = false
+        openAiEdit()
+      }
+      NoteSheetActionRow(R.drawable.action_clock, stringResource(R.string.notes_history),
+        enabled = !state.metadataBusy && !state.deleteBusy,
+        tag = "note-detail-history") {
+        moreOpen = false
+        openHistorySheet()
+      }
       NoteSheetActionRow(R.drawable.action_pin,
         stringResource(if (detail.pinned) R.string.notes_unpin else R.string.notes_pin),
         enabled = !state.metadataBusy, tag = "note-toggle-pin") {
@@ -1033,11 +1235,6 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         moreOpen = false
         tagsOpen = true
       }
-      if (detail.status != "archived") NoteSheetActionRow(R.drawable.action_folder,
-        stringResource(R.string.notes_archive), enabled = !state.metadataBusy, tag = "note-archive") {
-        moreOpen = false
-        onMetadataChange(NoteMetadataPatch(status = "archived"))
-      }
       NoteSheetActionRow(R.drawable.message_share, stringResource(R.string.notes_share),
         enabled = !state.shareBusy && !state.metadataBusy && !state.deleteBusy &&
           !state.draftSaving && state.draft?.takeIf {
@@ -1046,6 +1243,11 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
         tag = "note-share") {
         moreOpen = false
         onShareNote()
+      }
+      if (detail.status != "archived") NoteSheetActionRow(R.drawable.action_folder,
+        stringResource(R.string.notes_archive), enabled = !state.metadataBusy, tag = "note-archive") {
+        moreOpen = false
+        onMetadataChange(NoteMetadataPatch(status = "archived"))
       }
       NoteSheetActionRow(R.drawable.action_delete, stringResource(R.string.notes_delete),
         enabled = !state.deleteBusy && !state.metadataBusy, destructive = true, tag = "note-delete") {
@@ -1115,208 +1317,141 @@ internal fun NotesScreen(state: NotesUiState, insets: PaddingValues,
 }
 
 @Composable
-internal fun NoteDraftContent(state: NotesUiState, onChange: (String, String) -> Unit,
-  onSave: () -> Unit, modifier: Modifier = Modifier,
-  onResolveConflict: (Boolean) -> Unit = {}, onAddAttachment: () -> Unit = {},
-  attachmentBusy: Boolean = false, attachmentError: Boolean = false) {
+internal fun NoteDraftContent(
+  state: NotesUiState,
+  onChange: (String, String) -> Unit,
+  onSave: () -> Unit,
+  modifier: Modifier = Modifier,
+  onResolveConflict: (Boolean) -> Unit = {},
+  onAddAttachment: () -> Unit = {},
+  attachmentBusy: Boolean = false,
+  attachmentError: Boolean = false,
+  controller: NoteRichEditorController = remember { NoteRichEditorController() },
+  initialFocusBlock: Int = 0,
+  attachments: List<NoteAttachment> = emptyList(),
+  onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
+  onPreviewAttachment: (NoteAttachment) -> Unit = {},
+  onDismissEditing: () -> Unit = onSave,
+) {
   val draft = state.draft
-  val syntaxColor = MaterialTheme.colorScheme.onSurfaceVariant
-  val editFormatting = remember(syntaxColor) {
-    VisualTransformation { source ->
-      val formatted = buildAnnotatedString {
-        append(source)
-        NOTE_EDITOR_HEADING.findAll(source.text).forEach { match ->
-          val end = match.range.last + 1
-          val titleStart = source.text.indexOf(' ', match.range.first + match.value.indexOf('#')) + 1
-          addStyle(SpanStyle(fontWeight = FontWeight.Bold), titleStart, end)
-          addStyle(SpanStyle(color = syntaxColor), match.range.first, titleStart)
-        }
-        NOTE_INLINE_EMPHASIS.findAll(source.text).forEach { match ->
-          val text = match.groups[2] ?: match.groups[3] ?: return@forEach
-          val end = text.range.last + 1
-          addStyle(if (match.groups[2] != null) SpanStyle(fontWeight = FontWeight.Bold)
-            else SpanStyle(fontStyle = FontStyle.Italic), text.range.first, end)
-          addStyle(SpanStyle(color = syntaxColor), match.range.first, text.range.first)
-          addStyle(SpanStyle(color = syntaxColor), end, match.range.last + 1)
-        }
-      }
-      TransformedText(formatted, OffsetMapping.Identity)
-    }
-  }
-  var bodyValue by remember(draft?.id) { mutableStateOf(TextFieldValue(draft?.markdown.orEmpty())) }
-  var preview by remember(draft?.id) { mutableStateOf(false) }
-  var undo by remember(draft?.id) { mutableStateOf<List<String>>(emptyList()) }
-  var redo by remember(draft?.id) { mutableStateOf<List<String>>(emptyList()) }
-  if (draft != null && bodyValue.text != draft.markdown) {
-    bodyValue = bodyValue.copy(text = draft.markdown,
-      selection = TextRange(bodyValue.selection.start.coerceAtMost(draft.markdown.length)))
-  }
-  fun updateBody(value: TextFieldValue, recordHistory: Boolean = true) {
-    val current = draft ?: return
-    if (value.text != current.markdown) {
-      if (recordHistory) { undo = (undo + current.markdown).takeLast(100); redo = emptyList() }
-      onChange(current.title, value.text)
-    }
-    bodyValue = value
-  }
-  fun insertMarkdown(prefix: String, suffix: String = "") {
-    val start = bodyValue.selection.min
-    val end = bodyValue.selection.max
-    val selected = bodyValue.text.substring(start, end)
-    val replacement = prefix + selected + suffix
-    val text = bodyValue.text.replaceRange(start, end, replacement)
-    val caret = if (selected.isEmpty()) start + prefix.length else start + replacement.length
-    updateBody(TextFieldValue(text, TextRange(caret)))
-  }
-  fun formatLine(prefix: String) {
-    val selection = bodyValue.selection
-    val start = bodyValue.text.lastIndexOf('\n', selection.min - 1) + 1
-    val existing = NOTE_LINE_PREFIX.find(bodyValue.text.substring(start))?.value.orEmpty()
-    val replacement = if (existing == prefix) "" else prefix
-    val text = bodyValue.text.replaceRange(start, start + existing.length, replacement)
-    val delta = replacement.length - existing.length
-    val selectionStart = maxOf(start + replacement.length, selection.start + delta)
-    val selectionEnd = maxOf(start + replacement.length, selection.end + delta)
-    updateBody(TextFieldValue(text, TextRange(selectionStart, selectionEnd)))
-  }
-  Column(modifier = modifier,
-    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
+  Column(modifier = modifier.fillMaxWidth()) {
     if (draft == null) {
-      if (state.draftError) Text(stringResource(R.string.notes_draft_error),
-        color = MaterialTheme.colorScheme.error)
-      else BrandLoadingPanel(modifier = Modifier.testTag("notes-draft-loading"))
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(top = headerTopPadding + 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        if (state.draftError) Text(
+          stringResource(R.string.notes_draft_error),
+          color = MaterialTheme.colorScheme.error,
+        )
+        else BrandLoadingPanel(modifier = Modifier.testTag("notes-draft-loading"))
+      }
       return@Column
     }
-    val titleHint = stringResource(R.string.notes_title)
-    BasicTextField(draft.title, { onChange(it, draft.markdown) },
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("notes-draft-title"),
-      textStyle = MaterialTheme.typography.headlineSmall.copy(
-        color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold),
-      singleLine = true, enabled = !(state.draftSaving && state.draftConflict != null),
-      decorationBox = { inner -> Box {
-        if (draft.title.isEmpty()) Text(titleHint,
-          style = MaterialTheme.typography.headlineSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        inner()
-      } })
-    Surface(shape = themedCorners(12), color = MaterialTheme.colorScheme.surfaceContainerLow,
-      modifier = Modifier.fillMaxWidth()) {
-      Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-        val blocked = state.draftSaving && state.draftConflict != null
-        val tool = Modifier.height(36.dp)
-        TextButton(onClick = { preview = !preview }, contentPadding = PaddingValues(horizontal = 10.dp),
-          modifier = tool.testTag("notes-preview-toggle")) {
-          Text(stringResource(if (preview) R.string.notes_edit else R.string.notes_preview),
-            style = MaterialTheme.typography.labelLarge)
-        }
-        if (!preview) {
-          TextButton(onClick = {
-            if (undo.isNotEmpty()) {
-              val previous = undo.last(); undo = undo.dropLast(1)
-              redo = (redo + bodyValue.text).takeLast(100)
-              updateBody(TextFieldValue(previous, TextRange(previous.length)), false)
-            }
-          }, enabled = !blocked && undo.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = tool.testTag("notes-undo")) { Text("↶") }
-          TextButton(onClick = {
-            if (redo.isNotEmpty()) {
-              val next = redo.last(); redo = redo.dropLast(1)
-              undo = (undo + bodyValue.text).takeLast(100)
-              updateBody(TextFieldValue(next, TextRange(next.length)), false)
-            }
-          }, enabled = !blocked && redo.isNotEmpty(), contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = tool.testTag("notes-redo")) { Text("↷") }
-          listOf("B" to "**", "I" to "*").forEach { (label, marker) ->
-            TextButton(onClick = { insertMarkdown(marker, marker) }, enabled = !blocked,
-              contentPadding = PaddingValues(horizontal = 8.dp),
-              modifier = tool.testTag("notes-format-${label.lowercase()}")) {
-              Text(label, fontWeight = FontWeight.SemiBold)
-            }
-          }
-          (1..3).forEach { level ->
-            TextButton(onClick = { formatLine("#".repeat(level) + " ") }, enabled = !blocked,
-              contentPadding = PaddingValues(horizontal = 8.dp),
-              modifier = tool.testTag("notes-heading-$level")) { Text("H$level") }
-          }
-          listOf("•" to "- ", "1." to "1. ", "☐" to "- [ ] ", "❝" to "> ").forEach { (label, prefix) ->
-            TextButton(onClick = { formatLine(prefix) }, enabled = !blocked,
-              contentPadding = PaddingValues(horizontal = 8.dp), modifier = tool) { Text(label) }
-          }
-          listOf("</>" to "`code`", "🔗" to "[link](https://)", "—" to "\n---\n").forEach { (label, value) ->
-            TextButton(onClick = { insertMarkdown(value) }, enabled = !blocked,
-              contentPadding = PaddingValues(horizontal = 8.dp), modifier = tool) { Text(label) }
-          }
-        }
-      }
+    LaunchedEffect(draft.id) {
+      controller.resetHistoryState()
     }
-    if (preview) Column(modifier = Modifier.fillMaxWidth().weight(1f)
-      .verticalScroll(rememberScrollState())
-      .testTag("notes-draft-preview")) {
-      MarkdownContent(bodyValue.text)
-    } else BasicTextField(bodyValue, { updateBody(it) },
-      visualTransformation = editFormatting,
-      modifier = Modifier.fillMaxWidth().weight(1f).testTag("notes-draft-body")
-        .padding(horizontal = 2.dp, vertical = 8.dp),
-      textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-      cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-      enabled = !(state.draftSaving && state.draftConflict != null),
-      decorationBox = { inner -> Box {
-        if (bodyValue.text.isEmpty()) Text(stringResource(R.string.notes_body),
-          style = MaterialTheme.typography.bodyLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        inner()
-      } })
-    if (state.draftError) Text(stringResource(R.string.notes_draft_error),
-      color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("notes-draft-error"))
-    if (attachmentError) Text(stringResource(R.string.notes_attachment_error),
-      color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("note-attachment-error"))
-    if (state.draftLimitReached) Text(stringResource(R.string.notes_draft_limit),
-      color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("notes-draft-limit"))
     val conflict = state.draftConflict?.takeIf { it.id == draft.id }
-    if (conflict != null) {
-      Card(modifier = Modifier.fillMaxWidth().testTag("notes-conflict")) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(stringResource(R.string.notes_conflict_title),
-            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-          Text(stringResource(R.string.notes_conflict_help))
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onResolveConflict(false) }, enabled = !state.draftSaving,
-              modifier = Modifier.testTag("notes-use-remote")) {
-              Text(stringResource(R.string.notes_use_remote))
+    val enabled = !(state.draftSaving && conflict != null)
+    val titleHint = stringResource(R.string.notes_title)
+    key(draft.id) {
+      NoteRichEditor(
+        markdown = draft.markdown,
+        onMarkdownChange = { nextMarkdown -> onChange(draft.title, nextMarkdown) },
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = 8.dp),
+        noteId = draft.id,
+        attachments = attachments,
+        enabled = enabled,
+        initialFocusBlock = initialFocusBlock,
+        controller = controller,
+        onOpenInsert = onAddAttachment,
+        onDismissEditing = onDismissEditing,
+        onLoadAttachment = onLoadAttachment,
+        onPreviewAttachment = onPreviewAttachment,
+        headerContent = {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(top = headerTopPadding + 6.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            if (conflict != null) {
+              Surface(
+                shape = themedCorners(14),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().testTag("notes-conflict"),
+              ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text(
+                    stringResource(R.string.notes_conflict_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                  Text(
+                    stringResource(R.string.notes_conflict_help),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                      onClick = { onResolveConflict(false) },
+                      enabled = !state.draftSaving,
+                      modifier = Modifier.testTag("notes-use-remote"),
+                    ) {
+                      Text(stringResource(R.string.notes_use_remote))
+                    }
+                    Button(
+                      onClick = { onResolveConflict(true) },
+                      enabled = !state.draftSaving,
+                      modifier = Modifier.testTag("notes-keep-local"),
+                    ) {
+                      Text(stringResource(R.string.notes_keep_local))
+                    }
+                  }
+                }
+              }
             }
-            Button(onClick = { onResolveConflict(true) }, enabled = !state.draftSaving,
-              modifier = Modifier.testTag("notes-keep-local")) {
-              Text(stringResource(R.string.notes_keep_local))
-            }
+            if (state.draftError) Text(
+              stringResource(R.string.notes_draft_error),
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.testTag("notes-draft-error"),
+            )
+            if (attachmentError) Text(
+              stringResource(R.string.notes_attachment_error),
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.testTag("note-attachment-error"),
+            )
+            if (state.draftLimitReached) Text(
+              stringResource(R.string.notes_draft_limit),
+              color = MaterialTheme.colorScheme.error,
+              modifier = Modifier.testTag("notes-draft-limit"),
+            )
+            if (attachmentBusy) BrandLoadingIndicator(modifier = Modifier.fillMaxWidth())
+            BasicTextField(
+              value = draft.title,
+              onValueChange = { onChange(it, draft.markdown) },
+              modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("notes-draft-title"),
+              textStyle = MaterialTheme.typography.headlineMedium.copy(
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+              ),
+              cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+              singleLine = true,
+              enabled = enabled,
+              decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth()) {
+                  if (draft.title.isEmpty()) Text(
+                    titleHint,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  inner()
+                }
+              },
+            )
           }
-        }
-      }
-    }
-    else Text(stringResource(when {
-      draft.version == state.draftSyncedVersion -> R.string.notes_synced
-      state.draftSaving -> R.string.notes_syncing
-      draft.version == state.draftSavedVersion -> R.string.notes_saved_locally
-      else -> R.string.notes_saving_locally
-    }),
-      style = MaterialTheme.typography.bodySmall)
-    Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      FilledTonalButton(onClick = onAddAttachment,
-        enabled = !attachmentBusy && !state.draftSaving &&
-          (draft.title.isNotBlank() || draft.markdown.isNotBlank()),
-        shape = CircleShape,
-        modifier = Modifier.weight(1f).height(46.dp).testTag("note-add-attachment")) {
-        Text(stringResource(R.string.notes_add_attachment), maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-      Button(onClick = onSave, enabled = conflict == null &&
-        (draft.title.isNotBlank() || draft.markdown.isNotBlank() ||
-          draft.version == state.draftSyncedVersion),
-        shape = CircleShape,
-        modifier = Modifier.weight(1f).height(46.dp).testTag("notes-draft-save"),
-        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary,
-          contentColor = MaterialTheme.colorScheme.onPrimary)) {
-        Text(stringResource(R.string.notes_save), maxLines = 1)
-      }
+        },
+      )
     }
   }
 }
@@ -1597,165 +1732,294 @@ private fun NoteCard(note: NoteSummary, onOpen: (String) -> Unit) {
 }
 
 @Composable
-internal fun NotesDetailContent(state: NotesUiState, id: String, onRetry: () -> Unit,
-  modifier: Modifier = Modifier, onEdit: () -> Unit = {}, onMore: () -> Unit = {},
-  onHistory: () -> Unit = {}, onAi: () -> Unit = {}, onContinueChat: () -> Unit = {},
-  chatBusy: Boolean = false, onOpenLink: (String) -> Unit = {},
-  onPreviewAttachment: (NoteAttachment) -> Unit = {}, scroll: ScrollState = rememberScrollState()) {
+internal fun NotesDetailContent(
+  state: NotesUiState,
+  id: String,
+  onRetry: () -> Unit,
+  modifier: Modifier = Modifier,
+  onEdit: (Int) -> Unit = {},
+  onToggleTask: ((Int, Boolean) -> Unit)? = null,
+  onManageTags: (() -> Unit)? = null,
+  onOpenLink: (String) -> Unit = {},
+  onLoadAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
+  onPreviewAttachment: (NoteAttachment) -> Unit = {},
+  reader: MarkdownNoteReadingState = remember(id) { MarkdownNoteReadingState() },
+  scroll: ScrollState = rememberScrollState(),
+) {
   val note = state.detail.takeIf { it?.id == id }
-  val reader = remember(id) { MarkdownNoteReadingState() }
-  var readerOpen by rememberSaveable(id) { mutableStateOf(false) }
-  if (readerOpen) NoteReadingDialog(reader, onDismiss = { readerOpen = false })
+  val canEdit = note != null && note.remoteVersion != null && !state.metadataBusy && !state.deleteBusy
   val headerTopPadding = LocalFloatingHeaderTopPadding.current
   Box(modifier = modifier.fillMaxWidth().testTag("note-detail")) {
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll)
-      .padding(top = headerTopPadding + 8.dp, bottom = 84.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .verticalScroll(scroll)
+        .padding(top = headerTopPadding + 8.dp, bottom = 36.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
       if (state.detailLoading && note == null) BrandLoadingPanel(
-        modifier = Modifier.testTag("note-detail-loading"))
-      if (state.detailError) OutlinedButton(onClick = onRetry,
-        modifier = Modifier.testTag("note-detail-retry")) {
+        modifier = Modifier.testTag("note-detail-loading"),
+      )
+      if (state.detailError) OutlinedButton(
+        onClick = onRetry,
+        modifier = Modifier.testTag("note-detail-retry"),
+      ) {
         Text(stringResource(R.string.progress_load_failed))
       }
-      if (state.metadataError) Text(stringResource(R.string.notes_metadata_error),
-        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("note-metadata-error"))
-      if (state.deleteError) Text(stringResource(R.string.notes_delete_error),
-        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("note-delete-error"))
+      if (state.metadataError) Text(
+        stringResource(R.string.notes_metadata_error),
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag("note-metadata-error"),
+      )
+      if (state.deleteError) Text(
+        stringResource(R.string.notes_delete_error),
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag("note-delete-error"),
+      )
       if (state.metadataBusy) BrandLoadingIndicator(
-        modifier = Modifier.fillMaxWidth().testTag("note-metadata-busy"))
+        modifier = Modifier.fillMaxWidth().testTag("note-metadata-busy"),
+      )
       if (state.deleteBusy) BrandLoadingIndicator(
-        modifier = Modifier.fillMaxWidth().testTag("note-delete-busy"))
-      if (note != null) NoteBody(note, onOpenLink, onPreviewAttachment, reader, { readerOpen = true })
-    }
-    if (note != null) {
-      Surface(
-        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-          .padding(bottom = 8.dp).testTag("note-detail-toolbar"),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-          horizontalArrangement = Arrangement.spacedBy(2.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          NoteDetailAction(R.drawable.action_new_chat, stringResource(R.string.notes_edit), onEdit,
-            note.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
-            emphasized = true, modifier = Modifier.weight(1f).testTag("note-detail-edit"))
-          NoteDetailAction(R.drawable.action_lightbulb, stringResource(R.string.notes_ai_edit), onAi,
-            note.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
-            modifier = Modifier.weight(1f).testTag("note-detail-ai"))
-          NoteDetailAction(R.drawable.action_refresh, stringResource(R.string.notes_history), onHistory,
-            !state.metadataBusy && !state.deleteBusy,
-            modifier = Modifier.weight(1f).testTag("note-detail-history"))
-          NoteDetailAction(R.drawable.tab_conversations, stringResource(R.string.notes_continue_chat), onContinueChat,
-            !chatBusy && !state.deleteBusy,
-            modifier = Modifier.weight(1f).testTag("note-detail-chat"))
-          NoteDetailAction(R.drawable.action_more_horizontal, stringResource(R.string.notes_more), onMore,
-            note.remoteVersion != null && !state.metadataBusy && !state.deleteBusy,
-            modifier = Modifier.weight(1f).testTag("note-detail-more"))
-        }
+        modifier = Modifier.fillMaxWidth().testTag("note-delete-busy"),
+      )
+      if (note != null) {
+        NoteBody(
+          note = note,
+          canEdit = canEdit,
+          onEdit = onEdit,
+          onToggleTask = onToggleTask,
+          onManageTags = onManageTags,
+          onOpenLink = onOpenLink,
+          onLoadAttachment = onLoadAttachment,
+          onPreviewAttachment = onPreviewAttachment,
+          reader = reader,
+        )
       }
     }
   }
 }
 
 @Composable
-private fun NoteDetailAction(iconRes: Int, label: String, onClick: () -> Unit,
-  enabled: Boolean, emphasized: Boolean = false, modifier: Modifier = Modifier) {
-  val tint = when {
-    !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = XopcDesignTokens.DisabledAlpha)
-    emphasized -> MaterialTheme.colorScheme.primary
-    else -> MaterialTheme.colorScheme.onSurface
-  }
-  Surface(
-    onClick = onClick,
-    enabled = enabled,
-    shape = CircleShape,
-    color = if (emphasized && enabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-      else androidx.compose.ui.graphics.Color.Transparent,
-    modifier = modifier.height(50.dp),
+private fun NoteBody(
+  note: NoteDetail,
+  canEdit: Boolean,
+  onEdit: (Int) -> Unit,
+  onToggleTask: ((Int, Boolean) -> Unit)?,
+  onManageTags: (() -> Unit)?,
+  onOpenLink: (String) -> Unit,
+  onLoadAttachment: suspend (String, String) -> ByteArray,
+  onPreviewAttachment: (NoteAttachment) -> Unit,
+  reader: MarkdownNoteReadingState,
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(enabled = canEdit) { onEdit(0) }
+      .testTag("note-detail-edit"),
   ) {
-    Column(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-    ) {
-      ActionIcon(iconRes, size = 18.dp, color = tint)
+    Text(
+      text = note.title.ifBlank { stringResource(R.string.notes_untitled) },
+      style = MaterialTheme.typography.headlineMedium,
+      fontWeight = FontWeight.Bold,
+      modifier = Modifier.fillMaxWidth().testTag("note-detail-title"),
+    )
+  }
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = DateFormat.getDateTimeInstance().format(Date(note.updatedAt)),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.weight(1f),
+    )
+    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
       Text(
-        text = label,
-        fontSize = 10.5.sp,
-        lineHeight = 13.sp,
-        fontWeight = if (emphasized) FontWeight.Medium else FontWeight.Normal,
-        color = tint,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Ellipsis,
+        text = noteStatusLabel(note.status),
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }
+  if (note.tags.isNotEmpty() || (onManageTags != null && canEdit)) {
+    Row(
+      modifier = Modifier.horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      note.tags.forEach { tag ->
+        Surface(
+          onClick = { onManageTags?.invoke() },
+          enabled = onManageTags != null && canEdit,
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.primaryContainer,
+        ) {
+          Text(
+            text = "#$tag",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+      if (onManageTags != null && canEdit) {
+        Surface(
+          onClick = onManageTags,
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          modifier = Modifier.testTag("note-inline-add-tag"),
+        ) {
+          Text(
+            text = stringResource(R.string.notes_add_tag),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+    }
+  }
+  val unreferencedAttachments = remember(note.id, note.markdown, note.attachments) {
+    note.attachments.filter { attachment ->
+      val target = "xopc-attachment://notes/${note.id}/${attachment.id}"
+      !note.markdown.contains(target)
+    }
+  }
+  if (note.markdown.isNotEmpty()) {
+    MarkdownContent(
+      markdown = note.markdown,
+      modifier = Modifier.fillMaxWidth().testTag("note-detail-body"),
+      selectable = false,
+      onOpenLink = onOpenLink,
+      renderImage = { destination, rawAlt ->
+        NoteReadingInlineImage(
+          note = note,
+          destination = destination,
+          rawAlt = rawAlt,
+          onLoadAttachment = onLoadAttachment,
+          onPreviewAttachment = onPreviewAttachment,
+        )
+      },
+      noteReader = reader,
+      onToggleTask = if (canEdit) onToggleTask else null,
+      collapsibleHeadings = true,
+      onBlockTap = if (canEdit) onEdit else null,
+    )
+  } else {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 160.dp)
+        .clickable(enabled = canEdit) { onEdit(0) }
+        .padding(vertical = 8.dp)
+        .testTag("note-detail-body"),
+    ) {
+      Text(
+        text = stringResource(R.string.notes_empty_body),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+  if (unreferencedAttachments.isNotEmpty()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .testTag("note-attachments"),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      unreferencedAttachments.forEach { attachment ->
+        Surface(
+          onClick = { onPreviewAttachment(attachment) },
+          shape = themedCorners(12),
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          modifier = Modifier.testTag("note-attachment-${attachment.id}"),
+        ) {
+          Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            ActionIcon(
+              if (attachment.type == "audio") R.drawable.action_microphone else R.drawable.action_link,
+              size = 15.dp,
+              color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+              attachment.fileName,
+              style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
 }
 
 @Composable
-private fun NoteBody(note: NoteDetail, onOpenLink: (String) -> Unit,
-  onPreviewAttachment: (NoteAttachment) -> Unit, reader: MarkdownNoteReadingState,
-  onReadingTools: () -> Unit) {
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.Top) {
-    Text(note.title.ifBlank { stringResource(R.string.notes_untitled) },
-      style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-      modifier = Modifier.weight(1f).testTag("note-detail-title"))
-    if (reader.entries.isNotEmpty()) {
-      Surface(onClick = onReadingTools, shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.size(40.dp).testTag("note-reading-tools")) {
-        Box(contentAlignment = Alignment.Center) {
-          ActionIcon(R.drawable.action_search, size = 18.dp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            contentDescription = stringResource(R.string.notes_reading_tools))
+private fun NoteReadingInlineImage(
+  note: NoteDetail,
+  destination: String,
+  rawAlt: String,
+  onLoadAttachment: suspend (String, String) -> ByteArray,
+  onPreviewAttachment: (NoteAttachment) -> Unit,
+) {
+  val compact = rawAlt.endsWith("|thumb")
+  val alt = if (compact) rawAlt.dropLast(6) else rawAlt
+  val attachmentId = remember(destination) { noteAttachmentIdFromUri(destination) }
+  val attachment = remember(note.attachments, attachmentId) {
+    note.attachments.firstOrNull { it.id == attachmentId }
+  }
+  val decoded by produceState<android.graphics.Bitmap?>(null, note.id, attachmentId) {
+    if (attachmentId.isNotBlank()) {
+      value = runCatching {
+        val bytes = onLoadAttachment(note.id, attachmentId)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+          decodeChatThumbnail(bytes, 1200)
         }
+      }.getOrNull()
+    }
+  }
+  val widthModifier = if (compact) Modifier.width(168.dp) else Modifier.fillMaxWidth()
+  Box(
+    modifier = widthModifier
+      .clip(themedCorners(14))
+      .background(MaterialTheme.colorScheme.surfaceContainerLow)
+      .clickable(enabled = attachment != null) { attachment?.let(onPreviewAttachment) },
+  ) {
+    val bitmap = decoded
+    if (bitmap != null) {
+      Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = alt,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 100.dp, max = if (compact) 140.dp else 280.dp),
+      )
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        ActionIcon(R.drawable.action_photo, size = 18.dp, color = MaterialTheme.colorScheme.primary)
+        Text(
+          text = alt.ifBlank { attachment?.fileName ?: "image" },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
     }
   }
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically) {
-    Text(DateFormat.getDateTimeInstance().format(Date(note.updatedAt)),
-      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.weight(1f))
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-      Text(noteStatusLabel(note.status), Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-  }
-  if (note.tags.isNotEmpty()) Row(modifier = Modifier.horizontalScroll(rememberScrollState()),
-    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-    note.tags.forEach { tag ->
-      Text("#$tag", style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer,
-          CircleShape).padding(horizontal = 10.dp, vertical = 5.dp))
-    }
-  }
-  if (note.attachments.isNotEmpty()) Row(modifier = Modifier.fillMaxWidth()
-    .horizontalScroll(rememberScrollState()).testTag("note-attachments"),
-    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    note.attachments.forEach { attachment ->
-      Surface(onClick = { onPreviewAttachment(attachment) }, shape = themedCorners(12),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.testTag("note-attachment-${attachment.id}")) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-          ActionIcon(R.drawable.action_link, size = 15.dp, color = MaterialTheme.colorScheme.primary)
-          Text(attachment.fileName, style = MaterialTheme.typography.labelLarge,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-      }
-    }
-  }
-  if (note.markdown.isNotEmpty()) MarkdownContent(note.markdown,
-    modifier = Modifier.fillMaxWidth().testTag("note-detail-body"), onOpenLink = onOpenLink, noteReader = reader)
-  else Text(stringResource(R.string.notes_empty_body),
-    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.testTag("note-detail-body"))
 }
 
 @Composable

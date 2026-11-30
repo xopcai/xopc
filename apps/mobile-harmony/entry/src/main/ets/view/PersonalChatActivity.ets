@@ -69,7 +69,19 @@ export struct XopcPersonalChatActivity {
   @Builder taskRow($$: XopcPersonalChatWorkSlide) {
     Button({ type: ButtonType.Normal }) {
       Text($$.task.title).fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
+        .maxLines(1)
+        .textOverflow({ overflow: this.reduceMotion ? TextOverflow.Ellipsis : TextOverflow.MARQUEE })
+        .marqueeOptions({
+          start: this.activePage && !this.reduceMotion
+            && (this.model.working.length === 1 || this.model.working[this.taskIndex]?.id === $$.task.id),
+          fromStart: true,
+          step: 4,
+          loop: -1,
+          delay: 1200,
+          fadeout: true,
+          marqueeStartPolicy: MarqueeStartPolicy.DEFAULT,
+        })
+        .textAlign(TextAlign.Center)
         .width('100%').padding({ left: 10, right: 10 })
     }.id('chat-personal-work-' + $$.task.id).width('100%').height(PERSONAL_WORK_PILL_HEIGHT).padding(0)
       .backgroundColor(Color.Transparent)

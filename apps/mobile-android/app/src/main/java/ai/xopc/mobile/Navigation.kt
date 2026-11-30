@@ -156,6 +156,8 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onAttachNoteFile = gateway::attachNoteFile,
             onAttachNoteVoice = gateway::attachNoteVoice,
             onLoadNoteAttachment = gateway::noteAttachmentBytes,
+            onToggleNoteTask = gateway::toggleNoteTask,
+            onNoteInsertBlockChange = gateway::setNoteInsertAfterBlockIndex,
             onLoadShares = gateway::loadShares,
             onCloseShares = gateway::closeShareCenter,
             onRevokeShare = gateway::revokeShare,

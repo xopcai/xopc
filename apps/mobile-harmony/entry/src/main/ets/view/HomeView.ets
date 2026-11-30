@@ -1446,6 +1446,7 @@ struct XopcWorkbenchView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local layout: XopcLayoutState = layoutState;
   @Local selectedIndex: number = 0;
+  @Local taskSearchOpen: boolean = false;
   @Local projectSearchOpen: boolean = false;
   @Local refreshRevision: number = 0;
   @Local progressScrollTopRevision: number = 0;
@@ -1454,6 +1455,11 @@ struct XopcWorkbenchView {
 
   aboutToAppear(): void {
     this.onBackHandler((): boolean => {
+      if (this.selectedIndex === 1 && this.taskSearchOpen) {
+        this.taskSearchOpen = false;
+        this.getUIContext().getFocusController().clearFocus();
+        return true;
+      }
       if (this.selectedIndex === 2 && this.projectSearchOpen) {
         this.projectSearchOpen = false;
         this.getUIContext().getFocusController().clearFocus();
@@ -1481,7 +1487,8 @@ struct XopcWorkbenchView {
   @Monitor('resetRevision')
   onResetRequest(): void {
     if (this.resetRevision <= 0) return;
-    if (this.projectSearchOpen) {
+    if (this.taskSearchOpen || this.projectSearchOpen) {
+      this.taskSearchOpen = false;
       this.projectSearchOpen = false;
       this.getUIContext().getFocusController().clearFocus();
     }
@@ -1497,9 +1504,14 @@ struct XopcWorkbenchView {
     this.pager.changeIndex(index, xopcPagerAnimated(this.layout.reduceMotion, index - this.selectedIndex));
   }
 
-  private toggleProjectSearch(): void {
-    this.projectSearchOpen = !this.projectSearchOpen;
-    if (!this.projectSearchOpen) this.getUIContext().getFocusController().clearFocus();
+  private toggleWorkbenchSearch(): void {
+    if (this.selectedIndex === 1) {
+      this.taskSearchOpen = !this.taskSearchOpen;
+      if (!this.taskSearchOpen) this.getUIContext().getFocusController().clearFocus();
+    } else if (this.selectedIndex === 2) {
+      this.projectSearchOpen = !this.projectSearchOpen;
+      if (!this.projectSearchOpen) this.getUIContext().getFocusController().clearFocus();
+    }
   }
 
   build() {
@@ -1519,6 +1531,7 @@ struct XopcWorkbenchView {
             heading: $r('app.string.tasks'),
             embeddedInWorkbench: true,
             workbenchRefresh: this.refreshRevision,
+            workbenchSearchOpen: this.taskSearchOpen,
             bottomChromeInset: this.bottomChromeInset,
             onNavigate: this.onNavigate,
           })
@@ -1550,9 +1563,10 @@ struct XopcWorkbenchView {
         drawerVisible: true,
         drawerId: 'workbench-header-sidebar',
         onOpenDrawer: (): void => { this.onOpenSidebar(); },
-        searchId: this.selectedIndex === 2 ? 'projects-open-search' : '',
-        searchOpen: this.projectSearchOpen,
-        onSearch: (): void => { this.toggleProjectSearch(); },
+        searchId: this.selectedIndex === 1 ? 'tasks-open-search' : this.selectedIndex === 2 ? 'projects-open-search' : '',
+        searchOpen: this.selectedIndex === 1 ? this.taskSearchOpen : this.projectSearchOpen,
+        searchLabel: this.selectedIndex === 1 ? $r('app.string.search_tasks') : this.selectedIndex === 2 ? $r('app.string.sessions_search_projects') : $r('app.string.search'),
+        onSearch: (): void => { this.toggleWorkbenchSearch(); },
         actionLabel: this.selectedIndex === 0 ? '' : this.selectedIndex === 1 ? $r('app.string.new_task') : $r('app.string.new_project'),
         actionIcon: $r('sys.symbol.plus'),
         onAction: (): void => {

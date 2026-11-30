@@ -1753,6 +1753,54 @@ class GatewayViewModel internal constructor(application: Application, private va
     return Triple(name, mimeType, rawBytes)
   }
 
+  @Volatile private var noteInsertAfterBlockIndex: Int = -1
+
+  fun setNoteInsertAfterBlockIndex(index: Int) {
+    noteInsertAfterBlockIndex = index
+  }
+
+  fun toggleNoteTask(taskIndex: Int, checked: Boolean) {
+    val gatewayId = mutableState.value.profile?.gatewayId ?: return
+    val notes = mutableState.value.notes
+    val detail = notes.detail?.takeIf { it.id == notes.selectedId } ?: return
+    val revision = detail.remoteVersion ?: return
+    if (notes.draftSaving || notes.metadataBusy || notes.deleteBusy) return
+    val updated = toggleMarkdownTaskAtIndex(detail.markdown, taskIndex, checked)
+    if (updated == detail.markdown) return
+    val optimistic = detail.copy(markdown = updated)
+    val draft = NoteDraft(
+      id = detail.id,
+      title = detail.title,
+      markdown = updated,
+      mutationId = UUID.randomUUID().toString(),
+      version = (notes.draft?.takeIf { it.id == detail.id }?.version ?: 0) + 1,
+      baseRemoteVersion = revision,
+    )
+    mutableState.update { state ->
+      state.copy(notes = state.notes.copy(detail = optimistic, detailError = false))
+    }
+    viewModelScope.launch {
+      try {
+        val result = runInterruptible(Dispatchers.IO) { noteRepository.sync(draft) }
+        if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
+        mutableState.update { state ->
+          if (state.notes.selectedId != detail.id) state
+          else state.copy(notes = state.notes.copy(detail = result.note, detailError = false))
+        }
+        loadNotes()
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        if (mutableState.value.profile?.gatewayId == gatewayId) {
+          mutableState.update { state ->
+            if (state.notes.selectedId != detail.id) state
+            else state.copy(notes = state.notes.copy(detail = detail, detailError = true))
+          }
+        }
+      }
+    }
+  }
+
   suspend fun attachNoteFile(uri: Uri) {
     val (name, mime, bytes) = runInterruptible(Dispatchers.IO) { readProductFile(uri, optimizeImages = true) }
     attachNoteBytes(name, mime, bytes)
@@ -1816,8 +1864,12 @@ class GatewayViewModel internal constructor(application: Application, private va
     val target = "xopc-attachment://notes/${note.id}/${attachment.id}"
     val markdown = if (attachment.type == "image") "![$escaped]($target)"
       else "[$escaped]($target)"
-    changeNoteDraft(latest.draft.title, latest.draft.markdown.trimEnd() +
-      (if (latest.draft.markdown.isBlank()) "" else "\n\n") + markdown)
+    val updatedMarkdown = insertAttachmentMarkdownAtBlock(
+      latest.draft.markdown,
+      markdown,
+      noteInsertAfterBlockIndex,
+    )
+    changeNoteDraft(latest.draft.title, updatedMarkdown)
   }
 
   suspend fun noteAttachmentBytes(noteId: String, attachmentId: String): ByteArray =
@@ -4014,10 +4066,18 @@ class GatewayViewModel internal constructor(application: Application, private va
       chatSendMessageId = cached?.chatSendMessageId,
       referencePicker = ReferencePickerUiState(),
       contextPanel = ContextPanelUiState()) }
-    mutableState.update { it.copy(models = cached?.models.orEmpty(),
-      selectedModelId = cached?.selectedModelId.orEmpty(),
-      thinkingLevel = cached?.thinkingLevel ?: "off",
-      serviceTier = cached?.serviceTier ?: "default",
+    val summaryAgentId = mutableState.value.conversationSummary(id)?.agentId?.takeIf(String::isNotBlank)
+      ?: cached?.selectedAgentId?.takeIf(String::isNotBlank)
+    val cachedModel = if (cached?.selectedModelId.isNullOrBlank()) {
+      conversations.cachedModelSelection(id, summaryAgentId)
+    } else null
+    mutableState.update { it.copy(
+      models = cached?.models?.takeIf(List<ConversationModel>::isNotEmpty) ?: cachedModel?.models.orEmpty(),
+      selectedModelId = cached?.selectedModelId?.takeIf(String::isNotBlank) ?: cachedModel?.selectedId.orEmpty(),
+      thinkingLevel = cached?.thinkingLevel?.takeIf { _ -> !cached.selectedModelId.isBlank() }
+        ?: cachedModel?.thinkingLevel ?: "off",
+      serviceTier = cached?.serviceTier?.takeIf { _ -> !cached.selectedModelId.isBlank() }
+        ?: cachedModel?.serviceTier ?: "default",
       modelConfigVersion = cached?.modelConfigVersion,
       modelsLoading = false, modelSaving = false, modelError = false,
       agents = cached?.agents.orEmpty(), agentAvatars = cached?.agentAvatars.orEmpty(),

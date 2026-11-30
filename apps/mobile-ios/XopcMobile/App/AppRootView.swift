@@ -471,6 +471,7 @@ struct AppRootView: View {
             onOpenSidebar: { setSidebar(true) },
             onOpenProgress: { appState.switchTab(.workbench) },
             onOpenPersonalOverview: { appState.push(.personalOverview(allowsConversationSharing: $0), in: .ada) },
+            onOpenPersonalTask: { appState.openTaskChat(taskID: $0, in: .ada) },
             onConversationUnavailable: { _ in },
             onPersonalReadTargetChanged: { personalReadTarget = $0 },
             personalUnread: personalUnreadLoad.viewed == nil ? nil : unreadState.adaItem(using: configuration)?.asPersonalUnreadSnapshot,

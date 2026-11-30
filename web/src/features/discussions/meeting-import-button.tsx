@@ -12,7 +12,17 @@ import { deleteDiscussionDraft, saveDiscussionDraft } from './discussion-draft-s
 import type { DiscussionDraft } from './discussion-types';
 import { persistMeetingImport, uploadDraftRecording } from './recording-upload';
 
-export function MeetingImportButton({ projectId, compact = false }: { projectId?: string; compact?: boolean }) {
+export function MeetingImportButton({
+  projectId,
+  compact = false,
+  variant,
+}: {
+  projectId?: string;
+  compact?: boolean;
+  variant?: 'card' | 'button' | 'icon';
+}) {
+  const effectiveVariant = variant ?? (compact ? 'icon' : 'card');
+  const isIconOnly = effectiveVariant === 'icon';
   const zh = useLocaleStore(state => state.language) === 'zh';
   const navigate = useNavigate();
   const input = useRef<HTMLInputElement>(null);
@@ -64,7 +74,7 @@ export function MeetingImportButton({ projectId, compact = false }: { projectId?
   const label = zh ? '上传音频' : 'Upload audio';
   const status = verifying ? (zh ? '正在确认音频' : 'Verifying audio')
     : progress !== null ? (zh ? `上传中 ${progress}%` : `Uploading ${progress}%`) : label;
-  return <div className={compact ? 'relative inline-flex' : 'flex min-w-0 flex-col'}>
+  return <div className={effectiveVariant === 'card' ? 'flex min-w-0 flex-col' : 'relative inline-flex'}>
     <input ref={input} hidden type="file" accept="audio/mpeg,audio/mp4,audio/wav,audio/x-wav,audio/ogg,audio/webm,.mp3,.m4a,.wav,.ogg,.webm" onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = '';
@@ -78,14 +88,31 @@ export function MeetingImportButton({ projectId, compact = false }: { projectId?
       void upload();
     }} />
     <button ref={trigger} type="button" aria-label={status} title={label} disabled={progress !== null}
-      className={`inline-flex items-center gap-3 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 ${compact
-        ? 'size-11 shrink-0 justify-center rounded-lg text-fg-muted'
-        : 'min-h-20 flex-1 rounded-xl border border-edge bg-surface-panel p-4 text-sm font-semibold text-fg'}`}
+      className={`inline-flex items-center text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60 ${
+        isIconOnly
+          ? 'size-11 shrink-0 justify-center rounded-lg text-fg-muted'
+          : effectiveVariant === 'button'
+            ? 'h-9 shrink-0 justify-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3.5 text-xs font-medium text-fg'
+            : 'min-h-20 flex-1 gap-3 rounded-xl border border-edge bg-surface-panel p-4 text-sm font-semibold text-fg'
+      }`}
       onClick={() => input.current?.click()}>
-      {progress !== null ? <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden /> : <Upload className={compact ? 'size-4' : 'size-5 shrink-0 text-fg-muted'} aria-hidden />}
-      {compact ? <span className="sr-only" role="status">{status}</span> : <span role="status">{status}</span>}
+      {progress !== null ? (
+        <Loader2 className={effectiveVariant === 'button' ? 'size-3.5 shrink-0 animate-spin' : 'size-4 shrink-0 animate-spin'} aria-hidden />
+      ) : (
+        <Upload
+          className={
+            isIconOnly
+              ? 'size-4'
+              : effectiveVariant === 'button'
+                ? 'size-3.5 shrink-0 text-fg-muted'
+                : 'size-5 shrink-0 text-fg-muted'
+          }
+          aria-hidden
+        />
+      )}
+      {isIconOnly ? <span className="sr-only" role="status">{status}</span> : <span role="status">{status}</span>}
     </button>
-    {error ? <div className={`rounded-lg border border-edge bg-surface-panel p-2 text-xs text-danger ${compact ? 'absolute right-0 top-full z-20 w-56 shadow-popover' : 'mt-2'}`}>
+    {error ? <div className={`rounded-lg border border-edge bg-surface-panel p-2 text-xs text-danger ${effectiveVariant === 'card' ? 'mt-2' : 'absolute right-0 top-full z-20 mt-1 w-56 shadow-popover'}`}>
       <span role="alert">{error}</span>
       {pending.current ? <Button variant="ghost" onClick={() => void upload()}>{zh ? '重试' : 'Retry'}</Button> : null}
     </div> : null}

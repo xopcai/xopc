@@ -3,7 +3,14 @@ import { XopcAgentConfig, XopcChatModel, XopcChatAgent, XopcModelServiceTier, Xo
 import { XopcLocalSession } from '../model/sessionCommand';
 import { XopcProject, XopcProjectList } from '../model/workspace';
 import { XopcChatRepository } from '../repository/chatRepository';
+import { chatModelCache, XopcCachedModelSelection } from '../service/chatModelCache';
 import { gatewaySession } from '../service/gatewaySession';
+import { XopcProfile } from '../model/gateway';
+
+interface XopcConfigLoadOutcome {
+  config?: XopcAgentConfig;
+  error?: Error;
+}
 
 @ObservedV2
 export class XopcChatOptionsViewModel {
@@ -35,6 +42,54 @@ export class XopcChatOptionsViewModel {
     if (!this.conversationId || this.timer !== -1) return;
     this.refreshPreparation(); this.timer = setInterval((): void => { this.refreshPreparation(); }, 15000);
   }
+  private currentProfile(): XopcProfile | undefined {
+    return typeof gatewaySession.currentProfile === 'function' ? gatewaySession.currentProfile() : undefined;
+  }
+  private applyCachedSelection(cached: XopcCachedModelSelection | undefined, forceReplace: boolean): void {
+    if (!cached) return;
+    if (forceReplace || !this.models.length) {
+      if (cached.models.length) this.models = cached.models;
+    }
+    if (forceReplace || !this.modelId.trim()) {
+      if (cached.modelId.trim()) this.modelId = cached.modelId.trim();
+    }
+    if (forceReplace || this.thinkingLevel === 'off') {
+      if (cached.thinkingLevel.trim()) this.thinkingLevel = cached.thinkingLevel.trim();
+    }
+    if (forceReplace || this.serviceTier === 'default') {
+      if (cached.serviceTier.trim()) this.serviceTier = cached.serviceTier.trim();
+    }
+  }
+  hydrateFromCache(id: string, agentId: string = ''): void {
+    const trimmedId = id.trim();
+    if (!trimmedId) return;
+    const sameConversation = this.conversationId === trimmedId;
+    if (!sameConversation) {
+      this.conversationId = trimmedId;
+      this.agentId = agentId.trim();
+      this.configVersion = undefined;
+      this.models = [];
+      this.modelId = '';
+      this.thinkingLevel = 'off';
+      this.serviceTier = 'default';
+    } else if (agentId.trim() && !this.agentId.trim()) {
+      this.agentId = agentId.trim();
+    }
+    const profile = this.currentProfile();
+    if (!profile?.gatewayId || !profile.deviceId) return;
+    const effectiveAgent = agentId.trim() || this.agentId.trim() || this.defaultAgentId || 'main';
+    const hot = chatModelCache.peek(profile.gatewayId, profile.deviceId, trimmedId, effectiveAgent);
+    if (hot) {
+      this.applyCachedSelection(hot, !sameConversation);
+      return;
+    }
+    const generation = this.generation;
+    void chatModelCache.read(profile.gatewayId, profile.deviceId, trimmedId, effectiveAgent)
+      .then((disk: XopcCachedModelSelection | undefined): void => {
+        if (generation !== this.generation || this.conversationId !== trimmedId) return;
+        this.applyCachedSelection(disk, false);
+      }).catch((): void => {});
+  }
   async load(id: string, agentId: string = '', locale: string = ''): Promise<void> {
     this.pause(); const generation = ++this.generation;
     const sameConversation = this.conversationId === id;
@@ -43,6 +98,20 @@ export class XopcChatOptionsViewModel {
       this.preparation = undefined; this.preparationError = ''; this.preparationBusy = false;
       this.configVersion = undefined;
       this.models = []; this.agents = []; this.modelId = ''; this.thinkingLevel = 'off'; this.serviceTier = 'default';
+    }
+    const profile = this.currentProfile();
+    if (profile?.gatewayId && profile.deviceId) {
+      const effectiveCachedAgent = this.agentId.trim() || this.defaultAgentId || 'main';
+      const hot = chatModelCache.peek(profile.gatewayId, profile.deviceId, id, effectiveCachedAgent);
+      if (hot) {
+        this.applyCachedSelection(hot, !sameConversation);
+      } else {
+        void chatModelCache.read(profile.gatewayId, profile.deviceId, id, effectiveCachedAgent)
+          .then((disk: XopcCachedModelSelection | undefined): void => {
+            if (generation !== this.generation || this.conversationId !== id) return;
+            this.applyCachedSelection(disk, false);
+          }).catch((): void => {});
+      }
     }
     this.error = ''; this.loading = true;
     this.resume();
@@ -54,6 +123,12 @@ export class XopcChatOptionsViewModel {
       if (draft?.creation.model?.trim() && !this.modelId.trim()) {
         this.modelId = draft.creation.model.trim();
       }
+      const configPromise: Promise<XopcConfigLoadOutcome> | undefined = draft
+        ? undefined
+        : this.repository.config(id).then(
+          (value: XopcAgentConfig): XopcConfigLoadOutcome => ({ config: value }),
+          (err: Error): XopcConfigLoadOutcome => ({ error: err }),
+        );
       try {
         const agents = await this.repository.agents(locale);
         if (generation !== this.generation) return;
@@ -67,28 +142,40 @@ export class XopcChatOptionsViewModel {
       if (generation !== this.generation) return;
       this.models = models.models ?? models.items ?? [];
       const fallbackModelId = (models.defaultId?.trim() || this.models[0]?.id?.trim() || '');
+      if (profile?.gatewayId && profile.deviceId) {
+        void chatModelCache.saveCatalog(profile.gatewayId, profile.deviceId, this.agentId, fallbackModelId, this.models);
+      }
       let config: XopcAgentConfig | undefined;
       if (draft) {
         config = { model: draft.creation.model, thinkingLevel: draft.creation.thinkingLevel, serviceTier: draft.creation.serviceTier };
       } else {
-        try {
-          config = await this.repository.config(id);
-          if (generation !== this.generation) return;
-        } catch (configError) {
-          if (generation !== this.generation) return;
+        const outcome: XopcConfigLoadOutcome = await configPromise!;
+        if (generation !== this.generation) return;
+        if (outcome.error) {
           this.modelId = this.modelId.trim() || fallbackModelId;
           const fallbackModel = this.selectedModel();
           this.thinkingLevel = this.supportedThinking(fallbackModel, this.thinkingLevel);
-          this.error = (configError as Error).message;
+          this.error = outcome.error.message;
           return;
         }
+        config = outcome.config;
       }
-      this.configVersion = config.configVersion;
-      this.modelId = config.model?.trim() || fallbackModelId;
+      this.configVersion = config?.configVersion;
+      this.modelId = config?.model?.trim() || fallbackModelId;
       const currentModel = this.selectedModel();
-      this.thinkingLevel = this.supportedThinking(currentModel, config.thinkingLevel);
-      this.serviceTier = config.serviceTier?.trim() || 'default';
-      if (!config.model?.trim() && this.modelId && draft) {
+      this.thinkingLevel = this.supportedThinking(currentModel, config?.thinkingLevel);
+      this.serviceTier = config?.serviceTier?.trim() || 'default';
+      if (!draft && profile?.gatewayId && profile.deviceId && this.modelId.trim()) {
+        void chatModelCache.saveConversation(
+          profile.gatewayId,
+          profile.deviceId,
+          id,
+          this.modelId,
+          this.thinkingLevel,
+          this.serviceTier,
+        );
+      }
+      if (!config?.model?.trim() && this.modelId && draft) {
         this.thinkingLevel = currentModel?.thinking?.initialValue ?? 'off';
         await this.repository.setModel(id, this.modelId, this.thinkingLevel);
       }
@@ -140,6 +227,7 @@ export class XopcChatOptionsViewModel {
       if (generation !== this.generation) return false;
       if (config?.configVersion !== undefined) this.configVersion = config.configVersion;
       this.serviceTier = config?.serviceTier?.trim() || normalized;
+      this.persistCurrentConversationCache();
       return true;
     } catch (error) {
       if (generation === this.generation) {
@@ -170,6 +258,18 @@ export class XopcChatOptionsViewModel {
     const agent = this.agents.find((item: XopcChatAgent): boolean => item.id === this.agentId);
     return agent ? agentDisplayName(agent) : this.agentId;
   }
+  private persistCurrentConversationCache(): void {
+    const profile = this.currentProfile();
+    if (!profile?.gatewayId || !profile.deviceId || !this.conversationId || !this.modelId.trim()) return;
+    void chatModelCache.saveConversation(
+      profile.gatewayId,
+      profile.deviceId,
+      this.conversationId,
+      this.modelId,
+      this.thinkingLevel,
+      this.serviceTier,
+    );
+  }
   async selectModel(id: string, remember: boolean = true): Promise<boolean> {
     if (this.loading || this.saving || !this.conversationId || !this.models.some((item: XopcChatModel): boolean => item.id === id)) return false;
     const model = this.models.find((item: XopcChatModel): boolean => item.id === id);
@@ -180,6 +280,7 @@ export class XopcChatOptionsViewModel {
       if (generation !== this.generation) return false;
       this.configVersion = config?.configVersion;
       this.modelId = config?.model ?? id; this.thinkingLevel = config?.thinkingLevel ?? level;
+      this.persistCurrentConversationCache();
       if (remember) await this.repository.rememberModel(this.agentId, this.modelId, this.thinkingLevel);
       return generation === this.generation;
     } catch (error) { if (generation === this.generation) this.error = (error as Error).message; return false; }
@@ -196,6 +297,7 @@ export class XopcChatOptionsViewModel {
       if (generation !== this.generation) return false;
       this.configVersion = config?.configVersion;
       this.modelId = config?.model ?? this.modelId; this.thinkingLevel = config?.thinkingLevel ?? level;
+      this.persistCurrentConversationCache();
       if (remember) await this.repository.rememberModel(this.agentId, this.modelId, this.thinkingLevel);
       return generation === this.generation;
     } catch (error) { if (generation === this.generation) this.error = (error as Error).message; return false; }
