@@ -310,7 +310,7 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
       totalMs += dur;
     }
     if (totals.size < 2 || totalMs <= 0) return [];
-    const palette = ['bg-accent', 'bg-purple-500', 'bg-emerald-500', 'bg-amber-500', 'bg-rose-500'];
+    const palette = ['bg-accent', 'bg-fg-muted', 'bg-fg-disabled', 'bg-fg', 'bg-fg-subtle'];
     return [...totals.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([speaker, ms], idx) => ({
@@ -699,7 +699,7 @@ export function DiscussionNoteSections({ noteId, onPersonalNotes, onMeetingConte
                   key={item.speaker}
                   style={{ width: `${item.pct}%` }}
                   title={`${item.speaker}: ${item.pct}%`}
-                  className={`${item.colorClass} h-full transition-all`}
+                  className={`${item.colorClass} h-full motion-safe:transition-[width]`}
                 />
               ))}
             </div>

@@ -15,7 +15,7 @@ export function NetworkTierPill({
     return (
       <span
         data-network-tier={tier}
-        className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
+        className="inline-flex items-center gap-1 rounded-full border border-success/25 bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success-fg"
       >
         <Zap className="size-3 shrink-0" aria-hidden />
         <span>{compact ? (zh ? '实时流' : 'Live') : (zh ? '实时流式转写中' : 'Live streaming')}</span>
@@ -26,7 +26,7 @@ export function NetworkTierPill({
     return (
       <span
         data-network-tier={tier}
-        className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+        className="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-fg"
       >
         <WifiOff className="size-3 shrink-0" aria-hidden />
         <span>{compact ? (zh ? '离线录制' : 'Offline') : (zh ? '离线安全录制 · 联网补转' : 'Offline · Auto-syncs')}</span>
