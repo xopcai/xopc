@@ -221,4 +221,26 @@ describe('native notes list', () => {
     expect(mocks.removeRemote).toHaveBeenCalledWith(expect.objectContaining({ id: 'first' }), 'test-id');
     expect(vm.selecting).toBe(false);
   });
+
+  it('toggles a task checkbox in reading mode without switching into editing mode', async () => {
+    mocks.detail.mockResolvedValueOnce({
+      id: 'todo-note',
+      title: 'Checklist',
+      kind: 'thought',
+      status: 'inbox',
+      markdown: '- [ ] Buy milk\n- [x] Send report',
+      createdAt: 10,
+      updatedAt: 20,
+      capturedVia: { channel: 'harmony' },
+      remoteVersion: 2,
+    });
+    const vm = new XopcNoteViewModel();
+    await vm.start({} as never, 'todo-note');
+    expect(vm.editing).toBe(false);
+    vm.toggleTaskInReading(0, true);
+    expect(vm.editing).toBe(false);
+    expect(vm.selected?.markdown).toBe('- [x] Buy milk\n- [x] Send report');
+    expect(vm.draft?.markdown).toBe('- [x] Buy milk\n- [x] Send report');
+    expect(mocks.save).toHaveBeenCalled();
+  });
 });

@@ -22,13 +22,17 @@ import {
   XopcSheetHeader,
 } from './MobileComponents';
 import { XopcNativeNoteEditor } from './NativeNoteEditor';
+import { XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcShareResultView } from './ShareResultView';
 import { XopcVoiceCapture } from '../service/voiceCapture';
 import { XopcChatMediaView } from './ChatMediaView';
 import { XopcDiscussionReviewPlayer } from './DiscussionReviewPlayer';
 import { XopcDiscussionNoteView } from './DiscussionNoteView';
+import { discussionReviewPlayback, XopcDiscussionReviewPlayback } from '../service/discussionReviewPlayback';
+import { readChatMedia } from '../service/chatMedia';
 import { userErrorMessage } from '../common/userError';
 import { formatNoteTimestamp } from '../common/notePresentation';
+import { xopcFormatCaptureTime } from '../common/discussionAudio';
 import { appSettings } from '../service/settings';
 
 type XopcNoteSheet = 'history' | 'ai' | 'share' | 'tags' | 'more' | 'attachment' | 'voice' | 'reading';
@@ -39,10 +43,11 @@ interface XopcNoteReadingEntry {
   level: number;
 }
 
-/** Dedicated native note list/detail/editor. Notes no longer depend on the generic workspace screen. */
+/** Unified Paper-First note canvas with seamless tap-to-edit, WYSIWYG rich text, and 3-tab voice notes. */
 @ComponentV2
 export struct XopcNotesView {
   @Local colors: XopcThemeColors = appThemeColors;
+  @Local playback: XopcDiscussionReviewPlayback = discussionReviewPlayback;
   @Param initialId: string = '';
   @Param createOnAppear: boolean = false;
   @Param projectId: string = '';
@@ -57,9 +62,14 @@ export struct XopcNotesView {
   @Local shareResult?: XopcShareResult;
   @Local editorPreview?: XopcHistoryMedia;
   @Local voice: XopcVoiceCapture = new XopcVoiceCapture();
+  @Local voiceTab: string = 'summary';
   @Local readingQuery: string = '';
   @Local readingTarget: number = -1;
   @Local editorFlush: number = 0;
+  @Local undoRevision: number = 0;
+  @Local redoRevision: number = 0;
+  @Local insertCommand: string = '';
+  @Local insertCommandRevision: number = 0;
   private detailScroller: Scroller = new Scroller();
   private pendingReadingJump: number = -1;
   private restoreDetailOffset: number = 0;
@@ -94,6 +104,7 @@ export struct XopcNotesView {
       this.readingTarget = -1;
       this.restoreDetailOffset = 0;
       this.readingQuery = '';
+      this.voiceTab = 'summary';
       await this.model.open(id);
     }
   }
@@ -108,7 +119,7 @@ export struct XopcNotesView {
     if (this.activeSheet === 'ai') return '76%';
     if (this.activeSheet === 'share') return '92%';
     if (this.activeSheet === 'tags') return 280;
-    if (this.activeSheet === 'attachment') return 380;
+    if (this.activeSheet === 'attachment') return 520;
     if (this.activeSheet === 'voice') return 340;
     return 540;
   }
@@ -120,8 +131,25 @@ export struct XopcNotesView {
   }
 
   private back(): void {
-    if (this.model.editing) { this.editorFlush++; return; }
+    if (this.model.editing) {
+      this.getUIContext().getFocusController().clearFocus();
+      this.editorFlush++;
+      return;
+    }
     this.onExit();
+  }
+
+  private enterEditing(blockIndex: number = 0): void {
+    if (!this.model.draft && !this.model.selected) return;
+    this.restoreDetailOffset = this.detailScroller.currentOffset().yOffset;
+    this.model.initialFocusBlock = blockIndex;
+    this.model.editing = true;
+  }
+
+  private showSyncBadge(): boolean {
+    if (this.model.saving) return true;
+    const state = this.model.draft?.syncState;
+    return state === 'saving' || state === 'dirty' || state === 'offline' || state === 'conflict';
   }
 
   private syncText(): ResourceStr {
@@ -166,6 +194,12 @@ export struct XopcNotesView {
     void this.model.attach(context, source);
   }
 
+  private dispatchEditorInsert(command: string): void {
+    this.sheetOpen = false;
+    this.insertCommand = command;
+    this.insertCommandRevision++;
+  }
+
   private recordVoice(): void {
     this.openSheet('voice');
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -184,36 +218,44 @@ export struct XopcNotesView {
       uri: 'xopc-attachment://notes/' + encodeURIComponent(note.id) + '/' + encodeURIComponent(attachment.id)
     };
   }
+
   private attachmentInBody(note: XopcNote, attachment: XopcNoteAttachment): boolean {
     const target = 'xopc-attachment://notes/' + encodeURIComponent(note.id) + '/' + encodeURIComponent(attachment.id);
     return note.markdown.includes(target);
   }
 
+  private primaryVoiceAudio(note: XopcNote): XopcNoteAttachment | undefined {
+    if (note.kind !== 'voice') return undefined;
+    return (note.attachments ?? []).find((attachment: XopcNoteAttachment): boolean => attachment.type === 'audio');
+  }
+
   private visibleAttachments(note: XopcNote): XopcNoteAttachment[] {
+    const primaryId = this.primaryVoiceAudio(note)?.id ?? '';
     return (note.attachments ?? []).filter((attachment: XopcNoteAttachment): boolean => {
+      if (attachment.id === primaryId) return false;
       if (this.attachmentInBody(note, attachment)) return false;
-      // Recording recovery manifests are kept by Gateway for repair, outside the note content.
       return note.kind !== 'voice' || attachment.mimeType !== 'application/json' ||
         !/^recording-(events|sources)-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.json$/i.test(attachment.fileName);
     });
   }
 
-  private recordingLabel(note: XopcNote, attachment: XopcNoteAttachment): ResourceStr {
-    if (this.visibleAttachments(note).filter((item: XopcNoteAttachment): boolean => item.type === 'audio').length > 1) {
-      return attachment.fileName || $r('app.string.note_recording_audio');
-    }
-    return $r('app.string.note_recording_audio');
+  private playPrimaryVoiceAudio(note: XopcNote, audio: XopcNoteAttachment): void {
+    const context = this.getUIContext().getHostContext() as common.Context;
+    const media = this.attachmentMedia(note, audio);
+    void this.playback.playAttachment(context, note.id, media, (): Promise<ArrayBuffer> => readChatMedia(media, note.id, context));
+  }
+
+  private isAudioCapsuleActive(note: XopcNote): boolean {
+    return this.playback.noteId === note.id;
   }
 
   @Builder
   noteAttachment(note: XopcNote, attachment: XopcNoteAttachment, editing: boolean = false) {
     if (attachment.type === 'audio') {
-      XopcChatMediaView({ file: this.attachmentMedia(note, attachment), conversationId: note.id, inlineVoice: true,
-        noteRecordingLabel: note.kind === 'voice' && !editing ? this.recordingLabel(note, attachment) : '' })
-        .padding({ left: 8, right: 8 }).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.input)
+      XopcChatMediaView({ file: this.attachmentMedia(note, attachment), conversationId: note.id, inlineVoice: true })
+        .padding({ left: 8, right: 8 }).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.grouped)
     } else if (attachment.type === 'image') {
-      XopcChatMediaView({ file: this.attachmentMedia(note, attachment), conversationId: note.id,
-        noteInlineImage: true })
+      XopcChatMediaView({ file: this.attachmentMedia(note, attachment), conversationId: note.id, noteInlineImage: true })
     } else {
       XopcChatMediaView({ file: this.attachmentMedia(note, attachment), conversationId: note.id, compact: true,
         compactAvailable: true, embedded: editing })
@@ -232,25 +274,65 @@ export struct XopcNotesView {
           .accessibilityText($r('app.string.back')).onClick((): void => { this.back(); })
       }
       Blank().layoutWeight(1)
-      if (this.model.draft) {
+      if (this.showSyncBadge()) {
         Row() {
-          Text(this.syncText()).fontSize(12).fontColor(this.model.draft.syncState === 'conflict' ? this.colors.danger : this.colors.secondary)
-        }.height(36).padding({ left: 12, right: 12 }).borderRadius(18).backgroundColor(this.colors.panel)
+          Text(this.syncText()).fontSize(12)
+            .fontColor(this.model.draft?.syncState === 'conflict' ? this.colors.danger : this.colors.secondary)
+        }.height(34).padding({ left: 10, right: 10 }).borderRadius(17)
+          .backgroundColor(this.model.draft?.syncState === 'conflict' ? this.colors.dangerSoft : this.colors.panel)
           .alignItems(VerticalAlign.Center)
-      }
-      if (this.model.selected?.markdown && !this.model.editing) {
-        Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground]) }
-          .id('note-reading-tools').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
           .hitTestBehavior(HitTestMode.Default)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText($r('app.string.note_reading_tools')).onClick((): void => { this.openSheet('reading'); })
       }
-      if (this.model.selected && !this.model.editing) {
-        Button({ type: ButtonType.Circle }) { SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground]) }
-          .id('note-more').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
-          .hitTestBehavior(HitTestMode.Default)
-          .clickEffect(xopcClickEffect())
-          .accessibilityText($r('app.string.more')).onClick((): void => { this.openSheet('more'); })
+      if (this.model.editing) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.undo')).fontSize(17)
+            .fontColor([this.model.canUndo ? this.colors.foreground : this.colors.tertiary])
+        }.id('note-undo').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
+          .hitTestBehavior(HitTestMode.Default).enabled(this.model.canUndo).clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.note_undo')).onClick((): void => { this.undoRevision++; })
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.redo')).fontSize(17)
+            .fontColor([this.model.canRedo ? this.colors.foreground : this.colors.tertiary])
+        }.id('note-redo').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
+          .hitTestBehavior(HitTestMode.Default).enabled(this.model.canRedo).clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.note_redo')).onClick((): void => { this.redoRevision++; })
+        if (this.model.selected) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.star')).fontSize(17).fontColor([this.colors.accent])
+          }.id('note-ai-trigger').width(40).height(40).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default).clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_ai_edit')).onClick((): void => { this.openSheet('ai'); })
+        }
+        Button($r('app.string.note_done'), { type: ButtonType.Normal })
+          .id('note-done').height(38).padding({ left: 14, right: 14 }).fontSize(14).fontWeight(FontWeight.Medium)
+          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
+          .borderRadius(19).hitTestBehavior(HitTestMode.Default)
+          .enabled(!this.model.saving).clickEffect(xopcClickEffect())
+          .onClick((): void => {
+            this.getUIContext().getFocusController().clearFocus();
+            this.editorFlush++;
+          })
+      } else {
+        if (this.model.selected?.markdown) {
+          Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground]) }
+            .id('note-reading-tools').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_reading_tools')).onClick((): void => { this.openSheet('reading'); })
+        }
+        if (this.model.selected) {
+          Button({ type: ButtonType.Circle }) { SymbolGlyph($r('sys.symbol.message')).fontSize(18).fontColor([this.colors.foreground]) }
+            .id('note-continue-chat').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .enabled(!this.model.openingConversation)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.note_continue_chat')).onClick((): void => { void this.continueInChat(); })
+          Button({ type: ButtonType.Circle }) { SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground]) }
+            .id('note-more').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
+            .hitTestBehavior(HitTestMode.Default)
+            .clickEffect(xopcClickEffect())
+            .accessibilityText($r('app.string.more')).onClick((): void => { this.openSheet('more'); })
+        }
       }
     }.width('100%').padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 8, bottom: 8 })
       .backgroundColor(Color.Transparent)
@@ -275,124 +357,192 @@ export struct XopcNotesView {
 
   @Builder
   editor() {
-    Column({ space: 8 }) {
+    Column({ space: 6 }) {
       this.conflictCard()
       TextInput({ text: this.model.draft?.title ?? '', placeholder: $r('app.string.note_title_placeholder') })
-        .width('100%').fontSize(25).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
-        .backgroundColor(Color.Transparent).onChange((value: string): void => { this.model.updateTitle(value); })
-      XopcNativeNoteEditor({ markdown: this.model.draft?.markdown ?? '', revision: this.model.editorRevision,
-        flushRevision: this.editorFlush, onFlushed: (): void => {
+        .id('note-title-input')
+        .width('100%').fontSize(26).fontWeight(FontWeight.Bold).fontColor(this.colors.foreground)
+        .placeholderColor(this.colors.tertiary)
+        .backgroundColor(Color.Transparent).padding({ left: 0, right: 0, top: 4, bottom: 4 })
+        .onChange((value: string): void => { this.model.updateTitle(value); })
+      XopcNativeNoteEditor({
+        markdown: this.model.draft?.markdown ?? '',
+        revision: this.model.editorRevision,
+        flushRevision: this.editorFlush,
+        undoRevision: this.undoRevision,
+        redoRevision: this.redoRevision,
+        insertCommand: this.insertCommand,
+        insertCommandRevision: this.insertCommandRevision,
+        initialFocusBlock: this.model.initialFocusBlock,
+        onFlushed: (): void => {
           void this.model.closeEditor().then((): void => {
             if (!this.model.editing && !this.model.selected && !this.model.draft) this.onExit();
           });
         },
-        noteId: this.model.selected?.id || '', attachments: this.model.selected?.attachments || [],
+        noteId: this.model.selected?.id || '',
+        attachments: this.model.selected?.attachments || [],
         onChange: (value: string): void => { this.model.updateMarkdown(value); },
         onSelection: (value: string): void => { this.model.selectedText = value; },
+        onCursorBlockChange: (blockIndex: number): void => { this.model.activeCursorBlockIndex = blockIndex; },
+        onHistoryChange: (canUndo: boolean, canRedo: boolean): void => {
+          this.model.canUndo = canUndo;
+          this.model.canRedo = canRedo;
+        },
+        onOpenInsert: (): void => { this.openSheet('attachment'); },
+        onDismissEditing: (): void => { this.editorFlush++; },
         onImageTap: (attachmentId: string): void => {
           const note = this.model.selected;
           const attachment = note?.attachments?.find((item: XopcNoteAttachment): boolean => item.id === attachmentId);
           if (note && attachment) this.editorPreview = this.attachmentMedia(note, attachment);
-        } })
-        .layoutWeight(1)
+        },
+      }).layoutWeight(1)
       if (this.editorPreview && this.model.selected) {
         XopcChatMediaView({ file: this.editorPreview, conversationId: this.model.selected.id, previewOnly: true,
           onPreviewClosed: (): void => { this.editorPreview = undefined; } }).height(0)
       }
-      if (this.model.selected && this.visibleAttachments(this.model.selected).length) {
-        Scroll() {
-          Column({ space: 8 }) {
-            ForEach(this.visibleAttachments(this.model.selected), (attachment: XopcNoteAttachment) => {
-              this.noteAttachment(this.model.selected as XopcNote, attachment, true)
-            }, (attachment: XopcNoteAttachment): string => attachment.id)
-          }.width('100%')
-        }.width('100%').constraintSize({ maxHeight: 200 }).scrollBar(BarState.Off)
-      }
-      Row({ space: 10 }) {
-        Button($r('app.string.note_add_attachment'), { type: ButtonType.Normal })
-          .id('note-add-attachment').layoutWeight(1).height(46).fontSize(15).fontWeight(FontWeight.Medium)
-          .backgroundColor(this.colors.panel).fontColor(this.colors.foreground)
-          .borderRadius(23).clipShape(this.colors.cornerClip(23))
-          .enabled(!this.model.saving).clickEffect(xopcClickEffect())
-          .onClick((): void => { this.openSheet('attachment'); })
-        Button($r('app.string.note_done'), { type: ButtonType.Normal })
-          .id('note-done').layoutWeight(1).height(46).fontSize(15).fontWeight(FontWeight.Medium)
-          .backgroundColor(this.colors.accent).fontColor(this.colors.onAccent)
-          .borderRadius(23).clipShape(this.colors.cornerClip(23))
-          .enabled(!this.model.saving).clickEffect(xopcClickEffect())
-          .onClick((): void => { this.editorFlush++; })
-      }.width('100%')
-    }.layoutWeight(1).width('100%').padding({ left: 20, right: 20, bottom: 12 }).alignItems(HorizontalAlign.Start)
+    }.layoutWeight(1).width('100%').padding({ left: 20, right: 20, bottom: 8 }).alignItems(HorizontalAlign.Start)
   }
 
   @Builder
-  detailToolbar() {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 7 }) {
-        SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(16).fontColor([this.colors.accent])
-        Text($r('app.string.edit_note')).fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+  noteTagsRow(note: XopcNote) {
+    Scroll() {
+      Row({ space: 6 }) {
+        ForEach(note.tags ?? [], (tag: string) => {
+          Button('#' + tag, { type: ButtonType.Normal })
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+            .height(28).constraintSize({ maxWidth: 200 })
+            .padding({ left: 10, right: 10 }).borderRadius(14).backgroundColor(this.colors.accentSoft)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => {
+              this.tagsText = note.tags?.join(', ') ?? '';
+              this.openSheet('tags');
+            })
+        }, (tag: string): string => tag)
+        Button($r('app.string.note_add_tag'), { type: ButtonType.Normal })
+          .id('note-inline-add-tag').fontSize(12).fontColor(this.colors.secondary)
+          .height(28).padding({ left: 10, right: 10 }).borderRadius(14).backgroundColor(this.colors.grouped)
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => {
+            this.tagsText = note.tags?.join(', ') ?? '';
+            this.openSheet('tags');
+          })
       }
-    }.id('note-edit').height(44).padding({ left: 18, right: 18 })
-      .borderRadius(22).backgroundColor(this.colors.accentSoft).clickEffect(xopcClickEffect())
-      .onClick((): void => {
-        this.restoreDetailOffset = this.detailScroller.currentOffset().yOffset;
-        this.model.editing = true;
+    }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  noteBodyReadingSurface(note: XopcNote, isVoiceNote: boolean) {
+    if (note.markdown.trim()) {
+      XopcMarkdownView({
+        content: note.markdown,
+        conversationId: note.id,
+        inlineNoteImages: true,
+        noteAttachments: note.attachments ?? [],
+        interactiveTasks: true,
+        collapsibleHeadings: true,
+        noteReaderPrefix: 'note-block-' + note.id + '-',
+        noteReaderTarget: this.readingTarget,
+        onToggleTask: (taskIndex: number, checked: boolean): void => {
+          this.model.toggleTaskInReading(taskIndex, checked);
+        },
+        onBlockTap: (blockIndex: number): void => {
+          this.enterEditing(blockIndex);
+        },
       })
+    } else {
+      Button({ type: ButtonType.Normal }) {
+        Text(isVoiceNote ? $r('app.string.note_tap_to_write') : $r('app.string.note_editor_placeholder'))
+          .fontSize(16).lineHeight(25).fontColor(this.colors.tertiary)
+          .width('100%').textAlign(TextAlign.Start)
+      }.id('note-empty-tap-to-edit').width('100%').constraintSize({ minHeight: 160 })
+        .padding({ top: 12, bottom: 24 }).backgroundColor(Color.Transparent)
+        .align(Alignment.TopStart)
+        .onClick((): void => { this.enterEditing(0); })
+    }
   }
 
   @Builder
   detail() {
     if (this.model.selected) {
-      Column() {
+      Stack({ alignContent: Alignment.Bottom }) {
         List({ space: 0, scroller: this.detailScroller }) {
           ListItem() {
-            Column({ space: 16 }) {
+            Column({ space: 14 }) {
+              // Title & compact metadata header (tap title to edit in-place)
               Column({ space: 8 }) {
-                Text(this.model.selected.kind === 'voice' && /^Discussion · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(this.model.selected.title) ? $r('app.string.note_voice_option') : this.model.selected.title || $r('app.string.untitled')).fontSize(26).lineHeight(34).fontWeight(FontWeight.Bold)
+                Text(this.model.selected.kind === 'voice' && /^Discussion · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(this.model.selected.title)
+                  ? $r('app.string.note_voice_option')
+                  : this.model.selected.title || $r('app.string.untitled'))
+                  .id('note-detail-title')
+                  .fontSize(26).lineHeight(34).fontWeight(FontWeight.Bold)
                   .fontColor(this.colors.foreground).width('100%')
+                  .onClick((): void => {
+                    if (this.model.selected?.kind === 'voice') this.voiceTab = 'note';
+                    this.enterEditing(0);
+                  })
                 Row({ space: 8 }) {
                   Text(formatNoteTimestamp(this.model.selected.updatedAt, appSettings.effectiveLanguage()))
                     .fontSize(13).fontColor(this.colors.tertiary).layoutWeight(1)
+                  if (this.primaryVoiceAudio(this.model.selected)) {
+                    Button({ type: ButtonType.Normal }) {
+                      Row({ space: 5 }) {
+                        SymbolGlyph(this.isAudioCapsuleActive(this.model.selected) && this.playback.player.state === 'playing'
+                          ? $r('sys.symbol.pause_fill') : $r('sys.symbol.play_fill'))
+                          .fontSize(11).fontColor([this.colors.accent])
+                        Text((this.primaryVoiceAudio(this.model.selected)?.duration ?? 0) > 0
+                          ? xopcFormatCaptureTime(Math.round((this.primaryVoiceAudio(this.model.selected)?.duration ?? 0) * 1000))
+                          : $r('app.string.note_play_recording'))
+                          .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
+                      }
+                    }.id('voice-play-toggle').height(28).padding({ left: 10, right: 10 })
+                      .borderRadius(14).backgroundColor(this.colors.accentSoft).clickEffect(xopcClickEffect())
+                      .onClick((): void => {
+                        const audio = this.primaryVoiceAudio(this.model.selected as XopcNote);
+                        if (audio && this.model.selected) this.playPrimaryVoiceAudio(this.model.selected, audio);
+                      })
+                  }
                   Text(this.statusLabel(this.model.selected.status)).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
                     .padding({ left: 10, right: 10, top: 4, bottom: 4 })
                     .borderRadius(999).backgroundColor(this.colors.panel)
                 }.width('100%').alignItems(VerticalAlign.Center)
+                this.noteTagsRow(this.model.selected)
               }.width('100%').alignItems(HorizontalAlign.Start)
 
-              if (this.model.selected.tags?.length) {
-                Scroll() {
-                  Row({ space: 6 }) {
-                    ForEach(this.model.selected.tags, (tag: string) => {
-                      Text('#' + tag).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
-                        .height(28).constraintSize({ maxWidth: 200 }).maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .padding({ left: 10, right: 10 }).borderRadius(14).backgroundColor(this.colors.accentSoft)
-                    }, (tag: string): string => tag)
-                  }
-                }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+              // Voice / Discussion note: compact top [纪要 | 逐字稿 | 笔记] segmented switcher
+              if (this.model.selected.kind === 'voice') {
+                XopcSegmentedTabs({
+                  options: [
+                    { key: 'summary', label: $r('app.string.note_tab_summary'), testId: 'discussion-tab-summary' },
+                    { key: 'transcript', label: $r('app.string.note_tab_transcript'), testId: 'discussion-tab-transcript' },
+                    { key: 'note', label: $r('app.string.note_tab_personal_note'), testId: 'discussion-tab-note' },
+                  ],
+                  selectedKey: this.voiceTab,
+                  swipeToSelect: true,
+                  onSelect: (key: string): void => { this.voiceTab = key; },
+                }).width('100%')
+
+                if (this.voiceTab === 'note') {
+                  this.noteBodyReadingSurface(this.model.selected, true)
+                } else {
+                  XopcDiscussionNoteView({
+                    noteId: this.model.selected.id,
+                    externalTab: this.voiceTab,
+                    onNoteUpdated: (): void => { void this.model.refreshSelected(); },
+                  })
+                }
+              } else {
+                this.noteBodyReadingSurface(this.model.selected, false)
               }
 
-              if (this.model.selected.kind === 'voice') {
-                ForEach(this.visibleAttachments(this.model.selected).filter((attachment: XopcNoteAttachment): boolean =>
-                  attachment.type === 'audio'), (attachment: XopcNoteAttachment) => {
-                  this.noteAttachment(this.model.selected as XopcNote, attachment)
-                }, (attachment: XopcNoteAttachment): string => attachment.id)
-                XopcDiscussionNoteView({ noteId: this.model.selected.id,
-                  onNoteUpdated: (): void => { void this.model.refreshSelected(); } })
-              }
-              if (this.model.selected.markdown) {
-                XopcMarkdownView({ content: this.model.selected.markdown, conversationId: this.model.selected.id,
-                  inlineNoteImages: true, noteReaderPrefix: 'note-block-' + this.model.selected.id + '-',
-                  noteReaderTarget: this.readingTarget })
-              }
-              ForEach(this.visibleAttachments(this.model.selected).filter((attachment: XopcNoteAttachment): boolean =>
-                this.model.selected?.kind !== 'voice' || attachment.type !== 'audio'), (attachment: XopcNoteAttachment) => {
+              // Unreferenced extra attachments (kept cleanly inline at bottom of scroll flow)
+              ForEach(this.visibleAttachments(this.model.selected), (attachment: XopcNoteAttachment) => {
                 this.noteAttachment(this.model.selected as XopcNote, attachment)
               }, (attachment: XopcNoteAttachment): string => attachment.id)
-
-            }.width('100%').padding({ left: 20, right: 20, top: 8, bottom: 16 }).alignItems(HorizontalAlign.Start)
+            }.width('100%')
+              .padding({ left: 20, right: 20, top: 8, bottom: this.isAudioCapsuleActive(this.model.selected) ? 84 : 36 })
+              .alignItems(HorizontalAlign.Start)
           }
-        }.id('note-detail-content').layoutWeight(1).width('100%').scrollBar(BarState.Off)
+        }.id('note-detail-content').width('100%').height('100%').scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .onAreaChange((_previous: Area, current: Area): void => {
             if (this.restoreDetailOffset <= 0 || Number(current.height) <= 0) return;
@@ -400,10 +550,13 @@ export struct XopcNotesView {
             this.restoreDetailOffset = 0;
             this.detailScroller.scrollTo({ xOffset: 0, yOffset: offset });
           })
-        Column({ space: 8 }) {
-          if (this.model.selected.kind === 'voice') XopcDiscussionReviewPlayer({ noteId: this.model.selected.id })
-          this.detailToolbar()
-        }.width('100%').alignItems(HorizontalAlign.End).padding({ left: 20, right: 20, top: 8, bottom: 12 })
+
+        // Floating Mini Audio Control Capsule: ONLY visible while audio playback is active!
+        if (this.model.selected.kind === 'voice' && this.isAudioCapsuleActive(this.model.selected)) {
+          Column() {
+            XopcDiscussionReviewPlayer({ noteId: this.model.selected.id })
+          }.width('100%').padding({ left: 16, right: 16, bottom: 14 }).hitTestBehavior(HitTestMode.Default)
+        }
       }.layoutWeight(1).width('100%').clip(true)
     }
   }
@@ -414,10 +567,10 @@ export struct XopcNotesView {
       XopcSheetHeader({ heading: $r('app.string.more'), onClose: (): void => { this.sheetOpen = false; } })
       Scroll() {
         Column({ space: 8 }) {
-          XopcHubRow({ heading: $r('app.string.note_version_history'), symbol: $r('sys.symbol.clock'), compact: true,
-            onOpen: (): void => { this.openHistory(); } })
           XopcHubRow({ heading: $r('app.string.note_ai_edit'), symbol: $r('sys.symbol.star'), compact: true,
             onOpen: (): void => { this.openSheet('ai'); } })
+          XopcHubRow({ heading: $r('app.string.note_version_history'), symbol: $r('sys.symbol.clock'), compact: true,
+            onOpen: (): void => { this.openHistory(); } })
           XopcHubRow({ heading: $r('app.string.note_continue_chat'), symbol: $r('sys.symbol.message'), compact: true,
             onOpen: (): void => { this.sheetOpen = false; void this.continueInChat(); } })
           XopcHubRow({ heading: this.model.selected?.pinned ? $r('app.string.unpin') : $r('app.string.pin'),
@@ -554,17 +707,29 @@ export struct XopcNotesView {
   @Builder
   attachmentSheet() {
     Column() {
-      XopcSheetHeader({ heading: $r('app.string.note_add_attachment'), onClose: (): void => { this.sheetOpen = false; } })
-      Column({ space: 8 }) {
-        XopcHubRow({ heading: $r('app.string.note_choose_photo'), symbol: $r('sys.symbol.picture'), compact: true,
-          onOpen: (): void => { this.attach('photo'); } })
-        XopcHubRow({ heading: $r('app.string.note_take_photo'), symbol: $r('sys.symbol.camera'), compact: true,
-          onOpen: (): void => { this.attach('camera'); } })
-        XopcHubRow({ heading: $r('app.string.note_choose_file'), symbol: $r('sys.symbol.folder'), compact: true,
-          onOpen: (): void => { this.attach('file'); } })
-        XopcHubRow({ heading: $r('app.string.note_record_audio'), symbol: $r('sys.symbol.mic'), compact: true,
-          onOpen: (): void => { this.recordVoice(); } })
-      }.width('100%').padding({ left: 20, right: 20, top: 4, bottom: 20 }).alignItems(HorizontalAlign.Start)
+      XopcSheetHeader({ heading: $r('app.string.note_insert_title'), onClose: (): void => { this.sheetOpen = false; } })
+      Scroll() {
+        Column({ space: 8 }) {
+          XopcHubRow({ heading: $r('app.string.note_choose_photo'), symbol: $r('sys.symbol.picture'), compact: true,
+            onOpen: (): void => { this.attach('photo'); } })
+          XopcHubRow({ heading: $r('app.string.note_take_photo'), symbol: $r('sys.symbol.camera'), compact: true,
+            onOpen: (): void => { this.attach('camera'); } })
+          XopcHubRow({ heading: $r('app.string.note_record_audio'), symbol: $r('sys.symbol.mic'), compact: true,
+            onOpen: (): void => { this.recordVoice(); } })
+          XopcHubRow({ heading: $r('app.string.note_choose_file'), symbol: $r('sys.symbol.folder'), compact: true,
+            onOpen: (): void => { this.attach('file'); } })
+          XopcHubRow({ heading: $r('app.string.note_insert_table'), symbol: $r('sys.symbol.square_grid_2x2'), compact: true,
+            onOpen: (): void => { this.dispatchEditorInsert('table'); } })
+          XopcHubRow({ heading: $r('app.string.note_insert_callout'), symbol: $r('sys.symbol.lightbulb'), compact: true,
+            onOpen: (): void => { this.dispatchEditorInsert('callout'); } })
+          XopcHubRow({ heading: $r('app.string.note_insert_code'), symbol: $r('sys.symbol.doc_plaintext'), compact: true,
+            onOpen: (): void => { this.dispatchEditorInsert('code'); } })
+          XopcHubRow({ heading: $r('app.string.note_insert_link'), symbol: $r('sys.symbol.link'), compact: true,
+            onOpen: (): void => { this.dispatchEditorInsert('link'); } })
+          XopcHubRow({ heading: $r('app.string.note_insert_divider'), symbol: $r('sys.symbol.minus'), compact: true,
+            onOpen: (): void => { this.dispatchEditorInsert('divider'); } })
+        }.width('100%').padding({ left: 20, right: 20, top: 4, bottom: 24 }).alignItems(HorizontalAlign.Start)
+      }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
     }.width('100%').height('100%').backgroundColor(this.colors.surface).alignItems(HorizontalAlign.Start)
   }
 

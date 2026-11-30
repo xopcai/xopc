@@ -1,8 +1,12 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.theme.LocalNoteSemanticColors
+import ai.xopc.mobile.theme.NoteSemanticColors
+import ai.xopc.mobile.theme.themedCorners
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -12,15 +16,19 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,7 +41,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
@@ -56,6 +66,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import java.util.IdentityHashMap
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableBlock
@@ -131,6 +142,69 @@ private fun StringBuilder.appendMarkdownFingerprint(node: Node) {
 }
 
 private val LocalMarkdownImageRenderer = staticCompositionLocalOf<(@Composable (String, String) -> Unit)?> { null }
+private val LocalMarkdownTaskToggle = staticCompositionLocalOf<((Int, Boolean) -> Unit)?> { null }
+private val LocalMarkdownTaskIndices = staticCompositionLocalOf<IdentityHashMap<Node, Int>> { IdentityHashMap() }
+
+private fun collectTaskNodeIndices(blocks: List<MarkdownRenderBlock>): IdentityHashMap<Node, Int> {
+  val map = IdentityHashMap<Node, Int>()
+  var nextIndex = 0
+  fun visit(node: Node, insideBulletList: Boolean) {
+    when (node) {
+      is FencedCodeBlock, is IndentedCodeBlock -> return
+      is BulletList -> node.children().forEach { visit(it, true) }
+      is OrderedList -> node.children().forEach { visit(it, false) }
+      is ListItem -> {
+        node.children().forEachIndexed { childIndex, child ->
+          if (childIndex == 0 && insideBulletList && child is Paragraph) {
+            val firstText = (child.firstChild as? MarkdownTextNode)?.literal
+            val taskMarker = firstText?.take(4)?.takeIf {
+              it == "[ ] " || it.equals("[x] ", ignoreCase = true)
+            }
+            if (taskMarker != null) {
+              map[child] = nextIndex++
+            }
+          }
+          if (child is BulletList || child is OrderedList || child is BlockQuote) {
+            visit(child, child is BulletList)
+          }
+        }
+      }
+      else -> node.children().forEach { visit(it, false) }
+    }
+  }
+  blocks.forEach { visit(it.node, false) }
+  return map
+}
+
+private fun isMarkdownBlockHiddenByCollapse(
+  blocks: List<MarkdownRenderBlock>,
+  index: Int,
+  collapsedIndices: Set<Int>,
+): Boolean {
+  if (collapsedIndices.isEmpty()) return false
+  var activeCollapseLevel = 0
+  for (i in 0 until index.coerceAtMost(blocks.size)) {
+    val heading = blocks[i].node as? Heading ?: continue
+    if (activeCollapseLevel > 0 && heading.level <= activeCollapseLevel) {
+      activeCollapseLevel = 0
+    }
+    if (activeCollapseLevel == 0 && i in collapsedIndices) {
+      activeCollapseLevel = heading.level
+    }
+  }
+  if (activeCollapseLevel == 0) return false
+  val targetHeading = blocks[index].node as? Heading
+  if (targetHeading != null && targetHeading.level <= activeCollapseLevel) return false
+  return true
+}
+
+internal fun calloutIconRes(calloutKind: String): Int = when (calloutKind.uppercase()) {
+  "TIP" -> R.drawable.action_lightbulb
+  "IMPORTANT" -> R.drawable.action_bolt
+  "WARNING" -> R.drawable.action_bolt
+  "CAUTION" -> R.drawable.action_bolt
+  else -> R.drawable.action_lightbulb
+}
 
 internal fun redundantMarkdownImageLink(node: Node, next: Node): Boolean {
   if (node !is Paragraph || next !is Paragraph) return false
@@ -158,13 +232,36 @@ internal class MarkdownNoteReadingState {
 
 /** Shared native Markdown renderer for messages, previews, and document content. */
 @Composable
-internal fun MarkdownContent(markdown: String, modifier: Modifier = Modifier,
-  maxLines: Int? = null, onOpenLink: ((String) -> Unit)? = null,
-  onCopyCode: ((String) -> Unit)? = null, streaming: Boolean = false, selectable: Boolean = true,
+internal fun MarkdownContent(
+  markdown: String,
+  modifier: Modifier = Modifier,
+  maxLines: Int? = null,
+  onOpenLink: ((String) -> Unit)? = null,
+  onCopyCode: ((String) -> Unit)? = null,
+  streaming: Boolean = false,
+  selectable: Boolean = true,
   renderImage: (@Composable (String, String) -> Unit)? = null,
-  noteReader: MarkdownNoteReadingState? = null) {
-  CompositionLocalProvider(LocalMarkdownSelection provides selectable, LocalMarkdownImageRenderer provides renderImage) {
-    MarkdownDocument(markdown, modifier, maxLines, onOpenLink, onCopyCode, streaming, noteReader)
+  noteReader: MarkdownNoteReadingState? = null,
+  onToggleTask: ((Int, Boolean) -> Unit)? = null,
+  collapsibleHeadings: Boolean = false,
+  onBlockTap: ((Int) -> Unit)? = null,
+) {
+  CompositionLocalProvider(
+    LocalMarkdownSelection provides (selectable && onBlockTap == null),
+    LocalMarkdownImageRenderer provides renderImage,
+    LocalMarkdownTaskToggle provides onToggleTask,
+  ) {
+    MarkdownDocument(
+      markdown = markdown,
+      modifier = modifier,
+      maxLines = maxLines,
+      onOpenLink = onOpenLink,
+      onCopyCode = onCopyCode,
+      streaming = streaming,
+      noteReader = noteReader,
+      collapsibleHeadings = collapsibleHeadings,
+      onBlockTap = onBlockTap,
+    )
   }
 }
 
@@ -179,9 +276,17 @@ private fun MarkdownSelection(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun MarkdownDocument(markdown: String, modifier: Modifier, maxLines: Int?,
-  onOpenLink: ((String) -> Unit)?, onCopyCode: ((String) -> Unit)?, streaming: Boolean,
-  noteReader: MarkdownNoteReadingState?) {
+private fun MarkdownDocument(
+  markdown: String,
+  modifier: Modifier,
+  maxLines: Int?,
+  onOpenLink: ((String) -> Unit)?,
+  onCopyCode: ((String) -> Unit)?,
+  streaming: Boolean,
+  noteReader: MarkdownNoteReadingState?,
+  collapsibleHeadings: Boolean,
+  onBlockTap: ((Int) -> Unit)?,
+) {
   val document by produceState<List<MarkdownRenderBlock>>(emptyList(), markdown) {
     val previous = value
     value = withContext(Dispatchers.Default) { projectMarkdown(markdown, previous) }
@@ -200,10 +305,13 @@ private fun MarkdownDocument(markdown: String, modifier: Modifier, maxLines: Int
     }
   }
   val linkColor = MaterialTheme.colorScheme.primary
+  val semanticColors = LocalNoteSemanticColors.current
   val mathEnabled = remember(markdown) { MathMarkdownSyntax.candidateCount(markdown) <= 256 }
+  val taskIndices = remember(document) { collectTaskNodeIndices(document) }
+  var collapsedHeadings by remember { mutableStateOf<Set<Int>>(emptySet()) }
   if (maxLines != null) {
-    val preview = remember(document, linkColor, onOpenLink) {
-      buildAnnotatedString { document.forEach { appendPreview(it.node, linkColor, onOpenLink) } }
+    val preview = remember(document, linkColor, onOpenLink, semanticColors) {
+      buildAnnotatedString { document.forEach { appendPreview(it.node, linkColor, onOpenLink, semanticColors = semanticColors) } }
     }
     MarkdownSelection {
       Text(preview, modifier = modifier,
@@ -217,12 +325,44 @@ private fun MarkdownDocument(markdown: String, modifier: Modifier, maxLines: Int
       val visible = if (imageRenderer == null) document else document.filterIndexed { index, block ->
         index + 1 >= document.size || !redundantMarkdownImageLink(block.node, document[index + 1].node)
       }
-      visible.forEach { block ->
+      visible.forEachIndexed { visibleIndex, block ->
+        if (collapsibleHeadings && isMarkdownBlockHiddenByCollapse(visible, visibleIndex, collapsedHeadings)) {
+          return@forEachIndexed
+        }
         key(block.id) {
-          androidx.compose.runtime.CompositionLocalProvider(LocalMarkdownSource provides markdown, LocalMathEnabled provides mathEnabled, LocalStreamingMarkdown provides
-            (streaming && block.id == document.lastOrNull()?.id && block.node !is TableBlock)) {
+          CompositionLocalProvider(
+            LocalMarkdownSource provides markdown,
+            LocalMathEnabled provides mathEnabled,
+            LocalMarkdownTaskIndices provides taskIndices,
+            LocalStreamingMarkdown provides (streaming && block.id == document.lastOrNull()?.id && block.node !is TableBlock),
+          ) {
+            val tapModifier = if (onBlockTap != null) {
+              Modifier.clickable { onBlockTap(visibleIndex) }
+            } else Modifier
+            val heading = block.node as? Heading
+            val headingCollapsed = visibleIndex in collapsedHeadings
+            val onToggleCollapse: (() -> Unit)? = if (collapsibleHeadings && heading != null) {
+              {
+                collapsedHeadings = if (headingCollapsed) {
+                  collapsedHeadings - visibleIndex
+                } else {
+                  collapsedHeadings + visibleIndex
+                }
+              }
+            } else null
             if (noteReader == null) {
-              MarkdownBlock(block.node, linkColor, onOpenLink, onCopyCode)
+              Box(Modifier.fillMaxWidth().then(tapModifier)) {
+                MarkdownBlock(
+                  node = block.node,
+                  linkColor = linkColor,
+                  semanticColors = semanticColors,
+                  onOpenLink = onOpenLink,
+                  onCopyCode = onCopyCode,
+                  headingCollapsed = headingCollapsed,
+                  onToggleHeadingCollapse = onToggleCollapse,
+                  headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
+                )
+              }
             } else {
               val requester = remember { BringIntoViewRequester() }
               val target = noteReader.target?.takeIf { it.id == block.id }
@@ -231,8 +371,18 @@ private fun MarkdownDocument(markdown: String, modifier: Modifier, maxLines: Int
               }
               Box(Modifier.fillMaxWidth().bringIntoViewRequester(requester)
                 .background(if (target != null) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                  RoundedCornerShape(6.dp))) {
-                MarkdownBlock(block.node, linkColor, onOpenLink, onCopyCode)
+                  RoundedCornerShape(6.dp))
+                .then(tapModifier)) {
+                MarkdownBlock(
+                  node = block.node,
+                  linkColor = linkColor,
+                  semanticColors = semanticColors,
+                  onOpenLink = onOpenLink,
+                  onCopyCode = onCopyCode,
+                  headingCollapsed = headingCollapsed,
+                  onToggleHeadingCollapse = onToggleCollapse,
+                  headingToggleTag = if (onToggleCollapse != null) "markdown-heading-toggle-$visibleIndex" else null,
+                )
               }
             }
           }
@@ -243,19 +393,68 @@ private fun MarkdownDocument(markdown: String, modifier: Modifier, maxLines: Int
 }
 
 @Composable
-private fun MarkdownBlock(node: Node, linkColor: Color,
-  onOpenLink: ((String) -> Unit)?, onCopyCode: ((String) -> Unit)?) {
+private fun MarkdownBlock(
+  node: Node,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors,
+  onOpenLink: ((String) -> Unit)?,
+  onCopyCode: ((String) -> Unit)?,
+  headingCollapsed: Boolean = false,
+  onToggleHeadingCollapse: (() -> Unit)? = null,
+  headingToggleTag: String? = null,
+) {
   when (node) {
     is MathSourceBlock -> MathMarkdownView(node.source, LocalStreamingMarkdown.current, display = true, enabled = LocalMathEnabled.current, onCopy = onCopyCode)
-    is Paragraph -> MarkdownParagraph(node, linkColor, onOpenLink)
-    is Heading -> MarkdownInlineText(node, linkColor, onOpenLink,
-      modifier = Modifier.fillMaxWidth().testTag("markdown-heading"),
-      style = when (node.level) {
+    is Paragraph -> MarkdownParagraph(node, linkColor, semanticColors, onOpenLink)
+    is Heading -> {
+      val headingStyle = when (node.level) {
         1 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 24.sp, lineHeight = 32.sp)
         2 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp)
         3 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 26.sp)
         else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp)
-      }, bold = true)
+      }
+      if (onToggleHeadingCollapse != null) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(28.dp)
+              .then(if (headingToggleTag != null) Modifier.testTag(headingToggleTag) else Modifier)
+              .clickable(onClick = onToggleHeadingCollapse),
+            contentAlignment = Alignment.Center,
+          ) {
+            ActionIcon(
+              R.drawable.action_chevron_down,
+              size = 14.dp,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.rotate(if (headingCollapsed) -90f else 0f),
+            )
+          }
+          MarkdownInlineText(
+            node = node,
+            linkColor = linkColor,
+            semanticColors = semanticColors,
+            onOpenLink = onOpenLink,
+            modifier = Modifier.weight(1f).testTag("markdown-heading"),
+            style = headingStyle,
+            bold = true,
+          )
+        }
+      } else {
+        MarkdownInlineText(
+          node = node,
+          linkColor = linkColor,
+          semanticColors = semanticColors,
+          onOpenLink = onOpenLink,
+          modifier = Modifier.fillMaxWidth().testTag("markdown-heading"),
+          style = headingStyle,
+          bold = true,
+        )
+      }
+    }
     is FencedCodeBlock -> if (node.info.trim() == "chart") {
       ChartMarkdownView(node.literal, closed = node.hasClosedChartFence(), onCopy = onCopyCode)
     } else if (node.info.trim() == "math") {
@@ -264,29 +463,115 @@ private fun MarkdownBlock(node: Node, linkColor: Color,
       MathMarkdownView(text, LocalStreamingMarkdown.current, display = true, enabled = LocalMathEnabled.current, onCopy = onCopyCode)
     } else MarkdownCodeBlock(node.literal, node.info, onCopyCode)
     is IndentedCodeBlock -> MarkdownCodeBlock(node.literal, "", onCopyCode)
-    is BulletList, is OrderedList -> MarkdownList(node, linkColor, onOpenLink, onCopyCode)
-    is BlockQuote -> Column(modifier = Modifier.fillMaxWidth()
-      .border(width = 2.dp, color = MaterialTheme.colorScheme.outlineVariant,
-        shape = RoundedCornerShape(2.dp))
-      .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp)
-      .testTag("markdown-quote"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      node.children().forEach { MarkdownBlock(it, linkColor, onOpenLink, onCopyCode) }
-    }
-    is TableBlock -> MarkdownTable(node, linkColor, onOpenLink)
+    is BulletList, is OrderedList -> MarkdownList(node, linkColor, semanticColors, onOpenLink, onCopyCode)
+    is BlockQuote -> MarkdownBlockQuoteOrCallout(node, linkColor, semanticColors, onOpenLink, onCopyCode)
+    is TableBlock -> MarkdownTable(node, linkColor, semanticColors, onOpenLink)
     is ThematicBreak -> HorizontalDivider()
     is HtmlBlock -> MarkdownSelection { Text(node.literal) }
     else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      node.children().forEach { MarkdownBlock(it, linkColor, onOpenLink, onCopyCode) }
+      node.children().forEach { MarkdownBlock(it, linkColor, semanticColors, onOpenLink, onCopyCode) }
     }
   }
 }
 
 @Composable
-private fun MarkdownParagraph(node: Paragraph, linkColor: Color, onOpenLink: ((String) -> Unit)?) {
+private fun MarkdownBlockQuoteOrCallout(
+  node: BlockQuote,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors,
+  onOpenLink: ((String) -> Unit)?,
+  onCopyCode: ((String) -> Unit)?,
+) {
+  val children = node.children()
+  val firstParagraph = children.firstOrNull() as? Paragraph
+  val firstText = (firstParagraph?.firstChild as? MarkdownTextNode)?.literal
+  val callout = firstText?.let { parseCalloutDirective(it) }
+  if (callout != null) {
+    val (kind, remainderOnFirstLine) = callout
+    val accent = semanticColors.calloutAccent(kind)
+    val fill = semanticColors.calloutFill(kind)
+    Surface(
+      shape = themedCorners(14),
+      color = fill,
+      modifier = Modifier.fillMaxWidth().testTag("markdown-callout"),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Box(
+          modifier = Modifier
+            .width(3.dp)
+            .heightIn(min = 24.dp)
+            .background(accent, RoundedCornerShape(2.dp)),
+        )
+        ActionIcon(
+          calloutIconRes(kind),
+          size = 16.dp,
+          color = accent,
+          modifier = Modifier.padding(top = 4.dp),
+        )
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          val firstInline = remember(firstParagraph, linkColor, semanticColors, onOpenLink, remainderOnFirstLine) {
+            buildAnnotatedString {
+              var skipLeadingBreak = remainderOnFirstLine.isEmpty()
+              firstParagraph.children().forEachIndexed { idx, child ->
+                if (idx == 0) {
+                  if (remainderOnFirstLine.isNotEmpty()) {
+                    appendTextWithHighlights(remainderOnFirstLine, semanticColors)
+                  }
+                } else if (skipLeadingBreak && (child is SoftLineBreak || child is HardLineBreak)) {
+                  skipLeadingBreak = false
+                } else {
+                  skipLeadingBreak = false
+                  appendInline(child, linkColor, semanticColors, onOpenLink)
+                }
+              }
+            }
+          }
+          if (firstInline.text.isNotBlank()) {
+            MarkdownSelection {
+              StreamingMarkdownText(
+                firstInline,
+                LocalStreamingMarkdown.current,
+                Modifier.fillMaxWidth(),
+                MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                null,
+              )
+            }
+          }
+          children.drop(1).forEach { child ->
+            MarkdownBlock(child, linkColor, semanticColors, onOpenLink, onCopyCode)
+          }
+        }
+      }
+    }
+    return
+  }
+  Column(modifier = Modifier.fillMaxWidth()
+    .border(width = 2.dp, color = MaterialTheme.colorScheme.outlineVariant,
+      shape = RoundedCornerShape(2.dp))
+    .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp)
+    .testTag("markdown-quote"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    children.forEach { MarkdownBlock(it, linkColor, semanticColors, onOpenLink, onCopyCode) }
+  }
+}
+
+@Composable
+private fun MarkdownParagraph(
+  node: Paragraph,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors,
+  onOpenLink: ((String) -> Unit)?,
+) {
   val renderImage = LocalMarkdownImageRenderer.current
   val children = node.children().toList()
   if (renderImage == null || children.none { it is Image }) {
-    MarkdownInlineText(node, linkColor, onOpenLink, modifier = Modifier.fillMaxWidth().testTag("markdown-paragraph"))
+    MarkdownInlineText(node, linkColor, semanticColors, onOpenLink, modifier = Modifier.fillMaxWidth().testTag("markdown-paragraph"))
     return
   }
   val groups = remember(node) {
@@ -308,7 +593,7 @@ private fun MarkdownParagraph(node: Paragraph, linkColor: Color, onOpenLink: ((S
         val alt = buildString { image.children().forEach { if (it is MarkdownTextNode) append(it.literal) } }
         renderImage(image.destination, alt)
       } else {
-        val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, onOpenLink) } }
+        val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, semanticColors, onOpenLink) } }
         if (text.text.isNotBlank()) MarkdownSelection {
           StreamingMarkdownText(text, LocalStreamingMarkdown.current, Modifier.fillMaxWidth(),
             MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp), null)
@@ -319,10 +604,17 @@ private fun MarkdownParagraph(node: Paragraph, linkColor: Color, onOpenLink: ((S
 }
 
 @Composable
-private fun MarkdownInlineText(node: Node, linkColor: Color,
-  onOpenLink: ((String) -> Unit)?, modifier: Modifier = Modifier,
+private fun MarkdownInlineText(
+  node: Node,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors,
+  onOpenLink: ((String) -> Unit)?,
+  modifier: Modifier = Modifier,
   style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
-  bold: Boolean = false, prefix: String = "", taskMarker: String? = null) {
+  bold: Boolean = false,
+  prefix: String = "",
+  taskMarker: String? = null,
+) {
   val rawSource = LocalMarkdownSource.current
   val original = node.sourceSpans.map { rawSource.substring(it.inputIndex.coerceAtMost(rawSource.length), (it.inputIndex + it.length).coerceAtMost(rawSource.length)) }.joinToString("\n")
   val readingText = original.removePrefix(taskMarker.orEmpty())
@@ -331,14 +623,14 @@ private fun MarkdownInlineText(node: Node, linkColor: Color,
       enabled = LocalMathEnabled.current, onOpenLink = onOpenLink)
     return
   }
-  val content = remember(node, linkColor, onOpenLink, prefix, taskMarker) {
+  val content = remember(node, linkColor, semanticColors, onOpenLink, prefix, taskMarker) {
     buildAnnotatedString {
       append(prefix)
       node.children().forEachIndexed { index, child ->
         if (index == 0 && taskMarker != null && child is MarkdownTextNode) {
-          append(child.literal.removePrefix(taskMarker))
+          appendTextWithHighlights(child.literal.removePrefix(taskMarker), semanticColors)
         } else {
-          appendInline(child, linkColor, onOpenLink)
+          appendInline(child, linkColor, semanticColors, onOpenLink)
         }
       }
     }
@@ -387,36 +679,86 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
 }
 
 @Composable
-private fun MarkdownList(node: Node, linkColor: Color,
-  onOpenLink: ((String) -> Unit)?, onCopyCode: ((String) -> Unit)?, depth: Int = 0) {
+private fun MarkdownList(
+  node: Node,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors,
+  onOpenLink: ((String) -> Unit)?,
+  onCopyCode: ((String) -> Unit)?,
+  depth: Int = 0,
+) {
   val start = (node as? OrderedList)?.markerStartNumber ?: 1
+  val taskToggle = LocalMarkdownTaskToggle.current
+  val taskIndices = LocalMarkdownTaskIndices.current
   // Only nesting adds a gutter; continuation lines align after the native marker width.
-  val indentation = (depth.coerceAtMost(3) * 12).dp
+  val indentation = (depth.coerceAtMost(3) * 14).dp
   Column(verticalArrangement = Arrangement.spacedBy(4.dp),
     modifier = Modifier.fillMaxWidth().testTag("markdown-list")) {
     node.children().filterIsInstance<ListItem>().forEachIndexed { index, item ->
       val marker = if (node is OrderedList) "${start + index}. " else "• "
       item.children().forEachIndexed { childIndex, child ->
         when (child) {
-          is BulletList, is OrderedList -> MarkdownList(child, linkColor, onOpenLink,
+          is BulletList, is OrderedList -> MarkdownList(child, linkColor, semanticColors, onOpenLink,
             onCopyCode, depth + 1)
           is Paragraph -> {
             val firstText = (child.firstChild as? MarkdownTextNode)?.literal
             val taskMarker = firstText?.take(4)?.takeIf {
               childIndex == 0 && node is BulletList && (it == "[ ] " || it.equals("[x] ", ignoreCase = true))
             }
-            val visibleMarker = when {
-              taskMarker != null -> if (taskMarker[1] == ' ') "☐ " else "☑ "
-              childIndex == 0 -> marker
-              else -> ""
+            val taskIndex = if (taskMarker != null) taskIndices[child] else null
+            if (taskMarker != null && taskToggle != null && taskIndex != null) {
+              val checked = !taskMarker[1].isWhitespace()
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(start = indentation).testTag("markdown-list-paragraph"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Top,
+              ) {
+                Box(
+                  modifier = Modifier
+                    .size(28.dp)
+                    .testTag("markdown-task-checkbox-$taskIndex")
+                    .clickable { taskToggle(taskIndex, !checked) },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  if (checked) {
+                    ActionIcon(R.drawable.action_check_circle, size = 20.dp, color = MaterialTheme.colorScheme.primary)
+                  } else {
+                    Box(
+                      Modifier
+                        .size(18.dp)
+                        .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
+                    )
+                  }
+                }
+                val taskStyle = MaterialTheme.typography.bodyLarge.copy(
+                  lineHeight = 24.sp,
+                  color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                  textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
+                )
+                MarkdownInlineText(
+                  node = child,
+                  linkColor = linkColor,
+                  semanticColors = semanticColors,
+                  onOpenLink = onOpenLink,
+                  modifier = Modifier.weight(1f).padding(top = 2.dp),
+                  style = taskStyle,
+                  taskMarker = taskMarker,
+                )
+              }
+            } else {
+              val visibleMarker = when {
+                taskMarker != null -> if (taskMarker[1] == ' ') "☐ " else "☑ "
+                childIndex == 0 -> marker
+                else -> ""
+              }
+              MarkdownInlineText(child, linkColor, semanticColors, onOpenLink,
+                modifier = Modifier.fillMaxWidth().padding(start = indentation).testTag("markdown-list-paragraph"),
+                prefix = visibleMarker, taskMarker = taskMarker)
             }
-            MarkdownInlineText(child, linkColor, onOpenLink,
-              modifier = Modifier.fillMaxWidth().padding(start = indentation).testTag("markdown-list-paragraph"),
-              prefix = visibleMarker, taskMarker = taskMarker)
           }
           else -> Column(modifier = Modifier.fillMaxWidth().padding(start = indentation)) {
             if (childIndex == 0) Text(marker.trimEnd(), style = MaterialTheme.typography.bodyLarge)
-            MarkdownBlock(child, linkColor, onOpenLink, onCopyCode)
+            MarkdownBlock(child, linkColor, semanticColors, onOpenLink, onCopyCode)
           }
         }
       }
@@ -434,13 +776,18 @@ private data class MarkdownTableCell(val content: AnnotatedString, val header: B
 }
 
 @Composable
-private fun MarkdownTable(node: TableBlock, linkColor: Color, onOpenLink: ((String) -> Unit)?) {
+private fun MarkdownTable(
+  node: TableBlock,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors,
+  onOpenLink: ((String) -> Unit)?,
+) {
   var expanded by remember { mutableStateOf(false) }
   val rows = remember(node) { node.children().flatMap { it.children() } }
-  val visibleRows = remember(rows, expanded, linkColor, onOpenLink) {
+  val visibleRows = remember(rows, expanded, linkColor, semanticColors, onOpenLink) {
     (if (expanded) rows else rows.take(40)).map { row ->
       row.children().filterIsInstance<TableCell>().map { cell ->
-        val content = buildAnnotatedString { cell.children().forEach { appendInline(it, linkColor, onOpenLink) } }
+        val content = buildAnnotatedString { cell.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) } }
         val alignment = when (cell.alignment) {
           TableCell.Alignment.CENTER -> TextAlign.Center
           TableCell.Alignment.RIGHT -> TextAlign.End
@@ -515,33 +862,66 @@ internal fun markdownCodePreview(source: String, lines: Int = 40): String {
   return source
 }
 
-private fun AnnotatedString.Builder.appendInline(node: Node, linkColor: Color,
-  onOpenLink: ((String) -> Unit)?) {
+private fun AnnotatedString.Builder.appendTextWithHighlights(
+  text: String,
+  semanticColors: NoteSemanticColors?,
+) {
+  if (!text.contains("==")) {
+    append(text)
+    return
+  }
+  var cursor = 0
+  for (match in NOTE_HIGHLIGHT_REGEX.findAll(text)) {
+    if (match.range.first > cursor) {
+      append(text.substring(cursor, match.range.first))
+    }
+    val tone = normalizeHighlightTone(match.groups[1]?.value)
+    val inner = match.groups[2]?.value.orEmpty()
+    if (semanticColors != null) {
+      withStyle(SpanStyle(color = semanticColors.highlightFg(tone.key), background = semanticColors.highlightBg(tone.key))) {
+        append(inner)
+      }
+    } else {
+      append(inner)
+    }
+    cursor = match.range.last + 1
+  }
+  if (cursor < text.length) {
+    append(text.substring(cursor))
+  }
+}
+
+private fun AnnotatedString.Builder.appendInline(
+  node: Node,
+  linkColor: Color,
+  semanticColors: NoteSemanticColors?,
+  onOpenLink: ((String) -> Unit)?,
+) {
   when (node) {
-    is MarkdownTextNode -> append(node.literal)
+    is MarkdownTextNode -> appendTextWithHighlights(node.literal, semanticColors)
     is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em,
       background = Color.Gray.copy(alpha = 0.12f))) { append(node.literal) }
     is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-      node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     }
     is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-      node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     }
     is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-      node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     }
     is Link -> if (onOpenLink != null && safeMarkdownLink(node.destination)) {
       withLink(LinkAnnotation.Url(node.destination,
         TextLinkStyles(style = SpanStyle(color = linkColor,
           textDecoration = TextDecoration.Underline))) { onOpenLink(node.destination) }) {
-        node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+        node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
       }
-    } else node.children().forEach { appendInline(it, linkColor, onOpenLink) }
-    is Image -> node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+    } else node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+    is Image -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     is SoftLineBreak -> append(' ')
     is HardLineBreak -> append('\n')
     is HtmlInline -> append(node.literal)
-    else -> node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+    else -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
   }
 }
 
@@ -549,32 +929,37 @@ internal fun markdownSelectableText(markdown: String): AnnotatedString = buildAn
   val document = projectMarkdown(markdown)
   document.forEachIndexed { index, block ->
     if (index + 1 == document.size || !redundantMarkdownImageLink(block.node, document[index + 1].node)) {
-      appendPreview(block.node, Color.Unspecified, null, forSelection = true)
+      appendPreview(block.node, Color.Unspecified, null, forSelection = true, semanticColors = null)
     }
   }
 }.let { it.subSequence(0, it.text.trimEnd().length) }
 
-private fun AnnotatedString.Builder.appendPreview(node: Node, linkColor: Color,
-  onOpenLink: ((String) -> Unit)?, forSelection: Boolean = false) {
+private fun AnnotatedString.Builder.appendPreview(
+  node: Node,
+  linkColor: Color,
+  onOpenLink: ((String) -> Unit)?,
+  forSelection: Boolean = false,
+  semanticColors: NoteSemanticColors? = null,
+) {
   when (node) {
     is FencedCodeBlock -> append(node.literal.trim())
     is IndentedCodeBlock -> append(node.literal.trim())
     is OrderedList -> node.children().forEachIndexed { index, child ->
       append("${(node.markerStartNumber ?: 1) + index}. ")
-      appendPreview(child, linkColor, onOpenLink, forSelection)
+      appendPreview(child, linkColor, onOpenLink, forSelection, semanticColors)
     }
     is BulletList -> node.children().forEach { child ->
-      append("• "); appendPreview(child, linkColor, onOpenLink, forSelection)
+      append("• "); appendPreview(child, linkColor, onOpenLink, forSelection, semanticColors)
     }
     is Heading -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-      node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
     }
     is TableCell -> if (forSelection) {
-      node.children().forEach { appendInline(it, linkColor, onOpenLink) }
+      node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
       append("  ")
     }
-    is Paragraph -> node.children().forEach { appendInline(it, linkColor, onOpenLink) }
-    else -> node.children().forEach { appendPreview(it, linkColor, onOpenLink, forSelection) }
+    is Paragraph -> node.children().forEach { appendInline(it, linkColor, semanticColors, onOpenLink) }
+    else -> node.children().forEach { appendPreview(it, linkColor, onOpenLink, forSelection, semanticColors) }
   }
   if (node is Paragraph || node is Heading || node is FencedCodeBlock || node is IndentedCodeBlock)
     append('\n')

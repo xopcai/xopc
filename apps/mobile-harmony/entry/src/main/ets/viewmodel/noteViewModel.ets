@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { deriveNoteTitle } from '../common/noteMarkdown';
+import { deriveNoteTitle, insertAttachmentMarkdownAtBlock, toggleMarkdownTaskAtIndex } from '../common/noteMarkdown';
 import { reconcileNoteSave, XopcNoteSaveReconciliation } from '../common/noteSync';
 import {
   XopcNote, XopcNoteAiEditResult, XopcNoteDraft, XopcNoteHistoryEntry, XopcNoteIndexEntry, XopcNoteMetadataPatch,
@@ -41,6 +41,10 @@ export class XopcNoteViewModel {
   @Trace selecting: boolean = false;
   @Trace selectedIds: string[] = [];
   @Trace selectedText: string = '';
+  @Trace activeCursorBlockIndex: number = -1;
+  @Trace initialFocusBlock: number = -1;
+  @Trace canUndo: boolean = false;
+  @Trace canRedo: boolean = false;
   private repository: XopcNoteRepository = new XopcNoteRepository();
   private drafts: XopcNoteDraftStore = new XopcNoteDraftStore();
   private crypto: XopcDeviceCrypto = new XopcDeviceCrypto();
@@ -202,6 +206,36 @@ export class XopcNoteViewModel {
   updateTitle(value: string): void { this.updateDraft(value, this.draft?.markdown ?? ''); }
   updateMarkdown(value: string): void { this.updateDraft(this.draft?.title ?? '', value); }
 
+  /** Toggles a checklist item directly in reading mode without opening the keyboard editor. */
+  toggleTaskInReading(taskIndex: number, checked: boolean): void {
+    const current = this.draft;
+    const baseMarkdown = current ? current.markdown : (this.selected?.markdown ?? '');
+    const nextMarkdown = toggleMarkdownTaskAtIndex(baseMarkdown, taskIndex, checked);
+    if (nextMarkdown === baseMarkdown) return;
+    if (this.selected) {
+      this.selected = {
+        id: this.selected.id,
+        projectId: this.selected.projectId,
+        title: this.selected.title,
+        kind: this.selected.kind,
+        status: this.selected.status,
+        markdown: nextMarkdown,
+        attachments: this.selected.attachments,
+        createdAt: this.selected.createdAt,
+        updatedAt: Date.now(),
+        capturedVia: this.selected.capturedVia,
+        tags: this.selected.tags,
+        pinned: this.selected.pinned,
+        localVersion: this.selected.localVersion,
+        remoteVersion: this.selected.remoteVersion,
+        groupId: this.selected.groupId,
+        lastOpenedAt: this.selected.lastOpenedAt,
+        taskMeta: this.selected.taskMeta,
+      };
+    }
+    this.updateDraft(current?.title ?? (this.selected?.title ?? ''), nextMarkdown);
+  }
+
   private updateDraft(title: string, markdown: string): void {
     const current = this.draft;
     if (!current || (current.title === title && current.markdown === markdown)) return;
@@ -333,7 +367,7 @@ export class XopcNoteViewModel {
     } catch (error) { this.error = (error as Error).message; }
   }
 
-  async attachPayload(payload: XopcChatAttachment): Promise<boolean> {
+  async attachPayload(payload: XopcChatAttachment, afterBlockIndex?: number): Promise<boolean> {
     if (!this.draft || this.saving) return false;
     const saved = await this.saveNow(true);
     const note = this.selected;
@@ -346,11 +380,22 @@ export class XopcNoteViewModel {
       const target = 'xopc-attachment://notes/' + encodeURIComponent(note.id) + '/' + encodeURIComponent(attachment.id);
       insertedMarkdown = attachment.type === 'image' ? '![' + escapedName + '](' + target + ')'
         : '[' + escapedName + '](' + target + ')';
+      const existing = note.attachments ?? [];
+      if (!existing.some((item): boolean => item.id === attachment.id)) {
+        this.selected = {
+          id: note.id, projectId: note.projectId, title: note.title, kind: note.kind, status: note.status,
+          markdown: note.markdown, attachments: existing.concat([attachment]),
+          createdAt: note.createdAt, updatedAt: note.updatedAt, capturedVia: note.capturedVia,
+          tags: note.tags, pinned: note.pinned, localVersion: note.localVersion, remoteVersion: note.remoteVersion,
+          groupId: note.groupId, lastOpenedAt: note.lastOpenedAt, taskMeta: note.taskMeta,
+        };
+      }
     } catch (error) { this.error = (error as Error).message; }
     finally { this.saving = false; }
     if (!insertedMarkdown) return false;
     const current = this.draft?.markdown ?? '';
-    this.updateMarkdown(current.replace(/\s+$/, '') + (current.trim() ? '\n\n' : '') + insertedMarkdown);
+    const targetBlock = afterBlockIndex !== undefined ? afterBlockIndex : this.activeCursorBlockIndex;
+    this.updateMarkdown(insertAttachmentMarkdownAtBlock(current, insertedMarkdown, targetBlock));
     this.editorRevision++;
     return this.saveNow();
   }
@@ -524,7 +569,7 @@ export class XopcNoteViewModel {
       id: note.id, title: note.title, kind: note.kind, status: note.status, createdAt: note.createdAt,
       projectId: note.projectId,
       updatedAt: note.updatedAt, pinned: note.pinned, tags: note.tags,
-      snippet: note.markdown.replace(/[#*_`>\-\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120),
+      snippet: note.markdown.replace(/==(?:\{(?:amber|mint|blue|purple|coral)\})?([^\n=]+?)==/g, '$1').replace(/[#*_`>\-\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120),
       groupId: note.groupId, lastOpenedAt: note.lastOpenedAt, taskDone: note.taskMeta?.done, taskDueAt: note.taskMeta?.dueAt
     };
     this.items = [entry].concat(this.items.filter((item: XopcNoteIndexEntry): boolean => item.id !== note.id));
@@ -544,7 +589,7 @@ export class XopcNoteViewModel {
         status: 'inbox',
         createdAt: draft.updatedAt,
         updatedAt: draft.updatedAt,
-        snippet: draft.markdown.replace(/[#*_`>\-\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120)
+        snippet: draft.markdown.replace(/==(?:\{(?:amber|mint|blue|purple|coral)\})?([^\n=]+?)==/g, '$1').replace(/[#*_`>\-\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120)
       }));
     return localEntries.concat(remoteItems.filter((item: XopcNoteIndexEntry): boolean =>
       !localEntries.some((local: XopcNoteIndexEntry): boolean => local.id === item.id)));

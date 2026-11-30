@@ -5,6 +5,7 @@ import { XopcPlaybackRange } from '../model/discussionCapture';
 import { XopcDiscussionCaptureRepository } from '../repository/discussionCaptureRepository';
 import { XopcAnnotationStore } from './discussionAnnotations';
 import { XopcChatMediaPlayback } from './chatMediaPlayback';
+import { XopcHistoryMedia } from '../model/chat';
 
 @ObservedV2
 export class XopcDiscussionReviewPlayback {
@@ -36,6 +37,40 @@ export class XopcDiscussionReviewPlayback {
       } catch (caught) { try { await fs.unlink(path); } catch (_error) {} throw caught as Error; }
       if (generation !== this.generation) { await fs.unlink(path); return; }
       this.path = path; await this.player.open(path,bytes.byteLength,true);
+    } catch (caught) { if (generation === this.generation) this.error = (caught as Error).message; }
+    finally { if (generation === this.generation) this.loading = false; }
+  }
+  async playAttachment(context: common.Context, noteId: string, media: XopcHistoryMedia,
+    loadBytes: () => Promise<ArrayBuffer>): Promise<void> {
+    if (this.noteId === noteId && this.sourceId === 'full:' + media.id && this.path) {
+      await this.player.toggle();
+      return;
+    }
+    await this.stop();
+    const generation = this.generation;
+    this.context = context;
+    this.sourceId = 'full:' + media.id;
+    this.noteId = noteId;
+    this.sourceStartMs = 0;
+    this.sourceEndMs = Math.max(0, Math.round((media.duration ?? 0) * 1000));
+    this.loading = true;
+    try {
+      const bytes = await loadBytes();
+      if (generation !== this.generation) return;
+      const ext = media.mimeType.includes('mp4') || media.mimeType.includes('m4a') ? '.m4a'
+        : media.mimeType.includes('mpeg') ? '.mp3' : '.wav';
+      const path = context.cacheDir + '/note-full-' + util.generateRandomUUID() + ext;
+      const file = await fs.open(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY);
+      try {
+        try { if (await fs.write(file.fd, bytes) !== bytes.byteLength) throw new Error('INCOMPLETE_MEDIA'); }
+        finally { await fs.close(file); }
+      } catch (caught) { try { await fs.unlink(path); } catch (_error) {} throw caught as Error; }
+      if (generation !== this.generation) { await fs.unlink(path); return; }
+      this.path = path;
+      await this.player.open(path, bytes.byteLength, true);
+      if (this.sourceEndMs === 0 && this.player.duration > 0) {
+        this.sourceEndMs = Math.round(this.player.duration * 1000);
+      }
     } catch (caught) { if (generation === this.generation) this.error = (caught as Error).message; }
     finally { if (generation === this.generation) this.loading = false; }
   }

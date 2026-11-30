@@ -18,7 +18,9 @@ struct NotesView: View {
     @State private var isLoadingMore = false
     @State private var nextOffset: Int?
     @State private var error: String?
-    @State private var presentedSheet: NotesSheet?
+    @State private var pushedDestination: NotesDestination?
+    @State private var showingVoiceSheet = false
+    @State private var pendingDeleteNote: NoteSummary?
     @State private var notesLoadRevision = 0
     @State private var loadedQuery: NotesSearch?
     @State private var pendingVoiceNote: PendingVoiceNote?
@@ -54,7 +56,7 @@ struct NotesView: View {
                             pendingVoiceNoteLoadFailed: pendingVoiceNoteLoadFailed
                         ) {
                             isSearchFocused = false
-                            presentedSheet = .voice
+                            showingVoiceSheet = true
                         }
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -74,13 +76,62 @@ struct NotesView: View {
                     }
                     ForEach(matchingNotes) { note in
                         Button {
-                            presentedSheet = .detail(note.id)
+                            isSearchFocused = false
+                            pushedDestination = .detail(note.id)
                         } label: {
                             NoteRow(note: note)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            Button {
+                                Task { await togglePin(note) }
+                            } label: {
+                                Label(note.pinned == true ? "取消置顶" : "置顶",
+                                      systemImage: note.pinned == true ? "pin.slash.fill" : "pin.fill")
+                            }
+                            .tint(mobileTheme.action)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                pendingDeleteNote = note
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                            Button {
+                                Task { await toggleArchive(note) }
+                            } label: {
+                                Label(note.status == "archived" ? "移回收件箱" : "归档",
+                                      systemImage: note.status == "archived" ? "tray.and.arrow.up" : "archivebox")
+                            }
+                            .tint(.orange)
+                        }
+                        .contextMenu {
+                            Button {
+                                Task { await togglePin(note) }
+                            } label: {
+                                Label(note.pinned == true ? "取消置顶" : "置顶",
+                                      systemImage: note.pinned == true ? "pin.slash" : "pin")
+                            }
+                            Button {
+                                Task { await toggleArchive(note) }
+                            } label: {
+                                Label(note.status == "archived" ? "移回收件箱" : "归档",
+                                      systemImage: note.status == "archived" ? "tray.and.arrow.up" : "archivebox")
+                            }
+                            Button {
+                                Task { await openConversation(for: note) }
+                            } label: {
+                                Label("继续对话", systemImage: "bubble.left")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                pendingDeleteNote = note
+                            } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -112,10 +163,10 @@ struct NotesView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             NotesCaptureActions(onRecord: {
                 isSearchFocused = false
-                presentedSheet = .voice
+                showingVoiceSheet = true
             }, onCreate: {
                 isSearchFocused = false
-                presentedSheet = .create
+                pushedDestination = .create
             })
         }
         .mobilePageTitle(Text(selectedStatusTitle)) {
@@ -139,33 +190,59 @@ struct NotesView: View {
             }
             .mobileTransparentToolbarItem()
         }
-        .sheet(item: $presentedSheet, onDismiss: {
+        .navigationDestination(item: $pushedDestination) { destination in
+            switch destination {
+            case .create:
+                NoteDetailView(
+                    configuration: configuration,
+                    noteID: nil,
+                    onOpenConversation: onOpenConversation,
+                    showsCloseButton: false,
+                    startsEditing: true
+                )
+            case let .detail(id):
+                NoteDetailView(
+                    configuration: configuration,
+                    noteID: id,
+                    onOpenConversation: onOpenConversation,
+                    showsCloseButton: false
+                )
+            }
+        }
+        .onChange(of: pushedDestination) { oldValue, newValue in
+            if oldValue != nil, newValue == nil {
+                Task {
+                    await load()
+                    await refreshPendingVoiceNote()
+                }
+            }
+        }
+        .sheet(isPresented: $showingVoiceSheet, onDismiss: {
             Task {
                 await load()
                 await refreshPendingVoiceNote()
             }
-        }) { sheet in
-            Group {
-                switch sheet {
-                case .create:
-                    NoteEditorView(configuration: configuration)
-                case let .detail(id):
-                    NavigationStack {
-                        NoteDetailView(
-                            configuration: configuration,
-                            noteID: id,
-                            onOpenConversation: onOpenConversation,
-                            showsCloseButton: true
-                        )
-                    }
-                case .voice:
-                    VoiceNoteFlowView(
-                        configuration: configuration,
-                        onOpenConversation: onOpenConversation
-                    )
+        }) {
+            VoiceNoteFlowView(
+                configuration: configuration,
+                onOpenConversation: onOpenConversation
+            )
+            .mobileSheetPreset(.large)
+        }
+        .confirmationDialog(
+            "删除这条笔记？",
+            isPresented: Binding(get: { pendingDeleteNote != nil }, set: { if !$0 { pendingDeleteNote = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("删除", role: .destructive) {
+                if let target = pendingDeleteNote {
+                    pendingDeleteNote = nil
+                    Task { await deleteNote(target) }
                 }
             }
-            .mobileSheetPreset(.large)
+            Button("取消", role: .cancel) { pendingDeleteNote = nil }
+        } message: {
+            Text("删除后将无法在移动端恢复。")
         }
         .task(id: configuration) { await refreshPendingVoiceNote() }
         .task(id: currentQuery) {
@@ -206,6 +283,53 @@ private extension NotesView {
                 error = nil
             }
         })
+    }
+
+    @MainActor
+    func togglePin(_ note: NoteSummary) async {
+        do {
+            _ = try await GatewayClient(configuration: configuration)
+                .updateNoteByID(note.id, pinned: note.pinned != true)
+            await load()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func toggleArchive(_ note: NoteSummary) async {
+        do {
+            let nextStatus = note.status == "archived" ? "inbox" : "archived"
+            _ = try await GatewayClient(configuration: configuration)
+                .updateNoteByID(note.id, status: nextStatus)
+            await load()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func deleteNote(_ note: NoteSummary) async {
+        do {
+            try await GatewayClient(configuration: configuration).deleteNoteByID(note.id)
+            notes.removeAll { $0.id == note.id }
+            await load()
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func openConversation(for note: NoteSummary) async {
+        do {
+            let id = try await GatewayClient(configuration: configuration).openNoteConversation(id: note.id)
+            let locale = AppLocalization.selectedLocale
+            let name = note.title ?? AppLocalization.string("笔记", locale: locale)
+            let convTitle = String(format: AppLocalization.string("讨论：%@", locale: locale), locale: locale, name)
+            onOpenConversation(id, convTitle, "main")
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     @MainActor
@@ -285,6 +409,18 @@ private extension NotesView {
     }
 }
 
+private enum NotesDestination: Hashable, Identifiable {
+    case create
+    case detail(String)
+
+    var id: String {
+        switch self {
+        case .create: "create"
+        case let .detail(id): "detail-\(id)"
+        }
+    }
+}
+
 private struct NotesRecordingRecoveryRow: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let pendingVoiceNote: PendingVoiceNote?
@@ -344,20 +480,6 @@ private struct NotesRecordingRecoveryRow: View {
             return "检查本地录音"
         }
         return pendingVoiceNote?.noteID == nil ? "继续保存语音笔记" : "继续处理语音笔记"
-    }
-}
-
-private enum NotesSheet: Identifiable {
-    case create
-    case voice
-    case detail(String)
-
-    var id: String {
-        switch self {
-        case .create: "create"
-        case .voice: "voice"
-        case let .detail(id): "detail-\(id)"
-        }
     }
 }
 

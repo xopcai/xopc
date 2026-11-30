@@ -67,6 +67,66 @@
   animation: personal-floating-details-in 380ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
+.personal-status-marquee-viewport[data-overflow="true"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+}
+
+.personal-status-marquee-track {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: personal-status-marquee var(--personal-status-marquee-duration, 9s) linear infinite;
+}
+
+.personal-status-marquee-copy {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-inline-end: 2.5rem;
+}
+
+[data-personal-tasks-trigger]:is(:hover, :focus-visible) .personal-status-marquee-track,
+.personal-status-ticker:is(:hover, :focus-within) .personal-status-marquee-track {
+  animation-play-state: paused;
+}
+
+.personal-status-slide-enter {
+  animation: personal-status-slide-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes personal-status-marquee {
+  0%, 14% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes personal-status-slide-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes personal-avatar-nod {
   45% { transform: translateY(1.5px) rotate(4deg); }
 }
@@ -118,7 +178,9 @@
   .personal-avatar-motion[data-activity],
   .personal-edit-badge-pop,
   .personal-panel-stagger,
-  .personal-floating-details-enter {
+  .personal-floating-details-enter,
+  .personal-status-marquee-track,
+  .personal-status-slide-enter {
     animation: none !important;
   }
 

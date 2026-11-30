@@ -134,18 +134,20 @@ extension GatewayClient {
             markdown: markdown,
             status: nil,
             pinned: nil,
+            tags: nil,
             expectedRevision: note.remoteVersion
         ))
         let response: NoteDetailEnvelope = try await request(path: "/api/notes/\(note.id)", method: "PATCH", body: body)
         return response.note
     }
 
-    func updateNoteState(_ note: NoteDetail, status: String? = nil, pinned: Bool? = nil) async throws -> NoteDetail {
+    func updateNoteState(_ note: NoteDetail, status: String? = nil, pinned: Bool? = nil, tags: [String]? = nil) async throws -> NoteDetail {
         let body = try encoder.encode(NoteUpdateMutation(
             title: nil,
             markdown: nil,
             status: status,
             pinned: pinned,
+            tags: tags,
             expectedRevision: note.remoteVersion
         ))
         let response: NoteDetailEnvelope = try await request(
@@ -154,6 +156,30 @@ extension GatewayClient {
             body: body
         )
         return response.note
+    }
+
+    func updateNoteByID(_ noteID: String, status: String? = nil, pinned: Bool? = nil, tags: [String]? = nil) async throws -> NoteDetail {
+        let current = try await fetchNote(id: noteID)
+        return try await updateNoteState(current, status: status, pinned: pinned, tags: tags)
+    }
+
+    func previewNoteAiEdit(noteID: String, instruction: String, markdown: String, selectedText: String = "") async throws -> NoteAiEditResult {
+        let trimmedSelection = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let context: NoteAiEditContext
+        if !trimmedSelection.isEmpty,
+           let firstRange = markdown.range(of: trimmedSelection),
+           markdown.range(of: trimmedSelection, options: .backwards) == firstRange
+        {
+            let start = markdown.distance(from: markdown.startIndex, to: firstRange.lowerBound)
+            let end = markdown.distance(from: markdown.startIndex, to: firstRange.upperBound)
+            context = NoteAiEditContext(type: "selection", range: NoteAiEditRange(start: start, end: end))
+        } else {
+            context = NoteAiEditContext(type: "note", range: NoteAiEditRange(start: 0, end: markdown.count))
+        }
+        let payload = NoteAiEditRequest(instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        markdown: markdown, context: context)
+        let body = try encoder.encode(payload)
+        return try await request(path: "/api/notes/\(noteID)/ai/edit", method: "POST", body: body)
     }
 
     func fetchNoteAttachment(noteID: String, attachmentID: String) async throws -> Data {
@@ -181,6 +207,19 @@ extension GatewayClient {
     func uploadNoteAttachment(noteID: String, name: String, mimeType: String, data: Data,
                               idempotencyKey: UUID? = nil) async throws
     {
+        _ = try await uploadNoteAttachmentReturning(
+            noteID: noteID,
+            name: name,
+            mimeType: mimeType,
+            data: data,
+            duration: nil,
+            idempotencyKey: idempotencyKey
+        )
+    }
+
+    func uploadNoteAttachmentReturning(noteID: String, name: String, mimeType: String, data: Data,
+                                       duration: Double? = nil, idempotencyKey: UUID? = nil) async throws -> NoteAttachment?
+    {
         let boundary = "xopc-\(UUID().uuidString.lowercased())"
         let safeName = name.replacingOccurrences(of: "\"", with: "_")
             .replacingOccurrences(of: "\r", with: "_")
@@ -190,7 +229,11 @@ extension GatewayClient {
         body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n")
         body.append("Content-Type: \(mimeType)\r\n\r\n")
         body.append(data)
-        body.append("\r\n--\(boundary)--\r\n")
+        body.append("\r\n")
+        if let duration, duration > 0 {
+            body.appendMultipart(name: "duration", value: String(Int(ceil(duration))), boundary: boundary)
+        }
+        body.append("--\(boundary)--\r\n")
 
         var request = try URLRequest(url: makeURL(path: "/api/notes/\(noteID)/media", queryItems: []))
         request.httpMethod = "POST"
@@ -208,11 +251,17 @@ extension GatewayClient {
             let payload = try? decoder.decode(GatewayErrorPayload.self, from: responseData)
             throw GatewayClientError.http(statusCode: http.statusCode, message: payload?.message)
         }
+        return (try? decoder.decode(NoteAttachmentUploadEnvelope.self, from: responseData))?.attachment
     }
 
     func deleteNote(_ note: NoteDetail) async throws {
         let body = try encoder.encode(RevisionMutation(expectedRevision: note.remoteVersion))
         let _: DeleteEnvelope = try await request(path: "/api/notes/\(note.id)", method: "DELETE", body: body)
+    }
+
+    func deleteNoteByID(_ noteID: String) async throws {
+        let current = try await fetchNote(id: noteID)
+        try await deleteNote(current)
     }
 
     func openNoteConversation(id: String) async throws -> String {
@@ -703,7 +752,24 @@ private struct NoteUpdateMutation: Encodable {
     let markdown: String?
     let status: String?
     let pinned: Bool?
+    let tags: [String]?
     let expectedRevision: Int?
+}
+
+private struct NoteAiEditRange: Encodable {
+    let start: Int
+    let end: Int
+}
+
+private struct NoteAiEditContext: Encodable {
+    let type: String
+    let range: NoteAiEditRange
+}
+
+private struct NoteAiEditRequest: Encodable {
+    let instruction: String
+    let markdown: String
+    let context: NoteAiEditContext
 }
 
 private struct RevisionMutation: Encodable {

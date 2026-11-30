@@ -304,5 +304,12 @@ extension UIArchitectureGuardTests {
             encoding: .utf8
         )
         #expect(!taskDetail.contains(".frame(minHeight: 64)\n            .background(mobileTheme.canvas)"), "TaskDetailView header must remain transparent")
+
+        let progress = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/ProgressView.swift"),
+            encoding: .utf8
+        )
+        #expect(progress.contains("accessibilityID: \"tasks-open-search\""), "TasksView must collapse search into top-right PageSearchButton")
+        #expect(!progress.contains("accessibilityID: \"tasks-search\", autoFocus: false"), "TasksView must not keep search field permanently expanded")
     }
 }

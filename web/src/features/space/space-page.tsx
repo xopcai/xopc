@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowDownToLine, ArrowLeft, Archive, Ellipsis, FileText, Inbox, Music2, PanelRight, Plus, Presentation, Search, Share2, Sheet, Star, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, Archive, Ellipsis, FileText, Inbox, Maximize2, Minimize2, Music2, PanelRight, Plus, Presentation, Search, Share2, Sheet, Star, Trash2, Upload, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useBlocker, useLocation, useNavigate, useNavigationType, useOutletContext, useSearchParams } from 'react-router-dom';
@@ -232,6 +232,7 @@ export function SpacePage() {
   const proposalId = params.get('proposal') ?? undefined;
   const undoVersion = params.get('undo') ?? undefined;
   const [previewWidth, setPreviewWidth] = useState(readPreviewWidth);
+  const [previewExpanded, setPreviewExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -256,6 +257,7 @@ export function SpacePage() {
   useLayoutEffect(() => {
     if (activeItemId.current === selected) return;
     activeItemId.current = selected;
+    if (!selected) setPreviewExpanded(false);
     setWorkbookSave(undefined);
     setWorkbookChat(undefined);
     setNewWorkbookVersion(undefined);
@@ -288,6 +290,7 @@ export function SpacePage() {
     setActionError('');
     setEditing(false);
     setConfirmPurge(false);
+    setPreviewExpanded(false);
   }
   useLayoutEffect(() => {
     setPageHeader({
@@ -322,6 +325,7 @@ export function SpacePage() {
   const version = ownSave?.locationKey === routeLocation.key ? item?.currentVersion
     : item?.versions.find(entry => entry.id === selectedVersion) ?? (exactVersion ? undefined : item?.currentVersion);
   const workbook = version?.mimeType === SPACE_WORKBOOK_MIME;
+  const expandedPreview = Boolean(selected) && !workbook && previewExpanded;
   const isLatestWorkbook = workbook && version.id === item?.currentVersion.id;
   const workbookSeed = isLatestWorkbook && ownSave ? ownSave.seed : version?.id;
   useEffect(() => {
@@ -415,6 +419,10 @@ export function SpacePage() {
         setConfirmPurge(false);
         return;
       }
+      if (expandedPreview) {
+        setPreviewExpanded(false);
+        return;
+      }
       setParams(current => {
         const next = new URLSearchParams(current);
         next.delete('item');
@@ -425,7 +433,7 @@ export function SpacePage() {
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [confirmPurge, editing, selected, setParams]);
+  }, [confirmPurge, editing, expandedPreview, selected, setParams]);
 
   function onRowKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
@@ -679,8 +687,9 @@ export function SpacePage() {
         <section id="space-file-preview" aria-label={workbook ? (zh ? '工作簿编辑器' : 'Workbook editor') : (zh ? '资料预览' : 'File preview')}
           style={{ '--space-preview-width': `${previewWidth}%` } as CSSProperties}
           data-space-workbook-surface={workbook ? '' : undefined}
-          className={cn('file-preview-surface absolute inset-0 z-40 flex min-h-0 min-w-0', !workbook && '@min-[58rem]/space:relative @min-[58rem]/space:inset-auto @min-[58rem]/space:w-[var(--space-preview-width)] @min-[58rem]/space:shrink-0 @min-[58rem]/space:border-s @min-[58rem]/space:border-edge-subtle')}>
-          {!workbook ? <SpacePreviewDivider zh={zh} width={previewWidth} onResize={setPreviewWidth} /> : null}
+          data-space-preview-expanded={expandedPreview ? '' : undefined}
+          className={cn('file-preview-surface absolute inset-0 z-40 flex min-h-0 min-w-0', !workbook && !expandedPreview && '@min-[58rem]/space:relative @min-[58rem]/space:inset-auto @min-[58rem]/space:w-[var(--space-preview-width)] @min-[58rem]/space:shrink-0 @min-[58rem]/space:border-s @min-[58rem]/space:border-edge-subtle')}>
+          {!workbook && !expandedPreview ? <SpacePreviewDivider zh={zh} width={previewWidth} onResize={setPreviewWidth} /> : null}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <header className="flex min-h-14 shrink-0 items-center gap-1 border-b border-edge-subtle px-3 py-2">
             <button type="button" className={cn(iconButton, !workbook && '@min-[58rem]/space:hidden')} onClick={close} aria-label={zh ? '返回资料库' : 'Back to library'}><ArrowLeft className="size-4" /></button>
@@ -733,6 +742,13 @@ export function SpacePage() {
                 </Popover.Content></Popover.Portal>
               </Popover.Root>
             </> : null}
+            {!workbook ? <button type="button" className={cn(iconButton, 'hidden @min-[58rem]/space:inline-flex', expandedPreview && 'bg-accent-soft text-accent-fg')}
+              aria-pressed={expandedPreview}
+              title={expandedPreview ? (zh ? '退出展开预览' : 'Exit expanded preview') : (zh ? '展开预览' : 'Expand preview')}
+              aria-label={expandedPreview ? (zh ? '退出展开预览' : 'Exit expanded preview') : (zh ? '展开预览' : 'Expand preview')}
+              onClick={() => setPreviewExpanded(value => !value)}>
+              {expandedPreview ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}
+            </button> : null}
             {!workbook ? <button type="button" className={cn(iconButton, 'hidden @min-[58rem]/space:inline-flex')} onClick={close} aria-label={zh ? '关闭预览' : 'Close preview'}><X className="size-4" /></button> : null}
           </header>
           {!workbook && editing && item ? <form className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2" onSubmit={rename}>

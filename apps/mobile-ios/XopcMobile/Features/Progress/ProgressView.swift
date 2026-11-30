@@ -627,6 +627,7 @@ private struct TasksView: View {
     @State private var items: [TaskListItem] = []
     @State private var filter = "all"
     @State private var searchText = ""
+    @State private var searchOpen = false
     @FocusState private var searchFocused: Bool
     @State private var loadedSearch: String?
     @State private var nextOffset: Int?
@@ -692,8 +693,12 @@ private struct TasksView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            PageSearchField("搜索任务", text: $searchText, focused: $searchFocused, accessibilityID: "tasks-search", autoFocus: false)
-                .padding(.horizontal, 20).padding(.bottom, 8)
+            if searchOpen {
+                PageSearchField("搜索任务", text: $searchText, focused: $searchFocused,
+                                accessibilityID: "tasks-search")
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
         }
         .onChange(of: isActive) {
             if !isActive {
@@ -712,11 +717,15 @@ private struct TasksView: View {
         .toolbar {
             if isActive {
                 ToolbarItem(placement: .topBarTrailing) {
-                    MobileHeaderIconButton("新建任务", systemImage: "plus") {
-                        searchFocused = false
-                        creating = true
+                    HStack(spacing: 8) {
+                        PageSearchButton("搜索任务", isOpen: $searchOpen, query: $searchText,
+                                         accessibilityID: "tasks-open-search")
+                        MobileHeaderIconButton("新建任务", systemImage: "plus") {
+                            searchFocused = false
+                            creating = true
+                        }
+                        .accessibilityIdentifier("tasks-create")
                     }
-                    .accessibilityIdentifier("tasks-create")
                 }
                 .mobileTransparentToolbarItem()
             }

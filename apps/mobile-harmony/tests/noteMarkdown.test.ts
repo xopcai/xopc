@@ -1,6 +1,19 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { applyNotePatch, deriveNoteTitle, noteEditorMarkdown, noteEditorSpans, noteNativeRoundTrips } from '../entry/src/main/ets/common/noteMarkdown';
-import { markdownBlocks } from '../entry/src/main/ets/common/markdown';
+import {
+  applyHighlightToText,
+  applyNotePatch,
+  deriveNoteTitle,
+  insertAttachmentMarkdownAtBlock,
+  noteEditorMarkdown,
+  noteEditorSpans,
+  noteNativeRoundTrips,
+  parseNoteDocument,
+  parseNoteInlineRuns,
+  serializeNoteDocument,
+  toggleMarkdownTaskAtIndex,
+} from '../entry/src/main/ets/common/noteMarkdown';
+import { markdownBlocks, markdownSpans } from '../entry/src/main/ets/common/markdown';
 import { reconcileNoteSave } from '../entry/src/main/ets/common/noteSync';
 
 describe('Harmony native note Markdown bridge', () => {
@@ -106,5 +119,76 @@ describe('Harmony native note Markdown bridge', () => {
     expect(reconcileNoteSave(sent, sent, saved, 'm2')).toMatchObject({
       draft: { noteId: 'note-1', baseRevision: 4, localVersion: 4, syncState: 'clean' }, needsSync: false,
     });
+  });
+
+  it('round-trips structured rich blocks including highlights, callouts, tables, code, tasks and inline attachments', () => {
+    const source = [
+      '# Roadmap',
+      '',
+      'Focus on ==amber== and =={mint}mint== highlights with **bold** and ~~strike~~.',
+      '',
+      '- [ ] First task',
+      '  - [x] Nested done',
+      '',
+      '> [!TIP]',
+      '> Keep the canvas calm.',
+      '',
+      '| Item | Owner |',
+      '| --- | --- |',
+      '| Editor | Mobile |',
+      '',
+      '```ts',
+      'const ready = true;',
+      '```',
+      '',
+      '---',
+      '',
+      '![Sketch|thumb](xopc-attachment://notes/n1/img1)',
+      '',
+      '[Spec.pdf](xopc-attachment://notes/n1/file1)',
+    ].join('\n');
+
+    const blocks = parseNoteDocument(source);
+    expect(blocks.map((b) => b.kind)).toEqual([
+      'heading', 'paragraph', 'todo', 'todo', 'callout', 'table', 'code', 'divider', 'image', 'attachment',
+    ]);
+    expect(blocks[8].compactImage).toBe(true);
+    expect(serializeNoteDocument(blocks)).toBe(source);
+
+    const inlineRuns = parseNoteInlineRuns('Check =={blue}focus== and `code`');
+    expect(inlineRuns.find((r) => r.highlight === 'blue')?.text).toBe('focus');
+    expect(markdownSpans('Read ==key== and =={coral}risk==').filter((s) => s.kind === 'highlight')).toEqual([
+      expect.objectContaining({ text: 'key', highlightTone: 'amber' }),
+      expect.objectContaining({ text: 'risk', highlightTone: 'coral' }),
+    ]);
+  });
+
+  it('toggles checklists by index while skipping fenced code blocks and inserts attachments at cursor block', () => {
+    const md = ['```md', '- [ ] fenced', '```', '', '- [ ] one', '- [x] two'].join('\n');
+    const toggled = toggleMarkdownTaskAtIndex(md, 0, true);
+    expect(toggled).toContain('- [ ] fenced');
+    expect(toggled).toContain('- [x] one');
+    expect(toggleMarkdownTaskAtIndex(toggled, 1, false)).toContain('- [ ] two');
+
+    const doc = 'First paragraph\n\nSecond paragraph';
+    const inserted = insertAttachmentMarkdownAtBlock(doc, '![Photo](xopc-attachment://notes/n1/a1)', 0);
+    expect(inserted).toBe('First paragraph\n\n![Photo](xopc-attachment://notes/n1/a1)\n\nSecond paragraph');
+
+    expect(applyHighlightToText('Hello world', 6, 11, 'purple')).toBe('Hello =={purple}world==');
+    expect(applyHighlightToText('Hello =={purple}world==', 0, 23, '')).toBe('Hello world');
+  });
+
+  it('keeps unified paper-first layout with zero bottom edit button and 3-tab voice note header', () => {
+    const notesView = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
+    const editorView = readFileSync(new URL('../entry/src/main/ets/view/NativeNoteEditor.ets', import.meta.url), 'utf8');
+    expect(notesView).not.toContain('detailToolbar()');
+    expect(notesView).not.toContain("app.string.edit_note");
+    expect(notesView).not.toContain("id('note-add-attachment')");
+    expect(notesView).toContain("app.string.note_tab_summary");
+    expect(notesView).toContain("app.string.note_tab_transcript");
+    expect(notesView).toContain("app.string.note_tab_personal_note");
+    expect(notesView).toContain('this.isAudioCapsuleActive(this.model.selected)');
+    expect(editorView).toContain("id('note-keyboard-accessory')");
+    expect(editorView).toContain("id('note-format-drawer')");
   });
 });

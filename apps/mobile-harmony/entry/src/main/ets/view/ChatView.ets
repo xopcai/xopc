@@ -19,7 +19,7 @@ import { XopcChatViewModel } from '../viewmodel/chatViewModel';
 import { XopcConversationMcpAction } from './ConversationMcpAction';
 import { XopcChatRow, XopcChatAttachment, XopcChatBlock, XopcContextRef, XopcReferenceItem,
   XopcHistoryMedia, XopcArtifact, XopcChatAgent, XopcHostDirectory, XopcExecutionDetail,
-  XopcSecretRequestView, XopcSecretSubmission } from '../model/chat';
+  XopcSecretRequestView, XopcSecretSubmission, XopcSessionItem } from '../model/chat';
 import { XopcChatMessageContent } from './ChatMessageContent';
 import { XopcChatStepsView } from './ChatStepsView';
 import { chatStageStatus } from '../common/chatLiveActivity';
@@ -59,6 +59,7 @@ import { XopcChatPrompt } from './ChatPrompt';
 import { XopcSecretRequestCard } from './SecretRequestCard';
 import { XopcChatConnectionWait } from './ChatConnectionWait';
 import { chatReadAloud, XopcChatReadAloud } from '../service/chatReadAloud';
+import { chatSessionCache } from '../service/chatSessionCache';
 import { XopcChatDrafts } from '../service/chatDrafts';
 import { gatewaySession } from '../service/gatewaySession';
 import { XopcChatPaletteViewModel } from '../viewmodel/chatPaletteViewModel';
@@ -929,12 +930,24 @@ export struct XopcChatView {
     finally { this.imageEditorBusy = false; }
   }
 
+  private cachedAgentIdForConversation(id: string): string {
+    if (this.chat.selectedId === id && this.chat.agentId) return this.chat.agentId;
+    const profile = gatewaySession.currentProfile();
+    if (!profile?.gatewayId || !profile.deviceId) return '';
+    const page = chatSessionCache.peek(profile.gatewayId, profile.deviceId);
+    const matched = page?.items.find((item: XopcSessionItem): boolean => item.key === id);
+    return matched?.agentId ?? '';
+  }
+
   aboutToAppear(): void {
     this.visible = this.activePage;
     if (this.visible) { this.bindBack(); }
     this.appliedRequestRevision = this.requestRevision;
     this.chat.taskId = this.taskId;
     this.chat.start(this.requestedId, this.onConversationUnavailable, this.activePage);
+    if (this.requestedId) {
+      this.options.hydrateFromCache(this.requestedId, this.cachedAgentIdForConversation(this.requestedId));
+    }
   }
   private bindBack(): void {
     layoutState.dismissChatOverlay = (): boolean => this.activePage && !this.disposed && this.dismissOverlay();
@@ -1143,6 +1156,7 @@ export struct XopcChatView {
     this.options = new XopcChatOptionsViewModel(); this.context = new XopcChatContextViewModel();
     this.prompt = new XopcChatPromptViewModel(); this.optionsId = '';
     this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false; this.firstVisible = 0;
+    this.options.hydrateFromCache(this.requestedId, this.cachedAgentIdForConversation(this.requestedId));
     this.chat.open(this.requestedId);
   }
   @Monitor('focusRevision', 'chat.selectedId', 'restoringDraft', 'activePage')

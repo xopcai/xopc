@@ -7,6 +7,7 @@ export class XopcMarkdownRenderSpan implements XopcMarkdownSpan {
   @Trace kind: string = '';
   @Trace text: string = '';
   @Trace href: string = '';
+  @Trace highlightTone: string = '';
   @Trace leadingText: string = '';
   @Trace addedText: string = '';
   @Trace fresh: boolean = false;
@@ -15,12 +16,14 @@ export class XopcMarkdownRenderSpan implements XopcMarkdownSpan {
     acceptsBoundary?: (previous: string, next: string) => boolean): void {
     const added = span.text.length - this.text.length;
     const append = animate && this.kind === span.kind && this.href === (span.href || '')
+      && this.highlightTone === (span.highlightTone || '')
       && span.text.startsWith(this.text) && added > 0 && added <= 256 && span.text.length <= 8192
       && (acceptsBoundary ? acceptsBoundary(this.text, span.text) : false);
     this.leadingText = append ? this.text : span.text;
     this.addedText = append ? span.text.slice(this.text.length) : '';
     this.fresh = append;
     this.kind = span.kind; this.text = span.text; this.href = span.href || '';
+    this.highlightTone = span.highlightTone || '';
   }
 }
 
@@ -52,6 +55,7 @@ export class XopcMarkdownRenderBlock implements XopcMarkdownBlock {
   @Trace language: string = '';
   @Trace closed: boolean = false;
   @Trace href: string = '';
+  @Trace calloutKind: string = '';
   @Trace rows: XopcMarkdownTableRow[] = [];
   private tableSignature: string = '[]';
   private source?: XopcMarkdownBlock;
@@ -61,6 +65,7 @@ export class XopcMarkdownRenderBlock implements XopcMarkdownBlock {
     this.source = block;
     this.kind = block.kind; this.text = block.text; this.level = block.level;
     this.closed = block.closed === true; this.language = block.language || ''; this.href = block.href || '';
+    this.calloutKind = block.calloutKind || '';
     const signature = JSON.stringify(block.rows || []);
     if (this.tableSignature !== signature) { this.tableSignature = signature; this.rows = block.rows || []; }
   }

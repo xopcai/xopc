@@ -141,4 +141,24 @@ struct PersonalAgentTests {
         state.dismissBanner()
         #expect(state.activeBanner == nil)
     }
+
+    @Test func filtersWorkingTasksAndAdvancesCarouselSlides() throws {
+        let items = try JSONDecoder().decode([PersonalOverviewWork].self, from: Data(#"""
+        [
+          {"id":"t-run","title":"Compare Android foldables","phase":"active","operationalState":"running","updatedAt":1,"presentation":{"status":"running"}},
+          {"id":"t-queue","title":"Draft summary","phase":"active","operationalState":"queued","updatedAt":2,"presentation":{"status":"queued"}},
+          {"id":"t-attn","title":"Approve plan","phase":"active","operationalState":"running","updatedAt":3,"attention":{"kind":"approval"},"presentation":{"status":"needsUser"}},
+          {"id":"t-done","title":"Done task","phase":"closed","operationalState":"completed","updatedAt":4,"presentation":{"status":"completed"}}
+        ]
+        """#.utf8))
+
+        let working = PersonalChatActivityPresentation.workingItems(from: items)
+        #expect(working.map(\.id) == ["t-run", "t-queue"])
+        #expect(PersonalChatActivityPresentation.attentionCount(from: items, pendingAttention: 0) == 1)
+        #expect(PersonalChatActivityPresentation.attentionCount(from: items, pendingAttention: 3) == 3)
+        #expect(PersonalChatActivityPresentation.resolvedSlideID(currentID: "", items: working) == "t-run")
+        #expect(PersonalChatActivityPresentation.resolvedSlideID(currentID: "t-queue", items: working) == "t-queue")
+        #expect(PersonalChatActivityPresentation.nextSlideID(after: "t-run", items: working) == "t-queue")
+        #expect(PersonalChatActivityPresentation.nextSlideID(after: "t-queue", items: working) == "t-run")
+    }
 }

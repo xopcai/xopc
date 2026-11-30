@@ -25,6 +25,7 @@ export type FilePreviewHeaderProps = {
   onRetrySave?: () => void;
   name: string;
   filePath?: string;
+  leading?: ReactNode;
   subtitle?: ReactNode;
   controller: PreviewRuntimeController;
   actions: PreviewActions;
@@ -105,7 +106,7 @@ function PreviewMenuItem({
 
 /** Shared file header, using the workspace preview's existing layout and actions. */
 export function FilePreviewHeader({
-  referenceActions = [], onRefresh, onRetrySave, subtitle, controller, actions, expanded, onToggleExpanded, onClose,
+  referenceActions = [], onRefresh, onRetrySave, leading, subtitle, controller, actions, expanded, onToggleExpanded, onClose,
   hideClose, hideExpand, edit, wordWrap, editInNewChat, share, openWithSystemApp, chooseApp,
   recommendedApps = [], recentApps = [], onOpenWithApp, onRevealInFolder, copyPath, textView, openInBrowser,
 }: FilePreviewHeaderProps) {
@@ -158,6 +159,7 @@ export function FilePreviewHeader({
   return (
     <div data-workspace-toolbar className={cn('shrink-0 bg-surface-base px-3 py-2 sm:px-4', APP_CHROME_NO_DRAG_CLASS)}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {leading}
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           {treeControl ? <HeaderButton label={treeControl.label} active={treeControl.active} onClick={treeControl.onToggle}>
             <Folders className="size-4" strokeWidth={1.75} aria-hidden />
