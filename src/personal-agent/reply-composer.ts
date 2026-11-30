@@ -284,7 +284,7 @@ function extractLeadingSummaryParagraph(report: string): string | undefined {
 }
 
 function fallbackReply(packet: PersonalReplyPacket, result: PersonalReplyResult | undefined): string {
-  const zh = /[\u3400-\u9fff]/u.test(packet.objective) || /[\u3400-\u9fff]/u.test(packet.report);
+  const zh = /[\u3400-\u9fff]/u.test(packet.objective);
   const report = sanitizePersonalResultFileLinks(packet.preservedText ?? packet.report);
   if (!result) return report || (zh ? '暂时没有可读的结果。' : 'No readable result is available yet.');
 
