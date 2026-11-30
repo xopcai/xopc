@@ -21,6 +21,7 @@ import {
   type TranscriptEntryRow,
 } from './row-mappers.js';
 import { getCurrentTranscriptId, readCurrentTranscriptId } from './session-repository.js';
+import { advanceConversationReadCursorOnUserMessage } from './conversation-unread-repository.js';
 import { escapeFts5Query, buildFts5SearchQuery, sessionHanSearchTerms, escapeSqlLike } from './fts.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { bumpSessionInputRevision } from './session-input-repository.js';
@@ -201,7 +202,7 @@ export function appendTranscriptEntry(
         createdAt: inserted.created_at, outcome: persistedRow.data });
     }
     if (isUserMessageRow(row)) {
-      const { metadata, turnId } = row as { metadata?: { clientMessageId?: string; steered?: boolean }; turnId?: string };
+      const { metadata, turnId } = row as { metadata?: { clientMessageId?: string; steered?: boolean; hiddenFromClient?: unknown }; turnId?: string };
       if (metadata?.steered && metadata.clientMessageId && turnId) {
         const now = Date.now();
         const delivered = db.prepare(`UPDATE session_inputs SET status = 'completed', error = NULL,
@@ -209,6 +210,10 @@ export function appendTranscriptEntry(
           AND target_run_id = ? AND status = 'injecting' AND (expected_transcript_id IS NULL OR expected_transcript_id = ?)`)
           .run(now, conversationId, metadata.clientMessageId, turnId, transcriptId).changes;
         if (delivered) bumpSessionInputRevision(db, conversationId);
+      }
+      const persistedMeta = (persistedRow as { metadata?: { hiddenFromClient?: unknown } }).metadata;
+      if (persistedMeta?.hiddenFromClient !== true) {
+        advanceConversationReadCursorOnUserMessage(conversationId, transcriptId, inserted.seq, db);
       }
     }
     if (classifyStoredRow(persistedRow).entryKind === 'message') {

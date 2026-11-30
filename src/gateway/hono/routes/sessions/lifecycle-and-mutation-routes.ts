@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { z } from 'zod';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
@@ -22,6 +23,11 @@ import {
   isTranscriptCompactionEntry,
 } from '../../../../session/session-context-for-llm.js';
 import { loadTranscriptRowsForSession } from '../../../../storage/sqlite/transcript-repository.js';
+import {
+  classifyConversationUnreadDomain,
+  readConversationUnreadSnapshot,
+  updateConversationReadCursor,
+} from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { SessionEnvironmentService } from '../../../../execution-environments/session-environment-service.js';
 import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
 import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
@@ -328,6 +334,32 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     return c.json({ ok: true, deleted: result.deleted });
   });
 
+  // POST /api/sessions/:key/read - Acknowledge read messages up to lastSeq for a conversation
+  authenticated.post('/api/sessions/:key/read', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) {
+      return blocked;
+    }
+    const key = c.req.param('key');
+    const parsed = z.object({
+      transcriptId: z.string().min(1),
+      lastSeq: z.number().int().nonnegative(),
+    }).strict().safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ ok: false, error: 'Invalid read snapshot' }, 400);
+    }
+    const existing = readConversationUnreadSnapshot(key);
+    if (!existing) {
+      return c.json({ ok: false, error: 'Session not found' }, 404);
+    }
+    updateConversationReadCursor(key, parsed.data.transcriptId, parsed.data.lastSeq);
+    service.publishConversationUnread?.(key, 'marked_read');
+    if (isPersonalConversation(key)) {
+      service.emit?.('personal.unread.updated', { conversationId: key });
+    }
+    return c.json({ ok: true, payload: readConversationUnreadSnapshot(key) });
+  });
+
   // POST /api/sessions/:key/reset - Reset session (archive transcript, new session id; keep key + overrides)
   authenticated.post('/api/sessions/:key/reset', async (c) => {
     const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.reset');
@@ -341,6 +373,7 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       const status = result.error === 'Session not found' ? 404 : 400;
       return c.json({ ok: false, error: result.error }, status);
     }
+    service.publishConversationUnread?.(key, 'reset');
     const session = await service.sessions.getSession(key);
     return c.json({
       ok: true,
@@ -359,8 +392,10 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     if (environments.get(key) && service.getActiveWebchatRunId(key)) {
       return c.json({ ok: false, error: 'Stop the active session run before deleting its environment' }, 409);
     }
+    const domainBeforeDelete = classifyConversationUnreadDomain(key);
     const result = await service.sessions.delete(key);
     if (result.deleted) {
+      service.publishConversationUnread?.(key, 'deleted', domainBeforeDelete ?? 'conversations');
       deleteBrowserTabBinding(key);
       await environments.release(key).catch((error) => {
         sessionsRouteLog.warn({ err: error, conversationId: key }, 'Session deleted but execution environment cleanup failed');
@@ -372,7 +407,11 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
   // POST /api/sessions/:key/archive - Archive session
   authenticated.post('/api/sessions/:key/archive', async (c) => {
     const key = c.req.param('key');
+    const domainBefore = classifyConversationUnreadDomain(key);
     const result = await service.sessions.archive(key);
+    if (result) {
+      service.publishConversationUnread?.(key, 'archived', domainBefore ?? 'conversations');
+    }
     return c.json(result);
   });
 
@@ -380,6 +419,9 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
   authenticated.post('/api/sessions/:key/unarchive', async (c) => {
     const key = c.req.param('key');
     const result = await service.sessions.unarchive(key);
+    if (result) {
+      service.publishConversationUnread?.(key, 'archived', 'conversations');
+    }
     return c.json(result);
   });
 

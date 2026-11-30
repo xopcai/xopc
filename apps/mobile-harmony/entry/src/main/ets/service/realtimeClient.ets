@@ -97,6 +97,18 @@ export class XopcRealtimeClient {
   onSubscriptionState: (state: XopcSubscriptionState) => void = (_state: XopcSubscriptionState): void => {};
   onEvent: (event: XopcEvent) => boolean | void = (_event: XopcEvent): void => {};
   onGap: (topic: string) => void | Promise<void> = (_topic: string): void => {};
+  private sessionListeners: Set<(event: XopcEvent) => void> = new Set<(event: XopcEvent) => void>();
+
+  addSessionListener(listener: (event: XopcEvent) => void): () => void {
+    this.sessionListeners.add(listener);
+    return (): void => { this.sessionListeners.delete(listener); };
+  }
+
+  private notifySessionListeners(event: XopcEvent): void {
+    this.sessionListeners.forEach((listener: (ev: XopcEvent) => void): void => {
+      try { listener(event); } catch (_) {}
+    });
+  }
 
   currentState(): string { return this.state; }
   inboundFrameCount(): number { return this.inboundFrames; }
@@ -792,6 +804,7 @@ export class XopcRealtimeClient {
       if (event.data !== null && event.data !== undefined) {
         try {
           const applied = this.onEvent(event);
+          if (event.topic === 'sessions') this.notifySessionListeners(event);
           if (applied === false) return;
         } catch (error) {
           if (generation !== this.generation || this.stopped) return;
@@ -813,6 +826,14 @@ export class XopcRealtimeClient {
       if (this.cursors.rebase(subscribed.topic, subscribed.cursor)) {
         const subState = this.cursors.stateOf(subscribed.topic);
         if (subState) this.onSubscriptionState(subState);
+      }
+      if (subscribed.topic === 'sessions') {
+        this.notifySessionListeners({
+          topic: 'sessions',
+          seq: subscribed.cursor,
+          event: 'realtime.subscribed',
+          data: {},
+        });
       }
     } else if (frame.kind === 'realtime.gap') {
       // Snapshot recovery belongs to the repository; never append partial replay onto stale state.

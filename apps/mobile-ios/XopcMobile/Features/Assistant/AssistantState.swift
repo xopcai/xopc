@@ -347,8 +347,9 @@ final class AssistantState {
             messages[index].isPending = true
         } else {
             onEnqueued?(id)
+            let timestampMs = max(Int64(Date().timeIntervalSince1970 * 1000), messages.compactMap(\.timestampMs).max() ?? 0)
             messages.append(.init(id: id, role: "user", text: text, isPending: true,
-                                  turnId: nil, clientMessageID: id))
+                                  turnId: nil, clientMessageID: id, timestampMs: timestampMs))
         }
     }
 

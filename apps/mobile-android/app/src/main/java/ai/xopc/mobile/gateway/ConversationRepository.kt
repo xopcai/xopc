@@ -30,6 +30,10 @@ data class ConversationSummary(
   val isLocalDraft: Boolean = false,
   val status: String = "active",
   val agentSetup: Boolean = false,
+  val transcriptId: String? = null,
+  val unreadCount: Int = 0,
+  val lastSeq: Long = 0L,
+  val hasActiveRun: Boolean = false,
 ) {
   internal val isRecentSidebarCandidate: Boolean get() = !isLocalDraft && status != "archived" && messageCount > 0
 }
@@ -86,7 +90,7 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val targets: List<ConversationTarget> = emptyList(), val outcome: ConversationOutcome? = null,
   val sourceIds: Set<String> = setOf(id), val renderId: String = id, val answerConfirmed: Boolean = true,
   val narrations: List<ConversationNarration> = emptyList(), val generatedMediaIds: List<String> = emptyList(),
-  val agentReaction: AgentMessageReaction? = null)
+  val agentReaction: AgentMessageReaction? = null, val timestampMs: Long? = null)
 data class ConversationNarration(val id: String, val text: String)
 data class SessionHandoffFromMeta(
   val conversationId: String,
@@ -798,14 +802,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val effectiveAgent = local?.agentId ?: agentId
     val query = effectiveAgent?.takeIf(String::isNotBlank)?.let { "?agentId=${encode(it)}" } ?: ""
     val models = parseModels(gateway.request("/api/models$query"))
-    if (local != null) return models.copy(selectedId = local.model.ifBlank { models.selectedId },
+    if (local != null) return models.copy(selectedId = local.model.trim().ifBlank { models.selectedId },
       thinkingLevel = local.thinkingLevel, serviceTier = local.serviceTier?.ifBlank { "default" } ?: "default")
-    val raw = gateway.request("/api/sessions/$conversationId/agent-config")
-    val config = parseModelConfig(raw)
-    val payload = JSONObject(raw).getJSONObject("payload")
-    return models.copy(selectedId = config.first, configVersion = config.second,
-      thinkingLevel = payload.optString("thinkingLevel", "off"),
-      serviceTier = payload.optString("serviceTier").ifBlank { "default" })
+    return runCatching {
+      val raw = gateway.request("/api/sessions/$conversationId/agent-config")
+      applyAgentConfig(models, raw)
+    }.getOrElse { models }
   }
 
   fun agentAvatar(agent: ConversationAgent): ByteArray? {
@@ -1141,10 +1143,24 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
       val root = JSONObject(raw)
       require(root.optBoolean("ok")) { "INVALID_AGENT_CONFIG" }
       val payload = root.getJSONObject("payload")
-      val model = payload.getString("model")
+      val model = payload.optString("model").trim()
       val version = payload.getLong("configVersion")
       require(model.isNotBlank() && version >= 0) { "INVALID_AGENT_CONFIG" }
       return model to version
+    }
+
+    fun applyAgentConfig(models: ModelSelection, raw: String): ModelSelection {
+      val root = JSONObject(raw)
+      require(root.optBoolean("ok")) { "INVALID_AGENT_CONFIG" }
+      val payload = root.getJSONObject("payload")
+      val version = payload.optLong("configVersion", -1L).takeIf { it >= 0L }
+      val model = payload.optString("model").trim().ifBlank { models.selectedId }
+      return models.copy(
+        selectedId = model,
+        configVersion = version,
+        thinkingLevel = payload.optString("thinkingLevel").trim().ifBlank { "off" },
+        serviceTier = payload.optString("serviceTier").trim().ifBlank { "default" },
+      )
     }
 
     fun parsePendingInput(raw: String): PendingInput {
@@ -1226,7 +1242,11 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         require(status in setOf("active", "idle", "pinned", "archived")) { "INVALID_SESSION_LIST" }
         ConversationSummary(id, title, item.getString("updatedAt"), item.getInt("messageCount"),
           item.optString("agentId").takeIf(String::isNotBlank), status = status,
-          agentSetup = item.optJSONObject("customData")?.optBoolean("agentSetup") == true)
+          agentSetup = item.optJSONObject("customData")?.optBoolean("agentSetup") == true,
+          transcriptId = item.optString("transcriptId").takeIf(String::isNotBlank),
+          unreadCount = item.optInt("unreadCount", 0).coerceAtLeast(0),
+          lastSeq = item.optLong("lastSeq", 0L).coerceAtLeast(0L),
+          hasActiveRun = item.optBoolean("hasActiveRun", false))
       }
       val groups = root.optJSONObject("childrenByConversationId")
       require(!root.has("childrenByConversationId") || groups != null) { "INVALID_SESSION_LIST" }
@@ -1515,7 +1535,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
               it.optString("entryId") == item.optString("transcriptEntryId") }?.let {
               val emoji = it.optString("emoji")
               if (emoji.isBlank()) null else AgentMessageReaction(emoji, it.optString("actorName"))
-            })
+            },
+            timestampMs = parseMessageTimestamp(item.opt("timestamp")))
       }
       val grouped = mutableListOf<ConversationMessage>()
       parsed.forEach { message ->
@@ -1537,10 +1558,33 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             outcome = message.outcome ?: previous.outcome,
             narrations = (previous.narrations + message.narrations).distinctBy { it.id },
             generatedMediaIds = (previous.generatedMediaIds + message.generatedMediaIds).distinct(),
+            timestampMs = previous.timestampMs ?: message.timestampMs,
           )
         }
       }
       return grouped
+    }
+
+    internal fun parseMessageTimestamp(raw: Any?): Long? {
+      if (raw == null || raw == JSONObject.NULL) return null
+      return when (raw) {
+        is Number -> normalizeTimestampDouble(raw.toDouble())
+        is String -> {
+          val trimmed = raw.trim()
+          if (trimmed.isEmpty()) null
+          else trimmed.toDoubleOrNull()?.let(::normalizeTimestampDouble)
+            ?: runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()?.takeIf { it > 0L }
+            ?: runCatching { java.time.OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()?.takeIf { it > 0L }
+        }
+        else -> null
+      }
+    }
+
+    private fun normalizeTimestampDouble(value: Double): Long? {
+      if (!value.isFinite() || value <= 0.0) return null
+      val scaled = if (value < 1_000_000_000_000.0) value * 1000.0 else value
+      if (scaled >= Long.MAX_VALUE.toDouble()) return null
+      return Math.round(scaled).takeIf { it > 0L }
     }
 
     private fun parseMessageMedia(rows: JSONArray?): List<ConversationMedia> {

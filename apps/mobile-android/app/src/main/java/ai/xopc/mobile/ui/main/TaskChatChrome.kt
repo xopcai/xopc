@@ -198,18 +198,16 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
         if (task != null) TaskOverviewBody(task = task, busy = busy, onCommand = onCommand, projects = state.projects, onOpenStatus = { statusOpen = true })
       }
       if (task != null) {
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(onClick = { editOpen = true; onLoadProjects() }, enabled = !busy && task.version > 0,
-            modifier = Modifier.weight(1f).testTag("task-chat-edit")) {
-            Text(stringResource(R.string.progress_edit_task))
-          }
-          Button(onClick = { statusOpen = true }, enabled = !busy,
-            modifier = Modifier.weight(1f).testTag("task-chat-status")) {
-            Text(stringResource(R.string.progress_adjust_status))
-          }
-        }
+        TaskActionDock(
+          task = task,
+          busy = busy,
+          onCommand = onCommand,
+          onOpenStatus = { statusOpen = true },
+          onEdit = { editOpen = true; onLoadProjects() },
+          statusTag = "task-chat-status",
+          editTag = "task-chat-edit",
+          floating = false,
+        )
       }
     }
   }

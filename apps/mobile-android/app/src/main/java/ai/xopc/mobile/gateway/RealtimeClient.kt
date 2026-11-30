@@ -174,6 +174,11 @@ internal class RealtimeClient internal constructor(
     "session.agent-reaction",
     "session.agent-reaction.preference",
   )
+  private val unreadAndRunStatusEvents = setOf(
+    "session.unread.updated",
+    "run.started",
+    "run.completed",
+  )
   private val signals = Channel<RealtimeSignal>(Channel.UNLIMITED)
   private val generationCounter = AtomicLong(0L)
   private val inboundFrames = AtomicLong(0L)
@@ -1043,6 +1048,8 @@ internal class RealtimeClient internal constructor(
                       } else if (topic == "sessions" && eventName in conversationHistoryEvents) {
                         val conversationId = dataObj?.optString("conversationId").orEmpty()
                         if (conversationId.isNotBlank()) onTaskResult(conversationId)
+                      } else if (topic == "sessions" && eventName in unreadAndRunStatusEvents) {
+                        // Handled directly by onTopicEventApplied without full list invalidation spam.
                       } else {
                         onInvalidation(topic)
                       }

@@ -4112,3 +4112,12 @@ CREATE TABLE image_generation_daily_usage (
   day INTEGER PRIMARY KEY,
   count INTEGER NOT NULL
 );
+
+CREATE TABLE conversation_read_cursors (
+  conversation_id TEXT PRIMARY KEY REFERENCES sessions(conversation_id) ON DELETE CASCADE,
+  transcript_id TEXT NOT NULL,
+  last_read_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_read_seq >= 0),
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_conversation_read_cursors_transcript
+  ON conversation_read_cursors(transcript_id);

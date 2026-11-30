@@ -223,6 +223,7 @@ export function mergeAssistantRows(rows: XopcChatRow[]): XopcChatRow[] {
       if (index < 0) blocks.push(block); else blocks[index] = block;
     }
     previous.blocks = blocks; previous.outcome = row.outcome || previous.outcome; previous.turnId = row.turnId || previous.turnId;
+    if (previous.timestampMs === undefined && row.timestampMs !== undefined) previous.timestampMs = row.timestampMs;
     previous.executionActivity = previous.executionActivity || row.executionActivity;
     if (previous.deliveries || row.deliveries) previous.deliveries = (previous.deliveries || []).concat(row.deliveries || []);
     if (previous.generatedMediaIds || row.generatedMediaIds) {

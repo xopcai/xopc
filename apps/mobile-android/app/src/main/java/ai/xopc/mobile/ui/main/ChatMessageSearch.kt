@@ -1,8 +1,10 @@
 package ai.xopc.mobile.ui.main
 
+import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ConversationMessage
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,12 +21,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -51,6 +56,9 @@ internal fun ChatMessageSearch(messages: List<ConversationMessage>, hasOlder: Bo
   var kind by remember { mutableStateOf("messages") }
   val focus = remember { FocusRequester() }
   val keyboard = LocalSoftwareKeyboardController.current
+  val locale = LocalConfiguration.current.locales[0]
+  val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+  val nowMs = remember { System.currentTimeMillis() }
   val close = { keyboard?.hide(); onClose() }
   Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false,
     decorFitsSystemWindows = false)) {
@@ -67,9 +75,20 @@ internal fun ChatMessageSearch(messages: List<ConversationMessage>, hasOlder: Bo
         items(results, key = { it.first.id }) { (message, text) ->
           Column(Modifier.fillMaxWidth().clip(themedCorners(16)).background(MaterialTheme.colorScheme.surface)
             .clickable { keyboard?.hide(); onSelect(message.id) }.padding(16.dp)
-            .testTag("chat-search-result-${message.id}")) {
+            .testTag("chat-search-result-${message.id}"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(text, maxLines = 4, overflow = TextOverflow.Ellipsis,
               style = MaterialTheme.typography.bodyLarge)
+            message.timestampMs?.let { ts ->
+              Text(
+                text = ChatTimeFormatter.formatSeparator(ts, nowMs = nowMs, locale = locale, is24Hour = is24Hour),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                color = LocalChatColors.current.tertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("chat-search-time-${message.id}"),
+              )
+            }
           }
         }
         if (query.isNotBlank() && results.isEmpty()) item {

@@ -13,7 +13,9 @@ struct AppRootView: View {
     @State private var realtimeVoiceCall = RealtimeVoiceCall()
     @State private var projectChat = ProjectChatPresentation()
     @State private var personalAgent = PersonalAgentState()
+    @State private var unreadState = ConversationUnreadState()
     @State private var personalReadTarget: PersonalReadTarget?
+    @State private var sessionReadTarget: PersonalReadTarget?
     @State private var personalWorking = false
     @State private var hasPendingRecording = false
     @State private var settingsPresented = false
@@ -245,8 +247,10 @@ struct AppRootView: View {
                             configuration: appState.gatewayConfiguration,
                             selectedTab: appState.selectedTab,
                             personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
-                            personalUnread: personalAgent.unread(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
-                            personalWorking: personalWorking,
+                            personalUnread: unreadState.adaItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
+                            personalWorking: personalWorking || unreadState.adaWorking(using: appState.gatewayConfiguration),
+                            conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
+                            conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
                             pendingAttention: pendingAttention,
                             hasPendingRecording: hasPendingRecording,
                             bottomPadding: tabBarBottomPadding,
@@ -263,13 +267,103 @@ struct AppRootView: View {
         .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
                                           onSetOpen: setSidebar) { sidebar })
         .background(mobileTheme.canvas.ignoresSafeArea())
+        .overlay(alignment: .top) {
+            if let banner = unreadState.activeBanner {
+                InAppMessageBannerView(
+                    configuration: appState.gatewayConfiguration,
+                    banner: banner,
+                    personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
+                    onTap: {
+                        unreadState.dismissBanner()
+                        setSidebar(false)
+                        if banner.domain == "ada" {
+                            appState.switchTab(.ada)
+                            appState.popToRoot(in: .ada)
+                        } else {
+                            appState.openConversation(
+                                id: banner.conversationID,
+                                title: banner.title,
+                                agentId: defaultAgentID
+                            )
+                        }
+                    },
+                    onDismiss: {
+                        unreadState.dismissBanner()
+                    }
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(30)
+            }
+        }
+        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: unreadState.activeBanner?.id)
+        .task(id: unreadRealtimeKey) {
+            guard scenePhase == .active else { return }
+            let configuration = appState.gatewayConfiguration
+            guard !configuration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            await unreadState.refreshSummary(
+                using: configuration,
+                viewedAda: personalUnreadLoad.viewed,
+                viewedSession: activeSessionReadTarget
+            )
+            let client = GatewayClient(configuration: configuration)
+            while !Task.isCancelled {
+                do {
+                    for try await event in client.streamSessionUnreadUpdates() {
+                        guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
+                        if event.name == "realtime.subscribed" {
+                            await unreadState.refreshSummary(
+                                using: configuration,
+                                viewedAda: personalUnreadLoad.viewed,
+                                viewedSession: activeSessionReadTarget
+                            )
+                            continue
+                        }
+                        let suppressBanner = phoneVisible || music.expanded
+                            || (realtimeVoiceCall.phase != .idle && realtimeVoiceCall.expanded)
+                            || settingsPresented
+                        unreadState.applyRealtimeEvent(
+                            event,
+                            using: configuration,
+                            adaConversationID: personalAgent.record(using: configuration)?.conversationId,
+                            viewedAda: personalUnreadLoad.viewed,
+                            viewedSession: activeSessionReadTarget,
+                            suppressBanner: suppressBanner
+                        )
+                        await unreadState.acknowledgeIfViewed(
+                            using: configuration,
+                            viewedAda: personalUnreadLoad.viewed,
+                            viewedSession: activeSessionReadTarget
+                        )
+                    }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    // Fallback refresh while socket reconnects.
+                }
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                await unreadState.refreshSummary(
+                    using: configuration,
+                    viewedAda: personalUnreadLoad.viewed,
+                    viewedSession: activeSessionReadTarget
+                )
+            }
+        }
         .task(id: personalUnreadLoad) {
             let load = personalUnreadLoad
             guard load.foreground else { return }
-            while !Task.isCancelled {
-                await personalAgent.refreshUnread(using: load.configuration, viewed: load.viewed)
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
-            }
+            await unreadState.acknowledgeIfViewed(
+                using: load.configuration,
+                viewedAda: load.viewed,
+                viewedSession: activeSessionReadTarget
+            )
+        }
+        .task(id: sessionReadAckKey) {
+            guard scenePhase == .active, let viewed = activeSessionReadTarget else { return }
+            await unreadState.acknowledgeIfViewed(
+                using: appState.gatewayConfiguration,
+                viewedAda: personalUnreadLoad.viewed,
+                viewedSession: viewed
+            )
         }
         .task(id: SidebarAttentionLoad(configuration: appState.gatewayConfiguration, language: language)) {
             let configuration = appState.gatewayConfiguration
@@ -315,6 +409,8 @@ struct AppRootView: View {
             personalWorking = false
             hasPendingRecording = false
             personalReadTarget = nil
+            sessionReadTarget = nil
+            unreadState.reset(for: appState.gatewayConfiguration)
             defaultAgentID = "main"
         }
     }
@@ -375,7 +471,7 @@ struct AppRootView: View {
             onOpenPersonalOverview: { appState.push(.personalOverview(allowsConversationSharing: $0), in: .ada) },
             onConversationUnavailable: { _ in },
             onPersonalReadTargetChanged: { personalReadTarget = $0 },
-            personalUnread: personalUnreadLoad.viewed == nil ? nil : personalAgent.unread(using: configuration),
+            personalUnread: personalUnreadLoad.viewed == nil ? nil : unreadState.adaItem(using: configuration)?.asPersonalUnreadSnapshot,
             pendingAttention: pendingAttention,
             sidebarOpen: sidebarOpen,
             homeChatError: personalAgent.errorMessage,
@@ -414,7 +510,27 @@ struct AppRootView: View {
                 appState.openTaskChat(taskID: taskID, in: .conversations)
             },
             retapToken: appState.retapRevision(for: .conversations),
-            refreshToken: appState.sessionPromotionRevision + appState.listCacheRevision,
+            refreshToken: appState.sessionPromotionRevision + appState.listCacheRevision + unreadState.listRevision,
+            unreadByConversation: unreadState.itemsByConversation(using: configuration),
+            totalUnreadCount: unreadState.conversationsTotal(using: configuration),
+            onMarkRead: { conversation, item in
+                let transcriptID = item?.transcriptId ?? conversation.transcriptId ?? ""
+                let lastSeq = item?.lastSeq ?? conversation.lastSeq ?? 0
+                guard !transcriptID.isEmpty else { return }
+                Task {
+                    await unreadState.markSessionRead(
+                        using: configuration,
+                        conversationID: conversation.key,
+                        transcriptID: transcriptID,
+                        lastSeq: lastSeq
+                    )
+                }
+            },
+            onMarkAllRead: {
+                Task {
+                    await unreadState.markAllOrdinaryRead(using: configuration)
+                }
+            },
             onDelete: handleConversationDeleted
         )
     }
@@ -468,6 +584,21 @@ struct AppRootView: View {
             onOpenSidebar: { setSidebar(true) },
             retapToken: appState.retapRevision(for: .library)
         )
+    }
+
+    private var unreadRealtimeKey: String {
+        "\(ComposerDraftStore.accountScope(appState.gatewayConfiguration))|\(scenePhase == .active)"
+    }
+
+    private var activeSessionReadTarget: PersonalReadTarget? {
+        let canRead = scenePhase == .active && !sidebarOpen && !settingsPresented && !phoneVisible &&
+            messageLinks.destination == nil && (realtimeVoiceCall.phase == .idle || !realtimeVoiceCall.expanded) && !music.expanded
+        return canRead ? sessionReadTarget : nil
+    }
+
+    private var sessionReadAckKey: String {
+        guard let target = activeSessionReadTarget else { return "none" }
+        return "\(ComposerDraftStore.accountScope(appState.gatewayConfiguration))|\(target.conversationID)|\(target.transcriptID)|\(target.lastSeq)"
     }
 
     private var personalUnreadLoad: PersonalUnreadLoad {
@@ -663,6 +794,12 @@ struct AppRootView: View {
                 guard configuration == appState.gatewayConfiguration else { return }
                 appState.conversationUnavailable(id)
             },
+            onSessionReadTargetChanged: { target in
+                if target != nil || sessionReadTarget?.conversationID == conversation?.id {
+                    sessionReadTarget = target
+                }
+            },
+            sessionUnread: conversation.flatMap { unreadState.unreadSnapshot(for: $0.id, using: configuration) },
             sidebarOpen: sidebarOpen,
             onPhoneVisibilityChanged: { phoneVisible = $0 },
             externalIntake: appState.externalIntake,

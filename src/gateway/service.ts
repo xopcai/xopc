@@ -76,6 +76,12 @@ import {
   pruneAiUsageEvents,
 } from '../storage/sqlite/ai-usage-repository.js';
 import { isBrowserSessionActive } from '../storage/sqlite/browser-session-repository.js';
+import {
+  buildConversationUnreadEventPayload,
+  type ConversationUnreadDomain,
+  type ConversationUnreadReason,
+} from '../storage/sqlite/conversation-unread-repository.js';
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { ImportRepository } from '../storage/sqlite/import-repository.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
 import { closeXopcDatabase } from '../storage/sqlite/index.js';
@@ -233,6 +239,7 @@ export class GatewayService {
   private notificationService: NotificationService | null = null;
   private stopTaskResultQueued: (() => void) | null = null;
   private stopRealtimeLogBridge: (() => void) | null = null;
+  private readonly lastPublishedUnreadFingerprint = new Map<string, string>();
 
   readonly agentRunner: GatewayAgentRunner;
   readonly sessionPreparations = new SessionPreparationWorker(this);
@@ -1298,9 +1305,72 @@ export class GatewayService {
     );
   }
 
+  publishConversationUnread(
+    conversationId: string,
+    reason: ConversationUnreadReason,
+    fallbackDomain?: ConversationUnreadDomain | null,
+  ): void {
+    if (!conversationId || !isXopcDatabaseOpen()) return;
+    try {
+      const personal = getPersonalAgentByConversation(conversationId);
+      const includePreview = reason === 'assistant_reply' || reason === 'proactive' || reason === 'task_result' || reason === 'updated';
+      const payload = buildConversationUnreadEventPayload(conversationId, reason, {
+        fallbackDomain,
+        adaDisplayName: personal?.displayName ?? null,
+        includePreview,
+      });
+      if (!payload) return;
+      if (payload.reason === 'assistant_reply' && payload.unreadCount === 0) {
+        payload.reason = 'user_message';
+      }
+      const fingerprint = `${payload.domain}:${payload.transcriptId}:${payload.lastSeq}:${payload.unreadCount}:${payload.totalDomainUnread}:${payload.reason}`;
+      if (this.lastPublishedUnreadFingerprint.get(conversationId) === fingerprint) return;
+      this.lastPublishedUnreadFingerprint.set(conversationId, fingerprint);
+      if (this.lastPublishedUnreadFingerprint.size > 500) {
+        const oldest = this.lastPublishedUnreadFingerprint.keys().next().value;
+        if (oldest) this.lastPublishedUnreadFingerprint.delete(oldest);
+      }
+      this.realtime.broker.publish('sessions', 'session.unread.updated', payload);
+    } catch {
+      // Keep gateway event dispatch resilient when storage is unavailable.
+    }
+  }
+
+  publishAllOrdinaryConversationsRead(): void {
+    if (!isXopcDatabaseOpen()) return;
+    try {
+      for (const key of this.lastPublishedUnreadFingerprint.keys()) {
+        const val = this.lastPublishedUnreadFingerprint.get(key);
+        if (val?.startsWith('conversations:')) this.lastPublishedUnreadFingerprint.delete(key);
+      }
+      this.realtime.broker.publish('sessions', 'session.unread.updated', {
+        conversationId: '',
+        domain: 'conversations',
+        transcriptId: '',
+        lastSeq: 0,
+        unreadCount: 0,
+        totalDomainUnread: 0,
+        unreadConversationCount: 0,
+        reason: 'marked_read',
+      });
+    } catch {
+      // Ignore broadcast failure during shutdown.
+    }
+  }
+
   emit(type: string, payload: unknown): void {
     if (type === 'session.transcript_updated' && payload && typeof payload === 'object' && typeof (payload as { key?: unknown }).key === 'string') {
-      this.voiceRealtime.refreshConversation((payload as { key: string }).key);
+      const event = payload as { key: string; outreachId?: unknown; deliveryId?: unknown };
+      this.voiceRealtime.refreshConversation(event.key);
+      const reason: ConversationUnreadReason = event.outreachId
+        ? 'proactive'
+        : event.deliveryId
+          ? 'task_result'
+          : 'assistant_reply';
+      this.publishConversationUnread(event.key, reason);
+    }
+    if (type === 'personal.unread.updated' && payload && typeof payload === 'object' && typeof (payload as { conversationId?: unknown }).conversationId === 'string') {
+      this.publishConversationUnread((payload as { conversationId: string }).conversationId, 'marked_read', 'ada');
     }
     if (type === 'config.reload') notifyUserContextChange({ kind: 'policy' });
     if (type === 'connector.learning.updated' && payload && typeof payload === 'object') {

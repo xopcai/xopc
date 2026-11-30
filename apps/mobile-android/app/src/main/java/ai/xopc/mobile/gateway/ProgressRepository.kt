@@ -31,7 +31,9 @@ data class ProgressTask(val id: String, val title: String, val body: String, val
   val attention: List<String> = emptyList(), val expectedOutputs: List<String> = emptyList(),
   val latestContractVersion: Int = 0, val acceptanceResultId: String? = null, val signoffResultId: String? = null, val presentationReason: String? = null,
   val presentationStatus: String? = null, val runCount: Int = 0,
-  val pausedWaitId: String? = null, val activeRunId: String? = null, val activeRunVersion: Int = 0) {
+  val pausedWaitId: String? = null, val activeRunId: String? = null, val activeRunVersion: Int = 0,
+  val deliverables: List<TaskDeliverableItem> = emptyList(),
+  val evidence: List<TaskEvidenceItem> = emptyList()) {
   val displayStatus: String get() = presentationStatus?.takeIf { it.isNotBlank() }
     ?: operationalState.takeIf { it != "idle" && it.isNotBlank() }
     ?: resolution?.takeIf { it.isNotBlank() }
@@ -54,6 +56,9 @@ data class ProgressTask(val id: String, val title: String, val body: String, val
 }
 data class TaskPhaseChange(val id: String, val fromPhase: String, val toPhase: String,
   val actor: String, val source: String, val createdAt: Long, val resolution: String?, val fromResolution: String? = null)
+data class TaskDeliverableItem(val id: String, val title: String, val uri: String? = null)
+data class TaskEvidenceItem(val kind: String, val title: String, val summary: String,
+  val strength: String = "observed", val provenance: String? = null, val uri: String? = null)
 
 data class ProgressTaskEdit(val title: String, val body: String, val projectId: String,
   val priority: String, val dueAt: Long?)
@@ -476,6 +481,8 @@ class ProgressRepository(private val gateway: GatewaySession) {
       val presentation = root.optJSONObject("presentation")
       val primary = presentation?.optJSONObject("primaryAction")
       val resultId = acceptance?.optString("id")?.takeIf { it.isNotBlank() }
+      val deliverables = parseTaskDeliverables(root)
+      val evidenceItems = parseTaskEvidence(latest)
       return base.copy(operationalState = root.optString("operationalState", "idle"),
         hasActiveExecution = hasActiveRun, phaseChanges = history,
         attention = (0 until (attention?.length() ?: 0)).map { attention!!.getJSONObject(it).optString("summary") }.filter { it.isNotBlank() },
@@ -495,7 +502,70 @@ class ProgressRepository(private val gateway: GatewaySession) {
         pausedWaitId = pausedWaitId,
         activeRunId = activeRunObj?.optString("id")?.takeIf { it.isNotBlank() },
         activeRunVersion = activeRunObj?.optInt("version") ?: 0,
-        criteria = parseTaskCriteria(root))
+        criteria = parseTaskCriteria(root),
+        deliverables = deliverables,
+        evidence = evidenceItems)
+    }
+
+    private fun parseTaskDeliverables(root: JSONObject): List<TaskDeliverableItem> {
+      val items = mutableListOf<TaskDeliverableItem>()
+      val seen = mutableSetOf<String>()
+      val rawDeliverables = root.optJSONArray("deliverables")
+      for (index in 0 until (rawDeliverables?.length() ?: 0)) {
+        val entry = rawDeliverables!!.optJSONObject(index) ?: continue
+        val id = entry.optString("id").ifBlank { "del-$index" }
+        val artifact = entry.optJSONObject("artifact")
+        val reference = entry.optJSONObject("reference")
+        val title = listOf(
+          artifact?.optString("title"),
+          reference?.optString("title"),
+          artifact?.optString("workspaceRelativePath"),
+          id,
+        ).firstOrNull { !it.isNullOrBlank() }?.trim() ?: id
+        val uri = listOf(
+          artifact?.optString("shareUrl"),
+          artifact?.optString("uri"),
+          artifact?.optString("workspaceRelativePath"),
+        ).firstOrNull { !it.isNullOrBlank() }?.trim()
+        val key = uri ?: title
+        if (seen.add(key)) {
+          items.add(TaskDeliverableItem(id = "del:$id", title = title, uri = uri))
+        }
+      }
+      val context = root.optJSONArray("context")
+      for (index in 0 until (context?.length() ?: 0)) {
+        val edge = context!!.optJSONObject(index) ?: continue
+        val role = edge.optString("role")
+        if (role != "deliverable" && role != "evidence") continue
+        val id = edge.optString("id").ifBlank { "ctx-$index" }
+        val targetId = edge.optString("targetId").trim()
+        val targetKind = edge.optString("targetKind").trim()
+        val title = edge.optString("title").trim().ifBlank { targetId }
+        val uri = targetId.takeIf { targetKind in setOf("file", "url") && it.isNotBlank() }
+        val key = uri ?: title
+        if (title.isNotBlank() && seen.add(key)) {
+          items.add(TaskDeliverableItem(id = "ctx:$id", title = title, uri = uri))
+        }
+      }
+      return items
+    }
+
+    private fun parseTaskEvidence(latest: JSONObject?): List<TaskEvidenceItem> {
+      val raw = latest?.optJSONArray("evidence") ?: return emptyList()
+      return (0 until raw.length()).mapNotNull { index ->
+        val entry = raw.optJSONObject(index) ?: return@mapNotNull null
+        val title = entry.optString("title").trim()
+        val summary = entry.optString("summary").trim()
+        if (title.isEmpty() && summary.isEmpty()) return@mapNotNull null
+        TaskEvidenceItem(
+          kind = entry.optString("kind", "source"),
+          title = title,
+          summary = summary,
+          strength = entry.optString("strength", "observed"),
+          provenance = entry.optString("provenance").takeIf { it.isNotBlank() },
+          uri = entry.optString("uri").trim().takeIf { it.isNotBlank() },
+        )
+      }
     }
 
     fun parseTaskCriteria(root: JSONObject): List<TaskCriterion> {

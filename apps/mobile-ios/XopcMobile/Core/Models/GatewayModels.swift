@@ -138,6 +138,12 @@ struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     let messageCount: Int
     let projectId: String?
     let transcriptId: String?
+    // swiftlint:disable:next implicit_optional_initialization
+    var unreadCount: Int? = nil
+    // swiftlint:disable:next implicit_optional_initialization
+    var lastSeq: Int? = nil
+    // swiftlint:disable:next implicit_optional_initialization
+    var hasActiveRun: Bool? = nil
 
     var id: String {
         key

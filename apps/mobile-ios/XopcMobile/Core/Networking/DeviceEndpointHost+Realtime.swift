@@ -71,6 +71,14 @@ extension DeviceEndpointHost {
     }
 
     func subscribeToTaskResults(conversationID: String) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
+        try await subscribeToSessionsTopic(conversationID: conversationID)
+    }
+
+    func subscribeToSessionUpdates() async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
+        try await subscribeToSessionsTopic(conversationID: nil)
+    }
+
+    private func subscribeToSessionsTopic(conversationID: String?) async throws -> AsyncThrowingStream<RunStreamEvent, Error> {
         _ = try await origin()
         try Task.checkCancellation()
         guard let socket else { throw DeviceRunStreamError.disconnected }

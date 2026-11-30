@@ -29,6 +29,8 @@ struct AssistantView<Dock: View>: View {
     var onConversationUnavailable: (String) async -> Void = { _ in }
     var onPersonalReadTargetChanged: (PersonalReadTarget?) -> Void = { _ in }
     var personalUnread: PersonalUnreadSnapshot?
+    var onSessionReadTargetChanged: (PersonalReadTarget?) -> Void = { _ in }
+    var sessionUnread: PersonalUnreadSnapshot?
     var pendingAttention = 0
     var sidebarOpen = false
     var homeChatError: String?
@@ -121,10 +123,19 @@ struct AssistantView<Dock: View>: View {
     @State private var showingPhone = false
     @State private var backgroundPauseTask: Task<Void, Never>?
     @State private var conversationSuspendedInBackground = false
+    @State private var timestampReferenceDate = Date()
 
     var body: some View {
         PhoneConversationPages(showingPhone: showingPhone, canPage: phone.summary?.available == true && phone.live?.ownControl != true,
                                onPage: { showingPhone = $0 }, phone: phone) { chatBody }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    timestampReferenceDate = Date()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                timestampReferenceDate = Date()
+            }
             .task(id: PhoneObservationKey(configuration: configuration, conversationID: conversation?.id,
                                           active: isActive && scenePhase == .active))
             {
@@ -139,11 +150,16 @@ struct AssistantView<Dock: View>: View {
             .onChange(of: state.isRunActive, initial: true) { onRunningStateChanged?(state.isRunActive) }
             .onChange(of: conversation?.id) { showingPhone = false }
             .onChange(of: personalReadTarget, initial: true) { onPersonalReadTargetChanged(personalReadTarget) }
+            .onChange(of: sessionReadTarget, initial: true) { onSessionReadTargetChanged(sessionReadTarget) }
             .task(id: unreadHistoryToLoad) {
                 guard unreadHistoryToLoad != nil, let conversation else { return }
                 await state.refreshUnreadHistory(conversation, using: GatewayClient(configuration: configuration))
             }
-            .onDisappear { phone.leave(); onPhoneVisibilityChanged(false) }
+            .onDisappear {
+                phone.leave()
+                onPhoneVisibilityChanged(false)
+                onSessionReadTargetChanged(nil)
+            }
     }
 
     private var personalReadTarget: PersonalReadTarget? {
@@ -155,11 +171,29 @@ struct AssistantView<Dock: View>: View {
                                   lastSeq: state.loadedHistorySeq ?? 0)
     }
 
+    private var sessionReadTarget: PersonalReadTarget? {
+        guard isActive, !showingPhone, !showingMessageSearch, let conversation, !conversation.isDraft,
+              personalAgent?.conversationId != conversation.id, state.isCurrentConversation(conversation.id),
+              !state.isLoadingHistory, state.errorMessage == nil,
+              let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
+        return PersonalReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
+                                  lastSeq: state.loadedHistorySeq ?? 0)
+    }
+
     private var unreadHistoryToLoad: PersonalUnreadSnapshot? {
-        guard let viewed = personalReadTarget, let personalUnread, personalUnread.unreadCount > 0,
-              personalUnread.conversationId == viewed.conversationID,
-              personalUnread.transcriptId != viewed.transcriptID || personalUnread.lastSeq > viewed.lastSeq else { return nil }
-        return personalUnread
+        if let viewed = personalReadTarget, let personalUnread, personalUnread.unreadCount > 0,
+           personalUnread.conversationId == viewed.conversationID,
+           personalUnread.transcriptId != viewed.transcriptID || personalUnread.lastSeq > viewed.lastSeq
+        {
+            return personalUnread
+        }
+        if let viewed = sessionReadTarget, let sessionUnread, sessionUnread.unreadCount > 0,
+           sessionUnread.conversationId == viewed.conversationID,
+           sessionUnread.transcriptId != viewed.transcriptID || sessionUnread.lastSeq > viewed.lastSeq
+        {
+            return sessionUnread
+        }
+        return nil
     }
 
     private var desktopTargetObservationKey: String {
@@ -550,9 +584,19 @@ struct AssistantView<Dock: View>: View {
     }
 
     private func synchronizeChatConnection() {
-        guard let conversation, !conversation.isDraft else { return }
+        guard let conversation else { return }
+        let client = GatewayClient(configuration: configuration)
+        if !isPersonalConversation,
+           !options.isLoading,
+           options.failedOperation == .load || options.selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            Task {
+                await options.load(conversation, using: client)
+            }
+        }
+        guard !conversation.isDraft else { return }
         Task {
-            await state.synchronizeAfterConnection(conversation, using: GatewayClient(configuration: configuration))
+            await state.synchronizeAfterConnection(conversation, using: client)
         }
     }
 
@@ -1027,8 +1071,21 @@ struct AssistantView<Dock: View>: View {
         }
         personalConnectionCard
         handoffIncomingBanner
-        ForEach(state.messages.filter { $0.role != "assistant" || $0.answerConfirmed }, id: \.scrollID) { message in
-            timelineMessageRow(message, media: cards[message.id] ?? [], layout: layout, readingScope: readingScope)
+        let visibleMessages = state.messages.filter { $0.role != "assistant" || $0.answerConfirmed }
+        let separatorLabels = ChatTimestamp.separatorLabels(
+            timestamps: visibleMessages.map(\.timestampMs),
+            now: timestampReferenceDate,
+            locale: locale
+        )
+        ForEach(Array(visibleMessages.enumerated()), id: \.element.scrollID) { index, message in
+            let separator = separatorLabels[index].map { (label: $0, topPadding: CGFloat(index == 0 ? 0 : 4)) }
+            timelineMessageRow(
+                message,
+                media: cards[message.id] ?? [],
+                separator: separator,
+                layout: layout,
+                readingScope: readingScope
+            )
         }
         if let unanchored = cards[""] {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
@@ -1083,29 +1140,35 @@ struct AssistantView<Dock: View>: View {
     }
 
     private func timelineMessageRow(_ message: TimelineMessage, media: [GeneratedMediaCard],
+                                    separator: (label: String, topPadding: CGFloat)?,
                                     layout: TimelineLayout,
                                     readingScope: String?) -> some View
     {
         let headerClearance = layout.headerClearance
-        return VStack(spacing: 20) {
-            MessageBubble(
-                message: message,
-                configuration: configuration,
-                conversationID: conversation?.isDraft == false ? conversation?.id : nil,
-                assistantState: state,
-                readAloud: readAloud,
-                canReadAloud: realtimeVoiceCall.phase == .idle,
-                previewEligible: message.id != state.messages.last?.id,
-                onReuseUserText: { draft = $0 },
-                maximumWidth: layout.messageWidth,
-                animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
-                onReading: {
-                    followingBottom = false
-                    readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
-                }
-            )
-            generatedMediaRows(media, maximumWidth: layout.messageWidth,
-                               viewportHeight: layout.viewportHeight)
+        return VStack(spacing: 0) {
+            if let separator {
+                ChatTimeSeparatorView(label: separator.label, messageID: message.id, topPadding: separator.topPadding)
+            }
+            VStack(spacing: 20) {
+                MessageBubble(
+                    message: message,
+                    configuration: configuration,
+                    conversationID: conversation?.isDraft == false ? conversation?.id : nil,
+                    assistantState: state,
+                    readAloud: readAloud,
+                    canReadAloud: realtimeVoiceCall.phase == .idle,
+                    previewEligible: message.id != state.messages.last?.id,
+                    onReuseUserText: { draft = $0 },
+                    maximumWidth: layout.messageWidth,
+                    animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
+                    onReading: {
+                        followingBottom = false
+                        readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+                    }
+                )
+                generatedMediaRows(media, maximumWidth: layout.messageWidth,
+                                   viewportHeight: layout.viewportHeight)
+            }
         }
         .id(message.scrollID)
         .onGeometryChange(for: CGRect?.self) { geometry in
@@ -1310,8 +1373,10 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var currentModelParts: ChatHeaderModelParts? {
+        let trimmedSelected = options.selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackID = trimmedSelected.isEmpty ? (conversation?.model ?? "") : trimmedSelected
         let modelName = options.selectedModel?.localizedName(locale)
-            ?? options.selectedModelID.split(separator: "/").last.map(String.init)
+            ?? fallbackID.split(separator: "/").last.map(String.init)
         return ChatHeaderPresentation.modelSubtitleParts(
             modelName: modelName,
             thinkingMode: options.selectedModel?.thinking?.mode,
@@ -2464,8 +2529,17 @@ private struct ChatMessageSearchView: View {
                         focused = false
                         selectedMessage = message
                     } label: {
-                        Text(content(message)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16).background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(content(message)).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                            if let timestampMs = message.timestampMs {
+                                Text(verbatim: ChatTimestamp.formatSeparator(timestampMs, locale: locale))
+                                    .mobileTextStyle(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(mobileTheme.tertiary)
+                                    .accessibilityIdentifier("chat-search-time-\(message.id)")
+                            }
+                        }
+                        .padding(16).background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
                     }.buttonStyle(.plain).accessibilityIdentifier("chat-search-result-\(message.id)")
                 }
                 if !query.isEmpty, results.isEmpty {
@@ -2502,9 +2576,17 @@ private struct ChatMessageSearchView: View {
         .sheet(item: $selectedMessage) { message in
             NavigationStack {
                 ScrollView {
-                    MessageBubble(message: message, configuration: configuration, conversationID: conversationID,
-                                  assistantState: assistantState, readAloud: readAloud, canReadAloud: canReadAloud,
-                                  previewEligible: false, onReuseUserText: { _ in }).padding()
+                    VStack(spacing: 0) {
+                        if let timestampMs = message.timestampMs {
+                            ChatTimeSeparatorView(
+                                label: ChatTimestamp.formatSeparator(timestampMs, locale: locale),
+                                messageID: message.id
+                            )
+                        }
+                        MessageBubble(message: message, configuration: configuration, conversationID: conversationID,
+                                      assistantState: assistantState, readAloud: readAloud, canReadAloud: canReadAloud,
+                                      previewEligible: false, onReuseUserText: { _ in })
+                    }.padding()
                 }.toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("完成") { selectedMessage = nil } }
                 }

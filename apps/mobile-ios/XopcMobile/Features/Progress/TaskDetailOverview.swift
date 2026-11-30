@@ -9,20 +9,18 @@ struct TaskDetailOverview: View {
 
     var body: some View {
         let displayStatus = detail.displayStatus
+        let conversationID = detail.conversation?.activeConversationId
         let attentionItems = detail.attention ?? []
-        let latestReceipt = detail.receipts?.max(by: { ($0.finalizedAt ?? 0) < ($1.finalizedAt ?? 0) })
-        let receiptSummary = latestReceipt?.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let remainingWork = latestReceipt?.remainingWork ?? []
-        let hasResult = !receiptSummary.isEmpty || !remainingWork.isEmpty
+        let result = TaskDetailResultData(detail)
         let hasChecks = !(detail.acceptanceChecks ?? []).isEmpty
         let objective = (detail.task.contract?.objective ?? detail.task.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let outputs = detail.task.contract?.expectedOutputs ?? []
         let trimmedReason = detail.presentation?.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let showReason = !trimmedReason.isEmpty && !attentionItems.contains(where: { $0.summary.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedReason })
-        let goalDominates = !hasResult && attentionItems.isEmpty && !hasChecks
+        let goalDominates = result.isEmpty && attentionItems.isEmpty && !hasChecks
 
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(taskPresentationLabel(displayStatus))
                         .font(.caption.weight(.semibold))
@@ -46,63 +44,36 @@ struct TaskDetailOverview: View {
 
                 if !attentionItems.isEmpty {
                     overviewCard(tint: mobileTheme.warningFill) {
-                        Text("需要你处理")
+                        Label("需要你处理", systemImage: "exclamationmark.circle.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(mobileTheme.warningForeground)
                         ForEach(attentionItems.enumerated().map { TaskAttentionDisplay(index: $0.offset, text: $0.element.summary) }) { item in
-                            Text(item.text)
-                                .font(.subheadline)
-                                .foregroundStyle(mobileTheme.foreground)
+                            markdown(item.text, conversationID: conversationID)
                         }
                     }
                 }
 
-                if hasResult {
-                    resultCard(summary: receiptSummary, remainingWork: remainingWork)
+                if !result.isEmpty {
+                    TaskDetailResult(configuration: configuration, conversationID: conversationID, result: result)
                 }
 
                 if hasChecks {
                     TaskReviewControls(configuration: configuration, detail: detail, onUpdated: onUpdated)
                 }
 
-                goalSection(objective: objective, outputs: outputs, goalDominates: goalDominates)
+                goalSection(objective: objective, outputs: outputs, goalDominates: goalDominates, conversationID: conversationID)
 
-                moreInfoSection(detail, objective: objective)
+                moreInfoSection(detail, objective: objective, conversationID: conversationID)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 16)
         }
         .accessibilityIdentifier("task-chat-overview")
     }
 
-    private func resultCard(summary: String, remainingWork: [String]) -> some View {
-        overviewCard {
-            Text("交付结果")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(mobileTheme.foreground)
-            if !summary.isEmpty {
-                Text(summary)
-                    .font(.subheadline)
-                    .textSelection(.enabled)
-            }
-            if !remainingWork.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("待继续事项")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    ForEach(Array(remainingWork.enumerated()), id: \.offset) { _, work in
-                        Text("• \(work)")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.top, 4)
-            }
-        }
-    }
-
     @ViewBuilder
-    private func goalSection(objective: String, outputs: [String], goalDominates: Bool) -> some View {
+    private func goalSection(objective: String, outputs: [String], goalDominates: Bool, conversationID: String?) -> some View {
         if !objective.isEmpty || !outputs.isEmpty {
             if goalDominates {
                 overviewCard {
@@ -110,45 +81,41 @@ struct TaskDetailOverview: View {
                         Text("任务目标")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(mobileTheme.foreground)
-                        Text(objective)
-                            .font(.subheadline)
-                            .textSelection(.enabled)
+                        markdown(objective, conversationID: conversationID)
                     }
                     if !outputs.isEmpty {
                         Text("预期产出")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                             .padding(.top, 4)
-                        ForEach(outputs, id: \.self) { output in
-                            Text("• \(output)")
-                                .font(.subheadline)
-                        }
+                        markdown(
+                            outputs.map { "- \($0)" }.joined(separator: "\n"),
+                            conversationID: conversationID
+                        )
                     }
                 }
             } else {
                 DisclosureGroup("任务目标与说明") {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
                         if !objective.isEmpty {
-                            Text(objective)
-                                .font(.subheadline)
-                                .textSelection(.enabled)
+                            markdown(objective, conversationID: conversationID)
                         }
                         if !outputs.isEmpty {
                             Text("预期产出")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 4)
-                            ForEach(outputs, id: \.self) { output in
-                                Text("• \(output)")
-                                    .font(.subheadline)
-                            }
+                                .padding(.top, 2)
+                            markdown(
+                                outputs.map { "- \($0)" }.joined(separator: "\n"),
+                                conversationID: conversationID
+                            )
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 8)
                 }
                 .padding(14)
-                .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: 14))
+                .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: mobileTheme.corner(16)))
             }
         }
     }
@@ -184,7 +151,7 @@ struct TaskDetailOverview: View {
         }
     }
 
-    private func moreInfoSection(_ detail: TaskDetailEnvelope, objective: String) -> some View {
+    private func moreInfoSection(_ detail: TaskDetailEnvelope, objective: String, conversationID: String?) -> some View {
         let phaseChanges = detail.phaseChanges ?? []
         let runs = detail.runs ?? []
         return DisclosureGroup("任务信息与记录") {
@@ -192,7 +159,7 @@ struct TaskDetailOverview: View {
                 if let body = detail.task.body?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !body.isEmpty, body != objective
                 {
-                    Text(body).font(.subheadline)
+                    markdown(body, conversationID: conversationID)
                 }
                 LabeledContent("阶段") { Text(taskPresentationLabel(detail.task.phase)) }
                 if let priority = detail.task.priority {
@@ -232,16 +199,16 @@ struct TaskDetailOverview: View {
             .padding(.top, 8)
         }
         .padding(14)
-        .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: 14))
+        .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: mobileTheme.corner(16)))
     }
 
     private func overviewCard(tint: Color? = nil, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(tint ?? mobileTheme.card, in: RoundedRectangle(cornerRadius: 14))
+        .background(tint ?? mobileTheme.card, in: RoundedRectangle(cornerRadius: mobileTheme.corner(16)))
     }
 
     private func statusForeground(_ status: String) -> Color {
@@ -256,6 +223,10 @@ struct TaskDetailOverview: View {
 
     private func statusBackground(_ status: String) -> Color {
         statusForeground(status).opacity(0.14)
+    }
+
+    private func markdown(_ text: String, conversationID: String?) -> some View {
+        TaskDetailMarkdown(configuration: configuration, conversationID: conversationID, text: text)
     }
 }
 

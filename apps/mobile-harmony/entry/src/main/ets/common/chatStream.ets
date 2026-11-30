@@ -5,6 +5,7 @@ import { reduceChatLiveActivity } from './chatLiveActivity';
 /** Compact events reuse the existing run topic, replay cursor and lifecycle. */
 export function reduceChatStream(previous: XopcChatRow | undefined, event: string, payload: XopcStreamPayload, runId: string): XopcChatRow {
   const row: XopcChatRow = previous ? { id: previous.id, role: previous.role, text: previous.text,
+    timestampMs: previous.timestampMs,
     refs: previous.refs, outcome: previous.outcome, turnId: previous.turnId, live: previous.live,
     progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
     activity: previous.activity, activityUpdatedAtMs: previous.activityUpdatedAtMs,
@@ -16,7 +17,7 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
       event === 'assistant_delta' && block.segmentId !== (payload.messageId || runId) ? block : ({
       id: block.id, kind: block.kind, text: block.text, segmentId: block.segmentId, presentation: block.presentation,
       review: block.review })) }
-    : { id: 'live:' + runId, role: 'assistant', turnId: runId, text: '', blocks: [], live: true, executionActivity: true };
+    : { id: 'live:' + runId, role: 'assistant', turnId: runId, text: '', blocks: [], live: true, executionActivity: true, timestampMs: Date.now() };
   row.executionActivity = true;
   const blocks = row.blocks || [];
   reduceChatLiveActivity(row, event, payload);

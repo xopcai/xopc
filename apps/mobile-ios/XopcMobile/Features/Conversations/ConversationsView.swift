@@ -30,6 +30,10 @@ struct ConversationsView: View {
     var onOpenTaskChat: ((String) -> Void)?
     var retapToken = 0
     var refreshToken = 0
+    var unreadByConversation: [String: ConversationUnreadItem] = [:]
+    var totalUnreadCount = 0
+    var onMarkRead: ((ConversationSummary, ConversationUnreadItem?) -> Void)?
+    var onMarkAllRead: (() -> Void)?
     var onDelete: (String) -> Void = { _ in }
 
     private var visibleConversations: [ConversationSummary] {
@@ -129,8 +133,14 @@ struct ConversationsView: View {
                 .mobileTransparentToolbarItem()
             }
             ToolbarItem(placement: .topBarTrailing) {
-                PageSearchButton(searchLabel, isOpen: $searchOpen, query: $state.searchText,
-                                 accessibilityID: "conversations-open-search")
+                HStack(spacing: 4) {
+                    if totalUnreadCount > 0, let onMarkAllRead {
+                        MobileHeaderIconButton("全部标为已读", systemImage: "checkmark.message", action: onMarkAllRead)
+                            .accessibilityIdentifier("conversations-mark-all-read")
+                    }
+                    PageSearchButton(searchLabel, isOpen: $searchOpen, query: $state.searchText,
+                                     accessibilityID: "conversations-open-search")
+                }
             }
             .mobileTransparentToolbarItem()
         }
@@ -441,6 +451,9 @@ struct ConversationsView: View {
             agent: resolvedAgent,
             locale: locale
         )
+        let unreadItem = unreadByConversation[conversation.key]
+        let rowUnreadCount = unreadItem?.unreadCount ?? (conversation.unreadCount ?? 0)
+        let rowActiveRun = unreadItem?.hasActiveRun ?? (conversation.hasActiveRun ?? false)
         return Button {
             onSelect(conversation)
         } label: {
@@ -448,7 +461,9 @@ struct ConversationsView: View {
                 configuration: configuration,
                 conversation: conversation,
                 agent: resolvedAgent,
-                secondaryAgentName: secondaryAgentName
+                secondaryAgentName: secondaryAgentName,
+                unreadCount: rowUnreadCount,
+                hasActiveRun: rowActiveRun
             )
             .frame(maxWidth: .infinity, minHeight: 64)
             .contentShape(.hoverEffect, .rect(cornerRadius: mobileTheme.corner(16)))
@@ -460,6 +475,11 @@ struct ConversationsView: View {
         .listRowSeparator(.hidden)
         .disabled(state.operatingConversationID != nil)
         .contextMenu {
+            if rowUnreadCount > 0, let onMarkRead {
+                Button("标为已读", systemImage: "checkmark.circle") {
+                    onMarkRead(conversation, unreadItem)
+                }
+            }
             Button("重命名", systemImage: "pencil") {
                 renameText = conversation.displayName
                 renameTarget = conversation
@@ -723,6 +743,8 @@ private struct ConversationRow: View {
     let conversation: ConversationSummary
     let agent: AgentSummary?
     let secondaryAgentName: String?
+    var unreadCount = 0
+    var hasActiveRun = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -742,10 +764,20 @@ private struct ConversationRow: View {
                             .accessibilityHidden(true)
                     }
                     Text(conversation.displayName)
-                        .mobileTextStyle(.rowTitle)
+                        .font(unreadCount > 0 ? .body.weight(.semibold) : .body)
+                        .foregroundStyle(mobileTheme.foreground)
                         .lineLimit(1)
                 }
-                if let secondaryAgentName {
+                if hasActiveRun {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(mobileTheme.action)
+                            .frame(width: 6, height: 6)
+                        Text("回复中…")
+                            .mobileTextStyle(.caption)
+                            .foregroundStyle(mobileTheme.action)
+                    }
+                } else if let secondaryAgentName {
                     Text(verbatim: secondaryAgentName)
                         .mobileTextStyle(.caption)
                         .foregroundStyle(mobileTheme.secondary)
@@ -753,9 +785,22 @@ private struct ConversationRow: View {
                 }
             }
             Spacer(minLength: 8)
-            Text(conversation.updatedAtDate, style: .relative)
-                .mobileTextStyle(.caption).foregroundStyle(.secondary)
-                .lineLimit(1)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(conversation.updatedAtDate, style: .relative)
+                    .mobileTextStyle(.caption)
+                    .foregroundStyle(unreadCount > 0 ? mobileTheme.action : mobileTheme.secondary)
+                    .lineLimit(1)
+                if unreadCount > 0 {
+                    Text(verbatim: unreadCount > 99 ? "99+" : String(unreadCount))
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(mobileTheme.onAction)
+                        .padding(.horizontal, unreadCount > 9 ? 6 : 5)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(mobileTheme.action, in: Capsule())
+                        .accessibilityLabel("\(unreadCount) 条未读消息")
+                }
+            }
         }
         .padding(.vertical, 6)
         .contentShape(.rect)
