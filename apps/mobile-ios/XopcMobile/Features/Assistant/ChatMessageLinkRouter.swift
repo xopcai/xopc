@@ -15,6 +15,11 @@ import SwiftUI
             appState.push(MobileSettingsSection(rawValue: id).map(HomeDestination.settingsSection) ?? .settings)
             return
         }
+        if page == "task-detail" {
+            destination = nil
+            appState.openTaskDetail(taskID: id)
+            return
+        }
         if page == "tasks" {
             destination = nil
             appState.openTaskChat(taskID: id)
@@ -23,6 +28,9 @@ import SwiftUI
         guard page == "chat" else { destination = link; return }
         let configuration = appState.gatewayConfiguration
         let sourceID = appState.activeConversation?.id
+        if sourceID == id { return }
+        let sourceTab = appState.selectedTab
+        let sourcePath = appState.activeStack
         lookup = Task {
             do {
                 let result: ChatLinkedSession = try await GatewayClient(configuration: configuration)
@@ -30,11 +38,15 @@ import SwiftUI
                         URLQueryItem(name: "view", value: "compact"), URLQueryItem(name: "limit", value: "1")
                     ])
                 guard !Task.isCancelled, configuration == appState.gatewayConfiguration,
-                      sourceID == appState.activeConversation?.id else { return }
-                appState.openConversation(id: result.session.key, title: result.session.name ?? "对话", agentId: result.session.agentId)
+                      sourceID == appState.activeConversation?.id, sourceTab == appState.selectedTab,
+                      sourcePath == appState.activeStack else { return }
+                appState.pushLinkedConversation(.existing(
+                    id: result.session.key, title: result.session.name ?? "对话", agentId: result.session.agentId
+                ))
             } catch is CancellationError { } catch {
                 guard !Task.isCancelled, configuration == appState.gatewayConfiguration,
-                      sourceID == appState.activeConversation?.id else { return }
+                      sourceID == appState.activeConversation?.id, sourceTab == appState.selectedTab,
+                      sourcePath == appState.activeStack else { return }
                 errorMessage = error.localizedDescription
             }
         }

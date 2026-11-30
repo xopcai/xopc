@@ -75,6 +75,14 @@ describe('rich chat parity projection', () => {
     expect(chatDeliveries(row)).toEqual([updated]);
     expect(toolOutputText({ id: 't', name: 'read', result: JSON.stringify({ content: [{ type: 'text', text: 'hello' }] }) })).toBe('hello');
   });
+  it('preserves the search result flag from live and historical deliveries', () => {
+    const primary = { kind: 'task', id: 't', title: 'Launch', capabilities: ['open', 'continue_in_chat'] };
+    const delivery = { version: 2, operation: 'opened', presentation: { kind: 'table', query: 'launch', items: [primary] } };
+    const row: XopcChatRow = { id: 'r', role: 'assistant', text: '' };
+    const expected = [{ version: 2, operation: 'opened', primary, searchResult: true }];
+    expect(chatDeliveries({ ...row, deliveries: [delivery] })).toEqual(expected);
+    expect(chatDeliveries({ ...row, toolCalls: [{ id: 'q', name: 'product_search', status: 'done', details: { delivery } }] })).toEqual(expected);
+  });
   it('projects table query results into compact product deliveries', () => {
     const delivery = { version: 1, operation: 'opened', presentation: { kind: 'table', truncated: false,
       items: [{ kind: 'note', id: 'n', title: 'Research note', status: 'inbox', capabilities: ['open'] }] } };

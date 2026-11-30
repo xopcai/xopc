@@ -1,6 +1,6 @@
-import { Plus } from 'lucide-react';
+import { ArrowLeft, Plus } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { getShellChromeRuntime, resolveShellChromeLayout } from '@/components/shell/chrome-layout';
@@ -88,6 +88,10 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
 }: ChatPageHeaderRegistrationProps) {
   const language = useLocaleStore((s) => s.language);
   const { conversationId: routeConversationId } = useParams();
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const linkedChat = !inline && typeof state?.linkedChatOrigin === 'string';
+  const backLabel = language === 'zh' ? '返回原对话' : 'Back to previous conversation';
   const routedConversationId = routeConversationId && routeConversationId !== 'new'
     ? decodeURIComponent(routeConversationId)
     : null;
@@ -177,7 +181,13 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
   );
 
   const header = useMemo(() => ({
-      startExtra: showNewChatLink ? (
+      startExtra: linkedChat ? (
+        <button type="button" title={backLabel} aria-label={backLabel}
+          onClick={() => navigate(-1)}
+          className={cn('inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent', APP_CHROME_NO_DRAG_CLASS)}>
+          <ArrowLeft className="size-4" aria-hidden />
+        </button>
+      ) : showNewChatLink ? (
         <NewChatLink
           to={newChatHrefForProject(projectId)}
           state={{ forceNewChat: true, agentId: chatAgentId, temporary: userContextMode === 'temporary' }}
@@ -268,6 +278,9 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
         </div>
       ),
   }), [
+    linkedChat,
+    backLabel,
+    navigate,
     chatHeadline,
     chatAgents,
     selectedChatAgent,

@@ -11,7 +11,7 @@ import { findTaskScroller } from '@/features/tasks/task-section-scroll';
 import type { TaskChangedEvent, TaskCommand, TaskCriterionReview, TaskPatchRequest, TaskPhase, TaskPriority } from '@xopcai/gateway-contract';
 import { taskCheckId, taskRunResultKind } from '@xopcai/gateway-contract';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { ArrowLeft, CalendarClock, Circle, ExternalLink, FolderKanban, FolderOpen, MessageSquare, MoreHorizontal, Pause, Play, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, CalendarClock, CheckCircle2, Circle, ExternalLink, Eye, FolderKanban, FolderOpen, MessageSquare, MoreHorizontal, Pause, Play, RefreshCw, RotateCcw, SlidersHorizontal, Square, Trash2, XCircle } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -240,7 +240,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     lastChange,
     conversationLoading,
     conversationError,
-  } = useTaskDetail(taskId);
+  } = useTaskDetail(taskId, { ensureConversation: presentation === 'page' });
   const { data: automationList, error: automationListError, mutate: mutateAutomations } = useSWR(taskId ? ['task-detail-automations', token] : null, () => automationApi.list(), { refreshInterval: 30_000 });
   const [error, setError] = useState<string | null>(null);
   const [acceptanceError, setAcceptanceError] = useState<string | null>(null);
@@ -813,83 +813,195 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const goalDominates = !hasDeliveryContent && !hasInlineWait && !showCurrentAction;
   const actionButton = (() => {
     switch (primaryAction?.type) {
-      case 'mark_ready': return { label: copy.scheduleTask, activate: () => void execute({ type: 'mark_ready' }) };
-      case 'resume': return { label: copy.resumeTask, activate: () => void execute({ type: 'resolve_wait', waitId: primaryAction.waitId }) };
+      case 'mark_ready': return { label: copy.scheduleTask, icon: Play, activate: () => void execute({ type: 'mark_ready' }) };
+      case 'resume': return { label: copy.resumeTask, icon: Play, activate: () => void execute({ type: 'resolve_wait', waitId: primaryAction.waitId }) };
       case 'resolve_wait': {
         const wait = detail.waits.find(item => item.id === primaryAction.waitId);
         if (wait?.condition.type === 'connection' && wait.taskRunId) {
           return { label: language === 'zh' ? '检查连接并继续' : 'Check connection and resume',
+            icon: RefreshCw,
             activate: () => void retry(wait.taskRunId!) };
         }
         const inline = wait && wait.condition.type !== 'connection'
           && (wait.kind === 'user_input' || (wait.kind === 'approval' && typeof wait.condition.capability === 'string'));
         if (inline) return undefined;
         return { label: language === 'zh' ? '处理待办' : 'Resolve pending item',
+          icon: MessageSquare,
           activate: () => navigate(taskChatHref(taskId)) };
       }
       case 'inspect_run': return { label: language === 'zh' ? '查看待处理事项' : 'View pending issue',
+        icon: Eye,
         activate: () => { setInfoOpen(false); setMobilePane('overview'); currentActionRef.current?.focus(); } };
-      case 'review': return showAcceptance ? { label: language === 'zh' ? '去验收' : 'Review results', activate: openAcceptance } : undefined;
+      case 'review': return showAcceptance ? { label: language === 'zh' ? '去验收' : 'Review results', icon: CheckCircle2, activate: openAcceptance } : undefined;
       case 'signoff': return { label: language === 'zh' ? '确认验收' : 'Accept result',
+        icon: CheckCircle2,
         activate: () => void execute({ type: 'signoff', resultId: primaryAction.resultId }) };
-      case 'view_results': return hasDeliveryContent ? { label: language === 'zh' ? '查看结果' : 'View results', activate: showResults } : undefined;
-      case 'retry_allocation': return { label: language === 'zh' ? '重新分配' : 'Retry assignment', activate: () => void execute({ type: 'retry_allocation' }) };
-      case 'retry_run': return { label: language === 'zh' ? '重试任务' : 'Retry task', activate: () => void retry(primaryAction.runId) };
-      case 'start': return { label: copy.runTask, activate: runTask, disabled: !conversationAgentId };
+      case 'view_results': return hasDeliveryContent ? { label: language === 'zh' ? '查看结果' : 'View results', icon: Eye, activate: showResults } : undefined;
+      case 'retry_allocation': return { label: language === 'zh' ? '重新分配' : 'Retry assignment', icon: RotateCcw, activate: () => void execute({ type: 'retry_allocation' }) };
+      case 'retry_run': return { label: language === 'zh' ? '重试任务' : 'Retry task', icon: RotateCcw, activate: () => void retry(primaryAction.runId) };
+      case 'start': return { label: copy.runTask, icon: Play, activate: runTask, disabled: !conversationAgentId };
     }
   })();
-  const taskActions = (
+
+  // State-aware SOP: only surface Pause directly while actively advancing,
+  // and only surface Schedule directly before execution (or when a schedule already exists).
+  const isActivelyProgressing = Boolean(activeRun) || ['running', 'queued', 'allocating', 'verifying', 'active'].includes(statusKey);
+  const isFailureOrBlocked = statusKey === 'failed' || statusKey === 'blocked';
+  const showToolbarPause = canPause && !pausedWait && isActivelyProgressing && !isFailureOrBlocked && detail.task.phase !== 'review';
+  const canOpenSchedule = !activeWait && !activeRun && detail.task.phase !== 'closed';
+  const showToolbarSchedule = canOpenSchedule && (
+    taskSchedules.length > 0
+    || (!isFailureOrBlocked && detail.task.phase !== 'review')
+  );
+  const scheduleActionLabel = taskSchedules.length > 0
+    ? (language === 'zh' ? '管理执行时间' : 'Manage schedule')
+    : (language === 'zh' ? '设置执行时间' : 'Set execution time');
+  const ActionIcon = actionButton?.icon;
+
+  const hasSecondaryOverflowItems = Boolean(
+    detail.task.phase !== 'closed'
+    || (canPause && !pausedWait && !showToolbarPause)
+    || (canSchedule && (canStart || activeWait)),
+  );
+
+  const primaryActionsGroup = (
     <div className="flex flex-wrap items-center gap-2">
-      {actionButton ? <Button className="min-h-9 px-3 py-1.5 text-xs" variant="primary"
-        disabled={commandPending || actionButton.disabled} onClick={actionButton.activate}>{actionButton.label}</Button> : null}
-      {canReopen ? <Button className="min-h-9 px-3 py-1.5 text-xs" variant="ghost" disabled={commandPending} onClick={() => void execute({ type: 'reopen', phase: 'ready' })}><Play className="size-4" />{copy.reopenTask}</Button> : null}
-      {detail.task.phase !== 'review' && !pausedWait && canPause ? <Button variant="ghost" className="min-h-9 px-3 py-1.5 text-xs" disabled={commandPending} onClick={() => void execute({ type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } })}><Pause className="size-4" />{copy.pauseTask}</Button> : null}
-      {!activeWait && !activeRun && detail.task.phase !== 'closed' && detail.task.phase !== 'review' ? <Button variant="ghost" className="min-h-9 px-3 py-1.5 text-xs" disabled={!automationList} onClick={openSchedule}><CalendarClock className="size-4" />{taskSchedules.length > 0 ? (language === 'zh' ? '管理执行时间' : 'Manage schedule') : (language === 'zh' ? '设置执行时间' : 'Set execution time')}</Button> : null}
+      {actionButton ? (
+        <Button
+          className="min-h-8 rounded-lg px-3.5 py-1.5 text-xs font-medium"
+          variant="primary"
+          disabled={commandPending || actionButton.disabled}
+          onClick={actionButton.activate}
+        >
+          {ActionIcon ? <ActionIcon className="size-3.5 shrink-0" aria-hidden /> : null}
+          {actionButton.label}
+        </Button>
+      ) : null}
+      {canReopen ? (
+        <Button
+          className="min-h-8 rounded-lg px-3 py-1.5 text-xs font-medium"
+          variant={actionButton ? 'secondary' : 'primary'}
+          disabled={commandPending}
+          onClick={() => void execute({ type: 'reopen', phase: 'ready' })}
+        >
+          <RotateCcw className="size-3.5 shrink-0" aria-hidden />
+          {copy.reopenTask}
+        </Button>
+      ) : null}
+      {showToolbarPause ? (
+        <Button
+          variant="secondary"
+          className="min-h-8 rounded-lg px-3 py-1.5 text-xs font-medium"
+          disabled={commandPending}
+          onClick={() => void execute({ type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } })}
+        >
+          <Pause className="size-3.5 shrink-0" aria-hidden />
+          {copy.pauseTask}
+        </Button>
+      ) : null}
+      {showToolbarSchedule ? (
+        <Button
+          variant="secondary"
+          className="min-h-8 rounded-lg px-3 py-1.5 text-xs font-medium"
+          disabled={!automationList}
+          onClick={openSchedule}
+        >
+          <CalendarClock className="size-3.5 shrink-0" aria-hidden />
+          {scheduleActionLabel}
+        </Button>
+      ) : null}
+    </div>
+  );
+
+  const utilityActionsGroup = (
+    <div className="flex items-center gap-1.5">
       <Button
         type="button"
-        variant="ghost"
+        variant={infoOpen ? 'tonal' : 'ghost'}
         aria-expanded={infoOpen}
         aria-controls="task-info-panel"
-        className={cn('min-h-9 px-2.5 py-1.5 text-xs', infoOpen && 'bg-surface-hover text-fg')}
+        className={cn(
+          'min-h-8 rounded-lg px-2.5 py-1.5 text-xs font-medium',
+          infoOpen && 'bg-accent-soft text-accent-fg hover:bg-accent-soft/80',
+        )}
         onClick={() => { setMobilePane('overview'); setInfoOpen((open) => !open); }}
       >
-        <SlidersHorizontal className="size-3.5" aria-hidden />
+        <SlidersHorizontal className="size-3.5 shrink-0" aria-hidden />
         {language === 'zh' ? '任务信息' : 'Task info'}
       </Button>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <Button type="button" variant="ghost" className="size-9 p-0" disabled={commandPending || deletePending} aria-label={copy.moreActions}><MoreHorizontal className="size-4" aria-hidden /></Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="size-8 rounded-lg p-0 text-fg-muted hover:bg-surface-hover hover:text-fg"
+            disabled={commandPending || deletePending}
+            aria-label={copy.moreActions}
+          >
+            <MoreHorizontal className="size-4" aria-hidden />
+          </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
-          <DropdownMenu.Content align="end" sideOffset={6} className="z-[100] min-w-44 rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover">
-            {detail.task.phase !== 'closed' ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={discussWithPersonal}>{language === 'zh' ? '和主助理讨论' : 'Discuss with assistant'}</DropdownMenu.Item> : null}
-            {detail.task.phase === 'review' && !pausedWait && canPause ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } })}>{copy.pauseTask}</DropdownMenu.Item> : null}
-            {detail.task.phase === 'review' && !activeWait && !activeRun ? <DropdownMenu.Item disabled={!automationList} className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover data-[disabled]:opacity-50" onSelect={openSchedule}>{taskSchedules.length > 0 ? (language === 'zh' ? '管理执行时间' : 'Manage schedule') : (language === 'zh' ? '设置执行时间' : 'Set execution time')}</DropdownMenu.Item> : null}
-            {detail.task.phase === 'review' && !activeWait && canStart && conversationAgentId ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'start', executor: { kind: 'agent', agentId: conversationAgentId } })}>{copy.runTask}</DropdownMenu.Item> : null}
-            {canSchedule && (canStart || activeWait || detail.task.phase === 'review') ? <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'mark_ready' })}>{copy.scheduleTask}</DropdownMenu.Item> : null}
+          <DropdownMenu.Content align="end" sideOffset={6} className="z-[100] min-w-48 rounded-xl border border-edge bg-surface-overlay p-1.5 shadow-popover">
+            {detail.task.phase !== 'closed' ? (
+              <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-fg outline-none focus:bg-surface-hover" onSelect={discussWithPersonal}>
+                <MessageSquare className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                {language === 'zh' ? '和主助理讨论' : 'Discuss with assistant'}
+              </DropdownMenu.Item>
+            ) : null}
+            {canPause && !pausedWait && !showToolbarPause ? (
+              <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'add_wait', wait: { kind: 'paused', reason: 'Paused by user', condition: {} } })}>
+                <Pause className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                {copy.pauseTask}
+              </DropdownMenu.Item>
+            ) : null}
+            {canOpenSchedule && !showToolbarSchedule ? (
+              <DropdownMenu.Item disabled={!automationList} className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-fg outline-none focus:bg-surface-hover data-[disabled]:opacity-50" onSelect={openSchedule}>
+                <CalendarClock className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                {scheduleActionLabel}
+              </DropdownMenu.Item>
+            ) : null}
+            {detail.task.phase === 'review' && !activeWait && canStart && conversationAgentId ? (
+              <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'start', executor: { kind: 'agent', agentId: conversationAgentId } })}>
+                <Play className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                {copy.runTask}
+              </DropdownMenu.Item>
+            ) : null}
+            {canSchedule && (canStart || activeWait || detail.task.phase === 'review') ? (
+              <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-fg outline-none focus:bg-surface-hover" onSelect={() => void execute({ type: 'mark_ready' })}>
+                <Play className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                {copy.scheduleTask}
+              </DropdownMenu.Item>
+            ) : null}
+            {hasSecondaryOverflowItems ? <DropdownMenu.Separator className="my-1 h-px bg-edge-subtle" /> : null}
             {activeRun ? (
-              <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={() => {
+              <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={() => {
                 setOperationPending('command', true);
                 setError(null);
                 void mutateDetail(cancelTaskRun(taskId, activeRun.id, activeRun.version), { revalidate: false })
                   .catch(() => setError(copy.actionFailed))
                   .finally(() => setOperationPending('command', false));
-              }}>{copy.cancelActiveRun}</DropdownMenu.Item>
+              }}>
+                <Square className="size-3.5 shrink-0" aria-hidden />
+                {copy.cancelActiveRun}
+              </DropdownMenu.Item>
             ) : null}
-            {activeRun ? <DropdownMenu.Separator className="my-1 h-px bg-edge" /> : null}
             {detail.task.phase !== 'closed' ? (
-              <>
-                <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={() => void execute({ type: 'close', resolution: 'cancelled' })}>{copy.cancelTask}</DropdownMenu.Item>
-                <DropdownMenu.Separator className="my-1 h-px bg-edge" />
-              </>
+              <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={() => void execute({ type: 'close', resolution: 'cancelled' })}>
+                <XCircle className="size-3.5 shrink-0" aria-hidden />
+                {copy.cancelTask}
+              </DropdownMenu.Item>
             ) : null}
-            <DropdownMenu.Item className="cursor-pointer rounded-md px-3 py-2 text-sm text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={() => {
+            <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-danger outline-none hover:bg-surface-hover focus:bg-surface-hover" onSelect={() => {
               if (deleteBlocked) {
                 setError(copy.deleteActiveTaskBlocked);
                 return;
               }
               setDeleteDialogOpen(true);
-            }}>{copy.deleteTask}</DropdownMenu.Item>
+            }}>
+              <Trash2 className="size-3.5 shrink-0" aria-hidden />
+              {copy.deleteTask}
+            </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -968,7 +1080,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
       <div className={cn('task-detail-scroll min-w-0 flex-col bg-surface-base lg:flex lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain', mobilePane === 'overview' ? 'flex min-h-0 flex-1 overflow-y-auto' : 'hidden')}>
-      <header ref={heroRef} className={cn('shrink-0 px-4 py-4 sm:px-6 sm:py-5', recentlyChanged('title') && 'task-detail-live-update')}>
+      <header ref={heroRef} className={cn('shrink-0 px-4 pt-4 pb-2.5 sm:px-6 sm:pt-5 sm:pb-3', recentlyChanged('title') && 'task-detail-live-update')}>
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
@@ -1035,9 +1147,12 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
           <span className="text-fg-subtle">{copy.updatedAt.replace('{{date}}', formatMediumDateTime(detail.task.updatedAt, language))}</span>
         </div>
       </header>
-      <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-y border-edge-subtle bg-surface-panel/95 px-4 py-2 backdrop-blur-xs sm:px-5 lg:justify-end" aria-label={language === 'zh' ? '任务操作' : 'Task actions'}>
-        {mobilePaneSwitcher}
-        {taskActions}
+      <div className="sticky top-0 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-subtle/70 bg-surface-base/90 px-4 py-2.5 backdrop-blur-sm sm:px-6" aria-label={language === 'zh' ? '任务操作' : 'Task actions'}>
+        <div className="flex flex-wrap items-center gap-2">
+          {mobilePaneSwitcher}
+          {primaryActionsGroup}
+        </div>
+        {utilityActionsGroup}
         {error ? <p role="alert" className="basis-full text-sm text-danger">{error}</p> : null}
       </div>
 

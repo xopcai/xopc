@@ -131,7 +131,7 @@ function deliveryRecord(raw?: Object): XopcProductDelivery | undefined {
   const tableItems = delivery.presentation?.items;
   const validTable = delivery.presentation?.kind === 'table' && Array.isArray(tableItems)
     && tableItems.every((reference: XopcProductReference): boolean => validProductReference(reference));
-  if (delivery.version === 1 && ['created', 'updated', 'opened', 'started', 'completed', 'failed'].includes(delivery.operation)
+  if ((delivery.version === 1 || delivery.version === 2) && ['created', 'updated', 'opened', 'started', 'completed', 'failed'].includes(delivery.operation)
     && (validProductReference(delivery.primary) || validTable)) return delivery;
   return envelope.details && envelope.details !== raw ? deliveryRecord(envelope.details) : undefined;
 }
@@ -140,7 +140,9 @@ function displayDeliveries(delivery: XopcProductDelivery): XopcProductDelivery[]
   if (delivery.presentation?.kind !== 'table') return delivery.primary ? [delivery] : [];
   const rows: XopcProductDelivery[] = [];
   for (const reference of delivery.presentation.items || []) {
-    rows.push({ version: delivery.version, operation: delivery.operation, primary: reference });
+    const row: XopcProductDelivery = { version: delivery.version, operation: delivery.operation, primary: reference };
+    if (delivery.presentation.query) row.searchResult = true;
+    rows.push(row);
   }
   return rows;
 }

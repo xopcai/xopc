@@ -469,16 +469,33 @@ private fun MessageTargets(items: List<ConversationTarget>, onOpen: (Conversatio
   items.take(6).forEach { item ->
     MessageResultCapsule(
       title = item.title,
-      icon = if (item.kind == "task") R.drawable.tab_progress else R.drawable.tab_notes,
-      metadata = when (item.status) {
+      icon = when (item.kind) {
+        "task", "project" -> R.drawable.tab_progress
+        "session" -> R.drawable.tab_conversations
+        else -> R.drawable.tab_notes
+      },
+      metadata = if (item.searchResult) {
+        val type = when (item.kind) {
+          "task" -> stringResource(R.string.chat_search_view_task)
+          "session" -> stringResource(R.string.chat_search_result_session)
+          "project" -> stringResource(R.string.chat_search_result_project)
+          else -> stringResource(R.string.chat_search_result_note)
+        }
+        listOfNotNull(type, item.projectTitle, item.summary).joinToString(" · ")
+      } else when (item.status) {
         "running" -> stringResource(R.string.conversations_task_running)
         "completed" -> stringResource(R.string.conversations_task_completed)
         else -> null
       },
       enabled = "open" in item.capabilities,
       modifier = Modifier.testTag("message-target-${item.kind}-${item.id}"),
-      onClick = { onOpen(item) },
+      onClick = { onOpen(if (item.kind == "task" && item.searchResult) item.copy(kind = "task-detail") else item) },
     )
+    if (item.kind == "task" && item.searchResult && "continue_in_chat" in item.capabilities) {
+      TextButton(onClick = { onOpen(item) }, modifier = Modifier.testTag("message-target-continue-${item.id}")) {
+        Text(stringResource(R.string.chat_search_continue_task))
+      }
+    }
   }
 }
 

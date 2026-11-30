@@ -32,7 +32,8 @@ import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer
 import { wireTextForSlashCommandEntry } from '@/features/chat/palette/slash-command-wire-text';
 import { rememberSelectedAgent } from '@/features/chat/session/new-session-preferences';
 import { searchWorkspaceEntries } from '@/features/chat/palette/at-mention-api';
-import { formatTaskPresentationStatus } from '@/features/tasks/task-status';
+import { productReferenceDeepLink } from '@xopcai/gateway-contract';
+import { useAppLinkOpener } from '@/lib/use-app-link-opener';
 import { listSessions } from '@/features/sessions/session-api';
 import { fetchGatewayAgents } from '@/features/settings/agents-admin-api';
 import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
@@ -103,6 +104,7 @@ function iconFor(hit: GlobalHit) {
       return <CheckSquare className="size-3.5 shrink-0 text-accent-fg" aria-hidden />;
     case 'session':
       return <FolderOpen className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />;
+    case 'note':
     case 'file':
       return <File className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />;
     case 'command':
@@ -257,6 +259,7 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const navigate = useNavigate();
+  const openAppLink = useAppLinkOpener();
   const { pathname } = useLocation();
   const language = useLocaleStore((s) => s.language);
   const uiExtensions = useUiExtensions();
@@ -370,8 +373,8 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
       const [commands, skillsPayload, globalSearchHits, sessions, files, desktopMenuActionHits] = await Promise.all([
         fetchCommandsCached(),
         getSkillsCached(),
-        q ? searchGlobal(q, { types: ['project', 'task'], limit: 12 }).catch(() => []) : [],
-        listSessions({ search: q || undefined, limit: 8, offset: 0 }).catch(() => ({ items: [] })),
+        q ? searchGlobal(q, { limit: 8 }).catch(() => []) : [],
+        q ? { items: [] } : listSessions({ limit: 8, offset: 0 }).catch(() => ({ items: [] })),
         (async () => {
           const sk = chatConversationId?.trim();
           const aid = editorAgentId.trim();
@@ -386,44 +389,24 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
         buildDesktopMenuActionHits(language, close),
       ]);
 
-      const projectHits: Array<Omit<GlobalHit, 'rank'>> = globalSearchHits.flatMap((h) => (
-        h.kind === 'project'
-          ? [{
-            kind: 'project' as const,
-            id: h.id,
-            title: h.title,
-            subtitle: h.subtitle,
-            groupLabel: groups.projects,
-            keywords: [
-              h.payload.project.slug,
-              h.payload.project.workspaceRoot ?? '',
-              h.payload.project.defaultAgentId ?? '',
-              h.payload.project.brief ?? '',
-            ],
-            run: () => {
-              close();
-              navigate(h.href);
-            },
-          }]
-          : []
-      ));
-
-      const taskHits: Array<Omit<GlobalHit, 'rank'>> = globalSearchHits.flatMap((h) => (
-        h.kind === 'task'
-          ? [{
-            kind: 'task' as const,
-            id: h.id,
-            title: h.title,
-            subtitle: `${formatTaskPresentationStatus(h.payload.presentation.status, language)}${h.subtitle ? ` · ${h.subtitle}` : ''}`,
-            groupLabel: language === 'zh' ? '任务' : 'Tasks',
-            keywords: [h.payload.task.phase, h.payload.presentation.status, h.payload.task.priority],
-            run: () => {
-              close();
-              navigate(h.href);
-            },
-          }]
-          : []
-      ));
+      const contentGroups = {
+        project: groups.projects,
+        session: groups.sessions,
+        task: language === 'zh' ? '任务' : 'Tasks',
+        note: language === 'zh' ? '笔记' : 'Notes',
+      };
+      const contentHits: GlobalHit[] = globalSearchHits.map(({ id, reference, score }) => {
+        const hit = {
+          kind: reference.kind, id, title: reference.title,
+          subtitle: [reference.projectTitle, reference.summary].filter(Boolean).join(' · '),
+          groupLabel: contentGroups[reference.kind],
+          run: () => {
+            close();
+            void openAppLink(productReferenceDeepLink(reference));
+          },
+        };
+        return { ...hit, rank: hitRank(hit, q) ?? 4 + score / 100 };
+      });
 
       const commandHits: Array<Omit<GlobalHit, 'rank'>> = commands.map((c) => ({
         kind: 'command',
@@ -502,8 +485,6 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
         ...desktopMenuActionHits,
         ...extensionHits,
         ...settingsFieldHits,
-        ...taskHits,
-        ...projectHits,
         ...connectorHits,
         ...sessionHits,
         ...fileHits,
@@ -511,7 +492,7 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
         ...skillHits,
       ];
 
-      const ranked: GlobalHit[] = [];
+      const ranked: GlobalHit[] = [...contentHits];
       for (const s of seeds) {
         const r = hitRank(s, q);
         if (r === null) continue;
@@ -539,6 +520,7 @@ function GlobalCommandPalettePanel({ onClose }: { onClose: () => void }) {
       return grouped;
     },
     [
+      openAppLink,
       debouncedQuery,
       routeSeeds,
       uiExtensions,

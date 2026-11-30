@@ -2639,11 +2639,19 @@ export struct XopcChatView {
     return chatContextStrip(this.context.summary, this.scopedProjectName, appSettings.effectiveLanguage());
   }
 
+  @Computed get headerIdentity(): XopcChatHeaderIdentity {
+    return this.currentChatHeaderIdentity();
+  }
+
+  @Computed get headerContextStrip(): XopcChatContextStrip | undefined {
+    return this.currentContextStrip();
+  }
+
   @Builder
-  chatIdentityPill(identity: XopcChatHeaderIdentity) {
+  chatIdentityPill() {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 5 }) {
-        Text(identity.primaryText)
+        Text(this.headerIdentity.primaryText)
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.colors.foreground)
@@ -2665,47 +2673,47 @@ export struct XopcChatView {
     .clip(true)
     .backgroundColor(this.colors.chat.card)
     .hitTestBehavior(HitTestMode.Default)
-    .accessibilityText(identity.accessibilitySummary)
+    .accessibilityText(this.headerIdentity.accessibilitySummary)
     .onClick((): void => { this.dismissComposer(); this.openSheet('actions'); })
   }
 
   @Builder
-  chatContextStripBar(strip: XopcChatContextStrip) {
+  chatContextStripBar() {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 6 }) {
-        SymbolGlyph(strip.hasProject ? $r('sys.symbol.folder') : $r('sys.symbol.checkmark_circle'))
+        SymbolGlyph(this.headerContextStrip?.hasProject ? $r('sys.symbol.folder') : $r('sys.symbol.checkmark_circle'))
           .fontSize(13)
           .fontColor([this.colors.secondary])
           .accessibilityLevel('no')
-        if (strip.projectTitle) {
-          Text(strip.projectTitle)
+        if (this.headerContextStrip?.projectTitle) {
+          Text(this.headerContextStrip?.projectTitle ?? '')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.foreground)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: strip.taskText ? 120 : 220 })
+            .constraintSize({ maxWidth: this.headerContextStrip?.taskText ? 120 : 220 })
         }
-        if (strip.taskText) {
-          if (strip.projectTitle) {
+        if (this.headerContextStrip?.taskText) {
+          if (this.headerContextStrip?.projectTitle) {
             Text('·').fontSize(12).fontColor(this.colors.tertiary)
           }
-          if (strip.needsAttention || strip.isTaskActive) {
+          if (this.headerContextStrip?.needsAttention || this.headerContextStrip?.isTaskActive) {
             Circle()
               .width(6)
               .height(6)
-              .fill(strip.needsAttention ? this.colors.attentionForeground : this.colors.accent)
+              .fill(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.accent)
           }
-          Text(strip.taskText)
+          Text(this.headerContextStrip?.taskText ?? '')
             .fontSize(12)
-            .fontWeight(strip.needsAttention ? FontWeight.Medium : FontWeight.Regular)
-            .fontColor(strip.needsAttention ? this.colors.attentionForeground : this.colors.secondary)
+            .fontWeight(this.headerContextStrip?.needsAttention ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.secondary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: 180 })
-        } else if (strip.environmentTag) {
+        } else if (this.headerContextStrip?.environmentTag) {
           Text('·').fontSize(12).fontColor(this.colors.tertiary)
-          Text(strip.environmentTag)
+          Text(this.headerContextStrip?.environmentTag ?? '')
             .fontSize(12)
             .fontColor(this.colors.secondary)
             .maxLines(1)
@@ -2723,9 +2731,9 @@ export struct XopcChatView {
     .padding({ left: 12, right: 10, top: 5, bottom: 5 })
     .borderRadius(16)
     .clip(true)
-    .backgroundColor(strip.needsAttention ? this.colors.attentionFill : this.colors.chat.card)
+    .backgroundColor(this.headerContextStrip?.needsAttention ? this.colors.attentionFill : this.colors.chat.card)
     .hitTestBehavior(HitTestMode.Default)
-    .accessibilityText(strip.summaryText)
+    .accessibilityText(this.headerContextStrip?.summaryText ?? '')
     .onClick((): void => { this.dismissComposer(); this.openSheet('context'); })
   }
 
@@ -2764,7 +2772,7 @@ export struct XopcChatView {
             this.continuousReadButton()
           }.width('100%').height(44).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
             .hitTestBehavior(HitTestMode.None)
-          this.chatIdentityPill(this.currentChatHeaderIdentity())
+          this.chatIdentityPill()
         }.width('100%').hitTestBehavior(HitTestMode.None)
       } else {
         Stack({ alignContent: Alignment.Center }) {
@@ -2774,14 +2782,14 @@ export struct XopcChatView {
             this.conversationActions()
           }.width('100%').height(44).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
             .hitTestBehavior(HitTestMode.None)
-          this.chatIdentityPill(this.currentChatHeaderIdentity())
+          this.chatIdentityPill()
         }.width('100%').hitTestBehavior(HitTestMode.None)
       }
-      if (!this.personalConversation && (this.currentContextStrip() || this.desktopChatTarget?.deviceName)) {
+      if (!this.personalConversation && (this.headerContextStrip || this.desktopChatTarget?.deviceName)) {
         Scroll() {
           Row({ space: 6 }) {
-            if (this.currentContextStrip()) {
-              this.chatContextStripBar(this.currentContextStrip()!)
+            if (this.headerContextStrip) {
+              this.chatContextStripBar()
             }
             if (this.desktopChatTarget?.deviceName) {
               if (this.desktopChatTarget?.reselectEndpointId) {

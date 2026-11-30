@@ -1,106 +1,39 @@
 import type { Hono } from 'hono';
 
-import type { Task, TaskOperationalState, TaskPresentation } from '@xopcai/gateway-contract';
+import { productReferenceRoute } from '@xopcai/gateway-contract';
 
-import type { Project } from '../../../projects/types.js';
-import { TaskReadModelProjector } from '../../../tasks/task-read-model-projector.js';
-import { TaskRepository } from '../../../tasks/task-repository.js';
+import { createProductSearch, PRODUCT_SEARCH_KINDS } from '../../../capabilities/runtime/product-search.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
-type GlobalSearchHitKind = 'project' | 'task';
-
-type GlobalSearchHit =
-  | {
-    kind: 'project';
-    id: string;
-    title: string;
-    subtitle?: string;
-    href: string;
-    score: number;
-    payload: {
-      project: Project;
-    };
-  }
-  | {
-    kind: 'task';
-    id: string;
-    title: string;
-    subtitle?: string;
-    href: string;
-    score: number;
-    payload: {
-      task: Task;
-      operationalState: TaskOperationalState;
-      presentation: TaskPresentation;
-    };
-  };
-
-function parseLimit(value: string | undefined): number {
-  const parsed = value ? Number.parseInt(value, 10) : 20;
-  return Math.min(50, Math.max(1, Number.isFinite(parsed) ? parsed : 20));
-}
-
-function parseTypes(value: string | undefined): Set<GlobalSearchHitKind> {
-  if (!value?.trim()) return new Set<GlobalSearchHitKind>(['project', 'task']);
-  return new Set(
-    value
-      .split(',')
-      .map((type) => type.trim())
-      .filter((type): type is GlobalSearchHitKind => type === 'project' || type === 'task'),
-  );
-}
-
-function projectSubtitle(project: Project): string | undefined {
-  return project.description ?? project.workspaceRoot ?? project.brief ?? project.slug;
-}
-
-export function registerSearchRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
-  const { service } = deps;
-
-  authenticated.get('/api/search', (c) => {
+export function registerSearchRoutes(authenticated: Hono, { service }: AuthenticatedRouteDeps): void {
+  const searchProducts = createProductSearch(() => service.notesServiceInstance, service.projects);
+  authenticated.get('/api/search', async (c) => {
     const query = c.req.query('q')?.trim() ?? '';
-    const limit = parseLimit(c.req.query('limit'));
-    const types = parseTypes(c.req.query('types'));
-    const hits: GlobalSearchHit[] = [];
+    if (query.length > 500) return c.json({ ok: false, error: 'q must be at most 500 characters' }, 400);
+    if (!query) return c.json({ ok: true, query, hits: [], total: 0, truncated: false });
 
-    if (query && types.has('project')) {
-      const projects = service.projects.list({ search: query, limit, offset: 0 }).items;
-      hits.push(
-        ...projects.map((project, index) => ({
-          kind: 'project' as const,
-          id: `project:${project.id}`,
-          title: project.name,
-          subtitle: projectSubtitle(project),
-          href: `/projects/${encodeURIComponent(project.id)}`,
-          score: index,
-          payload: { project },
-        })),
-      );
-    }
+    const principal = getGatewayPrincipal(c);
+    const requested = c.req.query('types')?.trim();
+    const types = requested?.split(',').map(value => value.trim());
+    const kinds = PRODUCT_SEARCH_KINDS.filter(kind => !types || types.includes(kind));
+    const parsedLimit = Number.parseInt(c.req.query('limit') ?? '20', 10);
+    const limit = Math.min(50, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 20));
+    const { hits, truncated } = await searchProducts({
+      principalId: principal.principalId,
+      surface: 'http',
+      scopes: (['workspace.read', 'tasks.read'] as const).filter(scope => hasGatewayScope(principal.scopes, scope)),
+      authorize: () => true,
+      signal: c.req.raw.signal,
+    }, { query, kinds, limit }, hasGatewayScope(principal.scopes, 'sessions.read') ? { canRead: () => true } : undefined);
 
-    if (query && types.has('task')) {
-      const tasks = new TaskRepository().list({ search: query, limit, offset: 0 });
-      const projector = new TaskReadModelProjector();
-      hits.push(
-        ...tasks.map((task, index) => {
-          const model = projector.project(task);
-          return {
-            kind: 'task' as const,
-            id: `task:${task.id}`,
-            title: task.title,
-            subtitle: model.presentation.reason ?? task.contract?.objective ?? task.body,
-            href: `/tasks/${encodeURIComponent(task.id)}`,
-            score: index,
-            payload: {
-              task: model.task,
-              operationalState: model.operationalState,
-              presentation: model.presentation,
-            },
-          };
-        }),
-      );
-    }
-
-    return c.json({ ok: true, query, hits, total: hits.length });
+    return c.json({
+      ok: true, query, total: hits.length, truncated,
+      hits: hits.map(({ reference, payload }, score) => ({
+        kind: reference.kind, id: `${reference.kind}:${reference.id}`, title: reference.title,
+        subtitle: reference.summary, href: productReferenceRoute(reference), score, reference, payload,
+      })),
+    });
   });
 }
