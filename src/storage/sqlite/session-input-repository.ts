@@ -1,10 +1,12 @@
 import { readSessionInputControl } from './session-input-control-repository.js';
 import { readCurrentTranscriptId } from './session-instance-repository.js';
+import { extractFtsContent } from './row-mappers.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 import { turnOriginSchema, type TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { SessionPreparationView } from '@xopcai/gateway-contract';
 
 import type { AgentSourceContext, SourceContextRefSummary } from '../../agent/source-context/types.js';
+import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
 
 export type SessionInputDelivery = 'next' | 'steer';
 export type SessionInputStatus =
@@ -218,6 +220,26 @@ export function findSessionInput(conversationId: string, clientMessageId: string
   const row = getSqliteDatabase().prepare(`${SELECT_INPUTS} WHERE conversation_id = ? AND client_message_id = ?`)
     .get(conversationId, clientMessageId) as InputRow | undefined;
   return row ? mapInput(row) : undefined;
+}
+
+/** True when a run already persisted a visible non-NO_REPLY assistant message in the active transcript. */
+export function hasVisibleAssistantReplyForRun(conversationId: string, runId: string): boolean {
+  const rows = getSqliteDatabase().prepare(`SELECT message.payload_json
+    FROM sessions session
+    JOIN transcript_entries message ON message.transcript_id = session.active_transcript_id
+      AND message.role = 'assistant'
+      AND json_extract(message.payload_json, '$.turnId') = ?
+    WHERE session.conversation_id = ?
+      AND COALESCE(json_extract(message.payload_json, '$.metadata.hiddenFromClient'), 0) != 1
+    LIMIT 8`).all(runId, conversationId) as Array<{ payload_json: string }>;
+  return rows.some((row) => {
+    try {
+      const text = extractFtsContent(JSON.parse(row.payload_json) as TranscriptStoredRow).trim();
+      return Boolean(text && text !== 'NO_REPLY');
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function getSessionInputById(conversationId: string, id: string): SessionInput | undefined {

@@ -8,6 +8,7 @@ export interface XopcChatHeaderModelParts {
 
 export interface XopcChatHeaderIdentity {
   primaryText: string;
+  secondaryText: string;
   modelName: string;
   accessibilitySummary: string;
 }
@@ -162,18 +163,34 @@ export function chatHeaderIdentity(
 ): XopcChatHeaderIdentity {
   const isZh = language.startsWith('zh');
   const shortModel = shortModelName(modelParts?.name ?? '');
-  const primaryText = shortModel || (isZh ? '默认模型' : 'Default model');
+  let modelDisplay = isZh ? '默认模型' : 'Default model';
+  if (shortModel) {
+    const suffix = (modelParts?.suffix ?? '').trim();
+    modelDisplay = suffix ? `${shortModel} ${suffix}` : shortModel;
+  }
   const trimmedTitle = conversationTitle.trim();
   const hasConversationTitle = !isDraft && trimmedTitle.length > 0;
   const trimmedAgent = agentName.trim();
   const normalizedAgent = agentId.trim().toLowerCase();
   const normalizedDefault = defaultAgentId.trim().toLowerCase() || 'main';
   const isDefaultAgent = !normalizedAgent || normalizedAgent === normalizedDefault;
+
+  let primaryText = isZh ? '新对话' : 'New chat';
+  if (hasConversationTitle) {
+    primaryText = trimmedTitle;
+  } else if (!isDefaultAgent && trimmedAgent) {
+    primaryText = trimmedAgent;
+  }
+
+  const secondaryText = !isDefaultAgent && trimmedAgent && primaryText !== trimmedAgent
+    ? `${trimmedAgent} · ${modelDisplay}`
+    : modelDisplay;
+
   const summaryParts: string[] = [primaryText];
-  if (hasConversationTitle) summaryParts.push(trimmedTitle);
-  if (!isDefaultAgent && trimmedAgent) summaryParts.push(trimmedAgent);
+  if (secondaryText) summaryParts.push(secondaryText);
   return {
     primaryText,
+    secondaryText,
     modelName: shortModel,
     accessibilitySummary: summaryParts.join('，'),
   };

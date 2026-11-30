@@ -90,6 +90,7 @@ import {
   chatContextStrip,
   chatHeaderIdentity,
   chatModelSubtitleParts,
+  localizedTaskPhase,
   XopcChatContextStrip,
   XopcChatHeaderIdentity,
   XopcChatHeaderModelParts,
@@ -277,12 +278,11 @@ export struct XopcChatView {
     }
     if (this.sheetMode === 'context') {
       if (this.context.loading || !this.context.summary) return 300;
-      let rows = 2 + Math.min(this.context.summary.sources.length, 5);
+      let rows = 1 + Math.min(this.context.summary.sources.length, 5);
       if (this.context.summary.environment) rows++;
-      if (!this.context.summary.work.project && !this.context.summary.work.task
-        && this.context.config && !this.context.config.workingDirectoryLocked) rows++;
-      if (this.context.summary.sourcesHasMore) rows++;
-      return Math.min(620, Math.max(280, 132 + rows * 64));
+      const sourceHeader = this.context.summary.sources.length || this.context.summary.sourcesHasMore ? 28 : 0;
+      const moreRow = this.context.summary.sourcesHasMore ? 24 : 0;
+      return Math.min(620, Math.max(300, 220 + rows * 68 + sourceHeader + moreRow));
     }
     if (this.sheetMode === 'directory') {
       const directories = this.context.directories?.entries.filter((item: XopcHostDirectory): boolean => item.isDirectory).length ?? 0;
@@ -991,12 +991,14 @@ export struct XopcChatView {
   private dismissComposer(): void {
     clearTimeout(this.composerFocusTimer);
     this.focusComposerOnMount = false;
+    this.composerFocused = false;
     this.setPanel(false);
     this.palette.close();
     this.editor.stopEditing();
     this.getUIContext().getFocusController().clearFocus();
   }
-  private openSheet(mode: string): void { this.palette.close(); this.editor.stopEditing(); this.setPanel(false); this.sheetMode = mode; this.sheetOpen = true; }
+  private openSheet(mode: string): void { this.palette.close(); this.editor.stopEditing(); this.composerFocused = false; this.setPanel(false); this.sheetMode = mode; this.sheetOpen = true; }
+  @Local composerFocused: boolean = false;
   @Local desktopChatTarget?: XopcDesktopChatTarget;
   @Local desktopReselecting: boolean = false;
   private desktopTargetTimer: number = -1;
@@ -2076,13 +2078,13 @@ export struct XopcChatView {
             Button({ type: ButtonType.Normal }) {
               Row({ space: 6 }) {
                 SymbolGlyph(ref.kind === 'task' ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.doc_text'))
-                  .fontSize(14).fontColor([this.colors.secondary])
+                  .fontSize(14).fontColor([this.colors.chat.action])
                 Text(ref.title || ref.sourceId).fontSize(12).fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                SymbolGlyph($r('sys.symbol.xmark')).fontSize(11).fontColor([this.colors.tertiary])
+                  .fontColor(this.colors.chat.action).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                SymbolGlyph($r('sys.symbol.xmark')).fontSize(11).fontColor([this.colors.chat.action])
               }.height('100%').alignItems(VerticalAlign.Center)
             }.id('chat-composer-reference-' + ref.kind + '-' + ref.sourceId).height(36)
-              .padding({ left: 10, right: 9 }).borderRadius(this.colors.corner(10)).clipShape(this.colors.cornerClip(10)).backgroundColor(this.colors.panel)
+              .padding({ left: 10, right: 9 }).borderRadius(this.colors.corner(10)).clipShape(this.colors.cornerClip(10)).backgroundColor(this.colors.accentSoft)
               .accessibilityText($r('app.string.chat_remove_reference'))
               .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
               .onClick((): void => { this.refs = this.refs.filter((item: XopcContextRef): boolean => item !== ref); })
@@ -2136,23 +2138,24 @@ export struct XopcChatView {
         }.width('100%').height(Math.min(3, this.palette.items.length) * 56)
       }.id('chat-command-palette').width('92%').padding(8).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel).margin({ bottom: 4 })
     }
-    if (this.taskId) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.info_circle')).fontSize(13).fontColor([this.colors.secondary])
-          Text($r('app.string.task_detail_title')).fontSize(13).fontColor(this.colors.secondary)
-        }
-      }.id('task-chat-details-tip').height(28).padding({ left: 10, right: 10 }).backgroundColor(this.colors.chat.card)
-        .borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
-        .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
-        .alignSelf(ItemAlign.Start).margin({ left: 16, top: 8, bottom: 8 })
-        .onClick((): void => {
-          this.dismissComposer();
-          this.onNavigate({ page: 'task-detail', itemId: this.taskId });
-        })
-    }
     if (!this.prompt.prompt && !this.chat.activeSecretRequest) {
     Column() {
+    if (this.showsBottomContextCollar()) {
+      Scroll() {
+        Row({ space: 6 }) {
+          if (this.taskId) {
+            this.taskDetailsCollarChip()
+          } else if (this.headerContextStrip) {
+            this.chatContextStripBar()
+          } else if (this.showsDraftQuickSetupCollar()) {
+            this.draftQuickSetupCollarChips()
+          }
+          if (this.desktopChatTarget?.deviceName) {
+            this.desktopTargetCollarChip()
+          }
+        }.padding({ left: 8, right: 8, top: 6, bottom: 6 }).alignItems(VerticalAlign.Center)
+      }.id('chat-context-collar').width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+    }
     Column() {
       if (this.editingTurnId) {
         Column() {
@@ -2255,6 +2258,7 @@ export struct XopcChatView {
               .placeholderColor(this.colors.light && !this.panelOpen ? this.colors.tertiary : this.colors.chat.secondary)
               .onAppear((): void => { this.focusMountedComposer(); })
               .onEditChange((editing: boolean): void => {
+                this.composerFocused = editing;
                 if (editing) this.setPanel(false);
                 else this.draftComposing = false;
               })
@@ -2302,15 +2306,20 @@ export struct XopcChatView {
       }
     }.id('chat-composer-shell').width('100%')
       .backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel).borderRadius(this.colors.corner(24))
-      .clip(true).margin({ bottom: 6, top: 8 })
+      .clip(true).margin({ bottom: this.showsBottomContextCollar() ? 2 : 6, top: this.showsBottomContextCollar() ? 0 : 8 })
     XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
       disabledIds: this.disabledActionIds(),
       onSelect: (id: string): void => { this.chooseAction(id); } })
-    }.width('calc(100% - 24vp)').backgroundColor(this.panelOpen ? this.colors.panel : Color.Transparent).borderRadius(this.colors.corner(24))
+    }.width('calc(100% - 24vp)')
+      .padding(this.showsBottomContextCollar() && !this.panelOpen ? { left: 2, right: 2 } : 0)
+      .backgroundColor(this.panelOpen ? this.colors.panel : this.showsBottomContextCollar() ? this.colors.input : Color.Transparent)
+      .borderRadius(this.colors.corner(this.showsBottomContextCollar() && !this.panelOpen ? 26 : 24))
+      .margin({ bottom: this.showsBottomContextCollar() ? 4 : 0 })
     }
     }.id('chat-bottom-surface').width('100%').backgroundColor(Color.Transparent)
       .borderRadius(this.colors.corner(24)).clip(true)
     }.id('chat-bottom-region').width('100%')
+      .backgroundColor(this.colors.chat.canvas)
       .padding({ bottom: this.bottomChromeInset > 0 ? this.bottomChromeInset + FLOATING_TAB_BAR_COMPOSER_GAP_VP : 0 })
       .margin({ top: 4, bottom: 0 })
       .onAreaChange((_previous: Area, current: Area): void => { this.bottomRegionHeight = Number(current.height); })
@@ -2445,7 +2454,7 @@ export struct XopcChatView {
   voiceCallButton() {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.phone')).fontSize(21).fontColor([this.colors.foreground])
-    }.id('chat-header-voice-call').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
+    }.id('chat-header-voice-call').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
       .accessibilityText($r('app.string.voice_call_action_natural')).enabled(this.canStartVoiceCall())
       .onClick((): void => { this.startVoiceCall(); })
   }
@@ -2539,7 +2548,7 @@ export struct XopcChatView {
         SymbolGlyph(this.continuousReadSelected ? $r('sys.symbol.speaker_wave_2_fill') : $r('sys.symbol.speaker_slash'))
           .fontSize(21).fontColor([this.continuousReadSelected ? this.colors.accent : this.colors.foreground])
       }.id('chat-header-continuous-read').width(44).height(44).padding(0)
-        .backgroundColor(this.continuousReadSelected ? this.colors.accentSoft : this.colors.chat.card)
+        .backgroundColor(this.continuousReadSelected ? this.colors.accentSoft : Color.Transparent)
         .accessibilitySelected(this.continuousReadSelected)
         .accessibilityText(this.continuousReadSelected ? $r('app.string.chat_continuous_stop') : $r('app.string.chat_continuous_start'))
         .enabled(this.canToggleContinuousRead())
@@ -2556,7 +2565,7 @@ export struct XopcChatView {
             SymbolGlyph($r('sys.symbol.phone_1')).fontSize(21).fontColor([this.colors.foreground])
             if (this.phone.needsAttention) { Circle().width(7).height(7).fill(this.colors.attentionForeground) }
           }
-        }.id('chat-header-phone').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
+        }.id('chat-header-phone').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.phone_open')).onClick((): void => { this.dismissComposer(); this.phonePage = 1; })
       }
       if (this.personalConversation) {
@@ -2572,20 +2581,20 @@ export struct XopcChatView {
       if (this.sessionChat) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([this.colors.foreground])
-        }.id('session-chat-back').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
+        }.id('session-chat-back').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.back'))
           .onClick((): void => { this.dismissComposer(); this.onSessionClose(); })
       } else {
         if (this.projectChat) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([this.colors.foreground])
-          }.id('project-chat-close').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
+          }.id('project-chat-close').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
             .accessibilityText($r('app.string.back'))
             .onClick((): void => { this.dismissComposer(); this.onProjectClose(); })
         }
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(22).fontColor([this.colors.foreground])
-        }.id('chat-header-sidebar').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
+        }.id('chat-header-sidebar').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.chat_open_drawer'))
           .onClick((): void => { this.dismissComposer(); this.onOpenSidebar(); })
       }
@@ -2671,31 +2680,73 @@ export struct XopcChatView {
     return this.currentContextStrip();
   }
 
+  private showsDraftQuickSetupCollar(): boolean {
+    return !this.personalConversation && !this.taskId && !this.embedded
+      && !this.headerContextStrip && this.chat.localDraft && !this.chat.rows.length;
+  }
+
+  private desktopTargetNeedsAttention(): boolean {
+    const state = this.desktopChatTarget?.deviceState ?? '';
+    return state === 'offline' || state === 'authorization_required' || state === 'reselect';
+  }
+
+  private taskContextNeedsAttention(): boolean {
+    const lower = (this.context.summary?.work.task?.phase ?? '').trim().toLowerCase();
+    return lower === 'review' || lower === 'failed' || lower === 'blocked'
+      || lower === 'needsuser' || lower === 'needs_user' || lower === 'waiting_for_user';
+  }
+
+  private taskContextActive(): boolean {
+    const lower = (this.context.summary?.work.task?.phase ?? '').trim().toLowerCase();
+    return lower === 'running' || lower === 'active' || lower === 'in_progress'
+      || lower === 'verifying' || lower === 'queued' || lower === 'allocating';
+  }
+
+  private showsBottomContextCollar(): boolean {
+    if (this.personalConversation || this.embedded) return false;
+    const hasContent = !!this.taskId || !!this.headerContextStrip
+      || !!this.desktopChatTarget?.deviceName || this.showsDraftQuickSetupCollar();
+    if (!hasContent) return false;
+    const hasAttention = !!this.headerContextStrip?.needsAttention
+      || this.desktopTargetNeedsAttention()
+      || (!!this.taskId && this.taskContextNeedsAttention());
+    return !this.composerFocused || hasAttention;
+  }
+
   @Builder
   chatIdentityPill() {
     Button({ type: ButtonType.Normal }) {
-      Row({ space: 5 }) {
+      Column({ space: 1 }) {
         Text(this.headerIdentity.primaryText)
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.colors.foreground)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .flexShrink(1)
-        SymbolGlyph($r('sys.symbol.chevron_down'))
-          .fontSize(11)
-          .fontColor([this.colors.secondary])
-          .opacity(0.75)
-          .flexShrink(0)
-          .accessibilityLevel('no')
-      }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
+        if (this.headerIdentity.secondaryText) {
+          Row({ space: 4 }) {
+            Text(this.headerIdentity.secondaryText)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.secondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(11)
+              .fontColor([this.colors.secondary])
+              .flexShrink(0)
+              .accessibilityLevel('no')
+          }.constraintSize({ maxWidth: '100%' }).alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
+        }
+      }.constraintSize({ maxWidth: '100%' }).alignItems(HorizontalAlign.Center).justifyContent(FlexAlign.Center)
     }
     .id(this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity')
-    .constraintSize({ minHeight: 44, maxWidth: '58%' })
-    .padding({ left: 14, right: 12, top: 8, bottom: 8 })
-    .borderRadius(22)
+    .constraintSize({ minHeight: 44, maxWidth: '62%' })
+    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+    .borderRadius(this.colors.corner(12))
     .clip(true)
-    .backgroundColor(this.colors.chat.card)
+    .backgroundColor(Color.Transparent)
     .hitTestBehavior(HitTestMode.Default)
     .accessibilityText(this.headerIdentity.accessibilitySummary)
     .onClick((): void => { this.dismissComposer(); this.openSheet('actions'); })
@@ -2705,38 +2756,41 @@ export struct XopcChatView {
   chatContextStripBar() {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 6 }) {
-        SymbolGlyph(this.headerContextStrip?.hasProject ? $r('sys.symbol.folder') : $r('sys.symbol.checkmark_circle'))
-          .fontSize(13)
-          .fontColor([this.colors.secondary])
-          .accessibilityLevel('no')
+        if (this.headerContextStrip?.needsAttention || this.headerContextStrip?.isTaskActive) {
+          Circle()
+            .width(6)
+            .height(6)
+            .fill(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.accent)
+        } else {
+          SymbolGlyph(this.headerContextStrip?.hasProject ? $r('sys.symbol.folder') : $r('sys.symbol.checkmark_circle'))
+            .fontSize(13)
+            .fontColor([this.colors.secondary])
+            .accessibilityLevel('no')
+        }
+        if (this.headerContextStrip?.taskText) {
+          Text(this.headerContextStrip?.taskText ?? '')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground
+              : this.headerContextStrip?.isTaskActive ? this.colors.chat.action : this.colors.foreground)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 180 })
+        }
         if (this.headerContextStrip?.projectTitle) {
+          if (this.headerContextStrip?.taskText) {
+            Text('·').fontSize(12).fontColor(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.secondary)
+          }
           Text(this.headerContextStrip?.projectTitle ?? '')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground)
+            .fontColor(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.foreground)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: this.headerContextStrip?.taskText ? 120 : 220 })
         }
-        if (this.headerContextStrip?.taskText) {
-          if (this.headerContextStrip?.projectTitle) {
-            Text('·').fontSize(12).fontColor(this.colors.tertiary)
-          }
-          if (this.headerContextStrip?.needsAttention || this.headerContextStrip?.isTaskActive) {
-            Circle()
-              .width(6)
-              .height(6)
-              .fill(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.accent)
-          }
-          Text(this.headerContextStrip?.taskText ?? '')
-            .fontSize(12)
-            .fontWeight(this.headerContextStrip?.needsAttention ? FontWeight.Medium : FontWeight.Regular)
-            .fontColor(this.headerContextStrip?.needsAttention ? this.colors.attentionForeground : this.colors.secondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 180 })
-        } else if (this.headerContextStrip?.environmentTag) {
-          Text('·').fontSize(12).fontColor(this.colors.tertiary)
+        if (!this.headerContextStrip?.taskText && this.headerContextStrip?.environmentTag) {
+          Text('·').fontSize(12).fontColor(this.colors.secondary)
           Text(this.headerContextStrip?.environmentTag ?? '')
             .fontSize(12)
             .fontColor(this.colors.secondary)
@@ -2744,104 +2798,185 @@ export struct XopcChatView {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: 140 })
         }
-        SymbolGlyph($r('sys.symbol.chevron_right'))
+        SymbolGlyph(this.headerContextStrip?.taskText ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
           .fontSize(11)
-          .fontColor([this.colors.tertiary])
+          .fontColor([this.headerContextStrip?.needsAttention ? this.colors.attentionForeground
+            : this.headerContextStrip?.isTaskActive ? this.colors.chat.action : this.colors.secondary])
           .accessibilityLevel('no')
       }.alignItems(VerticalAlign.Center)
     }
     .id('chat-context-bar')
     .constraintSize({ minHeight: 32 })
-    .padding({ left: 12, right: 10, top: 5, bottom: 5 })
+    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
     .borderRadius(16)
     .clip(true)
-    .backgroundColor(this.headerContextStrip?.needsAttention ? this.colors.attentionFill : this.colors.chat.card)
+    .backgroundColor(this.headerContextStrip?.needsAttention ? this.colors.attentionFill
+      : this.headerContextStrip?.isTaskActive ? this.colors.accentSoft : this.colors.panel)
+    .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
     .hitTestBehavior(HitTestMode.Default)
     .accessibilityText(this.headerContextStrip?.summaryText ?? '')
     .onClick((): void => { this.dismissComposer(); this.openSheet('context'); })
   }
 
   @Builder
+  taskDetailsCollarChip() {
+    Row({ space: 6 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          if (this.taskContextNeedsAttention() || this.taskContextActive()) {
+            Circle().width(6).height(6)
+              .fill(this.taskContextNeedsAttention() ? this.colors.attentionForeground : this.colors.accent)
+          } else {
+            SymbolGlyph($r('sys.symbol.info_circle')).fontSize(13).fontColor([this.colors.secondary])
+          }
+          Text(localizedTaskPhase(this.context.summary?.work.task?.phase, appSettings.effectiveLanguage().startsWith('zh'))
+            ? `${this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.task_detail_title')) ?? '任务详情'} · ${localizedTaskPhase(this.context.summary?.work.task?.phase, appSettings.effectiveLanguage().startsWith('zh'))}`
+            : $r('app.string.task_detail_title'))
+            .fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor(this.taskContextNeedsAttention() ? this.colors.attentionForeground
+              : this.taskContextActive() ? this.colors.chat.action : this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(11)
+            .fontColor([this.taskContextNeedsAttention() ? this.colors.attentionForeground
+              : this.taskContextActive() ? this.colors.chat.action : this.colors.secondary])
+        }.alignItems(VerticalAlign.Center)
+      }.id('task-chat-details-tip').constraintSize({ minHeight: 32 }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor(this.taskContextNeedsAttention() ? this.colors.attentionFill
+          : this.taskContextActive() ? this.colors.accentSoft : this.colors.panel)
+        .borderRadius(16).clip(true)
+        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+        .onClick((): void => {
+          this.dismissComposer();
+          this.onNavigate({ page: 'task-detail', itemId: this.taskId });
+        })
+      if (this.context.summary?.work.project?.title) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.folder')).fontSize(13).fontColor([this.colors.secondary])
+          Text(this.context.summary.work.project.title).fontSize(12).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.constraintSize({ minHeight: 32 }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .borderRadius(16).backgroundColor(this.colors.panel)
+      }
+    }.alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  draftQuickSetupCollarChips() {
+    Row({ space: 6 }) {
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 6 }) {
+          XopcPersonalAgentAvatar({
+            extent: 16,
+            activePage: false,
+            agentId: this.options.agentId || this.chat.agentId,
+            appearance: this.currentChatAgentAppearance(),
+            avatarReference: this.currentChatAgent()?.avatar ?? '',
+            compact: true,
+          })
+          Text(this.currentChatAgentName() || 'Main')
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(11).fontColor([this.colors.secondary])
+        }.alignItems(VerticalAlign.Center)
+      }.id('chat-welcome-agent').constraintSize({ minHeight: 32 }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(16).clip(true).backgroundColor(this.colors.panel)
+        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+        .onClick((): void => { this.dismissComposer(); this.openSheet('agent'); })
+
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.folder')).fontSize(13)
+            .fontColor([this.scopedProjectName ? this.colors.chat.action : this.colors.secondary])
+          Text(this.scopedProjectName || (appSettings.effectiveLanguage().startsWith('zh') ? '关联项目' : 'Project'))
+            .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(11).fontColor([this.colors.secondary])
+        }.alignItems(VerticalAlign.Center)
+      }.id('chat-welcome-project').constraintSize({ minHeight: 32 }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(16).clip(true).backgroundColor(this.colors.panel)
+        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+        .onClick((): void => { this.dismissComposer(); this.openSheet('project'); })
+    }.id('chat-draft-quick-actions').alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  desktopTargetCollarChip() {
+    if (this.desktopChatTarget?.reselectEndpointId) {
+      Button(this.desktopTargetLabel()).constraintSize({ minHeight: 32 }).fontSize(12).fontWeight(FontWeight.Medium)
+        .fontColor(this.desktopTargetNeedsAttention() ? this.colors.attentionForeground : this.colors.chat.action)
+        .backgroundColor(this.desktopTargetNeedsAttention() ? this.colors.attentionFill : this.colors.panel)
+        .borderRadius(16)
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+        .hitTestBehavior(HitTestMode.Default)
+        .enabled(!this.desktopReselecting && !this.chat.sending && !this.chat.runId)
+        .id('chat-execution-device').onClick((): void => { void this.selectDesktopAgain(); })
+    } else {
+      Text(this.desktopTargetLabel()).fontSize(12).fontWeight(FontWeight.Medium)
+        .fontColor(this.desktopTargetNeedsAttention() ? this.colors.attentionForeground : this.colors.foreground)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ minHeight: 32 })
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(16)
+        .backgroundColor(this.desktopTargetNeedsAttention() ? this.colors.attentionFill : this.colors.panel)
+        .id('chat-execution-device-label')
+    }
+  }
+
+  @Builder
   conversationHeader() {
-    Column({ space: this.personalConversation ? 0 : 6 }) {
-      if (this.personalConversation) {
-        Stack({ alignContent: Alignment.Top }) {
-          Row() {
-            this.navigationButtons()
-            Blank().layoutWeight(1)
-            this.conversationActions()
-          }.width('100%').padding({ left: 12, right: 12, top: 3 })
-          Button({ type: ButtonType.Circle }) {
-            XopcPersonalAgentAvatar({ extent: 62,
-              activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
-              moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
-              agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
-              revision: this.personalAgent?.revision ?? 0 })
-          }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.chat.card)
-            .accessibilityText($r('app.string.personal_overview_open'))
-            .onClick((): void => { this.openPersonalOverview(); })
-        }.width('100%').height(64)
-        XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
-          activePage: this.activePage && this.layout.foreground && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen
-            && !this.chat.cachedHistory && !this.hasConnectionIssue(),
-          reduceMotion: this.layout.reduceMotion, runId: this.chat.runId ?? '', refreshRevision: this.chat.auxiliaryRevision,
-          promptId: this.prompt.prompt?.conversationId === this.chat.selectedId ? this.prompt.prompt?.id ?? '' : '',
-          onOpenAttention: (): void => { this.openPersonalOverview(); },
-          onOpenTask: (taskId: string): void => { this.dismissComposer(); this.onNavigate({ page: 'tasks', itemId: taskId }); } })
-      } else if (this.isStandaloneDraft()) {
-        Stack({ alignContent: Alignment.Center }) {
-          Row({ space: 8 }) {
-            this.navigationButtons()
-            Blank().layoutWeight(1)
-            this.continuousReadButton()
-          }.width('100%').height(44).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
-            .hitTestBehavior(HitTestMode.None)
-          this.chatIdentityPill()
-        }.width('100%').hitTestBehavior(HitTestMode.None)
-      } else {
-        Stack({ alignContent: Alignment.Center }) {
-          Row({ space: 8 }) {
-            this.navigationButtons()
-            Blank().layoutWeight(1)
-            this.conversationActions()
-          }.width('100%').height(44).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
-            .hitTestBehavior(HitTestMode.None)
-          this.chatIdentityPill()
-        }.width('100%').hitTestBehavior(HitTestMode.None)
-      }
-      if (!this.personalConversation && (this.headerContextStrip || this.desktopChatTarget?.deviceName)) {
-        Scroll() {
-          Row({ space: 6 }) {
-            if (this.headerContextStrip) {
-              this.chatContextStripBar()
-            }
-            if (this.desktopChatTarget?.deviceName) {
-              if (this.desktopChatTarget?.reselectEndpointId) {
-                Button(this.desktopTargetLabel()).height(32).fontSize(12).fontColor(this.colors.chat.action)
-                  .backgroundColor(this.colors.chat.card)
-                  .borderRadius(16)
-                  .padding({ left: 12, right: 12 })
-                  .hitTestBehavior(HitTestMode.Default)
-                  .enabled(!this.desktopReselecting && !this.chat.sending && !this.chat.runId)
-                  .id('chat-execution-device').onClick((): void => { void this.selectDesktopAgain(); })
-              } else {
-                Text(this.desktopTargetLabel()).fontSize(12).fontColor(this.colors.secondary).maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .constraintSize({ minHeight: 32 })
-                  .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-                  .borderRadius(16)
-                  .backgroundColor(this.colors.chat.card)
-                  .id('chat-execution-device-label')
-              }
-            }
-          }.padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
-        }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-      }
+    Column() {
+      Column({ space: this.personalConversation ? 4 : 0 }) {
+        if (this.personalConversation) {
+          Stack({ alignContent: Alignment.Top }) {
+            Row() {
+              this.navigationButtons()
+              Blank().layoutWeight(1)
+              this.conversationActions()
+            }.width('100%').padding({ left: 12, right: 12, top: 3 })
+            Button({ type: ButtonType.Circle }) {
+              XopcPersonalAgentAvatar({ extent: 62,
+                activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
+                moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
+                agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
+                revision: this.personalAgent?.revision ?? 0 })
+            }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.panel)
+              .accessibilityText($r('app.string.personal_overview_open'))
+              .onClick((): void => { this.openPersonalOverview(); })
+          }.width('100%').height(64)
+          XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
+            activePage: this.activePage && this.layout.foreground && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen
+              && !this.chat.cachedHistory && !this.hasConnectionIssue(),
+            reduceMotion: this.layout.reduceMotion, runId: this.chat.runId ?? '', refreshRevision: this.chat.auxiliaryRevision,
+            promptId: this.prompt.prompt?.conversationId === this.chat.selectedId ? this.prompt.prompt?.id ?? '' : '',
+            onOpenAttention: (): void => { this.openPersonalOverview(); },
+            onOpenTask: (taskId: string): void => { this.dismissComposer(); this.onNavigate({ page: 'tasks', itemId: taskId }); } })
+        } else if (this.isStandaloneDraft()) {
+          Stack({ alignContent: Alignment.Center }) {
+            Row({ space: 8 }) {
+              this.navigationButtons()
+              Blank().layoutWeight(1)
+              this.continuousReadButton()
+            }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+            this.chatIdentityPill()
+          }.width('100%')
+        } else {
+          Stack({ alignContent: Alignment.Center }) {
+            Row({ space: 8 }) {
+              this.navigationButtons()
+              Blank().layoutWeight(1)
+              this.conversationActions()
+            }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+            this.chatIdentityPill()
+          }.width('100%')
+        }
+      }.width('100%')
+        .alignItems(this.personalConversation ? HorizontalAlign.Center : HorizontalAlign.Start)
+        .padding({ top: this.chatTopInset + 4, bottom: this.personalConversation ? 6 : 8 })
+      Column().width('100%').height(0.5).backgroundColor(this.colors.border).accessibilityLevel('no')
     }.id('chat-floating-header').width('100%')
-      .alignItems(this.personalConversation ? HorizontalAlign.Center : HorizontalAlign.Start)
-      .padding({ top: this.chatTopInset + 8, bottom: 8 })
-      .backgroundColor(Color.Transparent)
-      .hitTestBehavior(HitTestMode.None)
+      .backgroundColor(this.colors.chat.canvas)
       .onAreaChange((_previous: Area, current: Area): void => {
         const height = Number(current.height);
         if (height !== this.floatingHeaderHeight) this.floatingHeaderHeight = height;

@@ -173,6 +173,7 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     const required = [
       'ShareResultView.ets',
       'ChatOptions.ets',
+      'ChatContext.ets',
       'PersonalAgentSettings.ets',
       'ConversationShare.ets',
       'ModelSettingsView.ets',
@@ -204,10 +205,11 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(components).not.toContain('return this.colors.light ? this.colors.panel : Color.Transparent;');
 
     const chat = readFileSync(join(etsRoot, 'view', 'ChatView.ets'), 'utf8');
-    expect(chat).not.toContain('.backgroundColor(this.personalConversation ? Color.Transparent : this.colors.chat.canvas)');
+    expect(chat).toContain(".id('chat-floating-header').width('100%')\n      .backgroundColor(this.colors.chat.canvas)");
+    expect(chat).toContain(".id('chat-context-collar')");
 
     const taskHeader = readFileSync(join(etsRoot, 'view', 'TaskChatHeader.ets'), 'utf8');
-    expect(taskHeader).not.toContain('.backgroundColor(this.colors.chat.canvas)');
-    expect(taskHeader).toContain('.backgroundColor(Color.Transparent)');
+    expect(taskHeader).toContain('.backgroundColor(this.colors.chat.canvas)');
+    expect(taskHeader).toContain('.height(0.5).backgroundColor(this.colors.border)');
   });
 });

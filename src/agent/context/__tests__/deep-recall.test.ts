@@ -158,6 +158,41 @@ describe('bounded on-demand recall', () => {
     expect(after.executionContext?.query).not.toContain('FORGOTTEN-VALUE');
   });
 
+  it('skips deep recall and recent query recording for hidden or disabled system task updates', async () => {
+    const config = structuredClone(ConfigSchema.parse({}));
+    session('history-source');
+    append('history-source', '之前收集最近 24 小时重要的 AI 新闻');
+    const planQueries = vi.fn(async () => ['AI 新闻']);
+    const store = { recallSession: searchSessionTranscript } as unknown as SessionStore;
+    const coordinator = new ExecutionContextCoordinator({
+      getConfig: () => config,
+      getAccessForSession: id => resolveUserContextSessionAccess(config, id),
+      getWorkspaceIdForSession: () => '/recall',
+      getProjectIdForSession: () => undefined,
+      getSessionStore: () => store,
+      planRecallQueries: () => planQueries,
+    });
+    const taskUpdateMessage = {
+      role: 'user' as const,
+      content: 'A delegated Task has a new failure update. 此前已检查过手机指南，请核实。',
+      metadata: { hiddenFromClient: true },
+      timestamp: 1,
+    };
+    const hiddenPlan = await coordinator.prepare(taskUpdateMessage as never, uuid('query'), 'task-update-hidden');
+    expect(hiddenPlan.executionContext?.recall).toBeUndefined();
+    expect(hiddenPlan.dynamicSystemContext ?? '').not.toContain('On-demand recall:');
+    expect(planQueries).not.toHaveBeenCalled();
+
+    const explicitPlan = await coordinator.prepare(
+      { role: 'user', content: '此前任务失败了，请检查 previous 状态', timestamp: 2 },
+      uuid('query'),
+      'task-update-disabled',
+      { disableDeepRecall: true },
+    );
+    expect(explicitPlan.executionContext?.recall).toBeUndefined();
+    expect(planQueries).not.toHaveBeenCalled();
+  });
+
   it('uses the same boundary for fallback session_search, including recent titles and assistant echoes', async () => {
     const config = structuredClone(ConfigSchema.parse({}));
     const project = new ProjectStore().create({ name: 'Other', workspaceRoot: '/recall' });

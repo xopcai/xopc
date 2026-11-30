@@ -252,8 +252,59 @@ describe('personal delivery benchmark v1', () => {
     await new TaskResultDeliveryService().drain(vi.fn());
     await new PersonalReplyComposer(async () => { throw new Error('Fixed format failure'); }).drain(vi.fn());
     const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
-    expect(text.length).toBeLessThan(100);
-    expect(text).toContain('详细内容见下方');
+    expect(text.length).toBeLessThanOrEqual(100);
+    expect(text).toContain('结果可用');
+    expect(text).not.toContain('详细内容见下方');
     expect(text).not.toContain('完整报告内容');
+  });
+
+  it('H04-compact-artifact-bubble: keeps report-backed research replies to 1-2 core conclusion sentences without boilerplate pointers', async () => {
+    const { main, coordinator, outcome } = execution();
+    const html = '<!doctype html><html><body><h1>中国大陆直板安卓手机深度选购指南</h1></body></html>';
+    const file = await saveMediaBuffer(Buffer.from(html), {
+      bucket: 'outbound',
+      contentType: 'text/html',
+      originalFilename: 'android-phone-guide.html',
+    });
+    const longFinalText = [
+      '# 中国大陆直板安卓手机深度选购指南',
+      '',
+      '结论：综合拍照、续航与屏幕表现，4500–6000 元优先推荐 Find X8 Pro，6000 元以上首选小米 15 Ultra。',
+      '',
+      '## 详细参数对比',
+      '这里有大段参数、价格区间、屏幕亮度、散热实测和渠道建议。'.repeat(20),
+    ].join('\n');
+    outcome.deliverables = [{
+      artifactId: file.id,
+      title: 'android-phone-guide.html',
+      kind: 'site',
+      mimeType: 'text/html',
+      sizeBytes: file.size,
+      availability: 'available',
+      location: 'artifact_store',
+      uri: file.uri,
+      capabilities: ['preview', 'download'],
+    }];
+    outcome.research = {
+      version: 1,
+      contractVersion: 1,
+      instructionSequence: 0,
+      review: 'host_verified',
+      finalText: longFinalText,
+      finalArtifactIds: [file.id],
+      sources: [],
+      claims: [],
+      checks: [{ criterionIndex: 0, criterion: '给出来源', status: 'passed', claimIds: [], note: '已核实' }],
+    };
+    coordinator.captureOutcome(outcome);
+    coordinator.finalize({ status: 'succeeded', summary: longFinalText, assistantText: longFinalText });
+    await new TaskResultDeliveryService().drain(vi.fn());
+    await new PersonalReplyComposer().drain(vi.fn());
+    const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
+    expect(Array.from(text).length).toBeLessThanOrEqual(100);
+    expect(text).toContain('Find X8 Pro');
+    expect(text).toContain('小米 15 Ultra');
+    expect(text).not.toContain('详细参数对比');
+    expect(text).not.toContain('详细内容见下方');
   });
 });

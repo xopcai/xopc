@@ -45,6 +45,10 @@ export class TaskMainUpdateDecisionService {
       if (duplicate) {
         return { notify: false, reason: 'Duplicate worker blocker or outcome suppressed', userPreference };
       }
+      if (entry.kind === 'failure'
+        && this.#entries.hasUnansweredNotifiedFailure(task.taskId, entry.sequence, input.conversationId)) {
+        return { notify: false, reason: 'A prior failure for this task was already reported without new owner direction', userPreference };
+      }
       return {
         notify: true,
         reason: entry.kind === 'question'
