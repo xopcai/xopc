@@ -235,6 +235,32 @@ it('verifies installed private-network MCP servers without leaking their URL on 
   expect(verifiedPanel).toMatchObject({ tone: 'success', headline: 'Intranet Docs' });
   expect(JSON.stringify(verifiedPanel)).not.toMatch(/private-secret|intranet\.example\.internal/);
 
+  const editAuthPanel = await setup(owner, t, { action: 'edit-auth', values: {} }, {
+    ...target,
+    server: live.mcp!.servers!.docs,
+  });
+  expect(editAuthPanel).toMatchObject({ headline: 'Intranet Docs' });
+  expect(JSON.stringify(editAuthPanel)).not.toMatch(/private-secret|intranet\.example\.internal|rejected-secret/);
+  const updatedHeaders = await setup(owner, t, {
+    action: 'verify',
+    flow: editAuthPanel.flow,
+    revision: editAuthPanel.revision,
+    values: { method: 'headers', requestHeaders: JSON.stringify([['Authorization', 'Bearer new-secret'], ['X-Scope', 'team']]) },
+  }, {
+    ...target,
+    server: live.mcp!.servers!.docs,
+  });
+  expect(updatedHeaders).toMatchObject({ tone: 'success', headline: 'Intranet Docs' });
+  expect(JSON.stringify(updatedHeaders)).not.toMatch(/private-secret|intranet\.example\.internal|new-secret/);
+
+  const managedServer = {
+    url: 'https://managed.example.com/mcp',
+    xopcConnector: { managed: true, connectorId: 'managed', instanceId: 'managed', source: 'builtin' as const },
+  };
+  await expect(setup(owner, t, { action: 'edit-auth', values: {} }, {
+    id: 'managed', serverId: 'managed', name: 'Managed', server: managedServer, method: 'auto',
+  })).rejects.toMatchObject({ status: 409 });
+
   const resolver = new CredentialResolver();
   await resolver.saveApiKey('connector-bad-endpoint', 'https://evil.example.com/mcp');
   live.mcp!.servers!.managed = {

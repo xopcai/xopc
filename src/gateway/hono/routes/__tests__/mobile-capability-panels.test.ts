@@ -9,7 +9,11 @@ import { initializeTestAgentCatalog } from '../../../../agent-catalog/test-suppo
 import { AgentCatalogRepository } from '../../../../agent-catalog/repository.js';
 import * as externalAgentRegistry from '../../../../agent/external/registry.js';
 import { ConfigSchema } from '../../../../config/schema.js';
+import { CredentialResolver } from '../../../../auth/credentials.js';
+import { probeMcpConnection } from '../../../../agent/mcp/connection-setup.js';
+import { McpConversationSetup } from '../../../../agent/mcp/conversation-setup.js';
 import { assertComposioAccessConfigured } from '../../../../connectors/composio-sessions.js';
+import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
 import { AgentPluginStore } from '../../../../extensions/agent-plugins/store.js';
 import type { ExtensionMetadataSnapshot } from '../../../../extensions/extension-metadata-snapshot.js';
 import { closeXopcDatabase } from '../../../../storage/sqlite/connection.js';
@@ -41,6 +45,7 @@ function createPanelHarness(options: {
   initialConfig?: Record<string, unknown>;
   snapshot?: ExtensionMetadataSnapshot;
   runChannelAction?: (channel: string, args: { actionId: string; input?: Record<string, string>; locale?: string }) => Promise<unknown>;
+  mcpSetup?: McpConversationSetup;
 } = {}) {
   initializeTestAgentCatalog();
   let config = ConfigSchema.parse(options.initialConfig ?? {});
@@ -49,6 +54,12 @@ function createPanelHarness(options: {
     setGatewayPrincipal(c, { kind: 'owner', principalId: 'test-owner-device', scopes: ['agents.read', 'sessions.write'] });
     await next();
   });
+  const mcpSetup = options.mcpSetup ?? new McpConversationSetup({
+    readConfig: () => config,
+    saveConfig: async (next: typeof config) => { config = next; return { saved: true }; },
+    withConfigLock: fn => fn(),
+    resume: async () => true,
+  });
   registerMobileCapabilityActions(app, {
     service: {
       get currentConfig() { return config; },
@@ -56,6 +67,7 @@ function createPanelHarness(options: {
         config = next;
         return { saved: true };
       },
+      mcpSetup,
       getExtensionLoader: () => options.snapshot ? { getManifestSnapshot: () => options.snapshot } : null,
       ensureChannelRuntimePlugin: async (channel: string) => options.runChannelAction
         ? { runtimeActions: { runAction: (args: { actionId: string; input?: Record<string, string>; locale?: string }) => options.runChannelAction!(channel, args) } }
@@ -78,7 +90,7 @@ function createPanelHarness(options: {
     });
     return { status: res.status, body: await res.json() };
   };
-  return { getPanel, postPanel, readConfig: () => config };
+  return { getPanel, postPanel, readConfig: () => config, mcpSetup };
 }
 
 describe('mobile capability panels guidance and schema-driven setup', () => {
@@ -329,17 +341,236 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
     ]));
     expect(mcpSetup.body.payload.fields.filter((f: { advanced?: boolean }) => !f.advanced)).toHaveLength(1);
 
-    // Existing custom MCP exposes safe transport subtitle and removal without leaking URL or headers
+    // Existing custom MCP exposes safe transport subtitle, direct auth/header editing, and removal without leaking URL or headers
     const existingMcp = await getPanel('connections', 'mcp:notes', 'zh-CN');
     expect(existingMcp.status).toBe(200);
     expect(JSON.stringify(existingMcp.body)).not.toMatch(/secret-host|top-secret/);
     expect(existingMcp.body.payload.subtitle).toContain('Streamable HTTP');
+    expect(existingMcp.body.payload.details).toContain('Authorization');
+    expect(existingMcp.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth', label: '配置认证与请求头' }));
+    expect(existingMcp.body.payload.actions.find((a: { id: string; advanced?: boolean }) => a.id === 'edit-auth')?.advanced).toBeUndefined();
     expect(existingMcp.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'remove', advanced: true }));
 
     const removed = await postPanel('connections', 'mcp:notes', { action: 'remove' }, 'zh-CN');
     expect(removed.status).toBe(200);
     expect(removed.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'done', dismiss: true }));
     expect(readConfig().mcp?.servers?.notes).toBeUndefined();
+  });
+
+  it('allows editing Authorization and custom headers on installed remote MCP servers and inline during mcp:setup', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'xopc-mobile-mcp-auth-'));
+    tempDirs.push(stateDir);
+    vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    vi.stubEnv('PI_CODING_AGENT_DIR', stateDir);
+
+    try {
+      const { getPanel, postPanel, readConfig } = createPanelHarness({
+        initialConfig: {
+          mcp: {
+            servers: {
+              teambition: {
+                type: 'http',
+                url: 'https://open.teambition.com/mcp',
+                displayName: 'open.teambition.com',
+                enabled: true,
+              },
+            },
+          },
+        },
+      });
+
+      // Even when the remote MCP responds 200 OK to tools/list without auth (like Teambition),
+      // edit-auth opens the auth & headers form instead of short-circuiting on probe.
+      vi.mocked(probeMcpConnection).mockResolvedValue({ state: 'connected', toolCount: 5 });
+
+      const initial = await getPanel('connections', 'mcp:teambition', 'zh-CN');
+      expect(initial.status).toBe(200);
+      expect(initial.body.payload.details).toContain('未配置请求头或 OAuth');
+      expect(initial.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth', label: '配置认证与请求头' }));
+
+      const authForm = await postPanel('connections', 'mcp:teambition', { action: 'edit-auth', values: {} }, 'zh-CN');
+      expect(authForm.status).toBe(200);
+      expect(JSON.stringify(authForm.body)).not.toContain('https://open.teambition.com/mcp');
+      expect(authForm.body.payload.fields[0]).toMatchObject({ id: 'method', type: 'select', value: 'bearer' });
+      expect(authForm.body.payload.fields).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'token', type: 'secret', visibleWhen: { field: 'method', value: 'bearer' } }),
+        expect.objectContaining({ id: 'requestHeaders', type: 'headers', visibleWhen: { field: 'method', value: 'headers' } }),
+      ]));
+      expect(authForm.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'verify', label: '验证并保存' }));
+
+      // Save Authorization + custom header on the existing connection
+      const saved = await postPanel('connections', 'mcp:teambition', {
+        action: 'verify',
+        flow: authForm.body.payload.flow,
+        revision: authForm.body.payload.revision,
+        values: {
+          method: 'headers',
+          requestHeaders: JSON.stringify([
+            ['Authorization', 'Bearer tb-access-token'],
+            ['X-Tenant-Id', 'tenant-42'],
+          ]),
+        },
+      }, 'zh-CN');
+      expect(saved.status).toBe(200);
+      expect(saved.body.payload).toMatchObject({ tone: 'success' });
+      expect(JSON.stringify(saved.body)).not.toMatch(/tb-access-token|tenant-42/);
+
+      const updatedServer = readConfig().mcp?.servers?.teambition;
+      expect(JSON.stringify(updatedServer)).not.toMatch(/tb-access-token|tenant-42/);
+      const authRef = updatedServer?.headers?.Authorization;
+      const tenantRef = updatedServer?.headers?.['X-Tenant-Id'];
+      if (!authRef || typeof authRef === 'string' || !tenantRef || typeof tenantRef === 'string') {
+        throw new Error('Expected encrypted secret references for saved MCP headers');
+      }
+      const resolver = new CredentialResolver();
+      expect(authRef.xopcSecretRef.prefix).toBe('Bearer ');
+      expect(await resolver.resolveApiKey(authRef.xopcSecretRef.provider)).toBe('tb-access-token');
+      expect(await resolver.resolveApiKey(tenantRef.xopcSecretRef.provider)).toBe('tenant-42');
+
+      // Re-opening the panel reflects the updated auth summary safely without leaking secrets
+      const reopened = await getPanel('connections', 'mcp:teambition', 'zh-CN');
+      expect(reopened.status).toBe(200);
+      expect(reopened.body.payload.details).toContain('Authorization 及其他 1 个请求头');
+      expect(JSON.stringify(reopened.body)).not.toMatch(/tb-access-token|tenant-42|https:\/\/open\.teambition\.com/);
+
+      // Re-opening edit-auth defaults to headers mode since multiple headers are configured
+      const editAgain = await postPanel('connections', 'mcp:teambition', { action: 'edit-auth', values: {} }, 'zh-CN');
+      expect(editAgain.status).toBe(200);
+      expect(editAgain.body.payload.fields[0]).toMatchObject({ id: 'method', value: 'headers' });
+
+      // Back returns cleanly to the connection panel
+      const back = await postPanel('connections', 'mcp:teambition', {
+        action: 'edit',
+        flow: editAgain.body.payload.flow,
+        revision: editAgain.body.payload.revision,
+        values: {},
+      }, 'zh-CN');
+      expect(back.status).toBe(200);
+      expect(back.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth' }));
+
+      // mcp:setup exposes inline credential/header fields inside advanced options and connects in one step when filled
+      const setupEntry = await getPanel('connections', 'mcp:setup', 'zh-CN');
+      expect(setupEntry.status).toBe(200);
+      expect(setupEntry.body.payload.fields.filter((f: { advanced?: boolean }) => !f.advanced)).toHaveLength(1);
+      expect(setupEntry.body.payload.fields).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'token', advanced: true, visibleWhen: { field: 'authMethod', value: 'bearer' } }),
+        expect.objectContaining({ id: 'apiKeyHeader', advanced: true, visibleWhen: { field: 'authMethod', value: 'apiKey' } }),
+        expect.objectContaining({ id: 'apiKey', advanced: true, visibleWhen: { field: 'authMethod', value: 'apiKey' } }),
+        expect.objectContaining({ id: 'requestHeaders', type: 'headers', advanced: true, visibleWhen: { field: 'authMethod', value: 'headers' } }),
+      ]));
+
+      const oneStepHeaders = await postPanel('connections', 'mcp:setup', {
+        action: 'connect',
+        values: {
+          target: 'https://api.example.com/mcp',
+          id: 'Inline Headers MCP',
+          authMethod: 'headers',
+          requestHeaders: JSON.stringify([['Authorization', 'Bearer inline-token'], ['X-Org', 'org-1']]),
+        },
+      }, 'zh-CN');
+      expect(oneStepHeaders.status).toBe(200);
+      expect(oneStepHeaders.body.payload).toMatchObject({ tone: 'success', headline: 'Inline Headers MCP' });
+      const inlineServer = Object.values(readConfig().mcp?.servers ?? {}).find(s => s.displayName === 'Inline Headers MCP');
+      expect(inlineServer?.headers?.Authorization).toMatchObject({ xopcSecretRef: { prefix: 'Bearer ' } });
+      expect(inlineServer?.headers?.['X-Org']).toMatchObject({ xopcSecretRef: expect.any(Object) });
+
+      // JSON import normalizes streamableHttp transport with headers
+      const jsonImport = await postPanel('connections', 'mcp:setup', {
+        action: 'connect',
+        values: {
+          target: JSON.stringify({
+            mcpServers: {
+              tbJson: {
+                type: 'streamableHttp',
+                url: 'https://open.example.com/mcp',
+                headers: { Authorization: 'Bearer json-token' },
+              },
+            },
+          }),
+        },
+      }, 'zh-CN');
+      expect(jsonImport.status).toBe(200);
+      expect(jsonImport.body.payload).toMatchObject({ tone: 'success', headline: 'tbJson' });
+      expect(readConfig().mcp?.servers?.tbJson?.type).toBe('streamable-http');
+      expect(readConfig().mcp?.servers?.tbJson?.headers?.Authorization).toMatchObject({ xopcSecretRef: { prefix: 'Bearer ' } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('guides in-chat re-authorization with flexible auth methods and custom headers on mobile conversation:<id> panel', async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'xopc-mobile-chat-reauth-'));
+    tempDirs.push(stateDir);
+    vi.stubEnv('XOPC_STATE_DIR', stateDir);
+    vi.stubEnv('PI_CODING_AGENT_DIR', stateDir);
+
+    try {
+      const { getPanel, postPanel, readConfig, mcpSetup } = createPanelHarness({
+        initialConfig: {
+          mcp: {
+            servers: {
+              teambition: {
+                type: 'http',
+                url: 'https://open.teambition.com/mcp',
+                displayName: 'open.teambition.com',
+                enabled: true,
+              },
+            },
+          },
+        },
+      });
+      const conversationId = createConversation({ agentId: 'main', sourceChannel: 'webchat' }).key;
+
+      const mobileContext = { conversationId, agentId: 'main', canConfigure: false, showSetupCard: true, canOpenMobileForm: true };
+      const inspected = await mcpSetup.command('inspect', {}, mobileContext) as { servers: Array<{ serverId: string; revision: string }> };
+      const rev = inspected.servers.find(s => s.serverId === 'teambition')!.revision;
+      await mcpSetup.command('reauth', { serverId: 'teambition', expectedRevision: rev, purpose: '看下我加入的项目有哪些' }, mobileContext);
+
+      const panelRes = await getPanel('connections', `conversation:${conversationId}`, 'zh-CN');
+      expect(panelRes.status).toBe(200);
+      expect(JSON.stringify(panelRes.body)).not.toContain('https://open.teambition.com/mcp');
+      expect(panelRes.body.payload.inlineCard).toMatchObject({
+        title: 'open.teambition.com',
+        actionLabel: '更新授权',
+        phase: 'token_required',
+      });
+      expect(panelRes.body.payload.fields).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'method', type: 'select', value: 'bearer' }),
+        expect.objectContaining({ id: 'token', type: 'secret', visibleWhen: { field: 'method', value: 'bearer' } }),
+        expect.objectContaining({ id: 'requestHeaders', type: 'headers', visibleWhen: { field: 'method', value: 'headers' } }),
+      ]));
+
+      vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'connected', toolCount: 4 });
+      const submitted = await postPanel('connections', `conversation:${conversationId}`, {
+        action: 'token',
+        flow: panelRes.body.payload.flow,
+        revision: panelRes.body.payload.revision,
+        values: {
+          method: 'headers',
+          requestHeaders: JSON.stringify([['Authorization', 'Bearer chat-tb-token'], ['X-Tenant', 't-chat']]),
+        },
+      }, 'zh-CN');
+      expect(submitted.status).toBe(200);
+      expect(submitted.body.payload.pollAction).toBe('check');
+
+      await vi.waitFor(async () => {
+        const checked = await postPanel('connections', `conversation:${conversationId}`, {
+          action: 'check',
+          flow: panelRes.body.payload.flow,
+          values: {},
+        }, 'zh-CN');
+        expect(checked.status).toBe(200);
+        expect(checked.body.payload).toMatchObject({ tone: 'success' });
+      });
+
+      const saved = readConfig().mcp?.servers?.teambition;
+      expect(JSON.stringify(saved)).not.toMatch(/chat-tb-token|t-chat/);
+      expect(saved?.headers?.Authorization).toMatchObject({ xopcSecretRef: { prefix: 'Bearer ' } });
+      expect(saved?.headers?.['X-Tenant']).toMatchObject({ xopcSecretRef: expect.any(Object) });
+      mcpSetup.dispose();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('surfaces external runtime status, Codex quota, default model, fast mode, and recheck in the mobile agent panel', async () => {

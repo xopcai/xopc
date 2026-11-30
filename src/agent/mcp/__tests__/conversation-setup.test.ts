@@ -568,3 +568,121 @@ it('uses an exact catalog match and ignores unrelated Store search results', asy
     expect(authorizeResearch).not.toHaveBeenCalled();
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('re-authorizes an installed custom remote MCP server from a mobile chat card with custom headers and resumes automatically', async () => {
+  config.mcp = {
+    servers: {
+      teambition: {
+        type: 'http',
+        url: 'https://open.teambition.com/mcp',
+        displayName: 'open.teambition.com',
+        description: 'Teambition workspace MCP',
+        timeout: 45,
+        enabled: true,
+      },
+      localCmd: { type: 'stdio', command: 'node', args: ['mcp.mjs'] },
+      managedSvc: {
+        type: 'http',
+        url: 'https://managed.example.com/mcp',
+        xopcConnector: { managed: true, connectorId: 'managed', instanceId: 'managed', source: 'builtin' },
+      },
+    },
+  };
+  const mobileCtx = { ...context, canConfigure: false, showSetupCard: true, canOpenMobileForm: true };
+  const inspected = await service.command('inspect', {}, mobileCtx) as { servers: Array<{ serverId: string; revision: string }> };
+  expect(JSON.stringify(inspected)).not.toContain('https://open.teambition.com/mcp');
+  const tbRev = inspected.servers.find(s => s.serverId === 'teambition')!.revision;
+  const cmdRev = inspected.servers.find(s => s.serverId === 'localCmd')!.revision;
+  const managedRev = inspected.servers.find(s => s.serverId === 'managedSvc')!.revision;
+
+  // Rejects stdio, managed connectors, and stale revisions
+  await expect(service.command('reauth', { serverId: 'localCmd', expectedRevision: cmdRev, purpose: 'Run' }, mobileCtx))
+    .rejects.toMatchObject({ status: 400 });
+  await expect(service.command('reauth', { serverId: 'managedSvc', expectedRevision: managedRev, purpose: 'Run' }, mobileCtx))
+    .rejects.toMatchObject({ status: 409 });
+  await expect(service.command('reauth', { serverId: 'teambition', expectedRevision: 'stale', purpose: 'List projects' }, mobileCtx))
+    .rejects.toMatchObject({ status: 409 });
+
+  // Starts reauth without exposing URL and waits in token_required even if advance is called
+  const goal = await service.command('reauth', {
+    serverId: 'teambition',
+    expectedRevision: tbRev,
+    purpose: '看下我加入的项目有哪些',
+  }, mobileCtx) as any;
+  expect(goal).toMatchObject({
+    serverId: 'teambition',
+    displayName: 'open.teambition.com',
+    phase: 'token_required',
+    reauth: true,
+    defaultAuthMethod: 'bearer',
+    interaction: 'chat_card',
+  });
+  expect(JSON.stringify(goal)).not.toContain('https://open.teambition.com/mcp');
+  expect(native.probeMcpConnection).not.toHaveBeenCalled();
+
+  const stillWaiting = await service.interact(goal.setupId, 'get') as any;
+  expect(stillWaiting).toMatchObject({ phase: 'token_required', reauth: true, requiresRecheck: false, canReplaceToken: true });
+
+  // Invalid custom headers fail with 400 before consuming credentials or mutating config
+  await expect(service.interact(goal.setupId, 'token', {
+    method: 'headers',
+    requestHeaders: JSON.stringify([['Host', 'evil.example']]),
+  }, goal.version)).rejects.toMatchObject({ status: 400 });
+
+  // Submitting Authorization + custom header probes with them, preserves non-auth fields, encrypts secrets, and resumes
+  native.probeMcpConnection.mockResolvedValueOnce({ state: 'connected', toolCount: 6 });
+  const done = await service.interact(goal.setupId, 'token', {
+    method: 'headers',
+    requestHeaders: JSON.stringify([
+      ['Authorization', 'Bearer tb-live-token'],
+      ['X-Tenant-Id', 'tenant-99'],
+    ]),
+  }, goal.version) as any;
+  expect(done).toMatchObject({ phase: 'ready', continuationQueued: true });
+  expect(resume).toHaveBeenCalledTimes(1);
+  expect(resume).toHaveBeenCalledWith(expect.objectContaining({ serverId: 'teambition', purpose: '看下我加入的项目有哪些' }));
+
+  const saved = config.mcp!.servers!.teambition;
+  expect(saved).toMatchObject({
+    url: 'https://open.teambition.com/mcp',
+    displayName: 'open.teambition.com',
+    description: 'Teambition workspace MCP',
+    timeout: 45,
+    enabled: true,
+  });
+  expect(JSON.stringify(config)).not.toMatch(/tb-live-token|tenant-99/);
+  const authRef = saved.headers?.Authorization as { xopcSecretRef: { provider: string; prefix?: string } };
+  const tenantRef = saved.headers?.['X-Tenant-Id'] as { xopcSecretRef: { provider: string; prefix?: string } };
+  expect(authRef.xopcSecretRef.prefix).toBe('Bearer ');
+  const resolver = new CredentialResolver();
+  expect(await resolver.resolveApiKey(authRef.xopcSecretRef.provider)).toBe('tb-live-token');
+  expect(await resolver.resolveApiKey(tenantRef.xopcSecretRef.provider)).toBe('tenant-99');
+});
+
+it('switches an installed MCP server to OAuth via in-chat reauth', async () => {
+  config.mcp = {
+    servers: {
+      teambition: {
+        type: 'http',
+        url: 'https://open.teambition.com/mcp',
+        displayName: 'open.teambition.com',
+        headers: { Authorization: 'Bearer old-token' },
+        enabled: true,
+      },
+    },
+  };
+  const inspected = await service.command('inspect', {}, context) as { servers: Array<{ serverId: string; revision: string }> };
+  const rev = inspected.servers[0]!.revision;
+  const goal = await service.command('reauth', { serverId: 'teambition', expectedRevision: rev, purpose: 'Check projects' }, context) as any;
+
+  native.startMcpAuthorization.mockReturnValueOnce({
+    id: 'auth-reauth', state: 'authorizing', serverId: 'teambition', authorizationUrl: 'https://open.teambition.com/oauth/authorize',
+  });
+  native.getMcpAuthorization.mockReturnValue({
+    id: 'auth-reauth', state: 'authorizing', serverId: 'teambition', authorizationUrl: 'https://open.teambition.com/oauth/authorize',
+  });
+  const authorizing = await service.interact(goal.setupId, 'token', { method: 'oauth' }, goal.version) as any;
+  expect(authorizing).toMatchObject({ phase: 'authorizing' });
+  const state = await service.interact(goal.setupId, 'get') as any;
+  expect(state).toMatchObject({ phase: 'authorizing', authorizationUrl: 'https://open.teambition.com/oauth/authorize' });
+});

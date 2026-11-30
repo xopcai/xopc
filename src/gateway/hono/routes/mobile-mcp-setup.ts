@@ -37,6 +37,29 @@ const oauthSchema = z.strictObject({
 const authSchema = z.enum(['auto', 'none', 'bearer', 'apiKey', 'headers', 'oauth']);
 const urlTransport = z.enum(['http', 'streamable-http', 'sse']);
 const networkSchema = z.enum(['auto', 'private']);
+
+function normalizeImportedType(type: unknown): unknown {
+  if (type === 'streamableHttp' || type === 'streamable_http') return 'streamable-http';
+  return type;
+}
+
+function detectInstalledAuthMethod(server: McpServerConfig): AuthMethod {
+  const entries = Object.entries(server.headers ?? {});
+  if (entries.length === 1) {
+    const [name, value] = entries[0]!;
+    if (name.toLowerCase() === 'authorization') {
+      const isBearer = typeof value === 'string'
+        ? /^Bearer\s+/i.test(value)
+        : typeof value === 'object' && value !== null && 'xopcSecretRef' in value
+          && /^Bearer\s+/i.test(value.xopcSecretRef.prefix ?? '');
+      return isBearer ? 'bearer' : 'headers';
+    }
+    return 'apiKey';
+  }
+  if (entries.length > 1) return 'headers';
+  if (server.oauth) return 'oauth';
+  return 'bearer';
+}
 const envName = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const isProcessText = (value: string) => !value.includes('\0') && !value.includes('\r') && !value.includes('\n');
 const executionSchema = z.object({
@@ -211,7 +234,8 @@ function importCandidates(raw: string | undefined, host: McpSetupHost, t: Transl
   for (const [key, item] of entries) {
     try {
       if (!isRecord(item)) throw new McpDraftError(400, t('每个服务都需要一个配置对象。', 'Each server needs a configuration object.'));
-      const { type, displayName, description, timeout, exposure, toolExposure, enabled } = item;
+      const { type: rawType, displayName, description, timeout, exposure, toolExposure, enabled } = item;
+      const type = normalizeImportedType(rawType);
       const stdio = Object.hasOwn(item, 'command') || type === 'stdio';
       if (Object.keys(item).some(field => !(stdio ? stdioImportKeys : httpImportKeys).includes(field)) ||
           type !== undefined && (stdio ? type !== 'stdio' : !urlTransport.safeParse(type).success)) {
@@ -273,7 +297,31 @@ function entry(t: Translator, options: {
       { id: 'id', label: t('名称（选填）', 'Name (optional)'), type: 'text', value: options.candidate?.name ?? '',
         hint: t('默认使用服务域名', 'Defaults to the server domain'), advanced: true },
       { id: 'authMethod', label: t('认证方式', 'Authentication'), type: 'select', value: options.method ?? 'auto',
-        advanced: true, options: authOptions(t) },
+        advanced: true, options: authOptions(t),
+        description: t(
+          '支持自动探测、OAuth、Bearer Token、API Key 或自定义请求头（如 Authorization 及扩展头）。',
+          'Supports auto-detection, OAuth, Bearer Token, API Key, or custom request headers (such as Authorization and extra headers).',
+        ) },
+      { id: 'token', label: 'Access Token / Bearer Token', type: 'secret', pasteable: true, advanced: true,
+        hint: t('粘贴服务商提供的令牌', 'Paste the token from your provider'),
+        description: t(
+          '将作为 Authorization: Bearer <token> 请求头发送。如需同时配置其他请求头，请切换为「自定义请求头」。',
+          'Sent as Authorization: Bearer <token>. Switch to Custom request headers to send additional headers too.',
+        ),
+        visibleWhen: { field: 'authMethod', value: 'bearer' } },
+      { id: 'apiKeyHeader', label: t('请求头名称', 'Header name'), type: 'text', advanced: true,
+        value: 'X-API-Key', hint: 'X-API-Key',
+        visibleWhen: { field: 'authMethod', value: 'apiKey' } },
+      { id: 'apiKey', label: 'API Key', type: 'secret', pasteable: true, advanced: true,
+        visibleWhen: { field: 'authMethod', value: 'apiKey' } },
+      { id: 'requestHeaders', label: t('请求头', 'Request headers'), type: 'headers', advanced: true,
+        keyLabel: t('请求头名称', 'Header name'), valueLabel: t('请求头值', 'Header value'),
+        keyPlaceholder: 'Authorization', addLabel: t('添加请求头', 'Add header'), maxItems: 16,
+        description: t(
+          '可填写 Authorization（如 Bearer <token>）及其他自定义请求头，值会加密保存在 Gateway。',
+          'Enter Authorization (e.g. Bearer <token>) and any custom headers. Values are stored encrypted on the Gateway.',
+        ),
+        visibleWhen: { field: 'authMethod', value: 'headers' } },
       { id: 'transport', label: t('传输协议', 'Transport'), type: 'select', value: server?.type === 'sse' ? 'sse' : 'http',
         advanced: true, options: [
           { id: 'http', label: 'Streamable HTTP' }, { id: 'sse', label: t('旧版 SSE', 'Legacy SSE') },
@@ -407,19 +455,34 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       ...connectionSummary(flow, t),
       message: message ?? t('输入访问密钥即可完成连接。', 'Enter your access key to finish connecting.'),
       fields: [
+        { id: 'method', label: t('认证方式', 'Authentication'), type: 'select', required: true, value: initial, options: authOptions(t),
+          description: t(
+            '支持 Bearer Token、API Key、自定义请求头（如 Authorization 及扩展头）或 OAuth。',
+            'Supports Bearer Token, API Key, custom headers (such as Authorization and extra headers), or OAuth.',
+          ) },
         { id: 'token', label: 'Access Token / Bearer Token', type: 'secret', required: true, pasteable: true,
           hint: t('粘贴服务商提供的令牌', 'Paste the token from your provider'),
+          description: t(
+            '将作为 Authorization: Bearer <token> 请求头发送。如需同时配置其他请求头，请切换为「自定义请求头」。',
+            'Sent as Authorization: Bearer <token>. Switch to Custom request headers to send additional headers too.',
+          ),
           visibleWhen: { field: 'method', value: 'bearer' } },
         { id: 'apiKeyHeader', label: t('请求头名称', 'Header name'), type: 'text', required: true,
           value: previousKeyHeader ?? 'X-API-Key', hint: 'X-API-Key', visibleWhen: apiKey },
         { id: 'apiKey', label: 'API Key', type: 'secret', required: true, pasteable: true, visibleWhen: apiKey },
         { id: 'requestHeaders', label: t('请求头', 'Request headers'), type: 'headers',
           keyLabel: t('请求头名称', 'Header name'), valueLabel: t('请求头值', 'Header value'),
-          keyPlaceholder: 'X-API-Key', addLabel: t('添加请求头', 'Add header'), maxItems: 16,
+          keyPlaceholder: 'Authorization', addLabel: t('添加请求头', 'Add header'), maxItems: 16,
+          description: t(
+            '可填写 Authorization（如 Bearer <token>）及其他自定义请求头，值会加密保存在 Gateway。',
+            'Enter Authorization (e.g. Bearer <token>) and any custom headers. Values are stored encrypted on the Gateway.',
+          ),
           visibleWhen: { field: 'method', value: 'headers' } },
-        { id: 'method', label: t('认证方式', 'Authentication'), type: 'select', required: true, value: initial, options: authOptions(t) },
       ],
-      actions: [{ id: 'verify', label: t('验证并连接', 'Verify and connect') }, backAction(t)],
+      actions: [
+        { id: 'verify', label: flow.installed ? t('验证并保存', 'Verify and save') : t('验证并连接', 'Verify and connect') },
+        backAction(t),
+      ],
     };
   }
 
@@ -592,7 +655,9 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
 
   async function connect(flow: Flow, t: Translator): Promise<Panel> {
     const method = flow.method;
-    if (method === 'apiKey' || method === 'headers' || (method === 'bearer' && !flow.candidate?.server.headers)) return needsAuth(flow, t);
+    if ((method === 'apiKey' || method === 'headers' || method === 'bearer') && !flow.candidate?.server.headers) {
+      return needsAuth(flow, t);
+    }
     return testDraft(flow, t);
   }
 
@@ -676,6 +741,31 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
   return async function mobileMcpSetup(owner: string, t: Translator, command?: Command, installed?: InstalledTarget): Promise<Panel> {
     if (!command) return entry(t, { allowStdio: readHost().allowStdio });
     const { action, values } = command;
+    if (installed && !command.flow && action === 'edit-auth') {
+      if (isManagedConnectorServer(installed.server)) {
+        throw new McpDraftError(409, t(
+          '此连接的认证方式由连接器定义管理。',
+          'Authentication for this connection is managed by its connector definition.',
+        ));
+      }
+      const flow = newFlow(owner, t);
+      flow.installed = installed;
+      flow.reviewed = true;
+      flow.candidate = { id: installed.serverId, name: installed.name,
+        server: { ...installed.server, displayName: installed.name } };
+      flow.method = detectInstalledAuthMethod(installed.server);
+      return {
+        ...needsAuth(
+          flow,
+          t,
+          t(
+            '选择认证方式并填写 Authorization 或自定义请求头，验证通过后将自动保存。',
+            'Choose an authentication method and enter Authorization or custom headers. Verified settings are saved automatically.',
+          ),
+        ),
+        revision: flow.revision,
+      };
+    }
     if (installed && !command.flow && action === 'configure-mcp') {
       const flow = newFlow(owner, t);
       flow.installed = installed;
@@ -740,7 +830,16 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
         const network = networkSchema.safeParse(values.network ?? 'auto');
         if (!transport.success || !network.success) throw new McpDraftError(400, t('请检查传输协议和网络范围。', 'Check the transport and network scope.'));
         const address = serverAddress(rawTarget, network.data, t);
-        const headers = method.data === 'bearer' && values.token ? bearerHeaders(values.token, t) : undefined;
+        let headers: Record<string, string> | undefined;
+        if (method.data === 'bearer' && values.token?.trim()) {
+          headers = bearerHeaders(values.token, t);
+        } else if (method.data === 'apiKey' && values.apiKey?.trim()) {
+          headers = headerMap([[values.apiKeyHeader ?? 'X-API-Key', values.apiKey]], t);
+        } else if (method.data === 'headers' && values.requestHeaders?.trim()) {
+          const entries = keyValueRows(values.requestHeaders, t)
+            .filter(([headerName, headerValue]) => headerName.trim() || headerValue.trim());
+          if (entries.length) headers = headerMap(entries, t);
+        }
         candidate = linkCandidate(address, name.data, { type: transport.data, headers,
           ...(method.data === 'oauth' ? { oauth: {} } : {}) });
       }
@@ -817,7 +916,9 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       const method = authSchema.safeParse(values.method || 'bearer');
       if (!method.success) throw new McpDraftError(400, t('请选择认证方式。', 'Choose an authentication method.'));
       const server = { ...flow.candidate.server };
-      if (method.data !== 'oauth' || flow.method !== 'oauth') server.headers = undefined;
+      if (method.data !== 'oauth' || flow.method !== 'oauth' || hasMcpAuthorizationHeader(server.headers)) {
+        server.headers = undefined;
+      }
       if (method.data === 'bearer') {
         server.headers = bearerHeaders(values.token, t);
       } else if (method.data === 'apiKey') {
