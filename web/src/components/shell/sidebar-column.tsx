@@ -150,6 +150,7 @@ export const SidebarColumn = memo(function SidebarColumn() {
       >
         {chromeLayout.sidebarChromeVisible ? (
           <div
+            data-app-top-chrome=""
             className={cn(
               'sidebar-chrome-row flex min-w-0',
               APP_CHROME_BAR_CLASS,

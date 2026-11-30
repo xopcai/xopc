@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react';
 
+const TOP_CHROME = '[data-app-top-chrome]';
 const COMPOSER = '[data-chat-composer-frame], [data-mobile-primary-nav]';
 const GAP = 12;
 
@@ -24,8 +25,18 @@ function measureLayout(element: HTMLElement | null, peerSelector?: string, topIn
   const viewport = window.visualViewport;
   const x = viewport?.offsetLeft ?? 0;
   const y = viewport?.offsetTop ?? 0;
-  const area = { left: x + GAP, top: y + GAP, right: x + (viewport?.width ?? window.innerWidth) - GAP,
-    bottom: y + (viewport?.height ?? window.innerHeight) - GAP };
+  const viewportRect: Area = {
+    left: x,
+    top: y,
+    right: x + (viewport?.width ?? window.innerWidth),
+    bottom: y + (viewport?.height ?? window.innerHeight),
+  };
+  const area = { left: viewportRect.left + GAP, top: viewportRect.top + GAP, right: viewportRect.right - GAP,
+    bottom: viewportRect.bottom - GAP };
+  for (const topChrome of document.querySelectorAll(TOP_CHROME)) {
+    const rect = visibleBounds(topChrome, viewportRect);
+    if (rect) area.top = Math.min(area.bottom, Math.max(area.top, rect.bottom + GAP));
+  }
   for (const composer of document.querySelectorAll(COMPOSER)) {
     const rect = visibleBounds(composer, area);
     if (rect) area.bottom = Math.max(area.top, Math.min(area.bottom, rect.top - GAP));
@@ -33,7 +44,7 @@ function measureLayout(element: HTMLElement | null, peerSelector?: string, topIn
   const size = element?.getBoundingClientRect();
   const width = Math.min(size?.width ?? 0, area.right - area.left);
   const height = Math.min(size?.height ?? 0, area.bottom - area.top);
-  let dockTop = Math.min(y + (topInset ?? GAP), area.bottom - height);
+  let dockTop = Math.min(Math.max(area.top, y + (topInset ?? GAP)), Math.max(area.top, area.bottom - height));
   let dockBottom = area.bottom;
   const peer = peerSelector ? document.querySelector(peerSelector) : null;
   const peerBounds = peer && visibleBounds(peer, area);
@@ -57,7 +68,7 @@ export function useComposerSafeFloatingLayout(
   useLayoutEffect(() => {
     if (!visible || !ref.current) return;
     const panel = ref.current;
-    const selector = peerSelector ? `${COMPOSER}, ${peerSelector}` : COMPOSER;
+    const selector = peerSelector ? `${TOP_CHROME}, ${COMPOSER}, ${peerSelector}` : `${TOP_CHROME}, ${COMPOSER}`;
     const measure = () => {
       const next = measureLayout(panel, peerSelector, topInset);
       setLayout(previous => (Object.keys(next) as (keyof typeof next)[]).every(key => next[key] === previous[key]) ? previous : next);

@@ -121,6 +121,7 @@ export const WindowsTitlebar = memo(function WindowsTitlebar() {
 
   return (
     <header
+      data-app-top-chrome=""
       className={cn(
         'windows-titlebar flex h-9 min-w-0 shrink-0 items-center gap-2 border-b border-edge-subtle',
       )}

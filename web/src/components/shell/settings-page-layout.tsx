@@ -261,6 +261,7 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
       <div
+        data-app-top-chrome=""
         className={cn(
           'app-header-gradient flex shrink-0 items-center gap-2 px-3 py-2 md:hidden',
           chromeLayout.mainHeaderDraggable && APP_CHROME_DRAG_CLASS,
@@ -318,6 +319,7 @@ export const SettingsPageLayout = memo(function SettingsPageLayout() {
         }
       >
         <div
+          data-app-top-chrome=""
           className={cn(
             'flex shrink-0 items-center justify-between gap-2 pb-2 pt-4',
             chromeLayout.sidebarChromeDraggable && APP_CHROME_DRAG_CLASS,
