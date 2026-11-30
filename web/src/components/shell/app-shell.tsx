@@ -215,6 +215,7 @@ function AppShellContent() {
         <WindowsTitlebar />
         {isElectronDarwin() ? (
           <div
+            data-app-top-chrome=""
             className={cn('w-full', APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS)}
             aria-hidden="true"
           />
