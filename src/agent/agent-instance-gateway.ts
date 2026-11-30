@@ -70,6 +70,7 @@ export interface AgentInstanceGateway {
     userMessage: AgentMessage,
     conversationId: string,
     turnId: string,
+    options?: { disableDeepRecall?: boolean },
   ): Promise<import('./context/coordinator.js').ExecutionContextPlan>;
 
   /** Bump the per-session "turns since memory review" counter. */

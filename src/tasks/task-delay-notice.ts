@@ -72,7 +72,7 @@ export function enqueueTaskDelayNotices(now = Date.now()): number {
             AND json_extract(edge.metadata_json, '$.kind') = 'task_notification_preference'),
         (SELECT json_extract(request.parameters_json, '$.notificationPreference') FROM personal_requests request
           WHERE request.task_id = d.task_id),
-        'default') != 'final_only'
+        'default') = 'updates'
       ORDER BY d.due_at IS NULL, d.due_at, d.created_at LIMIT 20`)
       .all({ ...delayParameters(now), author: AUTHOR }, personalAgentId('local-owner')) as unknown as Delay[];
     const board = new TaskCollaborationRepository();
@@ -89,7 +89,7 @@ export function isTaskDelayNotice(entry: TaskCollaborationEntry): boolean {
 }
 
 export function isCurrentTaskDelayNotice(entry: TaskCollaborationEntry, conversationId: string, now = Date.now()): boolean {
-  if (getTaskNotificationPreference(entry.taskId, conversationId) === 'final_only') return false;
+  if (getTaskNotificationPreference(entry.taskId, conversationId) !== 'updates') return false;
   const db = getSqliteDatabase();
   const row = db.prepare(`${eligibleTasks} SELECT * FROM delays WHERE task_id = ? AND conversation_id = ? AND reason IS NOT NULL`)
     .get(delayParameters(now), personalAgentId('local-owner'), entry.taskId, conversationId) as unknown as Delay | undefined;

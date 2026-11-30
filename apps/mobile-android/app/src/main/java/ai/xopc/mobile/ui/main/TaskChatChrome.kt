@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ProgressTask
 import ai.xopc.mobile.gateway.ProgressTaskEdit
+import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -136,40 +137,70 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
     onReload()
     while (true) { delay(8_000); if (latestCanRefresh) onReload() }
   }
-  val headerFill = LocalChatColors.current.card
-  Box(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-    Row(Modifier.fillMaxWidth().height(64.dp)
-      .padding(horizontal = 12.dp).testTag("task-chat-header"),
-      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      IconButton(onClick = onClose, modifier = Modifier.size(44.dp).background(headerFill, CircleShape).testTag("task-chat-close")) {
-        Icon(painterResource(R.drawable.action_close), stringResource(when (returnTab) {
-          HomeTab.Assistant -> R.string.task_chat_return_conversation
-          HomeTab.Progress, HomeTab.Projects, HomeTab.Automations, HomeTab.Notes, HomeTab.Library -> R.string.task_chat_return_task
-          else -> R.string.task_chat_return_history
-        }))
-      }
-      Box(
-        modifier = Modifier
-          .weight(1f)
-          .heightIn(min = 44.dp)
-          .clip(CircleShape)
-          .background(headerFill)
-          .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.CenterStart,
-      ) {
-        Text(task?.title ?: title.ifBlank { stringResource(R.string.progress_task_detail) },
-          style = MaterialTheme.typography.titleSmall,
-          maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
-      Box {
-        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp).background(headerFill, CircleShape)
-          .semantics { contentDescription = moreLabel }.testTag("task-chat-menu")) {
-          Icon(painterResource(R.drawable.action_more_horizontal), contentDescription = null, modifier = Modifier.size(22.dp))
+  val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]?.language == "zh"
+  val phaseLower = task?.phase?.trim()?.lowercase().orEmpty()
+  val taskNeedsAttention = phaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
+  val taskIsActive = phaseLower in setOf("running", "active", "in_progress", "verifying", "queued", "allocating")
+  val phaseLabel = localizedTaskPhase(task?.phase, isZh)
+  val attentionColors = LocalAttentionColors.current
+  Box(modifier.fillMaxSize()) {
+    Surface(
+      color = MaterialTheme.colorScheme.background,
+      modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+    ) {
+      Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+        Row(
+          Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp).testTag("task-chat-header"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          IconButton(onClick = onClose, modifier = Modifier.size(44.dp).testTag("task-chat-close")) {
+            Icon(painterResource(R.drawable.action_close), stringResource(when (returnTab) {
+              HomeTab.Assistant -> R.string.task_chat_return_conversation
+              HomeTab.Progress, HomeTab.Projects, HomeTab.Automations, HomeTab.Notes, HomeTab.Library -> R.string.task_chat_return_task
+              else -> R.string.task_chat_return_history
+            }))
+          }
+          Column(
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+          ) {
+            Text(
+              text = task?.title ?: title.ifBlank { stringResource(R.string.progress_task_detail) },
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (!phaseLabel.isNullOrBlank()) {
+              Text(
+                text = phaseLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                color = when {
+                  taskNeedsAttention -> attentionColors.foreground
+                  taskIsActive -> LocalChatColors.current.action
+                  else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)
+              .semantics { contentDescription = moreLabel }.testTag("task-chat-menu")) {
+              Icon(painterResource(R.drawable.action_more_horizontal), contentDescription = null, modifier = Modifier.size(22.dp))
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+              DropdownMenuItem(text = { Text(stringResource(R.string.chat_personal_search)) }, onClick = { menuOpen = false; onSearch() })
+              DropdownMenuItem(text = { Text(stringResource(R.string.assistant_options)) }, onClick = { menuOpen = false; onOptions() })
+            }
+          }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-          DropdownMenuItem(text = { Text(stringResource(R.string.chat_personal_search)) }, onClick = { menuOpen = false; onSearch() })
-          DropdownMenuItem(text = { Text(stringResource(R.string.assistant_options)) }, onClick = { menuOpen = false; onOptions() })
-        }
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
       }
     }
   }
@@ -218,18 +249,64 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
 }
 
 @Composable
-internal fun TaskDetailsTip(onOpen: () -> Unit, modifier: Modifier = Modifier) {
-  val interaction = remember { MutableInteractionSource() }
-  Box(modifier.height(44.dp).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
-    .testTag("task-chat-details-tip"),
-    contentAlignment = Alignment.Center) {
-    Row(Modifier.height(28.dp).clip(CircleShape).background(LocalChatColors.current.card)
-      .indication(interaction, LocalIndication.current).padding(horizontal = 10.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("ⓘ", color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.clearAndSetSemantics { })
-      Text(stringResource(R.string.progress_task_detail), style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun TaskDetailsTip(
+  onOpen: () -> Unit,
+  phase: String? = null,
+  modifier: Modifier = Modifier,
+) {
+  val isZh = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]?.language == "zh"
+  val phaseLower = phase?.trim()?.lowercase().orEmpty()
+  val needsAttention = phaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
+  val isActive = phaseLower in setOf("running", "active", "in_progress", "verifying", "queued", "allocating")
+  val phaseLabel = localizedTaskPhase(phase, isZh)
+  val attentionColors = LocalAttentionColors.current
+  val chipColor = when {
+    needsAttention -> attentionColors.fill
+    isActive -> MaterialTheme.colorScheme.primaryContainer
+    else -> MaterialTheme.colorScheme.surface
+  }
+  val labelColor = when {
+    needsAttention -> attentionColors.foreground
+    isActive -> LocalChatColors.current.action
+    else -> MaterialTheme.colorScheme.onSurface
+  }
+  val baseTitle = stringResource(R.string.progress_task_detail)
+  val text = if (!phaseLabel.isNullOrBlank()) "$baseTitle · $phaseLabel" else baseTitle
+  Surface(
+    onClick = onOpen,
+    shape = CircleShape,
+    color = chipColor,
+    modifier = modifier.heightIn(min = 32.dp).testTag("task-chat-details-tip"),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (needsAttention || isActive) {
+        Box(
+          modifier = Modifier.size(6.dp).background(
+            if (needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.primary,
+            CircleShape,
+          ),
+        )
+      } else {
+        Text("ⓘ", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
+      }
+      Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+        color = labelColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Icon(
+        painter = painterResource(R.drawable.action_chevron_right),
+        contentDescription = null,
+        tint = if (needsAttention || isActive) labelColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(12.dp),
+      )
     }
   }
 }

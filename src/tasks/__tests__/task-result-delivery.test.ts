@@ -30,7 +30,7 @@ import { TaskRunRepository } from '../task-run-repository.js';
 import { submitTaskResearchResult, type ResearchReviewer } from '../task-research-result.js';
 import { TaskResultDeliveryService } from '../task-result-delivery-service.js';
 import { enqueueTaskDelayNotices } from '../task-delay-notice.js';
-import { getTaskNotificationPreference } from '../task-notification-preference.js';
+import { getTaskNotificationPreference, setTaskNotificationPreference } from '../task-notification-preference.js';
 import { TaskMainUpdateDelivery } from '../task-main-update-delivery.js';
 import { submitAndConfirmTaskMainUpdate } from '../task-main-update-input.js';
 import { TaskResultDeliveryRepository } from '../task-result-delivery-repository.js';
@@ -263,10 +263,13 @@ describe('background task result delivery', () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('queues one delay and rechecks it before speaking (finished: %s)', async finished => {
+  it.each([false, true])('queues one delay only when opted into updates and rechecks it before speaking (finished: %s)', async finished => {
     const { main, taskId, runId, coordinator } = task();
     markPersonal(main.key);
     getSqliteDatabase().prepare('UPDATE task_runs SET started_at = ? WHERE run_id = ?').run(Date.now() - 21 * 60_000, runId);
+    // Default preference stays silent during execution.
+    expect(enqueueTaskDelayNotices()).toBe(0);
+    setTaskNotificationPreference(taskId, main.key, 'updates');
     expect(enqueueTaskDelayNotices()).toBe(1);
     expect(enqueueTaskDelayNotices()).toBe(0);
     if (finished) coordinator.finalize({ status: 'succeeded', summary: 'Finished', assistantText: 'Ready' });
@@ -287,9 +290,10 @@ describe('background task result delivery', () => {
     ['queued', -6, null, '执行队列'],
     ['running', -1, -1, '已过任务截止时间'],
     ['queued', 10, -1, null],
-  ] as const)('uses persisted queue times and deadlines for %s (%s minutes)', (status, minutes, deadline, expected) => {
+  ] as const)('uses persisted queue times and deadlines for %s (%s minutes) when updates are enabled', (status, minutes, deadline, expected) => {
     const { main, taskId, runId } = task();
     markPersonal(main.key);
+    setTaskNotificationPreference(taskId, main.key, 'updates');
     const now = Date.now();
     getSqliteDatabase().prepare('UPDATE task_runs SET status = ?, queued_at = ?, scheduled_at = ? WHERE run_id = ?')
       .run(status, now - 6 * 60_000, status === 'queued' ? now + minutes * 60_000 : null, runId);
@@ -890,9 +894,9 @@ describe('background task result delivery', () => {
     const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
     expect(text).toContain('Only part of the request');
     expect(text).toContain('可能更省，报价尚未核实');
-    expect(text).toContain('full result and limitations');
+    expect(text).not.toContain('full result and limitations');
     expect(text).not.toContain('Detailed analysis');
-    expect(text.length).toBeLessThan(200);
+    expect(text.length).toBeLessThan(120);
   });
 
   it('uses the original user request to preserve exact prose even when the Task objective omits that requirement', async () => {

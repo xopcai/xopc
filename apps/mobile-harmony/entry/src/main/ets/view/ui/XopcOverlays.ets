@@ -5,6 +5,7 @@ import {
   XOPC_RADIUS_MD,
   XOPC_RADIUS_SM,
   XOPC_SHEET_PADDING_X,
+  xopcBackIcon,
   xopcCloseIcon,
 } from '../../common/designTokens';
 import { xopcClickEffect, xopcRevealTransition } from '../../common/motionTokens';
@@ -18,6 +19,10 @@ export struct XopcSheetHeader {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param heading: ResourceStr = '';
   @Param subtitle: ResourceStr = '';
+  @Param backId: string = '';
+  @Param showBack: boolean = false;
+  @Param backEnabled: boolean = true;
+  @Event onBack: () => void = (): void => {};
   @Param closeId: string = '';
   @Param showClose: boolean = true;
   @Param closeEnabled: boolean = true;
@@ -25,6 +30,20 @@ export struct XopcSheetHeader {
 
   build() {
     Row({ space: 12 }) {
+      if (this.showBack) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(xopcBackIcon()).fontSize(18).fontColor([this.colors.foreground])
+        }
+          .id(this.backId)
+          .width(XOPC_BUTTON_HEIGHT_MD)
+          .height(XOPC_BUTTON_HEIGHT_MD)
+          .padding(0)
+          .backgroundColor(this.colors.input)
+          .enabled(this.backEnabled)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.back'))
+          .onClick((): void => { this.onBack(); })
+      }
       Column({ space: 2 }) {
         Text(this.heading)
           .fontSize(17)

@@ -11,7 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -50,6 +52,7 @@ internal data class ChatHeaderModelParts(
 
 internal data class ChatHeaderIdentityModel(
   val primaryText: String,
+  val secondaryText: String?,
   val modelName: String?,
   val accessibilitySummary: String,
 )
@@ -207,20 +210,34 @@ internal fun chatHeaderIdentity(
   isZh: Boolean = true,
 ): ChatHeaderIdentityModel {
   val shortModel = shortModelName(modelParts?.name)
-  val primaryText = shortModel ?: if (isZh) "默认模型" else "Default model"
+  val modelDisplay = if (shortModel != null) {
+    val suffix = modelParts?.suffix?.trim().orEmpty()
+    if (suffix.isNotEmpty()) "$shortModel $suffix" else shortModel
+  } else {
+    if (isZh) "默认模型" else "Default model"
+  }
   val trimmedTitle = conversationTitle?.trim().orEmpty()
   val hasConversationTitle = !isDraft && trimmedTitle.isNotEmpty()
   val trimmedAgent = agentName.trim()
   val normalizedAgent = agentId?.trim()?.lowercase().orEmpty()
   val normalizedDefault = defaultAgentId?.trim()?.lowercase().orEmpty().ifEmpty { "main" }
   val isDefaultAgent = normalizedAgent.isEmpty() || normalizedAgent == normalizedDefault
-  val accessibilitySummary = listOfNotNull(
-    primaryText,
-    trimmedTitle.takeIf { hasConversationTitle },
-    trimmedAgent.takeIf { !isDefaultAgent && it.isNotEmpty() },
-  ).joinToString("，")
+  val primaryText = when {
+    hasConversationTitle -> trimmedTitle
+    !isDefaultAgent && trimmedAgent.isNotEmpty() -> trimmedAgent
+    else -> if (isZh) "新对话" else "New chat"
+  }
+  val secondaryText = if (!isDefaultAgent && trimmedAgent.isNotEmpty() && primaryText != trimmedAgent) {
+    "$trimmedAgent · $modelDisplay"
+  } else {
+    modelDisplay
+  }
+  val accessibilitySummary = listOf(primaryText, secondaryText)
+    .filter { it.isNotEmpty() }
+    .joinToString("，")
   return ChatHeaderIdentityModel(
     primaryText = primaryText,
+    secondaryText = secondaryText,
     modelName = shortModel,
     accessibilitySummary = accessibilitySummary,
   )
@@ -381,17 +398,17 @@ internal fun ChatHeaderIdentityPill(
 ) {
   Surface(
     onClick = onClick,
-    shape = CircleShape,
-    color = LocalChatColors.current.card,
+    shape = themedCorners(12),
+    color = androidx.compose.ui.graphics.Color.Transparent,
     modifier = modifier
       .defaultMinSize(minHeight = 44.dp)
       .semantics { contentDescription = identity.accessibilitySummary }
       .testTag("chat-header-identity"),
   ) {
-    Row(
-      modifier = Modifier.padding(start = 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    Column(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
       Text(
         text = identity.primaryText,
@@ -400,15 +417,66 @@ internal fun ChatHeaderIdentityPill(
         color = MaterialTheme.colorScheme.onSurface,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f, fill = false),
       )
-      Icon(
-        painter = painterResource(R.drawable.action_chevron_down),
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-        modifier = Modifier.size(12.dp),
-      )
+      if (!identity.secondaryText.isNullOrBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = identity.secondaryText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          Icon(
+            painter = painterResource(R.drawable.action_chevron_down),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(11.dp),
+          )
+        }
+      }
     }
+  }
+}
+
+@Composable
+internal fun ChatComposerContextDock(
+  showsCollar: Boolean,
+  chips: @Composable RowScope.() -> Unit,
+  composer: @Composable () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  if (showsCollar) {
+    Surface(
+      shape = themedCorners(26),
+      color = MaterialTheme.colorScheme.surfaceContainer,
+      modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp)
+        .testTag("chat-context-collar"),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          content = chips,
+        )
+        Box(modifier = Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 2.dp)) {
+          composer()
+        }
+      }
+    }
+  } else {
+    composer()
   }
 }
 
@@ -419,65 +487,82 @@ internal fun ChatContextStripBar(
   modifier: Modifier = Modifier,
 ) {
   val attentionColors = LocalAttentionColors.current
+  val chipColor = when {
+    model.needsAttention -> attentionColors.fill
+    model.isTaskActive -> MaterialTheme.colorScheme.primaryContainer
+    else -> MaterialTheme.colorScheme.surface
+  }
+  val accentTextColor = when {
+    model.needsAttention -> attentionColors.foreground
+    model.isTaskActive -> LocalChatColors.current.action
+    else -> MaterialTheme.colorScheme.onSurface
+  }
+  val mutedTextColor = when {
+    model.needsAttention -> attentionColors.foreground
+    model.isTaskActive -> LocalChatColors.current.action
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+  }
   Surface(
     onClick = onClick,
     shape = CircleShape,
-    color = if (model.needsAttention) attentionColors.fill else LocalChatColors.current.card,
+    color = chipColor,
     modifier = modifier
       .heightIn(min = 32.dp)
       .semantics { contentDescription = model.summaryText }
       .testTag("chat-context-bar"),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      Icon(
-        painter = painterResource(if (model.hasProject) R.drawable.action_folder else R.drawable.action_check_circle),
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(13.dp),
-      )
+      if (model.needsAttention || model.isTaskActive) {
+        Box(
+          modifier = Modifier
+            .size(6.dp)
+            .background(
+              if (model.needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.primary,
+              CircleShape,
+            ),
+        )
+      } else {
+        Icon(
+          painter = painterResource(if (model.hasProject) R.drawable.action_folder else R.drawable.action_check_circle),
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(13.dp),
+        )
+      }
+      if (!model.taskText.isNullOrBlank()) {
+        Text(
+          text = model.taskText,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Medium,
+          color = accentTextColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.widthIn(max = 180.dp),
+        )
+      }
       if (!model.projectTitle.isNullOrBlank()) {
+        if (!model.taskText.isNullOrBlank()) {
+          Text(
+            text = "·",
+            style = MaterialTheme.typography.labelMedium,
+            color = mutedTextColor,
+          )
+        }
         Text(
           text = model.projectTitle,
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Medium,
-          color = MaterialTheme.colorScheme.onSurface,
+          color = if (model.needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.widthIn(max = if (model.taskText != null) 120.dp else 220.dp),
         )
       }
-      if (!model.taskText.isNullOrBlank()) {
-        if (!model.projectTitle.isNullOrBlank()) {
-          Text(
-            text = "·",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        if (model.needsAttention || model.isTaskActive) {
-          Box(
-            modifier = Modifier
-              .size(6.dp)
-              .background(
-                if (model.needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.primary,
-                CircleShape,
-              ),
-          )
-        }
-        Text(
-          text = model.taskText,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = if (model.needsAttention) FontWeight.Medium else FontWeight.Normal,
-          color = if (model.needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.widthIn(max = 180.dp),
-        )
-      } else if (!model.environmentTag.isNullOrBlank()) {
+      if (model.taskText.isNullOrBlank() && !model.environmentTag.isNullOrBlank()) {
         Text(
           text = "·",
           style = MaterialTheme.typography.labelMedium,
@@ -493,9 +578,11 @@ internal fun ChatContextStripBar(
         )
       }
       Icon(
-        painter = painterResource(R.drawable.action_chevron_right),
+        painter = painterResource(
+          if (!model.taskText.isNullOrBlank()) R.drawable.action_chevron_right else R.drawable.action_chevron_down,
+        ),
         contentDescription = null,
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        tint = mutedTextColor,
         modifier = Modifier.size(12.dp),
       )
     }
@@ -517,21 +604,18 @@ internal fun DraftQuickSetupChips(
   modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier = modifier
-      .horizontalScroll(rememberScrollState())
-      .padding(horizontal = 4.dp)
-      .testTag("chat-draft-quick-actions"),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = modifier.testTag("chat-draft-quick-actions"),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Surface(
       onClick = onSelectAgent,
-      shape = themedCorners(16),
-      color = LocalChatColors.current.card,
-      modifier = Modifier.heightIn(min = 36.dp).testTag("chat-welcome-agent"),
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.surface,
+      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-welcome-agent"),
     ) {
       Row(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -540,60 +624,48 @@ internal fun DraftQuickSetupChips(
           text = agentName,
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-      }
-    }
-    Surface(
-      onClick = onSelectModel,
-      shape = themedCorners(16),
-      color = LocalChatColors.current.card,
-      modifier = Modifier.heightIn(min = 36.dp).testTag("chat-welcome-model"),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
         Icon(
-          painter = painterResource(R.drawable.action_waveform),
+          painter = painterResource(R.drawable.action_chevron_down),
           contentDescription = null,
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(13.dp),
-        )
-        Text(
-          text = modelLabel ?: if (isZh) "默认模型" else "Default model",
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Medium,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.size(11.dp),
         )
       }
     }
     Surface(
       onClick = onSelectProject,
-      shape = themedCorners(16),
-      color = LocalChatColors.current.card,
-      modifier = Modifier.heightIn(min = 36.dp).testTag("chat-welcome-project"),
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.surface,
+      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-welcome-project"),
     ) {
       Row(
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Icon(
           painter = painterResource(R.drawable.action_folder),
           contentDescription = null,
-          tint = if (projectTitle != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+          tint = if (projectTitle != null) LocalChatColors.current.action else MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.size(13.dp),
         )
         Text(
           text = projectTitle ?: if (isZh) "关联项目" else "Project",
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+          painter = painterResource(R.drawable.action_chevron_down),
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(11.dp),
         )
       }
     }

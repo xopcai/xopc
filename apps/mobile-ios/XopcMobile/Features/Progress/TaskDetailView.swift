@@ -23,6 +23,9 @@ struct TaskConversationView: View {
     @State private var editingTask: TaskRecord?
     @State private var projectName: String?
     @State private var actionBusy = false
+    @State private var taskComposerFocused = false
+    @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if opensDetails {
@@ -68,29 +71,39 @@ struct TaskConversationView: View {
         }
     }
 
+    private var taskPhaseLower: String {
+        detail?.task.phase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    }
+
+    private var taskNeedsAttention: Bool {
+        ["review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user"].contains(taskPhaseLower)
+    }
+
+    private var taskIsActive: Bool {
+        ["running", "active", "in_progress", "verifying", "queued", "allocating"].contains(taskPhaseLower)
+    }
+
+    private var localizedTaskPhase: String? {
+        ChatHeaderPresentation.localizedTaskPhase(
+            detail?.task.phase,
+            isZh: locale.language.languageCode?.identifier == "zh"
+        )
+    }
+
     private var conversationBody: some View {
-        ZStack(alignment: .top) {
+        VStack(spacing: 0) {
+            taskHeader
             if let conversation {
                 AssistantView(
                     configuration: configuration, isActive: true, realtimeVoiceCall: voiceCall,
                     conversation: conversation, personalAgent: nil,
                     onStartConversation: { _ in }, onStartScopedConversation: { _, _, _ in },
                     onConversationUpdated: { self.conversation = $0 },
-                    onOpenSettings: { optionsRevision += 1 }, onInputFocusChanged: { _ in },
+                    onOpenSettings: { optionsRevision += 1 },
+                    onInputFocusChanged: { taskComposerFocused = $0 },
                     showsFloatingHeader: false, sessionActionsRequest: optionsRevision, messageSearchRequest: searchRevision
                 ) { composer in
-                    VStack(spacing: 0) {
-                        Button { showingDetails = true } label: {
-                            Label("任务详情", systemImage: "info.circle")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(mobileTheme.secondary)
-                                .padding(.horizontal, 10).frame(height: 28)
-                                .background(mobileTheme.card, in: Capsule())
-                                .frame(minHeight: 44).contentShape(.rect)
-                        }.buttonStyle(.plain).accessibilityIdentifier("task-chat-details-tip")
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 20)
-                        composer
-                    }
+                    taskComposerDock(composer)
                 }
             } else if let error {
                 ContentUnavailableView {
@@ -98,16 +111,18 @@ struct TaskConversationView: View {
                 } description: { Text(error) } actions: {
                     Button("重试") { Task { await load() } }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 20) {
                     ForEach(0 ..< 4) { _ in
                         RoundedRectangle(cornerRadius: 8).fill(.quaternary).frame(height: 64)
                     }
                     Spacer()
-                }.padding(.horizontal, 20).padding(.top, 88).redacted(reason: .placeholder)
+                }.padding(.horizontal, 20).padding(.top, 24).redacted(reason: .placeholder)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            taskHeader
         }
+        .background(mobileTheme.canvas.ignoresSafeArea())
         .environment(\.openURL, OpenURLAction { url in
             if case let .route("tasks", id) = ChatMessageLink.resolve(url.absoluteString) {
                 if id != taskID {
@@ -168,36 +183,121 @@ struct TaskConversationView: View {
             }
         })) { Button("好", role: .cancel) { error = nil } } message: { Text(error ?? "") }
     }
-
-    private var taskHeader: some View {
-        HStack(spacing: 8) {
-            if let returnLabel {
-                Button { dismiss() } label: {
-                    Image(systemName: "chevron.backward").frame(width: 44, height: 44)
-                        .background(mobileTheme.card, in: Circle())
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel(Text(returnLabel)).accessibilityIdentifier("task-chat-close")
-            }
-            Text(detail?.task.title ?? AppLocalization.resolve("任务对话"))
-                .font(.subheadline.weight(.medium)).lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(mobileTheme.card, in: Capsule())
-            Menu {
-                Button("搜索消息") { searchRevision += 1 }
-                Button("会话选项") { optionsRevision += 1 }
-            } label: {
-                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
-                    .background(mobileTheme.card, in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("更多").accessibilityIdentifier("task-chat-menu")
-        }.buttonStyle(.plain).foregroundStyle(mobileTheme.foreground).padding(.horizontal, 12).padding(.vertical, 8)
-    }
 }
 
 extension TaskConversationView {
+    private func taskComposerDock(_ composer: AssistantComposer) -> some View {
+        let showCollar = !taskComposerFocused || taskNeedsAttention
+        var dockedComposer = composer
+        dockedComposer.embeddedInDock = showCollar
+        return ChatComposerContextDock(showsCollar: showCollar) {
+            taskDetailsChip
+            if let projectName, !projectName.isEmpty {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityHidden(true)
+                    Text(verbatim: projectName)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
+                .background(mobileTheme.panel, in: Capsule())
+            }
+        } composer: {
+            dockedComposer
+        }
+        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showCollar)
+    }
+
+    private var taskDetailsChip: some View {
+        let tint: Color = taskNeedsAttention ? mobileTheme.onAttention
+            : taskIsActive ? mobileTheme.actionFg : mobileTheme.secondary
+        let labelColor: Color = taskNeedsAttention ? mobileTheme.onAttention
+            : taskIsActive ? mobileTheme.actionFg : mobileTheme.foreground
+        let background: Color = taskNeedsAttention ? mobileTheme.attention
+            : taskIsActive ? mobileTheme.accentSoft : mobileTheme.panel
+        return Button { showingDetails = true } label: {
+            HStack(spacing: 6) {
+                if taskNeedsAttention || taskIsActive {
+                    Circle()
+                        .fill(taskNeedsAttention ? mobileTheme.onAttention : mobileTheme.action)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "info.circle")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityHidden(true)
+                }
+                Text(localizedTaskPhase.map { "任务详情 · \($0)" } ?? "任务详情")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(MobilePressStyle(radius: 16, restingBackground: background))
+        .accessibilityIdentifier("task-chat-details-tip")
+    }
+
+    private var taskHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let returnLabel {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.backward").font(.title3).frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(MobilePressStyle(radius: 22, restingBackground: .clear))
+                    .accessibilityLabel(Text(returnLabel)).accessibilityIdentifier("task-chat-close")
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(detail?.task.title ?? AppLocalization.resolve("任务对话"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                    if let phase = localizedTaskPhase {
+                        Text(verbatim: phase)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(
+                                taskNeedsAttention ? mobileTheme.onAttention
+                                    : taskIsActive ? mobileTheme.actionFg : mobileTheme.secondary
+                            )
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                Menu {
+                    Button("搜索消息") { searchRevision += 1 }
+                    Button("会话选项") { optionsRevision += 1 }
+                } label: {
+                    Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("更多").accessibilityIdentifier("task-chat-menu")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(mobileTheme.foreground)
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+            Rectangle()
+                .fill(mobileTheme.border)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+        }
+        .background(mobileTheme.canvas.ignoresSafeArea(edges: .top))
+    }
+
     private func taskActions(_ detail: TaskDetailEnvelope) -> some View {
         let allowed = detail.allowedCommands ?? []
         let primary = contextualPrimaryAction(detail, allowed: allowed)

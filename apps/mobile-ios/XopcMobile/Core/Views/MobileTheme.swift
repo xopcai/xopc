@@ -31,6 +31,7 @@ struct MobileTheme: Sendable {
     let grouped: Color
     let input: Color
     let active: Color
+    let border: Color
     let accentSoft: Color
     let danger: Color
     let dangerSoft: Color
@@ -66,6 +67,7 @@ struct MobileTheme: Sendable {
         grouped = Self.color(values.grouped)
         input = Self.color(values.input)
         active = Self.color(values.active)
+        border = Self.color(values.border)
         accentSoft = Self.color(values.accentSoft)
         danger = Self.color(values.danger)
         dangerSoft = Self.color(dark ? GeneratedDesignTokens.dangerSoftDark : GeneratedDesignTokens.dangerSoftLight)

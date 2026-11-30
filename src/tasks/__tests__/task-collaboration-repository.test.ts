@@ -59,6 +59,86 @@ describe('TaskCollaborationRepository', () => {
     expect(submitAndConfirm).toHaveBeenCalledTimes(exhausted ? 1 : 20);
   });
 
+  it('stops non-retryable failures on attempt 1 and caps non-rate-limit errors at 3 attempts', async () => {
+    const owner = createConversation({ agentId: 'main' });
+    const task = new TaskRepository().create({ title: 'Research', objective: 'Research options' });
+    getSqliteDatabase().prepare(`INSERT INTO task_origin_links
+      (task_id, conversation_id, created_at) VALUES (?, ?, ?)`).run(task.id, owner.key, Date.now());
+    const board = new TaskCollaborationRepository();
+    const nonRetryable = board.append({ taskId: task.id, authorKind: 'worker_agent', authorId: 'worker',
+      kind: 'failure', body: 'Citation error', idempotencyKey: 'failure-non-retryable' });
+    const submitNonRetryable = vi.fn(async () => {
+      throw new Error('Historical source citations could not be verified');
+    });
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm: submitNonRetryable });
+    expect(getSqliteDatabase().prepare('SELECT status, failure_count FROM task_main_update_deliveries WHERE entry_id = ?')
+      .get(nonRetryable.id)).toEqual({ status: 'failed', failure_count: 1 });
+    expect(submitNonRetryable).toHaveBeenCalledTimes(1);
+
+    const task2 = new TaskRepository().create({ title: 'Research 2', objective: 'Research options 2' });
+    getSqliteDatabase().prepare(`INSERT INTO task_origin_links
+      (task_id, conversation_id, created_at) VALUES (?, ?, ?)`).run(task2.id, owner.key, Date.now());
+    const transient = board.append({ taskId: task2.id, authorKind: 'worker_agent', authorId: 'worker',
+      kind: 'failure', body: 'Transient error', idempotencyKey: 'failure-transient' });
+    const submitTransient = vi.fn(async () => { throw new Error('Network failed'); });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      getSqliteDatabase().prepare('UPDATE task_main_update_deliveries SET updated_at = 0').run();
+      await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm: submitTransient });
+    }
+    expect(getSqliteDatabase().prepare('SELECT status, failure_count FROM task_main_update_deliveries WHERE entry_id = ?')
+      .get(transient.id)).toEqual({ status: 'failed', failure_count: 3 });
+    expect(submitTransient).toHaveBeenCalledTimes(3);
+  });
+
+  it('suppresses superseded and repeated unanswered failures until the owner responds, and defers worker questions while the run lease is active', async () => {
+    const owner = createConversation({ agentId: 'main' });
+    const task = new TaskRepository().create({ title: 'Phone Guide', objective: 'Research phones' });
+    getSqliteDatabase().prepare(`INSERT INTO task_origin_links
+      (task_id, conversation_id, created_at) VALUES (?, ?, ?)`).run(task.id, owner.key, Date.now());
+    const board = new TaskCollaborationRepository();
+    const run = new TaskRunRepository().create({
+      taskId: task.id, executorKind: 'agent', executorRef: { agentId: 'worker' },
+      trigger: { kind: 'test' }, correlationId: 'c1', idempotencyKey: 'run-lease-test', contractVersion: 1,
+    });
+    // Worker holds an active lease while its turn is still running -> question must wait until lease release.
+    getSqliteDatabase().prepare("UPDATE task_runs SET status = 'waiting', lease_owner = 'worker-1' WHERE run_id = ?").run(run.id);
+    const question = board.append({ taskId: task.id, taskRunId: run.id, authorKind: 'worker_agent', authorId: 'worker',
+      kind: 'question', body: 'Need confirmation?', idempotencyKey: 'q-while-leased' });
+    const submitAndConfirm = vi.fn(async () => true);
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).not.toHaveBeenCalled();
+
+    // Once the worker turn finishes and releases the lease, the question is delivered once.
+    getSqliteDatabase().prepare('UPDATE task_runs SET lease_owner = NULL WHERE run_id = ?').run(run.id);
+    getSqliteDatabase().prepare('UPDATE task_main_update_deliveries SET updated_at = 0 WHERE entry_id = ?').run(question.id);
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).toHaveBeenCalledTimes(1);
+
+    // Two failures queued together -> older is superseded, only the latest notifies once.
+    board.append({ taskId: task.id, authorKind: 'system', authorId: 'task-run',
+      kind: 'failure', body: 'First failure', idempotencyKey: 'fail-1' });
+    board.append({ taskId: task.id, authorKind: 'system', authorId: 'task-run',
+      kind: 'failure', body: 'Second failure', idempotencyKey: 'fail-2' });
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).toHaveBeenCalledTimes(2);
+    expect(submitAndConfirm.mock.calls[1]?.[0].content).toContain('Second failure');
+
+    // Another failure without any intervening user/main_agent direction -> suppressed silently.
+    board.append({ taskId: task.id, authorKind: 'system', authorId: 'task-run',
+      kind: 'failure', body: 'Third failure burst', idempotencyKey: 'fail-3' });
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).toHaveBeenCalledTimes(2);
+
+    // After owner sends a new instruction, a subsequent failure notifies again once.
+    board.append({ taskId: task.id, authorKind: 'main_agent', authorId: owner.key,
+      kind: 'instruction', body: 'Retry with updated source', idempotencyKey: 'inst-retry' });
+    board.append({ taskId: task.id, authorKind: 'system', authorId: 'task-run',
+      kind: 'failure', body: 'Fourth failure after retry', idempotencyKey: 'fail-4' });
+    await new TaskMainUpdateDelivery().drain({ isAvailable: () => true, decide: vi.fn(), submitAndConfirm });
+    expect(submitAndConfirm).toHaveBeenCalledTimes(3);
+    expect(submitAndConfirm.mock.calls[2]?.[0].content).toContain('Fourth failure after retry');
+  });
+
   it('persists rate limit backoff across dispatches and resumes when due', async () => {
     vi.useFakeTimers();
     const owner = createConversation({ agentId: 'main' });

@@ -150,7 +150,7 @@ internal fun PersonalChatActivityBar(
       modifier = modifier
         .widthIn(max = 240.dp)
         .clip(CircleShape)
-        .background(if (attention > 0) attentionColors.fill else LocalChatColors.current.card)
+        .background(if (attention > 0) attentionColors.fill else MaterialTheme.colorScheme.surface)
         .then(if (attention > 0) Modifier.clickable(onClick = onOpenAttention) else Modifier)
         .padding(horizontal = 14.dp, vertical = 4.dp),
     ) {

@@ -137,7 +137,7 @@ private struct PersonalWorkPillFill: View {
 
     var body: some View {
         ZStack {
-            Capsule().fill(mobileTheme.card)
+            Capsule().fill(mobileTheme.panel)
             Capsule()
                 .fill(mobileTheme.accentSoft)
                 .opacity(highlighted ? 0.9 : 0)
@@ -219,7 +219,7 @@ struct PersonalChatActivityBar: View {
                     .foregroundStyle(mobileTheme.foreground)
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .frame(maxWidth: 240)
-                    .background(mobileTheme.card, in: Capsule())
+                    .background(mobileTheme.panel, in: Capsule())
             }
         }
         .onChange(of: working.map(\.id)) { _, _ in

@@ -13,7 +13,7 @@ const schema = Type.Object({
   finalText: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 16_000,
-    description: 'Exact user-facing chat deliverable when the task delivers an answer in chat.',
+    description: 'User-facing chat summary/deliverable. Keep to 1–2 concise sentences (50–100 Chinese chars) stating only the core conclusion and any material limitation when delivering alongside report/document artifacts; expand only for text-only answers or explicit full-text requests.',
   })),
   finalArtifactIds: Type.Optional(Type.Array(Type.String({ minLength: 1 }), {
     maxItems: 50,

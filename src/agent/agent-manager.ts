@@ -575,8 +575,9 @@ export class AgentManager implements AgentInstanceGateway {
     userMessage: AgentMessage,
     conversationId: string,
     turnId: string,
+    options?: { disableDeepRecall?: boolean },
   ): Promise<ExecutionContextPlan> {
-    return this.executionContext.prepare(userMessage, conversationId, turnId);
+    return this.executionContext.prepare(userMessage, conversationId, turnId, options);
   }
 
   /** Recover previously committed learning intent before an interactive turn starts. */
