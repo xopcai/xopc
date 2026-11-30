@@ -227,31 +227,6 @@ struct FloatingTabBar: View {
     }
 }
 
-extension View {
-    func mobileBottomEdgeFade(height: CGFloat = 24, active: Bool = true) -> some View {
-        mask {
-            if active {
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black.opacity(0.72), location: 0.45),
-                            .init(color: .black.opacity(0.16), location: 0.85),
-                            .init(color: .clear, location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: height)
-                }
-            } else {
-                Color.black
-            }
-        }
-    }
-}
-
 struct InAppMessageBannerView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

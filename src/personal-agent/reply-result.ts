@@ -16,9 +16,9 @@ import { sanitizePersonalResultFileLinks } from './result-file-links.js';
 const log = createLogger('PersonalReplyComposer');
 
 /** Plain prose above this length is packaged into a standalone HTML report page. */
-export const INLINE_REPORT_LIMIT = 1200;
+export const INLINE_REPORT_LIMIT = 450;
 /** Structured multi-section or tabular reports above this length are also packaged. */
-export const STRUCTURED_REPORT_LIMIT = 750;
+export const STRUCTURED_REPORT_LIMIT = 280;
 
 const EXTERNAL_ASSET_RE = /<(?:script|link)\b[^>]+(?:src|href)\s*=\s*["']https?:\/\//i;
 const LOCAL_FILE_URL_RE = /\b(?:file:\/\/|media:\/\/|xopc:\/\/workspace\/file)/i;
@@ -40,7 +40,7 @@ export function isLongPersonalReport(report: string): boolean {
   if (charCount > INLINE_REPORT_LIMIT) return true;
   if (charCount <= STRUCTURED_REPORT_LIMIT) return false;
   const headingCount = (report.match(/^#{2,6}\s+\S/gm) ?? []).length;
-  return headingCount >= 3 || MARKDOWN_TABLE_RE.test(report);
+  return headingCount >= 2 || MARKDOWN_TABLE_RE.test(report);
 }
 
 function isHtmlDeliverable(item: TurnOutcomeDeliverable): boolean {

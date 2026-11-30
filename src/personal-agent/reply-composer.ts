@@ -274,10 +274,10 @@ function extractLeadingSummaryParagraph(report: string): string | undefined {
     const plain = stripInlineMarkdown(paragraph.join(' ')).replace(/\s+/g, ' ').trim();
     if (plain) {
       const chars = Array.from(plain);
-      if (chars.length <= 160) return plain;
-      const sliced = chars.slice(0, 160).join('');
+      if (chars.length <= 110) return plain;
+      const sliced = chars.slice(0, 110).join('');
       const cut = Math.max(sliced.lastIndexOf('。'), sliced.lastIndexOf('. '), sliced.lastIndexOf('；'));
-      return (cut >= 40 ? sliced.slice(0, cut + 1) : `${sliced.trimEnd()}…`).trim();
+      return (cut >= 32 ? sliced.slice(0, cut + 1) : `${sliced.trimEnd()}…`).trim();
     }
   }
   return undefined;
@@ -306,8 +306,8 @@ function fallbackReply(packet: PersonalReplyPacket, result: PersonalReplyResult 
   const pointer = result.displayTitle
     ? zh
       ? (hasLimitation
-        ? `完整结果与限制已整理为《${result.displayTitle}》，可在下方网页查看。`
-        : `完整内容已整理为《${result.displayTitle}》，可在下方网页查看。`)
+        ? `完整结果与限制见下方《${result.displayTitle}》。`
+        : `详细内容见下方《${result.displayTitle}》。`)
       : (hasLimitation
         ? `See "${result.displayTitle}" below for the full result and limitations.`
         : `See "${result.displayTitle}" below for the full report.`)

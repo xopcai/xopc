@@ -253,7 +253,7 @@ describe('personal delivery benchmark v1', () => {
     await new PersonalReplyComposer(async () => { throw new Error('Fixed format failure'); }).drain(vi.fn());
     const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
     expect(text.length).toBeLessThan(100);
-    expect(text).toContain('完整内容已整理为');
+    expect(text).toContain('详细内容见下方');
     expect(text).not.toContain('完整报告内容');
   });
 });

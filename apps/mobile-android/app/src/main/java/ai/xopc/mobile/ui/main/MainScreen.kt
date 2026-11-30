@@ -2104,14 +2104,21 @@ internal fun MainContent(
             }
           }
           if (showBottomTabBar) {
-            Spacer(Modifier.height(FLOATING_TAB_BAR_COMPOSER_GAP))
+            Spacer(
+              Modifier
+                .fillMaxWidth()
+                .height(FLOATING_TAB_BAR_COMPOSER_GAP)
+                .background(MaterialTheme.colorScheme.background),
+            )
             floatingTabBarSlot()
           } else {
             Spacer(Modifier.fillMaxWidth().navigationBarsPadding().testTag("bottom-content-mask"))
           }
       } else if (showBottomTabBar) {
         Column(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           if (showMusicMini && !showOverview) {
@@ -4340,7 +4347,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
           }
         }
       } else LazyColumn(modifier = Modifier.weight(1f).testTag("assistant-message-list")
-        .floatingTabBottomEdgeFade(enabled = bottomChromeHeight > 0.dp, bottomClearance = bottomChromeHeight)
         .nestedScroll(messageScrollDirection),
         state = messageListState,
         contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
@@ -6094,7 +6100,7 @@ private fun ConversationsScreen(
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
     androidx.compose.foundation.pager.HorizontalPager(
       state = modePager,
-      modifier = Modifier.fillMaxWidth().weight(1f).floatingTabBottomEdgeFade(enabled = onOpenSidebar != null).testTag("sessions-mode-pager"),
+      modifier = Modifier.fillMaxWidth().weight(1f).testTag("sessions-mode-pager"),
       key = { historyModes[it].value },
       userScrollEnabled = false,
       flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(modePager, snapPositionalThreshold = 0.33f),

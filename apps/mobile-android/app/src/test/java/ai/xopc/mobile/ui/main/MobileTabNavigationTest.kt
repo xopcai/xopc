@@ -455,8 +455,9 @@ class MobileTabNavigationTest {
 
     val tabBar = File(uiMainDir, "FloatingTabBar.kt").readText()
     assertTrue("FloatingTabBar must sit flush at bottom navigation inset", tabBar.contains("FLOATING_TAB_BAR_BOTTOM_MARGIN: Dp = 0.dp"))
-    assertFalse("FloatingTabBar host must stay transparent without a solid color block", tabBar.contains(".background(scheme.background)"))
-    assertTrue("FloatingTabBar must define floatingTabBottomEdgeFade for soft scroll fade-out", tabBar.contains("fun Modifier.floatingTabBottomEdgeFade("))
+    assertTrue("FloatingTabBar host must paint opaque background to prevent scroll bleed-through", tabBar.contains(".background(scheme.background)"))
+    assertFalse("FloatingTabBar must not apply a bottom edge fade gradient", tabBar.contains("floatingTabBottomEdgeFade"))
+    assertFalse("FloatingTabBar must not draw a vertical gradient fade", tabBar.contains("Brush.verticalGradient"))
     assertFalse("MainScreen must mount non-chat FloatingTabBar in Scaffold bottomBar rather than overlays", mainScreen.contains("if (showBottomTabBar && !showBottomChrome)"))
     for (tabTag in listOf(
       "floating-tab-ada",
