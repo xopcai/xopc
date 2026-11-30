@@ -62,6 +62,7 @@ export class ExecutionContextCoordinator {
     userMessage: AgentMessage,
     conversationId: string,
     turnId: string,
+    options?: { disableDeepRecall?: boolean },
   ): Promise<ExecutionContextPlan> {
     const empty = (): ExecutionContextPlan => ({
       traceId: '',
@@ -74,6 +75,10 @@ export class ExecutionContextCoordinator {
     if (!config || !config.userContext.contextPlanning.enabled
       || (!access.userModel && !access.knowledge)) { this.forgetSession(conversationId); return empty(); }
 
+    const hiddenFromClient = Boolean(
+      (userMessage as { metadata?: { hiddenFromClient?: unknown } }).metadata?.hiddenFromClient === true,
+    );
+    const disableDeepRecall = Boolean(options?.disableDeepRecall) || hiddenFromClient;
     const query = stripRuntimeContextFromUserMessage(extractAgentUserPlainText(userMessage));
     const agentId = extractProfileAgentId(conversationId);
     const workspaceId = this.options.getWorkspaceIdForSession(conversationId);
@@ -82,7 +87,9 @@ export class ExecutionContextCoordinator {
     const recent = forgottenHistoryEntries(scope, query).has(`${conversationId}:*`) ? []
       : projectUnadmittedForgottenFields(this.queriesBySession.get(conversationId) ?? [], scope, query);
     const task = assembleTaskContext(conversationId, query.length < 60 ? [...recent, query].join('\n') : query);
-    this.queriesBySession.set(conversationId, [...recent, query.slice(0, 1000)].slice(-2));
+    if (!disableDeepRecall) {
+      this.queriesBySession.set(conversationId, [...recent, query.slice(0, 1000)].slice(-2));
+    }
     const maxKnowledge = Math.min(config.userContext.contextPlanning.maxKnowledge, task.allocation.maxResults);
     let context = buildExecutionContext({
       query: task.retrievalQuery,
@@ -96,7 +103,7 @@ export class ExecutionContextCoordinator {
       includeKnowledge: access.knowledge,
       knowledgePolicy: access.knowledgePolicy,
     });
-    if (this.options.getSessionStore && this.options.planRecallQueries) {
+    if (!disableDeepRecall && this.options.getSessionStore && this.options.planRecallQueries) {
       context = await deepenExecutionContext({ config, context, request: {
         query, agentId, workspaceId, projectId, conversationId,
         maxAssertions: Math.min(config.userContext.contextPlanning.maxAssertions, task.allocation.maxResults),

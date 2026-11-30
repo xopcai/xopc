@@ -371,20 +371,6 @@ private fun AssistantWelcome(viewportHeight: androidx.compose.ui.unit.Dp,
       fontWeight = FontWeight.Medium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     if (personalName != null) Text(stringResource(R.string.personal_chat_invitation),
       color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-    if (personalName == null && showQuickSetup) {
-      DraftQuickSetupChips(
-        agentAvatar = agentAvatar,
-        agentAvatarRef = agentAvatarRef,
-        agentId = agentId,
-        agentName = agentName.ifBlank { agentId },
-        modelLabel = modelLabel,
-        projectTitle = projectTitle,
-        isZh = isZh,
-        onSelectAgent = onSelectAgent,
-        onSelectModel = onSelectModel,
-        onSelectProject = onSelectProject,
-      )
-    }
     if (recommendation != null) {
       Card(onClick = { onChoose(recommendation.prompt) },
         modifier = Modifier.fillMaxWidth().testTag("assistant-welcome-recommendation")) {
@@ -1658,6 +1644,7 @@ internal fun MainContent(
   }
   var assistantActionsOpen by remember(activeTab, topRoute?.routeKey, conversationId) { mutableStateOf(false) }
   var agentPickerOpen by remember(gatewayId, activeTab, topRoute?.routeKey, conversationId) { mutableStateOf(false) }
+  var contextOpenModeRequest by remember(gatewayId, activeTab, topRoute?.routeKey, conversationId) { mutableStateOf<String?>(null) }
   var assistantComposerValue by remember(conversationId) {
     mutableStateOf(TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length)))
   }
@@ -2012,7 +1999,12 @@ internal fun MainContent(
     onCloseKeyboard = closeKeyboard,
     onOpenSidebar = openSidebar,
     bottomBar = {
-      if (showBottomChrome) Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+      if (showBottomChrome) Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(MaterialTheme.colorScheme.background)
+          .padding(top = 4.dp),
+      ) {
           if (conversationId != null) ChatConnectionNotice(
             activeChatConnection.realtimeStatus, activeChatConnection.realtimeNoticeStage,
             activeChatConnection.chatSyncError, onRetryChatNetwork)
@@ -2020,9 +2012,6 @@ internal fun MainContent(
             Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp))
           if (conversationId != null) ConversationMcpAction(conversationId,
             activeChatConnection.sending || activeChatConnection.activeRunId != null, onCapabilityPanel)
-          if (topRoute is MobileRoute.TaskChat) TaskDetailsTip(
-            onOpen = { closeKeyboard(); taskDetailsOpen = true },
-            modifier = Modifier.align(Alignment.Start).padding(start = 16.dp))
           val activeClarification = activeChatConnection.clarification
           val activeSecretRequest = activeChatConnection.activeSecretRequest
           if (activeClarification != null) {
@@ -2042,66 +2031,210 @@ internal fun MainContent(
               onClearError = onClearSecretRequestError,
               modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
             )
-          } else MainBottomSurface("assistant-bottom-surface", assistantActionsOpen) {
-            AssistantComposer(activeChatConnection, assistantComposerValue, { value ->
-              inputVoiceNotice.clear()
-              onDismissComposerErrors(gatewayId, conversationId)
-              assistantComposerValue = value
-              onDraftChange(value.text)
-            }, assistantComposerFocus, assistantActionsOpen, { assistantActionsOpen = it },
-              onRemoveDraftRef, onRemoveDraftAttachment, onPreviewDraftImage, onPreviewDraftFile,
-              { conversationId?.let(onSendMessage) }, onStopRun,
-              inputVoiceMode, inputVoiceHeld, inputVoiceBusy, inputVoice.phase, inputVoiceError,
-              inputVoiceDestination, inputVoiceElapsed,
-              ::toggleInputVoice, onVoiceStart = ::startInputVoice, onVoiceMove = { dx, dy ->
-                inputVoiceDestination = voiceRecordingDestination(dx, dy, inputVoiceDestination)
-              }, onVoiceFinish = ::finishInputVoice, onVoiceCancel = {
-                inputVoice.cancel(); inputVoiceNotice.clear(); inputVoiceHeld = false
-              }, onVoiceRetry = { deliverInputVoice(inputVoiceRetryDestination) },
-              onDismissVoiceError = inputVoiceNotice::clear,
-              onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
-              onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
-              onLoadComposerPalette = onLoadComposerPalette)
-            val panelMotionAllowed = rememberMotionAllowed()
-            AnimatedVisibility(visible = assistantActionsOpen,
-              enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
-              exit = xopcExpandPanelExit(panelMotionAllowed, Alignment.Bottom), label = "assistant-actions") {
-              val showingPersonalVoiceHeader = activeChatConnection.personal.agent?.let {
-                it.state == "ready" && it.conversationId == activeChatConnection.selectedConversationId
-              } == true
-              AssistantActionPanel(
-                canSwitchAgent = topRoute !is MobileRoute.AutomationSetupChat &&
-                  topRoute !is MobileRoute.TaskChat && !isAdaRoot,
-                onOpenAgentPicker = {
-                  assistantActionsOpen = false
-                  agentPickerOpen = true
-                },
-                showsVoiceCall = !showingPersonalVoiceHeader &&
-                  topRoute !is MobileRoute.AutomationSetupChat && topRoute !is MobileRoute.TaskChat,
-                canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
-                  !activeChatConnection.creatingConversation &&
-                  activeChatConnection.selectedConversationId != null && !activeChatConnection.sending,
-                onStartVoiceCall = {
-                  assistantActionsOpen = false
-                  closeKeyboard()
-                  requestVoice("auto")
-                },
-                canRecord = !inputVoiceBusy && !inputVoiceMode && inputVoice.phase == "idle" && !activeChatConnection.sending,
-                canReference = !activeChatConnection.sending && activeChatConnection.pendingInput == null,
-                canPick = !activeChatConnection.sending && !activeChatConnection.attachmentLoading &&
-                  activeChatConnection.pendingInput == null && activeChatConnection.draftAttachments.size < 10,
-                onPick = { kind ->
-                  assistantActionsOpen = false
-                  onPickDraftAttachment(kind)
-                }, onVoiceAction = {
-                  assistantActionsOpen = false
-                  toggleInputVoice()
-                }, onOpenReference = { kind ->
-                  assistantActionsOpen = false
-                  assistantReferenceQuery = ""
-                  assistantReferenceKind = kind
-                })
-            }
+          } else {
+            val dockLocaleIsZh = LocalConfiguration.current.locales[0]?.language == "zh"
+            val isTaskChatBottom = topRoute is MobileRoute.TaskChat
+            val isAutomationBottom = topRoute is MobileRoute.AutomationSetupChat || activeChatConnection.automationConfigurationChat
+            val isPersonalBottom = activeChatConnection.personal.agent?.let {
+              it.state == "ready" && it.conversationId == activeChatConnection.selectedConversationId
+            } == true
+            val bottomContextStrip = if (!isPersonalBottom && !isTaskChatBottom && !isAutomationBottom) {
+              chatContextStrip(activeChatConnection.context, activeChatConnection.projectWelcome?.projectName, isZh = dockLocaleIsZh)
+            } else null
+            val bottomSelectedSummary = activeChatConnection.conversationSummary(activeChatConnection.selectedConversationId)
+            val showsDraftCollar = !isPersonalBottom && !isTaskChatBottom && !isAutomationBottom &&
+              bottomContextStrip == null &&
+              (bottomSelectedSummary?.isLocalDraft == true) &&
+              activeChatConnection.messages.isEmpty()
+            val bottomDesktopTarget = activeChatConnection.desktopChatTarget
+            val desktopTargetNeedsAttention = bottomDesktopTarget?.state in setOf("offline", "authorization_required", "reselect")
+            val activeTaskRecord = if (isTaskChatBottom) {
+              activeChatConnection.progress.detailTask?.takeIf { it.id == activeChatConnection.taskConversationTaskId }
+            } else null
+            val activeTaskPhaseLower = activeTaskRecord?.phase?.trim()?.lowercase().orEmpty()
+            val taskChatNeedsAttention = activeTaskPhaseLower in setOf("review", "failed", "blocked", "needsuser", "needs_user", "waiting_for_user")
+            val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || bottomDesktopTarget != null || showsDraftCollar
+            val hasAttentionContext = bottomContextStrip?.needsAttention == true || desktopTargetNeedsAttention || taskChatNeedsAttention
+            val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
+            ChatComposerContextDock(
+              showsCollar = showCollar,
+              chips = {
+                if (isTaskChatBottom) {
+                  TaskDetailsTip(
+                    onOpen = { closeKeyboard(); taskDetailsOpen = true },
+                    phase = activeTaskRecord?.phase ?: activeChatConnection.context?.task?.phase,
+                  )
+                  val taskProjectName = activeChatConnection.context?.project?.title?.takeIf(String::isNotBlank)
+                    ?: activeChatConnection.progress.projects.firstOrNull { it.id == activeTaskRecord?.projectId }?.name?.takeIf(String::isNotBlank)
+                  if (!taskProjectName.isNullOrBlank()) {
+                    Surface(
+                      shape = CircleShape,
+                      color = MaterialTheme.colorScheme.surface,
+                      modifier = Modifier.heightIn(min = 32.dp),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                        Icon(
+                          painter = painterResource(R.drawable.action_folder),
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                          text = taskProjectName,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = MaterialTheme.colorScheme.onSurface,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
+                  }
+                } else {
+                  if (bottomContextStrip != null) {
+                    ChatContextStripBar(model = bottomContextStrip, onClick = {
+                      closeKeyboard()
+                      contextOpenModeRequest = "context"
+                    })
+                  } else if (showsDraftCollar) {
+                    val draftAgentId = activeChatConnection.selectedAgentId.ifBlank {
+                      bottomSelectedSummary.agentId.orEmpty().ifBlank { activeChatConnection.defaultAgentId }
+                    }
+                    val draftAgent = activeChatConnection.agents.firstOrNull { it.id == draftAgentId }
+                    val draftAgentName = draftAgent?.let { agentDisplayName(it) }
+                      ?: draftAgentId.ifBlank { if (dockLocaleIsZh) "主助理" else "Main" }
+                    DraftQuickSetupChips(
+                      agentAvatar = activeChatConnection.agentAvatars[draftAgentId],
+                      agentAvatarRef = draftAgent?.avatar.orEmpty(),
+                      agentId = draftAgentId,
+                      agentName = draftAgentName,
+                      modelLabel = null,
+                      projectTitle = activeChatConnection.projectWelcome?.projectName,
+                      isZh = dockLocaleIsZh,
+                      onSelectAgent = { closeKeyboard(); agentPickerOpen = true },
+                      onSelectModel = {},
+                      onSelectProject = { closeKeyboard(); contextOpenModeRequest = "project" },
+                    )
+                  }
+                }
+                bottomDesktopTarget?.let { target ->
+                  val label = stringResource(R.string.device_execution_target, target.name)
+                  val status = when (target.state) {
+                    "offline" -> stringResource(R.string.device_execution_offline)
+                    "authorization_required" -> stringResource(R.string.device_execution_authorization)
+                    "reselect" -> stringResource(R.string.device_execution_reselect)
+                    else -> ""
+                  }
+                  val needsAttention = status.isNotBlank()
+                  val attentionColors = LocalAttentionColors.current
+                  val text = if (status.isBlank()) label else "$label · $status"
+                  if (target.reselectEndpointId != null) {
+                    Surface(
+                      onClick = onReselectConnectedComputer,
+                      enabled = !activeChatConnection.sending && activeChatConnection.activeRunId == null,
+                      shape = CircleShape,
+                      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
+                      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
+                    ) {
+                      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                          text,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = if (needsAttention) attentionColors.foreground else LocalChatColors.current.action,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
+                  } else {
+                    Surface(
+                      shape = CircleShape,
+                      color = if (needsAttention) attentionColors.fill else MaterialTheme.colorScheme.surface,
+                      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
+                    ) {
+                      Box(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                          text,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.Medium,
+                          color = if (needsAttention) attentionColors.foreground else MaterialTheme.colorScheme.onSurface,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
+                  }
+                }
+              },
+              composer = {
+                MainBottomSurface("assistant-bottom-surface", assistantActionsOpen, embeddedInDock = showCollar) {
+                  AssistantComposer(activeChatConnection, assistantComposerValue, { value ->
+                    inputVoiceNotice.clear()
+                    onDismissComposerErrors(gatewayId, conversationId)
+                    assistantComposerValue = value
+                    onDraftChange(value.text)
+                  }, assistantComposerFocus, assistantActionsOpen, { assistantActionsOpen = it },
+                    onRemoveDraftRef, onRemoveDraftAttachment, onPreviewDraftImage, onPreviewDraftFile,
+                    { conversationId?.let(onSendMessage) }, onStopRun,
+                    inputVoiceMode, inputVoiceHeld, inputVoiceBusy, inputVoice.phase, inputVoiceError,
+                    inputVoiceDestination, inputVoiceElapsed,
+                    ::toggleInputVoice, onVoiceStart = ::startInputVoice, onVoiceMove = { dx, dy ->
+                      inputVoiceDestination = voiceRecordingDestination(dx, dy, inputVoiceDestination)
+                    }, onVoiceFinish = ::finishInputVoice, onVoiceCancel = {
+                      inputVoice.cancel(); inputVoiceNotice.clear(); inputVoiceHeld = false
+                    }, onVoiceRetry = { deliverInputVoice(inputVoiceRetryDestination) },
+                    onDismissVoiceError = inputVoiceNotice::clear,
+                    onDismissError = { onDismissComposerErrors(gatewayId, conversationId) },
+                    onObserveSuggestion = onObserveSuggestion, onAcceptSuggestion = onAcceptSuggestion,
+                    onLoadComposerPalette = onLoadComposerPalette)
+                  val panelMotionAllowed = rememberMotionAllowed()
+                  AnimatedVisibility(visible = assistantActionsOpen,
+                    enter = xopcExpandPanelEnter(panelMotionAllowed, Alignment.Bottom),
+                    exit = xopcExpandPanelExit(panelMotionAllowed, Alignment.Bottom), label = "assistant-actions") {
+                    val showingPersonalVoiceHeader = activeChatConnection.personal.agent?.let {
+                      it.state == "ready" && it.conversationId == activeChatConnection.selectedConversationId
+                    } == true
+                    AssistantActionPanel(
+                      canSwitchAgent = topRoute !is MobileRoute.AutomationSetupChat &&
+                        topRoute !is MobileRoute.TaskChat && !isAdaRoot,
+                      onOpenAgentPicker = {
+                        assistantActionsOpen = false
+                        agentPickerOpen = true
+                      },
+                      showsVoiceCall = !showingPersonalVoiceHeader &&
+                        topRoute !is MobileRoute.AutomationSetupChat && topRoute !is MobileRoute.TaskChat,
+                      canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
+                        !activeChatConnection.creatingConversation &&
+                        activeChatConnection.selectedConversationId != null && !activeChatConnection.sending,
+                      onStartVoiceCall = {
+                        assistantActionsOpen = false
+                        closeKeyboard()
+                        requestVoice("auto")
+                      },
+                      canRecord = !inputVoiceBusy && !inputVoiceMode && inputVoice.phase == "idle" && !activeChatConnection.sending,
+                      canReference = !activeChatConnection.sending && activeChatConnection.pendingInput == null,
+                      canPick = !activeChatConnection.sending && !activeChatConnection.attachmentLoading &&
+                        activeChatConnection.pendingInput == null && activeChatConnection.draftAttachments.size < 10,
+                      onPick = { kind ->
+                        assistantActionsOpen = false
+                        onPickDraftAttachment(kind)
+                      }, onVoiceAction = {
+                        assistantActionsOpen = false
+                        toggleInputVoice()
+                      }, onOpenReference = { kind ->
+                        assistantActionsOpen = false
+                        assistantReferenceQuery = ""
+                        assistantReferenceKind = kind
+                      })
+                  }
+                }
+              },
+            )
           }
           if (showBottomTabBar) {
             Spacer(
@@ -2245,6 +2378,8 @@ internal fun MainContent(
                 onReferenceQueryChange = { assistantReferenceQuery = it },
                 agentPickerOpen = agentPickerOpen,
                 onAgentPickerOpenChange = { agentPickerOpen = it },
+                contextOpenModeRequest = contextOpenModeRequest,
+                onContextOpenModeConsumed = { contextOpenModeRequest = null },
                 onActionsOpenChange = { assistantActionsOpen = it },
                 phoneAvailable = phoneUi.summary?.available == true,
                 phoneNeedsUser = phoneUi.summary?.access != "none" && phoneUi.attention,
@@ -3249,9 +3384,9 @@ private fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId
   profile?.gatewayId == gatewayId && selectedConversationId == conversationId
 
 @Composable
-private fun MainBottomSurface(tag: String, expanded: Boolean,
+private fun MainBottomSurface(tag: String, expanded: Boolean, embeddedInDock: Boolean = false,
   content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag(tag)
+  Column(modifier = Modifier.fillMaxWidth().padding(horizontal = if (embeddedInDock) 0.dp else 12.dp).testTag(tag)
     .background(if (expanded) MaterialTheme.colorScheme.surface else Color.Transparent, themedCorners(XopcDesignTokens.RadiusComposer)),
     content = content)
 }
@@ -3768,6 +3903,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   referenceKind: String?, onReferenceKindChange: (String?) -> Unit,
   referenceQuery: String, onReferenceQueryChange: (String) -> Unit,
   agentPickerOpen: Boolean, onAgentPickerOpenChange: (Boolean) -> Unit,
+  contextOpenModeRequest: String? = null, onContextOpenModeConsumed: () -> Unit = {},
   onActionsOpenChange: (Boolean) -> Unit,
   phoneAvailable: Boolean = false, phoneNeedsUser: Boolean = false, onOpenPhone: () -> Unit = {},
   onShareConversation: (String) -> Unit,
@@ -3857,6 +3993,14 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   var contextInitialMode by remember(connection.selectedConversationId) { mutableStateOf("context") }
   var contextInitialKind by remember(connection.selectedConversationId) { mutableStateOf("note") }
   var optionsOpen by remember(connection.selectedConversationId) { mutableStateOf(false) }
+  LaunchedEffect(contextOpenModeRequest) {
+    val requested = contextOpenModeRequest ?: return@LaunchedEffect
+    contextInitialMode = requested
+    contextInitialKind = "note"
+    contextOpen = true
+    onReloadContext()
+    onContextOpenModeConsumed()
+  }
 
   val optimisticSentAtMs = remember(connection.chatSendMessageId) {
     maxOf(System.currentTimeMillis(), connection.messages.mapNotNull { it.timestampMs }.maxOrNull() ?: 0L)
@@ -4675,210 +4819,150 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         isFastEnabled = headerFastEnabled,
         isZh = modelLanguage == "zh",
       )
-      val headerContextStrip = if (personalAgent == null) {
-        chatContextStrip(connection.context, connection.projectWelcome?.projectName, isZh = modelLanguage == "zh")
-      } else null
       if (personalAgent != null) {
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
-          .onSizeChanged { headerHeightPx = it.height }
-          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-          .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Box(Modifier.fillMaxWidth().height(64.dp)) {
-            Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-              if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
-                modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("project-chat-close")) {
-                Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-              }
-              if (onBackFromChat != null) IconButton(onClick = onBackFromChat,
-                modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("session-chat-back")) {
-                Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-              } else IconButton(onClick = onOpenSidebar,
-                modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("chat-header-sidebar")) {
-                Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
-              }
-            }
-            IconButton(onClick = onOpenPersonalOverview,
-              modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(LocalChatColors.current.card, CircleShape).semantics {
-                contentDescription = personalOverviewLabel
-              }.testTag("chat-personal-overview")) {
-              PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, 62.dp,
-                active = !messageSearchOpen)
-            }
-            Row(Modifier.align(Alignment.TopEnd),
-              horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
-              LocalBrowserPreviewOpen.current?.let { openPreview ->
-                IconButton(onClick = openPreview,
-                  modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("chat-header-browser-preview")) {
-                  Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+        Surface(
+          color = canvas,
+          modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+            .onSizeChanged { headerHeightPx = it.height },
+        ) {
+          Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("chat-floating-header"),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Box(Modifier.fillMaxWidth().height(64.dp)) {
+                Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                  if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
+                    modifier = Modifier.testTag("project-chat-close")) {
+                    Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+                  }
+                  if (onBackFromChat != null) IconButton(onClick = onBackFromChat,
+                    modifier = Modifier.testTag("session-chat-back")) {
+                    Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+                  } else IconButton(onClick = onOpenSidebar,
+                    modifier = Modifier.testTag("chat-header-sidebar")) {
+                    Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
+                  }
+                }
+                IconButton(onClick = onOpenPersonalOverview,
+                  modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(MaterialTheme.colorScheme.surface, CircleShape).semantics {
+                    contentDescription = personalOverviewLabel
+                  }.testTag("chat-personal-overview")) {
+                  PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, 62.dp,
+                    active = !messageSearchOpen)
+                }
+                Row(Modifier.align(Alignment.TopEnd),
+                  horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
+                  LocalBrowserPreviewOpen.current?.let { openPreview ->
+                    IconButton(onClick = openPreview,
+                      modifier = Modifier.testTag("chat-header-browser-preview")) {
+                      Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+                    }
+                  }
+                  if (phoneAvailable) IconButton(onClick = onOpenPhone,
+                    modifier = Modifier.testTag("chat-header-phone")) {
+                    Box {
+                      Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
+                      if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape))
+                    }
+                  }
+                  IconButton(onClick = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    onStartVoiceCall()
+                  }, enabled = canStartVoiceCall,
+                    modifier = Modifier.testTag("chat-header-voice-call")) {
+                    Icon(painterResource(R.drawable.action_call),
+                      stringResource(R.string.assistant_action_voice_natural), Modifier.size(22.dp))
+                  }
                 }
               }
-              if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("chat-header-phone")) {
-                Box {
-                  Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
-                  if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape))
-                }
-              }
-              IconButton(onClick = {
-                focusManager.clearFocus()
-                keyboardController?.hide()
-                onStartVoiceCall()
-              }, enabled = canStartVoiceCall,
-                modifier = Modifier.background(LocalChatColors.current.card, CircleShape).testTag("chat-header-voice-call")) {
-                Icon(painterResource(R.drawable.action_call),
-                  stringResource(R.string.assistant_action_voice_natural), Modifier.size(22.dp))
-              }
+              PersonalChatActivityBar(
+                access = personalOverviewAccess,
+                conversationId = personalAgent.conversationId,
+                displayName = personalAgent.displayName,
+                active = !messageSearchOpen && !connection.chatError,
+                pendingAttention = connection.progress.needsUser.size,
+                refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
+                onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
+                onOpenTask = onOpenPersonalTask,
+              )
             }
-          }
-          PersonalChatActivityBar(
-            access = personalOverviewAccess,
-            conversationId = personalAgent.conversationId,
-            displayName = personalAgent.displayName,
-            active = !messageSearchOpen && !connection.chatError,
-            pendingAttention = connection.progress.needsUser.size,
-            refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
-            onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
-            onOpenTask = onOpenPersonalTask,
-          )
-          connection.desktopChatTarget?.let { target ->
-            val label = stringResource(R.string.device_execution_target, target.name)
-            val status = when (target.state) {
-              "offline" -> stringResource(R.string.device_execution_offline)
-              "authorization_required" -> stringResource(R.string.device_execution_authorization)
-              "reselect" -> stringResource(R.string.device_execution_reselect)
-              else -> ""
-            }
-            val text = if (status.isBlank()) label else "$label · $status"
-            if (target.reselectEndpointId != null) TextButton(onClick = onReselectConnectedComputer,
-              enabled = !connection.sending && connection.activeRunId == null,
-              modifier = Modifier.testTag("chat-execution-device")) { Text(text, maxLines = 2) }
-            else Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 2, modifier = Modifier.testTag("chat-execution-device").background(LocalChatColors.current.card, themedCorners(12))
-                .padding(horizontal = 10.dp, vertical = 5.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
           }
         }
       } else {
-        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
-          .onSizeChanged { headerHeightPx = it.height }
-          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-          .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
-          horizontalAlignment = Alignment.Start,
-          verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val resolvedTitle = selected?.title?.takeIf { it.isNotBlank() && !selected.isLocalDraft }
-              ?: sessionTitleOverride?.takeIf { it.isNotBlank() }
-            val headerIdentity = chatHeaderIdentity(
-              conversationTitle = resolvedTitle,
-              isDraft = selected?.isLocalDraft == true || resolvedTitle == null,
-              agentId = headerAgentId,
-              defaultAgentId = connection.defaultAgentId,
-              agentName = headerAgentName,
-              runtimeBadge = headerAgent?.externalRuntimeBadge,
-              modelParts = headerModelParts,
-              isZh = modelLanguage == "zh",
-            )
-            ChatHeaderBar(
-              leading = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                  when {
-                    onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
-                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("project-chat-close")) {
-                      Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                    }
-                    onBackFromChat != null -> IconButton(onClick = onBackFromChat,
-                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("session-chat-back")) {
-                      Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                    }
-                    else -> IconButton(onClick = onOpenSidebar,
-                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-sidebar")) {
-                      Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
-                    }
-                  }
-                }
-              },
-              center = {
-                ChatHeaderIdentityPill(
-                  identity = headerIdentity,
-                  onClick = { optionsOpen = true },
-                )
-              },
-              trailing = {
-                val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
-                if (hasTrailingActions) {
-                  Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    LocalBrowserPreviewOpen.current?.let { openPreview ->
-                      IconButton(onClick = openPreview,
-                        modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-browser-preview")) {
-                        Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+        Surface(
+          color = canvas,
+          modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+            .onSizeChanged { headerHeightPx = it.height },
+        ) {
+          Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("chat-floating-header"),
+              horizontalAlignment = Alignment.Start) {
+              val resolvedTitle = selected?.title?.takeIf { it.isNotBlank() && !selected.isLocalDraft }
+                ?: sessionTitleOverride?.takeIf { it.isNotBlank() }
+              val headerIdentity = chatHeaderIdentity(
+                conversationTitle = resolvedTitle,
+                isDraft = selected?.isLocalDraft == true || resolvedTitle == null,
+                agentId = headerAgentId,
+                defaultAgentId = connection.defaultAgentId,
+                agentName = headerAgentName,
+                runtimeBadge = headerAgent?.externalRuntimeBadge,
+                modelParts = headerModelParts,
+                isZh = modelLanguage == "zh",
+              )
+              ChatHeaderBar(
+                leading = {
+                  Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    when {
+                      onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
+                        modifier = Modifier.size(44.dp).testTag("project-chat-close")) {
+                        Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
                       }
-                    }
-                    if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                      modifier = Modifier.size(44.dp).background(LocalChatColors.current.card, CircleShape).testTag("chat-header-phone")) {
-                      Box {
-                        Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
-                        if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
-                          .background(MaterialTheme.colorScheme.primary, CircleShape))
+                      onBackFromChat != null -> IconButton(onClick = onBackFromChat,
+                        modifier = Modifier.size(44.dp).testTag("session-chat-back")) {
+                        Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+                      }
+                      else -> IconButton(onClick = onOpenSidebar,
+                        modifier = Modifier.size(44.dp).testTag("chat-header-sidebar")) {
+                        Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
                       }
                     }
                   }
-                }
-              },
-            )
-            val desktopTarget = connection.desktopChatTarget
-            if (headerContextStrip != null || desktopTarget != null) {
-              Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                if (headerContextStrip != null) {
-                  ChatContextStripBar(model = headerContextStrip, onClick = {
-                    contextInitialMode = "context"
-                    contextInitialKind = "note"
-                    contextOpen = true
-                    onReloadContext()
-                  })
-                }
-                desktopTarget?.let { target ->
-                  val label = stringResource(R.string.device_execution_target, target.name)
-                  val status = when (target.state) {
-                    "offline" -> stringResource(R.string.device_execution_offline)
-                    "authorization_required" -> stringResource(R.string.device_execution_authorization)
-                    "reselect" -> stringResource(R.string.device_execution_reselect)
-                    else -> ""
-                  }
-                  val text = if (status.isBlank()) label else "$label · $status"
-                  if (target.reselectEndpointId != null) {
-                    Surface(
-                      onClick = onReselectConnectedComputer,
-                      enabled = !connection.sending && connection.activeRunId == null,
-                      shape = CircleShape,
-                      color = LocalChatColors.current.card,
-                      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
-                    ) {
-                      Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
-                        Text(text, style = MaterialTheme.typography.labelMedium, color = LocalChatColors.current.action,
-                          maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                center = {
+                  ChatHeaderIdentityPill(
+                    identity = headerIdentity,
+                    onClick = { optionsOpen = true },
+                  )
+                },
+                trailing = {
+                  val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
+                  if (hasTrailingActions) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
+                      verticalAlignment = Alignment.CenterVertically) {
+                      LocalBrowserPreviewOpen.current?.let { openPreview ->
+                        IconButton(onClick = openPreview,
+                          modifier = Modifier.size(44.dp).testTag("chat-header-browser-preview")) {
+                          Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+                        }
                       }
-                    }
-                  } else {
-                    Surface(
-                      shape = CircleShape,
-                      color = LocalChatColors.current.card,
-                      modifier = Modifier.heightIn(min = 32.dp).testTag("chat-execution-device"),
-                    ) {
-                      Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
-                        Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                          maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      if (phoneAvailable) IconButton(onClick = onOpenPhone,
+                        modifier = Modifier.size(44.dp).testTag("chat-header-phone")) {
+                        Box {
+                          Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
+                          if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape))
+                        }
                       }
                     }
                   }
-                }
-              }
+                },
+              )
             }
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+          }
         }
       }
     }

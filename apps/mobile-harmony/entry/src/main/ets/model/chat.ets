@@ -167,7 +167,7 @@ export interface XopcContextWork {
   delegatedTasks?: XopcContextDelegatedTask[];
   delegatedTaskCount?: number;
 }
-export interface XopcContextSource { id: string; title?: string; unavailable?: boolean; }
+export interface XopcContextSource { kind?: string; id: string; title?: string; unavailable?: boolean; }
 export interface XopcChatEnvironment { kind: string; rootPath: string; available: boolean; branch?: string; headSha?: string; }
 export interface XopcContextSummary { conversationId: string; work: XopcContextWork; sources: XopcContextSource[]; sourcesHasMore: boolean; environment?: XopcChatEnvironment; unavailableSections: string[]; }
 export interface XopcContextResult { summary: XopcContextSummary; }

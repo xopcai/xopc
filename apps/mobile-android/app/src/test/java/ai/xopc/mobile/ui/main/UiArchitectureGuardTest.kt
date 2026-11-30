@@ -229,6 +229,8 @@ class UiArchitectureGuardTest {
     }
 
     val taskChat = File(uiMainDir(), "TaskChatChrome.kt").readText()
-    assertTrue("TaskChatChrome header must remain transparent", !taskChat.contains(".height(64.dp).background(MaterialTheme.colorScheme.background)"))
+    assertTrue("TaskChatChrome header must use an opaque background surface", taskChat.contains("color = MaterialTheme.colorScheme.background"))
+    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    assertTrue("MainScreen must dock chat context chips above the composer", mainScreen.contains("ChatComposerContextDock("))
   }
 }

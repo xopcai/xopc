@@ -12,9 +12,12 @@ import { closeXopcDatabase, openXopcDatabase } from '../../storage/sqlite/connec
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import type { PersonalReplyPacket } from '../reply-composer.js';
 import {
+  hasAvailableReportDeliverable,
+  INLINE_REPORT_LIMIT,
   isLongPersonalReport,
   preparePersonalReplyResult,
   releasePersonalReplyResult,
+  STRUCTURED_REPORT_LIMIT,
 } from '../reply-result.js';
 
 function makePacket(overrides: Partial<PersonalReplyPacket> & { report: string }): PersonalReplyPacket {
@@ -66,23 +69,47 @@ describe('reply-result dual-engine HTML report generation', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('uses strict short-bubble thresholds so brief replies stay inline while long or structured reports become HTML pages', () => {
-    const shortPlain = '这是一段简短结论说明。'.repeat(20); // ~220 chars, no sections/tables
+  it('uses ultra-compact short-bubble thresholds so brief replies stay inline while long or structured reports become HTML pages', () => {
+    expect(INLINE_REPORT_LIMIT).toBe(140);
+    expect(STRUCTURED_REPORT_LIMIT).toBe(100);
+
+    const shortPlain = '这是一段简短结论说明。'.repeat(8); // 88 chars, no sections/tables
     expect(isLongPersonalReport(shortPlain)).toBe(false);
 
     const structured = [
       '# 发布核对',
       '## 指标',
-      '核心指标达标，崩溃率保持在阈值以下。'.repeat(8),
+      '核心指标达标，崩溃率保持在阈值以下。'.repeat(2),
       '## 风险',
-      'Android 离线恢复队列偶发超时，需要继续观察。'.repeat(8),
+      'Android 离线恢复队列偶发超时，需要继续观察。'.repeat(2),
     ].join('\n\n');
-    expect(structured.length).toBeGreaterThan(280);
-    expect(structured.length).toBeLessThan(450);
+    expect(structured.length).toBeGreaterThan(STRUCTURED_REPORT_LIMIT);
+    expect(structured.length).toBeLessThan(INLINE_REPORT_LIMIT);
     expect(isLongPersonalReport(structured)).toBe(true);
 
-    const longPlain = '长文本明细。'.repeat(90); // > 450 chars
+    const longPlain = '长文本明细。'.repeat(30); // 180 chars > 140
     expect(isLongPersonalReport(longPlain)).toBe(true);
+
+    expect(hasAvailableReportDeliverable([{
+      artifactId: 'art-1',
+      title: 'guide.html',
+      kind: 'site',
+      mimeType: 'text/html',
+      availability: 'available',
+      location: 'artifact_store',
+      uri: 'media://outbound/art-1',
+      capabilities: ['preview', 'download'],
+    }])).toBe(true);
+    expect(hasAvailableReportDeliverable([{
+      artifactId: 'img-1',
+      title: 'sunset.png',
+      kind: 'image',
+      mimeType: 'image/png',
+      availability: 'available',
+      location: 'artifact_store',
+      uri: 'media://outbound/img-1',
+      capabilities: ['preview', 'download'],
+    }])).toBe(false);
   });
 
   it('Engine A renders a semantically named self-contained HTML page categorized as site', async () => {

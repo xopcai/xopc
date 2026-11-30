@@ -93,14 +93,10 @@ struct AssistantView<Dock: View>: View {
     @State private var handoffSubmitting = false
     @State private var handoffError: String?
     @State private var timelineHeight: CGFloat = 0
-    @State private var chatTopInset: CGFloat = 0
-    @State private var personalHeaderHeight: CGFloat = 0
-    @State private var ordinaryHeaderHeight: CGFloat = 0
     @State private var positionedTimeline = false
     @State private var timelineConversationID: String?
     @State private var readingHistory = ChatReadingHistory()
     @State private var timelineScrollCommands = ChatTimelineScrollCommands()
-    @State private var stickyMusicHeight: CGFloat = 0
     @State private var followingBottom = true
     @State private var showJumpBottom = false
     @State private var bottomJumpID: UUID?
@@ -229,6 +225,11 @@ struct AssistantView<Dock: View>: View {
         desktopTargetRetry += 1
     }
 
+    private var desktopTargetNeedsAttention: Bool {
+        guard let state = desktopChatTarget?.deviceState else { return false }
+        return state == "offline" || state == "authorization_required" || state == "reselect"
+    }
+
     @ViewBuilder
     private func desktopTargetBadge(_ target: DesktopChatTarget, name: String) -> some View {
         let label = AppLocalization.string("device_execution_target", locale: locale)
@@ -238,6 +239,7 @@ struct AssistantView<Dock: View>: View {
         case "reselect": "device_execution_reselect"
         default: ""
         }
+        let needsAttention = !statusKey.isEmpty
         let suffix = statusKey.isEmpty ? "" : " · " + AppLocalization.string(statusKey, locale: locale)
         let title = label + " · " + name + suffix
         Group {
@@ -246,28 +248,95 @@ struct AssistantView<Dock: View>: View {
                     Label(title, systemImage: "laptopcomputer")
                         .lineLimit(1)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(mobileTheme.action)
-                        .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: 32)
-                        .contentShape(.rect)
+                        .foregroundStyle(needsAttention ? mobileTheme.onAttention : mobileTheme.actionFg)
+                        .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(12), restingBackground: mobileTheme.card))
+                .buttonStyle(MobilePressStyle(
+                    radius: 16,
+                    restingBackground: needsAttention ? mobileTheme.attention : mobileTheme.panel
+                ))
                 .disabled(reselectingDesktop || state.isRunActive || state.isSending)
                 .accessibilityLabel(Text(verbatim: title)).accessibilityIdentifier("chat-execution-device")
             } else {
                 Label(title, systemImage: "laptopcomputer")
                     .lineLimit(1)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .padding(.horizontal, 10).padding(.vertical, 5).frame(minHeight: 32)
-                    .background(mobileTheme.card, in: .rect(cornerRadius: mobileTheme.corner(12)))
+                    .foregroundStyle(needsAttention ? mobileTheme.onAttention : mobileTheme.foreground)
+                    .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: 32)
+                    .background(needsAttention ? mobileTheme.attention : mobileTheme.panel, in: Capsule())
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: title)).accessibilityIdentifier("chat-execution-device")
             }
         }
     }
 
+    private var showsDraftQuickSetup: Bool {
+        showsFloatingHeader && !isPersonalConversation
+            && conversation?.isDraft == true && state.messages.isEmpty
+    }
+
+    private var showsBottomContextCollar: Bool {
+        guard showsFloatingHeader, !isPersonalConversation else { return false }
+        let hasContent = chatContextStrip != nil
+            || desktopChatTarget?.deviceName != nil
+            || showsDraftQuickSetup
+        guard hasContent else { return false }
+        let hasAttention = chatContextStrip?.needsAttention == true || desktopTargetNeedsAttention
+        return !composerFocused || hasAttention
+    }
+
+    @ViewBuilder
+    private var composerContextChips: some View {
+        if let contextStrip = chatContextStrip {
+            ChatContextStripButton(model: contextStrip) {
+                sessionSheetDestination = .context
+                showingSessionActions = true
+            }
+        } else if showsDraftQuickSetup {
+            DraftQuickSetupChips(
+                configuration: configuration,
+                agent: currentAgent,
+                agentName: currentAgentName,
+                modelLabel: currentModelSubtitle,
+                projectTitle: currentProjectTitle,
+                onSelectAgent: { showingAgentPicker = true },
+                onSelectModel: {
+                    sessionSheetDestination = .model
+                    showingSessionActions = true
+                },
+                onSelectProject: {
+                    sessionSheetDestination = .project
+                    showingSessionActions = true
+                }
+            )
+        }
+        if let target = desktopChatTarget, let name = target.deviceName {
+            desktopTargetBadge(target, name: name)
+        }
+    }
+
     private var chatLayout: some View {
-        VStack(spacing: 0) {
+        let showCollar = showsBottomContextCollar
+        return VStack(spacing: 0) {
+            if showsFloatingHeader {
+                VStack(spacing: 0) {
+                    VStack(spacing: isPersonalConversation ? 4 : 6) {
+                        floatingHeader.padding(.horizontal, 12)
+                        if pinsPlayingMusic {
+                            GeneratedMusicDock(playback: music, sticky: true)
+                        }
+                    }
+                    .padding(.top, 4)
+                    .padding(.bottom, isPersonalConversation ? 6 : 8)
+                    .frame(maxWidth: .infinity)
+                    Rectangle()
+                        .fill(mobileTheme.border)
+                        .frame(height: 0.5)
+                        .accessibilityHidden(true)
+                }
+                .background(mobileTheme.canvas.ignoresSafeArea(edges: .top))
+            }
             content
                 .accessibilityHidden(!isActive)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -275,8 +344,6 @@ struct AssistantView<Dock: View>: View {
                 .contentShape(.rect)
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false },
                                      including: composerFocused ? .all : .none)
-                .modifier(ChatScrollEdgeEffect())
-                .ignoresSafeArea(.container, edges: .top)
             VStack(spacing: 0) {
                 if chatConnectionObservation.active, !showingPhone {
                     ChatConnectionNotice(phase: chatConnectionPhase, stage: chatConnectionNoticeStage,
@@ -309,48 +376,23 @@ struct AssistantView<Dock: View>: View {
                             .padding(.bottom, 8)
                             .onAppear { composerFocused = false }
                     } else {
-                        bottomDock(composer).padding(.bottom, bottomComposerSpacing)
+                        ChatComposerContextDock(showsCollar: showCollar) {
+                            composerContextChips
+                        } composer: {
+                            bottomDock(makeComposer(embeddedInDock: showCollar))
+                        }
+                        .padding(.bottom, bottomComposerSpacing)
+                        .animation(MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion), value: showCollar)
                     }
                 }
             }
+            .background(mobileTheme.canvas.ignoresSafeArea(edges: .bottom))
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { chatTopInset = $0 }
-        .overlay(alignment: .top) {
-            mobileTheme.canvas
-                .frame(height: chatTopInset)
-                .offset(y: -chatTopInset)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .overlay(alignment: .top) {
-            if showsFloatingHeader {
-                VStack(spacing: isPersonalConversation ? 4 : 6) {
-                    floatingHeader.padding(.horizontal, 12)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            if isPersonalConversation {
-                                personalHeaderHeight = height
-                            } else {
-                                ordinaryHeaderHeight = height
-                            }
-                        }
-                    if pinsPlayingMusic {
-                        GeneratedMusicDock(playback: music, sticky: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stickyMusicHeight = $0 }
-                    }
-                }
-                .padding(.top, 8)
-                .padding(.bottom, isPersonalConversation ? 6 : 8)
-                .frame(maxWidth: .infinity)
-            }
-        }
     }
 
     private var chatHeaderClearance: CGFloat {
-        let measuredHeight = isPersonalConversation ? personalHeaderHeight : ordinaryHeaderHeight
-        let headerHeight = showsFloatingHeader && measuredHeight > 0
-            ? measuredHeight + (isPersonalConversation ? 14 : 16) : (isPersonalConversation ? 114 : 66)
-        return chatTopInset + headerHeight + (pinsPlayingMusic ? stickyMusicHeight + (isPersonalConversation ? 4 : 6) : 0)
+        0
     }
 
     private var pinsPlayingMusic: Bool {
@@ -1558,23 +1600,6 @@ struct AssistantView<Dock: View>: View {
                     .mobileTextStyle(.secondary)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-            } else if showsFloatingHeader {
-                DraftQuickSetupChips(
-                    configuration: configuration,
-                    agent: currentAgent,
-                    agentName: currentAgentName,
-                    modelLabel: currentModelSubtitle,
-                    projectTitle: currentProjectTitle,
-                    onSelectAgent: { showingAgentPicker = true },
-                    onSelectModel: {
-                        sessionSheetDestination = .model
-                        showingSessionActions = true
-                    },
-                    onSelectProject: {
-                        sessionSheetDestination = .project
-                        showingSessionActions = true
-                    }
-                )
             }
         }
         .padding(.vertical, 28)
@@ -1597,7 +1622,7 @@ struct AssistantView<Dock: View>: View {
                      revision: state.suggestionRevision)
     }
 
-    private var composer: AssistantComposer {
+    private func makeComposer(embeddedInDock: Bool = false) -> AssistantComposer {
         let key = suggestionKey
         let suggestion = state.visibleNextTurnSuggestion(using: configuration).flatMap { item in
             item.conversationId == key.conversationID && item.transcriptId == key.transcriptID &&
@@ -1605,6 +1630,7 @@ struct AssistantView<Dock: View>: View {
         }
         return AssistantComposer(
             configuration: configuration,
+            embeddedInDock: embeddedInDock,
             focusAllowed: !sidebarOpen && !showingPhone && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: canSendOnChatConnection,
             personalName: isPersonalConversation ? personalAgent?.displayName : nil,
@@ -1920,7 +1946,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var floatingHeader: some View {
-        VStack(alignment: isPersonalConversation ? .center : .leading, spacing: isPersonalConversation ? 6 : 8) {
+        VStack(alignment: isPersonalConversation ? .center : .leading, spacing: isPersonalConversation ? 6 : 0) {
             if isPersonalConversation {
                 ZStack(alignment: .top) {
                     HStack(spacing: 6) {
@@ -1965,27 +1991,6 @@ struct AssistantView<Dock: View>: View {
                     }
                 }
             }
-            if !isPersonalConversation {
-                let contextStrip = chatContextStrip
-                let targetWithName: (DesktopChatTarget, String)? = desktopChatTarget.flatMap { target in
-                    target.deviceName.map { (target, $0) }
-                }
-                if contextStrip != nil || targetWithName != nil {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            if let contextStrip {
-                                ChatContextStripButton(model: contextStrip) {
-                                    sessionSheetDestination = .context
-                                    showingSessionActions = true
-                                }
-                            }
-                            if let (target, name) = targetWithName {
-                                desktopTargetBadge(target, name: name)
-                            }
-                        }
-                    }
-                }
-            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-floating-header")
@@ -2000,7 +2005,7 @@ struct AssistantView<Dock: View>: View {
                     PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 62,
                                         active: isActive && !showingMessageSearch,
                                         working: state.isRunActive || state.isSending)
-                        .background(mobileTheme.card, in: Circle())
+                        .background(mobileTheme.panel, in: Circle())
                         .accessibilityHidden(true)
                 }
                 .frame(maxWidth: 120)
@@ -2035,20 +2040,10 @@ struct AssistantView<Dock: View>: View {
         Button(action: action) {
             icon.font(.title3).frame(width: 44, height: 44)
                 .foregroundStyle(mobileTheme.foreground)
-                .contentShape(.rect)
+                .contentShape(Circle())
         }
-        .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.card))
+        .buttonStyle(MobilePressStyle(radius: 22, restingBackground: .clear))
         .accessibilityLabel(title)
-    }
-}
-
-private struct ChatScrollEdgeEffect: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
-            content.scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            content
-        }
     }
 }
 

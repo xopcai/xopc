@@ -14,6 +14,7 @@ import type { SessionIndex } from '../../session/index.js';
 import {
   findSessionInput,
   getSessionInputState,
+  hasVisibleAssistantReplyForRun,
   insertSessionInput,
 } from '../../storage/sqlite/session-input-repository.js';
 import { getSessionMetadata, patchSessionMetadata } from '../../storage/sqlite/session-repository.js';
@@ -269,6 +270,7 @@ export function createTaskMainUpdateDispatchTask(deps: TaskMainUpdateBackgroundD
         }
         return submitAndConfirmTaskMainUpdate(input, {
           findInput: findSessionInput,
+          hasVisibleReply: hasVisibleAssistantReplyForRun,
           submit: async (message) => {
             const result = await deps.agentRunner.submitSessionInput({
               ...message,

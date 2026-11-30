@@ -103,11 +103,11 @@ describe('chat message interactions', () => {
     const shellStart = chat.indexOf(".id('chat-editing-banner')");
     const shellEnd = chat.indexOf(".id('chat-composer-shell')");
     const composerStart = chat.indexOf(".id('chat-composer')");
-    const taskTip = chat.indexOf(".id('task-chat-details-tip')");
-    expect(shellStart).toBeGreaterThan(taskTip);
+    const collarEnd = chat.indexOf(".id('chat-context-collar')");
+    expect(shellStart).toBeGreaterThan(collarEnd);
     expect(shellStart).toBeLessThan(composerStart);
     expect(composerStart).toBeLessThan(shellEnd);
-    const banner = chat.slice(chat.indexOf('if (this.editingTurnId)', taskTip), chat.indexOf('if (this.attachments.length)', taskTip));
+    const banner = chat.slice(chat.indexOf('if (this.editingTurnId)', collarEnd), chat.indexOf('if (this.attachments.length)', collarEnd));
     expect(banner).toContain("$r('app.string.chat_editing_latest')");
     expect(banner).toContain(".id('chat-edit-cancel')");
     expect(banner).toContain('this.cancelEditing()');

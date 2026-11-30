@@ -161,6 +161,7 @@ export interface RunDirectAgentTurnInput {
   sourceContexts?: AgentSourceContext[];
   presentation?: 'voice';
   requireVisibleReply?: boolean;
+  disableDeepRecall?: boolean;
   onEvent?: (event: EmbeddedStreamEvent) => void;
 }
 
@@ -190,7 +191,11 @@ export async function runDirectAgentTurn(
   // returning an error so context preparation cannot outlive this turn.
   const preparationTimings: Record<string, number> = {};
   const contextStartedAt = performance.now();
-  const context = Promise.resolve(deps.agentManager.prepareUserTurnContext(input.userMessage, input.conversationId, turnId)).finally(() => {
+  const context = Promise.resolve(
+    input.disableDeepRecall
+      ? deps.agentManager.prepareUserTurnContext(input.userMessage, input.conversationId, turnId, { disableDeepRecall: true })
+      : deps.agentManager.prepareUserTurnContext(input.userMessage, input.conversationId, turnId),
+  ).finally(() => {
     preparationTimings.userContextMs = performance.now() - contextStartedAt;
   });
   const mediaStartedAt = performance.now();

@@ -16,9 +16,9 @@ import { sanitizePersonalResultFileLinks } from './result-file-links.js';
 const log = createLogger('PersonalReplyComposer');
 
 /** Plain prose above this length is packaged into a standalone HTML report page. */
-export const INLINE_REPORT_LIMIT = 450;
+export const INLINE_REPORT_LIMIT = 140;
 /** Structured multi-section or tabular reports above this length are also packaged. */
-export const STRUCTURED_REPORT_LIMIT = 280;
+export const STRUCTURED_REPORT_LIMIT = 100;
 
 const EXTERNAL_ASSET_RE = /<(?:script|link)\b[^>]+(?:src|href)\s*=\s*["']https?:\/\//i;
 const LOCAL_FILE_URL_RE = /\b(?:file:\/\/|media:\/\/|xopc:\/\/workspace\/file)/i;
@@ -46,6 +46,22 @@ export function isLongPersonalReport(report: string): boolean {
 function isHtmlDeliverable(item: TurnOutcomeDeliverable): boolean {
   const mime = item.mimeType?.split(';', 1)[0]?.trim().toLowerCase();
   return item.kind === 'site' || mime === 'text/html' || /\.html?$/i.test(item.title);
+}
+
+export function isReportOrDocumentDeliverable(item: TurnOutcomeDeliverable): boolean {
+  const mime = item.mimeType?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  return isHtmlDeliverable(item)
+    || item.kind === 'document'
+    || mime === 'text/markdown'
+    || mime === 'application/pdf'
+    || /\.(?:md|markdown|pdf|docx?|txt)$/i.test(item.title);
+}
+
+export function hasAvailableReportDeliverable(
+  deliverables: readonly TurnOutcomeDeliverable[],
+  now = Date.now(),
+): boolean {
+  return deliverables.some((item) => isReportOrDocumentDeliverable(item) && isAvailableDeliverable(item, now));
 }
 
 /** Validate a worker-published HTML report (Engine B) for self-containment and safety. */
