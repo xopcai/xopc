@@ -828,12 +828,13 @@ export class XopcRealtimeClient {
         if (subState) this.onSubscriptionState(subState);
       }
       if (subscribed.topic === 'sessions') {
-        this.notifySessionListeners({
+        const event: XopcEvent = {
           topic: 'sessions',
           seq: subscribed.cursor,
           event: 'realtime.subscribed',
-          data: {},
-        });
+          data: subscribed,
+        };
+        this.notifySessionListeners(event);
       }
     } else if (frame.kind === 'realtime.gap') {
       // Snapshot recovery belongs to the repository; never append partial replay onto stale state.
