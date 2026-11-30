@@ -309,7 +309,7 @@ export function RecordingWorkbench({
                       <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-fg-muted">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`size-1.5 rounded-full ${isMe ? 'bg-accent' : 'bg-purple-500'}`}
+                            className={`size-1.5 rounded-full ${isMe ? 'bg-accent' : 'bg-fg-muted'}`}
                             aria-hidden
                           />
                           <span className="font-medium text-fg">
