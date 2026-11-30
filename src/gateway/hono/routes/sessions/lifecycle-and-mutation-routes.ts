@@ -23,11 +23,7 @@ import {
   isTranscriptCompactionEntry,
 } from '../../../../session/session-context-for-llm.js';
 import { loadTranscriptRowsForSession } from '../../../../storage/sqlite/transcript-repository.js';
-import {
-  classifyConversationUnreadDomain,
-  readConversationUnreadSnapshot,
-  updateConversationReadCursor,
-} from '../../../../storage/sqlite/conversation-unread-repository.js';
+import { classifyConversationUnreadDomain } from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { SessionEnvironmentService } from '../../../../execution-environments/session-environment-service.js';
 import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
 import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
@@ -45,8 +41,9 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
   });
 
   // GET /api/sessions/:key - Get single session (must be after /stats and /chat-ids)
-  authenticated.get('/api/sessions/:key', async (c) => {
+  authenticated.get('/api/sessions/:key', async (c, next) => {
     const key = c.req.param('key');
+    if (key === 'unread-summary') return next();
     const includeRaw = c.req.query('include') ?? '';
     const includeSet = new Set(
       includeRaw
@@ -332,32 +329,6 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
     evictEmbeddedSessionRunner(key, 'gateway_user_round_deleted');
     service.agentService.evictSessionAgent(key);
     return c.json({ ok: true, deleted: result.deleted });
-  });
-
-  // POST /api/sessions/:key/read - Acknowledge read messages up to lastSeq for a conversation
-  authenticated.post('/api/sessions/:key/read', async (c) => {
-    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
-    if (blocked) {
-      return blocked;
-    }
-    const key = c.req.param('key');
-    const parsed = z.object({
-      transcriptId: z.string().min(1),
-      lastSeq: z.number().int().nonnegative(),
-    }).strict().safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) {
-      return c.json({ ok: false, error: 'Invalid read snapshot' }, 400);
-    }
-    const existing = readConversationUnreadSnapshot(key);
-    if (!existing) {
-      return c.json({ ok: false, error: 'Session not found' }, 404);
-    }
-    updateConversationReadCursor(key, parsed.data.transcriptId, parsed.data.lastSeq);
-    service.publishConversationUnread?.(key, 'marked_read');
-    if (isPersonalConversation(key)) {
-      service.emit?.('personal.unread.updated', { conversationId: key });
-    }
-    return c.json({ ok: true, payload: readConversationUnreadSnapshot(key) });
   });
 
   // POST /api/sessions/:key/reset - Reset session (archive transcript, new session id; keep key + overrides)

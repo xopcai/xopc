@@ -31,6 +31,15 @@ it('loads the media playback ticket issuer through the media bundle', () => {
 });
 
 describe('lazy route bundles', () => {
+  it('loads unread session endpoints without capturing neighboring session routes', () => {
+    for (const path of ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('session-unread');
+    }
+    for (const path of ['/api/sessions/session-1', '/api/sessions/session-1/read/extra', '/api/sessions/read-all-other']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('session-unread');
+    }
+  });
+
   it('loads the task retry endpoint without capturing neighboring task routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/retry')?.id).toBe('task-retry');
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/commands')?.id).not.toBe('task-retry');

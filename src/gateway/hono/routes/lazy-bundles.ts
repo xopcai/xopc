@@ -217,6 +217,15 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'session-unread',
+    samplePaths: ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read'],
+    match: routeTemplates('/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/:key/read'),
+    load: async () => {
+      const { registerSessionUnreadRoutes } = await import('./session-unread.js');
+      return { register: registerSessionUnreadRoutes };
+    },
+  },
+  {
     id: 'session-input-control',
     samplePaths: ['/api/sessions/session-1/input-control'],
     match: resourceSubpaths('/api/sessions', ['input-control']),
