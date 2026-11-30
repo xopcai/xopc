@@ -43,7 +43,7 @@ const XopcUseToolSchema = Type.Object({
       'chat_preview (create|revise|get), ' +
       'settings (open|inspect|patch|set_avatar|delete_avatar|rollback|changes), ' +
       'setup (inspect|start|get|recheck|verify|cancel), ' +
-      'mcp_setup (inspect|start|get|advance|cancel|set_enabled|remove; never pass raw credentials—load tool_manual topic="mcp"), ' +
+      'mcp_setup (inspect|start|reauth|get|advance|cancel|set_enabled|remove; never pass raw credentials—load tool_manual topic="mcp"), ' +
       'context (resolve). Mutating updates take expectedRevision/expectedVersion and optional idempotencyKey.',
   }),
   args: Type.Optional(Type.Record(Type.String(), Type.Any())),
