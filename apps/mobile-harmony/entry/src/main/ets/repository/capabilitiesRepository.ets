@@ -23,15 +23,35 @@ interface CapabilityEnvelope {
   payload?: XopcCapabilityPage;
 }
 
-interface ConversationMcpEnvelope { ok: boolean; payload?: ConversationMcpAvailability; }
-interface ConversationMcpAvailability { available?: boolean; }
+export interface XopcConversationMcpCard {
+  title: string;
+  subtitle?: string;
+  phase: string;
+  actionLabel: string;
+  actionId?: string;
+  tone?: string;
+}
 
-export async function hasConversationMcpSetup(conversationId: string): Promise<boolean> {
+export interface XopcConversationMcpState {
+  available: boolean;
+  inlineCard?: XopcConversationMcpCard;
+}
+
+interface ConversationMcpEnvelope { ok: boolean; payload?: ConversationMcpAvailability; }
+interface ConversationMcpAvailability { available?: boolean; inlineCard?: XopcConversationMcpCard; }
+
+export async function loadConversationMcpState(conversationId: string): Promise<XopcConversationMcpState> {
   const revision = gatewaySession.connectionRevision();
-  const url = '/api/capabilities/mobile-actions/panel/connections?id=' + encodeURIComponent('conversation:' + conversationId);
+  const locale = encodeURIComponent(appSettings.effectiveLanguage());
+  const url = '/api/capabilities/mobile-actions/panel/connections?id=' + encodeURIComponent('conversation:' + conversationId) + '&locale=' + locale;
   const response = JSON.parse(await gatewaySession.request(url)) as ConversationMcpEnvelope;
   gatewaySession.assertConnection(revision);
-  return response.ok && response.payload?.available === true;
+  const available = response.ok && response.payload?.available === true;
+  return { available, inlineCard: available ? response.payload?.inlineCard : undefined };
+}
+
+export async function hasConversationMcpSetup(conversationId: string): Promise<boolean> {
+  return (await loadConversationMcpState(conversationId)).available;
 }
 
 export async function loadCapabilities(category: string): Promise<XopcCapabilityPage> {

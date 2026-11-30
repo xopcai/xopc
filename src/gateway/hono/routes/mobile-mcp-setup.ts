@@ -7,11 +7,19 @@ import { z } from 'zod';
 import { hasMcpAuthorizationHeader } from '../../../agent/mcp/authentication.js';
 import { McpDraftError, type McpConnectionDrafts } from '../../../agent/mcp/connection-drafts.js';
 import type { McpAuthorization, McpConnectionProbe } from '../../../agent/mcp/connection-setup.js';
+import { registerMobileMcpCallbackRelay } from '../../../agent/mcp/mobile-oauth-relay.js';
 import { isPrivateMcpTarget, isPublicMcpTarget, suggestsPrivateMcpHostname } from '../../../agent/mcp/network-policy.js';
 import { McpServerSchema, type McpServerConfig } from '../../../config/schema.js';
 import { isManagedConnectorServer } from '../../../connectors/materialize.js';
 import { isRecord } from '../../../utils/is-record.js';
-import type { Command, Field, Panel, PanelAction, Translator } from './mobile-capability-panels/types.js';
+import {
+  useCapability,
+  type Command,
+  type Field,
+  type Panel,
+  type PanelAction,
+  type Translator,
+} from './mobile-capability-panels/types.js';
 
 const TTL_MS = 10 * 60_000;
 const transportHeaders = new Set([
@@ -39,7 +47,7 @@ const executionSchema = z.object({
 const commonImportKeys = ['type', 'displayName', 'description', 'timeout', 'exposure', 'toolExposure', 'enabled'];
 const httpImportKeys = [...commonImportKeys, 'url', 'headers', 'oauth', 'network'];
 const stdioImportKeys = [...commonImportKeys, 'command', 'args', 'cwd', 'env'];
-type McpSetupHost = { allowStdio: boolean; workspace: string };
+export type McpSetupHost = { allowStdio: boolean; workspace: string; publicOrigin?: string };
 
 type AuthMethod = z.infer<typeof authSchema>;
 type Candidate = {
@@ -70,6 +78,8 @@ type Flow = {
   toolCount?: number;
   receipt?: { action: string; revision: number; panel: Panel };
   rejectedHeaders?: boolean;
+  relayDispose?: () => void;
+  hasCallbackRelay?: boolean;
 };
 
 function serverAddress(value: unknown, network: z.infer<typeof networkSchema>, t: Translator): { url: string; xopcPrivateNetwork: boolean } {
@@ -227,8 +237,8 @@ function importCandidates(raw: string | undefined, host: McpSetupHost, t: Transl
       if (!base.success || !oauthConfig.success) {
         throw new McpDraftError(400, t('请检查配置字段和 OAuth 设置。', 'Check the configuration fields and OAuth settings.'));
       }
-      const entries = item.headers === undefined ? [] : importedHeaderEntries(item.headers, t);
-      const staticHeaders = entries.length ? headerMap(entries, t) : undefined;
+      const headerEntries = item.headers === undefined ? [] : importedHeaderEntries(item.headers, t);
+      const staticHeaders = headerEntries.length ? headerMap(headerEntries, t) : undefined;
       if (oauthConfig.data) assertOAuthHeaders(staticHeaders, t);
       candidates.push(linkCandidate(address, assignedName.data, {
         ...base.data, type: base.data.type ?? 'http', headers: staticHeaders, oauth: oauthConfig.data,
@@ -245,80 +255,52 @@ function importCandidates(raw: string | undefined, host: McpSetupHost, t: Transl
 }
 
 function entry(t: Translator, options: {
-  source?: 'link' | 'json' | 'stdio';
   candidate?: Candidate;
   method?: AuthMethod;
   message?: string;
   allowStdio?: boolean;
 } = {}): Panel {
   const server = options.candidate?.server;
-  const link = { field: 'mcp-mode', value: 'link' };
-  const json = { field: 'mcp-mode', value: 'json' };
-  const stdio = { field: 'mcp-mode', value: 'stdio' };
   return {
     message: options.message,
-    ...(options.allowStdio === false ? {
-      copyable: {
-        label: t('先在电脑端启用命令启动', 'Enable command launch on Gateway first'),
-        content: 'xopc config set gateway.mobileMcpAllowStdio true',
-        note: t('当前 Gateway 未允许移动端命令启动。请先在电脑终端执行上方命令，再返回审阅并添加。',
-          'Mobile command launch is currently disabled on the Gateway. Run the command above on your computer, then return here.'),
-        visibleWhen: stdio,
-      },
-    } : {}),
     fields: [
-      { id: 'mcp-mode', label: t('添加方式', 'Add method'), type: 'select', presentation: 'segmented',
-        value: options.source ?? 'link', options: [
-          { id: 'link', label: t('服务链接', 'Server URL') }, { id: 'json', label: t('粘贴 JSON', 'Paste JSON') },
-          { id: 'stdio', label: t('命令启动', 'Command') },
-        ] },
-      { id: 'url', label: t('服务地址', 'Server URL'), type: 'text', format: 'url', required: true,
+      { id: 'target', label: t('服务链接或 JSON 配置', 'Server URL or JSON'), type: 'multiline', format: 'url',
+        required: true, retain: true, pasteable: true,
         value: typeof server?.url === 'string' ? server.url : '',
         hint: 'https://example.com/mcp',
-        description: t('支持公网 HTTPS 或 Gateway 所在内网的 HTTP(S) 地址。', 'Supports public HTTPS or Gateway private-network HTTP(S) URLs.'),
-        visibleWhen: link },
-      { id: 'mcp-json', label: t('MCP JSON 配置', 'MCP JSON configuration'), type: 'multiline', format: 'json', required: true, retain: true,
-        hint: '{ "mcpServers": { … } }',
-        description: t('可直接粘贴 Claude Desktop、Cursor 或服务文档里的 JSON 配置片段。', 'Paste a JSON snippet from Claude Desktop, Cursor, or MCP server docs.'),
-        visibleWhen: json },
-      { id: 'command', label: t('可执行程序', 'Executable'), type: 'text', format: 'code', required: true, value: server?.command ?? '',
-        hint: t('Gateway 上的程序名称或路径', 'Program name or path on the Gateway'),
-        description: t('运行在 Gateway 主机上的程序名或绝对路径（如 npx、uvx、node）。', 'Program name or path on the Gateway host (for example: npx, uvx, node).'),
-        visibleWhen: stdio },
-      { id: 'args', label: t('参数（选填）', 'Arguments (optional)'), type: 'multiline', format: 'code', value: server?.args?.join('\n') ?? '',
-        hint: t('每行一个参数，空格会保留', 'One argument per line. Spaces are preserved.'),
-        description: t('每个参数占一行，无需手动添加引号。', 'Enter one argument per line without extra quotes.'),
-        visibleWhen: stdio },
+        description: t('粘贴远程 MCP 地址或 JSON 配置片段，协议和认证方式会自动识别。',
+          'Paste a remote MCP URL or JSON snippet. Transport and authentication are detected automatically.') },
       { id: 'id', label: t('名称（选填）', 'Name (optional)'), type: 'text', value: options.candidate?.name ?? '',
-        hint: t('默认使用服务域名', 'Defaults to the server domain'), advanced: true, visibleWhen: link },
+        hint: t('默认使用服务域名', 'Defaults to the server domain'), advanced: true },
+      { id: 'authMethod', label: t('认证方式', 'Authentication'), type: 'select', value: options.method ?? 'auto',
+        advanced: true, options: authOptions(t) },
       { id: 'transport', label: t('传输协议', 'Transport'), type: 'select', value: server?.type === 'sse' ? 'sse' : 'http',
-        advanced: true, visibleWhen: link, options: [
+        advanced: true, options: [
           { id: 'http', label: 'Streamable HTTP' }, { id: 'sse', label: t('旧版 SSE', 'Legacy SSE') },
         ] },
       { id: 'network', label: t('网络范围', 'Network scope'), type: 'select', value: server?.xopcPrivateNetwork ? 'private' : 'auto',
-        advanced: true, visibleWhen: link, options: [
+        advanced: true, options: [
           { id: 'auto', label: t('自动识别', 'Detect automatically') }, { id: 'private', label: t('Gateway 内网', 'Gateway private network') },
         ] },
-      { id: 'authMethod', label: t('认证方式', 'Authentication'), type: 'select', value: options.method ?? 'auto',
-        description: t('不确定时保持「自动探测」，系统会自动识别是否需要 OAuth 或访问密钥。', 'Keep Detect automatically if unsure; the Gateway will detect OAuth or API keys.'),
-        visibleWhen: link, options: authOptions(t) },
-      { id: 'commandName', label: t('名称（选填）', 'Name (optional)'), type: 'text',
-        value: options.source === 'stdio' ? options.candidate?.name : '', advanced: true, visibleWhen: stdio },
-      { id: 'cwd', label: t('工作目录（选填）', 'Working directory (optional)'), type: 'text', format: 'code', value: server?.cwd ?? '',
-        hint: t('默认使用 Gateway 工作区', 'Defaults to the Gateway workspace'), advanced: true, visibleWhen: stdio },
-      { id: 'mcp-env', label: t('环境变量（选填）', 'Environment variables (optional)'), type: 'headers', retain: true,
-        keyLabel: t('变量名', 'Variable name'), valueLabel: t('变量值', 'Variable value'),
-        keyPlaceholder: 'API_KEY', addLabel: t('添加变量', 'Add variable'), maxItems: 32,
-        advanced: true, visibleWhen: stdio },
+      ...(options.allowStdio ? [
+        { id: 'command', label: t('电脑端命令（选填）', 'Host command (optional)'), type: 'text' as const, format: 'code' as const,
+          value: server?.command ?? '', hint: 'npx / uvx / node', advanced: true },
+        { id: 'args', label: t('命令参数（选填）', 'Command arguments (optional)'), type: 'multiline' as const, format: 'code' as const,
+          value: server?.args?.join('\n') ?? '', hint: t('每行一个参数', 'One argument per line'), advanced: true },
+        { id: 'cwd', label: t('工作目录（选填）', 'Working directory (optional)'), type: 'text' as const, format: 'code' as const,
+          value: server?.cwd ?? '', hint: t('默认使用 Gateway 工作区', 'Defaults to the Gateway workspace'), advanced: true },
+        { id: 'mcp-env', label: t('环境变量（选填）', 'Environment variables (optional)'), type: 'headers' as const, retain: true,
+          keyLabel: t('变量名', 'Variable name'), valueLabel: t('变量值', 'Variable value'),
+          keyPlaceholder: 'API_KEY', addLabel: t('添加变量', 'Add variable'), maxItems: 32, advanced: true },
+      ] : []),
     ],
-    advancedLabel: t('高级设置', 'Advanced settings'),
+    advancedLabel: t('高级选项', 'Advanced options'),
     detailsLabel: t('连接与数据说明', 'Connection and data'),
-    details: t('检查由 Gateway 执行。使用工具时，任务数据可能发送给服务；命令模式会在 Gateway 主机启动程序。',
-      'The Gateway performs the check. Tool usage may send task data to the service. Command mode starts a program on the Gateway host.'),
+    details: t('检查由 Gateway 执行，验证通过后自动启用。使用工具时，任务数据可能发送给服务。',
+      'The Gateway checks and enables the connection once verified. Tool calls may send task data to the service.'),
     actions: [
-      { id: 'create', label: t('检查连接', 'Check connection'), visibleWhen: link },
-      { id: 'preview', label: t('预览配置', 'Preview configuration'), visibleWhen: json },
-      { id: 'review-command', label: t('审阅命令', 'Review command'), visibleWhen: stdio },
+      { id: 'connect', label: t('连接', 'Connect') },
+      ...(options.allowStdio ? [{ id: 'review-command', label: t('审阅命令并连接', 'Review command'), advanced: true }] : []),
     ],
   };
 }
@@ -335,7 +317,7 @@ function authOptions(t: Translator): NonNullable<Field['options']> {
 }
 
 function backAction(t: Translator): PanelAction {
-  return { id: 'edit', label: t('返回配置', 'Back to configuration') };
+  return { id: 'edit', label: t('返回', 'Back') };
 }
 
 function reviewSummary(candidate: Candidate | undefined, t: Translator): Partial<Panel> {
@@ -352,7 +334,14 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
   publish: (owner: string, draftId: string, enable: boolean, stdio: boolean, t: Translator) => ReturnType<McpConnectionDrafts['commit']>) {
   const flows = new Map<string, Flow>();
 
+  function clearRelay(flow: Flow) {
+    flow.relayDispose?.();
+    flow.relayDispose = undefined;
+    flow.hasCallbackRelay = false;
+  }
+
   function clearDraft(flow: Flow) {
+    clearRelay(flow);
     if (flow.draftId) drafts.remove(flow.owner, flow.draftId);
     flow.draftId = undefined;
     flow.toolCount = undefined;
@@ -393,66 +382,57 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     const skipped = flow.unsupported ?? 0;
     return {
       flow: flow.id,
-      headline: t('选择服务', 'Choose a server'),
+      headline: t('选择要连接的服务', 'Choose a server'),
       message: skipped
-        ? t(`每次添加一个服务。另有 ${skipped} 项配置在移动端不可用。`, `Add one server at a time. ${skipped} other configurations are unavailable on mobile.`)
-        : t('每次添加一个服务。', 'Add one server at a time.'),
+        ? t(`发现 ${candidates.length} 个服务，另有 ${skipped} 项暂不支持。`, `Found ${candidates.length} servers. ${skipped} other entries are unsupported on mobile.`)
+        : t(`发现 ${candidates.length} 个服务，选择一个即可连接。`, `Found ${candidates.length} servers. Select one to connect.`),
       fields: [{ id: 'selection', label: t('服务', 'Server'), type: 'select',
         value: String(Math.max(0, candidates.indexOf(flow.selected ?? candidates[0]))), options: candidates.map((item, index) => ({
           id: String(index),
           label: `${item.name} · ${typeof item.server.url === 'string' ? item.server.url.replace(/^https?:\/\//, '').slice(0, 112)
             : t('命令启动', 'Command')}`,
         })) }],
-      actions: [{ id: 'select', label: t('检查所选连接', 'Check selected connection') }, backAction(t)],
+      actions: [{ id: 'select', label: t('连接所选服务', 'Connect selected') }, backAction(t)],
     };
   }
 
   function needsAuth(flow: Flow, t: Translator, message?: string): Panel {
     flow.phase = 'auth';
     const initial = flow.method && flow.method !== 'auto' && flow.method !== 'oauth'
-      ? flow.method : flow.rejectedHeaders ? 'headers' : '';
+      ? flow.method : flow.rejectedHeaders ? 'headers' : 'bearer';
     const apiKey = { field: 'method', value: 'apiKey' };
     const previousKeyHeader = flow.method === 'apiKey' ? Object.keys(flow.candidate?.server.headers ?? {})[0] : undefined;
     return {
       flow: flow.id,
       ...connectionSummary(flow, t),
-      message: message ?? t('填写服务商提供的凭据。', 'Enter the credentials provided by the service.'),
-      steps: [
-        ...(flow.installed?.guide?.steps ?? []),
-        t('按服务商文档选择对应的认证方式并填写凭据。', 'Choose the authentication method specified by the provider and enter your credentials.'),
-        t('凭据会加密保存在 Gateway，点击「检查连接」验证后即可添加。', 'Credentials are encrypted on the Gateway. Tap Check connection to verify before adding.'),
-      ],
+      message: message ?? t('输入访问密钥即可完成连接。', 'Enter your access key to finish connecting.'),
       fields: [
-        { id: 'method', label: t('认证方式', 'Authentication'), type: 'select', required: true, value: initial, options: [
-          { id: '', label: t('选择认证方式', 'Choose an authentication method') }, ...authOptions(t),
-        ] },
-        { id: 'token', label: 'Bearer Token', type: 'secret', required: true,
-          description: t('填写服务商颁发的访问令牌，无需手动加 Bearer 前缀。', 'Enter the access token; the Bearer prefix is added automatically.'),
+        { id: 'token', label: 'Access Token / Bearer Token', type: 'secret', required: true, pasteable: true,
+          hint: t('粘贴服务商提供的令牌', 'Paste the token from your provider'),
           visibleWhen: { field: 'method', value: 'bearer' } },
-        { id: 'apiKeyHeader', label: t('API Key 请求头名称', 'API Key header name'), type: 'text', required: true,
+        { id: 'apiKeyHeader', label: t('请求头名称', 'Header name'), type: 'text', required: true,
           value: previousKeyHeader ?? 'X-API-Key', hint: 'X-API-Key', visibleWhen: apiKey },
-        { id: 'apiKey', label: 'API Key', type: 'secret', required: true, visibleWhen: apiKey },
+        { id: 'apiKey', label: 'API Key', type: 'secret', required: true, pasteable: true, visibleWhen: apiKey },
         { id: 'requestHeaders', label: t('请求头', 'Request headers'), type: 'headers',
           keyLabel: t('请求头名称', 'Header name'), valueLabel: t('请求头值', 'Header value'),
           keyPlaceholder: 'X-API-Key', addLabel: t('添加请求头', 'Add header'), maxItems: 16,
           visibleWhen: { field: 'method', value: 'headers' } },
+        { id: 'method', label: t('认证方式', 'Authentication'), type: 'select', required: true, value: initial, options: authOptions(t) },
       ],
-      actions: [{ id: 'verify', label: t('检查连接', 'Check connection') }, backAction(t)],
+      actions: [{ id: 'verify', label: t('验证并连接', 'Verify and connect') }, backAction(t)],
     };
   }
 
   function oauthReady(flow: Flow, t: Translator, message?: string): Panel {
     flow.phase = 'oauth';
     return { flow: flow.id, ...connectionSummary(flow, t),
-      message: message ?? t('在服务商页面登录并授权。', 'Sign in and authorize access on the provider’s website.'),
-      steps: [
-        ...(flow.installed?.guide?.steps ?? []),
-        t('点击下方「打开浏览器授权」登录服务商账号。', 'Tap Authorize in browser to sign in with the provider.'),
-        t('授权完成后切回本应用，系统会自动检测并加载工具列表。', 'Return to this app after authorizing; connection verification runs automatically.'),
-      ],
-      actions: [{ id: 'authorize', label: t('打开浏览器授权', 'Authorize in browser') },
-        { id: 'oauth-settings', label: t('OAuth 客户端设置', 'OAuth client settings') },
-        ...(!isManagedSetup(flow) ? [{ id: 'change-auth', label: t('更改认证方式', 'Change authentication') }] : []), backAction(t)] };
+      message: message ?? t('在服务商页面登录授权后即可完成连接。', 'Sign in with the provider to finish connecting.'),
+      actions: [
+        { id: 'authorize', label: t('打开浏览器授权', 'Authorize in browser') },
+        { id: 'oauth-settings', label: t('OAuth 客户端设置', 'OAuth client settings'), advanced: true },
+        ...(!isManagedSetup(flow) ? [{ id: 'change-auth', label: t('改用访问密钥', 'Use access key instead'), advanced: true }] : []),
+        backAction(t),
+      ] };
   }
 
   function connectionSummary(flow: Flow, t: Translator): Partial<Panel> {
@@ -463,15 +443,15 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     flow.phase = 'oauth-settings';
     const oauth = flow.candidate!.server.oauth;
     return { flow: flow.id, ...connectionSummary(flow, t),
-      message: t('如果服务商要求预注册客户端，请填写服务商分配的客户端 ID。', 'If the provider requires a pre-registered client, enter the client ID it issued.'),
+      message: t('仅当服务商要求预注册客户端时填写。', 'Only needed if the provider requires a pre-registered OAuth client.'),
       fields: [
-        { id: 'oauthClientId', label: t('客户端 ID', 'Client ID'), type: 'text', format: 'code', value: oauth?.clientId },
-        { id: 'oauthClientSecret', label: t('客户端密钥', 'Client secret'), type: 'secret',
+        { id: 'oauthClientId', label: t('客户端 ID', 'Client ID'), type: 'text', format: 'code', value: oauth?.clientId, pasteable: true },
+        { id: 'oauthClientSecret', label: t('客户端密钥', 'Client secret'), type: 'secret', pasteable: true,
           hint: oauth?.clientSecret ? t('留空保留已配置的密钥', 'Leave blank to keep the configured secret') : undefined },
         { id: 'oauthScope', label: t('权限范围', 'Scope'), type: 'text', format: 'code', value: oauth?.scope },
         { id: 'oauthCallbackPort', label: t('本地回调端口', 'Local callback port'), type: 'text', format: 'code',
           value: oauth?.callbackPort?.toString(), hint: '1024–65535',
-          description: t('如服务商要求固定回调地址，请注册 http://127.0.0.1:<端口>/callback。', 'If the provider requires a fixed redirect URI, register http://127.0.0.1:<port>/callback.') },
+          description: t('如服务商要求固定回调地址，请注册 http://127.0.0.1:<端口>/callback。', 'If required, register http://127.0.0.1:<port>/callback.') },
         ...(!isManagedSetup(flow) ? [{
           id: 'requestHeaders', label: t('附加请求头', 'Additional request headers'), type: 'headers' as const,
           description: t('留空保留已配置的请求头。Authorization 由 OAuth 提供。', 'Leave blank to keep existing headers. OAuth supplies Authorization.'),
@@ -479,19 +459,44 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
           addLabel: t('添加请求头', 'Add header'), maxItems: 16,
         }] : []),
       ],
-      actions: [{ id: 'save-oauth-settings', label: t('应用 OAuth 设置', 'Apply OAuth settings') },
+      actions: [{ id: 'save-oauth-settings', label: t('应用并授权', 'Apply and authorize') },
         { id: 'back-to-oauth', label: t('返回授权', 'Back to authorization') }, backAction(t)] };
   }
 
-  function verified(flow: Flow, t: Translator, toolCount: number): Panel {
-    flow.phase = 'verified';
-    flow.toolCount = toolCount;
-    return {
-      flow: flow.id, ...connectionSummary(flow, t), tone: 'success',
-      message: toolCount === 0 ? t('连接检查通过 · 未发现工具', 'Connection verified · No tools found')
-        : t(`连接检查通过 · 发现 ${toolCount} 个工具`, `Connection verified · ${toolCount} tools found`),
-      actions: [{ id: 'save', label: flow.installed ? t('保存连接', 'Save connection') : t('添加连接', 'Add connection') }, backAction(t)],
+  async function completeAndSave(flow: Flow, t: Translator, toolCount: number): Promise<Panel> {
+    const candidate = flow.candidate!;
+    const enable = candidate.server.enabled !== false;
+    const result = await publish(flow.owner, flow.draftId!, enable, candidate.server.type === 'stdio', t);
+    clearRelay(flow);
+    const remaining = flow.candidates?.filter(item => item.id !== candidate.id) ?? [];
+    const targetName = flow.installed?.name ?? candidate.name;
+    const targetId = flow.installed?.serverId ?? candidate.id;
+    const message = result.reloadRequired
+      ? t('连接已保存，重启网关后生效。', 'Connection saved. Restart the Gateway to apply it.')
+      : !enable
+        ? t('连接已添加 · 已停用', 'Connection added · Disabled')
+        : toolCount > 0
+          ? t(`已连接 · 发现 ${toolCount} 个工具`, `Connected · ${toolCount} tools found`)
+          : t('已连接 · 暂未发现工具', 'Connected · No tools found');
+    const saved: Panel = {
+      flow: flow.id,
+      ...connectionSummary(flow, t),
+      message,
+      tone: 'success',
+      ...(!result.reloadRequired && enable ? { chatPrompt: useCapability(targetName, targetId, t) } : {}),
+      actions: [
+        { id: 'done', label: t('完成', 'Done'), dismiss: true },
+        ...(remaining.length ? [{ id: 'add-another', label: t('继续添加其他服务', 'Add another server') }] : []),
+      ],
     };
+    flow.phase = 'saved';
+    flow.toolCount = toolCount;
+    flow.candidate = undefined;
+    flow.selected = undefined;
+    flow.candidates = remaining.length ? remaining : undefined;
+    flow.draftId = undefined;
+    renew(flow);
+    return saved;
   }
 
   function retry(flow: Flow, t: Translator, result: McpConnectionProbe): Panel {
@@ -508,7 +513,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
           ? t('服务拒绝访问，请检查凭据或访问权限。', 'Access was denied. Check your credentials or access permissions.')
           : t('无法连接到此服务，请检查地址和网络后重试。', 'Could not reach this service. Check the URL and network, then try again.');
     return { flow: flow.id, ...connectionSummary(flow, t), message,
-      actions: [{ id: 'retry', label: stdio ? t('再次运行并检查', 'Run and check again') : t('重新检查', 'Check again') }, backAction(t)] };
+      actions: [{ id: 'retry', label: stdio ? t('再次运行并连接', 'Run and connect again') : t('重试连接', 'Try again') }, backAction(t)] };
   }
 
   function review(flow: Flow, candidate: Candidate, t: Translator): Panel {
@@ -518,7 +523,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     const command = JSON.stringify([server.command, ...(server.args ?? [])]);
     const variables = Object.keys(server.env ?? {});
     const message = stdio
-      ? t('确认后，Gateway 会在主机上启动下面的程序并读取工具列表。', 'Confirm to start the program on the Gateway host and list its tools.')
+      ? t('确认后，Gateway 会在主机上启动下面的程序并自动完成连接。', 'Confirm to start the program on the Gateway host and connect.')
       : t('此地址由 Gateway 所在网络访问。localhost 指向 Gateway 主机。', 'The Gateway accesses this address from its own network. Localhost refers to the Gateway host.');
     const details = stdio ? [
       command, t(`工作目录  ${server.cwd}`, `Working directory  ${server.cwd}`),
@@ -526,13 +531,30 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     ].join('\n') : undefined;
     return { flow: flow.id, ...reviewSummary(candidate, t), message,
       reviewText: details,
-      actions: [{ id: 'confirm-check', label: stdio ? t('运行并检查', 'Run and check') : t('检查内网连接', 'Check private connection') }, backAction(t)] };
+      actions: [{ id: 'confirm-check', label: stdio ? t('确认并连接', 'Confirm and connect') : t('确认内网连接', 'Confirm private connection') }, backAction(t)] };
+  }
+
+  function startAuthorization(flow: Flow, t: Translator): Promise<Panel> {
+    clearRelay(flow);
+    const publicOrigin = readHost().publicOrigin;
+    let callbackRelayUrl: string | undefined;
+    if (publicOrigin && flow.draftId) {
+      const draftId = flow.draftId;
+      const relay = registerMobileMcpCallbackRelay(publicOrigin, callbackUrl => {
+        drafts.redirect(flow.owner, draftId, callbackUrl);
+      });
+      flow.relayDispose = relay.dispose;
+      flow.hasCallbackRelay = true;
+      callbackRelayUrl = relay.callbackRelayUrl;
+    }
+    const result = drafts.authorize(flow.owner, flow.draftId!, callbackRelayUrl ? { callbackRelayUrl } : undefined);
+    return authorization(flow, t, result);
   }
 
   async function probe(flow: Flow, t: Translator): Promise<Panel> {
     if (flow.candidate?.server.type === 'stdio') assertMobileStdioAllowed(readHost().allowStdio, t);
     const result = await drafts.probe(flow.owner, flow.draftId!);
-    if (result.state === 'connected') return verified(flow, t, result.toolCount ?? 0);
+    if (result.state === 'connected') return await completeAndSave(flow, t, result.toolCount ?? 0);
     if (result.state === 'oauth_required' && flow.method === 'auto' && !isManagedSetup(flow) && flow.candidate) {
       const candidate = flow.candidate;
       flow.candidate = { ...candidate, server: { ...candidate.server, oauth: candidate.server.oauth ?? {} } };
@@ -542,13 +564,19 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     if (result.state === 'oauth_required' || result.state === 'token_required' || result.state === 'auth_unknown' ||
         (flow.candidate?.server.url && result.errorCode === 'access_denied')) {
       const hasCredentials = Boolean(flow.candidate?.server.auth) || Object.keys(flow.candidate?.server.headers ?? {}).length > 0;
-      if (isManagedSetup(flow)) return { flow: flow.id, ...connectionSummary(flow, t),
-        message: t('连接需要有效凭据。请返回连接设置检查服务商配置。', 'The connection requires valid credentials. Return to connection settings and check the provider configuration.'),
-        actions: [backAction(t)] };
+      if (isManagedSetup(flow)) {
+        if (result.state === 'oauth_required') {
+          flow.method = 'oauth';
+          return await startAuthorization(flow, t);
+        }
+        return { flow: flow.id, ...connectionSummary(flow, t),
+          message: t('连接需要有效凭据。请返回连接设置检查服务商配置。', 'The connection requires valid credentials. Return to connection settings and check the provider configuration.'),
+          actions: [backAction(t)] };
+      }
       flow.rejectedHeaders = hasCredentials;
       return needsAuth(flow, t, hasCredentials
-        ? t('服务拒绝了访问。请检查凭据和权限，或切换认证方式。', 'Access was denied. Check your credentials and permissions, or choose another authentication method.')
-        : t('此服务要求认证。请根据服务商的说明选择认证方式。', 'This service requires authentication. Choose the method specified by the provider.'));
+        ? t('访问被拒绝，请检查密钥或切换认证方式。', 'Access was denied. Check your key or choose another authentication method.')
+        : t('此服务需要访问密钥。粘贴密钥后即可完成连接。', 'This service requires an access key. Paste it below to connect.'));
     }
     return retry(flow, t, result);
   }
@@ -583,7 +611,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
         : await drafts.create(flow.owner, { serverId: candidate.id, server: candidate.server }, { protectCredentials: true });
       flow.draftId = draft.id;
       renew(flow, draft.expiresAt);
-      return flow.method === 'oauth' ? oauthReady(flow, t) : await probe(flow, t);
+      return flow.method === 'oauth' ? await startAuthorization(flow, t) : await probe(flow, t);
     } catch (error) {
       if (flow.installed || !(error instanceof McpDraftError) || error.status !== 409) throw error;
       return { flow: flow.id, ...reviewSummary(candidate, t),
@@ -592,32 +620,57 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     }
   }
 
-  function authorization(flow: Flow, t: Translator, result: McpAuthorization): Panel {
-    if (result.state === 'connected') return verified(flow, t, result.toolCount ?? 0);
+  async function authorization(flow: Flow, t: Translator, result: McpAuthorization): Promise<Panel> {
+    if (result.state === 'connected') return await completeAndSave(flow, t, result.toolCount ?? 0);
     if (result.state === 'error' || result.state === 'cancelled') {
+      clearRelay(flow);
       return oauthReady(flow, t, result.errorCode === 'client_registration_failed'
-        ? t('服务商拒绝了 OAuth 客户端注册。请在 OAuth 客户端设置中填写服务商认可的客户端 ID。',
-          'The provider rejected OAuth client registration. Enter a client ID approved by the provider in OAuth client settings.')
-        : t('授权未完成，可以重试或返回配置。', 'Authorization did not finish. Try again or go back.'));
+        ? t('服务商拒绝了自动客户端注册，请在「OAuth 客户端设置」填写服务商提供的客户端 ID。',
+          'The provider rejected automatic client registration. Enter an approved client ID in OAuth client settings.')
+        : t('授权未完成，可以重试或返回。', 'Authorization did not finish. Try again or go back.'));
     }
     flow.phase = 'authorizing';
     let authorizationUrl: string | undefined;
     if (result.authorizationUrl) {
       authorizationUrl = browserAuthorizationUrl(result.authorizationUrl, flow.candidate?.server);
       if (!authorizationUrl) {
+        clearRelay(flow);
         drafts.cancelAuthorization(flow.owner, flow.draftId!);
         return oauthReady(flow, t, t('服务未提供可用的授权链接。', 'The provider did not return a usable authorization link.'));
       }
     }
-    return { flow: flow.id, ...connectionSummary(flow, t), authorizationUrl, pollAction: 'status',
+    const needsManualCallbackFallback = Boolean(result.acceptsRedirect && !flow.hasCallbackRelay);
+    return {
+      flow: flow.id,
+      ...connectionSummary(flow, t),
+      authorizationUrl,
+      autoOpen: true,
+      pollAction: 'status',
       message: authorizationUrl
-        ? t('请在浏览器完成授权，返回后将自动检查连接。', 'Finish authorization in the browser. The connection will be checked when you return.')
-        : t('正在向服务商请求授权链接…', 'Requesting an authorization link from the provider…'),
-      fields: result.acceptsRedirect ? [{ id: 'callback', label: t('浏览器最后打开的地址', 'Final browser address'),
-        type: 'secret', advanced: true, hint: t('仅在授权未自动完成时使用', 'Use only if authorization does not finish automatically') }] : undefined,
-      actions: [backAction(t), ...(result.acceptsRedirect ? [{
-        id: 'callback', label: t('完成授权', 'Finish authorization'), advanced: true,
-      }] : [])] };
+        ? flow.hasCallbackRelay
+          ? t('请在浏览器中完成授权，授权后会自动返回并启用连接。', 'Finish signing in with the provider. You will be returned automatically.')
+          : t('请在浏览器中完成授权；若跳转后页面无法打开，请复制地址栏粘贴到下方完成连接。',
+            'Finish signing in in the browser. If the final localhost page fails to open, copy its address bar and paste it below.')
+        : t('正在打开服务商授权页…', 'Preparing provider authorization…'),
+      fields: result.acceptsRedirect ? [{
+        id: 'callback',
+        label: t('浏览器回调地址', 'Browser callback URL'),
+        type: 'secret',
+        pasteable: true,
+        advanced: !needsManualCallbackFallback,
+        hint: t('粘贴授权后浏览器最终打开的地址', 'Paste the final browser address after authorizing'),
+      }] : undefined,
+      actions: [
+        ...(result.acceptsRedirect ? [{
+          id: 'callback',
+          label: t('提交回调完成授权', 'Finish authorization'),
+          advanced: !needsManualCallbackFallback,
+        }] : []),
+        { id: 'oauth-settings', label: t('OAuth 客户端设置', 'OAuth client settings'), advanced: true },
+        ...(!isManagedSetup(flow) ? [{ id: 'change-auth', label: t('改用访问密钥', 'Use access key instead'), advanced: true }] : []),
+        backAction(t),
+      ],
+    };
   }
 
   return async function mobileMcpSetup(owner: string, t: Translator, command?: Command, installed?: InstalledTarget): Promise<Panel> {
@@ -641,15 +694,37 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       } finally { flow.busy = false; }
     }
     if (!command.flow && action === 'preview') {
-      const imported = importCandidates(values['mcp-json'], readHost(), t);
+      const imported = importCandidates(values['mcp-json'] ?? values.target, readHost(), t);
       const flow = newFlow(owner, t);
       flow.candidates = imported.candidates;
       flow.unsupported = imported.unsupported;
       return { ...preview(flow, t), revision: flow.revision };
     }
-    if (!command.flow && (action === 'create' || action === 'review-command')) {
-      const stdio = action === 'review-command';
-      const name = z.string().trim().max(64).safeParse((stdio ? values.commandName : values.id) ?? '');
+    if (!command.flow && (action === 'connect' || action === 'create' || action === 'review-command')) {
+      const rawTarget = (values.target ?? values.url ?? values['mcp-json'] ?? '').trim();
+      const isJsonInput = action === 'connect' && rawTarget.startsWith('{');
+      if (isJsonInput) {
+        const imported = importCandidates(rawTarget, readHost(), t);
+        const flow = newFlow(owner, t);
+        flow.candidates = imported.candidates;
+        flow.unsupported = imported.unsupported;
+        if (imported.candidates.length === 1 && imported.unsupported === 0) {
+          const single = imported.candidates[0];
+          flow.selected = single;
+          flow.busy = true;
+          try {
+            return { ...await start(flow, single, single.server.oauth ? 'oauth' : 'auto', t), revision: flow.revision };
+          } catch (error) {
+            clearTimeout(flow.timer);
+            clearDraft(flow);
+            flows.delete(flow.id);
+            throw error;
+          } finally { flow.busy = false; }
+        }
+        return { ...preview(flow, t), revision: flow.revision };
+      }
+      const stdio = action === 'review-command' || (action === 'connect' && !rawTarget && Boolean(values.command?.trim()));
+      const name = z.string().trim().max(64).safeParse((stdio ? (values.commandName ?? values.id) : values.id) ?? '');
       const method = authSchema.safeParse(stdio ? 'none' : values.authMethod ?? (values.token ? 'bearer' : 'auto'));
       if (!name.success || !method.success) {
         throw new McpDraftError(400, t('请检查名称和认证方式。', 'Check the name and authentication method.'));
@@ -664,7 +739,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
         const transport = urlTransport.safeParse(values.transport ?? 'http');
         const network = networkSchema.safeParse(values.network ?? 'auto');
         if (!transport.success || !network.success) throw new McpDraftError(400, t('请检查传输协议和网络范围。', 'Check the transport and network scope.'));
-        const address = serverAddress(values.url, network.data, t);
+        const address = serverAddress(rawTarget, network.data, t);
         const headers = method.data === 'bearer' && values.token ? bearerHeaders(values.token, t) : undefined;
         candidate = linkCandidate(address, name.data, { type: transport.data, headers,
           ...(method.data === 'oauth' ? { oauth: {} } : {}) });
@@ -684,7 +759,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     const flow = command.flow ? flows.get(command.flow) : undefined;
     if (!flow || flow.owner !== owner || flow.installed?.id !== installed?.id) {
       if (installed || flow?.installed) throw new McpDraftError(409, t('配置已过期，请重新打开连接。', 'Setup expired. Reopen the connection.'));
-      return entry(t, { message: t('配置已过期，请重新检查。', 'Setup expired. Check the connection again.'), allowStdio: readHost().allowStdio });
+      return entry(t, { message: t('配置已过期，请重新连接。', 'Setup expired. Try connecting again.'), allowStdio: readHost().allowStdio });
     }
     if (flow.busy) throw new McpDraftError(409, t('正在处理，请稍后重试。', 'An operation is in progress. Try again shortly.'));
     if (flow.receipt?.action === action && flow.receipt.revision === command.revision) return flow.receipt.panel;
@@ -713,7 +788,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     const { owner } = flow;
     if (action === 'edit' && flow.phase !== 'saved') {
       clearDraft(flow);
-      if (flow.candidates && flow.phase !== 'preview') {
+      if (flow.candidates && flow.candidates.length > 1 && flow.phase !== 'preview') {
         flow.phase = 'preview';
         flow.candidate = undefined;
         flow.method = undefined;
@@ -724,9 +799,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       clearTimeout(flow.timer);
       flows.delete(flow.id);
       if (flow.installed) return {};
-      return entry(t, flow.candidates ? { source: 'json', allowStdio: readHost().allowStdio } : {
-        source: flow.candidate?.server.type === 'stdio' ? 'stdio' : 'link', candidate: flow.candidate, method: flow.method, allowStdio: readHost().allowStdio,
-      });
+      return entry(t, { candidate: flow.candidate, method: flow.method, allowStdio: readHost().allowStdio });
     }
     if (action === 'select' && flow.phase === 'preview') {
       const index = z.string().regex(/^\d+$/).safeParse(values.selection);
@@ -741,7 +814,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       return await connect(flow, t);
     }
     if (action === 'verify' && flow.phase === 'auth' && flow.candidate) {
-      const method = authSchema.safeParse(values.method);
+      const method = authSchema.safeParse(values.method || 'bearer');
       if (!method.success) throw new McpDraftError(400, t('请选择认证方式。', 'Choose an authentication method.'));
       const server = { ...flow.candidate.server };
       if (method.data !== 'oauth' || flow.method !== 'oauth') server.headers = undefined;
@@ -760,8 +833,20 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
       flow.rejectedHeaders = false;
       return await testDraft(flow, t);
     }
-    if (action === 'change-auth' && flow.phase === 'oauth' && !isManagedSetup(flow)) return needsAuth(flow, t);
-    if (action === 'oauth-settings' && flow.phase === 'oauth') return oauthSettings(flow, t);
+    if (action === 'change-auth' && (flow.phase === 'oauth' || flow.phase === 'authorizing') && !isManagedSetup(flow)) {
+      if (flow.phase === 'authorizing' && flow.draftId) {
+        clearRelay(flow);
+        drafts.cancelAuthorization(owner, flow.draftId);
+      }
+      return needsAuth(flow, t);
+    }
+    if (action === 'oauth-settings' && (flow.phase === 'oauth' || flow.phase === 'authorizing')) {
+      if (flow.phase === 'authorizing' && flow.draftId) {
+        clearRelay(flow);
+        drafts.cancelAuthorization(owner, flow.draftId);
+      }
+      return oauthSettings(flow, t);
+    }
     if (action === 'back-to-oauth' && flow.phase === 'oauth-settings') return oauthReady(flow, t);
     if (action === 'save-oauth-settings' && flow.phase === 'oauth-settings' && flow.candidate) {
       const server = flow.candidate.server;
@@ -787,7 +872,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     }
     if (action === 'retry' && flow.phase === 'retry' && flow.draftId) return await probe(flow, t);
     if (action === 'authorize' && flow.phase === 'oauth' && flow.draftId) {
-      return authorization(flow, t, drafts.authorize(owner, flow.draftId));
+      return await startAuthorization(flow, t);
     }
     if ((action === 'status' || action === 'callback') && flow.phase === 'authorizing' && flow.draftId) {
       if (action === 'callback') {
@@ -795,32 +880,26 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
         if (!url.success) throw new McpDraftError(400, t('请粘贴完整的浏览器地址。', 'Paste the complete browser address.'));
         drafts.redirect(owner, flow.draftId, url.data);
       }
-      return authorization(flow, t, drafts.authorization(owner, flow.draftId));
+      return await authorization(flow, t, drafts.authorization(owner, flow.draftId));
     }
     if (action === 'save' && flow.phase === 'verified' && flow.draftId && flow.candidate) {
-      const candidate = flow.candidate;
-      const enable = candidate.server.enabled !== false;
-      const result = await publish(owner, flow.draftId, enable, candidate.server.type === 'stdio', t);
-      const remaining = flow.candidates?.filter(item => item.id !== candidate.id) ?? [];
-      const message = result.reloadRequired ? t('连接已保存，重启网关后生效。', 'Connection saved. Restart the Gateway to apply it.')
-        : flow.installed ? t('连接已验证并保存', 'Connection verified and saved')
-        : enable ? t('连接已添加', 'Connection added') : t('连接已添加 · 已停用', 'Connection added · Disabled');
-      const saved: Panel = { flow: flow.id, ...connectionSummary(flow, t), message, tone: 'success',
-        actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }, ...(remaining.length
-          ? [{ id: 'add-another', label: t('继续导入其他服务', 'Import another server') }] : [])] };
-      flow.phase = 'saved';
-      flow.candidate = undefined;
-      flow.selected = undefined;
-      flow.candidates = remaining.length ? remaining : undefined;
-      flow.draftId = undefined;
-      renew(flow);
-      return saved;
+      return await completeAndSave(flow, t, flow.toolCount ?? 0);
     }
     if (action === 'add-another' && flow.phase === 'saved' && flow.candidates?.length) {
       flow.phase = 'preview';
       return preview(flow, t);
     }
-    if (action === 'status' && flow.phase === 'verified') return verified(flow, t, flow.toolCount ?? 0);
+    if (action === 'status' && flow.phase === 'saved') {
+      return {
+        flow: flow.id,
+        ...connectionSummary(flow, t),
+        tone: 'success',
+        message: flow.toolCount
+          ? t(`已连接 · 发现 ${flow.toolCount} 个工具`, `Connected · ${flow.toolCount} tools found`)
+          : t('连接已完成', 'Connection complete'),
+        actions: [{ id: 'done', label: t('完成', 'Done'), dismiss: true }],
+      };
+    }
     throw new McpDraftError(409, t('此操作已失效，请返回当前配置步骤。', 'This action is no longer available. Return to the current setup step.'));
   }
 }
