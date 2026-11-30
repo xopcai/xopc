@@ -35,10 +35,10 @@ vi.mock('@/features/notes/notes-api', () => ({
   quickCaptureImage: mocks.quickCaptureImage,
   updateNote: mocks.updateNote,
 }));
-vi.mock('@/stores/gateway-store', () => ({
-  useGatewayStore: (selector: (s: { conversationId: string }) => unknown) =>
-    selector({ conversationId: 'principal-1' }),
-}));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ conversationId: 'principal-1' })) };
+});
 
 import { FILL_CHAT_COMPOSER_EVENT } from '@/features/chat/composer/fill-composer-dispatch';
 import { GlobalScreenshotHost } from '../global-screenshot-host';
