@@ -13,9 +13,10 @@ import { useChatSessionStore } from '@/features/chat/session/chat-session-store'
 import { apiFetch } from '@/lib/fetch';
 
 vi.mock('@/lib/fetch', () => ({ apiFetch: vi.fn() }));
-vi.mock('@/stores/gateway-store', () => ({
-  useGatewayStore: { getState: () => ({ token: 'test', onUnauthorized: () => {} }) },
-}));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ token: 'test', onUnauthorized: () => {} })) };
+});
 
 describe('chat run state bridge', () => {
   const conversationId = 'agent:main:webchat:default:direct:state-bridge';

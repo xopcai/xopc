@@ -32,11 +32,10 @@ vi.mock('@/lib/fetch', () => ({
   apiFetch: vi.fn(),
 }));
 
-vi.mock('@/stores/gateway-store', () => ({
-  useGatewayStore: {
-    getState: () => ({ token: 'test-token', onUnauthorized: () => {} }),
-  },
-}));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ token: 'test-token', onUnauthorized: () => {} })) };
+});
 
 vi.mock('@/features/gateway/gateway-realtime', () => ({
   subscribeRealtimeTopic: vi.fn((_topic: string, listener: typeof realtimeState.listener) => {

@@ -18,9 +18,10 @@ import type { SessionDetail } from '@/features/sessions/session.types';
 
 import { SidebarExpertList } from '../sidebar-expert-list';
 
-vi.mock('@/stores/gateway-store', () => ({
-  useGatewayStore: (select: (state: { conversationId: string }) => unknown) => select({ conversationId: 'gateway' }),
-}));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ conversationId: 'gateway' })) };
+});
 vi.mock('@/stores/locale-store', () => ({
   useLocaleStore: (select: (state: { language: string }) => unknown) => select({ language: 'zh' }),
 }));
