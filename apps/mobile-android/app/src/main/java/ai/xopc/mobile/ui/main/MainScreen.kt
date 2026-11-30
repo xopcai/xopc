@@ -4001,6 +4001,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     if (lastTranscript != null && lastTranscript != transcript) {
       positionedAtLatest = false
       followBottom = true
+      userScrolledTowardLatest = false
     }
     lastTranscript = transcript
   }
@@ -4010,6 +4011,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       connection.chatSendMessageId != null) {
       olderAnchor = null
       followBottom = true
+      userScrolledTowardLatest = false
     }
     observedSendSequence = connection.chatSendSequence
   }
@@ -4021,7 +4023,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   val latestVisible by remember(messageListState, bottomChromePx, latestLabelGapPx) {
     derivedStateOf { latestIsVisible(latestLabelGapPx) }
   }
-  val showJumpBottom = positionedAtLatest && !followBottom && !latestVisible
+  val showJumpBottom = positionedAtLatest && !followBottom && !latestVisible && userScrolledTowardLatest
   val jumpScope = rememberCoroutineScope()
   var jumpJob by remember(messageListState) { mutableStateOf<Job?>(null) }
   DisposableEffect(messageListState) {
@@ -4048,6 +4050,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         waitingForUserScrollEnd = false
         if (userScrolledTowardLatest && latestIsVisible(latestLabelGapPx)) {
           followBottom = true
+          userScrolledTowardLatest = false
         }
       }
     }
@@ -4070,6 +4073,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     }
     positionedAtLatest = true
     followBottom = true
+    userScrolledTowardLatest = false
   }
   LaunchedEffect(readingPosition, generatedMedia, latestRowIndex, bottomChromePx) {
     snapshotFlow {
@@ -4093,6 +4097,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         val bottomOffset = (layout.viewportEndOffset - bottomChromePx - latestMarkerPx).coerceAtLeast(0)
         messageListState.animateScrollToItem(latestRowIndex, -bottomOffset)
         followBottom = true
+        userScrolledTowardLatest = false
         positionedAtLatest = true
       }
     }
@@ -4379,6 +4384,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               }
               olderAnchor = (visible?.key as? String)?.let { it to visible.offset }
               followBottom = false
+              userScrolledTowardLatest = false
               onLoadOlderHistory()
             }, modifier = Modifier.testTag("assistant-load-older")) {
               Text(stringResource(if (connection.historyOlderError) R.string.assistant_older_retry
@@ -4403,7 +4409,10 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               topPadding = if (index == 0) 0.dp else 4.dp,
             )
           }
-          ChatMessageCard(message, onReading = { followBottom = false },
+          ChatMessageCard(message, onReading = {
+            followBottom = false
+            userScrolledTowardLatest = false
+          },
             streaming = followBottom && connection.activeRunId != null && isLive,
             actionsEnabled = message.id in historyMessageIds,
             onMore = {
@@ -4864,6 +4873,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
     val jumpLabel = stringResource(R.string.assistant_jump_bottom)
     IconButton(onClick = {
       if (jumpJob == null && !waitingForUserScrollEnd) {
+        userScrolledTowardLatest = false
         val job = jumpScope.launch(start = CoroutineStart.LAZY) {
           try {
             val layout = messageListState.layoutInfo

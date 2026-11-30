@@ -135,6 +135,37 @@ describe('useChatScrollViewport', () => {
     expect(viewport?.showScrollToBottom).toBe(false);
   });
 
+  it('accumulates small touch drag steps and hides the bottom button on reading jumps', () => {
+    act(() => root.render(<Harness />));
+    const el = container.firstElementChild as HTMLDivElement;
+    Object.defineProperties(el, {
+      clientHeight: { value: 400 },
+      clientWidth: { value: 300 },
+      scrollHeight: { value: 2000 },
+    });
+
+    act(() => {
+      el.scrollTop = 800;
+      viewport?.onScroll();
+    });
+    expect(viewport?.showScrollToBottom).toBe(false);
+
+    // Slow 120Hz touch drag toward newer messages (1.5px per frame).
+    act(() => {
+      el.dispatchEvent(new TouchEvent('touchstart', { touches: [{ clientX: 20, clientY: 200 } as Touch] }));
+      el.dispatchEvent(new TouchEvent('touchmove', { touches: [{ clientX: 20, clientY: 198.5 } as Touch] }));
+      el.dispatchEvent(new TouchEvent('touchmove', { touches: [{ clientX: 20, clientY: 197 } as Touch] }));
+      el.dispatchEvent(new TouchEvent('touchend', { touches: [] }));
+    });
+    expect(viewport?.showScrollToBottom).toBe(true);
+
+    // Programmatic reading jump (e.g. timeline/search) hides the bottom button again.
+    act(() => {
+      el.dispatchEvent(new Event('chat-scroll-reading'));
+    });
+    expect(viewport?.showScrollToBottom).toBe(false);
+  });
+
   it('reserves space for the floating dock as it grows without moving a history reader', () => {
     let dockHeight = 120;
     const original = HTMLElement.prototype.getBoundingClientRect;

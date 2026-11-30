@@ -333,7 +333,21 @@ describe('SideChatConversation composer', () => {
     act(() => resizeCallback?.([], resizeObserver!));
 
     expect(scrollTop).toBe(300);
-    expect(container.querySelector('button[aria-label="Scroll to bottom"]')).not.toBeNull();
+    expect(container.querySelector('[data-scroll-to-bottom-dock]')?.getAttribute('aria-hidden')).toBe('true');
+
+    await act(async () => {
+      viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 80, bubbles: true }));
+      scrollTop = 380;
+      viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-scroll-to-bottom-dock]')?.getAttribute('aria-hidden')).toBe('false');
+
+    await act(async () => {
+      viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+      scrollTop = 300;
+      viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-scroll-to-bottom-dock]')?.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('renders selected context as a reference chip inside the composer', async () => {
