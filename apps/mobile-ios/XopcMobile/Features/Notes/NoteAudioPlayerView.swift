@@ -97,17 +97,17 @@ final class NoteVoicePlaybackController {
                 try Task.checkCancellation()
                 let nextPlayer = try AVAudioPlayer(data: data)
                 nextPlayer.prepareToPlay()
-                self.player = nextPlayer
-                self.duration = nextPlayer.duration > 0 ? nextPlayer.duration : (attachment.duration ?? 0)
+                player = nextPlayer
+                duration = nextPlayer.duration > 0 ? nextPlayer.duration : (attachment.duration ?? 0)
                 if let seekTo {
                     let clamped = max(0, min(seekTo, nextPlayer.duration))
                     nextPlayer.currentTime = clamped
-                    self.currentTime = clamped
+                    currentTime = clamped
                 }
-                self.start(nextPlayer)
+                start(nextPlayer)
             } catch is CancellationError {
             } catch {
-                self.errorMessage = error.localizedDescription
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -125,10 +125,10 @@ final class NoteVoicePlaybackController {
         progressTask?.cancel()
         progressTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self, let player = self.player else { return }
-                self.currentTime = player.currentTime
+                guard let self, let player else { return }
+                currentTime = player.currentTime
                 if !player.isPlaying {
-                    self.isPlaying = false
+                    isPlaying = false
                     return
                 }
                 do {

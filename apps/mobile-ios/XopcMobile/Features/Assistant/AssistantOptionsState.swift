@@ -268,30 +268,19 @@ final class AssistantOptionsState {
         do {
             if conversation.isDraft {
                 let catalog = try await gateway.fetchModels(agentID: conversation.agentId)
-                models = catalog.models
-                if let cacheScope {
-                    cache.saveCatalog(catalog, agentID: conversation.agentId, scope: cacheScope)
-                }
-                let catalogFallback = firstNonEmpty(catalog.defaultId, models.first?.id)
-                configVersion = nil
-                selectedModelID = firstNonEmpty(conversation.model, catalogFallback) ?? ""
-                selectThinking(conversation.thinkingLevel)
-                serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
+                let catalogFallback = updateCatalog(catalog, for: conversation, cacheScope: cacheScope)
+                applyDraftPreferences(conversation, catalogFallback: catalogFallback)
             } else {
                 async let catalogRequest = gateway.fetchModels(agentID: conversation.agentId)
                 async let configurationRequest: Result<SessionAgentConfiguration, Error> = {
                     do {
-                        return .success(try await gateway.fetchAgentConfiguration(conversationID: conversation.id))
+                        return try await .success(gateway.fetchAgentConfiguration(conversationID: conversation.id))
                     } catch {
                         return .failure(error)
                     }
                 }()
                 let catalog = try await catalogRequest
-                models = catalog.models
-                if let cacheScope {
-                    cache.saveCatalog(catalog, agentID: conversation.agentId, scope: cacheScope)
-                }
-                let catalogFallback = firstNonEmpty(catalog.defaultId, models.first?.id)
+                let catalogFallback = updateCatalog(catalog, for: conversation, cacheScope: cacheScope)
                 switch await configurationRequest {
                 case let .success(configuration):
                     configVersion = configuration.configVersion
@@ -308,12 +297,7 @@ final class AssistantOptionsState {
                         )
                     }
                 case let .failure(error):
-                    if !Task.isCancelled {
-                        selectedModelID = firstNonEmpty(selectedModelID, conversation.model, catalogFallback) ?? ""
-                        selectThinking(thinkingLevel)
-                        errorMessage = error.localizedDescription
-                        failedOperation = .load
-                    }
+                    useCachedPreferencesAfterLoadError(error, conversation: conversation, fallback: catalogFallback)
                 }
             }
         } catch {
@@ -385,7 +369,9 @@ final class AssistantOptionsState {
             return nil
         }
     }
+}
 
+extension AssistantOptionsState {
     func toggleFastMode(
         _ enabled: Bool,
         for conversation: ConversationSelection,
@@ -448,6 +434,30 @@ final class AssistantOptionsState {
         case nil:
             return nil
         }
+    }
+
+    private func useCachedPreferencesAfterLoadError(_ error: Error, conversation: ConversationSelection, fallback: String?) {
+        if !Task.isCancelled {
+            selectedModelID = firstNonEmpty(selectedModelID, conversation.model, fallback) ?? ""
+            selectThinking(thinkingLevel)
+            errorMessage = error.localizedDescription
+            failedOperation = .load
+        }
+    }
+
+    private func updateCatalog(_ catalog: ChatModelCatalog, for conversation: ConversationSelection, cacheScope: String?) -> String? {
+        models = catalog.models
+        if let cacheScope {
+            cache.saveCatalog(catalog, agentID: conversation.agentId, scope: cacheScope)
+        }
+        return firstNonEmpty(catalog.defaultId, models.first?.id)
+    }
+
+    private func applyDraftPreferences(_ conversation: ConversationSelection, catalogFallback: String?) {
+        configVersion = nil
+        selectedModelID = firstNonEmpty(conversation.model, catalogFallback) ?? ""
+        selectThinking(conversation.thinkingLevel)
+        serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
     }
 
     private func selectThinking(_ preferred: String?) {
