@@ -46,7 +46,13 @@ When registered use mcp_setup; otherwise use xopc_use mode mcp_setup, the equiva
 Probes run on the Gateway host, including user-provided HTTP loopback addresses. Never infer
 reachability from the browser/device context; use the actual probe and report its result.
 inspect {} returns configured server IDs and revisions without
-secrets. For a clear connection request start {serverId,url,purpose,displayName?,authentication?,expectedRevision?}.
+secrets. When an already-configured custom remote MCP server fails at runtime with missing,
+rejected, or expired authorization (including provider business auth error codes even when
+tools were listed), call inspect {} for its current serverId and revision, then call
+reauth {serverId,expectedRevision,purpose,objective?:"complete_task"}. Do not ask the user
+to manually open settings or paste secrets in chat: reauth opens the secure in-chat card
+supporting Bearer Token, API Key, custom Authorization/request headers, and OAuth, and the
+host automatically resumes the original task once verified. For a clear connection request start {serverId,url,purpose,displayName?,authentication?,expectedRevision?}.
 Set authentication:"bearer" when the user or a verified service guide specifies a Bearer Token;
 otherwise omit it or use "auto". This is a non-secret hint, never a place for a Token or headers.
 A user-specified Bearer setup opens secure Token input. For a discovered plan the host reviews the source and checks the endpoint before opening its documented credential form. On access_denied with canProvideToken, tell the user the secure form can accept a documented Token.

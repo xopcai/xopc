@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Context } from 'hono';
 import { z } from 'zod';
 
+import { hasMcpAuthorizationHeader } from '../../../../agent/mcp/authentication.js';
 import {
   getMcpConnectionCheck,
   McpDraftError,
@@ -42,6 +43,27 @@ import {
   type PanelLink,
   type Translator,
 } from './types.js';
+
+function mcpAuthSummary(server: McpServerConfig, t: Translator): string {
+  const headerCount = Object.keys(server.headers ?? {}).length;
+  if (server.oauth) {
+    return headerCount > 0
+      ? t(`当前认证：OAuth 授权，另含 ${headerCount} 个附加请求头。`, `Current auth: OAuth with ${headerCount} extra header(s).`)
+      : t('当前认证：OAuth 授权。', 'Current auth: OAuth.');
+  }
+  if (hasMcpAuthorizationHeader(server.headers)) {
+    return headerCount > 1
+      ? t(`当前认证：Authorization 及其他 ${headerCount - 1} 个请求头。`, `Current auth: Authorization and ${headerCount - 1} other header(s).`)
+      : t('当前认证：Authorization 请求头。', 'Current auth: Authorization header.');
+  }
+  if (headerCount > 0) {
+    return t(`当前认证：自定义请求头（${headerCount} 项）。`, `Current auth: ${headerCount} custom header(s).`);
+  }
+  if (server.auth) {
+    return t('当前认证：已配置服务凭据。', 'Current auth: Provider credentials configured.');
+  }
+  return t('当前认证：未配置请求头或 OAuth。', 'Current auth: No headers or OAuth configured.');
+}
 
 function connectorFields(definition: ConnectorDefinition, config: Record<string, unknown> = {}, t?: Translator): Field[] {
   return [
@@ -133,7 +155,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       return drafts.commit(owner, id, enable);
     }),
   );
-  const conversationChecks = new Map<string, { failed: boolean }>();
+  const conversationChecks = new Map<string, { failed: boolean; errorMessage?: string }>();
   const connectorReviews = new Map<string, {
     principal: string;
     id: string;
@@ -159,7 +181,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       oauth: boolean,
       guide?: Pick<Panel, 'steps' | 'links'>,
     ) {
-      if (!command || (!command.flow && command.action !== 'configure-mcp')) return;
+      if (!command || (!command.flow && command.action !== 'configure-mcp' && command.action !== 'edit-auth')) return;
       const panel = await mobileMcpSetup(getGatewayPrincipal(c).principalId, t, command, {
         id,
         serverId,
@@ -211,7 +233,7 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
             : service.mcpSetup.interact(flow, nextAction, values, version, owner);
           if (action === 'advance' || action === 'token' || action === 'approve') {
             if (conversationChecks.size >= 128) throw new McpDraftError(429, t('连接验证繁忙，请稍后重试。', 'Connection checks are busy. Try again shortly.'));
-            const current = { failed: false };
+            const current: { failed: boolean; errorMessage?: string } = { failed: false };
             conversationChecks.set(flow, current);
             void invokeInteract(action, action === 'token' ? command.values : undefined, command.revision)
               .then(async (next) => {
@@ -219,8 +241,9 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
                   await invokeInteract('authorize', undefined, next.version);
                 }
                 conversationChecks.delete(flow);
-              }, () => {
+              }, (error) => {
                 current.failed = true;
+                current.errorMessage = error instanceof McpDraftError && error.status === 400 ? error.message : undefined;
                 setTimeout(() => { if (conversationChecks.get(flow) === current) conversationChecks.delete(flow); }, 60_000).unref();
               });
             return checking;
@@ -236,7 +259,9 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       if (!result) return ended;
       if (result.conversationId !== conversationId) throw new McpDraftError(404, 'Connection request not found.');
       const name = result.displayName ?? result.serverId;
-      const failure = check?.failed ? t('未能完成验证，请重试。', 'Could not finish verification. Try again.') : undefined;
+      const failure = check?.failed
+        ? (check.errorMessage ?? t('未能完成验证，请重试。', 'Could not finish verification. Try again.'))
+        : undefined;
       const status = { available: true, flow, revision: result.version, message: failure ? `${name} · ${failure}` : name };
       if (result.expired || result.phase === 'cancelled') {
         return {
@@ -283,6 +308,94 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
       const requiresToken = result.phase === 'token_required' || result.approveWithToken || result.canProvideToken
         || (result.phase === 'blocked' && 'canReplaceToken' in result && result.canReplaceToken);
       if (requiresToken) {
+        if (result.reauth) {
+          const initialMethod = result.defaultAuthMethod ?? 'bearer';
+          const apiKeyVisible = { field: 'method', value: 'apiKey' };
+          return {
+            ...status,
+            message: name + ' · ' + (failure ?? (result.errorCode === 'credential_rejected'
+              ? t('新凭据未通过验证，请检查后重试。', 'The service rejected the updated credentials. Check them and try again.')
+              : t('请更新认证方式、Authorization 或自定义请求头，完成后将自动继续当前任务。',
+                'Update authentication, Authorization, or custom headers. Your task will resume automatically once verified.'))),
+            fields: [
+              {
+                id: 'method',
+                label: t('认证方式', 'Authentication'),
+                type: 'select',
+                required: true,
+                value: initialMethod,
+                options: [
+                  { id: 'bearer', label: 'Bearer Token' },
+                  { id: 'apiKey', label: 'API Key' },
+                  { id: 'headers', label: t('自定义请求头', 'Custom request headers') },
+                  { id: 'oauth', label: t('OAuth 浏览器授权', 'OAuth in browser') },
+                  { id: 'none', label: t('无需认证', 'No authentication') },
+                ],
+                description: t(
+                  '支持 Bearer Token、API Key、自定义请求头（如 Authorization 及扩展头）或 OAuth。',
+                  'Supports Bearer Token, API Key, custom headers (such as Authorization and extra headers), or OAuth.',
+                ),
+              },
+              {
+                id: 'token',
+                label: 'Access Token / Bearer Token',
+                type: 'secret',
+                required: true,
+                pasteable: true,
+                hint: t('粘贴服务商提供的令牌', 'Paste the token from your provider'),
+                description: t(
+                  '将作为 Authorization: Bearer <token> 请求头发送。如需同时配置其他请求头，请切换为「自定义请求头」。',
+                  'Sent as Authorization: Bearer <token>. Switch to Custom request headers to send additional headers too.',
+                ),
+                visibleWhen: { field: 'method', value: 'bearer' },
+              },
+              {
+                id: 'apiKeyHeader',
+                label: t('请求头名称', 'Header name'),
+                type: 'text',
+                required: true,
+                value: 'X-API-Key',
+                hint: 'X-API-Key',
+                visibleWhen: apiKeyVisible,
+              },
+              {
+                id: 'apiKey',
+                label: 'API Key',
+                type: 'secret',
+                required: true,
+                pasteable: true,
+                visibleWhen: apiKeyVisible,
+              },
+              {
+                id: 'requestHeaders',
+                label: t('请求头', 'Request headers'),
+                type: 'headers',
+                keyLabel: t('请求头名称', 'Header name'),
+                valueLabel: t('请求头值', 'Header value'),
+                keyPlaceholder: 'Authorization',
+                addLabel: t('添加请求头', 'Add header'),
+                maxItems: 16,
+                description: t(
+                  '可填写 Authorization（如 Bearer <token>）及其他自定义请求头，值会加密保存在 Gateway。',
+                  'Enter Authorization (e.g. Bearer <token>) and any custom headers. Values are stored encrypted on the Gateway.',
+                ),
+                visibleWhen: { field: 'method', value: 'headers' },
+              },
+            ],
+            actions: [
+              { id: 'token', label: t('验证并继续', 'Verify and continue') },
+              cancel,
+            ],
+            inlineCard: {
+              title: name,
+              subtitle: t('需要更新授权或请求头', 'Authorization or headers needed'),
+              phase: 'token_required',
+              actionLabel: t('更新授权', 'Update auth'),
+              actionId: 'open_form',
+              tone: 'default',
+            },
+          };
+        }
         return {
           ...status,
           ...(result.approveWithToken ? { details } : {}),
@@ -423,23 +536,36 @@ export function createConnectionsPanelHandler(service: GatewayService, drafts: M
         message: ready
           ? t('已启用，可在对话中直接使用此 MCP 服务。', 'Enabled and ready to use in chat.')
           : server.enabled === false
-            ? t('连接已停用。', 'The connection is disabled.')
+            ? server.url
+              ? t('连接已停用。启用并保存后可配置认证与请求头。', 'The connection is disabled. Enable and save it to configure auth & headers.')
+              : t('连接已停用。', 'The connection is disabled.')
             : t('请先验证连接。', 'Verify this connection before using it.'),
         detailsLabel: t('关于此连接', 'About this connection'),
-        details: t(
-          '服务地址与认证凭据保存在 Gateway。如需修改连接地址或凭据，可移除后重新添加。',
-          'Server address and credentials are stored on the Gateway. To change them, remove this connection and add it again.',
-        ),
+        details: server.url
+          ? `${mcpAuthSummary(server, t)}\n${t(
+            '服务地址与认证凭据加密保存在 Gateway。如需配置或更新 Authorization、自定义请求头或 OAuth，请点击「配置认证与请求头」；如需修改服务地址，可移除后重新添加。',
+            'Server address and credentials are stored encrypted on the Gateway. Tap Configure auth & headers to update Authorization, custom headers, or OAuth. To change the server URL, remove and add it again.',
+          )}`
+          : t(
+            '命令与环境变量保存在 Gateway。如需修改配置，可移除后重新添加。',
+            'Command and environment variables are stored on the Gateway. To change them, remove this connection and add it again.',
+          ),
         fields: [toggle('enabled', t('启用连接', 'Enable connection'), server.enabled !== false)],
         chatPrompt: ready ? useCapability(server.displayName ?? key, key, t) : undefined,
         actions: [
-          ...(server.url && server.enabled !== false ? [{
-            id: 'configure-mcp',
-            label: server.oauth
-              ? ready ? t('重新授权', 'Reauthorize') : t('连接账号', 'Connect account')
-              : t('验证连接', 'Verify connection'),
-            advanced: ready,
-          }] : []),
+          ...(server.url && server.enabled !== false ? [
+            {
+              id: 'configure-mcp',
+              label: server.oauth
+                ? ready ? t('重新授权', 'Reauthorize') : t('连接账号', 'Connect account')
+                : t('验证连接', 'Verify connection'),
+              advanced: ready,
+            },
+            {
+              id: 'edit-auth',
+              label: t('配置认证与请求头', 'Configure auth & headers'),
+            },
+          ] : []),
           { id: 'save', label: t('保存配置', 'Save settings') },
           {
             id: 'remove',
