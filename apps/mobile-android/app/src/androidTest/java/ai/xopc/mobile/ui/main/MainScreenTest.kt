@@ -299,7 +299,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-message-list").performScrollToNode(hasText("Reply 1"))
     composeTestRule.onNodeWithTag("assistant-message-list").performTouchInput { swipeDown() }
     composeTestRule.onNodeWithText("Reply 0").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("assistant-jump-bottom").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("assistant-jump-bottom").assertDoesNotExist()
     composeTestRule.runOnIdle {
       state.value = state.value.copy(messages = messages +
         ConversationMessage("message-30", "assistant", "Reply 30"))
@@ -335,7 +335,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("assistant-message-list").performScrollToNode(hasText("Reply 1"))
     composeTestRule.onNodeWithTag("assistant-message-list").performTouchInput { swipeDown() }
     composeTestRule.onNodeWithText("Reply 0").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("assistant-jump-bottom").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("assistant-jump-bottom").assertDoesNotExist()
     composeTestRule.onNodeWithTag("assistant-message-list").performTouchInput {
       swipeUp(startY = height * 0.55f, endY = height * 0.45f, durationMillis = 400)
     }
@@ -379,7 +379,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithText("Reply 0").assertIsDisplayed()
     composeTestRule.runOnIdle { state.value = state.value.copy(liveMessages = listOf(ConversationMessage("live:run-1", "assistant", stream + "\n\nMore output", "run-1"))) }
     composeTestRule.onNodeWithText("Reply 0").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("assistant-jump-bottom").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("assistant-jump-bottom").assertDoesNotExist()
     composeTestRule.onNodeWithTag("assistant-message-list").performTouchInput {
       swipeUp(startY = height * 0.55f, endY = height * 0.45f, durationMillis = 400)
     }

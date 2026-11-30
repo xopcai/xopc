@@ -20,7 +20,7 @@ function setup() {
   vi.useFakeTimers();
   anchors.clear();
   return Object.assign(new Handler(), {
-    activePage: true, visible: true, atBottom: true, showJumpBottom: false, initialScrollPending: false, loadingOlder: false,
+    activePage: true, visible: true, atBottom: true, scrolledTowardLatest: false, showJumpBottom: false, initialScrollPending: false, loadingOlder: false,
     renderKeys: { update() {} }, chat: { selectedId: 'one', transcriptId: 'transcript', loading: false, cachedHistory: false }, scrollTimer: -1,
     olderGeneration: 0, initialScrollAttempts: 0,
     draftScope: 'account-one', firstVisible: 0, generatedMediaGroups: new Map(),
@@ -86,7 +86,7 @@ describe('chat keyboard viewport following', () => {
   it('lets the reader stop following cached history while its network refresh is pending', () => {
     const view = setup(); view.chat.loading = true; view.chat.cachedHistory = true;
     view.onMessageScrollSource('drag'); view.onMessageScroll(-10, 'scroll');
-    expect(view.atBottom).toBe(false); expect(view.showJumpBottom).toBe(true);
+    expect(view.atBottom).toBe(false); expect(view.showJumpBottom).toBe(false);
     view.onMessageChange(); vi.runAllTimers();
     expect(view.messagesScroller.scrollEdge).not.toHaveBeenCalled();
   });
@@ -156,7 +156,7 @@ describe('chat keyboard viewport following', () => {
     expect(view.atBottom).toBe(false);
     expect(view.showJumpBottom).toBe(true);
     view.onMessageScroll(-10, 'scroll');
-    expect(view.showJumpBottom).toBe(true);
+    expect(view.showJumpBottom).toBe(false);
     view.onMessageScroll(10, 'scroll');
     expect(view.showJumpBottom).toBe(true);
     view.messagesScroller.isAtEnd.mockReturnValue(true);

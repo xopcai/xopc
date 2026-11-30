@@ -101,6 +101,7 @@ struct AssistantView<Dock: View>: View {
     @State private var timelineScrollCommands = ChatTimelineScrollCommands()
     @State private var stickyMusicHeight: CGFloat = 0
     @State private var followingBottom = true
+    @State private var showJumpBottom = false
     @State private var bottomJumpID: UUID?
     @State private var userScrollingMessages = false
 
@@ -964,15 +965,24 @@ struct AssistantView<Dock: View>: View {
         }, onDirectionChange: { towardLatest in
             if userScrollingMessages {
                 readingHistory.towardLatest = towardLatest
+                showJumpBottom = towardLatest && !isAtBottom
             }
-        }, onBottomChange: { isAtBottom = $0 })
+        }, onBottomChange: { updateBottomState($0) })
+    }
+
+    private func updateBottomState(_ atBottom: Bool) {
+        isAtBottom = atBottom
+        if atBottom {
+            showJumpBottom = false
+        }
     }
 
     @ViewBuilder
     private func jumpToBottomButton(_ scroller: ScrollViewProxy) -> some View {
-        if positionedTimeline, !followingBottom, !isAtBottom {
+        if positionedTimeline, !followingBottom, !isAtBottom, showJumpBottom {
             Button {
                 guard bottomJumpID == nil else { return }
+                showJumpBottom = false
                 readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
                 userScrollingMessages = false
                 followingBottom = true
@@ -1015,6 +1025,7 @@ struct AssistantView<Dock: View>: View {
         readingHistory.bottomScrollTask = nil
         userScrollingMessages = false
         followingBottom = true
+        showJumpBottom = false
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
         }
@@ -1127,7 +1138,7 @@ struct AssistantView<Dock: View>: View {
             marker.onGeometryChange(for: Bool.self) { proxy in
                 proxy.frame(in: .named("chat-scroll")).maxY <= viewportHeight + 24
             } action: { atBottom in
-                isAtBottom = atBottom
+                updateBottomState(atBottom)
             }
             .onDisappear { isAtBottom = false }
         }
@@ -1163,6 +1174,7 @@ struct AssistantView<Dock: View>: View {
                     animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
                     onReading: {
                         followingBottom = false
+                        showJumpBottom = false
                         readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
                     }
                 )
@@ -1246,6 +1258,7 @@ struct AssistantView<Dock: View>: View {
         readingHistory.bottomScrollTask?.cancel()
         readingHistory.bottomScrollTask = nil
         followingBottom = false
+        showJumpBottom = false
         if card.kind == .music {
             presentedGeneratedVideo = nil
             let track = musicTrack(card, conversationID: conversationID)
@@ -1300,6 +1313,8 @@ struct AssistantView<Dock: View>: View {
         timelineConversationID = conversationID
         isAtBottom = true
         followingBottom = true
+        showJumpBottom = false
+        readingHistory.towardLatest = false
         positionedTimeline = false
         userScrollingMessages = false
         bottomJumpID = nil
@@ -1328,6 +1343,7 @@ struct AssistantView<Dock: View>: View {
     func followLatestAfterSend() {
         bottomJumpID = nil
         followingBottom = true
+        showJumpBottom = false
         if let scope = timelineReadingScope {
             readingHistory.removeAnchor(for: scope)
         }

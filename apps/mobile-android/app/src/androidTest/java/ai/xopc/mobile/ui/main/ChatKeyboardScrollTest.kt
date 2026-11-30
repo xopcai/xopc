@@ -59,7 +59,7 @@ class ChatKeyboardScrollTest {
     rule.onNodeWithTag("assistant-message-list").performScrollToNode(hasText("Reply 1"))
       .performTouchInput { swipeDown() }
     rule.onNodeWithText("Reply 0").assertIsDisplayed()
-    val jump = rule.onNodeWithTag("assistant-jump-bottom").assertIsDisplayed()
+    rule.onNodeWithTag("assistant-jump-bottom").assertDoesNotExist()
     val message = rule.onNodeWithTag("message-assistant-card-message-5").fetchSemanticsNode()
     val composer = rule.onNodeWithTag("assistant-bottom-surface").fetchSemanticsNode()
     captureKeyboardTransition(message, composer, visible = true) {
@@ -67,7 +67,7 @@ class ChatKeyboardScrollTest {
     }
     rule.onNodeWithText("Reply 0").assertIsDisplayed()
     rule.onNodeWithText("Reply 29").assertIsNotDisplayed()
-    jump.assertIsDisplayed()
+    rule.onNodeWithTag("assistant-jump-bottom").assertDoesNotExist()
     Espresso.pressBack()
   }
 
