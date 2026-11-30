@@ -167,7 +167,7 @@ struct NoteMarkdownCodecTests {
             type: "image",
             mimeType: "image/jpeg",
             fileName: "sketch.jpg",
-            size: 12_345,
+            size: 12345,
             duration: nil,
             transcript: nil
         )
@@ -188,8 +188,7 @@ struct NoteMarkdownCodecTests {
     @Test func wrapsInlineMarkdownAndAppliesOrClearsHighlights() {
         let wrapped = NoteMarkdownCodec.wrapInlineMarkdown(
             "Hello world",
-            start: 6,
-            end: 11,
+            selection: (start: 6, end: 11),
             prefix: "**",
             suffix: "**",
             placeholder: "粗体"
@@ -198,8 +197,7 @@ struct NoteMarkdownCodecTests {
 
         let unwrapped = NoteMarkdownCodec.wrapInlineMarkdown(
             wrapped,
-            start: 6,
-            end: 15,
+            selection: (start: 6, end: 15),
             prefix: "**",
             suffix: "**",
             placeholder: "粗体"
@@ -222,7 +220,7 @@ struct NoteMarkdownCodecTests {
             NotePatchOperation(
                 type: "appendSection",
                 from: nil,
-                to: nil,
+                toOffset: nil,
                 offset: nil,
                 sectionId: nil,
                 heading: "下一步",

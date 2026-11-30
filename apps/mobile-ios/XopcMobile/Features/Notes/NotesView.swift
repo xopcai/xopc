@@ -25,11 +25,9 @@ struct NotesView: View {
     @State private var loadedQuery: NotesSearch?
     @State private var pendingVoiceNote: PendingVoiceNote?
     @State private var pendingVoiceNoteLoadFailed = false
+}
 
-    private var currentQuery: NotesSearch {
-        NotesSearch(query: search.trimmingCharacters(in: .whitespacesAndNewlines), status: status, configuration: configuration)
-    }
-
+extension NotesView {
     var body: some View {
         let matchingNotes = loadedQuery == currentQuery ? notes : []
         return VStack(spacing: 0) {
@@ -231,7 +229,11 @@ struct NotesView: View {
         }
         .confirmationDialog(
             "删除这条笔记？",
-            isPresented: Binding(get: { pendingDeleteNote != nil }, set: { if !$0 { pendingDeleteNote = nil } }),
+            isPresented: Binding(get: { pendingDeleteNote != nil }, set: {
+                if !$0 {
+                    pendingDeleteNote = nil
+                }
+            }),
             titleVisibility: .visible
         ) {
             Button("删除", role: .destructive) {
@@ -260,6 +262,10 @@ struct NotesView: View {
 }
 
 private extension NotesView {
+    var currentQuery: NotesSearch {
+        NotesSearch(query: search.trimmingCharacters(in: .whitespacesAndNewlines), status: status, configuration: configuration)
+    }
+
     var statusOptions: [SegmentOption<String>] {
         [
             SegmentOption(id: "", title: "全部", accessibilityID: "notes-status-all"),
@@ -421,68 +427,6 @@ private enum NotesDestination: Hashable, Identifiable {
     }
 }
 
-private struct NotesRecordingRecoveryRow: View {
-    @Environment(\.mobileTheme) private var mobileTheme
-    let pendingVoiceNote: PendingVoiceNote?
-    let pendingVoiceNoteLoadFailed: Bool
-    let onOpen: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 12) {
-                Image(systemName: "mic.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.tint)
-                    .frame(width: 34, height: 34)
-                    .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 9))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(pendingVoiceNoteLoadFailed ? LocalizedStringKey("检查本地录音") : "待恢复录音")
-                        .mobileTextStyle(.rowTitle)
-                    if let pendingVoiceNote, !pendingVoiceNoteLoadFailed {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 6) { recoveryMetadata(pendingVoiceNote) }
-                            VStack(alignment: .leading, spacing: 4) { recoveryMetadata(pendingVoiceNote) }
-                        }
-                        .mobileTextStyle(.secondary)
-                        .foregroundStyle(mobileTheme.secondary)
-                    } else {
-                        Text("本地录音状态暂不可读，点此重试。")
-                            .mobileTextStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .foregroundStyle(mobileTheme.foreground)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(mobileTheme.panel, in: .rect(cornerRadius: 14))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(pendingVoiceTitle)
-        .accessibilityHint("打开本地待上传录音")
-        .accessibilityIdentifier("notes-recover-voice")
-    }
-
-    @ViewBuilder
-    private func recoveryMetadata(_ draft: PendingVoiceNote) -> some View {
-        Text(draft.recordedAt.millisecondsDate, format: .dateTime.year().month().day().hour().minute())
-        Text(voiceNoteTime(draft.duration)).monospacedDigit()
-    }
-
-    private var pendingVoiceTitle: LocalizedStringKey {
-        if pendingVoiceNoteLoadFailed {
-            return "检查本地录音"
-        }
-        return pendingVoiceNote?.noteID == nil ? "继续保存语音笔记" : "继续处理语音笔记"
-    }
-}
-
 private struct NotesCaptureActions: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let onRecord: () -> Void
@@ -515,88 +459,6 @@ private struct NotesCaptureActions: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notes-capture-actions")
-    }
-}
-
-struct NoteRow: View {
-    let note: NoteSummary
-
-    @Environment(\.mobileTheme) private var mobileTheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if note.kind == "voice" {
-                Image(systemName: "waveform")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .frame(width: 36, height: 36)
-                    .background(mobileTheme.active, in: .rect(cornerRadius: mobileTheme.corner(10)))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    if note.pinned == true {
-                        Image(systemName: "pin.fill")
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.action)
-                            .accessibilityHidden(true)
-                    }
-                    Text(isDefaultVoiceNoteTitle(note.title, kind: note.kind)
-                        ? AppLocalization.string("语音记录", locale: AppLocalization.selectedLocale)
-                        : note.displayTitle)
-                        .mobileTextStyle(.rowTitle)
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                }
-                if let snippet = note.snippet, !snippet.isEmpty {
-                    Text(snippet)
-                        .mobileTextStyle(.secondary)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(2)
-                }
-                Group {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 2) { noteMetadata }
-                    } else {
-                        HStack(spacing: 6) { noteMetadata }
-                    }
-                }
-                .mobileTextStyle(.caption)
-                .foregroundStyle(mobileTheme.secondary)
-                if let tags = note.tags, !tags.isEmpty {
-                    Text(tags.prefix(3).map { "#\($0)" }.joined(separator: "  "))
-                        .mobileTextStyle(.caption)
-                        .foregroundStyle(mobileTheme.action)
-                        .lineLimit(1)
-                }
-            }
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd)))
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private var noteMetadata: some View {
-        Text(note.updatedAt.millisecondsDate, format: .dateTime.month().day().hour().minute())
-        if let duration = note.voiceDurationSec {
-            Text("·")
-            Text(voiceNoteTime(duration)).monospacedDigit()
-        }
-        Text("·")
-        Text(note.status.noteStatusLabel)
-        if let projects = note.projects, !projects.isEmpty {
-            Text("·")
-            Text(projects.map(\.name).joined(separator: " · "))
-                .lineLimit(1)
-        }
     }
 }
 
