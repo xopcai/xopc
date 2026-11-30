@@ -1,6 +1,7 @@
 import { GripVertical, Maximize2, Minimize2 } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 
+import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { useComposerSafeFloatingLayout } from '@/features/chat/composer/use-composer-safe-floating-layout';
 
 const STORAGE_KEY = 'xopc:recording-window-position:v1';
@@ -28,7 +29,7 @@ export function RecordingFloatingPanel({ compact, onCompactChange, title, subtit
     try { sessionStorage.setItem(STORAGE_KEY,JSON.stringify(next)); } catch { /* Position is optional UI state. */ }
   }
   return <aside ref={root} aria-label={zh ? '录音浮窗' : 'Recording window'} data-recording-window={compact ? 'compact' : 'expanded'}
-    className="fixed z-[125] flex flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay/95 text-fg shadow-elevated backdrop-blur-md"
+    className={`fixed z-[125] flex flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay/95 text-fg shadow-elevated backdrop-blur-md ${APP_CHROME_NO_DRAG_CLASS}`}
     style={{ ...layout.style, width: compact ? 'min(308px, calc(100vw - 24px))' : 'min(356px, calc(100vw - 24px))', cursor: moving ? 'grabbing' : undefined }}>
     <header
       className={`flex shrink-0 touch-none select-none items-center gap-1.5 ${moving ? 'cursor-grabbing' : 'cursor-grab'} ${compact ? 'px-2.5 py-2' : 'border-b border-edge-subtle px-3 py-2'}`}

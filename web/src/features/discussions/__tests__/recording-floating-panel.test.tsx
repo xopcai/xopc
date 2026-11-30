@@ -13,7 +13,11 @@ beforeEach(async () => {
   Object.assign(globalThis,{ IS_REACT_ACT_ENVIRONMENT: true }); sessionStorage.clear();
   Object.defineProperty(window,'innerWidth',{ value: 1200,writable: true }); Object.defineProperty(window,'innerHeight',{ value: 800,writable: true });
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
-    return { x: Number.parseFloat(this.style.left) || 788,y: Number.parseFloat(this.style.top) || 488,left: Number.parseFloat(this.style.left) || 788,top: Number.parseFloat(this.style.top) || 488,width: 400,height: 300,right: 1188,bottom: 788,toJSON: () => ({}) };
+    const left = this.style.left ? Number.parseFloat(this.style.left) : 788;
+    const top = this.style.top ? Number.parseFloat(this.style.top) : 488;
+    const width = this.style.width ? Number.parseFloat(this.style.width) : 400;
+    const height = this.style.height ? Number.parseFloat(this.style.height) : 300;
+    return { x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) };
   });
   HTMLElement.prototype.setPointerCapture = vi.fn(); HTMLElement.prototype.hasPointerCapture = () => true; HTMLElement.prototype.releasePointerCapture = vi.fn();
   container = document.createElement('div'); document.body.append(container); root = createRoot(container); await act(async () => root.render(<Fixture />));
@@ -96,4 +100,32 @@ it('clears the mobile primary bottom navigation bar on mobile viewports', async 
   const handle = button('移动录音窗');
   await act(async () => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
   expect(container.querySelector('aside')!.style.top).toBe('328px');
+});
+
+it('stays below the top app header chrome when dragged upward or positioned to top corners', async () => {
+  const appHeader = document.createElement('header');
+  appHeader.dataset.appTopChrome = '';
+  appHeader.style.left = '0px';
+  appHeader.style.top = '0px';
+  appHeader.style.width = '1200px';
+  appHeader.style.height = '56px';
+  await act(async () => container.append(appHeader));
+
+  const header = container.querySelector('aside header')!;
+  await act(async () => { pointer(header, 'pointerdown', 800, 500); pointer(header, 'pointermove', 800, -500); pointer(header, 'pointerup', 800, -500); });
+  expect(container.querySelector('aside')!.style.top).toBe('68px');
+  expect(container.querySelector('aside')!.className).toContain('[-webkit-app-region:no-drag]');
+
+  const titlebar = document.createElement('header');
+  titlebar.dataset.appTopChrome = '';
+  titlebar.style.left = '0px';
+  titlebar.style.top = '56px';
+  titlebar.style.width = '1200px';
+  titlebar.style.height = '36px';
+  await act(async () => container.append(titlebar));
+
+  const handle = button('移动录音窗');
+  await act(async () => handle.click());
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === '左上角')!.click());
+  expect(container.querySelector('aside')!.style.top).toBe('104px');
 });

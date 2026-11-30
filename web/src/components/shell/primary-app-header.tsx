@@ -36,6 +36,7 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
 
   return (
     <header
+      data-app-top-chrome=""
       data-app-header-overlay={chatOverlay}
       data-app-header-draggable={chatHeaderDraggable ? '' : undefined}
       className={cn(
