@@ -3,8 +3,8 @@ import { internalMessageLink } from './messageLink';
 
 export interface XopcMarkdownCell { id: string; text: string; align: string; }
 export interface XopcMarkdownTableRow { id: string; cells: XopcMarkdownCell[]; header: boolean; }
-export interface XopcMarkdownBlock { id: string; kind: string; text: string; level: number; language?: string; closed?: boolean; rows?: XopcMarkdownTableRow[]; href?: string; }
-export interface XopcMarkdownSpan { id: string; kind: string; text: string; href?: string; start?: number; end?: number; }
+export interface XopcMarkdownBlock { id: string; kind: string; text: string; level: number; language?: string; closed?: boolean; rows?: XopcMarkdownTableRow[]; href?: string; calloutKind?: string; }
+export interface XopcMarkdownSpan { id: string; kind: string; text: string; href?: string; start?: number; end?: number; highlightTone?: string; }
 
 export function markdownLink(target: string): string {
   // Links leave the app only after a tap. Never forward Gateway credentials or accept executable schemes.
@@ -78,6 +78,13 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
       const after = line.slice(cursor).trim(); if (after) push('paragraph', after);
       continue;
     }
+    const attachMatch = /^\[((?:\\.|[^\]])*)\]\((xopc-attachment:\/\/notes\/[^)\s]+)\)\s*$/.exec(line.trim());
+    if (attachMatch) {
+      flush();
+      const label = attachMatch[1].replace(/\\([\\\[\]])/g, '$1');
+      push('attachment', label).href = attachMatch[2];
+      continue;
+    }
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
     if (heading) { flush(); push('heading', heading[2], heading[1].length); continue; }
     if (/^\s{0,3}(---+|\*\*\*+|___+)\s*$/.test(line)) { flush(); push('rule', ''); continue; }
@@ -88,6 +95,19 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
     }
     const numbered = line.match(/^(\s*)(\d+)[.)]\s+(.+)$/);
     if (numbered) { flush(); push('list', numbered[2] + '. ' + numbered[3], Math.floor(numbered[1].length / 2)); continue; }
+    const callout = line.match(/^\s*>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+    if (callout) {
+      flush();
+      const bodyLines: string[] = [];
+      if (callout[2].trim()) bodyLines.push(callout[2].trim());
+      while (i + 1 < lines.length && /^\s*>\s?/.test(lines[i + 1])) {
+        i++;
+        bodyLines.push(lines[i].replace(/^\s*>\s?/, ''));
+      }
+      const block = push('callout', bodyLines.join('\n'));
+      block.calloutKind = callout[1].toUpperCase();
+      continue;
+    }
     const quote = line.match(/^\s*>\s?(.*)$/);
     if (quote) { flush(); push('quote', quote[1]); continue; }
     paragraph.push(line);
@@ -98,15 +118,22 @@ export function markdownBlocks(source: string): XopcMarkdownBlock[] {
 
 export function markdownSpans(source: string): XopcMarkdownSpan[] {
   const result: XopcMarkdownSpan[] = [];
-  const pattern = /(`+)[^\n]*?\1(?!`)|(?:!|(\*\*|__))?\[(?:\\.|[^\]\\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)\2|<https?:\/\/[^\s<>]+>|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|\\[\\`*{}_\[\]()#+\-.!|>~]/g;
+  const pattern = /(`+)[^\n]*?\1(?!`)|==(?:\{(amber|mint|blue|purple|coral)\})?([^\n=]+?)==|(?:!|(\*\*|__))?\[(?:\\.|[^\]\\])*\]\((?:\\.|[^()\\]|\([^()]*\))*\)\4|<https?:\/\/[^\s<>]+>|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|\\[\\`*{}_\[\]()#+\-.!|>~]/g;
   let cursor = 0; let match = pattern.exec(source);
-  const push = (kind: string, text: string, href: string = ''): void => { result.push({ id: result.length.toString(), kind, text, href }); };
+  const push = (kind: string, text: string, href: string = '', highlightTone: string = ''): void => {
+    const span: XopcMarkdownSpan = { id: result.length.toString(), kind, text, href };
+    if (highlightTone) span.highlightTone = highlightTone;
+    result.push(span);
+  };
   while (match) {
     if (match.index > cursor) push('text', source.slice(cursor, match.index));
-    const strongMarker = match[2];
+    const strongMarker = match[4];
     const token = strongMarker ? match[0].slice(strongMarker.length, -strongMarker.length) : match[0];
     if (token.startsWith('\\')) push('text', token.slice(1));
-    else if (token.startsWith('`')) {
+    else if (token.startsWith('==')) {
+      const tone = match[2] || 'amber';
+      push('highlight', match[3] || '', '', tone);
+    } else if (token.startsWith('`')) {
       const ticks = token.match(/^`+/)?.[0] ?? '`';
       if (token.endsWith(ticks) && token.length > ticks.length * 2) push('code', token.slice(ticks.length, -ticks.length));
       else push('text', token);

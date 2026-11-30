@@ -8,8 +8,18 @@ vi.mock('../entry/src/main/ets/repository/chatRepository.ets', () => ({ XopcChat
   retryPreparation = mock.retryPreparation;
   rememberModel = mock.rememberModel;
 } }));
+vi.mock('../entry/src/main/ets/service/secureStore.ets', () => ({
+  XopcSecureStore: class {
+    read = vi.fn(async () => undefined);
+    write = vi.fn(async () => {});
+    remove = vi.fn(async () => {});
+  },
+  utf8: (value: string) => new TextEncoder().encode(value),
+}));
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: { request: mock.request } }));
 import { XopcChatOptionsViewModel } from '../entry/src/main/ets/viewmodel/chatOptionsViewModel.ets';
+import { XopcChatModelCache } from '../entry/src/main/ets/service/chatModelCache.ets';
+import { XopcSecureStore } from '../entry/src/main/ets/service/secureStore.ets';
 describe('chat options and preparation', () => {
   beforeEach(() => {
     vi.resetAllMocks(); vi.useFakeTimers(); mock.agents.mockResolvedValue({ agents: [{ id: 'main', name: 'Main' }], defaultId: 'main' });
@@ -109,5 +119,39 @@ describe('chat options and preparation', () => {
     expect(model.selectedModel()?.id).toBe('anthropic/claude-sonnet-4-6');
     expect(model.modelName('zh')).toBe('Claude Sonnet 4.6');
     model.dispose();
+  });
+  it('persists and restores per-conversation model and agent default across restarts', async () => {
+    const bag = new Map<string, string>();
+    const store = {
+      read: async (key: string) => bag.get(key),
+      write: async (key: string, value: string) => { bag.set(key, value); },
+      remove: async (key: string) => { bag.delete(key); },
+    } as unknown as XopcSecureStore;
+
+    const cache1 = new XopcChatModelCache(store);
+    await cache1.saveCatalog('gw-1', 'dev-1', 'main', 'openai/gpt-5', [
+      { id: 'openai/gpt-5', name: 'GPT-5' },
+      { id: 'anthropic/claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+    ]);
+    await cache1.saveConversation('gw-1', 'dev-1', 'conv-a', 'anthropic/claude-sonnet-4-6', 'high', 'priority');
+
+    // Synchronous hot peek works immediately.
+    const hotA = cache1.peek('gw-1', 'dev-1', 'conv-a', 'main');
+    expect(hotA?.modelId).toBe('anthropic/claude-sonnet-4-6');
+    expect(hotA?.thinkingLevel).toBe('high');
+    expect(hotA?.serviceTier).toBe('priority');
+
+    // Fresh cache instance simulates cold start loading from disk.
+    const cache2 = new XopcChatModelCache(store);
+    const restoredA = await cache2.read('gw-1', 'dev-1', 'conv-a', 'main');
+    expect(restoredA?.modelId).toBe('anthropic/claude-sonnet-4-6');
+    expect(restoredA?.models).toHaveLength(2);
+
+    // Unseen conversation on the same agent immediately gets the agent default.
+    const unseenB = cache2.peek('gw-1', 'dev-1', 'conv-b', 'main');
+    expect(unseenB?.modelId).toBe('openai/gpt-5');
+
+    // Different gateway stays isolated.
+    expect(await cache2.read('gw-2', 'dev-1', 'conv-a', 'main')).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import { useFilePreviewExpanded } from '@/features/file-preview/use-file-preview-expanded';
 import { readPreviewView, savePreviewView } from '@/features/preview-runtime/preview-view-state';
@@ -40,6 +40,8 @@ function formatWorkspaceFileMtime(mtimeMs: number, language: 'en' | 'zh'): strin
 export interface WorkspaceFilePreviewPanelProps {
   tabId?: string;
   showEmbeddedClose?: boolean;
+  embeddedExpand?: { expanded: boolean; onToggle: () => void };
+  embeddedHeaderLeading?: ReactNode;
   active?: boolean;
   filePath: string | null;
   onClose: () => void;
@@ -58,6 +60,8 @@ export function WorkspaceFilePreviewPanel({
   filePath,
   tabId,
   showEmbeddedClose = false,
+  embeddedExpand,
+  embeddedHeaderLeading,
   active = true,
   onClose,
   targetLine,
@@ -84,7 +88,7 @@ export function WorkspaceFilePreviewPanel({
   } = useShareLink();
   const [pathCopied, setPathCopied] = useState(false);
   const [markdownWordWrap, setMarkdownWordWrap] = useState(false);
-  const { expanded, setExpanded } = useFilePreviewExpanded(Boolean(filePath), dialogOpen);
+  const { expanded, setExpanded } = useFilePreviewExpanded(Boolean(filePath) && !embeddedExpand, dialogOpen);
 
   useEffect(() => {
     if (tabId) savePreviewView(tabId, { sourceEditMode: state.sourceEditMode });
@@ -182,9 +186,10 @@ export function WorkspaceFilePreviewPanel({
   }
 
   const previewPanel = (
-    <FilePreviewSurface expanded={expanded}>
+    <FilePreviewSurface expanded={embeddedExpand ? false : expanded}>
       <FilePreview
         header={{
+          leading: embeddedHeaderLeading,
           subtitle: (
             <>
               {!state.loading && state.mtimeMs != null ? (
@@ -215,12 +220,12 @@ export function WorkspaceFilePreviewPanel({
               ) : null}
             </>
           ),
-          expanded,
+          expanded: embeddedExpand ? embeddedExpand.expanded : expanded,
           onRefresh: state.refresh,
           onRetrySave: state.saveStatus === 'error' ? () => void state.flushSource() : undefined,
-          onToggleExpanded: canExpandPreview ? () => setExpanded((value) => !value) : undefined,
+          onToggleExpanded: embeddedExpand ? embeddedExpand.onToggle : (canExpandPreview ? () => setExpanded((value) => !value) : undefined),
           hideClose: Boolean(tabId) && !showEmbeddedClose,
-          hideExpand: Boolean(tabId),
+          hideExpand: Boolean(tabId) && !embeddedExpand,
           onClose: handleClose,
           edit: isEditableText ? {
             active: state.sourceEditMode,

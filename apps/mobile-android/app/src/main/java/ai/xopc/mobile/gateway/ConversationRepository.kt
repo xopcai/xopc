@@ -171,6 +171,217 @@ data class LocalConversationDraft(
 )
 
 private const val RECENT_CACHE_AGE = 72 * 60 * 60 * 1000L
+private const val MODEL_CACHE_AGE = 7 * 24 * 60 * 60 * 1000L
+private const val MODEL_CACHE_MAX_AGENTS = 16
+private const val MODEL_CACHE_MAX_CONVERSATIONS = 64
+
+internal class ChatModelSelectionCache(
+  private val readRaw: (String) -> String? = { null },
+  private val writeRaw: (String, String) -> Unit = { _, _ -> },
+  private val removeRaw: (String) -> Unit = {},
+  private val clock: () -> Long = System::currentTimeMillis,
+) {
+  private data class CachedCatalog(val defaultId: String, val models: List<ConversationModel>, val savedAt: Long)
+  private data class CachedConversation(val modelId: String, val thinkingLevel: String, val serviceTier: String, val savedAt: Long)
+  private class Bucket(
+    val agents: LinkedHashMap<String, CachedCatalog> = LinkedHashMap(),
+    val conversations: LinkedHashMap<String, CachedConversation> = LinkedHashMap(),
+  )
+
+  private val buckets = HashMap<String, Bucket>()
+  private val loadedGateways = HashSet<String>()
+
+  @Synchronized
+  fun peek(gatewayId: String, conversationId: String, agentId: String?): ModelSelection? {
+    val gw = gatewayId.trim()
+    if (gw.isEmpty()) return null
+    val bucket = bucketFor(gw)
+    val agentKey = agentId?.trim().orEmpty().ifEmpty { "main" }
+    val catalog = bucket.agents[agentKey]?.takeIf { isFresh(it.savedAt) }
+    val conv = bucket.conversations[conversationId.trim()]?.takeIf { isFresh(it.savedAt) }
+    val models = catalog?.models.orEmpty()
+    val selectedId = conv?.modelId?.takeIf(String::isNotBlank)
+      ?: catalog?.defaultId?.takeIf(String::isNotBlank)
+      ?: models.firstOrNull()?.id.orEmpty()
+    if (selectedId.isBlank() && models.isEmpty()) return null
+    return ModelSelection(
+      models = models,
+      selectedId = selectedId,
+      configVersion = null,
+      thinkingLevel = conv?.thinkingLevel?.takeIf(String::isNotBlank) ?: "off",
+      serviceTier = conv?.serviceTier?.takeIf(String::isNotBlank) ?: "default",
+    )
+  }
+
+  @Synchronized
+  fun saveCatalog(gatewayId: String, agentId: String?, selection: ModelSelection) {
+    val gw = gatewayId.trim()
+    if (gw.isEmpty()) return
+    val bucket = bucketFor(gw)
+    val agentKey = agentId?.trim().orEmpty().ifEmpty { "main" }
+    bucket.agents.remove(agentKey)
+    bucket.agents[agentKey] = CachedCatalog(
+      defaultId = selection.selectedId.trim(),
+      models = selection.models,
+      savedAt = clock(),
+    )
+    prune(bucket)
+    persist(gw, bucket)
+  }
+
+  @Synchronized
+  fun saveConversation(
+    gatewayId: String,
+    conversationId: String,
+    modelId: String,
+    thinkingLevel: String,
+    serviceTier: String,
+  ) {
+    val gw = gatewayId.trim()
+    val cid = conversationId.trim()
+    val model = modelId.trim()
+    if (gw.isEmpty() || cid.isEmpty() || model.isEmpty()) return
+    val bucket = bucketFor(gw)
+    bucket.conversations.remove(cid)
+    bucket.conversations[cid] = CachedConversation(
+      modelId = model,
+      thinkingLevel = thinkingLevel.trim().ifBlank { "off" },
+      serviceTier = serviceTier.trim().ifBlank { "default" },
+      savedAt = clock(),
+    )
+    prune(bucket)
+    persist(gw, bucket)
+  }
+
+  @Synchronized
+  fun removeGateway(gatewayId: String) {
+    val gw = gatewayId.trim()
+    if (gw.isEmpty()) return
+    buckets.remove(gw)
+    loadedGateways.remove(gw)
+    runCatching { removeRaw(storageKey(gw)) }
+  }
+
+  private fun storageKey(gatewayId: String): String = "model-cache.$gatewayId"
+
+  private fun isFresh(savedAt: Long): Boolean {
+    val elapsed = clock() - savedAt
+    return elapsed in 0..MODEL_CACHE_AGE
+  }
+
+  private fun bucketFor(gatewayId: String): Bucket {
+    buckets[gatewayId]?.let { return it }
+    val bucket = Bucket()
+    if (loadedGateways.add(gatewayId)) {
+      runCatching {
+        val raw = readRaw(storageKey(gatewayId)) ?: return@runCatching
+        val root = JSONObject(raw)
+        val agentsObj = root.optJSONObject("agents")
+        agentsObj?.keys()?.forEach { key ->
+          val item = agentsObj.optJSONObject(key) ?: return@forEach
+          val savedAt = item.optLong("savedAt", 0L)
+          if (!isFresh(savedAt)) return@forEach
+          val modelsArray = item.optJSONArray("models") ?: JSONArray()
+          val models = (0 until modelsArray.length()).mapNotNull { idx ->
+            val m = modelsArray.optJSONObject(idx) ?: return@mapNotNull null
+            val id = m.optString("id").trim().takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val opts = m.optJSONArray("thinkingOptions")
+            val tiersArr = m.optJSONArray("serviceTiers")
+            val tiers = (0 until (tiersArr?.length() ?: 0)).mapNotNull { tIdx ->
+              val tObj = tiersArr?.optJSONObject(tIdx) ?: return@mapNotNull null
+              val tId = tObj.optString("id").trim().takeIf(String::isNotBlank) ?: return@mapNotNull null
+              ConversationServiceTier(tId, tObj.optString("label").ifBlank { tId }, tObj.optString("description"))
+            }
+            ConversationModel(
+              id = id,
+              name = m.optString("name").ifBlank { id },
+              initialThinkingLevel = m.optString("initialThinkingLevel").ifBlank { "off" },
+              thinkingMode = m.optString("thinkingMode").ifBlank { "none" },
+              thinkingOptions = (0 until (opts?.length() ?: 0)).map { opts!!.getString(it) },
+              displayNames = m.modelDisplayNames(),
+              serviceTiers = tiers,
+            )
+          }
+          bucket.agents[key] = CachedCatalog(item.optString("defaultId").trim(), models, savedAt)
+        }
+        val convObj = root.optJSONObject("conversations")
+        convObj?.keys()?.forEach { cid ->
+          val item = convObj.optJSONObject(cid) ?: return@forEach
+          val savedAt = item.optLong("savedAt", 0L)
+          val modelId = item.optString("modelId").trim()
+          if (!isFresh(savedAt) || modelId.isEmpty()) return@forEach
+          bucket.conversations[cid] = CachedConversation(
+            modelId = modelId,
+            thinkingLevel = item.optString("thinkingLevel").ifBlank { "off" },
+            serviceTier = item.optString("serviceTier").ifBlank { "default" },
+            savedAt = savedAt,
+          )
+        }
+      }
+    }
+    buckets[gatewayId] = bucket
+    return bucket
+  }
+
+  private fun prune(bucket: Bucket) {
+    bucket.agents.entries.removeAll { !isFresh(it.value.savedAt) }
+    bucket.conversations.entries.removeAll { !isFresh(it.value.savedAt) }
+    while (bucket.agents.size > MODEL_CACHE_MAX_AGENTS) {
+      val oldest = bucket.agents.keys.firstOrNull() ?: break
+      bucket.agents.remove(oldest)
+    }
+    while (bucket.conversations.size > MODEL_CACHE_MAX_CONVERSATIONS) {
+      val oldest = bucket.conversations.keys.firstOrNull() ?: break
+      bucket.conversations.remove(oldest)
+    }
+  }
+
+  private fun persist(gatewayId: String, bucket: Bucket) {
+    runCatching {
+      val agentsJson = JSONObject()
+      bucket.agents.forEach { (agentKey, entry) ->
+        val modelsArr = JSONArray()
+        entry.models.forEach { model ->
+          val obj = JSONObject()
+            .put("id", model.id)
+            .put("name", model.name)
+            .put("initialThinkingLevel", model.initialThinkingLevel)
+            .put("thinkingMode", model.thinkingMode)
+            .put("thinkingOptions", JSONArray(model.thinkingOptions))
+          if (model.displayNames.isNotEmpty()) {
+            val names = JSONObject()
+            model.displayNames.forEach { (k, v) -> names.put(k, v) }
+            obj.put("displayNames", names)
+          }
+          if (model.serviceTiers.isNotEmpty()) {
+            val tiers = JSONArray()
+            model.serviceTiers.forEach { tier ->
+              tiers.put(JSONObject().put("id", tier.id).put("label", tier.label).put("description", tier.description))
+            }
+            obj.put("serviceTiers", tiers)
+          }
+          modelsArr.put(obj)
+        }
+        agentsJson.put(agentKey, JSONObject()
+          .put("defaultId", entry.defaultId)
+          .put("savedAt", entry.savedAt)
+          .put("models", modelsArr))
+      }
+      val convJson = JSONObject()
+      bucket.conversations.forEach { (cid, entry) ->
+        convJson.put(cid, JSONObject()
+          .put("modelId", entry.modelId)
+          .put("thinkingLevel", entry.thinkingLevel)
+          .put("serviceTier", entry.serviceTier)
+          .put("savedAt", entry.savedAt))
+      }
+      val encoded = JSONObject().put("agents", agentsJson).put("conversations", convJson).toString()
+      if (encoded.toByteArray(Charsets.UTF_8).size <= 256 * 1024) {
+        writeRaw(storageKey(gatewayId), encoded)
+      }
+    }
+  }
+}
 
 data class NextTurnSuggestion(
   val id: String, val conversationId: String, val transcriptId: String, val agentId: String,
@@ -182,9 +393,21 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
   private val pendingStore: AndroidSecureStore? = context?.let(::AndroidSecureStore),
   private val attachmentStore: ChatAttachmentStore? = context?.let(::ChatAttachmentStore)) {
 
+  private val modelCache = ChatModelSelectionCache(
+    readRaw = { key -> pendingStore?.read(key) },
+    writeRaw = { key, value -> pendingStore?.write(key, value) },
+    removeRaw = { key -> pendingStore?.remove(key) },
+  )
+
+  fun cachedModelSelection(conversationId: String, agentId: String? = null): ModelSelection? {
+    val gatewayId = gateway.currentProfile()?.gatewayId ?: return null
+    return modelCache.peek(gatewayId, conversationId, agentId)
+  }
+
   @Synchronized
   fun removeGatewayLocal(gatewayId: String) {
     UUID.fromString(gatewayId)
+    modelCache.removeGateway(gatewayId)
     val store = pendingStore ?: return
     listOf("composer.$gatewayId.", "composer-refs.$gatewayId.",
       "pending-input.$gatewayId.", "draft.$gatewayId.").forEach(store::removeMatchingPrefix)
@@ -803,12 +1026,20 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val effectiveAgent = local?.agentId ?: agentId
     val query = effectiveAgent?.takeIf(String::isNotBlank)?.let { "?agentId=${encode(it)}" } ?: ""
     val models = parseModels(gateway.request("/api/models$query"))
+    val gatewayId = gateway.currentProfile()?.gatewayId
+    if (gatewayId != null) {
+      modelCache.saveCatalog(gatewayId, effectiveAgent, models)
+    }
     if (local != null) return models.copy(selectedId = local.model.trim().ifBlank { models.selectedId },
       thinkingLevel = local.thinkingLevel, serviceTier = local.serviceTier?.ifBlank { "default" } ?: "default")
-    return runCatching {
+    val resolved = runCatching {
       val raw = gateway.request("/api/sessions/$conversationId/agent-config")
       applyAgentConfig(models, raw)
     }.getOrElse { models }
+    if (gatewayId != null && resolved.selectedId.isNotBlank()) {
+      modelCache.saveConversation(gatewayId, conversationId, resolved.selectedId, resolved.thinkingLevel, resolved.serviceTier)
+    }
+    return resolved
   }
 
   fun agentAvatar(agent: ConversationAgent): ByteArray? {
@@ -858,8 +1089,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val response = JSONObject(gateway.request("/api/sessions/$conversationId/agent-config", "PATCH", body.toString()))
     require(response.optBoolean("ok")) { "MODEL_UPDATE_FAILED" }
     val payload = response.getJSONObject("payload")
-    return ModelSelection(emptyList(), payload.getString("model"), payload.getLong("configVersion"),
-      payload.optString("thinkingLevel", model.initialThinkingLevel))
+    val selectedModel = payload.getString("model")
+    val selectedThinking = payload.optString("thinkingLevel", model.initialThinkingLevel)
+    val selectedTier = payload.optString("serviceTier").ifBlank { "default" }
+    modelCache.saveConversation(profile.gatewayId, conversationId, selectedModel, selectedThinking, selectedTier)
+    return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
+      selectedThinking, selectedTier)
   }
 
   @Synchronized
@@ -880,8 +1115,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val response = JSONObject(gateway.request("/api/sessions/$conversationId/agent-config", "PATCH", body.toString()))
     require(response.optBoolean("ok")) { "THINKING_UPDATE_FAILED" }
     val payload = response.getJSONObject("payload")
-    return ModelSelection(emptyList(), payload.getString("model"), payload.getLong("configVersion"),
-      payload.getString("thinkingLevel"), payload.optString("serviceTier").ifBlank { "default" })
+    val selectedModel = payload.getString("model")
+    val selectedThinking = payload.getString("thinkingLevel")
+    val selectedTier = payload.optString("serviceTier").ifBlank { "default" }
+    gateway.currentProfile()?.gatewayId?.let { gw ->
+      modelCache.saveConversation(gw, conversationId, selectedModel, selectedThinking, selectedTier)
+    }
+    return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
+      selectedThinking, selectedTier)
   }
 
   @Synchronized
@@ -900,8 +1141,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     val response = JSONObject(gateway.request("/api/sessions/$conversationId/agent-config", "PATCH", body.toString()))
     require(response.optBoolean("ok")) { "SERVICE_TIER_UPDATE_FAILED" }
     val payload = response.getJSONObject("payload")
-    return ModelSelection(emptyList(), payload.getString("model"), payload.getLong("configVersion"),
-      payload.optString("thinkingLevel", "off"), payload.optString("serviceTier").ifBlank { normalized })
+    val selectedModel = payload.getString("model")
+    val selectedThinking = payload.optString("thinkingLevel", "off")
+    val selectedTier = payload.optString("serviceTier").ifBlank { normalized }
+    gateway.currentProfile()?.gatewayId?.let { gw ->
+      modelCache.saveConversation(gw, conversationId, selectedModel, selectedThinking, selectedTier)
+    }
+    return ModelSelection(emptyList(), selectedModel, payload.getLong("configVersion"),
+      selectedThinking, selectedTier)
   }
 
   fun nextTurnSuggestion(conversationId: String, locale: String): Pair<String, NextTurnSuggestion?> {

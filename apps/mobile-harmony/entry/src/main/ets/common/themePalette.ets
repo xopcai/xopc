@@ -143,6 +143,24 @@ export class XopcThemeColors {
     return this.light ? $r('app.color.theme_shadow_light') : $r('app.color.theme_shadow_dark');
   }
 
+  /** Semantic two-tone highlight background matching WCAG AA light/dark contrast. */
+  highlightBg(tone: string): ResourceColor {
+    if (tone === 'mint') return this.successSoft;
+    if (tone === 'blue') return this.accentSoft;
+    if (tone === 'coral') return this.dangerSoft;
+    if (tone === 'purple') return this.light ? '#F1EAFF' : '#2C2340';
+    return this.warningFill;
+  }
+
+  /** Semantic two-tone highlight text color paired with highlightBg. */
+  highlightFg(tone: string): ResourceColor {
+    if (tone === 'mint') return this.success;
+    if (tone === 'blue') return this.accent;
+    if (tone === 'coral') return this.danger;
+    if (tone === 'purple') return this.light ? '#5B3FA3' : '#CBB4FF';
+    return this.warningForeground;
+  }
+
   constructor(tokens: XopcThemeTokens) {
     this.surface = tokens.surface;
     this.panel = tokens.panel;

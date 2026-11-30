@@ -24,6 +24,7 @@ import { xopcMoreIcon } from '../common/designTokens';
 @ComponentV2
 export struct XopcDiscussionNoteView {
   @Param noteId: string = '';
+  @Param externalTab: string = '';
   @Event onNoteUpdated: () => void = (): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
   @Local model: XopcDiscussionNoteViewModel = new XopcDiscussionNoteViewModel();
@@ -34,11 +35,27 @@ export struct XopcDiscussionNoteView {
   @Local searchOpen: boolean = false;
   @Local chaptersOpen: boolean = false;
   @Local coverageOpen: boolean = false;
+  @Local marksExpanded: boolean = false;
   @Local transcriptExpanded: boolean = true;
   @Local visibleSegments: number = 20;
 
-  aboutToAppear(): void { this.model.setContext(this.getUIContext().getHostContext() as common.Context); this.model.start(this.noteId, (): void => { this.onNoteUpdated(); }); }
+  aboutToAppear(): void {
+    this.syncExternalTab();
+    this.model.setContext(this.getUIContext().getHostContext() as common.Context);
+    this.model.start(this.noteId, (): void => { this.onNoteUpdated(); });
+  }
   aboutToDisappear(): void { this.model.stop(); }
+
+  @Monitor('externalTab')
+  onExternalTabChanged(): void {
+    this.syncExternalTab();
+  }
+
+  private syncExternalTab(): void {
+    if (this.externalTab === 'summary' || this.externalTab === 'transcript') {
+      this.model.tab = this.externalTab;
+    }
+  }
 
   @Monitor('noteId')
   onNoteIdChanged(): void {
@@ -437,13 +454,17 @@ export struct XopcDiscussionNoteView {
         }
         Column({ space: 10 }) {
           Row({ space: 8 }) {
-            XopcSegmentedTabs({ options: [
-              { key: 'summary', label: $r('app.string.note_ui_overview'), testId: 'discussion-tab-summary' },
-              { key: 'transcript', label: $r('app.string.note_ui_transcript'), testId: 'discussion-tab-transcript' },
-              { key: 'marks', label: $r('app.string.note_ui_marks'), testId: 'discussion-tab-marks' }
-            ], selectedKey: this.model.tab, swipeToSelect: true,
-              onSelect: (key: string): void => { this.model.tab = key; if (key === 'marks') void this.model.refreshAnnotations(); } })
-              .layoutWeight(1)
+            if (!this.externalTab) {
+              XopcSegmentedTabs({ options: [
+                { key: 'summary', label: $r('app.string.note_ui_overview'), testId: 'discussion-tab-summary' },
+                { key: 'transcript', label: $r('app.string.note_ui_transcript'), testId: 'discussion-tab-transcript' },
+                { key: 'marks', label: $r('app.string.note_ui_marks'), testId: 'discussion-tab-marks' }
+              ], selectedKey: this.model.tab, swipeToSelect: true,
+                onSelect: (key: string): void => { this.model.tab = key; if (key === 'marks') void this.model.refreshAnnotations(); } })
+                .layoutWeight(1)
+            } else {
+              Blank().layoutWeight(1)
+            }
             XopcPageSearchButton({ searchId: 'discussion-search-toggle', open: this.searchOpen,
               label: $r('app.string.discussion_search_note'), onToggle: (): void => {
                 this.searchOpen = !this.searchOpen;
@@ -565,46 +586,65 @@ export struct XopcDiscussionNoteView {
         }
       }
 
-      if (this.model.detail && !this.model.reviewQuery.trim() && this.model.tab === 'marks') {
+      if (this.model.detail && !this.model.reviewQuery.trim() && (this.model.tab === 'marks' || (this.externalTab === 'summary' && (this.model.visibleAnnotations().length > 0 || !!this.editingAnnotation)))) {
         Column({ space: 10 }) {
-          if (this.editingAnnotation) {
-            Column({ space: 12 }) {
+          if (this.externalTab === 'summary') {
+            Button({ type: ButtonType.Normal }) {
               Row({ space: 8 }) {
-                this.annotationKindPill('highlight', $r('app.string.capture_marker'))
-                this.annotationKindPill('question', $r('app.string.discussion_mark_question'))
-                this.annotationKindPill('note', $r('app.string.discussion_mark_context'))
+                SymbolGlyph($r('sys.symbol.bookmark')).fontSize(15).fontColor([this.colors.accent])
+                Text($r('app.string.note_ui_marks')).fontSize(15).fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.foreground).layoutWeight(1).textAlign(TextAlign.Start)
+                Text(this.model.visibleAnnotations().length.toString()).fontSize(12).fontColor(this.colors.tertiary)
+                SymbolGlyph(this.marksExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+                  .fontSize(12).fontColor([this.colors.secondary])
               }.width('100%')
-              TextArea({ text: this.annotationText, placeholder: $r('app.string.discussion_mark_context') })
-                .maxLength(4000).height(104).backgroundColor(this.colors.input)
-                .borderRadius(this.colors.corner(12)).fontColor(this.colors.foreground)
-                .onChange((text: string): void => { this.annotationText = text; })
+            }.width('100%').height(46).padding({ left: 14, right: 14 })
+              .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel).clickEffect(xopcClickEffect())
+              .onClick((): void => {
+                this.marksExpanded = !this.marksExpanded;
+                if (this.marksExpanded) void this.model.refreshAnnotations();
+              })
+          }
+          if (this.model.tab === 'marks' || this.marksExpanded || !!this.editingAnnotation) {
+            if (this.editingAnnotation) {
+              Column({ space: 12 }) {
+                Row({ space: 8 }) {
+                  this.annotationKindPill('highlight', $r('app.string.capture_marker'))
+                  this.annotationKindPill('question', $r('app.string.discussion_mark_question'))
+                  this.annotationKindPill('note', $r('app.string.discussion_mark_context'))
+                }.width('100%')
+                TextArea({ text: this.annotationText, placeholder: $r('app.string.discussion_mark_context') })
+                  .maxLength(4000).height(104).backgroundColor(this.colors.input)
+                  .borderRadius(this.colors.corner(12)).fontColor(this.colors.foreground)
+                  .onChange((text: string): void => { this.annotationText = text; })
+                Row({ space: 8 }) {
+                  Button($r('app.string.cancel'), { type: ButtonType.Normal })
+                    .layoutWeight(1).height(42).fontSize(14).fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.foreground).backgroundColor(this.colors.input)
+                    .borderRadius(this.colors.corner(12)).clickEffect(xopcClickEffect())
+                    .onClick((): void => { this.editingAnnotation = undefined; })
+                  Button($r('app.string.save'), { type: ButtonType.Normal })
+                    .layoutWeight(1).height(42).fontSize(14).fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.onAccent).backgroundColor(this.colors.accent)
+                    .borderRadius(this.colors.corner(12)).clickEffect(xopcClickEffect())
+                    .onClick((): void => { void this.saveAnnotationEdit(); })
+                }.width('100%')
+              }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
+            }
+            if (this.model.visibleAnnotations().length) {
+              ForEach(this.model.visibleAnnotations(), (annotation: XopcDiscussionAnnotation) => {
+                this.annotationCard(annotation)
+              }, (annotation: XopcDiscussionAnnotation): string => annotation.id)
+            } else if (this.model.tab === 'marks') {
+              XopcEmptyHint({ message: $r('app.string.note_recording_no_marks') })
+            }
+            if (this.model.annotationError) {
               Row({ space: 8 }) {
-                Button($r('app.string.cancel'), { type: ButtonType.Normal })
-                  .layoutWeight(1).height(42).fontSize(14).fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.foreground).backgroundColor(this.colors.input)
-                  .borderRadius(this.colors.corner(12)).clickEffect(xopcClickEffect())
-                  .onClick((): void => { this.editingAnnotation = undefined; })
-                Button($r('app.string.save'), { type: ButtonType.Normal })
-                  .layoutWeight(1).height(42).fontSize(14).fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.onAccent).backgroundColor(this.colors.accent)
-                  .borderRadius(this.colors.corner(12)).clickEffect(xopcClickEffect())
-                  .onClick((): void => { void this.saveAnnotationEdit(); })
-              }.width('100%')
-            }.width('100%').padding(14).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel)
-          }
-          if (this.model.visibleAnnotations().length) {
-            ForEach(this.model.visibleAnnotations(), (annotation: XopcDiscussionAnnotation) => {
-              this.annotationCard(annotation)
-            }, (annotation: XopcDiscussionAnnotation): string => annotation.id)
-          } else {
-            XopcEmptyHint({ message: $r('app.string.note_recording_no_marks') })
-          }
-          if (this.model.annotationError) {
-            Row({ space: 8 }) {
-              Text(userErrorMessage(this.model.annotationError, 'save')).fontSize(12).fontColor(this.colors.danger).layoutWeight(1)
-              this.subtlePillAction($r('app.string.retry'), $r('sys.symbol.arrow_clockwise'), 'accent',
-                (): void => { void this.model.refreshAnnotations(); })
-            }.width('100%').padding(12).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.panel)
+                Text(userErrorMessage(this.model.annotationError, 'save')).fontSize(12).fontColor(this.colors.danger).layoutWeight(1)
+                this.subtlePillAction($r('app.string.retry'), $r('sys.symbol.arrow_clockwise'), 'accent',
+                  (): void => { void this.model.refreshAnnotations(); })
+              }.width('100%').padding(12).borderRadius(this.colors.corner(12)).backgroundColor(this.colors.panel)
+            }
           }
         }.width('100%').alignItems(HorizontalAlign.Start)
       }

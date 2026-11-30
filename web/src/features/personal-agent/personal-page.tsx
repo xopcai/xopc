@@ -28,7 +28,8 @@ import {
 import { PersonalOnboarding } from './personal-onboarding';
 import { PersonalOneShotFollowUpDialog } from './personal-one-shot-follow-up';
 import { PersonalProfileSettings } from './personal-profile-settings';
-import { usePersonalWorkOverview, useRefreshPersonalWork } from './use-personal-work';
+import { PersonalWorkStatusTicker } from './personal-work-status-ticker';
+import { usePersonalWorkOverview, useRefreshPersonalWork, type PersonalWorkStatusItem } from './use-personal-work';
 
 function PersonalHeaderIdentityButton({
   buttonRef,
@@ -37,6 +38,7 @@ function PersonalHeaderIdentityButton({
   activity,
   title,
   summary,
+  statusItems,
   zh,
   taskPanelOpen,
   onOpen,
@@ -47,6 +49,7 @@ function PersonalHeaderIdentityButton({
   activity: PersonalAvatarActivity;
   title: string;
   summary: string;
+  statusItems: PersonalWorkStatusItem[];
   zh: boolean;
   taskPanelOpen: boolean;
   onOpen: () => void;
@@ -79,9 +82,9 @@ function PersonalHeaderIdentityButton({
       data-personal-tasks-trigger
       aria-controls="app-workspace-panel"
       aria-expanded={taskPanelOpen}
-      aria-describedby={summary ? 'personal-work-status' : undefined}
+      aria-describedby={statusItems.length > 0 ? 'personal-work-status' : undefined}
       aria-label={zh ? `${title} 的任务` : `${title}'s tasks`}
-      title={summary || title}
+      title={statusItems.length > 1 ? statusItems.map(item => item.text).join('\n') : (summary || title)}
       onClick={() => {
         beginPersonalAvatarFlight('header', 'panel', { appearance, agentId, activity });
         onOpen();
@@ -98,12 +101,16 @@ function PersonalHeaderIdentityButton({
       >
         <PersonalAvatar appearance={appearance} agentId={agentId} activity={activity} lively className="relative z-10 size-full" />
       </span>
-      <span className={`personal-identity-label max-w-full min-w-0 rounded-2xl px-3 py-1 transition-[opacity,transform,background-color] duration-300 ease-out motion-reduce:transition-none ${returningToHeader ? 'translate-y-1 opacity-0' : 'translate-y-0 opacity-100'}`}>
+      <span className={`personal-identity-label w-fit max-w-[min(16rem,100%)] min-w-0 overflow-hidden rounded-2xl px-3 py-1 transition-[opacity,transform,background-color] duration-300 ease-out motion-reduce:transition-none sm:max-w-[min(18rem,100%)] ${returningToHeader ? 'translate-y-1 opacity-0' : 'translate-y-0 opacity-100'}`}>
         <span className="block truncate text-[0.9375rem] leading-5 font-semibold text-fg sm:text-base">{title}</span>
-        {summary ? <span id="personal-work-status" role="status" className="flex min-w-0 items-center justify-center gap-1.5 text-xs leading-4 text-fg-muted">
-          {activity !== 'idle' ? <span className={`size-1.5 shrink-0 rounded-full ${activity === 'waiting' ? 'bg-warning' : 'bg-accent'}`} aria-hidden /> : null}
-          <span className="truncate">{summary}</span>
-        </span> : null}
+        {statusItems.length > 0 ? (
+          <PersonalWorkStatusTicker
+            id="personal-work-status"
+            items={statusItems}
+            paused={taskPanelOpen}
+            className="text-xs leading-4 text-fg-muted"
+          />
+        ) : null}
       </span>
     </button>
   );
@@ -156,7 +163,7 @@ export function PersonalPage() {
     return pane?.open === true && (pane.activeId === PERSONAL_TASKS_TAB_ID
       || (pane.personalDetailsOpen === true && (active?.kind === 'file' || active?.kind === 'browser')));
   });
-  const { avatarState, summary, refreshWork, refreshPrompt } = usePersonalWorkOverview(conversationId, zh);
+  const { avatarState, summary, statusItems, refreshWork, refreshPrompt } = usePersonalWorkOverview(conversationId, zh);
   useRefreshPersonalWork(conversationId, refreshWork, refreshPrompt);
   const openSettings = useCallback(() => navigate('/settings/personal', {
     state: { settingsBackPath: `${routerLocation.pathname}${routerLocation.search}${routerLocation.hash}` },
@@ -304,6 +311,7 @@ export function PersonalPage() {
           activity={avatarState}
           title={title}
           summary={summary}
+          statusItems={statusItems}
           zh={zh}
           taskPanelOpen={taskPanelOpen}
           onOpen={toggleTasks}
@@ -315,7 +323,7 @@ export function PersonalPage() {
       </div> : null,
     });
     return () => clearPageHeader();
-  }, [avatarState, clearPageHeader, record, registerHeaderActions, setPageHeader, showSettings, summary, taskPanelOpen, toggleQuickSettings, toggleTasks, voiceCall.expanded, zh]);
+  }, [avatarState, clearPageHeader, record, registerHeaderActions, setPageHeader, showSettings, statusItems, summary, taskPanelOpen, toggleQuickSettings, toggleTasks, voiceCall.expanded, zh]);
 
   if (loading) return <div className="mx-auto w-full max-w-2xl space-y-5 px-6 py-12"><Skeleton className="h-20 w-20 rounded-full" /><Skeleton className="h-9 w-72" /><Skeleton className="h-44 w-full rounded-2xl" /></div>;
 

@@ -215,7 +215,8 @@ struct AssistantSessionActionsView: View {
                                 if let updated = await options.toggleFastMode(
                                     nextValue,
                                     for: conversation,
-                                    using: GatewayClient(configuration: configuration)
+                                    using: GatewayClient(configuration: configuration),
+                                    cacheScope: ComposerDraftStore.accountScope(configuration)
                                 ) {
                                     onConversationUpdated(updated)
                                 }
@@ -245,7 +246,11 @@ struct AssistantSessionActionsView: View {
                 Button("重试") {
                     guard let conversation else { return }
                     Task {
-                        if let updated = await options.retry(conversation, using: GatewayClient(configuration: configuration)) {
+                        if let updated = await options.retry(
+                            conversation,
+                            using: GatewayClient(configuration: configuration),
+                            cacheScope: ComposerDraftStore.accountScope(configuration)
+                        ) {
                             onConversationUpdated(updated)
                         }
                     }
@@ -276,7 +281,11 @@ struct AssistantSessionActionsView: View {
 
     private func loadOptions() async {
         if let conversation {
-            await options.load(conversation, using: GatewayClient(configuration: configuration))
+            await options.load(
+                conversation,
+                using: GatewayClient(configuration: configuration),
+                cacheScope: ComposerDraftStore.accountScope(configuration)
+            )
         }
     }
 
@@ -366,7 +375,8 @@ struct AssistantOptionPicker: View {
                                         if let updated = await state.toggleFastMode(
                                             nextValue,
                                             for: conversation,
-                                            using: GatewayClient(configuration: configuration)
+                                            using: GatewayClient(configuration: configuration),
+                                            cacheScope: ComposerDraftStore.accountScope(configuration)
                                         ) {
                                             onSave(updated)
                                         }
@@ -432,7 +442,11 @@ struct AssistantOptionPicker: View {
     private func save(dismissAfter: Bool = true) {
         dismissAfterSave = dismissAfter
         Task {
-            if let updated = await state.save(conversation, using: GatewayClient(configuration: configuration)) {
+            if let updated = await state.save(
+                conversation,
+                using: GatewayClient(configuration: configuration),
+                cacheScope: ComposerDraftStore.accountScope(configuration)
+            ) {
                 onSave(updated)
                 if dismissAfter {
                     dismiss()
@@ -448,7 +462,11 @@ struct AssistantOptionPicker: View {
             false
         }
         Task {
-            if let updated = await state.retry(conversation, using: GatewayClient(configuration: configuration)) {
+            if let updated = await state.retry(
+                conversation,
+                using: GatewayClient(configuration: configuration),
+                cacheScope: ComposerDraftStore.accountScope(configuration)
+            ) {
                 onSave(updated)
                 if dismissOnSuccess {
                     dismiss()

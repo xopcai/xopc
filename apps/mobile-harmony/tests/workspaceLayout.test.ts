@@ -2,14 +2,20 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const workspace = readFileSync(new URL('../entry/src/main/ets/view/WorkspaceView.ets', import.meta.url), 'utf8');
+const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
 const files = readFileSync(new URL('../entry/src/main/ets/view/FilesView.ets', import.meta.url), 'utf8');
 const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesView.ets', import.meta.url), 'utf8');
 
 describe('workspace list loading layout', () => {
-  it('keeps search controls above the initial loading skeleton', () => {
-    expect(workspace.indexOf("placeholder: $r('app.string.search')")).toBeLessThan(
+  it('keeps collapsible search controls above the initial loading skeleton', () => {
+    const searchIndex = workspace.indexOf('XopcPageSearchField({');
+    expect(searchIndex).toBeGreaterThan(-1);
+    expect(searchIndex).toBeLessThan(
       workspace.indexOf('if (this.model.busy && !this.model.items.length)'),
     );
+    expect(workspace).not.toContain("if (this.section === 'tasks') {\n        Row({ space: 8 })");
+    expect(home).toContain("this.selectedIndex === 1 ? 'tasks-open-search'");
+    expect(home).toContain('workbenchSearchOpen: this.taskSearchOpen');
   });
 
   it('keeps file search above navigable rows without adding a loading row', () => {

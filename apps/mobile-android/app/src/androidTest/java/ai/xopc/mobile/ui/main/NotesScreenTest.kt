@@ -56,6 +56,7 @@ class NotesScreenTest {
         })
     }
     composeTestRule.onNodeWithTag("note-note-1").performClick()
+    composeTestRule.onNodeWithTag("note-detail-more").performClick()
     composeTestRule.onNodeWithTag("note-detail-ai").performClick()
     composeTestRule.onNodeWithTag("note-ai-instruction").performTextInput("Improve")
     composeTestRule.onNodeWithTag("note-ai-generate").performClick()
@@ -92,7 +93,6 @@ class NotesScreenTest {
   }
 
   @Test fun listSearchFilterPagingAndDetailAreStateDriven() {
-    var query by mutableStateOf("")
     var submitted = ""
     var status = ""
     var opened = ""
@@ -171,13 +171,26 @@ class NotesScreenTest {
     composeTestRule.onNodeWithTag("notes-draft-body").assertExists()
   }
 
-  @Test fun existingNoteHasEditEntry() {
-    val detail = NoteDetail("note-1", "Remote", "Remote body", "inbox", "thought",
+  @Test fun existingNoteHasTapToEditAndDirectTaskToggle() {
+    val detail = NoteDetail("note-1", "Remote", "- [ ] Buy milk\nRemote body", "inbox", "thought",
       3000L, false, emptyList(), 5L)
     var edits = 0
+    var toggledTask: Pair<Int, Boolean>? = null
     composeTestRule.setContent {
-      NotesDetailContent(NotesUiState(detail = detail), "note-1", {}, onEdit = { edits++ })
+      NotesDetailContent(
+        state = NotesUiState(detail = detail),
+        id = "note-1",
+        onRetry = {},
+        onEdit = { edits++ },
+        onToggleTask = { idx, checked -> toggledTask = idx to checked },
+      )
     }
+    composeTestRule.waitUntil(5_000) {
+      composeTestRule.onAllNodesWithTag("markdown-task-checkbox-0").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeTestRule.onNodeWithTag("markdown-task-checkbox-0").performClick()
+    assertEquals(0 to true, toggledTask)
+    assertEquals(0, edits)
     composeTestRule.onNodeWithTag("note-detail-edit").performClick()
     assertEquals(1, edits)
   }
@@ -236,6 +249,7 @@ class NotesScreenTest {
         onRestorationHandled = { state = state.copy(restoredSnapshotId = null) })
     }
     composeTestRule.onNodeWithTag("note-note-1").performClick()
+    composeTestRule.onNodeWithTag("note-detail-more").performClick()
     composeTestRule.onNodeWithTag("note-detail-history").performClick()
     assertEquals(1, loaded)
     composeTestRule.onNodeWithTag("note-history-1234").performClick()
@@ -296,7 +310,6 @@ class NotesScreenTest {
       baseRemoteVersion = 1), selectedId = remote.id, detail = remote,
       draftSyncedVersion = local.version) }
     composeTestRule.onNodeWithTag("notes-draft-body").assertExists().assertIsEnabled()
-    composeTestRule.onNodeWithTag("notes-back").assertDoesNotExist()
     androidx.test.espresso.Espresso.closeSoftKeyboard()
     androidx.test.espresso.Espresso.pressBack()
     composeTestRule.onNodeWithTag("note-detail-title").assertExists()
@@ -312,7 +325,6 @@ class NotesScreenTest {
         onSaveDraft = { saves++ })
     }
     composeTestRule.onNodeWithTag("notes-new").performClick()
-    composeTestRule.onNodeWithTag("notes-back").assertDoesNotExist()
     androidx.test.espresso.Espresso.closeSoftKeyboard()
     androidx.test.espresso.Espresso.pressBack()
     assertEquals(1, saves)
@@ -335,8 +347,16 @@ class NotesScreenTest {
     val draft = NoteDraft("note-1", "Mine", "Local body", "00000000-0000-0000-0000-000000000021", 7, 4)
     var decision: Boolean? = null
     composeTestRule.setContent {
-      NoteDraftContent(NotesUiState(draft = draft, draftConflict = detail), { _, _ -> }, {},
-        onResolveConflict = { decision = it })
+      NotesScreen(
+        state = NotesUiState(gatewayId = "test", selectedId = "note-1", detail = detail, draft = draft, draftConflict = detail),
+        insets = androidx.compose.foundation.layout.PaddingValues(),
+        onSearch = { _, _ -> },
+        onLoadMore = {},
+        onOpen = {},
+        onResolveConflict = { decision = it },
+        initialNoteId = "note-1",
+        initialEditorOpen = true,
+      )
     }
     composeTestRule.onNodeWithTag("notes-conflict").assertExists()
     composeTestRule.onNodeWithTag("notes-draft-save").assertIsNotEnabled()
@@ -376,7 +396,14 @@ class NotesScreenTest {
     val detail = NoteDetail("note-1", "Idea", "# First section\nIntro\n\n## Meeting plan\nUnique search phrase",
       "inbox", "thought", 2000L, false, emptyList(), 3L)
     composeTestRule.setContent {
-      NotesDetailContent(NotesUiState(selectedId = detail.id, detail = detail), detail.id, {})
+      NotesScreen(
+        state = NotesUiState(gatewayId = "test", selectedId = detail.id, detail = detail),
+        insets = androidx.compose.foundation.layout.PaddingValues(),
+        onSearch = { _, _ -> },
+        onLoadMore = {},
+        onOpen = {},
+        initialNoteId = detail.id,
+      )
     }
     composeTestRule.waitUntil(5_000) {
       composeTestRule.onAllNodesWithTag("note-reading-tools").fetchSemanticsNodes().isNotEmpty()
@@ -389,13 +416,21 @@ class NotesScreenTest {
     composeTestRule.onNodeWithTag("note-detail-body").assertExists()
   }
 
-  @Test fun markdownToolbarSupportsUndoRedoAndHeadingPreview() {
+  @Test fun richEditorSupportsHeaderUndoRedoAndFloatingAaFormatting() {
     var draft by mutableStateOf(NoteDraft("local-00000000-0000-0000-0000-000000000081", "Idea", "Body",
       "00000000-0000-0000-0000-000000000082", 1))
     composeTestRule.setContent {
-      NoteDraftContent(NotesUiState(draft = draft), { title, markdown ->
-        draft = draft.copy(title = title, markdown = markdown, version = draft.version + 1)
-      }, {})
+      NotesScreen(
+        state = NotesUiState(gatewayId = "test", draft = draft),
+        insets = androidx.compose.foundation.layout.PaddingValues(),
+        onSearch = { _, _ -> },
+        onLoadMore = {},
+        onOpen = {},
+        onDraftChange = { title, markdown ->
+          draft = draft.copy(title = title, markdown = markdown, version = draft.version + 1)
+        },
+        initialEditorOpen = true,
+      )
     }
     composeTestRule.onNodeWithTag("notes-draft-body").performTextReplacement("Body updated")
     assertEquals("Body updated", draft.markdown)
@@ -403,16 +438,12 @@ class NotesScreenTest {
     assertEquals("Body", draft.markdown)
     composeTestRule.onNodeWithTag("notes-redo").performClick()
     assertEquals("Body updated", draft.markdown)
+    composeTestRule.onNodeWithTag("note-tool-format").performClick()
     composeTestRule.onNodeWithTag("notes-heading-1").performScrollTo().performClick()
     assertEquals("# Body updated", draft.markdown)
     composeTestRule.onNodeWithTag("notes-heading-2").performScrollTo().performClick()
     assertEquals("## Body updated", draft.markdown)
-    composeTestRule.onNodeWithTag("notes-preview-toggle").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("notes-draft-preview").assertExists()
-    composeTestRule.runOnIdle { draft = draft.copy(markdown = "- [x] Finished task", version = draft.version + 1) }
-    composeTestRule.waitUntil(5_000) {
-      composeTestRule.onAllNodes(hasText("☑ Finished task")).fetchSemanticsNodes().isNotEmpty()
-    }
-    composeTestRule.onNodeWithText("☑ Finished task").assertExists()
+    composeTestRule.onNodeWithTag("note-tool-todo").performClick()
+    assertEquals("- [ ] Body updated", draft.markdown)
   }
 }

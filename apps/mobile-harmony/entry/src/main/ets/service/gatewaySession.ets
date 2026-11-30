@@ -1,6 +1,7 @@
 import { registerRequestProof } from './requestProof';
 import { XopcDeviceCrypto } from './deviceCrypto';
 import { chatHistoryCache } from './chatHistoryCache';
+import { chatModelCache } from './chatModelCache';
 import { chatSessionCache } from './chatSessionCache';
 import { XopcSecureStore } from './secureStore';
 import { XopcTransport, XopcHttpError } from './transport';
@@ -131,6 +132,7 @@ export class XopcGatewaySession {
       if (this.refreshTask) { try { await this.refreshTask; } catch (_) {} }
       const active = this.profile?.gatewayId === gatewayId;
       await chatHistoryCache.remove(gatewayId);
+      await chatModelCache.remove(gatewayId);
       await chatSessionCache.remove(gatewayId);
       await this.profiles.remove(gatewayId);
       if (active) { this.profile = this.profiles.active(); this.tokens = undefined; this.verifiedUntil.clear(); }
@@ -385,6 +387,7 @@ export class XopcGatewaySession {
     this.tokens = undefined; this.profile = undefined; this.verifiedUntil.clear();
     for (const profile of this.profiles.list()) {
       await chatHistoryCache.remove(profile.gatewayId);
+      await chatModelCache.remove(profile.gatewayId);
       await chatSessionCache.remove(profile.gatewayId);
       await this.profiles.remove(profile.gatewayId);
     }

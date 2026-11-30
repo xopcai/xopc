@@ -620,6 +620,8 @@ internal fun MainScreen(
     throw IllegalStateException("MEDIA_UNAVAILABLE")
   },
   onLoadNoteAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
+  onToggleNoteTask: (Int, Boolean) -> Unit = { _, _ -> },
+  onNoteInsertBlockChange: (Int) -> Unit = {},
   onLoadShares: () -> Unit = {},
   onCloseShares: () -> Unit = {},
   onRevokeShare: (String) -> Unit = {},
@@ -955,6 +957,8 @@ internal fun MainScreen(
     onAttachNoteFile = onAttachNoteFile,
     onAttachNoteVoice = onAttachNoteVoice,
     onLoadNoteAttachment = onLoadNoteAttachment,
+    onToggleNoteTask = onToggleNoteTask,
+    onNoteInsertBlockChange = onNoteInsertBlockChange,
     onLoadShares = onLoadShares, onCloseShares = onCloseShares,
     onRevokeShare = onRevokeShare, onExtendShare = onExtendShare,
     onLoadPersonal = onLoadPersonal,
@@ -1207,6 +1211,8 @@ internal fun MainContent(
     throw IllegalStateException("MEDIA_UNAVAILABLE")
   },
   onLoadNoteAttachment: suspend (String, String) -> ByteArray = { _, _ -> byteArrayOf() },
+  onToggleNoteTask: (Int, Boolean) -> Unit = { _, _ -> },
+  onNoteInsertBlockChange: (Int) -> Unit = {},
   onLoadShares: () -> Unit = {},
   onCloseShares: () -> Unit = {},
   onRevokeShare: (String) -> Unit = {},
@@ -2253,6 +2259,11 @@ internal fun MainContent(
                   val allowsShare = chatConn.messages.any { it.role == "user" || it.role == "assistant" }
                   navState.push(MobileRoute.PersonalOverview(allowsConversationSharing = allowsShare))
                 },
+                personalOverviewAccess = personalOverviewAccess,
+                onOpenPersonalTask = { taskId ->
+                  closeKeyboard()
+                  openTaskConversation(taskId)
+                },
                 sidebarGesture = if (isAdaRootSurface) sidebarGesture else Modifier,
                 canStartVoiceCall = voiceCall.phase == "idle" && pendingVoiceMode == null &&
                   !chatConn.creatingConversation && chatConn.selectedConversationId != null && !chatConn.sending,
@@ -2448,6 +2459,8 @@ internal fun MainContent(
                 onAttachFile = onAttachNoteFile,
                 onAttachVoice = onAttachNoteVoice,
                 onLoadAttachment = onLoadNoteAttachment,
+                onToggleTask = onToggleNoteTask,
+                onInsertBlockChange = onNoteInsertBlockChange,
                 onNoteFileSpaces = onNoteFileSpaces,
                 onNoteFiles = onNoteFiles,
                 onNoteFileContent = onNoteFileContent,
@@ -2742,6 +2755,8 @@ internal fun MainContent(
                 onAttachFile = onAttachNoteFile,
                 onAttachVoice = onAttachNoteVoice,
                 onLoadAttachment = onLoadNoteAttachment,
+                onToggleTask = onToggleNoteTask,
+                onInsertBlockChange = onNoteInsertBlockChange,
                 onNoteFileSpaces = onNoteFileSpaces,
                 onNoteFiles = onNoteFiles,
                 onNoteFileContent = onNoteFileContent,
@@ -3759,6 +3774,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   onCloseAutomationConfiguration: () -> Unit = {},
   onCloseProjectChat: (() -> Unit)? = null,
   onOpenPersonalOverview: () -> Unit = {},
+  personalOverviewAccess: ai.xopc.mobile.gateway.PersonalOverviewAccess? = null,
+  onOpenPersonalTask: (String) -> Unit = {},
   sidebarGesture: Modifier,
   generatedMediaAccess: GeneratedMediaAccess? = null,
   activeMusic: MusicTrack? = null,
@@ -4710,21 +4727,16 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               }
             }
           }
-          val attention = connection.progress.needsUser.size
-          val attentionColors = LocalAttentionColors.current
-          Column(horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.clip(CircleShape)
-              .background(if (attention > 0) attentionColors.fill else LocalChatColors.current.card)
-              .then(if (attention > 0) Modifier.clickable {
-                onOpenMessageTarget(ConversationTarget("progress", "", ""))
-              } else Modifier)
-              .padding(horizontal = 14.dp, vertical = 4.dp)) {
-            Text(personalAgent.displayName, Modifier.testTag("chat-personal-name"),
-              style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-              maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (attention > 0) Text(stringResource(R.string.progress_attention_count, attention),
-              style = MaterialTheme.typography.labelSmall, color = attentionColors.foreground)
-          }
+          PersonalChatActivityBar(
+            access = personalOverviewAccess,
+            conversationId = personalAgent.conversationId,
+            displayName = personalAgent.displayName,
+            active = !messageSearchOpen && !connection.chatError,
+            pendingAttention = connection.progress.needsUser.size,
+            refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
+            onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
+            onOpenTask = onOpenPersonalTask,
+          )
           connection.desktopChatTarget?.let { target ->
             val label = stringResource(R.string.device_execution_target, target.name)
             val status = when (target.state) {

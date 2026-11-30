@@ -51,7 +51,7 @@ struct NoteDetail: Decodable, Identifiable, Sendable {
     let attachments: [NoteAttachment]?
 }
 
-struct NoteAttachment: Decodable, Identifiable, Sendable {
+struct NoteAttachment: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     let type: String
     let mimeType: String
@@ -59,6 +59,34 @@ struct NoteAttachment: Decodable, Identifiable, Sendable {
     let size: Int
     let duration: Double?
     let transcript: String?
+}
+
+struct NoteAttachmentUploadEnvelope: Decodable, Sendable {
+    let attachment: NoteAttachment
+}
+
+struct NoteAiEditResult: Decodable, Equatable, Sendable {
+    let message: String
+    let patch: NoteAiPatch
+}
+
+struct NoteAiPatch: Decodable, Equatable, Sendable {
+    let id: String
+    let summary: String
+    let operations: [NotePatchOperation]
+}
+
+struct NotePatchOperation: Decodable, Equatable, Sendable {
+    let type: String
+    let from: Int?
+    let to: Int?
+    let offset: Int?
+    let sectionId: String?
+    let heading: String?
+    let markdown: String?
+    let title: String?
+    let tags: [String]?
+    let status: String?
 }
 
 struct NoteConversationEnvelope: Decodable, Sendable {

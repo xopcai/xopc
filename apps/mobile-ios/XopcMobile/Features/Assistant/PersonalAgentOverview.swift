@@ -17,6 +17,12 @@ struct PersonalOverviewWork: Decodable, Identifiable, Sendable {
         return attention != nil || ["needsUser", "review", "needs_user", "waiting_for_user", "blocked", "failed"].contains(current)
     }
 
+    var isWorking: Bool {
+        guard phase != "closed", !requiresAttention else { return false }
+        let current = presentation?.status ?? operationalState ?? phase
+        return ["allocating", "queued", "running", "verifying", "waiting", "in_progress"].contains(current)
+    }
+
     var status: LocalizedStringKey {
         let current = presentation?.status ?? operationalState ?? phase
         if current == "review" {
@@ -96,9 +102,9 @@ extension GatewayClient {
         return payload
     }
 
-    func personalOverviewWork(offset: Int) async throws -> PersonalOverviewWorkPage {
+    func personalOverviewWork(offset: Int, limit: Int = 10) async throws -> PersonalOverviewWorkPage {
         try await personalOverviewPayload(path: "/api/personal-agent/activity", query: [
-            .init(name: "view", value: "work"), .init(name: "limit", value: "10"),
+            .init(name: "view", value: "work"), .init(name: "limit", value: String(limit)),
             .init(name: "offset", value: String(offset))
         ])
     }

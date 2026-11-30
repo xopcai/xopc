@@ -8,9 +8,9 @@ import {
   AudioLines,
   Bookmark,
   ChevronDown,
+  ChevronRight,
   FileText,
   Folder,
-  Hash,
   Inbox,
   Loader2,
   Mic,
@@ -18,6 +18,7 @@ import {
   NotebookText,
   PanelLeft,
   Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Search,
@@ -70,6 +71,7 @@ import {
 import { NotesHomeComposer } from './notes-home-composer';
 import { noteHomePreview, noteHomeTitle, notesHomeQuery, NOTES_HOME_PAGE_SIZE } from './notes-home-model';
 import { VoiceMiniPlayer } from './voice-mini-player';
+import { useVoicePlayerStore } from './voice-player-store';
 
 const quietButton =
   'touch-target inline-flex min-h-8 items-center justify-center gap-2 rounded-lg px-2.5 text-xs text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50';
@@ -79,6 +81,12 @@ const RAIL_OPEN_KEY = 'xopc.notes.homeRailOpen';
 const STREAM_MIN_W = 272;
 const STREAM_DEFAULT_W = 336;
 const STREAM_MAX_W = 480;
+const RAIL_PROJECT_LIMIT = 5;
+const RAIL_TAG_LIMIT = 12;
+
+function formatClockTime(ts: number, locale: string): string {
+  return new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+}
 
 function readStreamWidth(): number {
   if (typeof globalThis.localStorage === 'undefined') return STREAM_DEFAULT_W;
@@ -126,7 +134,14 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
   const [debouncedSearch] = useDebounce(search, 220);
 
   const [railOpen, setRailOpen] = useState(readRailOpen);
+  const [tagsExpanded, setTagsExpanded] = useState(() => Boolean(activeTag));
+  const [showAllTags, setShowAllTags] = useState(false);
+  const [showAllProjects, setShowAllProjects] = useState(false);
   const [streamWidth, setStreamWidth] = useState(readStreamWidth);
+  const activeVoiceNoteId = useVoicePlayerStore((s) => s.noteId);
+  const activeVoiceAttachmentId = useVoicePlayerStore((s) => s.attachmentId);
+  const voicePlaying = useVoicePlayerStore((s) => s.playing);
+  const voiceLoading = useVoicePlayerStore((s) => s.loading);
   const [destination, setDestination] = useState(projectId);
   const [projectSearch, setProjectSearch] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
@@ -175,14 +190,33 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
     [rawRecoverableDrafts],
   );
 
-  const projects = projectData?.items ?? [];
-  const tags = tagData?.items ?? [];
-  const activeProjects = projects.filter((project) => project.noteCount > 0).slice(0, 4);
+  const projects = useMemo(() => projectData?.items ?? [], [projectData?.items]);
+  const tags = useMemo(() => tagData?.items ?? [], [tagData?.items]);
+  const orderedProjects = useMemo(() => {
+    const active = projects.filter((p) => p.noteCount > 0 || p.id === projectId);
+    const empty = projects.filter((p) => p.noteCount === 0 && p.id !== projectId);
+    return [...active, ...empty];
+  }, [projects, projectId]);
+  const visibleProjects = useMemo(() => {
+    if (showAllProjects) return orderedProjects;
+    const withNotes = orderedProjects.filter((p) => p.noteCount > 0 || p.id === projectId);
+    if (withNotes.length > 0) return withNotes.slice(0, RAIL_PROJECT_LIMIT);
+    return orderedProjects.slice(0, RAIL_PROJECT_LIMIT);
+  }, [orderedProjects, projectId, showAllProjects]);
+  const hiddenProjectCount = Math.max(0, orderedProjects.length - visibleProjects.length);
+  const visibleTags = useMemo(
+    () => (showAllTags ? tags : tags.slice(0, RAIL_TAG_LIMIT)),
+    [showAllTags, tags],
+  );
   const selectedProject = projects.find((p) => p.id === projectId);
   const currentProjectLabel = selectedProject?.name ?? h.projectNotes;
   const notes = useMemo(() => data?.items ?? [], [data?.items]);
   const total = data?.total ?? 0;
   const loading = isLoading || search !== debouncedSearch;
+
+  useEffect(() => {
+    if (activeTag) setTagsExpanded(true);
+  }, [activeTag]);
 
   const timeLabels: NoteTimeLabels = useMemo(
     () => ({
@@ -626,14 +660,14 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
 
   return (
     <div className="workbench-content-width flex h-full min-h-0 flex-1 overflow-hidden">
-      {/* Column 1: Collapsible 3-Group Navigation Rail (Views -> Projects/Tags -> Lifecycle) */}
+      {/* Column 1: Collapsible Navigation Rail (Views -> Projects -> Collapsible Tags -> Lifecycle) */}
       {railOpen ? (
         <aside
           aria-label={h.homeNav}
-          className="hidden w-52 shrink-0 flex-col border-r border-edge-subtle bg-surface-grouped px-2.5 py-3 lg:flex"
+          className="hidden w-48 shrink-0 flex-col border-r border-edge-subtle bg-surface-grouped px-2.5 py-3 lg:flex"
         >
-          <div className="mb-2 flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+          <div className="mb-1.5 flex items-center justify-between px-2">
+            <span className="text-[11px] font-medium text-fg-subtle">
               {zh ? '视图' : 'Views'}
             </span>
             <button
@@ -642,7 +676,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               title={zh ? '收起分类侧栏' : 'Collapse navigation rail'}
               aria-label={zh ? '收起分类侧栏' : 'Collapse navigation rail'}
               aria-expanded={true}
-              className="inline-flex size-6 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="inline-flex size-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               <PanelLeft className="size-3.5" aria-hidden />
             </button>
@@ -667,22 +701,25 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                     isCurrent && 'bg-surface-hover font-medium text-fg',
                   )}
                 >
-                  <Icon className="size-3.5 shrink-0" aria-hidden />
+                  <Icon
+                    className={cn('size-3.5 shrink-0', isCurrent ? 'text-fg' : 'text-fg-subtle')}
+                    aria-hidden
+                  />
                   <span className="truncate">{label}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto pt-4">
-            <div className="mb-1 flex items-center justify-between px-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
+          <div className="min-h-0 flex-1 overflow-y-auto pt-5">
+            <div className="mb-1.5 flex items-center justify-between px-2">
+              <span className="text-[11px] font-medium text-fg-subtle">
                 {h.projects}
               </span>
               <button
                 type="button"
                 onClick={() => navigate('/projects')}
-                className="text-[11px] text-fg-subtle hover:text-fg"
+                className="text-[11px] text-fg-subtle transition-colors hover:text-fg"
               >
                 {zh ? '全部' : 'All'}
               </button>
@@ -698,12 +735,18 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                   !projectId && !activeTag && unassigned && 'bg-surface-hover font-medium text-fg',
                 )}
               >
-                <Inbox className="size-3.5 shrink-0" aria-hidden />
+                <Inbox
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    !projectId && !activeTag && unassigned ? 'text-fg' : 'text-fg-subtle',
+                  )}
+                  aria-hidden
+                />
                 <span className="min-w-0 flex-1 truncate">{h.unassigned}</span>
               </button>
               {projectsLoading
                 ? [0, 1, 2].map((i) => <Skeleton key={i} className="mb-1.5 h-7 w-full rounded-md" />)
-                : projects.slice(0, 10).map((project) => (
+                : visibleProjects.map((project) => (
                     <button
                       key={project.id}
                       type="button"
@@ -715,50 +758,113 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                         projectId === project.id && 'bg-surface-hover font-medium text-fg',
                       )}
                     >
-                      <Folder className="size-3.5 shrink-0" aria-hidden />
+                      <Folder
+                        className={cn(
+                          'size-3.5 shrink-0',
+                          projectId === project.id ? 'text-fg' : 'text-fg-subtle',
+                        )}
+                        aria-hidden
+                      />
                       <span className="min-w-0 flex-1 truncate">{project.name}</span>
                       {project.noteCount > 0 ? (
                         <span className="text-[11px] tabular-nums text-fg-subtle">{project.noteCount}</span>
                       ) : null}
                     </button>
                   ))}
+              {!projectsLoading && (hiddenProjectCount > 0 || showAllProjects) ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllProjects((prev) => !prev)}
+                  className="mt-0.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <ChevronRight
+                    className={cn('size-3 shrink-0 transition-transform', showAllProjects && 'rotate-90')}
+                    aria-hidden
+                  />
+                  <span>
+                    {showAllProjects
+                      ? zh
+                        ? '收起项目'
+                        : 'Show fewer'
+                      : zh
+                        ? `更多项目 (${hiddenProjectCount})`
+                        : `More projects (${hiddenProjectCount})`}
+                  </span>
+                </button>
+              ) : null}
             </div>
 
             {tags.length > 0 ? (
               <div className="mt-5">
-                <div className="mb-1 flex items-center justify-between px-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-subtle">
-                    {zh ? '标签' : 'Tags'}
-                  </span>
+                <div className="mb-1 flex items-center justify-between px-1">
+                  <button
+                    type="button"
+                    onClick={() => setTagsExpanded((prev) => !prev)}
+                    aria-expanded={tagsExpanded}
+                    aria-controls="notes-rail-tags"
+                    className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 text-[11px] font-medium text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ChevronRight
+                      className={cn('size-3 shrink-0 transition-transform', tagsExpanded && 'rotate-90')}
+                      aria-hidden
+                    />
+                    <span>{zh ? '标签' : 'Tags'}</span>
+                    <span className="tabular-nums text-fg-disabled">{tags.length}</span>
+                  </button>
                   {activeTag ? (
                     <button
                       type="button"
                       onClick={() => chooseTag(activeTag)}
-                      className="text-[11px] text-accent-fg hover:underline"
+                      className="px-1 text-[11px] text-accent-fg hover:underline"
                     >
                       {zh ? '清除' : 'Clear'}
                     </button>
                   ) : null}
                 </div>
-                <div className="flex flex-col gap-0.5">
-                  {tags.slice(0, 16).map((item) => (
-                    <button
-                      key={item.tag}
-                      type="button"
-                      onClick={() => chooseTag(item.tag)}
-                      aria-pressed={activeTag === item.tag}
-                      className={cn(
-                        quietButton,
-                        'min-h-7 justify-start px-2.5 text-left text-xs',
-                        activeTag === item.tag && 'bg-accent-soft font-medium text-accent-fg',
-                      )}
-                    >
-                      <Hash className="size-3.5 shrink-0" aria-hidden />
-                      <span className="min-w-0 flex-1 truncate">{item.tag}</span>
-                      <span className="text-[11px] tabular-nums text-fg-subtle">{item.noteCount}</span>
-                    </button>
-                  ))}
-                </div>
+                {tagsExpanded ? (
+                  <div id="notes-rail-tags" className="px-1.5 pt-1">
+                    <div className="flex flex-wrap gap-1">
+                      {visibleTags.map((item) => {
+                        const active = activeTag === item.tag;
+                        return (
+                          <button
+                            key={item.tag}
+                            type="button"
+                            onClick={() => chooseTag(item.tag)}
+                            aria-pressed={active}
+                            title={`#${item.tag} (${item.noteCount})`}
+                            className={cn(
+                              'inline-flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+                              active
+                                ? 'bg-accent-soft font-medium text-accent-fg'
+                                : 'bg-surface-hover/65 text-fg-muted hover:bg-surface-hover hover:text-fg',
+                            )}
+                          >
+                            <span className="truncate">#{item.tag}</span>
+                            {item.noteCount > 1 ? (
+                              <span className="shrink-0 text-[10px] tabular-nums opacity-70">{item.noteCount}</span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {tags.length > RAIL_TAG_LIMIT ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTags((prev) => !prev)}
+                        className="mt-1.5 text-[11px] text-fg-subtle transition-colors hover:text-fg"
+                      >
+                        {showAllTags
+                          ? zh
+                            ? '收起标签'
+                            : 'Show fewer'
+                          : zh
+                            ? `展开全部 (${tags.length})`
+                            : `Show all (${tags.length})`}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -787,7 +893,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('open-recording-recoveries'))}
-                className="mt-1 flex items-center gap-2 rounded-lg border border-accent/30 bg-accent-soft px-2.5 py-2 text-left text-xs font-medium text-accent-fg hover:bg-accent-soft/80"
+                className="mt-1 flex items-center gap-2 rounded-lg bg-accent-soft px-2.5 py-2 text-left text-xs font-medium text-accent-fg transition-colors hover:bg-accent-soft/80"
               >
                 <AudioLines className="size-3.5 shrink-0" aria-hidden />
                 <span className="min-w-0 flex-1 truncate">
@@ -808,112 +914,108 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
           selectedNoteId ? 'hidden lg:flex' : 'w-full flex-1 lg:flex-none',
         )}
       >
-        {/* Stream Header: Search + Quick Capture Actions */}
-        <div className="shrink-0 space-y-2.5 border-b border-edge-subtle py-3 lg:px-3">
-          <div className="flex items-center gap-1.5">
-            {!railOpen ? (
-              <button
-                type="button"
-                onClick={toggleRail}
-                title={zh ? '展开分类侧栏' : 'Expand navigation rail'}
-                aria-label={zh ? '展开分类侧栏' : 'Expand navigation rail'}
-                aria-expanded={false}
-                className="hidden size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:inline-flex"
-              >
-                <PanelLeft className="size-4" aria-hidden />
-              </button>
-            ) : null}
-            <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-edge bg-surface-inset px-2.5 focus-within:border-accent sm:h-8">
-              <Search className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
-              <input
-                ref={searchRef}
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                aria-label={n.searchDialogTitle}
-                placeholder={n.searchPlaceholder}
-                className="min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-fg-muted sm:text-xs"
-              />
-              {search ? (
-                <button
-                  type="button"
-                  onClick={() => setSearch('')}
-                  aria-label={zh ? '清空搜索' : 'Clear search'}
-                  className="text-fg-subtle hover:text-fg"
-                >
-                  <X className="size-3.5" aria-hidden />
-                </button>
-              ) : null}
-            </label>
-            <button
-              type="button"
-              onClick={() => void createBlank()}
-              disabled={creatingBlank}
-              title={h.blankNote}
-              aria-label={h.blankNote}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-50 sm:size-8"
-            >
-              {creatingBlank ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden />
-              ) : (
-                <Plus className="size-4" aria-hidden />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => openDiscussionCapture(projectId || undefined)}
-              title={h.recordAction}
-              aria-label={h.recordAction}
-              className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-edge bg-surface-panel text-accent-fg hover:bg-surface-hover sm:size-8"
-            >
-              <Mic className="size-3.5" aria-hidden />
-            </button>
-            <div className="flex items-center gap-1 lg:hidden">
-              <MeetingImportButton projectId={projectId || undefined} compact />
-              <button
-                type="button"
-                onClick={() => setMobileComposerOpen(true)}
-                title={h.agentAction}
-                aria-label={h.agentAction}
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-accent-fg hover:bg-surface-hover"
-              >
-                <Sparkles className="size-4" aria-hidden />
-              </button>
-            </div>
-          </div>
-
+        {/* Stream Header: Scope Heading + Quiet Actions + Full-Width Search */}
+        <div className="shrink-0 space-y-2 border-b border-edge-subtle py-2.5 lg:px-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <h2 className="truncate text-xs font-semibold text-fg">{streamHeading}</h2>
+              {!railOpen ? (
+                <button
+                  type="button"
+                  onClick={toggleRail}
+                  title={zh ? '展开分类侧栏' : 'Expand navigation rail'}
+                  aria-label={zh ? '展开分类侧栏' : 'Expand navigation rail'}
+                  aria-expanded={false}
+                  className="hidden size-7 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:inline-flex"
+                >
+                  <PanelLeft className="size-4" aria-hidden />
+                </button>
+              ) : null}
+              <h2 className="truncate text-sm font-semibold text-fg">{streamHeading}</h2>
               {!loading && total > 0 ? (
-                <span className="rounded-full bg-surface-inset px-1.5 py-0.5 text-[10px] tabular-nums text-fg-muted">
-                  {total}
-                </span>
+                <span className="text-xs tabular-nums text-fg-subtle">{total}</span>
               ) : null}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5">
               {activeTag ? (
                 <button
                   type="button"
                   onClick={() => chooseTag(activeTag)}
-                  className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent-fg"
+                  className="mr-1 inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent-fg"
                 >
-                  <span>#{activeTag}</span>
-                  <X className="size-2.5" aria-hidden />
+                  <span className="max-w-20 truncate">#{activeTag}</span>
+                  <X className="size-2.5 shrink-0" aria-hidden />
                 </button>
               ) : null}
               {projectId ? (
                 <button
                   type="button"
                   onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}`)}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-muted hover:bg-surface-hover hover:text-fg"
+                  className="mr-1 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg"
                 >
                   <span>{h.openProject}</span>
                   <ArrowRight className="size-3" aria-hidden />
                 </button>
               ) : null}
+              <button
+                type="button"
+                onClick={() => openDiscussionCapture(projectId || undefined)}
+                title={h.recordAction}
+                aria-label={h.recordAction}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:size-7"
+              >
+                <Mic className="size-3.5" aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => void createBlank()}
+                disabled={creatingBlank}
+                title={h.blankNote}
+                aria-label={h.blankNote}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 sm:size-7"
+              >
+                {creatingBlank ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <Plus className="size-4" aria-hidden />
+                )}
+              </button>
+              <div className="flex items-center gap-0.5 lg:hidden">
+                <MeetingImportButton projectId={projectId || undefined} compact />
+                <button
+                  type="button"
+                  onClick={() => setMobileComposerOpen(true)}
+                  title={h.agentAction}
+                  aria-label={h.agentAction}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg"
+                >
+                  <Sparkles className="size-4" aria-hidden />
+                </button>
+              </div>
             </div>
           </div>
+
+          <label className="flex h-9 min-w-0 items-center gap-2 rounded-lg border border-transparent bg-surface-grouped px-2.5 transition-colors focus-within:border-edge-strong focus-within:bg-surface-panel sm:h-8">
+            <Search className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+            <input
+              ref={searchRef}
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label={n.searchDialogTitle}
+              placeholder={n.searchPlaceholder}
+              className="min-w-0 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-fg-subtle sm:text-xs"
+            />
+            {search ? (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label={zh ? '清空搜索' : 'Clear search'}
+                className="text-fg-subtle hover:text-fg"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            ) : null}
+          </label>
 
           {/* Mobile/Tablet compact scope + view controls */}
           <div className="space-y-2 lg:hidden">
@@ -1060,12 +1162,12 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
               </button>
             </div>
           ) : loading ? (
-            <div aria-busy="true" className="space-y-2 p-1">
+            <div aria-busy="true" className="space-y-1 p-1">
               {[0, 1, 2, 3, 4].map((i) => (
-                <div key={i} className="rounded-xl border border-edge-subtle p-3">
+                <div key={i} className="rounded-lg px-2.5 py-2.5">
                   <Skeleton className="h-4 w-2/3" />
-                  <Skeleton className="mt-2 h-3 w-5/6" />
-                  <Skeleton className="mt-2 h-3 w-1/3" />
+                  <Skeleton className="mt-1.5 h-3 w-4/5" />
+                  <Skeleton className="mt-1.5 h-2.5 w-1/4" />
                 </div>
               ))}
             </div>
@@ -1102,44 +1204,54 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                     onClick={() => openDiscussionCapture(projectId || undefined)}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-edge px-3 py-1.5 text-xs font-medium text-fg hover:bg-surface-hover"
                   >
-                    <Mic className="size-3.5 text-accent-fg" aria-hidden />
+                    <Mic className="size-3.5 text-fg-muted" aria-hidden />
                     {h.recordAction}
                   </button>
                 </div>
               ) : null}
             </div>
           ) : (
-            <div className="space-y-4">
-              {groupedNotes.map((section) => (
+            <div className="space-y-3">
+              {groupedNotes.map((section, sectionIdx) => (
                 <section key={section.key} aria-label={section.label}>
-                  <div className="sticky top-0 z-10 bg-surface-panel/95 px-2 py-1 text-[11px] font-semibold text-fg-subtle backdrop-blur-xs">
+                  <div
+                    className={cn(
+                      'sticky top-0 z-10 bg-surface-panel/95 px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle backdrop-blur-xs',
+                      sectionIdx === 0 && 'pt-0.5',
+                    )}
+                  >
                     {section.label}
                   </div>
-                  <ul className="space-y-1">
+                  <ul className="space-y-0.5">
                     {section.items.map((note) => {
                       const isSelected = note.id === selectedNoteId;
-                      const Icon =
-                        note.voiceAttachmentId || note.kind === 'voice'
-                          ? AudioLines
-                          : note.kind === 'bookmark'
-                            ? Bookmark
-                            : FileText;
-                      const displayTitle = noteHomeTitle(note, n.titlePlaceholder, h.voiceNote);
                       const isVoiceEntry = note.kind === 'voice' || Boolean(note.voiceAttachmentId);
-                      const preview =
-                        noteHomePreview(note) ||
-                        (note.coverAttachmentId
-                          ? n.imageNote
-                          : isVoiceEntry
-                            ? zh
-                              ? '音频记录'
-                              : 'Audio recording'
-                            : n.noText);
+                      const isVoiceActive =
+                        Boolean(note.voiceAttachmentId) &&
+                        activeVoiceNoteId === note.id &&
+                        activeVoiceAttachmentId === note.voiceAttachmentId &&
+                        (voicePlaying || voiceLoading);
+                      const Icon = isVoiceEntry
+                        ? AudioLines
+                        : note.kind === 'bookmark'
+                          ? Bookmark
+                          : FileText;
+                      const displayTitle = noteHomeTitle(note, n.titlePlaceholder, h.voiceNote);
+                      const rawPreview = noteHomePreview(note);
+                      const preview = rawPreview || (note.coverAttachmentId ? n.imageNote : '');
                       const durationLabel =
                         note.voiceDurationSec && note.voiceDurationSec > 0
                           ? `${Math.floor(note.voiceDurationSec / 60)}:${String(
                               Math.floor(note.voiceDurationSec % 60),
                             ).padStart(2, '0')}`
+                          : null;
+                      const timeText =
+                        section.key === 'pinned'
+                          ? formatRelativeTime(note.updatedAt, now, timeLabels)
+                          : formatClockTime(note.updatedAt, timeLabels.locale);
+                      const projectBadge =
+                        !projectId && note.projects && note.projects.length > 0
+                          ? note.projects[0].name
                           : null;
 
                       const isSwiped = swipedNoteId === note.id;
@@ -1171,12 +1283,17 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                             }
                           }}
                           className={cn(
-                            'group relative overflow-hidden rounded-xl border transition-colors',
-                            isSelected
-                              ? 'border-accent/40 bg-accent-soft/55'
-                              : 'border-transparent hover:bg-surface-hover/75',
+                            'group relative overflow-hidden rounded-lg transition-colors',
+                            isSelected ? 'bg-surface-active/80' : 'hover:bg-surface-hover/65',
                           )}
                         >
+                          {isSelected ? (
+                            <span
+                              className="pointer-events-none absolute inset-y-2 left-0 z-10 w-0.5 rounded-r-full bg-accent"
+                              aria-hidden
+                            />
+                          ) : null}
+
                           {/* Apple Notes Touch Left-Swipe Action Tray */}
                           <div
                             aria-hidden={!isSwiped}
@@ -1235,105 +1352,108 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
 
                           <div
                             className={cn(
-                              'relative flex items-start gap-2.5 bg-surface-panel p-2.5 transition-transform duration-200 ease-out group-hover:bg-transparent',
+                              'relative flex flex-col bg-surface-panel px-2.5 py-2 transition-transform duration-200 ease-out group-hover:bg-transparent',
                               isSelected && 'bg-transparent',
                               isSwiped && '-translate-x-28 lg:translate-x-0',
                             )}
                           >
-                            <button
-                              type="button"
-                              onClick={() => openNote(note.id)}
-                              className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                            >
-                              <div className="flex items-center gap-1.5">
-                                <Icon
-                                  className={cn(
-                                    'size-3.5 shrink-0',
-                                    note.kind === 'voice' || note.voiceAttachmentId
-                                      ? 'text-accent-fg'
-                                      : 'text-fg-muted',
-                                  )}
-                                  aria-hidden
-                                />
-                                <span
-                                  className={cn(
-                                    'min-w-0 flex-1 truncate text-sm font-medium',
-                                    isSelected ? 'text-fg' : 'text-fg group-hover:text-accent-fg',
-                                  )}
-                                >
-                                  {displayTitle}
-                                </span>
-                                {durationLabel && !note.voiceAttachmentId ? (
-                                  <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-fg-muted">
-                                    {durationLabel}
+                            <div className="flex items-start gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => openNote(note.id)}
+                                className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <div className="flex items-center gap-1.5 pr-12 lg:pr-0">
+                                  <Icon
+                                    className={cn(
+                                      'size-3.5 shrink-0',
+                                      isVoiceActive ? 'text-accent-fg' : 'text-fg-subtle',
+                                    )}
+                                    aria-hidden
+                                  />
+                                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-fg">
+                                    {displayTitle}
                                   </span>
-                                ) : null}
-                              </div>
-
-                              <p className="mt-1 line-clamp-2 text-xs leading-5 text-fg-muted">
-                                {note.lastEditTrigger === 'ai_edit' ? (
-                                  <span className="mr-1.5 inline-flex items-center gap-0.5 text-accent-fg">
-                                    <Sparkles className="size-3" aria-hidden />
-                                    {h.agentEditLabel}
+                                  <span className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-fg-subtle transition-opacity lg:group-hover:opacity-0 lg:group-focus-within:opacity-0">
+                                    {note.pinned ? (
+                                      <Pin className="size-3 fill-current text-fg-subtle" aria-hidden />
+                                    ) : null}
+                                    {durationLabel ? <span>{durationLabel}</span> : null}
                                   </span>
-                                ) : null}
-                                {preview}
-                              </p>
+                                </div>
 
-                              {note.voiceAttachmentId ? (
-                                <VoiceMiniPlayer
+                                {preview ? (
+                                  <p className="mt-0.5 truncate text-xs leading-5 text-fg-muted">
+                                    {preview}
+                                  </p>
+                                ) : null}
+
+                                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-fg-subtle">
+                                  <time
+                                    dateTime={new Date(note.updatedAt).toISOString()}
+                                    className="tabular-nums"
+                                  >
+                                    {timeText}
+                                  </time>
+                                  {note.lastEditTrigger === 'ai_edit' ? (
+                                    <>
+                                      <span aria-hidden>·</span>
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Sparkles className="size-2.5 shrink-0" aria-hidden />
+                                        {h.agentEditLabel}
+                                      </span>
+                                    </>
+                                  ) : null}
+                                  {projectBadge ? (
+                                    <>
+                                      <span aria-hidden>·</span>
+                                      <span className="max-w-28 truncate">{projectBadge}</span>
+                                    </>
+                                  ) : null}
+                                </div>
+                              </button>
+
+                              {note.coverAttachmentId ? (
+                                <NoteCoverThumbnail
                                   noteId={note.id}
-                                  attachmentId={note.voiceAttachmentId}
-                                  durationSec={note.voiceDurationSec}
-                                  className="mt-2"
+                                  attachmentId={note.coverAttachmentId}
+                                  className="mt-0.5 size-10 rounded-lg"
                                 />
                               ) : null}
+                            </div>
 
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-fg-subtle">
-                                <time dateTime={new Date(note.updatedAt).toISOString()}>
-                                  {formatRelativeTime(note.updatedAt, now, timeLabels)}
-                                </time>
-                                {note.projects && note.projects.length > 0 ? (
-                                  <>
-                                    <span aria-hidden>·</span>
-                                    <span className="max-w-28 truncate">
-                                      {note.projects.map((p) => p.name).join(' · ')}
-                                    </span>
-                                  </>
-                                ) : null}
-                                {note.tags?.slice(0, 2).map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className="rounded bg-surface-inset px-1.5 py-0.5 text-[10px] text-fg-muted"
-                                  >
-                                    #{tag}
-                                  </span>
-                                ))}
-                              </div>
-                            </button>
-
-                            {note.coverAttachmentId ? (
-                              <NoteCoverThumbnail
+                            {isVoiceActive && note.voiceAttachmentId ? (
+                              <VoiceMiniPlayer
                                 noteId={note.id}
-                                attachmentId={note.coverAttachmentId}
-                                className="size-11 rounded-lg"
+                                attachmentId={note.voiceAttachmentId}
+                                durationSec={note.voiceDurationSec}
+                                className="mt-2"
                               />
                             ) : null}
 
-                            <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
+                            <div
+                              className={cn(
+                                'absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-md px-0.5 transition-opacity',
+                                isSelected ? 'bg-surface-active/95' : 'bg-surface-panel/95 group-hover:bg-surface-hover/95',
+                                'lg:pointer-events-none lg:opacity-0 lg:group-hover:pointer-events-auto lg:group-hover:opacity-100 lg:group-focus-within:pointer-events-auto lg:group-focus-within:opacity-100',
+                              )}
+                            >
                               <button
                                 type="button"
-                                onClick={() => void toggleFavorite(note.id, !note.pinned)}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void toggleFavorite(note.id, !note.pinned);
+                                }}
                                 disabled={pinning.has(note.id)}
                                 aria-label={`${note.pinned ? h.unfavorite : h.favorite}: ${displayTitle}`}
                                 aria-pressed={Boolean(note.pinned)}
                                 className={cn(
-                                  'inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-hover hover:text-fg disabled:opacity-50',
-                                  note.pinned && 'text-fg opacity-100',
+                                  'inline-flex size-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50',
+                                  note.pinned && 'text-fg',
                                 )}
                               >
                                 <Pin
-                                  className={cn('size-3.5', note.pinned && 'fill-current text-fg')}
+                                  className={cn('size-3.5', note.pinned && 'fill-current')}
                                   aria-hidden
                                 />
                               </button>
@@ -1342,9 +1462,10 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                                 <DropdownMenu.Trigger asChild>
                                   <button
                                     type="button"
+                                    onClick={(event) => event.stopPropagation()}
                                     disabled={deletingNoteId === note.id}
                                     aria-label={`${n.noteActions}: ${displayTitle}`}
-                                    className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-hover hover:text-fg disabled:opacity-50"
+                                    className="inline-flex size-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
                                   >
                                     {deletingNoteId === note.id ? (
                                       <Loader2 className="size-3.5 animate-spin" aria-hidden />
@@ -1379,6 +1500,17 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                                       </>
                                     ) : (
                                       <>
+                                        <DropdownMenu.Item
+                                          className="touch-target flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-fg outline-none hover:bg-surface-hover focus:bg-surface-hover"
+                                          onSelect={() => void toggleFavorite(note.id, !note.pinned)}
+                                        >
+                                          {note.pinned ? (
+                                            <PinOff className="size-4 text-fg-muted" aria-hidden />
+                                          ) : (
+                                            <Pin className="size-4 text-fg-muted" aria-hidden />
+                                          )}
+                                          {note.pinned ? h.unfavorite : h.favorite}
+                                        </DropdownMenu.Item>
                                         <DropdownMenu.Item
                                           className="touch-target flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm text-fg outline-none hover:bg-surface-hover focus:bg-surface-hover"
                                           onSelect={() =>
@@ -1444,57 +1576,55 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                 onClick={() => openDiscussionCapture(projectId || undefined)}
                 className="inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-fg hover:bg-surface-hover"
               >
-                <Mic className="size-3.5 text-accent-fg" aria-hidden />
+                <Mic className="size-3.5 text-fg-muted" aria-hidden />
                 <span>{h.recordAction}</span>
               </button>
             </div>
           </div>
         ) : null}
 
-        {/* Stream Footer: Pagination */}
-        {!loading && !error && total > 0 ? (
+        {/* Stream Footer: Pagination (only when multi-page) */}
+        {!loading && !error && (total > NOTES_HOME_PAGE_SIZE || page > 0) ? (
           <div
             className="flex shrink-0 items-center justify-between gap-2 border-t border-edge-subtle py-2 text-xs text-fg-muted lg:px-3"
             aria-live="polite"
           >
             <span>{n.noteCount.replace('{{count}}', String(total))}</span>
-            {total > NOTES_HOME_PAGE_SIZE || page > 0 ? (
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label={h.previousPage}
-                  disabled={page === 0}
-                  className={cn(quietButton, 'min-h-7 px-1.5')}
-                  onClick={() =>
-                    setParams((current) => {
-                      const next = new URLSearchParams(current);
-                      next.set('page', String(page - 1));
-                      return next;
-                    })
-                  }
-                >
-                  <ArrowLeft className="size-3.5" aria-hidden />
-                </button>
-                <span className="tabular-nums">
-                  {page + 1} / {Math.max(1, Math.ceil(total / NOTES_HOME_PAGE_SIZE))}
-                </span>
-                <button
-                  type="button"
-                  aria-label={h.nextPage}
-                  disabled={(page + 1) * NOTES_HOME_PAGE_SIZE >= total}
-                  className={cn(quietButton, 'min-h-7 px-1.5')}
-                  onClick={() =>
-                    setParams((current) => {
-                      const next = new URLSearchParams(current);
-                      next.set('page', String(page + 1));
-                      return next;
-                    })
-                  }
-                >
-                  <ArrowRight className="size-3.5" aria-hidden />
-                </button>
-              </div>
-            ) : null}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label={h.previousPage}
+                disabled={page === 0}
+                className={cn(quietButton, 'min-h-7 px-1.5')}
+                onClick={() =>
+                  setParams((current) => {
+                    const next = new URLSearchParams(current);
+                    next.set('page', String(page - 1));
+                    return next;
+                  })
+                }
+              >
+                <ArrowLeft className="size-3.5" aria-hidden />
+              </button>
+              <span className="tabular-nums">
+                {page + 1} / {Math.max(1, Math.ceil(total / NOTES_HOME_PAGE_SIZE))}
+              </span>
+              <button
+                type="button"
+                aria-label={h.nextPage}
+                disabled={(page + 1) * NOTES_HOME_PAGE_SIZE >= total}
+                className={cn(quietButton, 'min-h-7 px-1.5')}
+                onClick={() =>
+                  setParams((current) => {
+                    const next = new URLSearchParams(current);
+                    next.set('page', String(page + 1));
+                    return next;
+                  })
+                }
+              >
+                <ArrowRight className="size-3.5" aria-hidden />
+              </button>
+            </div>
           </div>
         ) : null}
       </div>
@@ -1507,7 +1637,7 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
         className="hidden w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-accent/35 active:bg-accent/60 lg:block"
       />
 
-      {/* Column 3: Instant Note Detail / Recording Canvas or Quick-Launch Workspace */}
+      {/* Column 3: Instant Note Detail / Recording Canvas or Calm Empty Workspace */}
       <main
         className={cn(
           '@container/notes-canvas min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
@@ -1537,80 +1667,76 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
             onAutoFocusConsumed={consumeAutoFocus}
           />
         ) : (
-          <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto px-4 py-8 @lg/notes-canvas:px-6 @4xl/notes-canvas:px-12">
-            <div className="mx-auto w-full max-w-3xl">
-              <div className="mb-6">
-                <h2 className="text-2xl font-semibold tracking-tight text-fg">
-                  {projectId ? currentProjectLabel : h.continueTitle}
-                </h2>
-                <p className="mt-1 text-sm text-fg-muted">
-                  {projectId ? h.projectDescription : h.continueDescription}
-                </p>
-              </div>
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto px-6 py-10">
+            <div className="m-auto w-full max-w-lg text-center">
+              <NotebookText
+                className="mx-auto mb-3.5 size-9 text-fg-disabled"
+                strokeWidth={1.25}
+                aria-hidden
+              />
+              <h2 className="text-lg font-semibold tracking-tight text-fg">
+                {projectId ? currentProjectLabel : h.continueTitle}
+              </h2>
+              <p className="mt-1 text-sm text-fg-muted">
+                {projectId ? h.projectDescription : h.continueDescription}
+              </p>
 
-              <section aria-label={h.startAction}>
-                <div className="grid gap-3 @min-[34rem]/notes-canvas:grid-cols-3">
+              <section aria-label={h.startAction} className="mt-6">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void createBlank()}
                     disabled={creatingBlank}
-                    className="touch-target flex min-h-22 items-center gap-3 rounded-xl border border-edge bg-surface-panel p-4 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
                   >
                     {creatingBlank ? (
-                      <Loader2 className="size-5 shrink-0 animate-spin text-fg-muted" aria-hidden />
+                      <Loader2 className="size-3.5 shrink-0 animate-spin text-fg-muted" aria-hidden />
                     ) : (
-                      <Plus className="size-5 shrink-0 text-fg-muted" aria-hidden />
+                      <Plus className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
                     )}
-                    <span>
-                      <span className="block text-sm font-semibold text-fg">{h.blankNote}</span>
-                      <span className="mt-1 block text-xs leading-5 text-fg-muted">
-                        {h.blankActionHint}
-                      </span>
-                    </span>
+                    <span>{h.blankNote}</span>
                   </button>
                   <button
                     type="button"
                     aria-label={h.recordAction}
                     onClick={() => openDiscussionCapture(projectId || undefined)}
-                    className="touch-target flex min-h-22 items-center gap-3 rounded-xl border border-edge bg-surface-panel p-4 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-edge bg-surface-panel px-3.5 text-xs font-medium text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
-                    <Mic className="size-5 shrink-0 text-accent-fg" aria-hidden />
-                    <span>
-                      <span className="block text-sm font-semibold text-fg">{h.recordAction}</span>
-                      <span className="mt-1 block text-xs leading-5 text-fg-muted">
-                        {h.recordActionHint}
-                      </span>
-                    </span>
+                    <Mic className="size-3.5 shrink-0 text-fg-muted" aria-hidden />
+                    <span>{h.recordAction}</span>
                   </button>
-                  <MeetingImportButton projectId={projectId || undefined} />
+                  <MeetingImportButton projectId={projectId || undefined} variant="button" />
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setComposerOpen((open) => !open);
-                    if (!composerOpen) {
-                      window.requestAnimationFrame(() =>
-                        document.getElementById('notes-home-prompt')?.focus(),
-                      );
-                    }
-                  }}
-                  aria-expanded={composerOpen}
-                  aria-controls="notes-home-agent-composer"
-                  title={h.agentActionHint}
-                  className="touch-target mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <Sparkles className="size-4 text-accent-fg" aria-hidden />
-                  {h.agentAction}
-                  <ChevronDown
-                    className={cn('size-4 transition-transform', composerOpen && 'rotate-180')}
-                    aria-hidden
-                  />
-                </button>
+                <div className="mt-3 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setComposerOpen((open) => !open);
+                      if (!composerOpen) {
+                        window.requestAnimationFrame(() =>
+                          document.getElementById('notes-home-prompt')?.focus(),
+                        );
+                      }
+                    }}
+                    aria-expanded={composerOpen}
+                    aria-controls="notes-home-agent-composer"
+                    title={h.agentActionHint}
+                    className="touch-target inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Sparkles className="size-3.5 text-accent-fg" aria-hidden />
+                    <span>{h.agentAction}</span>
+                    <ChevronDown
+                      className={cn('size-3.5 transition-transform', composerOpen && 'rotate-180')}
+                      aria-hidden
+                    />
+                  </button>
+                </div>
+
                 <div
                   id="notes-home-agent-composer"
                   hidden={!composerOpen}
-                  className={cn('mt-3', !composerOpen && 'hidden')}
+                  className={cn('mt-4 text-left', !composerOpen && 'hidden')}
                 >
                   <NotesHomeComposer
                     projects={projects}
@@ -1623,51 +1749,6 @@ export function NotesHomePage({ selectedNoteId }: NotesHomePageProps = {}) {
                   />
                 </div>
               </section>
-
-              {!projectId && !unassigned && (projectsLoading || activeProjects.length > 0) ? (
-                <section className="mt-8" aria-label={h.continueProjects}>
-                  <div className="mb-3 flex items-center justify-between">
-                    <h3 className="text-sm font-semibold text-fg">{h.continueProjects}</h3>
-                    <button
-                      type="button"
-                      onClick={() => navigate('/projects')}
-                      className="text-xs text-fg-muted hover:text-fg"
-                    >
-                      {h.allProjects}
-                    </button>
-                  </div>
-                  <div className="grid gap-3 @lg/notes-canvas:grid-cols-2">
-                    {projectsLoading
-                      ? [0, 1].map((i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)
-                      : activeProjects.map((project) => (
-                          <button
-                            key={project.id}
-                            type="button"
-                            onClick={() => chooseScope(project.id)}
-                            className="min-w-0 rounded-xl border border-edge bg-surface-panel p-4 text-left transition-colors hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-accent"
-                          >
-                            <span className="flex items-center gap-2 text-sm font-medium text-fg">
-                              <Folder className="size-4 shrink-0 text-fg-muted" aria-hidden />
-                              <span className="truncate">{project.name}</span>
-                            </span>
-                            {project.description ? (
-                              <p className="mt-1.5 line-clamp-1 text-xs text-fg-muted">
-                                {project.description}
-                              </p>
-                            ) : null}
-                            <span className="mt-3 flex items-center justify-between gap-2 text-xs text-fg-subtle">
-                              <span>{n.noteCount.replace('{{count}}', String(project.noteCount))}</span>
-                              <span>
-                                {project.updatedAt
-                                  ? formatRelativeTime(project.updatedAt, now, timeLabels)
-                                  : h.emptyProject}
-                              </span>
-                            </span>
-                          </button>
-                        ))}
-                  </div>
-                </section>
-              ) : null}
             </div>
           </div>
         )}
