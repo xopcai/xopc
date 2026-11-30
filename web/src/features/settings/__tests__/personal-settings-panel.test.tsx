@@ -7,8 +7,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ fetchJson: vi.fn() }));
 vi.mock('@/lib/fetch', () => api);
-vi.mock('@/stores/gateway-store', () => ({ useGatewayStore: (select: (state: { conversationId: string }) => unknown) =>
-  select({ conversationId: 'browser-test' }) }));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ conversationId: 'browser-test' })) };
+});
 vi.mock('@/features/personal-agent/personal-profile-settings', () => ({ PersonalProfileSettings: () => <div data-testid="personal-profile-settings" /> }));
 vi.mock('../voice-settings', () => ({ VoiceSettingsPanel: () => <div data-testid="voice-service-settings" /> }));
 vi.mock('@/features/personal-agent/personal-proactivity-setting', () => ({ PersonalProactivitySetting: () => null }));
