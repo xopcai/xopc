@@ -42,7 +42,15 @@ extension AssistantState {
             let unavailableOutputs = message.metadata?.turnOutcome?.deliverables
                 .filter { $0.availability != "available" }.map(\.title) ?? []
             let receipts = taskReceipts(from: message.deliveries)
-            guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty
+            var resultKeys = Set<String>()
+            let productResults = (message.deliveries ?? []).flatMap { delivery -> [HistoryProductReference] in
+                guard let table = delivery.presentation, table.kind == "table", table.query?.isEmpty == false else { return [] }
+                return table.items ?? []
+            }.filter { product in
+                ["session", "project", "task", "note"].contains(product.kind)
+                    && product.capabilities?.contains("open") == true && resultKeys.insert(product.resultKey).inserted
+            }
+            guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
                 || !resultLinks.isEmpty || !unavailableOutputs.isEmpty || message.generatedMediaIds?.isEmpty == false,
                 message.role == "user" || message.role == "assistant"
             else {
@@ -65,6 +73,7 @@ extension AssistantState {
                 resultLinks: resultLinks,
                 unavailableOutputs: unavailableOutputs,
                 taskReceipts: receipts,
+                productResults: productResults,
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,

@@ -77,7 +77,8 @@ data class ConversationMedia(val id: String, val name: String, val type: String,
 data class ConversationReference(val kind: String, val sourceId: String, val version: String,
   val title: String, val url: String? = null)
 data class ConversationTarget(val kind: String, val id: String, val title: String,
-  val summary: String? = null, val status: String? = null, val capabilities: List<String> = emptyList())
+  val summary: String? = null, val status: String? = null, val capabilities: List<String> = emptyList(),
+  val searchResult: Boolean = false, val projectTitle: String? = null)
 data class ConversationArtifact(val artifactId: String, val title: String, val kind: String,
   val mimeType: String?, val sizeBytes: Long?, val availability: String, val location: String,
   val capabilities: List<String>, val uri: String?, val workspaceRelativePath: String?, val shareUrl: String?)
@@ -1622,7 +1623,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
     private fun parseMessageTargets(deliveries: JSONArray?): List<ConversationTarget> {
       if (deliveries == null) return emptyList()
       val out = mutableListOf<ConversationTarget>()
-      fun add(row: JSONObject?) {
+      fun add(row: JSONObject?, searchResult: Boolean = false) {
         row ?: return
         val kind = row.optString("kind").take(80)
         val id = row.optString("id").take(1_024)
@@ -1633,7 +1634,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         } ?: emptyList()
         out += ConversationTarget(kind, id, title,
           row.optString("summary").takeIf(String::isNotBlank)?.take(500),
-          row.optString("status").takeIf(String::isNotBlank)?.take(120), capabilities)
+          row.optString("status").takeIf(String::isNotBlank)?.take(120), capabilities, searchResult,
+          row.optString("projectTitle").takeIf(String::isNotBlank)?.take(240))
       }
       for (index in 0 until minOf(deliveries.length(), 20)) {
         val delivery = deliveries.optJSONObject(index) ?: continue
@@ -1641,10 +1643,11 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         delivery.optJSONArray("related")?.let { related ->
           for (relatedIndex in 0 until minOf(related.length(), 50)) add(related.optJSONObject(relatedIndex))
         }
-        delivery.optJSONObject("presentation")?.takeIf { it.optString("kind") == "table" }
-          ?.optJSONArray("items")?.let { items ->
-            for (itemIndex in 0 until minOf(items.length(), 50)) add(items.optJSONObject(itemIndex))
-          }
+        val table = delivery.optJSONObject("presentation")?.takeIf { it.optString("kind") == "table" }
+        table?.optJSONArray("items")?.let { items ->
+          val searchResult = table.optString("query").isNotBlank()
+          for (itemIndex in 0 until minOf(items.length(), 50)) add(items.optJSONObject(itemIndex), searchResult)
+        }
       }
       return out.distinctBy { "${it.kind}:${it.id}" }.take(50)
     }

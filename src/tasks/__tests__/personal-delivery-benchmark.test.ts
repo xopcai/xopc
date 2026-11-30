@@ -154,7 +154,7 @@ describe('personal delivery benchmark v1', () => {
     const { main, runId, coordinator, outcome } = execution();
     const fallback = source === 'long reply fallback';
     const content = fallback
-      ? '结论：销售额从 150 增至 210，环比 40%。\n\n' + '这里是逐笔的核对依据。'.repeat(100)
+      ? '结论：销售额从 150 增至 210，环比 40%。\n\n' + '这里是逐笔的核对依据。'.repeat(130)
       : '# 结论\n\n月销售额：150、210；环比：40%。\n';
     let uri: string | undefined;
     if (!fallback) {
@@ -201,7 +201,15 @@ describe('personal delivery benchmark v1', () => {
       expect((await fetch(base + query + main.key)).status).toBe(401);
       const response = await fetch(base + query + main.key, { headers });
       expect(response.status).toBe(200);
-      expect(await response.text()).toBe(content);
+      if (fallback) {
+        expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
+        expect(response.headers.get('Content-Security-Policy')).toContain('sandbox');
+        const html = await response.text();
+        expect(html).toContain('<!doctype html>');
+        expect(html).toContain('逐笔的核对依据');
+      } else {
+        expect(await response.text()).toBe(content);
+      }
       const other = createConversation({ agentId: 'other' });
       expect((await fetch(base + query + other.key, { headers })).status).toBe(404);
       const history = await fetch(`${base}/api/sessions/${main.key}/history?view=compact`, { headers });
@@ -213,7 +221,7 @@ describe('personal delivery benchmark v1', () => {
 
   it('F04-inline-fallback: keeps the complete result readable when its attachment could not be created', async () => {
     const { main, coordinator, outcome } = execution();
-    const report = '结论：本月对账完成。\n\n' + '保留完整核对清单。'.repeat(100);
+    const report = '结论：本月对账完成。\n\n' + '保留完整核对清单。'.repeat(150);
     coordinator.captureOutcome(outcome);
     coordinator.finalize({ status: 'succeeded', summary: '本月对账完成', assistantText: report });
     await new TaskResultDeliveryService().drain(vi.fn());
@@ -245,7 +253,7 @@ describe('personal delivery benchmark v1', () => {
     await new PersonalReplyComposer(async () => { throw new Error('Fixed format failure'); }).drain(vi.fn());
     const text = (await new SessionStore(stateDir).getMessagePage(main.key, { includeContextRows: true }))!.session.messages.at(-1)!.content;
     expect(text.length).toBeLessThan(100);
-    expect(text).toContain('完整结果与限制');
+    expect(text).toContain('完整内容已整理为');
     expect(text).not.toContain('完整报告内容');
   });
 });

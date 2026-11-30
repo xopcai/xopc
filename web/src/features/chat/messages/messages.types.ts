@@ -89,6 +89,8 @@ export type MessageContent = TextContent | ImageContent | ToolUseContent | Think
 export type MessageAttachment = {
   taskId?: string;
   id?: string;
+  /** Stable logical file identity across published revisions (e.g. `personal-report:<taskId>`). */
+  sourceFileId?: string;
   name?: string;
   type?: string;
   mimeType?: string;

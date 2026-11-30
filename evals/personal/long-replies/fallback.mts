@@ -120,8 +120,12 @@ try {
     const attachments = JSON.parse(String(message?.payload_json)).details.outcome.deliverables as TurnOutcome['deliverables'];
     const fullUri = attachments[0]?.uri ?? (scenario.artifact && !scenario.unrelated ? packet.delivery.outcome.deliverables[0]?.uri : undefined);
     const fullMedia = fullUri && tryParseMediaUri(fullUri);
+    const fullBody = fullMedia ? (await readMediaBuffer(fullMedia.id, fullMedia.bucket)).buffer.toString('utf8') : '';
     const fullReportReadable = fullMedia
-      ? (await readMediaBuffer(fullMedia.id, fullMedia.bucket)).buffer.toString('utf8') === scenario.body : false;
+      ? (attachments[0]?.mimeType === 'text/html'
+        ? fullBody.includes('<!doctype html>') && fullBody.includes(appendixMarker)
+        : fullBody === scenario.body)
+      : false;
     if (process.argv.includes('--expect-compact') && scenario.mode !== 'exact') {
       assert(text.length < (useLiveModel ? 320 : 150) && !text.includes(appendixMarker), 'Long report entered the chat in ' + scenario.name);
       assert(fullReportReadable, 'No complete attachment in ' + scenario.name);

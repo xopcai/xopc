@@ -10,15 +10,13 @@ import {
   isTranscriptCustomMessageEntry,
   type TranscriptStoredRow,
 } from '../session/session-context-for-llm.js';
-import { buildFts5SearchQuery, escapeSqlLike, sessionHanSearchTerms } from '../storage/sqlite/fts.js';
+import { readSessionSearchSnippet } from '../session/search-snippet.js';
 import { getSessionMetadata } from '../storage/sqlite/session-read-repository.js';
 import { listSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { loadCompactionSourceSnapshot, loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
-import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 
 const MAX_MESSAGE_TEXT_CHARS = 4_000;
 const MAX_ENTRY_READ_CHARS = 12_000;
-const MAX_SNIPPET_CHARS = 320;
 
 const sessionSummarySchema = z.object({
   conversationId: z.string(),
@@ -115,23 +113,6 @@ function extractPlainTextFromContent(content: unknown): string {
     }
   }
   return parts.join('\n').trim();
-}
-
-function readBestFtsSnippet(conversationId: string, rawQuery: string, sourceConversationId?: string): string | undefined {
-  const hanTerms = sessionHanSearchTerms(rawQuery);
-  const query = buildFts5SearchQuery(rawQuery);
-  const rows = getSqliteDatabase().prepare(`
-    SELECT f.entry_id AS entryId, f.content
-    FROM transcript_fts f JOIN transcript_entries e ON e.entry_id = f.entry_id
-    JOIN sessions s ON s.active_transcript_id = e.transcript_id AND s.conversation_id = f.conversation_id
-    WHERE f.conversation_id = ? AND e.role IN ('user','assistant')
-      AND COALESCE(json_extract(e.payload_json, '$.metadata.hiddenFromClient'), 0) = 0
-      AND (f.entry_id IN (SELECT entry_id FROM transcript_fts WHERE transcript_fts MATCH ? AND conversation_id = ?)
-        ${hanTerms.map(() => "OR f.content LIKE ? ESCAPE '\\'").join(' ')})
-    ORDER BY e.seq ASC LIMIT 50
-  `).all(conversationId, query, conversationId, ...hanTerms.map(term => `%${escapeSqlLike(term)}%`)) as Array<{ entryId: string; content: string }>;
-  const row = rows.find(item => canSearchHistoryEntry({ conversationId: sourceConversationId }, conversationId, item.entryId, item.content));
-  return row?.content.replace(/\s+/g, ' ').trim().slice(0, MAX_SNIPPET_CHARS) || undefined;
 }
 
 function toSummary(
@@ -278,7 +259,8 @@ export function registerSessionTools(dispatcher: CapabilityDispatcher, getConfig
         });
         for (const item of page.items) {
           if (!isSessionSafeForExternalMcp(cfg, item, context)) continue;
-          const snippet = readBestFtsSnippet(item.key, query, context.conversationId);
+          const snippet = readSessionSearchSnippet(item.key, query, (id, entryId, text) =>
+            canSearchHistoryEntry({ conversationId: context.conversationId }, id, entryId, text));
           if (snippet || item.name?.toLowerCase().includes(query.toLowerCase())) items.push(toSummary(item, snippet));
           if (items.length === limit) break;
         }

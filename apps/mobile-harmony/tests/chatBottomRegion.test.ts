@@ -239,7 +239,8 @@ describe('chat bottom region composition', () => {
     expect(identityPill).not.toContain('.backgroundColor(Color.Transparent)');
     expect(conversationHeader).toContain('.backgroundColor(Color.Transparent)');
     expect(conversationHeader).toContain('.hitTestBehavior(HitTestMode.None)');
-    expect(identityPill).toContain('Text(identity.primaryText)');
+    expect(identityPill).toContain('Text(this.headerIdentity.primaryText)');
+    expect(identityPill).not.toContain('chatIdentityPill(identity');
     expect(identityPill).not.toContain('XopcPersonalAgentAvatar');
     expect(header).toContain("this.openSheet('actions')");
     expect(header).toContain(".id('chat-header-voice-call')");

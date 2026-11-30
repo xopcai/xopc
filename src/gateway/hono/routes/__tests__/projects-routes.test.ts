@@ -12,6 +12,8 @@ import { seedTestDatabase } from '../../../../../test/sqlite-fixture.js';
 import { ActivityService } from '../../../../activity/index.js';
 import { seedTestAgentCatalog } from '../../../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../../../config/schema.js';
+import { createProductSearchTool } from '../../../../agent/tools/product-search-tool.js';
+import { NotesService } from '../../../../notes/service.js';
 import { ExecutionEnvironmentStore } from '../../../../execution-environments/store.js';
 import { ProjectService } from '../../../../projects/index.js';
 import { listKnowledgeItems } from '../../../../knowledge-memory/index.js';
@@ -57,6 +59,10 @@ function registerSessionRouteApp(service: Partial<GatewayService>): Hono {
 
 function registerSearchRouteApp(service: Partial<GatewayService>): Hono {
   const app = new Hono();
+  app.use('*', async (c, next) => {
+    setGatewayPrincipal(c, { kind: 'owner', principalId: 'test-owner', scopes: ['gateway.admin'] });
+    await next();
+  });
   registerSearchRoutes(app, { service: service as GatewayService });
   return app;
 }
@@ -305,6 +311,34 @@ describe('project association routes', () => {
       href: `/projects/${encodeURIComponent(project.id)}`,
       payload: { project: { id: project.id } },
     });
+  });
+
+  it('shares searchable note and session references with the agent result cards', async () => {
+    const projects = new ProjectService();
+    const project = projects.create({ name: 'Basalt rollout' });
+    const notes = new NotesService();
+    const note = await notes.createNote({ title: 'Basalt briefing', capturedVia: { channel: 'web' } });
+    const key = crypto.randomUUID();
+    ensureSessionRecord(key, stateDir, { agentId: 'main', name: 'Release discussion', projectId: project.id });
+    appendTranscriptEntry(key, { role: 'user', content: 'Review the basalt release checklist.', timestamp: Date.now() });
+
+    const app = registerSearchRouteApp({ projects, notesServiceInstance: notes });
+    const response = await app.request('/api/search?q=basalt');
+    expect(response.status).toBe(200);
+    const { hits } = await response.json();
+    const reference = (kind: string) => hits.find((hit: { kind: string }) => hit.kind === kind)?.reference;
+    expect(reference('project')).toMatchObject({ id: project.id, title: project.name, capabilities: ['open'] });
+    expect(reference('note')).toMatchObject({ id: note.id, title: note.title });
+    expect(reference('session')).toMatchObject({ id: key, title: 'Release discussion', projectTitle: project.name, summary: expect.stringContaining('basalt') });
+
+    const tool = createProductSearchTool({
+      getNotesService: () => notes, getProjectService: () => projects,
+    }, () => ({ agentId: 'main', workspaceId: stateDir, conversationId: crypto.randomUUID() }), () => false);
+    const result = await tool.execute('lookup', { query: 'basalt' });
+    expect(result.details).toMatchObject({
+      delivery: { presentation: { kind: 'table', query: 'basalt', items: [reference('project'), reference('note')] } },
+    });
+    expect(result.content[0]).toMatchObject({ text: expect.stringContaining('xopc://open?kind=note&id=') });
   });
 
   it('searches tasks through /api/search?types=task with projected presentation status', async () => {

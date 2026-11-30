@@ -546,7 +546,7 @@ export struct XopcHomeView {
     }
     if (route.page === 'project-chat') this.projectConversationId = route.itemId ?? '';
     if (route.page === 'chat') {
-      if (route.itemId) this.openConversationTarget(route.itemId);
+      if (route.itemId && route.itemId !== (this.visibleConversationId || (this.selectedTab === 'ada' ? this.adaConversationId : ''))) this.openConversationFromSearch(route.itemId, true);
       return;
     }
     const transition = this.tabNav.pushOnActiveTab(route);
@@ -821,10 +821,10 @@ export struct XopcHomeView {
     this.openSessionChat(id);
   }
 
-  private openConversationFromSearch(id: string): void {
+  private openConversationFromSearch(id: string, preserveOrigin: boolean = false): void {
     this.navigationRevision++;
     const personalId = this.personalAgent.record?.conversationId || this.adaConversationId;
-    const result = this.tabNav.openConversationFromSearch(id, personalId);
+    const result = this.tabNav.openConversationFromSearch(id, preserveOrigin ? '' : personalId);
     if (result.operation === 'switch-ada-root') {
       this.selectedTab = 'ada';
       this.adaStack.clear();

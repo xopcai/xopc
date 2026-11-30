@@ -125,10 +125,11 @@ struct ChatAttachmentPreview: View {
     }
 
     private var isTextPreview: Bool {
+        if isHTML { return true }
         let mime = attachment.mimeType?.lowercased() ?? ""
         let name = attachment.name?.lowercased() ?? ""
         return mime.hasPrefix("text/") || mime == "application/json" || mime == "application/xml" ||
-            [".txt", ".md", ".markdown", ".json", ".jsonc", ".csv", ".xml", ".yaml", ".yml",
+            [".txt", ".md", ".markdown", ".html", ".htm", ".json", ".jsonc", ".csv", ".xml", ".yaml", ".yml",
              ".toml", ".log", ".sql", ".swift", ".ts", ".js", ".py"].contains(where: name.hasSuffix)
     }
 
@@ -137,11 +138,12 @@ struct ChatAttachmentPreview: View {
             Task { await open() }
         } label: {
             if capsule {
-                ChatResultCapsuleLabel(title: attachment.name ?? String(localized: "附件"), systemImage: "doc",
+                ChatResultCapsuleLabel(title: attachment.name ?? String(localized: "附件"),
+                                       systemImage: isHTML ? "globe" : "doc",
                                        status: attachment.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) },
                                        loading: isLoading)
             } else {
-                Label(attachment.name ?? "附件", systemImage: "doc")
+                Label(attachment.name ?? "附件", systemImage: isHTML ? "globe" : "doc")
                     .font(.caption)
                     .lineLimit(1)
                     .padding(.horizontal, 9)
@@ -498,19 +500,48 @@ struct SafeHTMLAttachmentView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context _: Context) {
+    func updateUIView(_ view: WKWebView, context: Context) {
+        guard context.coordinator.lastLoadedHTML != html else { return }
+        context.coordinator.lastLoadedHTML = html
         let policy = "default-src 'none'; script-src 'none'; connect-src 'none'; img-src data:; " +
             "media-src data:; font-src data:; style-src 'unsafe-inline'; frame-src 'none'; " +
             "object-src 'none'; form-action 'none'; base-uri 'none'"
-        let document = "<!doctype html><html><head><meta charset='utf-8'>" +
+        let securityHead = "<meta charset='utf-8'>" +
             "<meta name='viewport' content='width=device-width,initial-scale=1'>" +
-            "<meta http-equiv='Content-Security-Policy' content=\"\(policy)\">" +
-            "<style>body{margin:16px;overflow-wrap:anywhere}img,svg,video{max-width:100%;height:auto}</style>" +
-            "</head><body>\(html)</body></html>"
+            "<meta http-equiv='Content-Security-Policy' content=\"\(policy)\">"
+        let bodyWithoutDoctype = html.replacingOccurrences(
+            of: #"^\s*<!doctype[^>]*>"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        let document: String
+        if let headRange = bodyWithoutDoctype.range(of: #"<head(?:\s[^>]*)?>"#, options: [.regularExpression, .caseInsensitive]) {
+            let beforeHead = String(bodyWithoutDoctype[..<headRange.lowerBound])
+            let strippedPrefix = beforeHead.replacingOccurrences(
+                of: #"<html(?:\s[^>]*)?>"#,
+                with: "",
+                options: [.regularExpression, .caseInsensitive]
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            if strippedPrefix.isEmpty {
+                var injected = bodyWithoutDoctype
+                injected.insert(contentsOf: securityHead, at: headRange.upperBound)
+                document = "<!doctype html>" + injected
+            } else {
+                document = "<!doctype html><html><head>\(securityHead)" +
+                    "<style>body{margin:16px;overflow-wrap:anywhere}img,svg,video{max-width:100%;height:auto}</style>" +
+                    "</head><body>\(bodyWithoutDoctype)</body></html>"
+            }
+        } else {
+            document = "<!doctype html><html><head>\(securityHead)" +
+                "<style>body{margin:16px;overflow-wrap:anywhere}img,svg,video{max-width:100%;height:auto}</style>" +
+                "</head><body>\(bodyWithoutDoctype)</body></html>"
+        }
         view.loadHTMLString(document, baseURL: nil)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var lastLoadedHTML: String?
+
         func webView(
             _: WKWebView,
             decidePolicyFor action: WKNavigationAction,

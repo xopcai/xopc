@@ -22,3 +22,22 @@ export function restoreChatScrollAnchor(root: HTMLElement, anchor: ChatScrollAnc
   if (Math.abs(delta) > .5) root.scrollTop += delta;
   return true;
 }
+
+const linkedChatPositions = new Map<string, { top: number; anchor: ChatScrollAnchor | null }>();
+
+export function rememberLinkedChatPosition(path: string, viewport: HTMLElement | null): void {
+  linkedChatPositions.delete(path);
+  if (!viewport || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 32) return;
+  if (linkedChatPositions.size >= 16) {
+    const oldest = linkedChatPositions.keys().next().value;
+    if (oldest) linkedChatPositions.delete(oldest);
+  }
+  linkedChatPositions.set(path, { top: viewport.scrollTop, anchor: readChatScrollAnchor(viewport) });
+}
+
+export function takeLinkedChatPosition(path: string | undefined) {
+  if (!path) return;
+  const position = linkedChatPositions.get(path);
+  linkedChatPositions.delete(path);
+  return position;
+}

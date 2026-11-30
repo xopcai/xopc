@@ -2204,11 +2204,16 @@ internal fun MainContent(
                     "note" -> { onOpenNote(msgTarget.id); navState.push(MobileRoute.NoteDetail(msgTarget.id)) }
                     "progress" -> navState.selectTab(MobileTab.Workbench)
                     "task" -> openTaskConversation(msgTarget.id)
+                    "task-detail" -> { onOpenProgressTask(msgTarget.id); navState.openTaskDetail(msgTarget.id) }
                     "project" -> { onOpenProgressProject(msgTarget.id); navState.push(MobileRoute.ProjectDetail(msgTarget.id)) }
                     "automation" -> { onOpenAutomation(msgTarget.id); navState.push(MobileRoute.AutomationDetail(msgTarget.id)) }
                     "automation-run" -> { onOpenAutomationRun(msgTarget.id); navState.push(MobileRoute.AutomationRun(msgTarget.id)) }
                     "mcp-setup" -> linkedMcp = msgTarget
-                    "session" -> openConversationRoute(msgTarget.id)
+                    "session" -> if (msgTarget.id != chatConn.selectedConversationId) {
+                      val summary = connection.conversationSummary(msgTarget.id)
+                      navState.push(MobileRoute.SessionChat(conversationId = msgTarget.id,
+                        agentId = summary?.agentId ?: connection.defaultAgentId, title = summary?.title))
+                    }
                     "user_assertion" -> {
                       onOpenPersonalAssertion(msgTarget.id)
                       navState.push(MobileRoute.AboutYou(itemId = msgTarget.id))

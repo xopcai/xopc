@@ -29,6 +29,18 @@ struct MobileTabNavigationTests {
         #expect(MobileTab.pinnedSpace("space-1").accessibilityID == "bottom-tab-space-space-1")
     }
 
+    @Test func linkedConversationReturnsToOriginalConversation() {
+        let state = makeAppState()
+        state.openConversation(id: "source", title: "Source", agentId: "main")
+        let original = state.activeStack
+        state.pushLinkedConversation(.existing(id: "target", title: "Target", agentId: "main"))
+        #expect(state.activeStack.count == 2)
+        #expect(state.activeConversation?.id == "target")
+        state.pop()
+        #expect(state.activeStack == original)
+        #expect(state.activeConversation?.id == "source")
+    }
+
     @Test func switchingTabsPreservesIndependentStacksAndActiveRetapBehavior() {
         let state = makeAppState()
         state.switchTab(.conversations)

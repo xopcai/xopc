@@ -162,6 +162,13 @@ extension AppState {
         }
     }
 
+    func pushLinkedConversation(_ conversation: ConversationSelection) {
+        if let top = activeStack.last?.sessionChatRoute, sessionConversations[top.slotID]?.id == conversation.id { return }
+        let route = SessionChatRoute()
+        sessionConversations[route.slotID] = conversation
+        push(.sessionChat(route))
+    }
+
     func replaceTopSessionChat(_ conversation: ConversationSelection, in tab: MobileTab? = nil) {
         let targetTab = tab ?? selectedTab
         var stack = path(for: targetTab)

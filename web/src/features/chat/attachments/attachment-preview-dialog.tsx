@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ShareLinkDialog } from '@/features/shares/share-link-dialog';
 import { useShareLink } from '@/features/shares/use-share-link';
 import { FilePreview } from '@/features/file-preview/file-preview';
+import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
 import {
@@ -188,10 +189,30 @@ function AttachmentPreviewContent({
               extractedTextTruncated={resolved.extractedTextTruncated}
               actions={previewActions}
             />
-            {resultRevision ? (
-              <p className="shrink-0 border-t border-edge px-4 py-2 text-xs text-fg-muted" data-result-revision>
-                {language === 'zh' ? '成果版本' : 'Result version'} {resultRevision}
-              </p>
+            {resultRevision || preview?.sourceFileId?.startsWith('personal-report:') ? (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-edge px-4 py-2 text-xs text-fg-muted" data-result-revision>
+                <span>
+                  {resultRevision
+                    ? `${language === 'zh' ? '成果版本' : 'Result version'} ${resultRevision}`
+                    : (language === 'zh' ? '报告网页' : 'Report page')}
+                </span>
+                {preview?.sourceFileId?.startsWith('personal-report:') ? (
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 font-medium text-accent-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    onClick={() => {
+                      const title = (preview.name ?? '').replace(/\.html?$/i, '') || (language === 'zh' ? '这份报告' : 'this report');
+                      dispatchFillChatComposer(
+                        language === 'zh'
+                          ? `请修改《${title}》：`
+                          : `Please revise "${title}": `,
+                      );
+                    }}
+                  >
+                    {language === 'zh' ? '继续修改' : 'Revise in chat'}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
             {hasGallery ? (
               <div className="flex shrink-0 items-center justify-center gap-4 border-t border-edge bg-surface-panel px-3 py-2">

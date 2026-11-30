@@ -298,6 +298,7 @@ export function ChatPage({
     onScroll: onChatViewportScroll,
   } = useChatScrollViewport({
     hasToken: auth.hasToken,
+    linkedOriginPath: usesHeaderOverlay ? pathname : undefined,
     showSessionLoading: session.showSessionLoading,
     conversationId: session.conversationId,
     chatMessages: msgSlice.items,
