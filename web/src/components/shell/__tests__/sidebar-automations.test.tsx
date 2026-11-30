@@ -15,7 +15,10 @@ import type { SessionMetadata } from '@/features/sessions/session.types';
 
 vi.mock('@/features/automations/automation-api', () => ({ automationApi: { runs: vi.fn(), getRun: vi.fn() } }));
 
-vi.mock('@/stores/gateway-store', () => ({ useGatewayStore: (select: (state: unknown) => unknown) => select({ baseUrl: 'http://test', conversationId: 'token' }) }));
+vi.mock('@/stores/gateway-store', async () => {
+  const { create } = await import('zustand');
+  return { useGatewayStore: create(() => ({ baseUrl: 'http://test', conversationId: 'token' })) };
+});
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (select: (state: unknown) => unknown) => select({ language: 'en' }) }));
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: async () => ({ items: [], defaultId: 'main' }) }));
 vi.mock('@/features/chat/session/use-sidebar-session-agent-run', () => ({ useSidebarSessionAgentRun: () => false }));
