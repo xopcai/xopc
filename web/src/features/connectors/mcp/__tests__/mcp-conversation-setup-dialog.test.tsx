@@ -152,13 +152,13 @@ it('supports flexible auth methods and custom headers for in-chat MCP re-authori
   const inputs = [...document.querySelectorAll<HTMLInputElement>('form input:not([hidden])')];
   expect(inputs.length).toBeGreaterThanOrEqual(2);
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(inputs[0]!, 'Authorization');
-    inputs[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(inputs[0], 'Authorization');
+    inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => {
     const updatedInputs = [...document.querySelectorAll<HTMLInputElement>('form input:not([hidden])')];
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(updatedInputs[1]!, 'Bearer tb-web-secret');
-    updatedInputs[1]!.dispatchEvent(new Event('input', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(updatedInputs[1], 'Bearer tb-web-secret');
+    updatedInputs[1].dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(button('验证并继续').disabled).toBe(false);
   await act(async () => {
