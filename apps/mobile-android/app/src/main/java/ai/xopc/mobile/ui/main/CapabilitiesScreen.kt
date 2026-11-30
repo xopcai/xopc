@@ -426,22 +426,63 @@ private fun capabilityLabel(zh: String, en: String) =
 internal fun ConversationMcpAction(conversationId: String, activeRun: Boolean,
   onPanel: suspend (String, String, JSONObject?) -> JSONObject) {
   val key = "conversation:$conversationId"
-  val title = stringResource(R.string.capability_mcp_continue)
+  val defaultTitle = stringResource(R.string.capability_mcp_continue)
   var ready by remember(conversationId) { mutableStateOf(false) }
+  var card by remember(conversationId) { mutableStateOf<JSONObject?>(null) }
   var show by remember(conversationId) { mutableStateOf(false) }
   var revision by remember(conversationId) { mutableStateOf(0) }
   LaunchedEffect(conversationId, activeRun, revision) {
     if (activeRun) return@LaunchedEffect
-    ready = try { onPanel("connections", key, null).optBoolean("available") }
-    catch (error: CancellationException) { throw error }
-    catch (_: Exception) { false }
+    try {
+      val payload = onPanel("connections", key, null)
+      ready = payload.optBoolean("available")
+      card = if (ready) payload.optJSONObject("inlineCard") else null
+    } catch (error: CancellationException) {
+      throw error
+    } catch (_: Exception) {
+      ready = false
+      card = null
+    }
   }
+  val title = card?.value("title") ?: defaultTitle
   if (ready) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
-      FilledTonalButton(onClick = { focus.clearFocus(); keyboard?.hide(); show = true },
-        modifier = Modifier.testTag("chat-mcp-setup")) { Text(title) }
+    val colors = MaterialTheme.colorScheme
+    val openPanel = { focus.clearFocus(); keyboard?.hide(); show = true }
+    val inlineCard = card
+    if (inlineCard != null) {
+      val tone = inlineCard.value("tone")
+      Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp)
+          .clip(themedCorners(16)).background(colors.surfaceContainerLow)
+          .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        ActionIcon(
+          if (tone == "success") R.drawable.action_check_circle else R.drawable.action_link,
+          color = if (tone == "success") ai.xopc.mobile.theme.LocalStatusColors.current.success else colors.primary,
+          contentDescription = null,
+          size = 20.dp,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(inlineCard.value("title") ?: defaultTitle, style = MaterialTheme.typography.titleSmall,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+          inlineCard.value("subtitle")?.let { subtitle ->
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+        Button(onClick = openPanel, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+          modifier = Modifier.testTag("chat-mcp-setup")) {
+          Text(inlineCard.value("actionLabel") ?: defaultTitle, style = MaterialTheme.typography.labelLarge)
+        }
+      }
+    } else {
+      Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
+        FilledTonalButton(onClick = openPanel, modifier = Modifier.testTag("chat-mcp-setup")) { Text(defaultTitle) }
+      }
     }
   }
   if (show) {
@@ -463,7 +504,7 @@ internal fun LinkedMcpSetupSheet(name: String, serverUrl: String, origin: String
     CapabilitySettingsPanel(stringResource(R.string.capability_add_mcp), "", origin,
       icon = { CapabilityLogo(null, origin, "", R.drawable.action_link, 44.dp) },
       request = request, onChanged = {}, onChat = null, onClose = onClose, onUseInChat = onUseInChat,
-      isMcpSetup = true, initialFields = mapOf("id" to name, "url" to serverUrl))
+      isMcpSetup = true, initialFields = mapOf("id" to name, "target" to serverUrl, "url" to serverUrl))
   }
 }
 
@@ -553,13 +594,13 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
       }
       errorMessage = null
       val url = authorizationUrl(result)
-      if (openWhenReady && url != null && url != openedUrl) {
+      if ((openWhenReady || result.optBoolean("autoOpen")) && url != null && url != openedUrl) {
         openedUrl = url
         openWhenReady = false
         runCatching { browser.openUri(url) }.onFailure { errorMessage = requestFailure }
       }
       if (isMcpSetup) {
-        if (action == "save" && resultActions.any { it.optBoolean("dismiss") }) onChanged()
+        if (result.value("tone") == "success" || (action == "save" && resultActions.any { it.optBoolean("dismiss") })) onChanged()
       } else if ((!polling && action != null && action != "search") ||
         (polling && priorPoll != null && result.value("pollAction") == null)) onChanged()
     } catch (cancelled: CancellationException) { throw cancelled }
@@ -577,8 +618,8 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
   }
   LaunchedEffect(pollAction, flow) {
     val action = pollAction ?: return@LaunchedEffect
-    repeat(75) {
-      delay(4000)
+    repeat(90) { attempt ->
+      delay(if (attempt < 10) 1500 else 3000)
       if (panel?.value("pollAction") != action) return@LaunchedEffect
       load(action, polling = true)
     }
@@ -630,7 +671,10 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
     panel?.value("reviewText") != null ||
     steps.isNotEmpty() || visibleLinks.isNotEmpty() || visibleCopyable != null ||
     (hasAdvanced && advanced) || (detailsOpen && panel?.value("details") != null) ||
-    visibleFields.size >= 3 || visibleFields.any { it.value("type") in setOf("multiline", "list", "headers") } || results.size >= 3
+    visibleFields.size >= 3 || visibleFields.any {
+      val type = it.value("type")
+      type in setOf("list", "headers") || (type == "multiline" && it.value("id") != "target")
+    } || results.size >= 3
   val drawerHeight = if (expanded) Modifier.fillMaxHeight(.82f)
     else Modifier.heightIn(max = if (isMcpSetup) 460.dp else 420.dp).fillMaxHeight()
   val expiresAt = panel?.optLong("expiresAt") ?: 0L
@@ -1063,8 +1107,10 @@ private fun CapabilityInput(field: JSONObject, values: Map<String, String>, busy
       val description = field.value("description")
       val format = field.value("format")
       val isJson = format == "json" || id == "mcp-json"
-      val isUrl = format == "url" || id == "url"
-      val isCode = format == "code" || isJson || isUrl || id in setOf("mcp-json", "url", "command", "args", "cwd")
+      val isUrl = format == "url" || id == "url" || id == "target"
+      val isCode = format == "code" || isJson || isUrl || id in setOf("mcp-json", "target", "url", "command", "args", "cwd")
+      val pasteable = field.optBoolean("pasteable")
+      val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
       val value = values[id].orEmpty()
       val change: (String) -> Unit = { onChange(id, it) }
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1134,6 +1180,16 @@ private fun CapabilityInput(field: JSONObject, values: Map<String, String>, busy
         else -> TextField(value, change,
           Modifier.fillMaxWidth().testTag("capability-field-$id"), enabled = !busy,
           label = { Text(label) }, placeholder = field.value("hint")?.let { hint -> { Text(hint) } },
+          trailingIcon = if (pasteable) ({
+            TextButton(
+              onClick = {
+                val clip = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim()
+                if (!clip.isNullOrEmpty()) change(clip)
+              },
+              enabled = !busy,
+              modifier = Modifier.testTag("capability-paste-$id"),
+            ) { Text(capabilityLabel("粘贴", "Paste")) }
+          }) else null,
           shape = themedCorners(14),
           colors = TextFieldDefaults.colors(focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
             unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -1148,8 +1204,8 @@ private fun CapabilityInput(field: JSONObject, values: Map<String, String>, busy
             imeAction = if (id == "query") ImeAction.Search else ImeAction.Default),
           keyboardActions = KeyboardActions(onSearch = { onSearch() }),
           singleLine = field.value("type") != "multiline",
-          minLines = if (isJson) 5 else 1,
-          maxLines = when { isJson -> 9; id == "args" -> 6; else -> Int.MAX_VALUE },
+          minLines = when { isJson -> 5; id == "target" -> 2; else -> 1 },
+          maxLines = when { isJson -> 9; id == "target" -> 5; id == "args" -> 6; else -> Int.MAX_VALUE },
           textStyle = if (isJson) MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
             else MaterialTheme.typography.bodyLarge,
           visualTransformation = if (field.value("type") == "secret") PasswordVisualTransformation()

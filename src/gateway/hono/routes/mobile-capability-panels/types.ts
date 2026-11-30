@@ -9,7 +9,7 @@ export const stableId = z.string().regex(/^[\p{L}\p{M}\p{N}_@./: -]{1,160}$/u)
 export const schema = z.strictObject({
   action: z.string().min(1).max(240),
   values: z.record(z.string().max(160), z.string()).refine(values =>
-    Object.entries(values).every(([key, value]) => value.length <= (['mcp-json', 'requestHeaders', 'mcp-env'].includes(key) ? 32_768 : 8192))).default({}),
+    Object.entries(values).every(([key, value]) => value.length <= (['target', 'mcp-json', 'requestHeaders', 'mcp-env'].includes(key) ? 32_768 : 8192))).default({}),
   flow: z.string().max(160).optional(),
   revision: z.number().int().optional(),
 });
@@ -44,6 +44,7 @@ export type Field = {
   visibleWhen?: Visibility;
   presentation?: 'segmented';
   retain?: boolean;
+  pasteable?: boolean;
   options?: { id: string; label: string }[];
 };
 export type PanelAction = {
@@ -63,6 +64,14 @@ export type SkillResult = {
   iconUrl?: string;
   action?: PanelAction;
 };
+export type PanelInlineCard = {
+  title: string;
+  subtitle?: string;
+  phase: string;
+  actionLabel: string;
+  actionId?: string;
+  tone?: 'default' | 'success' | 'waiting';
+};
 export type Panel = {
   available?: boolean;
   fields?: Field[];
@@ -81,12 +90,14 @@ export type Panel = {
   flow?: string;
   revision?: number;
   authorizationUrl?: string;
+  autoOpen?: boolean;
   deviceVerificationCode?: string;
   qrUrl?: string;
   expiresAt?: number;
   pollAction?: string;
   results?: SkillResult[];
   chatPrompt?: string;
+  inlineCard?: PanelInlineCard;
 };
 export type Translator = (zh: string, en: string) => string;
 export type Command = z.output<typeof schema>;

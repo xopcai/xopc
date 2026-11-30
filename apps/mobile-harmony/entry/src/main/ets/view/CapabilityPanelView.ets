@@ -22,6 +22,7 @@ interface CapabilityField {
   id: string; label: string; type: string; value?: string; hint?: string; description?: string; required?: boolean;
   format?: string; addLabel?: string; keyLabel?: string; valueLabel?: string; keyPlaceholder?: string; maxItems?: number;
   options?: CapabilityChoice[]; advanced?: boolean; visibleWhen?: CapabilityFieldVisibility; presentation?: string; retain?: boolean;
+  pasteable?: boolean;
 }
 interface CapabilityAction {
   id: string; label: string; confirmation?: string; inlineReview?: boolean; advanced?: boolean;
@@ -32,7 +33,7 @@ interface CapabilityPanelPayload {
   fields?: CapabilityField[]; actions?: CapabilityAction[]; message?: string; details?: string;
   headline?: string; subtitle?: string; steps?: string[]; links?: CapabilityPanelLink[]; copyable?: CapabilityPanelCopyable;
   reviewText?: string; tone?: string; advancedLabel?: string; detailsLabel?: string;
-  authorizationUrl?: string; qrUrl?: string; flow?: string; revision?: number;
+  authorizationUrl?: string; autoOpen?: boolean; qrUrl?: string; flow?: string; revision?: number;
   deviceVerificationCode?: string; expiresAt?: number;
   pollAction?: string; results?: CapabilitySearchResult[]; chatPrompt?: string;
 }
@@ -77,6 +78,7 @@ export struct XopcCapabilityPanelView {
   private generation: number = 0;
   private alive: boolean = false;
   private pollTimer: number = -1;
+  private pollAttempt: number = 0;
   private deadline: number = 0;
   private openWhenReady: boolean = false;
   private pollingNow: boolean = false;
@@ -112,7 +114,8 @@ export struct XopcCapabilityPanelView {
       this.panelStepsList().length > 0 || Boolean(this.visibleCopyable()) || this.visibleLinks().length > 0 ||
       (this.advanced && (extraFields.length > 0 || this.actions(true).length > 0)) ||
       (this.detailsOpen && Boolean(this.panel?.details)) || shownFields.length >= 3 ||
-      shownFields.some((field: CapabilityField): boolean => ['multiline', 'list', 'headers'].includes(field.type)) ||
+      shownFields.some((field: CapabilityField): boolean => ['list', 'headers'].includes(field.type) ||
+        (field.type === 'multiline' && field.id !== 'target')) ||
       (this.panel?.results?.length ?? 0) >= 3;
     if (expanded === this.reportedExpanded) return;
     this.reportedExpanded = expanded;
@@ -153,7 +156,9 @@ export struct XopcCapabilityPanelView {
       this.errorMessage = this.t('等待时间过长，可以刷新状态或重新开始。', 'This is taking longer than expected. Refresh or start again.');
       return;
     }
-    this.pollTimer = setTimeout((): void => { void this.request(action, true); }, Math.min(4000, this.deadline - Date.now()));
+    const interval = this.pollAttempt < 10 ? 1500 : 3000;
+    this.pollAttempt++;
+    this.pollTimer = setTimeout((): void => { void this.request(action, true); }, Math.min(interval, this.deadline - Date.now()));
   }
 
   private async request(action: string = '', polling: boolean = false): Promise<void> {
@@ -201,7 +206,7 @@ export struct XopcCapabilityPanelView {
           (field.retain ? this.retainedValues.get(field.id) : undefined) ?? (field.type === 'secret' ? '' : field.value ?? '');
         if (!this.appliedInitial && !action && !initial) {
           if (field.id === 'id' && this.initialId) initial = this.initialId;
-          else if (field.id === 'url' && this.initialUrl) initial = this.initialUrl;
+          else if ((field.id === 'target' || field.id === 'url') && this.initialUrl) initial = this.initialUrl;
         }
         next.set(field.id, initial);
       }
@@ -209,13 +214,18 @@ export struct XopcCapabilityPanelView {
       this.values = next;
       if (!polling) this.newGroup = '';
       this.errorMessage = '';
-      if (!polling || previous !== result.payload.pollAction) this.deadline = Date.now() + 300000;
-      if (this.openWhenReady && result.payload.authorizationUrl) {
+      if (!polling || previous !== result.payload.pollAction) {
+        this.deadline = Date.now() + 300000;
+        this.pollAttempt = 0;
+      }
+      if ((this.openWhenReady || result.payload.autoOpen) && result.payload.authorizationUrl &&
+          result.payload.authorizationUrl !== this.openedUrl) {
         this.openWhenReady = false;
         void this.authorize(result.payload.authorizationUrl);
       }
       if (this.itemId === 'mcp:setup') {
-        if (action === 'save' && actions.some((entry: CapabilityAction): boolean => entry.dismiss === true)) this.onChanged();
+        if (result.payload.tone === 'success' ||
+            (action === 'save' && actions.some((entry: CapabilityAction): boolean => entry.dismiss === true))) this.onChanged();
       } else if ((!polling && action && action !== 'search') || (polling && previous && !result.payload.pollAction)) {
         this.onChanged();
       }
@@ -276,6 +286,16 @@ export struct XopcCapabilityPanelView {
       return this.t('重新打开授权页', 'Reopen authorization');
     }
     return this.panel?.deviceVerificationCode ? this.t('打开验证页', 'Open verification page') : this.t('前往授权', 'Open authorization');
+  }
+
+  private async pasteIntoField(field: CapabilityField): Promise<void> {
+    try {
+      const data = await pasteboard.getSystemPasteboard().getData();
+      const text = data.getPrimaryText().trim();
+      if (text) this.setField(field, text);
+    } catch (_) {
+      this.errorMessage = this.t('无法读取剪贴板。', 'Could not read clipboard.');
+    }
   }
 
   private async copyVerificationCode(): Promise<void> {
@@ -462,7 +482,14 @@ export struct XopcCapabilityPanelView {
           if (field.required) {
             Text('*').fontSize(14).fontWeight(FontWeight.Medium).fontColor(this.colors.accent)
           }
-        }.width('100%')
+          Blank()
+          if (field.pasteable) {
+            Button(this.t('粘贴', 'Paste'))
+              .id('capability-paste-' + field.id).height(28).fontSize(12).padding({ left: 10, right: 10 })
+              .backgroundColor(this.colors.input).fontColor(this.colors.chat.action).enabled(!this.busy)
+              .onClick((): void => { void this.pasteIntoField(field); })
+          }
+        }.width('100%').alignItems(VerticalAlign.Center)
         if (field.type === 'headers') {
           XopcCapabilityKeyValueEditor({ encoded: this.values.get(field.id) ?? '', locked: this.busy,
             isEnvironment: field.id === 'mcp-env',
@@ -474,8 +501,8 @@ export struct XopcCapabilityPanelView {
           this.groupList(field)
         } else if (field.type === 'multiline') {
           TextArea({ text: this.values.get(field.id) ?? '', placeholder: field.hint ?? '' })
-            .id('capability-field-' + field.id).width('100%').height(field.format === 'json' || field.id === 'mcp-json' ? 144 : 96)
-            .maxLength(field.format === 'json' || field.id === 'mcp-json' ? 32768 : field.id === 'args' ? 8192 : 2000)
+            .id('capability-field-' + field.id).width('100%').height(field.format === 'json' || field.id === 'mcp-json' ? 144 : 88)
+            .maxLength(field.format === 'json' || field.id === 'mcp-json' || field.id === 'target' ? 32768 : field.id === 'args' ? 8192 : 2000)
             .fontFamily(field.format === 'json' || field.id === 'mcp-json' ? 'monospace' : 'HarmonyOS Sans')
             .backgroundColor(this.colors.input).fontColor(this.colors.foreground).enabled(!this.busy).borderRadius(this.colors.corner(14))
             .onChange((value: string): void => { this.setField(field, value); })

@@ -430,8 +430,7 @@ it('serves only category metadata to a signed mobile device through the authenti
     const rejectedCalendar = JSON.parse(rejectedCalendarText).payload;
     expect((await signed(connection, 'POST', { action: 'edit', flow: rejectedCalendar.flow, revision: rejectedCalendar.revision })).status).toBe(200);
     const checkedCalendar = (await (await signed(connection, 'POST', { action: 'configure-mcp' })).json()).payload;
-    expect(checkedCalendar).toMatchObject({ tone: 'success' });
-    expect((await signed(connection, 'POST', { action: 'save', flow: checkedCalendar.flow, revision: checkedCalendar.revision })).status).toBe(200);
+    expect(checkedCalendar).toMatchObject({ tone: 'success', chatPrompt: 'Use “calendar” to help me with:' });
     expect((await (await signed(connection)).json()).payload.chatPrompt).toBe('Use “calendar” to help me with:');
     expect((await signed(connection, 'POST', { action: 'save', values: { enabled: 'false' } })).status).toBe(200);
     expect(config.mcp?.servers?.calendar?.enabled).toBe(false);
@@ -444,33 +443,30 @@ it('serves only category metadata to a signed mobile device through the authenti
       signed(custom, 'POST', { action, ...(flow ? { flow: flow.flow, revision: flow.revision } : {}), values });
     const mcpByName = (name: string) => Object.values(config.mcp?.servers ?? {}).find(server => server.displayName === name);
     const entryPanel = (await (await signed(custom)).json()).payload;
-    expect(entryPanel.fields.find((field: { id: string }) => field.id === 'authMethod')?.advanced).toBeUndefined();
+    expect(entryPanel.fields.filter((field: { advanced?: boolean }) => !field.advanced).map((f: { id: string }) => f.id)).toEqual(['target']);
     expect(entryPanel).toMatchObject({
       fields: expect.arrayContaining([
-        expect.objectContaining({ id: 'mcp-mode', presentation: 'segmented', value: 'link' }),
-        expect.objectContaining({ id: 'url' }),
-        expect.objectContaining({ id: 'authMethod', value: 'auto', visibleWhen: { field: 'mcp-mode', value: 'link' },
+        expect.objectContaining({ id: 'target', format: 'url', pasteable: true, retain: true }),
+        expect.objectContaining({ id: 'authMethod', value: 'auto', advanced: true,
           options: ['auto', 'oauth', 'bearer', 'apiKey', 'headers', 'none'].map(id => expect.objectContaining({ id })) }),
-        expect.objectContaining({ id: 'mcp-json', retain: true, type: 'multiline' }),
       ]),
-      actions: [expect.objectContaining({ id: 'create' }), expect.objectContaining({ id: 'preview' }), expect.objectContaining({ id: 'review-command' })],
+      actions: [expect.objectContaining({ id: 'connect' })],
     });
     for (const url of ['http://8.8.8.8/mcp', 'http://169.254.169.254/mcp', 'http://metadata.google.internal./mcp']) {
-      expect((await setupMcp('create', undefined, { url })).status).toBe(400);
+      expect((await setupMcp('connect', undefined, { target: url })).status).toBe(400);
     }
     const probesBeforeLan = vi.mocked(probeMcpConnection).mock.calls.length;
-    const lan = (await (await setupMcp('create', undefined, {
-      url: 'http://127.0.0.1:53231/sse', id: 'Local SSE', transport: 'sse',
+    const lan = (await (await setupMcp('connect', undefined, {
+      target: 'http://127.0.0.1:53231/sse', id: 'Local SSE', transport: 'sse',
     })).json()).payload;
     expect(lan).toMatchObject({ subtitle: expect.stringContaining('Legacy SSE'),
       actions: [expect.objectContaining({ id: 'confirm-check' }), expect.objectContaining({ id: 'edit' })] });
     expect((await setupMcp('save', lan)).status).toBe(409);
     expect(vi.mocked(probeMcpConnection).mock.calls).toHaveLength(probesBeforeLan);
-    const lanChecked = (await (await setupMcp('confirm-check', lan)).json()).payload;
+    const lanConnected = (await (await setupMcp('confirm-check', lan)).json()).payload;
     const [lanConfig, , lanId] = vi.mocked(probeMcpConnection).mock.lastCall!;
     expect(lanConfig.mcp?.servers?.[lanId]).toMatchObject({ type: 'sse', xopcPrivateNetwork: true, xopcPublicOnly: false });
-    expect(mcpByName('Local SSE')).toBeUndefined();
-    expect((await setupMcp('save', lanChecked)).status).toBe(200);
+    expect(lanConnected).toMatchObject({ tone: 'success', chatPrompt: expect.stringContaining('Local SSE') });
     expect(mcpByName('Local SSE')).toMatchObject({ type: 'sse', xopcPrivateNetwork: true });
 
     const commandInput = { command: 'node', args: 'fixture MCP.mjs\n--quiet', commandName: 'Local fixture',
@@ -486,40 +482,38 @@ it('serves only category metadata to a signed mobile device through the authenti
     config.gateway.mobileMcpAllowStdio = false;
     expect((await setupMcp('confirm-check', commandReview)).status).toBe(409);
     config.gateway.mobileMcpAllowStdio = true;
-    const commandChecked = (await (await setupMcp('confirm-check', commandReview)).json()).payload;
+    const commandConnected = (await (await setupMcp('confirm-check', commandReview)).json()).payload;
     const [commandConfig, , commandId] = vi.mocked(probeMcpConnection).mock.lastCall!;
     expect(commandConfig.mcp?.servers?.[commandId]).toMatchObject({
       type: 'stdio', command: 'node', args: ['fixture MCP.mjs', '--quiet'], xopcManagedStdio: true,
       env: { FIXTURE_API_KEY: '  fixture-secret-value  ' },
     });
-    expect(mcpByName('Local fixture')).toBeUndefined();
-    config.gateway.mobileMcpAllowStdio = false;
-    expect((await setupMcp('save', commandChecked)).status).toBe(409);
-    config.gateway.mobileMcpAllowStdio = true;
-    expect((await setupMcp('save', commandChecked)).status).toBe(200);
+    expect(commandConnected).toMatchObject({ tone: 'success', chatPrompt: expect.stringContaining('Local fixture') });
     const commandEnv = mcpByName('Local fixture')?.env?.FIXTURE_API_KEY;
     if (!commandEnv || typeof commandEnv === 'string') throw new Error('Missing stdio credential reference');
     expect(await new CredentialResolver().resolveApiKey(commandEnv.xopcSecretRef.provider)).toBe('  fixture-secret-value  ');
-    const checked = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/mcp', id: 'Calendar notes',
+
+    // One-step connect auto-saves and enables when probe succeeds
+    const quickConnected = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/mcp', id: 'Calendar notes',
     })).json()).payload;
-    expect(checked).toMatchObject({ headline: 'Calendar notes', tone: 'success',
-      actions: [expect.objectContaining({ id: 'save', label: 'Add connection' }), expect.objectContaining({ id: 'edit' })] });
-    expect(mcpByName('Calendar notes')).toBeUndefined();
-    expect((await setupMcp('save', { ...checked, revision: checked.revision - 1 })).status).toBe(409);
-    expect((await (await setupMcp('save', checked)).json()).payload).toMatchObject({ message: 'Connection added' });
-    expect((await (await setupMcp('save', checked)).json()).payload).toMatchObject({ message: 'Connection added' });
+    expect(quickConnected).toMatchObject({
+      headline: 'Calendar notes', tone: 'success', chatPrompt: expect.stringContaining('Calendar notes'),
+      actions: [expect.objectContaining({ id: 'done', dismiss: true })],
+    });
     expect(mcpByName('Calendar notes')).toMatchObject({
       url: 'https://example.com/mcp', enabled: true, displayName: 'Calendar notes', xopcPublicOnly: true,
     });
 
     vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'auth_unknown' });
-    const credentials = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/bearer', id: 'Token service',
+    const credentials = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/bearer', id: 'Token service',
     })).json()).payload;
     expect(credentials).toMatchObject({
-      message: expect.stringContaining('Choose the method'),
-      fields: expect.arrayContaining([expect.objectContaining({ id: 'method', value: '' })]),
+      fields: expect.arrayContaining([
+        expect.objectContaining({ id: 'method', value: 'bearer' }),
+        expect.objectContaining({ id: 'token', type: 'secret', pasteable: true }),
+      ]),
     });
     expect((await setupMcp('save', credentials)).status).toBe(409);
     vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'token_required' });
@@ -534,12 +528,10 @@ it('serves only category metadata to a signed mobile device through the authenti
     const bearer = (await (await setupMcp('verify', rejectedPanel, {
       method: 'bearer', token: 'Bearer accepted-fixture-token',
     })).json()).payload;
-    expect(bearer).toMatchObject({ tone: 'success' });
+    expect(bearer).toMatchObject({ tone: 'success', chatPrompt: expect.stringContaining('Token service') });
     expect(JSON.stringify(bearer)).not.toContain('accepted-fixture-token');
-    expect(mcpByName('Token service')).toBeUndefined();
     const [bearerProbeConfig, , bearerServerId] = vi.mocked(probeMcpConnection).mock.lastCall!;
     expect(bearerProbeConfig.mcp?.servers?.[bearerServerId]?.headers?.Authorization).toBe('Bearer accepted-fixture-token');
-    expect((await setupMcp('save', bearer)).status).toBe(200);
     const bearerServer = mcpByName('Token service');
     expect(JSON.stringify(bearerServer)).not.toContain('accepted-fixture-token');
     const header = bearerServer?.headers?.Authorization;
@@ -547,19 +539,17 @@ it('serves only category metadata to a signed mobile device through the authenti
     if (!header || typeof header === 'string') throw new Error('Missing bearer credential reference');
     expect(await new CredentialResolver().resolveApiKey(header.xopcSecretRef.provider)).toBe('accepted-fixture-token');
 
-    const customHeaders = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/headers', id: 'Headers service', authMethod: 'headers',
+    const customHeaders = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/headers', id: 'Headers service', authMethod: 'headers',
     })).json()).payload;
     expect(customHeaders.fields).toContainEqual(expect.objectContaining({ id: 'requestHeaders', type: 'headers' }));
     expect((await setupMcp('verify', customHeaders, {
       method: 'headers', requestHeaders: JSON.stringify([['X-API-Key', 'one'], ['x-api-key', 'two']]),
     })).status).toBe(400);
-    const headerReview = (await (await setupMcp('verify', customHeaders, {
+    const headerSaved = (await (await setupMcp('verify', customHeaders, {
       method: 'headers', requestHeaders: JSON.stringify([['X-API-Key', 'header-fixture-key'], ['X-Team', 'team-fixture-key']]),
     })).json()).payload;
-    expect(headerReview).toMatchObject({ tone: 'success' });
-    expect(mcpByName('Headers service')).toBeUndefined();
-    expect((await setupMcp('save', headerReview)).status).toBe(200);
+    expect(headerSaved).toMatchObject({ tone: 'success' });
     const customConfig = mcpByName('Headers service');
     expect(JSON.stringify(customConfig)).not.toMatch(/header-fixture-key|team-fixture-key/);
     for (const [name, secret] of [['X-API-Key', 'header-fixture-key'], ['X-Team', 'team-fixture-key']]) {
@@ -569,8 +559,8 @@ it('serves only category metadata to a signed mobile device through the authenti
     }
 
     vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'auth_unknown' });
-    const apiKeySetup = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/key', id: 'Key service',
+    const apiKeySetup = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/key', id: 'Key service',
     })).json()).payload;
     expect(apiKeySetup.fields).toContainEqual(expect.objectContaining({
       id: 'method', options: expect.arrayContaining(['apiKey', 'none', 'oauth'].map(id => expect.objectContaining({ id }))),
@@ -589,14 +579,12 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(JSON.stringify(apiKeyResult)).not.toContain('fixture-key');
     const [apiKeyProbeConfig, , apiKeyServerId] = vi.mocked(probeMcpConnection).mock.lastCall!;
     expect(apiKeyProbeConfig.mcp?.servers?.[apiKeyServerId]?.headers).toEqual({ 'X-Service-Key': 'fixture-key' });
-    expect(mcpByName('Key service')).toBeUndefined();
-    expect((await setupMcp('save', apiKeyResult)).status).toBe(200);
     const savedKey = mcpByName('Key service')?.headers?.['X-Service-Key'];
     if (!savedKey || typeof savedKey === 'string') throw new Error('Missing API Key credential reference');
     expect(await new CredentialResolver().resolveApiKey(savedKey.xopcSecretRef.provider)).toBe('fixture-key');
 
-    const manualAuth = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/public', id: 'Public service', authMethod: 'apiKey',
+    const manualAuth = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/public', id: 'Public service', authMethod: 'apiKey',
     })).json()).payload;
     expect(manualAuth.fields).toContainEqual(expect.objectContaining({ id: 'method', value: 'apiKey' }));
     vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'error', errorCode: 'access_denied' });
@@ -611,22 +599,28 @@ it('serves only category metadata to a signed mobile device through the authenti
     const [publicProbeConfig, , publicServerId] = vi.mocked(probeMcpConnection).mock.lastCall!;
     expect(publicProbeConfig.mcp?.servers?.[publicServerId]?.headers).toBeUndefined();
     expect(publicResult.tone).toBe('success');
-    expect(mcpByName('Public service')).toBeUndefined();
-    expect((await setupMcp('save', publicResult)).status).toBe(200);
+    expect(mcpByName('Public service')).toBeDefined();
 
     vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'oauth_required' });
-    const noAuthDenied = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/auth-required', authMethod: 'none',
+    const noAuthDenied = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/auth-required', authMethod: 'none',
     })).json()).payload;
     expect(noAuthDenied.fields).toContainEqual(expect.objectContaining({ id: 'method', value: 'none' }));
     expect(noAuthDenied.actions).not.toContainEqual(expect.objectContaining({ id: 'authorize' }));
 
-    expect((await setupMcp('preview', undefined, { 'mcp-json': '{' })).status).toBe(400);
-    expect((await setupMcp('preview', undefined, { 'mcp-json': JSON.stringify({
+    expect((await setupMcp('connect', undefined, { target: '{' })).status).toBe(400);
+    expect((await setupMcp('connect', undefined, { target: JSON.stringify({
       mcpServers: { unsafe: { url: 'https://example.com/mcp', command: 'node' } },
     }) })).status).toBe(400);
+    // Single-server JSON pastes connect directly without an extra selection step
+    const singleJsonSaved = (await (await setupMcp('connect', undefined, {
+      target: JSON.stringify({ mcpServers: { quick: { url: 'https://example.com/quick-json' } } }),
+    })).json()).payload;
+    expect(singleJsonSaved).toMatchObject({ tone: 'success', headline: 'quick' });
+    expect(config.mcp?.servers?.quick).toMatchObject({ url: 'https://example.com/quick-json', enabled: true });
+
     const probeCalls = vi.mocked(probeMcpConnection).mock.calls.length;
-    const imported = await setupMcp('preview', undefined, { 'mcp-json': JSON.stringify({ mcpServers: {
+    const imported = await setupMcp('connect', undefined, { target: JSON.stringify({ mcpServers: {
       plain: { url: 'https://example.com/plain' },
       imported: { url: 'https://example.com/import', description: 'Imported service', headers: { 'X-Api-Key': 'import-fixture-key' }, enabled: false },
       skipped: { url: 'https://example.com/unsupported', command: 'node' },
@@ -636,20 +630,14 @@ it('serves only category metadata to a signed mobile device through the authenti
     expect(importedBody).not.toContain('import-fixture-key');
     const preview = JSON.parse(importedBody).payload;
     expect(preview).toMatchObject({
-      message: expect.stringContaining('1 other configurations'),
+      message: expect.stringContaining('1 other entries'),
       fields: [expect.objectContaining({ id: 'selection', options: [
         { id: '0', label: 'plain · example.com/plain' }, { id: '1', label: 'imported · example.com/import' },
       ] })],
     });
     expect(vi.mocked(probeMcpConnection).mock.calls).toHaveLength(probeCalls);
     expect((await setupMcp('save', preview)).status).toBe(409);
-    const importedReview = (await (await setupMcp('select', preview, { selection: '1' })).json()).payload;
-    expect(config.mcp?.servers?.imported).toBeUndefined();
-    const selectedAgain = (await (await setupMcp('edit', importedReview)).json()).payload;
-    expect(selectedAgain.fields[0].value).toBe('1');
-    expect((await setupMcp('save', importedReview)).status).toBe(409);
-    const importRetry = (await (await setupMcp('select', selectedAgain, { selection: '1' })).json()).payload;
-    const importedSaved = (await (await setupMcp('save', importRetry)).json()).payload;
+    const importedSaved = (await (await setupMcp('select', preview, { selection: '1' })).json()).payload;
     expect(importedSaved).toMatchObject({ message: 'Connection added · Disabled' });
     expect(config.mcp?.servers?.imported).toMatchObject({ description: 'Imported service', enabled: false });
     expect(JSON.stringify(config.mcp?.servers?.imported)).not.toContain('import-fixture-key');
@@ -671,97 +659,93 @@ it('serves only category metadata to a signed mobile device through the authenti
     const legacyPreview = (await (await setupMcp('edit', importedLan)).json()).payload;
     const importedLegacy = (await (await setupMcp('select', legacyPreview, { selection: '0' })).json()).payload;
     expect(importedLegacy).toMatchObject({ tone: 'success', subtitle: expect.stringContaining('Legacy SSE') });
-    expect(config.mcp?.servers?.legacy).toBeUndefined();
+    expect(config.mcp?.servers?.legacy).toMatchObject({ type: 'sse' });
 
+    // OAuth auto-starts authorization with autoOpen + public callback relay, and auto-saves on completion
+    config.gateway.publicUrl = 'https://mobile-gateway.example.com';
     vi.mocked(probeMcpConnection).mockResolvedValueOnce({ state: 'oauth_required' });
-    const oauthDraft = (await (await setupMcp('create', undefined, {
-      url: 'https://example.com/oauth', id: 'OAuth service',
+    const oauthAuthorizing = (await (await setupMcp('connect', undefined, {
+      target: 'https://example.com/oauth', id: 'OAuth service',
     })).json()).payload;
-    expect(oauthDraft.actions).toContainEqual({ id: 'authorize', label: 'Authorize in browser' });
-    const oauthOptions = (await (await setupMcp('oauth-settings', oauthDraft)).json()).payload;
+    expect(oauthAuthorizing).toMatchObject({ autoOpen: true, pollAction: 'status' });
+    expect(vi.mocked(startMcpAuthorization).mock.lastCall?.[4]).toMatchObject({
+      callbackRelayUrl: expect.stringMatching(/^https:\/\/mobile-gateway\.example\.com\/mcp-setup\/callback\/mobile\//),
+    });
+    const oauthOptions = (await (await setupMcp('oauth-settings', oauthAuthorizing)).json()).payload;
     expect(oauthOptions.fields).toContainEqual(expect.objectContaining({ id: 'requestHeaders', type: 'headers' }));
     expect((await setupMcp('save-oauth-settings', oauthOptions, {
       requestHeaders: JSON.stringify([['authorization', 'Bearer conflict']]),
     })).status).toBe(400);
-    const withHeaders = (await (await setupMcp('save-oauth-settings', oauthOptions, {
+    const waitingForOAuth = (await (await setupMcp('save-oauth-settings', oauthOptions, {
       requestHeaders: JSON.stringify([['X-Workspace', 'custom-oauth-workspace']]),
     })).json()).payload;
-    const waitingForOAuth = (await (await setupMcp('authorize', withHeaders)).json()).payload;
     const customOAuth = Object.values(vi.mocked(startMcpAuthorization).mock.lastCall?.[0].mcp?.servers ?? {});
     expect(customOAuth).toContainEqual(expect.objectContaining({
       displayName: 'OAuth service', oauth: {}, headers: { 'X-Workspace': 'custom-oauth-workspace' },
     }));
-    expect(waitingForOAuth.pollAction).toBe('status');
-    vi.mocked(getMcpAuthorization).mockReturnValueOnce({ id: 'test-authorization', serverId: 'test', state: 'connected', toolCount: 1 });
+    expect(waitingForOAuth).toMatchObject({ autoOpen: true, pollAction: 'status' });
+    const connectedOAuth = { id: 'test-authorization', serverId: 'test', state: 'connected' as const, toolCount: 1 };
+    vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedOAuth);
+    vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedOAuth);
     const authorized = (await (await setupMcp('status', waitingForOAuth)).json()).payload;
-    expect(authorized).toMatchObject({ tone: 'success', message: expect.stringContaining('Connection verified') });
-    expect(mcpByName('OAuth service')).toBeUndefined();
-    expect((await (await setupMcp('status', waitingForOAuth)).json()).payload).toEqual(authorized);
-    vi.mocked(getMcpAuthorization).mockReturnValueOnce({ id: 'test-authorization', serverId: 'test', state: 'connected', toolCount: 1 });
-    expect((await (await setupMcp('save', authorized)).json()).payload).toMatchObject({ message: 'Connection added' });
+    expect(authorized).toMatchObject({ tone: 'success', message: expect.stringContaining('Connected') });
     expect(mcpByName('OAuth service')).toBeDefined();
-    const oauthImport = await setupMcp('preview', undefined, { 'mcp-json': JSON.stringify({ mcp: { servers: {
+    expect((await (await setupMcp('status', waitingForOAuth)).json()).payload).toEqual(authorized);
+
+    const oauthImport = await setupMcp('connect', undefined, { target: JSON.stringify({ mcp: { servers: {
       confidential: { url: 'https://example.com/confidential', oauth: { clientId: 'fixture-client', clientSecret: 'fixture-client-secret' } },
     } } }) });
     const oauthImportBody = await oauthImport.text();
     expect(oauthImportBody).not.toContain('fixture-client-secret');
-    const confidential = (await (await setupMcp('select', JSON.parse(oauthImportBody).payload, { selection: '0' })).json()).payload;
-    expect(confidential.actions).toContainEqual({ id: 'authorize', label: 'Authorize in browser' });
-    const confidentialWaiting = (await (await setupMcp('authorize', confidential)).json()).payload;
-    const connectedOAuth = { id: 'test-authorization', serverId: 'confidential', state: 'connected' as const, toolCount: 1 };
-    vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedOAuth);
-    const confidentialReview = (await (await setupMcp('status', confidentialWaiting)).json()).payload;
-    expect(config.mcp?.servers?.confidential).toBeUndefined();
-    vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedOAuth);
-    expect((await setupMcp('save', confidentialReview)).status).toBe(200);
+    const confidentialWaiting = JSON.parse(oauthImportBody).payload;
+    expect(confidentialWaiting).toMatchObject({ autoOpen: true, pollAction: 'status' });
+    const connectedConfidential = { id: 'test-authorization', serverId: 'confidential', state: 'connected' as const, toolCount: 1 };
+    vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedConfidential);
+    vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedConfidential);
+    const confidentialDone = (await (await setupMcp('status', confidentialWaiting)).json()).payload;
+    expect(confidentialDone).toMatchObject({ tone: 'success' });
     const confidentialConfig = config.mcp?.servers?.confidential?.oauth;
     expect(confidentialConfig).toMatchObject({ clientId: 'fixture-client', clientSecret: { xopcSecretRef: {} } });
     const oauthSecret = confidentialConfig?.clientSecret;
     if (!oauthSecret || typeof oauthSecret === 'string') throw new Error('Missing OAuth credential reference');
     expect(await new CredentialResolver().resolveApiKey(oauthSecret.xopcSecretRef.provider)).toBe('fixture-client-secret');
 
+    // Store OAuth MCP connector loads directly on GET and chains install → OAuth authorization → auto-save
     const storeConnector = panel('connections', 'sample-service');
     const storeAction = async (action: string, previous?: { flow: string; revision?: number }, values?: Record<string, string>) => {
       const response = await signed(storeConnector, 'POST', { action, flow: previous?.flow, revision: previous?.revision, values });
       expect(response.status).toBe(200);
       return (await response.json()).payload;
     };
-    const storeReview = await storeAction('inspect');
-    expect(storeReview).toMatchObject({ fields: [], message: 'After installation, authorize with the provider.' });
+    const storeReview = (await (await signed(storeConnector)).json()).payload;
+    expect(storeReview).toMatchObject({ fields: [], actions: [expect.objectContaining({ id: 'install', inlineReview: true })] });
     expect(storeReview.steps).toContain('Ask your administrator for an approved client ID.');
     expect(storeReview.links).toContainEqual({ label: 'Open account settings', url: 'https://example.com/account' });
-    const pendingConnector = await storeAction('install', storeReview);
-    expect(pendingConnector.actions).toContainEqual(expect.objectContaining({ id: 'configure-mcp', label: 'Connect account' }));
-    expect(pendingConnector.chatPrompt).toBeUndefined();
+    const startingAuthorization = await storeAction('install', storeReview);
+    expect(startingAuthorization).toMatchObject({ autoOpen: true, pollAction: 'status', links: storeReview.links });
     const originalServer = structuredClone(config.mcp?.servers?.sample_service);
-    const initialAuthorization = await storeAction('configure-mcp');
-    expect(initialAuthorization.links).toEqual(storeReview.links);
-    const startingAuthorization = await storeAction('authorize', initialAuthorization);
     vi.mocked(getMcpAuthorization).mockReturnValueOnce({ id: 'test-authorization', serverId: 'sample_service',
       state: 'error', errorCode: 'client_registration_failed', error: 'provider body with confidential information' });
     const rejectedRegistration = await storeAction('status', startingAuthorization);
-    expect(rejectedRegistration.message).toContain('rejected OAuth client registration');
+    expect(rejectedRegistration.message).toContain('rejected automatic client registration');
     expect(JSON.stringify(rejectedRegistration)).not.toContain('confidential information');
     expect(config.mcp?.servers?.sample_service).toEqual(originalServer);
     expect((await setupMcp('oauth-settings', rejectedRegistration)).status).toBe(409);
     const clientSettings = await storeAction('oauth-settings', rejectedRegistration);
     expect(clientSettings.links).toEqual(storeReview.links);
     expect(clientSettings.fields).not.toContainEqual(expect.objectContaining({ id: 'requestHeaders' }));
-    const clientConfigured = await storeAction('save-oauth-settings', clientSettings, {
+    const providerAuthorization = await storeAction('save-oauth-settings', clientSettings, {
       oauthClientId: 'provider-approved-client', oauthClientSecret: 'managed-oauth-secret', oauthCallbackPort: '8471',
     });
-    const providerAuthorization = await storeAction('authorize', clientConfigured);
+    expect(providerAuthorization).toMatchObject({ autoOpen: true, pollAction: 'status' });
     expect(vi.mocked(startMcpAuthorization).mock.lastCall?.[0].mcp?.servers?.sample_service).toMatchObject({
       oauth: { clientId: 'provider-approved-client', callbackPort: 8471 },
       headers: { 'X-Workspace': 'sample-workspace' },
     });
-    const connectedManagedOAuth = { ...connectedOAuth, serverId: 'sample_service', toolCount: 2 };
+    const connectedManagedOAuth = { ...connectedConfidential, serverId: 'sample_service', toolCount: 2 };
     vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedManagedOAuth);
-    const verifiedConnector = await storeAction('status', providerAuthorization);
-    expect(verifiedConnector).toMatchObject({ tone: 'success' });
-    expect(config.mcp?.servers?.sample_service).toEqual(originalServer);
     vi.mocked(getMcpAuthorization).mockReturnValueOnce(connectedManagedOAuth);
-    expect(await storeAction('save', verifiedConnector)).toMatchObject({ message: 'Connection verified and saved' });
+    expect(await storeAction('status', providerAuthorization)).toMatchObject({ tone: 'success', message: expect.stringContaining('2 tools') });
     expect(config.mcp?.servers?.sample_service).toMatchObject({
       oauth: { clientId: 'provider-approved-client', callbackPort: 8471, clientSecret: { xopcSecretRef: {} } },
       xopcConnector: { connectorId: 'sample-service', usage: { lastHealthStatus: 'ok', lastToolCount: 2 } },
