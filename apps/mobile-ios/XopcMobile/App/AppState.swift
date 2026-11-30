@@ -210,6 +210,7 @@ final class AppState {
             let scope = ComposerDraftStore.accountScope(identity: id)
             try configurationStore.removeProfile(id: id)
             MobileListCache.shared.remove(scope: scope)
+            ChatModelOptionsCache.shared.remove(scope: scope)
             Task { await RecentConversationsStore.shared.remove(scope: scope) }
             GatewayPairingService.shared.remove(profileID: id)
             gatewayTokenExpiries.removeValue(forKey: id)

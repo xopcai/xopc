@@ -2,6 +2,175 @@ import Foundation
 import Observation
 
 @MainActor
+final class ChatModelOptionsCache {
+    static let shared = ChatModelOptionsCache()
+
+    struct CachedAgentCatalog: Codable, Sendable {
+        let defaultId: String?
+        let models: [ChatModel]
+        let savedAt: Date
+    }
+
+    struct CachedConversationModel: Codable, Sendable {
+        let modelID: String
+        let thinkingLevel: String
+        let serviceTier: String
+        let savedAt: Date
+    }
+
+    private struct ScopeBucket: Codable, Sendable {
+        var agentCatalogs: [String: CachedAgentCatalog] = [:]
+        var conversations: [String: CachedConversationModel] = [:]
+    }
+
+    struct ResolvedSnapshot: Sendable {
+        let models: [ChatModel]
+        let selectedModelID: String
+        let thinkingLevel: String
+        let serviceTier: String
+    }
+
+    private let defaults: UserDefaults
+    private let keyPrefix: String
+    private let maximumAge: TimeInterval = 7 * 24 * 60 * 60
+    private let maxAgentsPerScope = 16
+    private let maxConversationsPerScope = 64
+    private var buckets: [String: ScopeBucket] = [:]
+    private var loadedScopes: Set<String> = []
+
+    init(defaults: UserDefaults = .standard, keyPrefix: String = "chat.model-options-cache.v1.") {
+        self.defaults = defaults
+        self.keyPrefix = keyPrefix
+    }
+
+    func peek(conversation: ConversationSelection, scope: String) -> ResolvedSnapshot? {
+        let trimmedScope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScope.isEmpty else { return nil }
+        let bucket = bucket(for: trimmedScope)
+        let agentKey = normalizedAgentKey(conversation.agentId)
+        let catalog = bucket.agentCatalogs[agentKey].flatMap { fresh($0.savedAt) ? $0 : nil }
+        let savedConversation = conversation.isDraft
+            ? nil
+            : bucket.conversations[conversation.id].flatMap { fresh($0.savedAt) ? $0 : nil }
+        let models = catalog?.models ?? []
+        let resolvedModelID = firstNonEmpty(
+            savedConversation?.modelID,
+            conversation.model,
+            catalog?.defaultId,
+            models.first?.id
+        ) ?? ""
+        guard !resolvedModelID.isEmpty || !models.isEmpty else { return nil }
+        let thinkingLevel = firstNonEmpty(savedConversation?.thinkingLevel, conversation.thinkingLevel) ?? "off"
+        let serviceTier = firstNonEmpty(savedConversation?.serviceTier, conversation.serviceTier) ?? "default"
+        return ResolvedSnapshot(
+            models: models,
+            selectedModelID: resolvedModelID,
+            thinkingLevel: thinkingLevel,
+            serviceTier: serviceTier
+        )
+    }
+
+    func saveCatalog(_ catalog: ChatModelCatalog, agentID: String, scope: String) {
+        let trimmedScope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScope.isEmpty else { return }
+        var bucket = bucket(for: trimmedScope)
+        let agentKey = normalizedAgentKey(agentID)
+        bucket.agentCatalogs[agentKey] = CachedAgentCatalog(
+            defaultId: catalog.defaultId,
+            models: catalog.models,
+            savedAt: .now
+        )
+        prune(&bucket)
+        store(bucket, for: trimmedScope)
+    }
+
+    func saveConversation(
+        id: String,
+        modelID: String,
+        thinkingLevel: String,
+        serviceTier: String,
+        scope: String
+    ) {
+        let trimmedScope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScope.isEmpty, !trimmedID.isEmpty, !trimmedModel.isEmpty else { return }
+        var bucket = bucket(for: trimmedScope)
+        bucket.conversations[trimmedID] = CachedConversationModel(
+            modelID: trimmedModel,
+            thinkingLevel: firstNonEmpty(thinkingLevel) ?? "off",
+            serviceTier: firstNonEmpty(serviceTier) ?? "default",
+            savedAt: .now
+        )
+        prune(&bucket)
+        store(bucket, for: trimmedScope)
+    }
+
+    func remove(scope: String) {
+        let trimmedScope = scope.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedScope.isEmpty else { return }
+        buckets.removeValue(forKey: trimmedScope)
+        loadedScopes.remove(trimmedScope)
+        defaults.removeObject(forKey: keyPrefix + trimmedScope)
+    }
+
+    private func bucket(for scope: String) -> ScopeBucket {
+        if let existing = buckets[scope] {
+            return existing
+        }
+        guard !loadedScopes.contains(scope) else { return ScopeBucket() }
+        loadedScopes.insert(scope)
+        if let data = defaults.data(forKey: keyPrefix + scope),
+           var decoded = try? JSONDecoder().decode(ScopeBucket.self, from: data)
+        {
+            decoded.agentCatalogs = decoded.agentCatalogs.filter { fresh($0.value.savedAt) }
+            decoded.conversations = decoded.conversations.filter { fresh($0.value.savedAt) }
+            buckets[scope] = decoded
+            return decoded
+        }
+        return ScopeBucket()
+    }
+
+    private func store(_ bucket: ScopeBucket, for scope: String) {
+        buckets[scope] = bucket
+        loadedScopes.insert(scope)
+        guard let data = try? JSONEncoder().encode(bucket), data.count <= 256 * 1024 else { return }
+        defaults.set(data, forKey: keyPrefix + scope)
+    }
+
+    private func prune(_ bucket: inout ScopeBucket) {
+        bucket.agentCatalogs = bucket.agentCatalogs.filter { fresh($0.value.savedAt) }
+        bucket.conversations = bucket.conversations.filter { fresh($0.value.savedAt) }
+        if bucket.agentCatalogs.count > maxAgentsPerScope {
+            let keep = bucket.agentCatalogs.sorted { $0.value.savedAt > $1.value.savedAt }.prefix(maxAgentsPerScope)
+            bucket.agentCatalogs = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+        if bucket.conversations.count > maxConversationsPerScope {
+            let keep = bucket.conversations.sorted { $0.value.savedAt > $1.value.savedAt }.prefix(maxConversationsPerScope)
+            bucket.conversations = Dictionary(uniqueKeysWithValues: keep.map { ($0.key, $0.value) })
+        }
+    }
+
+    private func fresh(_ date: Date) -> Bool {
+        (0 ... maximumAge).contains(Date.now.timeIntervalSince(date))
+    }
+
+    private func normalizedAgentKey(_ agentID: String) -> String {
+        let trimmed = agentID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "main" : trimmed
+    }
+
+    private func firstNonEmpty(_ candidates: String?...) -> String? {
+        for candidate in candidates {
+            if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return nil
+    }
+}
+
+@MainActor
 @Observable
 final class AssistantOptionsState {
     enum FailedOperation: Equatable {
@@ -17,9 +186,14 @@ final class AssistantOptionsState {
     private(set) var failedOperation: FailedOperation?
     private var configVersion: Int?
     private var loadedConversationID: String?
+    private let cache: ChatModelOptionsCache
     var selectedModelID = ""
     var thinkingLevel = "off"
     var serviceTier = "default"
+
+    init(cache: ChatModelOptionsCache = .shared) {
+        self.cache = cache
+    }
 
     var selectedModel: ChatModel? {
         let target = selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,39 +234,80 @@ final class AssistantOptionsState {
         return isZh ? "\(speed) · 消耗更多额度" : "\(speed) · More usage"
     }
 
-    func load(_ conversation: ConversationSelection, using gateway: any GatewayServing) async {
-        isLoading = true
-        errorMessage = nil
-        failedOperation = nil
+    func hydrate(for conversation: ConversationSelection, scope: String?) {
+        let cached = scope.flatMap { cache.peek(conversation: conversation, scope: $0) }
         if loadedConversationID != conversation.id {
             loadedConversationID = conversation.id
             configVersion = nil
-            selectedModelID = firstNonEmpty(conversation.model) ?? ""
-            thinkingLevel = firstNonEmpty(conversation.thinkingLevel) ?? "off"
-            serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
-        } else if selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let preset = firstNonEmpty(conversation.model)
+            models = cached?.models ?? []
+            selectedModelID = firstNonEmpty(cached?.selectedModelID, conversation.model) ?? ""
+            thinkingLevel = firstNonEmpty(cached?.thinkingLevel, conversation.thinkingLevel) ?? "off"
+            serviceTier = firstNonEmpty(cached?.serviceTier, conversation.serviceTier) ?? "default"
+            return
+        }
+        if models.isEmpty, let cachedModels = cached?.models, !cachedModels.isEmpty {
+            models = cachedModels
+        }
+        if selectedModelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let preset = firstNonEmpty(cached?.selectedModelID, conversation.model)
         {
             selectedModelID = preset
         }
+    }
+
+    func load(
+        _ conversation: ConversationSelection,
+        using gateway: any GatewayServing,
+        cacheScope: String? = nil
+    ) async {
+        isLoading = true
+        errorMessage = nil
+        failedOperation = nil
+        hydrate(for: conversation, scope: cacheScope)
         defer { isLoading = false }
         do {
-            let catalog = try await gateway.fetchModels(agentID: conversation.agentId)
-            models = catalog.models
-            let catalogFallback = firstNonEmpty(catalog.defaultId, models.first?.id)
             if conversation.isDraft {
+                let catalog = try await gateway.fetchModels(agentID: conversation.agentId)
+                models = catalog.models
+                if let cacheScope {
+                    cache.saveCatalog(catalog, agentID: conversation.agentId, scope: cacheScope)
+                }
+                let catalogFallback = firstNonEmpty(catalog.defaultId, models.first?.id)
                 configVersion = nil
                 selectedModelID = firstNonEmpty(conversation.model, catalogFallback) ?? ""
                 selectThinking(conversation.thinkingLevel)
                 serviceTier = firstNonEmpty(conversation.serviceTier) ?? "default"
             } else {
-                do {
-                    let configuration = try await gateway.fetchAgentConfiguration(conversationID: conversation.id)
+                async let catalogRequest = gateway.fetchModels(agentID: conversation.agentId)
+                async let configurationRequest: Result<SessionAgentConfiguration, Error> = {
+                    do {
+                        return .success(try await gateway.fetchAgentConfiguration(conversationID: conversation.id))
+                    } catch {
+                        return .failure(error)
+                    }
+                }()
+                let catalog = try await catalogRequest
+                models = catalog.models
+                if let cacheScope {
+                    cache.saveCatalog(catalog, agentID: conversation.agentId, scope: cacheScope)
+                }
+                let catalogFallback = firstNonEmpty(catalog.defaultId, models.first?.id)
+                switch await configurationRequest {
+                case let .success(configuration):
                     configVersion = configuration.configVersion
                     selectedModelID = firstNonEmpty(configuration.model, conversation.model, catalogFallback) ?? ""
                     selectThinking(configuration.thinkingLevel)
                     serviceTier = firstNonEmpty(configuration.serviceTier) ?? "default"
-                } catch {
+                    if let cacheScope, !selectedModelID.isEmpty {
+                        cache.saveConversation(
+                            id: conversation.id,
+                            modelID: selectedModelID,
+                            thinkingLevel: thinkingLevel,
+                            serviceTier: serviceTier,
+                            scope: cacheScope
+                        )
+                    }
+                case let .failure(error):
                     if !Task.isCancelled {
                         selectedModelID = firstNonEmpty(selectedModelID, conversation.model, catalogFallback) ?? ""
                         selectThinking(thinkingLevel)
@@ -126,7 +341,8 @@ final class AssistantOptionsState {
     func save(
         _ conversation: ConversationSelection,
         using gateway: any GatewayServing,
-        refreshingVersion: Bool = false
+        refreshingVersion: Bool = false,
+        cacheScope: String? = nil
     ) async -> ConversationSelection? {
         guard !isSaving, !isLoading, !selectedModelID.isEmpty else { return nil }
         isSaving = true
@@ -148,6 +364,15 @@ final class AssistantOptionsState {
                 selectedModelID = saved.model ?? selectedModelID
                 selectThinking(saved.thinkingLevel ?? thinkingLevel)
                 serviceTier = saved.serviceTier ?? serviceTier
+                if let cacheScope {
+                    cache.saveConversation(
+                        id: conversation.id,
+                        modelID: selectedModelID,
+                        thinkingLevel: thinkingLevel,
+                        serviceTier: serviceTier,
+                        scope: cacheScope
+                    )
+                }
             }
             return conversation.configured(model: selectedModelID, thinkingLevel: thinkingLevel, serviceTier: serviceTier)
         } catch {
@@ -164,7 +389,8 @@ final class AssistantOptionsState {
     func toggleFastMode(
         _ enabled: Bool,
         for conversation: ConversationSelection,
-        using gateway: any GatewayServing
+        using gateway: any GatewayServing,
+        cacheScope: String? = nil
     ) async -> ConversationSelection? {
         guard !isSaving, !isLoading, let fastTier else { return nil }
         let previous = serviceTier
@@ -182,6 +408,15 @@ final class AssistantOptionsState {
                 )
                 configVersion = saved.configVersion ?? configVersion
                 serviceTier = saved.serviceTier ?? nextTier
+                if let cacheScope, !selectedModelID.isEmpty {
+                    cache.saveConversation(
+                        id: conversation.id,
+                        modelID: selectedModelID,
+                        thinkingLevel: thinkingLevel,
+                        serviceTier: serviceTier,
+                        scope: cacheScope
+                    )
+                }
             }
             let effectiveModel = selectedModelID.isEmpty ? (conversation.model ?? "") : selectedModelID
             return conversation.configured(
@@ -197,15 +432,19 @@ final class AssistantOptionsState {
         }
     }
 
-    func retry(_ conversation: ConversationSelection, using gateway: any GatewayServing) async -> ConversationSelection? {
+    func retry(
+        _ conversation: ConversationSelection,
+        using gateway: any GatewayServing,
+        cacheScope: String? = nil
+    ) async -> ConversationSelection? {
         switch failedOperation {
         case .load:
-            await load(conversation, using: gateway)
+            await load(conversation, using: gateway, cacheScope: cacheScope)
             return nil
         case let .save(refreshingVersion):
-            return await save(conversation, using: gateway, refreshingVersion: refreshingVersion)
+            return await save(conversation, using: gateway, refreshingVersion: refreshingVersion, cacheScope: cacheScope)
         case let .serviceTier(enabled):
-            return await toggleFastMode(enabled, for: conversation, using: gateway)
+            return await toggleFastMode(enabled, for: conversation, using: gateway, cacheScope: cacheScope)
         case nil:
             return nil
         }

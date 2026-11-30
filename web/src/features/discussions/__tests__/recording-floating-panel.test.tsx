@@ -28,13 +28,40 @@ it('minimizes without closing, preserves essential actions and expands in place'
   expect(container.querySelector('aside')!.dataset.recordingWindow).toBe('compact'); expect(container.textContent).toContain('暂停');
   expect(container.textContent).toContain('已保存至'); await act(async () => button('展开录音窗').click()); expect(container.textContent).toContain('声音输入');
 });
-it('drags only from the handle, clamps to screen edges and does not open the position menu after a drag', async () => {
+it('drags from the handle or header area, clamps to screen edges and does not open the position menu after a handle drag', async () => {
   const handle = button('移动录音窗');
   await act(async () => { pointer(handle,'pointerdown',800,500); pointer(handle,'pointermove',-1000,-1000); pointer(handle,'pointerup',-1000,-1000); handle.click(); });
   expect(container.querySelector('aside')!.style.left).toBe('12px'); expect(container.querySelector('aside')!.style.top).toBe('12px');
   expect(container.querySelector('[aria-label="选择浮窗位置"]')).toBeNull();
-  await act(async () => { pointer(handle,'pointerdown',12,12); pointer(handle,'pointermove',3000,2000); pointer(handle,'pointerup',3000,2000); });
+
+  const header = container.querySelector('header')!;
+  const titleEl = [...header.querySelectorAll('div')].find(el => el.textContent === '42:18')!;
+  await act(async () => { pointer(titleEl,'pointerdown',12,12); pointer(titleEl,'pointermove',3000,2000); pointer(titleEl,'pointerup',3000,2000); });
   expect(container.querySelector('aside')!.style.left).toBe('788px'); expect(container.querySelector('aside')!.style.top).toBe('488px');
+
+  await act(async () => handle.click());
+  expect(container.querySelector('[aria-label="选择浮窗位置"]')).not.toBeNull();
+
+  await act(async () => { pointer(header,'pointerdown',800,500); pointer(header,'pointermove',700,400); pointer(header,'pointerup',700,400); });
+  expect(container.querySelector('aside')!.style.left).toBe('688px'); expect(container.querySelector('aside')!.style.top).toBe('388px');
+  expect(container.querySelector('[aria-label="选择浮窗位置"]')).toBeNull();
+});
+it('does not start dragging from non-handle header buttons or body content', async () => {
+  const aside = container.querySelector('aside')!;
+  const initialLeft = aside.style.left; const initialTop = aside.style.top;
+  const minimize = button('缩小录音窗');
+  await act(async () => { pointer(minimize,'pointerdown',800,500); pointer(minimize,'pointermove',400,200); pointer(minimize,'pointerup',400,200); });
+  expect(aside.style.left).toBe(initialLeft); expect(aside.style.top).toBe(initialTop);
+
+  await act(async () => minimize.click());
+  const pauseBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '暂停')!;
+  await act(async () => { pointer(pauseBtn,'pointerdown',800,500); pointer(pauseBtn,'pointermove',400,200); pointer(pauseBtn,'pointerup',400,200); });
+  expect(aside.style.left).toBe(initialLeft); expect(aside.style.top).toBe(initialTop);
+
+  const bodyText = container.querySelector('p')!;
+  await act(async () => { pointer(bodyText,'pointerdown',800,500); pointer(bodyText,'pointermove',400,200); pointer(bodyText,'pointerup',400,200); });
+  expect(aside.style.left).toBe(initialLeft); expect(aside.style.top).toBe(initialTop);
+  expect(sessionStorage.getItem('xopc:recording-window-position:v1')).toBeNull();
 });
 it('provides tap and keyboard alternatives and reclamps after a viewport shrink', async () => {
   const handle = button('移动录音窗'); await act(async () => handle.click());

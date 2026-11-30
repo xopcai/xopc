@@ -1,4 +1,26 @@
 import { XopcNotePatchOperation } from '../model/note';
+export {
+  XopcHighlightTone,
+  XopcNoteBlockKind,
+  XopcNoteInlineRun,
+  XopcNoteDocBlock,
+  XOPC_HIGHLIGHT_TONES,
+  createNoteBlockId,
+  createEmptyNoteBlock,
+  cloneNoteBlock,
+  normalizeHighlightTone,
+  parseNoteInlineRuns,
+  serializeNoteInlineRuns,
+  stripInlineMarkdown,
+  parseNoteDocument,
+  serializeNoteDocument,
+  toggleMarkdownTaskAtIndex,
+  insertAttachmentMarkdownAtBlock,
+  wrapInlineMarkdown,
+  applyHighlightToText,
+  isNoteAttachmentUri,
+  noteAttachmentIdFromUri,
+} from './noteDocument';
 
 /** Editor span generated from canonical Markdown. */
 export interface XopcNoteEditorSpan {

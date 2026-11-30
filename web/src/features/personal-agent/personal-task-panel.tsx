@@ -22,6 +22,7 @@ import { PersonalFollowingSection } from './personal-following';
 import { PersonalSchedules } from './personal-schedules';
 import { formatPersonalTaskTime } from './personal-task-time';
 import { PersonalAvatar } from './personal-avatar';
+import { PersonalWorkStatusTicker } from './personal-work-status-ticker';
 import { usePersonalProfile } from './use-personal-profile';
 import {
   isOpenPersonalPrompt, needsPersonalWorkAttention, personalWorkStatus,
@@ -124,7 +125,7 @@ export function PersonalTaskPanel({ scope, zh, closeOnNavigate = false, visible 
   if (closeOnNavigate) search.delete('workspaceTab');
   const query = search.toString();
   const personalHref = query ? `${location.pathname}?${query}` : location.pathname;
-  const { work: data, workError: error, prompt, following, refreshWork: mutate, avatarState, summary, attentionCount } = usePersonalWorkOverview(scope, zh);
+  const { work: data, workError: error, prompt, following, refreshWork: mutate, avatarState, summary, statusItems, attentionCount } = usePersonalWorkOverview(scope, zh);
   const tasksVisible = tab === 'tasks';
   const { items: historyItems, error: historyError, loading, hasMore, loadMore, retry } = usePersonalWorkHistory(scope, data, tasksVisible);
   const { listRef, loadMoreRef } = usePersonalListPagination(visible && hasMore && !loading && !historyError, loadMore);
@@ -210,11 +211,16 @@ export function PersonalTaskPanel({ scope, zh, closeOnNavigate = false, visible 
         </Link>
       </div>
       <h2 className="personal-panel-stagger personal-panel-stagger-1 mt-3 max-w-full truncate text-[1.375rem] leading-7 font-semibold text-fg">{displayName}</h2>
-      <div className="personal-panel-stagger personal-panel-stagger-2 min-h-6 max-w-full">
-        {summary ? <p className="mt-1 flex min-h-5 items-center justify-center gap-1.5 text-sm text-fg-muted" title={summary}>
-          {avatarState !== 'idle' ? <span className={cn('size-1.5 shrink-0 rounded-full', avatarState === 'waiting' ? 'bg-warning' : 'bg-accent')} aria-hidden /> : null}
-          <span className="truncate">{summary}</span>
-        </p> : null}
+      <div className="personal-panel-stagger personal-panel-stagger-2 min-h-6 w-full max-w-[min(18rem,100%)]">
+        {statusItems.length > 0 ? (
+          <div className="mt-1 flex justify-center" title={statusItems.length > 1 ? statusItems.map(item => item.text).join('\n') : summary}>
+            <PersonalWorkStatusTicker
+              items={statusItems}
+              paused={!visible}
+              className="min-h-5 text-sm text-fg-muted"
+            />
+          </div>
+        ) : null}
       </div>
     </header>
     <SlidingTabList role="tablist" aria-label={zh ? `任务与${spaceLabel}` : `Tasks and ${spaceLabel}`} className="personal-panel-stagger personal-panel-stagger-3 mx-4 mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-full bg-surface-inset p-1 sm:mx-6"

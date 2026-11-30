@@ -478,4 +478,43 @@ extension ProductStateTests {
         #expect(options.isFastModeEnabled)
         #expect(options.errorMessage == nil)
     }
+
+    @Test func sessionOptionCacheHydratesConversationAndAgentDefaultAcrossInstances() async {
+        let suiteName = "chat-model-cache-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let scope = "gateway-a"
+        let conversationA = ConversationSelection.existing(id: "conv-a", title: "A", agentId: "main")
+        let conversationB = ConversationSelection.existing(id: "conv-b", title: "B", agentId: "main")
+
+        var gateway = GatewayStub()
+        gateway.modelCatalogOverride = ChatModelCatalog(
+            defaultId: "openai/gpt-5",
+            models: [
+                ChatModel(id: "openai/gpt-5", name: "GPT-5", provider: "openai", reasoning: true, vision: true, thinking: nil),
+                ChatModel(id: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6", provider: "anthropic", reasoning: true, vision: true, thinking: nil)
+            ]
+        )
+        gateway.agentConfigModel = "anthropic/claude-sonnet-4-6"
+
+        let firstCache = ChatModelOptionsCache(defaults: defaults, keyPrefix: "test.models.")
+        let firstOptions = AssistantOptionsState(cache: firstCache)
+        await firstOptions.load(conversationA, using: gateway, cacheScope: scope)
+
+        let reloadedCache = ChatModelOptionsCache(defaults: defaults, keyPrefix: "test.models.")
+        let restoredA = AssistantOptionsState(cache: reloadedCache)
+        restoredA.hydrate(for: conversationA, scope: scope)
+        #expect(restoredA.selectedModelID == "anthropic/claude-sonnet-4-6")
+        #expect(restoredA.selectedModel?.name == "Claude Sonnet 4.6")
+
+        let unseenB = AssistantOptionsState(cache: reloadedCache)
+        unseenB.hydrate(for: conversationB, scope: scope)
+        #expect(unseenB.selectedModelID == "openai/gpt-5")
+        #expect(unseenB.selectedModel?.name == "GPT-5")
+
+        let otherScope = AssistantOptionsState(cache: reloadedCache)
+        otherScope.hydrate(for: conversationA, scope: "gateway-b")
+        #expect(otherScope.selectedModelID.isEmpty)
+    }
 }

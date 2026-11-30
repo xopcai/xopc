@@ -119,6 +119,7 @@ export struct XopcWorkspaceView {
   private workspaceRepository: XopcWorkspaceRepository = new XopcWorkspaceRepository();
   @Local agentQuery: string = '';
   private chatRepository: XopcChatRepository = new XopcChatRepository();
+  private searchTimer: number = -1;
   @Local expandedInstructionId: string = '';
   @Local automationAdvancedSchedule: boolean = false;
   @Local expandedTaskGoalId: string = '';
@@ -144,7 +145,33 @@ export struct XopcWorkspaceView {
   private updateWorkbenchSearch(): void {
     if (!this.embeddedInWorkbench) return;
     this.searchOpen = this.workbenchSearchOpen;
-    if (!this.searchOpen) this.search = '';
+    if (!this.searchOpen) this.resetSearchOnClose();
+  }
+
+  private clearSearchTimer(): void {
+    if (this.searchTimer !== -1) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+  }
+
+  private scheduleTaskSearch(text: string): void {
+    this.clearSearchTimer();
+    const trimmed = text.trim();
+    if (trimmed === this.model.loadedSearch) return;
+    this.searchTimer = setTimeout((): void => {
+      this.searchTimer = -1;
+      void this.model.list(this.search);
+    }, 250);
+  }
+
+  private resetSearchOnClose(): void {
+    this.clearSearchTimer();
+    const hadSearch = this.search.trim().length > 0 || this.model.loadedSearch.length > 0;
+    this.search = '';
+    if (this.section === 'tasks' && hadSearch) {
+      void this.model.list('');
+    }
   }
 
   private async openTaskAction(): Promise<void> {
@@ -156,7 +183,10 @@ export struct XopcWorkspaceView {
     this.agentId = this.defaultAgentId();
     if (this.initialId) this.model.open(this.initialId);
   }
-  aboutToDisappear(): void { this.model.dispose(); }
+  aboutToDisappear(): void {
+    this.clearSearchTimer();
+    this.model.dispose();
+  }
 
   private defaultAgentId(): string { return this.defaultAgent || this.agents[0]?.id || ''; }
 
@@ -226,7 +256,7 @@ export struct XopcWorkspaceView {
     this.searchOpen = !this.searchOpen;
     if (!this.searchOpen) {
       this.getUIContext().getFocusController().clearFocus();
-      this.search = '';
+      this.resetSearchOnClose();
     }
   }
 
@@ -910,16 +940,23 @@ export struct XopcWorkspaceView {
   @Builder
   list() {
     Column({ space: 12 }) {
-      if (this.section === 'tasks') {
-        Row({ space: 8 }) {
-          TextInput({ text: this.search, placeholder: $r('app.string.search') }).layoutWeight(1).height(44)
-            .backgroundColor(this.colors.input).borderRadius(this.colors.corner(22)).padding({ left: 16, right: 16 })
-            .onChange((text: string): void => { this.search = text; }).onSubmit((): void => { this.model.list(this.search); })
-        }.width('100%')
-      } else if (this.searchOpen) {
-        XopcPageSearchField({ searchId: this.section + '-search', text: this.search,
-          onChange: (text: string): void => { this.search = text; },
-          onSubmit: (): void => { this.getUIContext().getFocusController().clearFocus(); } })
+      if (this.searchOpen) {
+        XopcPageSearchField({
+          searchId: this.section + '-search',
+          text: this.search,
+          placeholder: this.section === 'tasks' ? $r('app.string.search_tasks') : $r('app.string.search'),
+          onChange: (text: string): void => {
+            this.search = text;
+            if (this.section === 'tasks') this.scheduleTaskSearch(text);
+          },
+          onSubmit: (): void => {
+            this.getUIContext().getFocusController().clearFocus();
+            if (this.section === 'tasks') {
+              this.clearSearchTimer();
+              void this.model.list(this.search);
+            }
+          },
+        })
       }
       if (this.section !== 'automations') {
         XopcSegmentedTabs({ options: this.filterOptions(), selectedKey: this.filter, swipeToSelect: true,
@@ -953,7 +990,7 @@ export struct XopcWorkspaceView {
         ListItem() {
           Column({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.list_bullet')).fontSize(30).fontColor([this.colors.tertiary])
-            Text(this.model.items.length || (this.section !== 'tasks' && this.search.trim())
+            Text(this.model.items.length > 0 || this.search.trim().length > 0 || this.model.loadedSearch.length > 0
               ? $r('app.string.workspace_no_matches') : $r('app.string.empty_list'))
               .fontSize(14).fontColor(this.colors.secondary).textAlign(TextAlign.Center)
           }.width('100%').padding({ top: 32, bottom: 32 })
@@ -1713,10 +1750,12 @@ export struct XopcWorkspaceView {
           .onClick((): void => { this.goBack(); })
         Blank().layoutWeight(1)
         if (!this.model.selected && !this.model.openingId && !(this.section === 'tasks' && this.initialId)) {
-          if (this.section !== 'tasks') {
-            XopcPageSearchButton({ searchId: this.section + '-open-search', open: this.searchOpen,
-              onToggle: (): void => { this.toggleSearch(); } })
-          }
+          XopcPageSearchButton({
+            searchId: this.section + '-open-search',
+            open: this.searchOpen,
+            label: this.section === 'tasks' ? $r('app.string.search_tasks') : $r('app.string.search'),
+            onToggle: (): void => { this.toggleSearch(); },
+          })
           if (this.section === 'automations') {
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph($r('sys.symbol.funnel')).fontSize(21)

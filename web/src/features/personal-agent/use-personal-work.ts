@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import useSWRInfinite from 'swr/infinite';
 import type { TaskOperationalState, TaskPresentation, TaskResolution, TurnOutcomeDeliverable } from '@xopcai/gateway-contract';
@@ -154,6 +154,12 @@ export function personalWorkStatus(item: PersonalWorkItem, zh: boolean): [string
   return [taskCopy(zh ? 'zh' : 'en').detailStatuses[status], taskStatusDotTone(status)];
 }
 
+export type PersonalWorkStatusItem = {
+  id: string;
+  text: string;
+  tone: PersonalAvatarActivity;
+};
+
 export function usePersonalWorkOverview(conversationId: string | undefined, zh: boolean) {
   const run = useChatRunPresenceStore(state => conversationId ? state.runs[conversationId] : undefined);
   const { data: work, mutate: refreshWork, error: workError } = usePersonalWork(conversationId);
@@ -191,5 +197,45 @@ export function usePersonalWorkOverview(conversationId: string | undefined, zh: 
   else if (delivered) summary = zh ? '刚刚完成交付' : 'Just delivered';
   else if (activeFollowingCount > 0) summary = zh ? `正在替你跟进 ${activeFollowingCount} 件事` : `Watching ${activeFollowingCount} ${activeFollowingCount === 1 ? 'item' : 'items'}`;
   else if (workError || promptError) summary = zh ? '暂时无法更新状态' : 'Status unavailable';
-  return { work, workError, prompt, following, avatarState, summary, attentionCount, activeFollowingCount, refreshWork, refreshPrompt };
+
+  const nextStatusItems: PersonalWorkStatusItem[] = [];
+  if (attentionCount) {
+    nextStatusItems.push({
+      id: 'attention',
+      text: zh ? `有 ${attentionCount} 项待你处理` : `${attentionCount} to review`,
+      tone: 'waiting',
+    });
+    for (const item of running) {
+      nextStatusItems.push({
+        id: `running:${item.id}`,
+        text: zh ? `正在推进 · ${item.title}` : `Working · ${item.title}`,
+        tone: 'working',
+      });
+    }
+  } else if (running.length > 0) {
+    for (const item of running) {
+      nextStatusItems.push({
+        id: `running:${item.id}`,
+        text: zh ? `正在推进 · ${item.title}` : `Working · ${item.title}`,
+        tone: 'working',
+      });
+    }
+  } else if (run?.status === 'running') {
+    nextStatusItems.push({ id: 'run-responding', text: zh ? '正在回复' : 'Responding', tone: 'working' });
+  } else if (queued.length > 0) {
+    for (const item of queued) {
+      nextStatusItems.push({
+        id: `queued:${item.id}`,
+        text: zh ? `等待开始 · ${item.title}` : `Queued · ${item.title}`,
+        tone: 'working',
+      });
+    }
+  } else if (summary) {
+    nextStatusItems.push({ id: 'summary', text: summary, tone: avatarState });
+  }
+
+  const statusItemsKey = nextStatusItems.map(item => `${item.id}\0${item.tone}\0${item.text}`).join('\n');
+  const statusItems = useMemo(() => nextStatusItems, [statusItemsKey]);
+
+  return { work, workError, prompt, following, avatarState, summary, statusItems, attentionCount, activeFollowingCount, refreshWork, refreshPrompt };
 }

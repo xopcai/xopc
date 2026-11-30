@@ -9,6 +9,10 @@ internal data class PersonalWork(
   val operationalState: String, val needsAttention: Boolean, val updatedAt: Long,
 ) {
   val ended: Boolean get() = phase == "closed" || operationalState in setOf("failed", "cancelled")
+  val isWorking: Boolean get() = !ended && !needsAttention &&
+    (status.ifBlank { operationalState.ifBlank { phase } } in setOf(
+      "allocating", "queued", "running", "verifying", "waiting", "in_progress",
+    ))
 }
 internal data class PersonalWorkPage(val current: List<PersonalWork>, val history: List<PersonalWork>, val total: Int)
 internal data class PersonalDelivery(
@@ -18,8 +22,8 @@ internal data class PersonalDelivery(
 internal data class PersonalDeliveryPage(val items: List<PersonalDelivery>, val nextOffset: Int?)
 
 class PersonalOverviewAccess internal constructor(private val gateway: GatewaySession, private val automations: AutomationRepository) {
-  internal fun work(offset: Int): PersonalWorkPage {
-    val data = payload("/api/personal-agent/activity?view=work&limit=10&offset=$offset")
+  internal fun work(offset: Int, limit: Int = 10): PersonalWorkPage {
+    val data = payload("/api/personal-agent/activity?view=work&limit=$limit&offset=$offset")
     return PersonalWorkPage(tasks(data.getJSONArray("current")), tasks(data.getJSONArray("items")), data.getInt("total"))
   }
 

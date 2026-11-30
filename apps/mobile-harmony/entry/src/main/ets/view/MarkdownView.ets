@@ -11,7 +11,9 @@ import { XopcMarkdownProjection, XopcMarkdownInlineProjection, XopcMarkdownRende
 import { copyChatMessage } from '../service/chatMessageActions';
 import { XopcChatMediaView } from './ChatMediaView';
 import { XopcHistoryMedia } from '../model/chat';
+import { XopcNoteAttachment } from '../model/note';
 import { XopcMobileRoute } from '../model/home';
+import { noteAttachmentIdFromUri } from '../common/noteDocument';
 import { internalMessageLink } from '../common/messageLink';
 import { normalizedFileMimeType } from '../common/filePreview';
 import { markdownReadingBlocks, markdownBlockGap, markdownPreviewBlocks, markdownPreviewBlockLines,
@@ -115,7 +117,13 @@ struct XopcMarkdownInline {
               .fontWeight(this.spanWeight(span.kind))
               .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
               .fontFamily(span.kind === 'code' ? 'monospace' : 'sans-serif')
-              .fontColor(span.href ? this.colors.accent : this.muted ? this.colors.secondary : this.colors.foreground)
+              .fontColor(span.kind === 'highlight' ? this.colors.highlightFg(span.highlightTone)
+                : span.href ? this.colors.accent : this.muted ? this.colors.secondary : this.colors.foreground)
+              .textBackgroundStyle(span.kind === 'highlight'
+                ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
+                : span.kind === 'code'
+                  ? { color: this.colors.grouped, radius: 4 }
+                  : { color: Color.Transparent })
               .decoration({ type: span.href ? TextDecorationType.Underline : span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None })
               .onClick((): void => {
                 if (span.href) this.openTarget(span.href);
@@ -126,7 +134,14 @@ struct XopcMarkdownInline {
                 .fontWeight(this.spanWeight(span.kind))
                 .fontStyle(span.kind === 'italic' ? FontStyle.Italic : FontStyle.Normal)
                 .fontFamily(span.kind === 'code' ? 'monospace' : 'sans-serif')
-                .fontColor(span.fresh ? this.colors.secondary : span.href ? this.colors.accent : this.muted ? this.colors.secondary : this.colors.foreground)
+                .fontColor(span.fresh ? this.colors.secondary
+                  : span.kind === 'highlight' ? this.colors.highlightFg(span.highlightTone)
+                  : span.href ? this.colors.accent : this.muted ? this.colors.secondary : this.colors.foreground)
+                .textBackgroundStyle(span.kind === 'highlight'
+                  ? { color: this.colors.highlightBg(span.highlightTone), radius: 4 }
+                  : span.kind === 'code'
+                    ? { color: this.colors.grouped, radius: 4 }
+                    : { color: Color.Transparent })
                 .decoration({ type: span.href ? TextDecorationType.Underline : span.kind === 'strike' ? TextDecorationType.LineThrough : TextDecorationType.None })
                 .onClick((): void => { if (span.href) this.openTarget(span.href); else this.onPreviewTap(); })
             }
@@ -161,15 +176,21 @@ export struct XopcMarkdownView {
   @Param textSelectable: boolean = true;
   @Param previewLineLimit: number = 0;
   @Param inlineNoteImages: boolean = false;
+  @Param noteAttachments: XopcNoteAttachment[] = [];
+  @Param interactiveTasks: boolean = false;
+  @Param collapsibleHeadings: boolean = false;
   @Param streaming: boolean = false;
   @Param noteReaderPrefix: string = '';
   @Param noteReaderTarget: number = -1;
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onPreviewTap: () => void = (): void => {};
+  @Event onBlockTap: (blockIndex: number) => void = (_blockIndex: number): void => {};
+  @Event onToggleTask: (taskIndex: number, checked: boolean) => void = (_taskIndex: number, _checked: boolean): void => {};
   @Event onReading: () => void = (): void => {};
   @Local linkedFile?: XopcHistoryMedia;
   @Local previewRequest: number = 0;
   @Local expandedBlocks: Set<string> = new Set<string>();
+  @Local collapsedHeadingIndices: number[] = [];
   @Local projection: XopcMarkdownProjection = new XopcMarkdownProjection();
   @Local tableViewport: number = 0;
   aboutToAppear(): void { this.syncContent(); }
@@ -201,9 +222,84 @@ export struct XopcMarkdownView {
   private imageFile(block: XopcMarkdownBlock): XopcHistoryMedia {
     const target = internalMessageLink(block.href || '');
     const path = target?.path || '';
-    return { id: block.id, name: block.text || 'image', type: 'image',
+    const cleanAlt = (block.text || 'image').replace(/\|thumb$/, '');
+    return { id: block.id, name: cleanAlt || 'image', type: 'image',
       mimeType: normalizedFileMimeType(path || block.href || '', 'image/png'), size: 0,
       uri: path ? '' : block.href || '', workspaceRelativePath: path || undefined };
+  }
+  private isCompactImage(block: XopcMarkdownBlock): boolean {
+    return (block.text || '').endsWith('|thumb');
+  }
+  private attachmentMediaForBlock(block: XopcMarkdownBlock): XopcHistoryMedia {
+    const attachmentId = noteAttachmentIdFromUri(block.href || '');
+    const matched = this.noteAttachments.find((item: XopcNoteAttachment): boolean => item.id === attachmentId);
+    if (matched) {
+      return {
+        id: matched.id,
+        name: matched.fileName || block.text,
+        type: matched.type,
+        mimeType: matched.mimeType,
+        size: matched.size,
+        duration: matched.duration,
+        uri: block.href || '',
+      };
+    }
+    return {
+      id: attachmentId || block.id,
+      name: block.text || 'file',
+      type: 'file',
+      mimeType: normalizedFileMimeType(block.text || '', 'application/octet-stream'),
+      size: 0,
+      uri: block.href || '',
+    };
+  }
+  private isTaskBlock(block: XopcMarkdownBlock): boolean {
+    return block.kind === 'list' && (block.text.startsWith('☐ ') || block.text.startsWith('☑ '));
+  }
+  private taskIndexForBlock(blockIndex: number): number {
+    let count = 0;
+    for (let i = 0; i < blockIndex && i < this.blocks.length; i++) {
+      if (this.isTaskBlock(this.blocks[i])) count++;
+    }
+    return count;
+  }
+  private toggleHeadingCollapse(index: number): void {
+    if (this.collapsedHeadingIndices.includes(index)) {
+      this.collapsedHeadingIndices = this.collapsedHeadingIndices.filter((item: number): boolean => item !== index);
+    } else {
+      this.collapsedHeadingIndices = this.collapsedHeadingIndices.concat([index]);
+    }
+  }
+  private isBlockHiddenByCollapse(index: number): boolean {
+    if (!this.collapsibleHeadings || !this.collapsedHeadingIndices.length) return false;
+    let activeCollapseLevel = 0;
+    for (let i = 0; i < index && i < this.blocks.length; i++) {
+      const current = this.blocks[i];
+      if (current.kind === 'heading') {
+        if (activeCollapseLevel > 0 && current.level <= activeCollapseLevel) activeCollapseLevel = 0;
+        if (activeCollapseLevel === 0 && this.collapsedHeadingIndices.includes(i)) activeCollapseLevel = current.level;
+      }
+    }
+    if (activeCollapseLevel === 0) return false;
+    const target = this.blocks[index];
+    if (target.kind === 'heading' && target.level <= activeCollapseLevel) return false;
+    return true;
+  }
+  private calloutFill(calloutKind: string): Resource {
+    if (calloutKind === 'TIP') return this.colors.successSoft;
+    if (calloutKind === 'WARNING') return this.colors.warningFill;
+    if (calloutKind === 'CAUTION') return this.colors.dangerSoft;
+    return this.colors.accentSoft;
+  }
+  private calloutTint(calloutKind: string): Resource {
+    if (calloutKind === 'TIP') return this.colors.success;
+    if (calloutKind === 'WARNING') return this.colors.warningForeground;
+    if (calloutKind === 'CAUTION') return this.colors.danger;
+    return this.colors.accent;
+  }
+  private calloutSymbol(calloutKind: string): Resource {
+    if (calloutKind === 'WARNING' || calloutKind === 'CAUTION') return $r('sys.symbol.exclamationmark_triangle');
+    return $r('sys.symbol.lightbulb');
   }
   private codeText(block: XopcMarkdownBlock): string { return this.expandedBlocks.has(block.id) ? block.text : markdownCodePreview(block.text); }
   private listMarker(block: XopcMarkdownBlock): string { return block.text.match(/^(?:[•☐☑]|\d+\.)\s+/)?.[0] || ''; }
@@ -240,7 +336,9 @@ export struct XopcMarkdownView {
     Column() {
       Repeat<XopcMarkdownBlock>(this.blocks).each((item: RepeatItem<XopcMarkdownBlock>) => {
         Column() {
-        if (item.item.kind === 'math' && this.previewLineLimit <= 0) {
+        if (this.isBlockHiddenByCollapse(item.index)) {
+          // Hidden under a collapsed heading section.
+        } else if (item.item.kind === 'math' && this.previewLineLimit <= 0) {
           XopcMathMarkdownView({ textSelectable: this.textSelectable, content: item.item.text, streaming: this.streaming, mathRenderingAllowed: this.mathAllowed,
             onOpenLink: (href: string): void => { this.openInternalLink(href); } })
           Button($r('app.string.chat_copy_formula')).onClick((): void => { this.copyCode(item.item.text); })
@@ -250,8 +348,33 @@ export struct XopcMarkdownView {
             onOpenLink: (href: string): void => { this.openInternalLink(href); },
             onPreviewTap: (): void => { this.onPreviewTap(); } })
             .width('100%').padding({ left: item.item.kind === 'quote' ? 12 : item.item.kind === 'list' ? Math.min(item.item.level, 6) * 12 : 0 })
-        } else if (item.item.kind === 'image') { XopcChatMediaView({ file: this.imageFile(item.item), conversationId: this.conversationId,
-          noteInlineImage: this.inlineNoteImages, readingImage: !this.inlineNoteImages }) }
+        } else if (item.item.kind === 'image') {
+          Column() {
+            XopcChatMediaView({ file: this.imageFile(item.item), conversationId: this.conversationId,
+              noteInlineImage: this.inlineNoteImages, readingImage: !this.inlineNoteImages })
+          }.width(this.isCompactImage(item.item) ? 168 : '100%')
+        } else if (item.item.kind === 'attachment') {
+          if (this.attachmentMediaForBlock(item.item).type === 'audio') {
+            XopcChatMediaView({ file: this.attachmentMediaForBlock(item.item), conversationId: this.conversationId, inlineVoice: true })
+              .padding({ left: 8, right: 8 }).borderRadius(this.colors.corner(14)).backgroundColor(this.colors.grouped)
+          } else {
+            XopcChatMediaView({ file: this.attachmentMediaForBlock(item.item), conversationId: this.conversationId, compact: true, compactAvailable: true })
+          }
+        } else if (item.item.kind === 'callout') {
+          Row({ space: 10 }) {
+            Column().width(3).height('100%').borderRadius(2).backgroundColor(this.calloutTint(item.item.calloutKind || 'NOTE'))
+            SymbolGlyph(this.calloutSymbol(item.item.calloutKind || 'NOTE')).fontSize(17)
+              .fontColor([this.calloutTint(item.item.calloutKind || 'NOTE')]).margin({ top: 3 })
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text,
+              compactReading: this.compactReading,
+              streaming: this.streaming && item.index === this.blocks.length - 1,
+              onReading: this.onReading,
+              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
+          }.width('100%').padding({ left: 12, right: 14, top: 12, bottom: 12 })
+            .borderRadius(this.colors.corner(14)).backgroundColor(this.calloutFill(item.item.calloutKind || 'NOTE'))
+            .alignItems(VerticalAlign.Top)
+        }
         else if (item.item.kind === 'rule') {
           Column().width('100%').height(1).backgroundColor(this.colors.border)
             .margin({ top: 8, bottom: 8 })
@@ -305,6 +428,25 @@ export struct XopcMarkdownView {
               .onClick((): void => { this.toggleBlock(item.item.id); })
           }
           }.width('100%')
+        } else if (item.item.kind === 'list' && this.interactiveTasks && this.isTaskBlock(item.item)) {
+          Row({ space: 6 }) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(item.item.text.startsWith('☑ ') ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+                .fontSize(20).fontColor([item.item.text.startsWith('☑ ') ? this.colors.accent : this.colors.tertiary])
+            }.width(36).height(36).padding(0).backgroundColor(Color.Transparent)
+              .accessibilityText(item.item.text.startsWith('☑ ') ? $r('app.string.complete') : $r('app.string.note_checklist'))
+              .onClick((): void => {
+                this.onToggleTask(this.taskIndexForBlock(item.index), !item.item.text.startsWith('☑ '));
+              })
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed,
+              content: item.item.text.slice(2),
+              muted: item.item.text.startsWith('☑ '),
+              compactReading: this.compactReading,
+              streaming: this.streaming && item.index === this.blocks.length - 1,
+              onReading: this.onReading,
+              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1).margin({ top: 5 })
+          }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(item.item.level, 6) * 14 })
         } else if (item.item.kind === 'list') {
           Row() {
             Text(this.listMarker(item.item)).fontSize(16).lineHeight(this.compactReading ? 23 : 25)
@@ -313,16 +455,44 @@ export struct XopcMarkdownView {
               compactReading: this.compactReading,
               streaming: this.streaming && item.index === this.blocks.length - 1,
               onReading: this.onReading,
+              onPreviewTap: (): void => { this.onBlockTap(item.index); },
               onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(item.item.level, 6) * 12 })
+        } else if (item.item.kind === 'heading' && this.collapsibleHeadings) {
+          Row({ space: 4 }) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph(this.collapsedHeadingIndices.includes(item.index) ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
+                .fontSize(13).fontColor([this.colors.tertiary])
+            }.width(28).height(28).padding(0).backgroundColor(Color.Transparent)
+              .margin({ top: item.item.level === 1 ? 3 : 1 })
+              .onClick((): void => { this.toggleHeadingCollapse(item.index); })
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, headingLevel: item.item.level,
+              compactReading: this.compactReading,
+              streaming: this.streaming && item.index === this.blocks.length - 1,
+              onReading: this.onReading,
+              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
+          }.width('100%').alignItems(VerticalAlign.Top)
+        } else if (item.item.kind === 'quote') {
+          Row({ space: 10 }) {
+            Column().width(3).constraintSize({ minHeight: 22 }).borderRadius(2).backgroundColor(this.colors.border)
+            XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, muted: true,
+              compactReading: this.compactReading,
+              streaming: this.streaming && item.index === this.blocks.length - 1,
+              onReading: this.onReading,
+              onPreviewTap: (): void => { this.onBlockTap(item.index); },
+              onOpenLink: (href: string): void => { this.openInternalLink(href); } }).layoutWeight(1)
+          }.width('100%').padding({ left: 10, right: 12, top: 8, bottom: 8 })
+            .borderRadius(this.colors.corner(10)).backgroundColor(this.colors.grouped).alignItems(VerticalAlign.Top)
         } else { XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text, headingLevel: item.item.kind === 'heading' ? item.item.level : 0, muted: item.item.kind === 'quote',
           compactReading: this.compactReading,
           streaming: this.streaming && item.index === this.blocks.length - 1,
           onReading: this.onReading,
+          onPreviewTap: (): void => { this.onBlockTap(item.index); },
           onOpenLink: (href: string): void => { this.openInternalLink(href); } }).width('100%').padding({ left: item.item.kind === 'quote' ? 12 : item.item.kind === 'list' ? Math.min(item.item.level, 6) * 12 : 0 }) }
         }.id(this.noteReaderPrefix ? this.noteReaderPrefix + item.index.toString() : '')
           .backgroundColor(this.noteReaderTarget === item.index ? this.colors.accentSoft : Color.Transparent)
-          .width('100%').margin({ top: this.blockGap(item.index) }).alignItems(HorizontalAlign.Start)
+          .width('100%').margin({ top: this.isBlockHiddenByCollapse(item.index) ? 0 : this.blockGap(item.index) }).alignItems(HorizontalAlign.Start)
       }).key((block: XopcMarkdownBlock): string => block.id)
       if (this.linkedFile) {
         XopcChatMediaView({ file: this.linkedFile, conversationId: this.conversationId, previewOnly: true, previewRequest: this.previewRequest })

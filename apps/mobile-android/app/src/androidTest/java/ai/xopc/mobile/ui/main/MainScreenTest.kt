@@ -1805,7 +1805,7 @@ class MainScreenTest {
     composeTestRule.onNodeWithTag("progress-task-search").performTextInput("release")
     composeTestRule.waitUntil(5_000) { submitted == "release" }
     composeTestRule.onNodeWithTag("progress-task-refresh").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("progress-search-clear").performClick()
+    composeTestRule.onNodeWithTag("progress-open-search-close").performClick()
     composeTestRule.onNodeWithTag("progress-task-search").assertDoesNotExist()
     composeTestRule.onNodeWithTag("progress-open-search").assertIsDisplayed()
     composeTestRule.onNodeWithTag("progress-filter-closed").assertIsSelected()

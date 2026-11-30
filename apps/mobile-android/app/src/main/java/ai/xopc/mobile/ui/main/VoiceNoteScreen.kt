@@ -14,6 +14,7 @@ import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -405,89 +406,450 @@ private fun PendingRecordingCard(recording: PendingVoiceNote, canRecover: Boolea
 }
 
 @Composable
-internal fun VoiceNoteResult(detail: VoiceNoteDetail, loadAudio: suspend (File) -> Unit,
-  onRetry: () -> Unit, busy: Boolean, retryError: Boolean, modifier: Modifier = Modifier, note: NoteDetail? = null) {
+internal fun VoiceNoteResult(
+  detail: VoiceNoteDetail,
+  loadAudio: suspend (File) -> Unit,
+  onRetry: () -> Unit,
+  busy: Boolean,
+  retryError: Boolean,
+  modifier: Modifier = Modifier,
+  note: NoteDetail? = null,
+  canEdit: Boolean = note?.remoteVersion != null,
+  onEditNote: (Int) -> Unit = {},
+  onToggleTask: ((Int, Boolean) -> Unit)? = null,
+  onOpenLink: (String) -> Unit = {},
+  noteReader: MarkdownNoteReadingState? = null,
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val headerTopPadding = LocalFloatingHeaderTopPadding.current
   var tab by rememberSaveable(detail.id) { mutableStateOf("summary") }
-  LazyColumn(modifier.testTag("voice-note-detail"),
-    contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    item {
-      Text(voiceRecordingTitle(note?.title?.takeIf { it.isNotBlank() } ?: detail.title),
-        style = MaterialTheme.typography.headlineSmall)
-      if (note != null) {
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically) {
-          Text(recordingDate(note.updatedAt), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-          Surface(shape = themedCorners(6), color = MaterialTheme.colorScheme.surfaceContainer) {
-            Text(noteStatusLabel(note.status), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-              style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+  // Floating mini audio playback state — capsule is visible ONLY while playback is active (playing or paused mid-session).
+  var player by remember(detail.id) { mutableStateOf<MediaPlayer?>(null) }
+  var sessionActive by remember(detail.id) { mutableStateOf(false) }
+  var playing by remember(detail.id) { mutableStateOf(false) }
+  var audioLoading by remember(detail.id) { mutableStateOf(false) }
+  var audioFailed by remember(detail.id) { mutableStateOf(false) }
+  var positionMs by remember(detail.id) { mutableLongStateOf(0L) }
+  var totalDurationMs by remember(detail.id) { mutableLongStateOf(detail.durationMs.coerceAtLeast(0L)) }
+
+  DisposableEffect(detail.id) {
+    onDispose {
+      runCatching { player?.stop() }
+      player?.release()
+      player = null
+    }
+  }
+
+  LaunchedEffect(playing, player) {
+    while (playing && player != null) {
+      positionMs = runCatching { player?.currentPosition?.toLong() ?: positionMs }.getOrDefault(positionMs)
+      val dur = runCatching { player?.duration?.toLong() ?: 0L }.getOrDefault(0L)
+      if (dur > 0L) totalDurationMs = dur
+      delay(250)
+    }
+  }
+
+  fun closeAudioSession() {
+    runCatching { player?.stop() }
+    player?.release()
+    player = null
+    playing = false
+    sessionActive = false
+    positionMs = 0L
+  }
+
+  fun toggleAudioPlayback(seekToMs: Long? = null) {
+    if (audioLoading) return
+    val current = player
+    if (current != null) {
+      if (seekToMs != null) {
+        runCatching { current.seekTo(seekToMs.toInt().coerceAtLeast(0)) }
+        positionMs = seekToMs
+        if (!playing) {
+          ai.xopc.mobile.playback.MusicPlayback.pause()
+          current.start()
+          playing = true
+        }
+        sessionActive = true
+      } else {
+        if (playing) {
+          current.pause()
+          playing = false
+        } else {
+          ai.xopc.mobile.playback.MusicPlayback.pause()
+          current.start()
+          playing = true
+        }
+        sessionActive = true
+      }
+      return
+    }
+    scope.launch {
+      audioLoading = true
+      audioFailed = false
+      var preparing: MediaPlayer? = null
+      try {
+        val file = withContext(Dispatchers.IO) { File.createTempFile("voice-note-", ".audio", context.cacheDir) }
+        val ready = try {
+          loadAudio(file)
+          withContext(Dispatchers.IO) {
+            MediaPlayer().also { tool ->
+              preparing = tool
+              tool.setDataSource(file.absolutePath)
+              tool.prepare()
+            }
+          }
+        } finally { file.delete() }
+        ai.xopc.mobile.playback.MusicPlayback.pause()
+        ready.setOnCompletionListener {
+          playing = false
+          sessionActive = false
+          positionMs = 0L
+        }
+        if (seekToMs != null && seekToMs > 0L) {
+          runCatching { ready.seekTo(seekToMs.toInt()) }
+          positionMs = seekToMs
+        }
+        if (ready.duration > 0) totalDurationMs = ready.duration.toLong()
+        ready.start()
+        player = ready
+        preparing = null
+        playing = true
+        sessionActive = true
+      } catch (error: CancellationException) { throw error }
+      catch (_: Exception) { audioFailed = true }
+      finally { preparing?.release(); audioLoading = false }
+    }
+  }
+
+  Box(modifier = modifier.fillMaxWidth()) {
+    LazyColumn(
+      modifier = Modifier.fillMaxSize().testTag("voice-note-detail"),
+      contentPadding = PaddingValues(
+        top = headerTopPadding + 8.dp,
+        bottom = if (sessionActive) 88.dp else 28.dp,
+      ),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      item(key = "voice-header") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable(enabled = canEdit) { onEditNote(0) }
+              .testTag("note-detail-edit"),
+          ) {
+            Text(
+              text = voiceRecordingTitle(note?.title?.takeIf { it.isNotBlank() } ?: detail.title),
+              style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.fillMaxWidth().testTag("note-detail-title"),
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (note != null) {
+              Text(
+                text = recordingDate(note.updatedAt),
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            } else {
+              Spacer(Modifier.weight(1f))
+            }
+            if (detail.audioSaved) {
+              Surface(
+                enabled = !audioLoading,
+                onClick = { toggleAudioPlayback() },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.height(30.dp).testTag("voice-note-playback"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp),
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  if (audioLoading) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                  } else {
+                    Icon(
+                      painter = painterResource(
+                        if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                      ),
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp),
+                    )
+                  }
+                  Text(
+                    text = when {
+                      detail.durationMs > 0 -> recordingTime(detail.durationMs)
+                      playing -> stringResource(R.string.voice_note_pause)
+                      else -> stringResource(R.string.voice_note_play)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = if (detail.durationMs > 0) FontFamily.Monospace else FontFamily.Default,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+            }
+            if (note != null) {
+              Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Text(
+                  text = noteStatusLabel(note.status),
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+          if (audioFailed) {
+            Text(
+              text = stringResource(R.string.voice_note_play_error),
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
+      }
+
+      if (detail.status != "completed" || detail.processing || detail.canRetry || retryError) {
+        item(key = "voice-status") { VoiceNoteStatus(detail, busy, retryError, onRetry) }
+      }
+
+      item(key = "voice-tabs") {
+        SegmentedTabs(
+          options = listOf(
+            SegmentOption("summary", stringResource(R.string.voice_note_summary), "voice-note-tab-summary"),
+            SegmentOption("transcript", stringResource(R.string.voice_note_transcript), "voice-note-tab-transcript"),
+            SegmentOption("note", stringResource(R.string.voice_note_tab_note), "voice-note-tab-note"),
+          ),
+          selected = tab,
+          onSelect = { tab = it },
+          swipeToSelect = true,
+        )
+      }
+
+      when (tab) {
+        "note" -> item(key = "voice-personal-note") {
+          val noteMarkdown = note?.markdown.orEmpty()
+          if (noteMarkdown.isNotBlank()) {
+            MarkdownContent(
+              markdown = noteMarkdown,
+              modifier = Modifier.fillMaxWidth().testTag("note-detail-body"),
+              selectable = false,
+              onOpenLink = onOpenLink,
+              noteReader = noteReader,
+              onToggleTask = if (canEdit) onToggleTask else null,
+              collapsibleHeadings = true,
+              onBlockTap = if (canEdit) onEditNote else null,
+            )
+          } else {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 160.dp)
+                .clickable(enabled = canEdit) { onEditNote(0) }
+                .padding(vertical = 12.dp)
+                .testTag("note-detail-body"),
+            ) {
+              Text(
+                text = stringResource(R.string.notes_tap_to_write),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        "transcript" -> {
+          if (detail.segments.isEmpty()) item(key = "voice-transcript-fallback") {
+            if (detail.transcript.isNotBlank()) {
+              Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                SelectionContainer {
+                  Text(
+                    detail.transcript,
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                  )
+                }
+              }
+            } else {
+              Text(
+                stringResource(R.string.voice_note_empty_transcript),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+          items(detail.segments, key = { it.index }) { segment ->
+            Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+              Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    onClick = { if (detail.audioSaved) toggleAudioPlayback(segment.startedAt) },
+                    enabled = detail.audioSaved && !audioLoading,
+                  ) {
+                    Text(
+                      recordingTime(segment.startedAt),
+                      Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                      style = MaterialTheme.typography.labelSmall,
+                      fontFamily = FontFamily.Monospace,
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                  segment.speaker?.let { speaker ->
+                    Text(
+                      speaker,
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                SelectionContainer { Text(segment.text, style = MaterialTheme.typography.bodyLarge) }
+              }
+            }
+          }
+        }
+
+        else -> {
+          if (detail.summary.isNotBlank() || detail.keyPoints.isNotEmpty()) item(key = "voice-summary") {
+            Surface(shape = themedCorners(18), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+              SelectionContainer {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                  Text(
+                    stringResource(R.string.voice_note_summary),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  if (detail.summary.isNotBlank()) Text(
+                    detail.summary,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.testTag("voice-note-summary"),
+                  )
+                  detail.keyPoints.forEach { point ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                      Text(point, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    }
+                  }
+                }
+              }
+            }
+          } else if (detail.transcript.isNotBlank()) item(key = "voice-summary-fallback") {
+            Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+              Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(detail.transcript.take(400), style = MaterialTheme.typography.bodyLarge)
+                TextButton(onClick = { tab = "transcript" }) { Text(stringResource(R.string.voice_note_transcript)) }
+              }
+            }
           }
         }
       }
     }
-    if (detail.audioSaved) item(key = "playback") { VoiceNotePlayback(detail.id, detail.durationMs, loadAudio) }
-    if (detail.status != "completed" || detail.processing || detail.canRetry || retryError) {
-      item { VoiceNoteStatus(detail, busy, retryError, onRetry) }
+
+    // Floating Mini Audio Control Capsule — ONLY rendered while audio playback is active (playing or paused mid-session).
+    if (sessionActive) {
+      VoiceNoteMiniAudioCapsule(
+        playing = playing,
+        positionMs = positionMs,
+        durationMs = totalDurationMs,
+        onTogglePlayPause = { toggleAudioPlayback() },
+        onClose = ::closeAudioSession,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(bottom = 12.dp),
+      )
     }
-    item {
-      SegmentedTabs(listOf(
-        SegmentOption("summary", stringResource(R.string.voice_note_overview), "voice-note-tab-summary"),
-        SegmentOption("transcript", stringResource(R.string.voice_note_transcript), "voice-note-tab-transcript"),
-      ), tab, { tab = it }, swipeToSelect = true)
-    }
-    if (tab == "transcript") {
-      if (detail.segments.isEmpty()) item {
-        if (detail.transcript.isNotBlank()) {
-          Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            SelectionContainer {
-              Text(detail.transcript, Modifier.fillMaxWidth().padding(16.dp),
-                style = MaterialTheme.typography.bodyLarge)
-            }
-          }
-        } else Text(stringResource(R.string.voice_note_empty_transcript), color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      items(detail.segments, key = { it.index }) { segment ->
-        Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-          Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-              Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                Text(recordingTime(segment.startedAt),
-                  Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                  style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
-                  color = MaterialTheme.colorScheme.primary)
-              }
-              segment.speaker?.let { speaker ->
-                Text(speaker, style = MaterialTheme.typography.labelMedium,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-            }
-            SelectionContainer { Text(segment.text, style = MaterialTheme.typography.bodyLarge) }
-          }
+  }
+}
+
+@Composable
+private fun VoiceNoteMiniAudioCapsule(
+  playing: Boolean,
+  positionMs: Long,
+  durationMs: Long,
+  onTogglePlayPause: () -> Unit,
+  onClose: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val progress = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+  Surface(
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    modifier = modifier
+      .fillMaxWidth()
+      .height(54.dp)
+      .testTag("voice-note-mini-player"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Surface(
+        onClick = onTogglePlayPause,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.size(38.dp).testTag("voice-note-mini-toggle"),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            painter = painterResource(
+              if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            ),
+            contentDescription = stringResource(if (playing) R.string.voice_note_pause else R.string.voice_note_play),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+          )
         }
       }
-    } else if (detail.summary.isNotBlank() || detail.keyPoints.isNotEmpty()) item {
-      Surface(shape = themedCorners(18), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        SelectionContainer {
-          Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.voice_note_summary), style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.SemiBold)
-            if (detail.summary.isNotBlank()) Text(detail.summary, style = MaterialTheme.typography.bodyLarge,
-              modifier = Modifier.testTag("voice-note-summary"))
-            detail.keyPoints.forEach { point ->
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("•", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(point, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-              }
-            }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+          Text(
+            text = recordingTime(positionMs),
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          if (durationMs > 0L) {
+            Text(
+              text = recordingTime(durationMs),
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = FontFamily.Monospace,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
+        LinearProgressIndicator(
+          progress = { progress },
+          modifier = Modifier.fillMaxWidth().height(3.dp),
+        )
       }
-    } else if (detail.transcript.isNotBlank()) item {
-      Surface(shape = themedCorners(16), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(detail.transcript.take(400), style = MaterialTheme.typography.bodyLarge)
-          TextButton(onClick = { tab = "transcript" }) { Text(stringResource(R.string.voice_note_transcript)) }
+      Surface(
+        onClick = onClose,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.size(34.dp).testTag("voice-note-mini-close"),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          ActionIcon(
+            R.drawable.action_close,
+            size = 15.dp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            contentDescription = stringResource(R.string.assistant_close),
+          )
         }
       }
     }
@@ -558,70 +920,6 @@ private fun VoiceNoteStatus(detail: VoiceNoteDetail, busy: Boolean, retryError: 
           Text(stringResource(R.string.voice_note_retry))
         }
       }
-    }
-  }
-}
-
-@Composable
-private fun VoiceNotePlayback(id: String, durationMs: Long, loadAudio: suspend (File) -> Unit) {
-  val context = LocalContext.current
-  val scope = rememberCoroutineScope()
-  var player by remember(id) { mutableStateOf<MediaPlayer?>(null) }
-  var playing by remember(id) { mutableStateOf(false) }
-  var loading by remember(id) { mutableStateOf(false) }
-  var failed by remember(id) { mutableStateOf(false) }
-  DisposableEffect(id) { onDispose { player?.release() } }
-  Surface(enabled = !loading, onClick = {
-    val current = player
-    if (current != null) {
-      if (playing) current.pause() else current.start()
-      playing = !playing
-    } else scope.launch {
-      loading = true
-      failed = false
-      var preparing: MediaPlayer? = null
-      try {
-        val file = withContext(Dispatchers.IO) { File.createTempFile("voice-note-", ".audio", context.cacheDir) }
-        val ready = try {
-          loadAudio(file)
-          withContext(Dispatchers.IO) {
-            MediaPlayer().also { tool ->
-              preparing = tool
-              tool.setDataSource(file.absolutePath)
-              tool.prepare()
-            }
-          }
-        } finally { file.delete() }
-        ai.xopc.mobile.playback.MusicPlayback.pause()
-        ready.setOnCompletionListener { playing = false }
-        ready.start()
-        player = ready
-        preparing = null
-        playing = true
-      } catch (error: CancellationException) { throw error }
-      catch (_: Exception) { failed = true }
-      finally { preparing?.release(); loading = false }
-    }
-  }, modifier = Modifier.fillMaxWidth().testTag("voice-note-playback"),
-    shape = themedCorners(14), color = MaterialTheme.colorScheme.surfaceContainer) {
-    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-      verticalAlignment = Alignment.CenterVertically) {
-      Surface(shape = themedCorners(18), color = MaterialTheme.colorScheme.primaryContainer) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-          if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-          else Icon(painterResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
-            contentDescription = null, modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-      }
-      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(if (playing) R.string.voice_note_pause else R.string.voice_note_play),
-          style = MaterialTheme.typography.titleSmall)
-        if (failed) Text(stringResource(R.string.voice_note_play_error), color = MaterialTheme.colorScheme.error,
-          style = MaterialTheme.typography.bodySmall)
-      }
-      if (durationMs > 0) Text(recordingTime(durationMs), style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Monospace)
     }
   }
 }

@@ -65,6 +65,7 @@ fun XopcTheme(
     LocalAttentionColors provides attentionColors(darkTheme),
     LocalStatusColors provides statusColors(darkTheme, palette),
     LocalClarificationThemeColors provides clarificationThemeColors(preset, darkTheme, palette, colors),
+    LocalNoteSemanticColors provides noteSemanticColors(darkTheme, palette, colors),
   ) {
     MaterialTheme(colorScheme = colors, typography = Typography, shapes = shapes, content = content)
   }
@@ -195,3 +196,79 @@ private fun chatColors(
   reaction = palette.chatReaction,
   tertiary = palette.tertiary,
 )
+
+/** Two-tone semantic highlight and callout colors with WCAG AA light/dark contrast. */
+internal data class NoteSemanticColors(
+  val amberBg: Color,
+  val amberFg: Color,
+  val mintBg: Color,
+  val mintFg: Color,
+  val blueBg: Color,
+  val blueFg: Color,
+  val purpleBg: Color,
+  val purpleFg: Color,
+  val coralBg: Color,
+  val coralFg: Color,
+) {
+  fun highlightBg(toneKey: String): Color = when (toneKey.lowercase()) {
+    "mint" -> mintBg
+    "blue" -> blueBg
+    "purple" -> purpleBg
+    "coral" -> coralBg
+    else -> amberBg
+  }
+
+  fun highlightFg(toneKey: String): Color = when (toneKey.lowercase()) {
+    "mint" -> mintFg
+    "blue" -> blueFg
+    "purple" -> purpleFg
+    "coral" -> coralFg
+    else -> amberFg
+  }
+
+  fun calloutFill(calloutKind: String): Color = when (calloutKind.uppercase()) {
+    "TIP" -> mintBg
+    "IMPORTANT" -> purpleBg
+    "WARNING" -> amberBg
+    "CAUTION" -> coralBg
+    else -> blueBg
+  }
+
+  fun calloutAccent(calloutKind: String): Color = when (calloutKind.uppercase()) {
+    "TIP" -> mintFg
+    "IMPORTANT" -> purpleFg
+    "WARNING" -> amberFg
+    "CAUTION" -> coralFg
+    else -> blueFg
+  }
+}
+
+internal val LocalNoteSemanticColors = staticCompositionLocalOf {
+  val p = xopcPalette("default", false)
+  noteSemanticColors(
+    dark = false,
+    palette = p,
+    colors = lightColorScheme(primary = p.accent, primaryContainer = p.accentSoft, error = p.danger),
+  )
+}
+
+private fun noteSemanticColors(
+  dark: Boolean,
+  palette: XopcPalette,
+  colors: androidx.compose.material3.ColorScheme,
+): NoteSemanticColors {
+  val attention = attentionColors(dark)
+  val status = statusColors(dark, palette)
+  return NoteSemanticColors(
+    amberBg = attention.fill,
+    amberFg = attention.foreground,
+    mintBg = status.successSoft,
+    mintFg = status.success,
+    blueBg = colors.primaryContainer,
+    blueFg = colors.primary,
+    purpleBg = if (dark) Color(0xFF2C2340) else Color(0xFFF1EAFF),
+    purpleFg = if (dark) Color(0xFFCBB4FF) else Color(0xFF5B3FA3),
+    coralBg = status.dangerSoft,
+    coralFg = colors.error,
+  )
+}

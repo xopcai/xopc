@@ -303,19 +303,19 @@ struct ConversationSelection: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-struct ChatModelCatalog: Decodable, Sendable {
+struct ChatModelCatalog: Codable, Sendable {
     let defaultId: String?
     let models: [ChatModel]
 }
 
-struct ChatModelServiceTier: Decodable, Equatable, Identifiable, Sendable {
+struct ChatModelServiceTier: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let label: String
     let description: String?
     let isDefault: Bool?
 }
 
-struct ChatModel: Decodable, Identifiable, Sendable {
+struct ChatModel: Codable, Identifiable, Sendable {
     let id: String
     let name: String
     let provider: String?
@@ -338,7 +338,7 @@ struct ChatModel: Decodable, Identifiable, Sendable {
     }
 }
 
-struct ChatModelThinking: Decodable, Sendable {
+struct ChatModelThinking: Codable, Sendable {
     let mode: String?
     let options: [String]
     let initialValue: String
