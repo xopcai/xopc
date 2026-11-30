@@ -151,7 +151,7 @@ export struct XopcPersonalChatActivity {
         Text(this.displayName).id('chat-personal-name').fontSize(17).fontWeight(FontWeight.Bold)
           .fontColor(this.colors.foreground).constraintSize({ maxWidth: 240 })
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).padding({ left: 14, right: 14, top: 4, bottom: 4 })
-          .backgroundColor(this.colors.chat.card).borderRadius(this.colors.corner(14))
+          .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(14))
       }
     }.width('100%').justifyContent(FlexAlign.Center).hitTestBehavior(HitTestMode.None)
   }

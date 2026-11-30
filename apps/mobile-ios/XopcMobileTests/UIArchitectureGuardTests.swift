@@ -297,13 +297,15 @@ extension UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView.swift"),
             encoding: .utf8
         )
-        #expect(!assistant.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView floating header must remain transparent")
+        #expect(assistant.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView chat header must use an opaque canvas bar")
+        #expect(assistant.contains("ChatComposerContextDock("), "AssistantView must dock context chips above the composer")
 
         let taskDetail = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/TaskDetailView.swift"),
             encoding: .utf8
         )
-        #expect(!taskDetail.contains(".frame(minHeight: 64)\n            .background(mobileTheme.canvas)"), "TaskDetailView header must remain transparent")
+        #expect(taskDetail.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "TaskDetailView chat header must use an opaque canvas bar")
+        #expect(taskDetail.contains("ChatComposerContextDock("), "TaskDetailView must dock task details above the composer")
 
         let progress = try String(
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Progress/ProgressView.swift"),

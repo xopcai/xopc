@@ -46,14 +46,13 @@ describe('chat bottom region composition', () => {
     expect(taskDestination).toContain('this.popActiveStack(); return true;');
     expect(taskDestination).not.toContain('task_open_conversation');
     expect(home).toContain("route.page === 'task-chat' || (route.page === 'tasks' && route.itemId)");
-    const tip = chat.indexOf(".id('task-chat-details-tip')");
-    expect(tip).toBeGreaterThan(0);
-    expect(tip).toBeLessThan(chat.indexOf(".id('chat-composer')"));
-    const tipBlock = chat.slice(tip, chat.indexOf(".id('chat-composer')"));
+    const collarIdx = chat.indexOf(".id('chat-context-collar')");
+    expect(collarIdx).toBeGreaterThan(0);
+    expect(collarIdx).toBeLessThan(chat.indexOf(".id('chat-composer')"));
+    const tipBlock = chat.slice(chat.indexOf('  taskDetailsCollarChip()'), chat.indexOf('  draftQuickSetupCollarChips()'));
+    expect(tipBlock).toContain(".id('task-chat-details-tip')");
     expect(tipBlock).toContain("this.onNavigate({ page: 'task-detail', itemId: this.taskId })");
-    expect(tipBlock).toContain('.height(28).padding({ left: 10, right: 10 }).backgroundColor(this.colors.chat.card)');
-    expect(tipBlock).toContain('.borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))');
-    expect(tipBlock).toContain(".responseRegion({ x: 0, y: -8, width: '100%', height: 44 })");
+    expect(tipBlock).toContain(".responseRegion({ x: 0, y: -6, width: '100%', height: 44 })");
     const detailDestination = home.slice(home.indexOf("} else if (page === 'task-detail')"),
       home.indexOf("} else if (page === 'task-edit'"));
     expect(detailDestination).toContain("XopcWorkspaceView({ section: 'tasks'");
@@ -101,7 +100,8 @@ describe('chat bottom region composition', () => {
     expect(chat).toContain("Column().id('chat-dock-corner-mask').width('100%').height(24).backgroundColor(this.colors.chat.canvas)");
     expect(chat).toContain(".id('chat-composer-shell').width('100%')");
     expect(chat).toContain('.backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel)');
-    expect(chat).toContain(".width('calc(100% - 24vp)').backgroundColor(this.panelOpen ? this.colors.panel : Color.Transparent)");
+    expect(chat).toContain(".width('calc(100% - 24vp)')");
+    expect(chat).toContain('.backgroundColor(this.panelOpen ? this.colors.panel : this.showsBottomContextCollar() ? this.colors.input : Color.Transparent)');
     expect(chat).toContain(".id('chat-bottom-surface').width('100%').backgroundColor(Color.Transparent)");
     expect(chat).toContain(".id('chat-bottom-region').width('100%')");
     expect(chat).toContain(".id('chat-bottom-clearance')");
@@ -236,11 +236,11 @@ describe('chat bottom region composition', () => {
     expect(identityPill).toContain("this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity'");
     expect(identityPill).toContain('.justifyContent(FlexAlign.Center)');
     expect(identityPill).not.toContain('.layoutWeight(1)');
-    expect(identityPill).toContain('.backgroundColor(this.colors.chat.card)');
-    expect(identityPill).not.toContain('.backgroundColor(Color.Transparent)');
-    expect(conversationHeader).toContain('.backgroundColor(Color.Transparent)');
-    expect(conversationHeader).toContain('.hitTestBehavior(HitTestMode.None)');
+    expect(identityPill).toContain('.backgroundColor(Color.Transparent)');
+    expect(conversationHeader).toContain('.backgroundColor(this.colors.chat.canvas)');
+    expect(conversationHeader).toContain('.height(0.5).backgroundColor(this.colors.border)');
     expect(identityPill).toContain('Text(this.headerIdentity.primaryText)');
+    expect(identityPill).toContain('Text(this.headerIdentity.secondaryText)');
     expect(identityPill).not.toContain('chatIdentityPill(identity');
     expect(identityPill).not.toContain('XopcPersonalAgentAvatar');
     expect(header).toContain("this.openSheet('actions')");
@@ -300,7 +300,8 @@ describe('chat bottom region composition', () => {
     expect(compactAttention).not.toContain('.width(44).height(44)');
     const ordinary = header.slice(header.indexOf('} else if (this.isStandaloneDraft())'));
     expect(ordinary.match(/this\.chatIdentityPill\(/g)).toHaveLength(2);
-    expect(ordinary).toContain('this.chatContextStripBar(');
+    expect(ordinary).not.toContain('this.chatContextStripBar(');
+    expect(chat).toContain("this.chatContextStripBar()");
     expect(ordinary).not.toContain('this.chat.title');
     expect(ordinary).not.toContain('this.options.agentName()');
     expect(ordinary).not.toContain('this.agentPickerButton()');

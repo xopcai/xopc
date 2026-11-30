@@ -10,7 +10,14 @@ import { TaskRunRepository } from './task-run-repository.js';
 import { getPersonalAgentByConversation, isPersonalConversation, resolvePersonalOwnerId } from '../personal-agent/repository.js';
 import { hasCoveringOneShotFollowUp } from '../personal-agent/proactivity/one-shot-follow-up.js';
 import { personalRequestForTask } from '../personal-agent/request-repository.js';
-import { TASK_MAIN_UPDATE_MAX_ATTEMPTS, TaskMainUpdateExhaustedError, taskMainUpdateRetryDelay } from './task-main-update-retry.js';
+import {
+  isTaskMainUpdateNonRetryableError,
+  isTaskMainUpdateRateLimitError,
+  TASK_MAIN_UPDATE_MAX_ATTEMPTS,
+  TASK_MAIN_UPDATE_NON_RATE_LIMIT_MAX_ATTEMPTS,
+  TaskMainUpdateExhaustedError,
+  taskMainUpdateRetryDelay,
+} from './task-main-update-retry.js';
 
 const log = createLogger('TaskMainUpdateDelivery');
 
@@ -27,6 +34,14 @@ export class TaskMainUpdateDelivery {
       const connected = personalRequestForTask(entry.taskId);
       const personal = isPersonalConversation(conversationId);
       const delayNotice = isTaskDelayNotice(entry);
+      const runs = new TaskRunRepository();
+      if (delayNotice && !this.#entries.hasSubmittedMainUpdate(entry.id)
+        && !isCurrentTaskDelayNotice(entry, conversationId)) {
+        this.#entries.decideMainUpdate(entry.id, 'silent', 'The saved preference or current task state suppresses this delay notice');
+        this.#entries.markMainUpdateDelivered(entry.id);
+        delivered += 1;
+        continue;
+      }
       if ((personal && (entry.kind === 'ack' || entry.kind === 'progress')
         || (!personal && entry.kind === 'ack' && getTaskNotificationPreference(entry.taskId, conversationId) === 'final_only'))
         && !this.#entries.hasSubmittedMainUpdate(entry.id)
@@ -44,7 +59,7 @@ export class TaskMainUpdateDelivery {
       if (connected && connected.state !== 'cancelled' && entry.kind === 'failure'
         && entry.authorId === 'task-run' && entry.taskRunId
         && !this.#entries.hasSubmittedMainUpdate(entry.id)) {
-        const receipt = new TaskRunRepository().getReceipt(entry.taskRunId);
+        const receipt = runs.getReceipt(entry.taskRunId);
         if (receipt && !receipt.needsUser) {
           this.#entries.decideMainUpdate(entry.id, 'silent', 'Personal request delivery owns this failed run');
           this.#entries.markMainUpdateDelivered(entry.id);
@@ -52,13 +67,13 @@ export class TaskMainUpdateDelivery {
         }
       }
       const allocation = new TaskAllocationRepository().get(entry.taskId);
-      const run = new TaskRunRepository().getLatestRoot(entry.taskId);
+      const run = runs.getLatestRoot(entry.taskId);
       // An old router failure is obsolete after confirmed allocation and execution admission.
       if (personal && entry.kind === 'failure'
         && entry.authorKind === 'system' && entry.authorId === 'task-router'
         && allocation?.status === 'assigned' && allocation.updated_at >= entry.createdAt
         && run && ['queued', 'running', 'succeeded'].includes(run.status)
-        && !new TaskRunRepository().listActiveWaits(entry.taskId).length
+        && !runs.listActiveWaits(entry.taskId).length
         && !this.#entries.hasSubmittedMainUpdate(entry.id)) {
         this.#entries.decideMainUpdate(entry.id, 'silent', 'Internal allocation failure recovered');
         this.#entries.markMainUpdateDelivered(entry.id);
@@ -68,10 +83,44 @@ export class TaskMainUpdateDelivery {
       const results = new TaskResultDeliveryRepository();
       if (personal && entry.kind === 'failure' && entry.authorId === 'task-run' && entry.taskRunId
         && results.hasForRun(entry.taskRunId) && !this.#entries.hasSubmittedMainUpdate(entry.id)) {
-        const receipt = new TaskRunRepository().getReceipt(entry.taskRunId);
+        const receipt = runs.getReceipt(entry.taskRunId);
         if (!receipt?.needsUser) {
           this.#entries.decideMainUpdate(entry.id, 'silent', 'Task result delivery owns this failed run');
           this.#entries.markMainUpdateDelivered(entry.id);
+          continue;
+        }
+      }
+      if (entry.kind === 'failure' && !this.#entries.hasSubmittedMainUpdate(entry.id)) {
+        const entryRun = entry.taskRunId ? runs.get(entry.taskRunId) : undefined;
+        const suppressedReason = entryRun?.status === 'waiting' && entryRun.policySnapshot?.continuation
+          ? 'Task failure is queued for automatic continuation'
+          : entry.taskRunId && run && run.id !== entry.taskRunId && ['queued', 'running', 'verifying', 'succeeded'].includes(run.status)
+            ? 'A newer task run superseded this failure'
+            : this.#entries.hasNewerTerminalMainUpdate(entry.taskId, entry.sequence)
+              ? 'A newer task outcome superseded this failure'
+              : this.#entries.hasUnansweredNotifiedFailure(entry.taskId, entry.sequence, conversationId)
+                ? 'A prior failure for this task was already reported without new owner direction'
+                : undefined;
+        if (suppressedReason) {
+          this.#entries.decideMainUpdate(entry.id, 'silent', suppressedReason);
+          this.#entries.markMainUpdateDelivered(entry.id);
+          delivered += 1;
+          continue;
+        }
+      }
+      if (entry.kind === 'question' && entry.taskRunId) {
+        const questionRun = runs.get(entry.taskRunId);
+        // Wait for the worker turn to finish settling and release its lease before prompting the main chat.
+        if (questionRun && questionRun.leaseOwner && ['queued', 'running', 'verifying', 'waiting'].includes(questionRun.status)) {
+          this.#entries.deferMainUpdate(entry.id);
+          continue;
+        }
+        if (!this.#entries.hasSubmittedMainUpdate(entry.id)
+          && questionRun && ['succeeded', 'failed', 'cancelled'].includes(questionRun.status)
+          && !runs.listActiveWaits(entry.taskId).some(wait => wait.condition.collaborationEntryId === entry.id)) {
+          this.#entries.decideMainUpdate(entry.id, 'silent', 'Task run finished before question was delivered');
+          this.#entries.markMainUpdateDelivered(entry.id);
+          delivered += 1;
           continue;
         }
       }
@@ -162,7 +211,12 @@ export class TaskMainUpdateDelivery {
         }
       } catch (error) {
         const failures = failureCount + 1;
-        const terminal = error instanceof TaskMainUpdateExhaustedError || failures >= TASK_MAIN_UPDATE_MAX_ATTEMPTS;
+        const maxAttempts = isTaskMainUpdateRateLimitError(error)
+          ? TASK_MAIN_UPDATE_MAX_ATTEMPTS
+          : TASK_MAIN_UPDATE_NON_RATE_LIMIT_MAX_ATTEMPTS;
+        const terminal = error instanceof TaskMainUpdateExhaustedError
+          || isTaskMainUpdateNonRetryableError(error)
+          || failures >= maxAttempts;
         const retryDelayMs = terminal ? 0 : taskMainUpdateRetryDelay(error, failures);
         this.#entries.failMainUpdate(entry.id, error instanceof Error ? error.message : String(error), retryDelayMs, terminal);
         log.warn({ err: error, conversationId, taskId: entry.taskId, entryId: entry.id, failures, terminal, retryDelayMs },

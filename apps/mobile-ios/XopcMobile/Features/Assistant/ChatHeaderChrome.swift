@@ -43,6 +43,7 @@ struct ChatHeaderIdentityInput: Sendable {
 
 struct ChatHeaderIdentityModel: Equatable, Sendable {
     let primaryText: String
+    let secondaryText: String?
     let modelName: String?
     let accessibilitySummary: String
 }
@@ -165,7 +166,15 @@ enum ChatHeaderPresentation {
     static func headerIdentity(_ input: ChatHeaderIdentityInput) -> ChatHeaderIdentityModel {
         let isZh = input.locale.language.languageCode?.identifier == "zh"
         let shortModel = shortModelName(input.modelParts?.name)
-        let primaryText = shortModel ?? (isZh ? "默认模型" : "Default model")
+        let modelDisplay: String = if let shortModel {
+            if let suffix = input.modelParts?.suffix?.trimmingCharacters(in: .whitespacesAndNewlines), !suffix.isEmpty {
+                "\(shortModel) \(suffix)"
+            } else {
+                shortModel
+            }
+        } else {
+            isZh ? "默认模型" : "Default model"
+        }
         let trimmedTitle = input.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasConversationTitle = !input.isDraft && !trimmedTitle.isEmpty
         let trimmedAgent = input.agentName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -173,16 +182,28 @@ enum ChatHeaderPresentation {
         let normalizedDefaultRaw = input.defaultAgentID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         let normalizedDefault = normalizedDefaultRaw.isEmpty ? "main" : normalizedDefaultRaw
         let isDefaultAgent = normalizedAgent.isEmpty || normalizedAgent == normalizedDefault
-        let accessibilitySummary = [
-            primaryText,
-            hasConversationTitle ? trimmedTitle : nil,
-            (!isDefaultAgent && !trimmedAgent.isEmpty) ? trimmedAgent : nil
-        ]
-        .compactMap(\.self)
-        .joined(separator: "，")
+
+        let primaryText: String = if hasConversationTitle {
+            trimmedTitle
+        } else if !isDefaultAgent, !trimmedAgent.isEmpty {
+            trimmedAgent
+        } else {
+            isZh ? "新对话" : "New chat"
+        }
+
+        let secondaryText: String = if !isDefaultAgent, !trimmedAgent.isEmpty, primaryText != trimmedAgent {
+            "\(trimmedAgent) · \(modelDisplay)"
+        } else {
+            modelDisplay
+        }
+
+        let accessibilitySummary = [primaryText, secondaryText]
+            .filter { !$0.isEmpty }
+            .joined(separator: "，")
 
         return ChatHeaderIdentityModel(
             primaryText: primaryText,
+            secondaryText: secondaryText,
             modelName: shortModel,
             accessibilitySummary: accessibilitySummary
         )
@@ -290,24 +311,33 @@ struct ChatHeaderIdentityButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            VStack(spacing: 1) {
                 Text(verbatim: identity.primaryText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(mobileTheme.foreground)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(mobileTheme.secondary.opacity(0.75))
-                    .fixedSize()
-                    .accessibilityHidden(true)
+                if let secondaryText = identity.secondaryText, !secondaryText.isEmpty {
+                    HStack(spacing: 4) {
+                        Text(verbatim: secondaryText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(mobileTheme.secondary)
+                            .fixedSize()
+                            .accessibilityHidden(true)
+                    }
+                }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
             .frame(minHeight: 44)
-            .contentShape(Capsule())
+            .contentShape(.rect(cornerRadius: mobileTheme.corner(12)))
         }
-        .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.card))
+        .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(12), restingBackground: .clear))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: identity.accessibilitySummary))
         .accessibilityIdentifier("chat-header-identity")
@@ -320,58 +350,79 @@ struct ChatContextStripButton: View {
 
     @Environment(\.mobileTheme) private var mobileTheme
 
+    private var chipBackground: Color {
+        if model.needsAttention {
+            return mobileTheme.attention
+        }
+        if model.isTaskActive {
+            return mobileTheme.accentSoft
+        }
+        return mobileTheme.panel
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: model.icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .accessibilityHidden(true)
+                if model.needsAttention || model.isTaskActive {
+                    Circle()
+                        .fill(model.needsAttention ? mobileTheme.onAttention : mobileTheme.action)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: model.icon)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityHidden(true)
+                }
+                if let taskText = model.taskText {
+                    Text(verbatim: taskText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(
+                            model.needsAttention ? mobileTheme.onAttention
+                                : model.isTaskActive ? mobileTheme.actionFg : mobileTheme.foreground
+                        )
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
                 if let projectTitle = model.projectTitle {
+                    if model.taskText != nil {
+                        Text(verbatim: "·")
+                            .font(.caption)
+                            .foregroundStyle(model.needsAttention ? mobileTheme.onAttention : mobileTheme.secondary)
+                            .accessibilityHidden(true)
+                    }
                     Text(verbatim: projectTitle)
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(mobileTheme.foreground)
+                        .foregroundStyle(model.needsAttention ? mobileTheme.onAttention : mobileTheme.foreground)
                         .lineLimit(1)
                         .layoutPriority(model.taskText == nil ? 1 : 0.6)
                 }
-                if let taskText = model.taskText {
-                    if model.projectTitle != nil {
-                        Text(verbatim: "·")
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.secondary.opacity(0.65))
-                            .accessibilityHidden(true)
-                    }
-                    if model.needsAttention || model.isTaskActive {
-                        Circle()
-                            .fill(model.needsAttention ? mobileTheme.onAttention : mobileTheme.action)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                    }
-                    Text(verbatim: taskText)
-                        .font(.caption.weight(model.needsAttention ? .medium : .regular))
-                        .foregroundStyle(model.needsAttention ? mobileTheme.onAttention : mobileTheme.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                } else if let environmentTag = model.environmentTag {
+                if model.taskText == nil, let environmentTag = model.environmentTag {
                     Text(verbatim: "·")
                         .font(.caption)
-                        .foregroundStyle(mobileTheme.secondary.opacity(0.65))
+                        .foregroundStyle(mobileTheme.secondary)
                         .accessibilityHidden(true)
                     Text(verbatim: environmentTag)
                         .font(.caption)
                         .foregroundStyle(mobileTheme.secondary)
                         .lineLimit(1)
                 }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(mobileTheme.secondary.opacity(0.65))
+                Image(systemName: model.taskText != nil ? "chevron.right" : "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(
+                        model.needsAttention ? mobileTheme.onAttention
+                            : model.isTaskActive ? mobileTheme.actionFg : mobileTheme.secondary
+                    )
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 12).padding(.vertical, 5).frame(minHeight: 32).contentShape(Capsule())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .contentShape(Capsule())
         }
         .buttonStyle(MobilePressStyle(
             radius: 16,
-            restingBackground: model.needsAttention ? mobileTheme.attention : mobileTheme.card
+            restingBackground: chipBackground
         ))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: model.accessibilitySummary))
@@ -397,63 +448,51 @@ struct DraftQuickSetupChips: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Button(action: onSelectAgent) {
-                    HStack(spacing: 6) {
-                        ConfiguredAgentAvatar(
-                            configuration: configuration,
-                            agent: agent,
-                            size: 16,
-                            active: false,
-                            resolveUnconfigured: false
-                        )
-                        Text(verbatim: agentName)
-                            .lineLimit(1)
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
+        HStack(spacing: 6) {
+            Button(action: onSelectAgent) {
+                HStack(spacing: 6) {
+                    ConfiguredAgentAvatar(
+                        configuration: configuration,
+                        agent: agent,
+                        size: 16,
+                        active: false,
+                        resolveUnconfigured: false
+                    )
+                    Text(verbatim: agentName)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(16), restingBackground: mobileTheme.card))
-                .accessibilityIdentifier("chat-welcome-agent")
-
-                Button(action: onSelectModel) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(mobileTheme.secondary)
-                            .accessibilityHidden(true)
-                        Text(verbatim: modelLabel ?? (isZh ? "默认模型" : "Default model"))
-                            .lineLimit(1)
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                }
-                .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(16), restingBackground: mobileTheme.card))
-                .accessibilityIdentifier("chat-welcome-model")
-
-                Button(action: onSelectProject) {
-                    HStack(spacing: 5) {
-                        Image(systemName: projectTitle == nil ? "folder.badge.plus" : "folder")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(projectTitle == nil ? mobileTheme.secondary : mobileTheme.action)
-                            .accessibilityHidden(true)
-                        Text(verbatim: projectTitle ?? (isZh ? "关联项目" : "Project"))
-                            .lineLimit(1)
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.foreground)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                }
-                .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(16), restingBackground: mobileTheme.card))
-                .accessibilityIdentifier("chat-welcome-project")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
             }
-            .padding(.horizontal, 4)
+            .buttonStyle(MobilePressStyle(radius: 16, restingBackground: mobileTheme.panel))
+            .accessibilityIdentifier("chat-welcome-agent")
+
+            Button(action: onSelectProject) {
+                HStack(spacing: 5) {
+                    Image(systemName: projectTitle == nil ? "folder.badge.plus" : "folder")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(projectTitle == nil ? mobileTheme.secondary : mobileTheme.actionFg)
+                        .accessibilityHidden(true)
+                    Text(verbatim: projectTitle ?? (isZh ? "关联项目" : "Project"))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityHidden(true)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+            }
+            .buttonStyle(MobilePressStyle(radius: 16, restingBackground: mobileTheme.panel))
+            .accessibilityIdentifier("chat-welcome-project")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-draft-quick-actions")

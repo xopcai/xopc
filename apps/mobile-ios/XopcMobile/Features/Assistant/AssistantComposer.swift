@@ -3,10 +3,46 @@ import ImageIO
 import QuickLook
 import SwiftUI
 
+struct ChatComposerContextDock<Chips: View, Composer: View>: View {
+    let showsCollar: Bool
+    @ViewBuilder let chips: () -> Chips
+    @ViewBuilder let composer: () -> Composer
+
+    @Environment(\.mobileTheme) private var mobileTheme
+
+    var body: some View {
+        if showsCollar {
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        chips()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("chat-context-collar")
+                composer()
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 2)
+            }
+            .background(
+                mobileTheme.input,
+                in: RoundedRectangle(cornerRadius: mobileTheme.corner(26), style: .continuous)
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+        } else {
+            composer()
+        }
+    }
+}
+
 // swiftlint:disable:next type_body_length
 struct AssistantComposer: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
+    var embeddedInDock = false
     var focusAllowed = true
     var connectionReady = true
     var personalName: String?
@@ -105,8 +141,8 @@ struct AssistantComposer: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 4)
+        .padding(.horizontal, embeddedInDock ? 0 : 12)
+        .padding(.top, embeddedInDock ? 0 : 4)
         .onChange(of: focusAllowed) {
             if !focusAllowed {
                 isComposerFocused = false; isActionPanelExpanded = false
@@ -447,10 +483,11 @@ struct AssistantComposer: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("移除引用 \(reference.title)")
                     }
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.actionFg)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(mobileTheme.action.opacity(0.10), in: .capsule)
+                    .background(mobileTheme.accentSoft, in: .capsule)
                 }
             }
         }

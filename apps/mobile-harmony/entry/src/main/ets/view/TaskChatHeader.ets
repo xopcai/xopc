@@ -1,6 +1,8 @@
 import { XOPC_ICON_HEADER, xopcBackIcon, xopcMoreIcon } from '../common/designTokens';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { localizedTaskPhase } from '../common/chatHeaderPresentation';
+import { appSettings } from '../common/settings';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceItem } from '../model/workspace';
 import { layoutState } from '../service/layoutState';
@@ -46,29 +48,54 @@ export struct XopcTaskChatHeader {
     }
   }
 
+  private taskPhaseLabel(): string {
+    return localizedTaskPhase(this.item?.phase, appSettings.effectiveLanguage().startsWith('zh'));
+  }
+
+  private taskPhaseNeedsAttention(): boolean {
+    const lower = (this.item?.phase ?? '').trim().toLowerCase();
+    return lower === 'review' || lower === 'failed' || lower === 'blocked'
+      || lower === 'needsuser' || lower === 'needs_user' || lower === 'waiting_for_user';
+  }
+
+  private taskPhaseActive(): boolean {
+    const lower = (this.item?.phase ?? '').trim().toLowerCase();
+    return lower === 'running' || lower === 'active' || lower === 'in_progress'
+      || lower === 'verifying' || lower === 'queued' || lower === 'allocating';
+  }
+
   build() {
-    Row({ space: 8 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
-      }.id('task-chat-close').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
-        .hitTestBehavior(HitTestMode.Default)
-        .clickEffect(xopcClickEffect())
-        .accessibilityText($r('app.string.back')).onClick((): void => { this.onClose(); })
-      Row() {
-        Text(this.item?.title || $r('app.string.task_detail_title')).fontSize(16).fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.height(44).padding({ left: 14, right: 14 }).borderRadius(22).backgroundColor(this.colors.chat.card)
-        .alignItems(VerticalAlign.Center).layoutWeight(1)
-      this.readAloudAction()
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
-      }.id('task-chat-menu').width(44).height(44).padding(0).backgroundColor(this.colors.chat.card)
-        .hitTestBehavior(HitTestMode.Default)
-        .clickEffect(xopcClickEffect())
-        .accessibilityText($r('app.string.more')).bindMenu(this.taskMenu)
-    }.id('task-chat-header').width('100%').height(this.topInset + 64).padding({ left: 12, right: 12, top: this.topInset })
-      .backgroundColor(Color.Transparent)
-      .hitTestBehavior(HitTestMode.None)
+    Column() {
+      Row({ space: 8 }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+        }.id('task-chat-close').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          .hitTestBehavior(HitTestMode.Default)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.back')).onClick((): void => { this.onClose(); })
+        Column({ space: 1 }) {
+          Text(this.item?.title || $r('app.string.task_detail_title')).fontSize(15).fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.taskPhaseLabel()) {
+            Text(this.taskPhaseLabel()).fontSize(12).fontWeight(FontWeight.Medium)
+              .fontColor(this.taskPhaseNeedsAttention() ? this.colors.attentionForeground
+                : this.taskPhaseActive() ? this.colors.chat.action : this.colors.secondary)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.padding({ left: 6, right: 6 }).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
+          .constraintSize({ minHeight: 44 }).layoutWeight(1)
+        this.readAloudAction()
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+        }.id('task-chat-menu').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          .hitTestBehavior(HitTestMode.Default)
+          .clickEffect(xopcClickEffect())
+          .accessibilityText($r('app.string.more')).bindMenu(this.taskMenu)
+      }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12, top: 4, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+      Column().width('100%').height(0.5).backgroundColor(this.colors.border).accessibilityLevel('no')
+    }.id('task-chat-header').width('100%').padding({ top: this.topInset })
+      .backgroundColor(this.colors.chat.canvas)
       .onVisibleAreaChange([0, 0.1], (visible: boolean, ratio: number): void => {
         const returning = !this.headerVisible && visible && ratio > 0;
         this.headerVisible = visible && ratio > 0;

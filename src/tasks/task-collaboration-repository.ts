@@ -194,6 +194,38 @@ export class TaskCollaborationRepository {
       .get(taskId, sequence));
   }
 
+  hasNewerTerminalMainUpdate(taskId: string, sequence: number): boolean {
+    return Boolean(getSqliteDatabase().prepare(`SELECT 1
+      FROM task_collaboration_entries entry
+      JOIN task_main_update_deliveries main ON main.entry_id = entry.entry_id
+      WHERE entry.task_id = ? AND entry.sequence > ?
+        AND entry.kind IN ('result', 'failure') LIMIT 1`)
+      .get(taskId, sequence));
+  }
+
+  /**
+   * True when an earlier failure on this Task was already surfaced (or exhausted retries)
+   * to the originating conversation without any subsequent user/main-agent instruction or answer.
+   */
+  hasUnansweredNotifiedFailure(taskId: string, beforeSequence: number, conversationId: string): boolean {
+    const db = getSqliteDatabase();
+    const prior = db.prepare(`SELECT entry.sequence
+      FROM task_collaboration_entries entry
+      JOIN task_main_update_deliveries main ON main.entry_id = entry.entry_id
+      WHERE entry.task_id = ? AND entry.sequence < ? AND entry.kind = 'failure'
+        AND main.conversation_id = ?
+        AND (main.decision = 'notify' OR main.status = 'failed')
+        AND main.status IN ('delivered', 'failed')
+      ORDER BY entry.sequence DESC LIMIT 1`)
+      .get(taskId, beforeSequence, conversationId) as { sequence: number } | undefined;
+    if (!prior) return false;
+    return !db.prepare(`SELECT 1 FROM task_collaboration_entries
+      WHERE task_id = ? AND sequence > ? AND sequence < ?
+        AND author_kind IN ('user', 'main_agent')
+        AND kind IN ('instruction', 'answer')
+      LIMIT 1`).get(taskId, prior.sequence, beforeSequence);
+  }
+
   hasSubmittedMainUpdate(entryId: string): boolean {
     const clientMessageId = `task-main-update:${entryId}`;
     return Boolean(getSqliteDatabase().prepare(`SELECT 1 FROM session_inputs

@@ -7,6 +7,7 @@ struct GeneratedMobileColorHexPalette: Sendable {
     let grouped: UInt32
     let input: UInt32
     let active: UInt32
+    let border: UInt32
     let foreground: UInt32
     let secondary: UInt32
     let tertiary: UInt32
@@ -59,6 +60,7 @@ enum GeneratedDesignTokens {
                 grouped: 0xF1EAE0,
                 input: 0xE5D9CC,
                 active: 0xE3D4C6,
+                border: 0xDFD5CA,
                 foreground: 0x352E2A,
                 secondary: 0x5F544D,
                 tertiary: 0x63554B,
@@ -79,6 +81,7 @@ enum GeneratedDesignTokens {
                 grouped: 0x251F1B,
                 input: 0x3A3029,
                 active: 0x4E3E34,
+                border: 0x4A3E35,
                 foreground: 0xF3EAE1,
                 secondary: 0xC5B5A8,
                 tertiary: 0xB09F92,
@@ -99,6 +102,7 @@ enum GeneratedDesignTokens {
                 grouped: 0xF0FAF3,
                 input: 0xD4EBDC,
                 active: 0xC8EAD5,
+                border: 0xB8E4C7,
                 foreground: 0x052E16,
                 secondary: 0x166534,
                 tertiary: 0x2D6A4A,
@@ -119,6 +123,7 @@ enum GeneratedDesignTokens {
                 grouped: 0x0C130F,
                 input: 0x1F2B24,
                 active: 0x1A4736,
+                border: 0x1F4230,
                 foreground: 0xD8FBE7,
                 secondary: 0x74E3B4,
                 tertiary: 0x59C598,
@@ -139,6 +144,7 @@ enum GeneratedDesignTokens {
                 grouped: 0xF8F1E7,
                 input: 0xE6DBCA,
                 active: 0xE5D8C5,
+                border: 0xDFD5C7,
                 foreground: 0x141210,
                 secondary: 0x544D42,
                 tertiary: 0x5E5549,
@@ -159,6 +165,7 @@ enum GeneratedDesignTokens {
                 grouped: 0x122121,
                 input: 0x233737,
                 active: 0x335751,
+                border: 0x294040,
                 foreground: 0xFFF9EE,
                 secondary: 0xA6D4C6,
                 tertiary: 0x8EB8AC,
@@ -179,6 +186,7 @@ enum GeneratedDesignTokens {
                 grouped: 0xF7F9FC,
                 input: 0xE0E6EF,
                 active: 0xDCE3EE,
+                border: 0xDCE2EC,
                 foreground: 0x111827,
                 secondary: 0x475569,
                 tertiary: 0x526074,
@@ -199,6 +207,7 @@ enum GeneratedDesignTokens {
                 grouped: 0x171B21,
                 input: 0x242933,
                 active: 0x323B4A,
+                border: 0x323844,
                 foreground: 0xF4F6F8,
                 secondary: 0xB8BEC8,
                 tertiary: 0x9099A8,

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => {
   Object.assign(globalThis, { ObservedV2: (value: unknown) => value, Trace: () => undefined }); return { request: vi.fn(), read: vi.fn() };
@@ -49,5 +50,17 @@ describe('chat context', () => {
     const model = new XopcChatContextViewModel(); await model.load('one'); await model.searchReferences('file', 'a');
     expect(mock.request.mock.calls[2][0]).toBe('/api/files/contexts/session/one');
     expect(mock.request.mock.calls[3][0]).toContain('spaceId=space-one'); expect(model.references[0].relativePath).toBe('docs/a.txt');
+  });
+  it('renders ChatContext with XopcSheetHeader, themed cards, XopcButton actions, and no bare system-blue pills', () => {
+    const source = readFileSync(new URL('../entry/src/main/ets/view/ChatContext.ets', import.meta.url), 'utf8');
+    expect(source).toContain('XopcSheetHeader(');
+    expect(source).toContain('showBack: this.canGoBack()');
+    expect(source).toContain('XopcButton(');
+    expect(source).toContain('XopcErrorState(');
+    expect(source).toContain("sys.symbol.desktop");
+    expect(source).toContain("this.choose('context')");
+    expect(source).not.toMatch(/Button\(\$r\('app\.string\.chat_(?:change_directory|add_reference|use_directory)'\)\)/);
+    expect(source).not.toMatch(/Button\(['"]×['"]\)/);
+    expect(source).not.toMatch(/Button\(['"]↑['"]\)/);
   });
 });

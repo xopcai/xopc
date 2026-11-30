@@ -587,6 +587,7 @@ async function* runProcessDirectStreamingInner(
                 sourceContexts,
                 presentation: input.presentation,
                 requireVisibleReply: input.origin.type === 'endpoint' || (input.origin.type === 'system' && input.origin.source === 'cli'),
+                disableDeepRecall: isTaskUpdate || isInternalResume,
                 gatewayRunStartedMonotonic: input.gatewayRunStartedMonotonic,
                 runId: input.runId,
                 onEvent: (embeddedEvent) => {

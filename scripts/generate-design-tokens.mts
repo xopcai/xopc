@@ -420,6 +420,7 @@ function renderIosTokensSwift(): string {
     '    let grouped: UInt32',
     '    let input: UInt32',
     '    let active: UInt32',
+    '    let border: UInt32',
     '    let foreground: UInt32',
     '    let secondary: UInt32',
     '    let tertiary: UInt32',
@@ -482,6 +483,7 @@ function renderIosTokensSwift(): string {
       lines.push(`                grouped: ${hexToUInt32Literal(p.surface.grouped)},`);
       lines.push(`                input: ${hexToUInt32Literal(p.surface.inset)},`);
       lines.push(`                active: ${hexToUInt32Literal(p.surface.active)},`);
+      lines.push(`                border: ${hexToUInt32Literal(p.edge.default)},`);
       lines.push(`                foreground: ${hexToUInt32Literal(p.text.fg)},`);
       lines.push(`                secondary: ${hexToUInt32Literal(p.text.muted)},`);
       lines.push(`                tertiary: ${hexToUInt32Literal(p.text.subtle)},`);
@@ -509,6 +511,7 @@ function renderIosTokensSwift(): string {
     lines.push(`                grouped: ${hexToUInt32Literal(p.surface.grouped)},`);
     lines.push(`                input: ${hexToUInt32Literal(p.surface.inset)},`);
     lines.push(`                active: ${hexToUInt32Literal(p.surface.active)},`);
+    lines.push(`                border: ${hexToUInt32Literal(p.edge.default)},`);
     lines.push(`                foreground: ${hexToUInt32Literal(p.text.fg)},`);
     lines.push(`                secondary: ${hexToUInt32Literal(p.text.muted)},`);
     lines.push(`                tertiary: ${hexToUInt32Literal(p.text.subtle)},`);
