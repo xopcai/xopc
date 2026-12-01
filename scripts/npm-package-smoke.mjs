@@ -8,15 +8,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 import { collectPublishManifestErrors, PI_RUNTIME_PACKAGES } from './check-publish-manifest.mjs';
+import { packNpmRelease } from './pack-npm-release.mjs';
 
 const exec = promisify(execFile);
-const packageManagerCommand = (name, args) => {
-  if (process.platform !== 'win32') return [name, args];
-  // Launch JS entry points directly: execFile cannot execute Windows .cmd shims.
-  const entry = name === 'pnpm'
-    ? process.env.npm_execpath
-    : join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
-  assert.ok(entry, `Missing ${name} CLI entry point; run this check through pnpm`);
+const npmCommand = args => {
+  if (process.platform !== 'win32') return ['npm', args];
+  // Launch the JS entry point directly: execFile cannot execute Windows .cmd shims.
+  const entry = join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
   return [process.execPath, [entry, ...args]];
 };
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -29,12 +27,12 @@ let gatewayOutput = '';
 try {
   const archive = process.argv[2] ? resolve(process.argv[2]) : join(work, 'xopc.tgz');
   if (!process.argv[2]) {
-    await exec(...packageManagerCommand('pnpm', ['pack', '--out', archive]), { cwd: root, timeout: 120_000, maxBuffer: 1024 * 1024 });
+    packNpmRelease(archive);
   }
   const prefix = join(work, 'install');
   console.log('Installing packed artifact into an empty npm prefix (without the workspace lockfile)...');
   // npm is intentional here: this reproduces end-user global installs, not workspace dependency management.
-  await exec(...packageManagerCommand('npm', ['install', '-g', '--prefix', prefix, archive, '--no-audit', '--no-fund', '--loglevel=error']), {
+  await exec(...npmCommand(['install', '-g', '--prefix', prefix, archive, '--no-audit', '--no-fund', '--loglevel=error']), {
     cwd: work, timeout: 600_000, maxBuffer: 1024 * 1024,
     env: process.env.CI ? { ...process.env, NPM_CONFIG_CACHE: join(work, 'npm-cache') } : process.env,
   });
@@ -46,29 +44,33 @@ try {
   const inspectVersions = `
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const parent = ${JSON.stringify(pathToFileURL(join(packageRoot, 'package.json')).href)};
 const codingParent = import.meta.resolve('@earendil-works/pi-coding-agent', parent);
+async function installedVersion(name, base) {
+  let dir = dirname(fileURLToPath(import.meta.resolve(name, base)));
+  while (true) {
+    try {
+      const installed = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      if (installed.name === name) return installed.version;
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+    const next = dirname(dir);
+    if (next === dir) throw new Error('Could not find installed metadata for ' + name);
+    dir = next;
+  }
+}
 for (const name of ${JSON.stringify(PI_RUNTIME_PACKAGES)}) {
   for (const base of [parent, codingParent]) {
-    let dir = dirname(fileURLToPath(import.meta.resolve(name, base)));
-    while (true) {
-      try {
-        const installed = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
-        if (installed.name === name) {
-          assert.equal(installed.version, ${JSON.stringify(expectedPiVersion)}, name + ' resolved to an incompatible version');
-          break;
-        }
-      } catch (err) {
-        if (err.code !== 'ENOENT') throw err;
-      }
-      const next = dirname(dir);
-      if (next === dir) throw new Error('Could not find installed metadata for ' + name);
-      dir = next;
-    }
+    assert.equal(await installedVersion(name, base), ${JSON.stringify(expectedPiVersion)}, name + ' resolved to an incompatible version');
   }
-}`;
+}
+const { satisfies } = createRequire(parent)('semver');
+assert.ok(satisfies(await installedVersion('minimatch', codingParent), '>=11.0.7'), 'Pi loaded a vulnerable minimatch');
+assert.ok(satisfies(await installedVersion('ws', parent), '>=8.23.0'), 'xopc loaded a vulnerable ws');`;
   await exec(process.execPath, ['--experimental-import-meta-resolve', '--input-type=module', '--eval', inspectVersions], {
     cwd: packageRoot, timeout: 30_000,
   });
