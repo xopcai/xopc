@@ -22,17 +22,33 @@ struct BottomTabEditorSheet: View {
     @State private var errorMessage: String?
     @State private var saving = false
 
-    private var isZh: Bool { locale.language.languageCode?.identifier == "zh" }
-    private var installedSpaces: [SpaceSummary] { spaces.filter { $0.enabled && $0.installationState == "installed" } }
-    private var installedIDs: Set<String> { BottomTabLayoutEditor.installedExtensionIDs(from: spaces) }
+    private var isZh: Bool {
+        locale.language.languageCode?.identifier == "zh"
+    }
+
+    private var installedSpaces: [SpaceSummary] {
+        spaces.filter { $0.enabled && $0.installationState == "installed" }
+    }
+
+    private var installedIDs: Set<String> {
+        BottomTabLayoutEditor.installedExtensionIDs(from: spaces)
+    }
+
     private var resolved: ResolvedMobileTabLayout {
         SpaceScheduleResolver.resolveMobileTabLayout(layout: layout, installedExtensionIDs: installedIDs)
     }
-    private var spaceLabels: [String: String] { Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) }) }
+
+    private var spaceLabels: [String: String] {
+        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
+    }
+
     private var activePinnedEntries: [SpaceMobilePinEntry] {
         layout.mobilePins.sorted { $0.slot < $1.slot }.filter { installedIDs.contains($0.extensionId) }
     }
-    private var hasCustomization: Bool { !layout.mobilePins.isEmpty || !layout.replacedMobileTabs.isEmpty }
+
+    private var hasCustomization: Bool {
+        !layout.mobilePins.isEmpty || !layout.replacedMobileTabs.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -155,7 +171,9 @@ private extension BottomTabEditorSheet {
     }
 
     var contextHintText: String {
-        if let statusBanner { return statusBanner }
+        if let statusBanner {
+            return statusBanner
+        }
         if let selectedTab {
             let name = tabTitle(for: selectedTab)
             if case .pinnedSpace = selectedTab {
@@ -182,7 +200,11 @@ private extension BottomTabEditorSheet {
                 }
             } label: {
                 VStack(spacing: 3) {
-                    slotIcon(for: tab, selected: isSelected).frame(width: 22, height: 20)
+                    BottomTabEditorSlotIcon(
+                        tab: tab, selected: isSelected, label: title,
+                        configuration: configuration, personalAgent: personalAgent
+                    )
+                    .frame(width: 22, height: 20)
                     Text(verbatim: title)
                         .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
                         .lineLimit(1)
@@ -212,7 +234,9 @@ private extension BottomTabEditorSheet {
         } else if case let .pinnedSpace(extID) = tab {
             Button {
                 let next = BottomTabLayoutEditor.unpinSpace(layout: layout, extensionID: extID)
-                if selectedTab == tab { selectedTab = nil }
+                if selectedTab == tab {
+                    selectedTab = nil
+                }
                 pendingPinSpaceID = nil
                 commit(next, summary: isZh ? "已取消固定「\(title)」" : "Unpinned \(title)")
             } label: {
@@ -283,7 +307,7 @@ private extension BottomTabEditorSheet {
         } ?? (isZh ? "当前在侧栏顶部「快捷入口」" : "Available in sidebar quick access")
 
         return HStack(spacing: 12) {
-            Image(systemName: nativeSymbol(nativeTab))
+            Image(systemName: BottomTabLayoutEditor.nativeSymbol(nativeTab))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(mobileTheme.secondary)
                 .frame(width: 28, height: 28)
@@ -323,7 +347,9 @@ private extension BottomTabEditorSheet {
                 VStack(spacing: 0) {
                     ForEach(Array(installedSpaces.enumerated()), id: \.element.id) { idx, space in
                         spaceRow(space)
-                        if idx < installedSpaces.count - 1 { Divider().padding(.leading, 54) }
+                        if idx < installedSpaces.count - 1 {
+                            Divider().padding(.leading, 54)
+                        }
                     }
                 }
                 .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 16))
@@ -364,7 +390,9 @@ private extension BottomTabEditorSheet {
         if isPinned {
             Button(isZh ? "移出" : "Unpin") {
                 let next = BottomTabLayoutEditor.unpinSpace(layout: layout, extensionID: space.extensionId)
-                if selectedTab == .pinnedSpace(space.extensionId) { selectedTab = nil }
+                if selectedTab == .pinnedSpace(space.extensionId) {
+                    selectedTab = nil
+                }
                 pendingPinSpaceID = nil
                 commit(next, summary: isZh ? "已移出「\(space.name)」" : "Unpinned \(space.name)")
             }
@@ -441,51 +469,27 @@ private extension BottomTabEditorSheet {
         Task {
             do {
                 try await onApplyLayout(nextLayout)
-                if let summary { undoLayout = previous; undoMessage = summary }
+                if let summary {
+                    undoLayout = previous; undoMessage = summary
+                }
             } catch { errorMessage = error.localizedDescription }
             saving = false
         }
     }
 
-    @ViewBuilder
-    func slotIcon(for tab: MobileTab, selected: Bool) -> some View {
-        switch tab {
-        case .ada:
-            PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 19, active: selected, working: false)
-        case .conversations:
-            Image(systemName: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right").font(.caption.weight(.semibold))
-        case .workbench:
-            Image(systemName: selected ? "square.grid.2x2.fill" : "square.grid.2x2").font(.caption.weight(.semibold))
-        case .notes:
-            Image(systemName: "note.text").font(.caption.weight(.semibold))
-        case .library:
-            Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc").font(.caption.weight(.semibold))
-        case let .pinnedSpace(spaceID):
-            let badge = BottomTabLayoutEditor.badgeColors(for: spaceID, theme: mobileTheme)
-            let name = spaceLabels[spaceID] ?? spaceID
-            RoundedRectangle(cornerRadius: 6).fill(badge.fill).frame(width: 20, height: 20)
-                .overlay(Text(String((name.isEmpty ? "A" : name).prefix(1))).font(.system(size: 10, weight: .bold)).foregroundStyle(badge.foreground))
-        }
-    }
-
     func tabTitle(for tab: MobileTab) -> String {
-        switch tab {
-        case .ada:
-            let name = personalAgent?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return name.isEmpty ? "Ada" : name
-        case .conversations: BottomTabLayoutEditor.nativeLabel(.conversations, isZh: isZh)
-        case .workbench: BottomTabLayoutEditor.nativeLabel(.workbench, isZh: isZh)
-        case .notes: BottomTabLayoutEditor.nativeLabel(.notes, isZh: isZh)
-        case .library: BottomTabLayoutEditor.nativeLabel(.library, isZh: isZh)
+        let agentName = personalAgent?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return switch tab {
+        case .ada: agentName.isEmpty ? "Ada" : agentName
+        case .conversations: nativeLabel(.conversations)
+        case .workbench: nativeLabel(.workbench)
+        case .notes: nativeLabel(.notes)
+        case .library: nativeLabel(.library)
         case let .pinnedSpace(spaceID): spaceLabels[spaceID] ?? spaceID
         }
     }
 
     func nativeLabel(_ tab: ReplaceableMobileTab) -> String {
         BottomTabLayoutEditor.nativeLabel(tab, isZh: isZh)
-    }
-
-    func nativeSymbol(_ tab: ReplaceableMobileTab) -> String {
-        BottomTabLayoutEditor.nativeSymbol(tab)
     }
 }

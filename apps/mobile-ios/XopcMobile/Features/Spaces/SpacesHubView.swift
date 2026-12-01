@@ -4,6 +4,7 @@ import SwiftUI
 struct SpacesHubView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let configuration: GatewayConfiguration
     let spaces: [SpaceSummary]
@@ -163,7 +164,11 @@ struct SpacesHubView: View {
             pendingRemoveSpace.map { $0.status == "installed" ? "卸载「\($0.name)」" : "删除「\($0.name)」" } ?? "",
             isPresented: Binding(
                 get: { pendingRemoveSpace != nil },
-                set: { if !$0 { pendingRemoveSpace = nil } }
+                set: {
+                    if !$0 {
+                        pendingRemoveSpace = nil
+                    }
+                }
             ),
             titleVisibility: .visible
         ) {
@@ -390,7 +395,7 @@ private extension SpacesHubView {
                 Label(space.status == "installed" ? "卸载应用" : "删除草稿", systemImage: "trash")
             }
         } label: {
-            Image(systemName: "ellipsis")
+            Image(systemName: "ellipsis.circle")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(mobileTheme.secondary)
                 .frame(width: 30, height: 30)
@@ -406,7 +411,7 @@ private extension SpacesHubView {
                 guard case let .second(true, drag) = phase else { return }
                 if draggedSpace?.extensionId != space.extensionId {
                     dragStartFeedback += 1
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.85)) {
                         draggedSpace = space
                     }
                 }
@@ -417,7 +422,9 @@ private extension SpacesHubView {
             }
             .onEnded { phase in
                 if case let .second(true, drag) = phase {
-                    if let drag { updateDragHover(at: drag.location, space: space) }
+                    if let drag {
+                        updateDragHover(at: drag.location, space: space)
+                    }
                     finishCardDrag(for: space)
                 } else {
                     clearDragState()
@@ -556,7 +563,7 @@ private extension SpacesHubView {
                                 .font(.caption)
                                 .foregroundStyle(mobileTheme.secondary)
                                 .lineLimit(2)
-                            if item.installedAppId != nil && item.updateAvailable {
+                            if item.installedAppId != nil, item.updateAvailable {
                                 Text("有新版本 v\(item.latestVersion)")
                                     .font(.caption2)
                                     .foregroundStyle(mobileTheme.action)
@@ -692,21 +699,21 @@ private extension SpacesHubView {
         }
     }
 
-    func statusPresentation(for space: SpaceSummary, isPinned: Bool) -> (label: String, dot: Color, text: Color) {
+    func statusPresentation(for space: SpaceSummary, isPinned: Bool) -> SpaceStatusPresentation {
         if isPinned {
-            return ("已固定底栏", mobileTheme.action, mobileTheme.action)
+            return SpaceStatusPresentation(label: "已固定底栏", dot: mobileTheme.action, text: mobileTheme.action)
         }
         switch space.status {
         case "installed":
-            return ("已就绪", mobileTheme.success, mobileTheme.secondary)
+            return SpaceStatusPresentation(label: "已就绪", dot: mobileTheme.success, text: mobileTheme.secondary)
         case "preview_ready":
-            return ("预览草稿", mobileTheme.warningForeground, mobileTheme.secondary)
+            return SpaceStatusPresentation(label: "预览草稿", dot: mobileTheme.warningForeground, text: mobileTheme.secondary)
         case "failed", "error":
-            return ("待修复", mobileTheme.danger, mobileTheme.danger)
+            return SpaceStatusPresentation(label: "待修复", dot: mobileTheme.danger, text: mobileTheme.danger)
         case "building", "draft":
-            return ("草稿中", mobileTheme.tertiary, mobileTheme.secondary)
+            return SpaceStatusPresentation(label: "草稿中", dot: mobileTheme.tertiary, text: mobileTheme.secondary)
         default:
-            return ("本地可用", mobileTheme.tertiary, mobileTheme.secondary)
+            return SpaceStatusPresentation(label: "本地可用", dot: mobileTheme.tertiary, text: mobileTheme.secondary)
         }
     }
 
@@ -768,7 +775,6 @@ private extension SpacesHubView {
         .padding(.vertical, 11)
         .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(mobileTheme.border, lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
     }
 
     func updateDragHover(at point: CGPoint, space: SpaceSummary) {
@@ -798,8 +804,7 @@ private extension SpacesHubView {
             Task { await applyLayoutWithFeedback(next, toast: "已取消「\(space.name)」的底栏固定") }
             return
         }
-        guard let targetTab else { return }
-        guard let next = BottomTabLayoutEditor.applyDrop(
+        guard let targetTab, let next = BottomTabLayoutEditor.applyDrop(
             layout: layout,
             draggedExtensionID: space.extensionId,
             hoveredTab: targetTab,
@@ -814,7 +819,7 @@ private extension SpacesHubView {
             hoveredTab: targetTab,
             installedExtensionIDs: installedExtensionIDs
         )
-        let toast: String = switch outcome {
+        let toast = switch outcome {
         case .swapPinned:
             "已互换底栏应用位置"
         case let .replacePinned(_, existingID):
@@ -826,7 +831,7 @@ private extension SpacesHubView {
     }
 
     func clearDragState() {
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.85)) {
             draggedSpace = nil
             hoveredTab = nil
             hoveringUnpinZone = false
@@ -887,4 +892,10 @@ private extension SpacesHubView {
             errorMessage = error.localizedDescription
         }
     }
+}
+
+private struct SpaceStatusPresentation {
+    let label: String
+    let dot: Color
+    let text: Color
 }

@@ -21,7 +21,6 @@ struct SpaceUnpinZoneFrameKey: PreferenceKey {
 
 struct SpaceDragDropDock: View {
     @Environment(\.mobileTheme) private var mobileTheme
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
 
     let draggedSpace: SpaceSummary
@@ -150,7 +149,6 @@ struct SpaceDragDropDock: View {
                 .padding(.vertical, 7)
                 .background(callout.tone, in: Capsule())
                 .overlay(Capsule().stroke(mobileTheme.border.opacity(0.6), lineWidth: 0.5))
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.1), radius: 8, y: 3)
 
             HStack(spacing: 4) {
                 ForEach(visibleTabs, id: \.self) { tab in
@@ -160,7 +158,6 @@ struct SpaceDragDropDock: View {
             .padding(6)
             .background(mobileTheme.panel, in: Capsule())
             .overlay(Capsule().stroke(mobileTheme.action.opacity(0.45), lineWidth: 1.25))
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.16), radius: 16, y: 6)
             .frame(maxWidth: 440)
         }
         .padding(.horizontal, 14)
@@ -296,6 +293,5 @@ struct SpaceDragPreviewPill: View {
         .padding(.vertical, 8)
         .background(mobileTheme.panel, in: Capsule())
         .overlay(Capsule().stroke(mobileTheme.action, lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
     }
 }
