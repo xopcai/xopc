@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "scenarios": [
+    {
+      "id": "add-priority",
+      "name": "Add a morning priority",
+      "steps": [
+        { "action": "click", "target": "quick-add-btn" }
+      ]
+    }
+  ]
+}

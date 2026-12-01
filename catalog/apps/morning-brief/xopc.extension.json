@@ -1,0 +1,37 @@
+{
+  "id": "morning-brief",
+  "name": "晨间简报",
+  "description": "今日重点待办、完成进度与快速聚焦，支持手机离线勾选与 Ada 协同写入。",
+  "version": "1.0.0",
+  "kind": "utility",
+  "categories": ["daily"],
+  "tags": ["brief", "todo", "daily", "offline"],
+  "localizations": {
+    "zh-CN": {
+      "displayName": "晨间简报",
+      "description": "今日重点待办、完成进度与快速聚焦，支持手机离线勾选与 Ada 协同写入。"
+    },
+    "en": {
+      "displayName": "Morning Brief",
+      "description": "Daily top priorities, live completion progress, and offline-first quick check-ins synced with Ada."
+    }
+  },
+  "ui": {
+    "main": "ui/index.html",
+    "permissions": ["theme", "storage"],
+    "recommendedMobilePin": true,
+    "collections": [
+      {
+        "name": "priorities",
+        "title": "今日聚焦",
+        "fields": [
+          { "key": "title", "type": "string", "required": true },
+          { "key": "done", "type": "boolean", "default": false },
+          { "key": "date", "type": "date" },
+          { "key": "note", "type": "string" }
+        ]
+      }
+    ]
+  },
+  "engines": { "xopc": ">=0.0.106 <1.0.0" }
+}

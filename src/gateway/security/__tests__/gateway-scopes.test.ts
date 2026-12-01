@@ -109,6 +109,13 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('PATCH', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
     expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
     expect(requiredGatewayScope('POST', '/api/local-apps/app-1/mobile-refine')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/store')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/store')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/store/morning-brief')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/store/install')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/store/install')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/upgrade')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/store')).toBe('workspace.write');
 
     for (const [method, path] of [
       ['GET', '/api/local-apps/app-1'],

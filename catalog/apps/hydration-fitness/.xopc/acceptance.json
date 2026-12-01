@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "scenarios": [
+    {
+      "id": "log-water",
+      "name": "Log 250ml water",
+      "steps": [
+        { "action": "click", "target": "add-water-250" }
+      ]
+    }
+  ]
+}

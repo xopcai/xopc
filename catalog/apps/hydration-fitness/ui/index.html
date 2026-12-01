@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>饮水与运动打卡</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="page">
+    <section class="card">
+      <div class="row">
+        <div>
+          <h1 id="water-total">0 / 2,000 ml</h1>
+          <p class="muted" id="workout-total">今日运动 0 分钟</p>
+        </div>
+        <span class="badge" id="water-pct">0%</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="water-bar"></div></div>
+      <div class="grid-actions">
+        <button id="add-water-250" data-xopc-test-id="add-water-250" type="button" class="btn">+250 ml</button>
+        <button id="add-water-500" data-xopc-test-id="add-water-500" type="button" class="btn btn-soft">+500 ml</button>
+        <button id="add-workout-15" data-xopc-test-id="add-workout-15" type="button" class="btn btn-soft">+15 分运动</button>
+        <button id="add-workout-30" data-xopc-test-id="add-workout-30" type="button" class="btn btn-soft">+30 分运动</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row section-head">
+        <h2>最近 7 天饮水</h2>
+        <span class="muted">目标 2000 ml</span>
+      </div>
+      <div id="week-bars" class="week-bars"></div>
+    </section>
+
+    <section class="card">
+      <div class="row section-head">
+        <h2>今日明细</h2>
+        <span class="muted" id="today-date"></span>
+      </div>
+      <div id="logs" class="list"></div>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
