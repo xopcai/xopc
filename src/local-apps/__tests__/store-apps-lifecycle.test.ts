@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import AdmZip from 'adm-zip';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   closeXopcDatabase,
@@ -79,6 +79,10 @@ describe('store apps packing, extraction, and lifecycle', () => {
   let config: Config;
   let projects: ProjectService;
   let service: LocalAppService;
+  const saveConfig = vi.fn(async (next: Config): Promise<{ saved: boolean; error?: string }> => {
+    config = next;
+    return { saved: true };
+  });
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'xopc-store-apps-test-'));
@@ -96,15 +100,13 @@ describe('store apps packing, extraction, and lifecycle', () => {
     openXopcDatabase({ path: join(root, 'xopc.db') });
 
     config = { extensions: { enabled: [], disabled: [] } } as unknown as Config;
+    saveConfig.mockReset();
     projects = new ProjectService();
     service = new LocalAppService({
       workspaceRoot: join(root, 'workspace'),
       projects,
       getConfig: () => config,
-      saveConfig: async (next) => {
-        config = next;
-        return { saved: true };
-      },
+      saveConfig,
       getExtensionLoader: () => null,
       emit: () => {},
     });
@@ -243,5 +245,37 @@ describe('store apps packing, extraction, and lifecycle', () => {
     const installed = await service.installFromStore({ packageName: 'hydration-fitness', verifiedOnly: true });
     expect(installed.app.installationState).toBe('installed');
     expect(installed.app.activeReleaseId).toBeTruthy();
+  });
+
+  it('reconciles a failed store install before deleting its app record', async () => {
+    createFixtureAppDir(catalogDir, 'morning-brief');
+    saveConfig.mockResolvedValueOnce({ saved: false, error: 'Injected activation failure' });
+
+    await expect(service.installFromStore({ packageName: 'morning-brief' })).rejects.toThrow('Injected activation failure');
+
+    expect(service.list()).toEqual([]);
+    expect(readdirSync(join(root, 'state', 'local-apps', 'pending-releases'))).toEqual([]);
+    await expect(service.recoverPendingReleases()).resolves.toBeUndefined();
+    await expect(service.installFromStore({ packageName: 'morning-brief' })).resolves.toMatchObject({
+      app: { installationState: 'installed' },
+    });
+  });
+
+  it('keeps the app and its marker when a failed store install cannot be reconciled', async () => {
+    createFixtureAppDir(catalogDir, 'morning-brief');
+    saveConfig
+      .mockResolvedValueOnce({ saved: false, error: 'Injected activation failure' })
+      .mockResolvedValueOnce({ saved: false, error: 'Injected recovery failure' });
+
+    await expect(service.installFromStore({ packageName: 'morning-brief' })).rejects.toThrow('Injected activation failure');
+
+    const [app] = service.list();
+    expect(app).toBeDefined();
+    const marker = join(root, 'state', 'local-apps', 'pending-releases', app!.id);
+    expect(existsSync(marker)).toBe(true);
+    expect(existsSync(app!.workspaceRoot)).toBe(true);
+    expect(projects.get(app!.projectId)).not.toBeNull();
+    await service.recoverPendingReleases();
+    expect(existsSync(marker)).toBe(false);
   });
 });
