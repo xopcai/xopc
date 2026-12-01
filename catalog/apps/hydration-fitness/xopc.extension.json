@@ -2,8 +2,9 @@
   "id": "hydration-fitness",
   "name": "饮水与运动打卡",
   "description": "一键记录饮水量与运动时长，实时看今日目标进度与最近 7 天趋势，支持离线打卡。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
+  "branding": { "icon": "assets/icon.png" },
   "categories": ["life"],
   "tags": ["hydration", "fitness", "health", "offline"],
   "localizations": {

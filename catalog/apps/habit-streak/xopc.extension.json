@@ -2,8 +2,9 @@
   "id": "habit-streak",
   "name": "微习惯连续打卡",
   "description": "每日核心微习惯一键离线打卡，实时计算连续天数与本周 7 天热力点。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
+  "branding": { "icon": "assets/icon.png" },
   "categories": ["life"],
   "tags": ["habits", "streak", "daily", "offline"],
   "localizations": {

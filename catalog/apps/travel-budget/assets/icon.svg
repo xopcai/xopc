@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Compass ring -->
+  <circle cx="128" cy="128" r="72" fill="#FFFFFF" fill-opacity="0.96"/>
+  <circle cx="128" cy="128" r="56" stroke="#A7F3D0" stroke-width="5"/>
+  <!-- Compass ticks -->
+  <g stroke="#10B981" stroke-width="5" stroke-linecap="round">
+    <line x1="128" y1="68" x2="128" y2="78"/>
+    <line x1="128" y1="178" x2="128" y2="188"/>
+    <line x1="68" y1="128" x2="78" y2="128"/>
+    <line x1="178" y1="128" x2="188" y2="128"/>
+  </g>
+  <!-- Compass needle -->
+  <path d="M158 98l-16 44-44 16 16-44 44-16Z" fill="#0F766E"/>
+  <path d="M158 98l-16 44-28-28 44-16Z" fill="#10B981"/>
+  <circle cx="128" cy="128" r="9" fill="#FFFFFF"/>
+</svg>

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="50%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Back stacked card -->
+  <rect x="58" y="60" width="140" height="88" rx="18" fill="#FFFFFF" fill-opacity="0.28"/>
+  <!-- Main subscription card -->
+  <rect x="46" y="78" width="164" height="106" rx="22" fill="#FFFFFF" fill-opacity="0.96"/>
+  <rect x="46" y="102" width="164" height="18" fill="#DBEAFE"/>
+  <!-- Card chip & lines -->
+  <rect x="66" y="136" width="32" height="24" rx="6" fill="#60A5FA"/>
+  <rect x="110" y="140" width="52" height="8" rx="4" fill="#93C5FD"/>
+  <rect x="110" y="154" width="34" height="8" rx="4" fill="#BFDBFE"/>
+  <!-- Recurring badge -->
+  <circle cx="188" cy="176" r="28" fill="#4338CA" stroke="#FFFFFF" stroke-width="5"/>
+  <path d="M176 174a13 13 0 0 1 21-8" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M196 161l3 7-7 1" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M200 178a13 13 0 0 1-21 8" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M180 191l-3-7 7-1" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

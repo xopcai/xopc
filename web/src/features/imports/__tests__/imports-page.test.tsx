@@ -113,3 +113,49 @@ it('searches large project inventories without selecting the entire project grou
   await act(async () => buttonStarting('Import 2 items').click());
   expect(importRequest).toHaveBeenCalledWith('/runs', { inventoryId: 'inventory', candidateIds: ['s', 'project-64'], requestId: expect.any(String), retryOf: undefined });
 });
+it('shows already-available native skills and configured MCPs without repeating import guidance', async () => {
+  vi.mocked(importRequest).mockImplementation(async path => {
+    if (path === '/sources') return { sources: [{ id: 'codex', name: 'Codex', detected: true }] };
+    if (path.endsWith('/scan')) {
+      return {
+        ...inventory,
+        source: 'codex',
+        candidates: [],
+        alreadyAvailable: {
+          skills: [{ path: '/Users/joyce/.agents/skills', count: 7 }],
+          connections: ['docs-api', 'github'],
+        },
+      };
+    }
+    return result;
+  });
+  await act(async () => root.render(<MemoryRouter><ImportsPage /></MemoryRouter>));
+  await act(async () => button('Import').click());
+  const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? '';
+  expect(dialogText).toContain('Already available in xopc');
+  expect(dialogText).toContain('7 shared skills');
+  expect(dialogText).toContain('~/.agents/skills');
+  expect(dialogText).toContain('2 MCP connections configured');
+  expect(dialogText).toContain('All detected skills and connections are already available in xopc.');
+});
+it('separates existing skills into a collapsed disclosure so header counts match actionable items', async () => {
+  vi.mocked(importRequest).mockImplementation(async path => {
+    if (path === '/sources') return { sources: [{ id: 'claude-code', name: 'Claude Code', detected: true }] };
+    if (path.endsWith('/scan')) {
+      return {
+        ...inventory,
+        candidates: [
+          inventory.candidates[0],
+          { id: 'old-skill', kind: 'skill', name: 'legacy-report', description: 'Already imported', displayPath: '/skills/legacy-report', scope: 'user', status: 'existing', suggested: false },
+        ],
+      };
+    }
+    return result;
+  });
+  await open();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Skills (1)');
+  expect(checkbox('report').checked).toBe(true);
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('legacy-report');
+  await act(async () => buttonStarting('Already exists or unavailable (1)').click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('legacy-report');
+});

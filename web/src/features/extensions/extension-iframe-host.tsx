@@ -47,6 +47,7 @@ export type ExtensionIframeHostProps = {
   title?: string;
   className?: string;
   fixedHeight?: number;
+  fillHeight?: boolean;
   maxHeight?: number;
   minHeight?: number;
   initialData?: unknown;
@@ -60,6 +61,7 @@ export function ExtensionIframeHost({
   title,
   className,
   fixedHeight,
+  fillHeight = false,
   maxHeight = DEFAULT_MAX,
   minHeight = DEFAULT_MIN,
   initialData,
@@ -209,7 +211,9 @@ export function ExtensionIframeHost({
   const style: CSSProperties =
     fixedHeight !== undefined
       ? { width: '100%', height: fixedHeight, border: 'none' }
-      : { width: '100%', height: dynamicHeight, border: 'none' };
+      : fillHeight
+        ? { width: '100%', height: '100%', border: 'none' }
+        : { width: '100%', height: dynamicHeight, border: 'none' };
 
   const handleConfirmGrant = (resourceScopes?: LocalAppResourceScopes) => {
     const reviewedDigest = reviewGrant?.manifestDigest ?? ui.manifestDigest;

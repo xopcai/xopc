@@ -11,7 +11,7 @@ import { parseSkill } from './compatibility.js';
 import { fileHash, readTree } from './files.js';
 import { canonicalTarget, createImportPlan, targetInventory, targetRevision } from './planner.js';
 import { scanLocal, type ScanInput } from './scanner.js';
-import { ImportError, type ImportAction, type ImportFile, type ImportJob, type ImportJobItem, type ImportScan, type ImportTarget } from './types.js';
+import { ImportError, type ImportAction, type ImportFile, type ImportJob, type ImportJobItem, type ImportScan, type ImportScope, type ImportTarget } from './types.js';
 const log = createLogger('ImportService');
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export interface ImportServiceOptions {
@@ -19,6 +19,8 @@ export interface ImportServiceOptions {
   owner: string;
   validateTarget?: (target: ImportTarget) => void;
   isConnected?: (candidate: ImportScan['candidates'][number], workspaceRoot?: string) => boolean;
+  isNativeSkillDir?: (dir: string, scope: ImportScope, workspaceRoot?: string) => boolean;
+  isMcpConfigured?: (candidate: ImportScan['candidates'][number], workspaceRoot?: string) => boolean;
   reservedNames?: (target: ImportTarget) => string[];
   isWorkspaceTrusted?: (root: string) => boolean;
   refreshSkills?: () => void | Promise<void>;
@@ -31,7 +33,15 @@ export class ImportService {
     this.root = join(canonicalTarget(options.stateDir), 'imports');
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
   }
-  async scan(input: ScanInput): Promise<ImportScan> { return this.storeScan(await scanLocal(input), input.projectRoot); }
+  async scan(input: ScanInput): Promise<ImportScan> {
+    const isNativeSkillDir = this.options.isNativeSkillDir
+      ? (dir: string, scope: ImportScope) => this.options.isNativeSkillDir!(dir, scope, input.projectRoot)
+      : input.isNativeSkillDir;
+    return this.storeScan(await scanLocal({ ...input, isNativeSkillDir }), input.projectRoot);
+  }
+  isMcpConfigured(candidate: ImportScan['candidates'][number], workspaceRoot?: string): boolean {
+    return this.options.isMcpConfigured?.(candidate, workspaceRoot) ?? false;
+  }
   getScan(id: string): ImportScan { return this.repo.get('scan', id); }
   discardUnusedScan(id: string): void {
     this.lock(() => {

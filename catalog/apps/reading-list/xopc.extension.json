@@ -2,8 +2,9 @@
   "id": "reading-list",
   "name": "阅读清单与摘录",
   "description": "收藏文章与书籍，按待读/在读/已读管理进度，随时记下灵感摘录。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
+  "branding": { "icon": "assets/icon.png" },
   "categories": ["productivity"],
   "tags": ["reading", "bookmarks", "notes", "offline"],
   "localizations": {

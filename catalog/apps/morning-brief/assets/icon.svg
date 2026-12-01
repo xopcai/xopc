@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="20" x2="232" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB347"/>
+      <stop offset="55%" stop-color="#FF7E5F"/>
+      <stop offset="100%" stop-color="#F43F5E"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="128" y1="58" x2="128" y2="124" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFBEB"/>
+      <stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Sunrise rays -->
+  <g stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-opacity="0.9">
+    <line x1="128" y1="44" x2="128" y2="58"/>
+    <line x1="78" y1="64" x2="88" y2="74"/>
+    <line x1="178" y1="64" x2="168" y2="74"/>
+  </g>
+  <!-- Rising sun -->
+  <path d="M84 120a44 44 0 0 1 88 0H84Z" fill="url(#sun)"/>
+  <!-- Horizon card with checklist -->
+  <rect x="52" y="120" width="152" height="84" rx="20" fill="#FFFFFF" fill-opacity="0.96"/>
+  <circle cx="80" cy="148" r="10" fill="#FF7E5F"/>
+  <path d="M75.5 148l3 3.2 6.5-6.6" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="102" y="142" width="76" height="12" rx="6" fill="#FDBA74"/>
+  <circle cx="80" cy="178" r="10" stroke="#FDBA74" stroke-width="4"/>
+  <rect x="102" y="172" width="54" height="12" rx="6" fill="#FED7AA"/>
+</svg>

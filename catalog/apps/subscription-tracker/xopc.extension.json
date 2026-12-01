@@ -2,8 +2,9 @@
   "id": "subscription-tracker",
   "name": "订阅与账单管家",
   "description": "汇总月度与年化固定支出，高亮 7 天内即将续费的服务，随时管理停用与恢复。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
+  "branding": { "icon": "assets/icon.png" },
   "categories": ["finance"],
   "tags": ["subscriptions", "bills", "finance", "offline"],
   "localizations": {
