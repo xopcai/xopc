@@ -333,6 +333,33 @@ extension AppState {
             selectedTab = .ada
         }
     }
+
+    func applySpacesLayout(_ nextLayout: SpacesLayout) async throws {
+        let previousLayout = spacesLayout
+        let config = gatewayConfiguration
+        spacesLayout = nextLayout
+        saveCachedSpaces()
+        if !visibleBottomTabs.contains(selectedTab) {
+            selectedTab = .ada
+        }
+        do {
+            let synced = try await GatewayClient(configuration: config).patchSpacesLayout(
+                BottomTabLayoutEditor.patch(for: nextLayout)
+            )
+            guard config == gatewayConfiguration else { return }
+            spacesLayout = synced
+            saveCachedSpaces()
+            if !visibleBottomTabs.contains(selectedTab) {
+                selectedTab = .ada
+            }
+        } catch {
+            if config == gatewayConfiguration {
+                spacesLayout = previousLayout
+                saveCachedSpaces()
+            }
+            throw error
+        }
+    }
 }
 
 extension AppState {

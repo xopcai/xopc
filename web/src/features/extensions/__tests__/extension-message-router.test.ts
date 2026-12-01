@@ -57,4 +57,41 @@ describe('extension iframe identity', () => {
     await Promise.resolve();
     expect(handler).not.toHaveBeenCalled();
   });
+
+  it('persists records in-memory across preview CRUD without touching production APIs', () => {
+    const router = new ExtensionMessageRouter();
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    cleanups.push(() => { router.dispose(); iframe.remove(); });
+    router.registerIframe('draft-app', iframe, ['storage'], 'digest-1', undefined, true, 'preview-session-1');
+
+    const up1 = router.previewRecordsUpsert('draft-app', 'tasks', { recordId: 't1', data: { title: 'Drink water' }, clientMutationId: 'm1' });
+    expect(up1.record.version).toBe(1);
+    expect(up1.deduplicated).toBe(false);
+
+    const dup = router.previewRecordsUpsert('draft-app', 'tasks', { recordId: 't1', data: { title: 'Changed' }, clientMutationId: 'm1' });
+    expect(dup.deduplicated).toBe(true);
+    expect(dup.record.data).toEqual({ title: 'Drink water' });
+
+    router.previewRecordsUpsert('draft-app', 'tasks', { recordId: 't2', data: { title: 'Walk 20m' } });
+
+    const page1 = router.previewRecordsList('draft-app', 'tasks', { limit: 1, offset: 0 });
+    expect(page1.records).toHaveLength(1);
+    expect(page1.total).toBe(2);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.nextOffset).toBe(1);
+
+    const page2 = router.previewRecordsList('draft-app', 'tasks', { limit: 1, offset: 1 });
+    expect(page2.records).toHaveLength(1);
+    expect(page2.hasMore).toBe(false);
+    expect(page2.nextOffset).toBeNull();
+
+    const del = router.previewRecordsDelete('draft-app', 'tasks', 't1', { expectedVersion: 1 });
+    expect(del.record?.deletedAtMs).not.toBeNull();
+    expect(router.previewRecordsList('draft-app', 'tasks').records).toHaveLength(1);
+
+    // Switching preview session starts with an isolated clean slate
+    router.registerIframe('draft-app', iframe, ['storage'], 'digest-2', undefined, true, 'preview-session-2');
+    expect(router.previewRecordsList('draft-app', 'tasks').records).toHaveLength(0);
+  });
 });

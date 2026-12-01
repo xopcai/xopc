@@ -919,4 +919,33 @@ describe('LocalAppService', () => {
     expect(service.layout.getLayout().mobilePins).toEqual([]);
     expect(events).toEqual(expect.arrayContaining(['spaces.layout.updated', 'local_app.deleted']));
   });
+
+  it('rejects inline event handlers during static validation and accepts mobile_viewport checks in recordAcceptance', () => {
+    const created = service.create({ name: 'Mobile Guard', idea: 'Verify mobile acceptance and inline handler checks' });
+    const validation = service.validate(created.id);
+    expect(validation.status).toBe('healthy');
+
+    const recorded = service.recordAcceptance(created.id, {
+      sourceHash: validation.sourceHash!,
+      status: 'passed',
+      interactiveCount: 1,
+      checks: [
+        { id: 'document', status: 'passed', message: 'Preview document loaded' },
+        { id: 'content', status: 'passed', message: 'Visible content rendered' },
+        { id: 'interaction', status: 'passed', message: '1 interactive control(s) are discoverable' },
+        { id: 'criteria', status: 'passed', message: '1 product scenario(s) passed' },
+        { id: 'mobile_viewport', status: 'passed', message: 'Mobile viewport (390px) passed overflow and touch-target checks' },
+      ],
+    });
+    expect(recorded.checks.some((c) => c.id === 'mobile_viewport')).toBe(true);
+
+    writeFileSync(
+      join(created.workspaceRoot, 'ui/index.html'),
+      '<!doctype html><html><head><title>Bad</title></head><body><button type="button" onclick="alert(1)">Bad</button></body></html>',
+      'utf8',
+    );
+    const failed = service.validate(created.id);
+    expect(failed.status).toBe('failed');
+    expect(failed.issues[0]?.message).toContain('Inline event handlers are blocked');
+  });
 });

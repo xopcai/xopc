@@ -14,12 +14,17 @@ export {
   type GatewayScope,
 };
 
+const RETIRED_GATEWAY_SCOPES = new Set(['phone.view', 'phone.control']);
+
 export function parseGatewayScopes(value: string): GatewayScope[] {
   const parsed = JSON.parse(value) as unknown;
-  if (!Array.isArray(parsed) || !parsed.every(isGatewayScope)) {
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every((item) => isGatewayScope(item) || (typeof item === 'string' && RETIRED_GATEWAY_SCOPES.has(item)))
+  ) {
     throw new Error('Stored device scopes are invalid');
   }
-  return [...new Set(parsed)];
+  return [...new Set(parsed.filter(isGatewayScope))];
 }
 
 function methodScope(
@@ -158,6 +163,9 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   }
   if (/^\/api\/local-apps\/[^/]+\/store$/.test(path)) {
     return method === 'DELETE' ? 'workspace.write' : 'gateway.admin';
+  }
+  if (method === 'GET' && /^\/api\/extensions\/[^/]+\/ui-grant$/.test(path)) {
+    return 'workspace.read';
   }
   if (method === 'GET' && /^\/api\/local-apps\/[^/]+\/bundle\/[^/]+$/.test(path)) {
     return 'workspace.read';

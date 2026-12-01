@@ -22,6 +22,7 @@ export interface XopcSpaceBundleStorage {
     relativePath: string,
   ): Promise<XopcSpaceCachedAsset | undefined>;
   listFilePaths?(scope: string, extensionId: string, releaseId: string): Promise<string[]>;
+  removeExtension?(scope: string, extensionId: string): Promise<void>;
   removeScope(scope: string): Promise<void>;
 }
 
@@ -174,6 +175,12 @@ export class XopcSpaceBundleCacheCore {
     return out;
   }
 
+  async removeExtension(scope: string, extensionId: string): Promise<void> {
+    if (this.storage.removeExtension) {
+      await this.storage.removeExtension(scope, extensionId);
+    }
+  }
+
   async removeScope(scope: string): Promise<void> {
     await this.storage.removeScope(scope);
   }
@@ -233,6 +240,17 @@ export class XopcInMemorySpaceBundleStorage implements XopcSpaceBundleStorage {
       paths.push(key);
     });
     return paths;
+  }
+
+  async removeExtension(scope: string, extensionId: string): Promise<void> {
+    const prefix = safeSpaceSegment(scope) + '|' + safeSpaceSegment(extensionId) + '|';
+    const doomed: string[] = [];
+    this.releases.forEach((_v, k): void => {
+      if (k.startsWith(prefix)) doomed.push(k);
+    });
+    for (const key of doomed) {
+      this.releases.delete(key);
+    }
   }
 
   async removeScope(scope: string): Promise<void> {

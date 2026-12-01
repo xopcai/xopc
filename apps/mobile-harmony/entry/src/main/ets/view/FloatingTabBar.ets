@@ -1,3 +1,4 @@
+import { toneForSpaceSeed } from '../common/bottomTabLayoutEditor';
 import {
   CORE_MOBILE_TABS,
   FLOATING_TAB_BAR_HEIGHT_VP,
@@ -26,6 +27,7 @@ export struct XopcFloatingTabBar {
   @Param visibleTabs: XopcMobileTab[] = CORE_MOBILE_TABS;
   @Param spaceLabels: Record<string, string> = {};
   @Event onSelectTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
+  @Event onLongPressTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
 
   private adaLabel(): string {
@@ -109,6 +111,7 @@ export struct XopcFloatingTabBar {
     .accessibilitySelected(this.selectedTab === 'ada')
     .accessibilityText(this.adaAccessibilityLabel())
     .onClick((): void => { this.onSelectTab('ada'); })
+    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.onLongPressTab('ada'); }))
   }
 
   @Builder
@@ -155,6 +158,7 @@ export struct XopcFloatingTabBar {
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(label)
     .onClick((): void => { this.onSelectTab(tab); })
+    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.onLongPressTab(tab); }))
   }
 
   @Builder
@@ -162,9 +166,19 @@ export struct XopcFloatingTabBar {
     Button({ type: ButtonType.Normal }) {
       Column({ space: 1 }) {
         Stack({ alignContent: Alignment.TopEnd }) {
-          SymbolGlyph($r('sys.symbol.wand_and_stars'))
-            .fontSize(18)
-            .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
+          Text(((this.spaceLabels[spaceId] || spaceId).slice(0, 1) || 'A').toUpperCase())
+            .fontSize(10)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.selectedTab === tab
+              ? this.colors.onAccent
+              : this.colors.highlightFg(toneForSpaceSeed(spaceId)))
+            .textAlign(TextAlign.Center)
+            .width(19)
+            .height(19)
+            .borderRadius(6)
+            .backgroundColor(this.selectedTab === tab
+              ? this.colors.accent
+              : this.colors.highlightBg(toneForSpaceSeed(spaceId)))
             .accessibilityLevel('no')
         }.width(26).height(21).alignContent(Alignment.Center)
         Text(this.spaceLabels[spaceId] || spaceId)
@@ -186,6 +200,7 @@ export struct XopcFloatingTabBar {
     .accessibilitySelected(this.selectedTab === tab)
     .accessibilityText(this.spaceLabels[spaceId] || spaceId)
     .onClick((): void => { this.onSelectTab(tab); })
+    .gesture(LongPressGesture({ duration: 350 }).onAction((): void => { this.onLongPressTab(tab); }))
   }
 
   build() {

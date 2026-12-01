@@ -96,7 +96,61 @@ export const LOCAL_APP_RUNTIME_BRIDGE_SCRIPT = `(() => {
   const visible = (element) => {
     const style = getComputedStyle(element);
     const rect = element.getBoundingClientRect();
-    return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0 || rect.width <= 0 || rect.height <= 0) return false;
+    for (let cur = element.parentElement; cur && cur !== document.documentElement; cur = cur.parentElement) {
+      if (cur.hasAttribute('hidden')) return false;
+      const parentStyle = getComputedStyle(cur);
+      if (parentStyle.display === 'none' || parentStyle.visibility === 'hidden' || Number(parentStyle.opacity) === 0) return false;
+    }
+    return true;
+  };
+  const isInertOrDisabled = (element) => {
+    if (element.disabled || element.getAttribute('aria-disabled') === 'true') return true;
+    try { if (element.matches(':disabled')) return true; } catch {}
+    if (element.closest('[inert], [hidden]')) return true;
+    try {
+      const modal = document.querySelector('dialog:modal');
+      if (modal && !modal.contains(element)) return true;
+    } catch {}
+    return false;
+  };
+  const isSemanticallyFocusable = (element) => {
+    if (element.hasAttribute('tabindex')) {
+      const parsed = Number.parseInt(element.getAttribute('tabindex') || '', 10);
+      return Number.isFinite(parsed) && parsed >= 0;
+    }
+    const tag = element.tagName;
+    if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'SUMMARY') return true;
+    if (tag === 'INPUT') return (element.getAttribute('type') || '').toLowerCase() !== 'hidden';
+    if (tag === 'A' || tag === 'AREA') return element.hasAttribute('href');
+    if (element.isContentEditable) return true;
+    const editable = element.getAttribute('contenteditable');
+    return editable === '' || editable === 'true';
+  };
+  const describeControl = (element) => {
+    const info = describeElement(element);
+    const role = element.getAttribute('role');
+    const roleSuffix = role ? ' role="' + role + '"' : '';
+    const textSuffix = info.textPreview ? ' "' + info.textPreview.slice(0, 40) + '"' : '';
+    return ('<' + info.selector + roleSuffix + '>' + textSuffix).slice(0, 140);
+  };
+  const canFrameReceiveProgrammaticFocus = () => {
+    if (!document.body) return false;
+    const probe = document.createElement('button');
+    probe.type = 'button';
+    probe.setAttribute('data-xopc-focus-probe', '1');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.textContent = 'probe';
+    probe.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;';
+    document.body.appendChild(probe);
+    try {
+      probe.focus({ preventScroll: true });
+      return document.activeElement === probe;
+    } catch {
+      return false;
+    } finally {
+      probe.remove();
+    }
   };
   const accessibleName = (element) => {
     const labelledBy = text(element.getAttribute('aria-labelledby'));
@@ -157,22 +211,36 @@ export const LOCAL_APP_RUNTIME_BRIDGE_SCRIPT = `(() => {
     const contentNodes = bodyReady ? Array.from(document.body.querySelectorAll('*')).slice(0, 300) : [];
     const hasVisibleContent = contentNodes.some((element) => visible(element) && (text(element.textContent).trim() || /^(IMG|SVG|CANVAS|VIDEO)$/.test(element.tagName)));
     checks.push({ id: 'content', status: hasVisibleContent ? 'passed' : 'failed', message: hasVisibleContent ? 'Visible content rendered' : 'No visible content was rendered' });
-    const controls = bodyReady ? Array.from(document.body.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [tabindex]')).filter((element) => visible(element) && !element.disabled && element.getAttribute('aria-disabled') !== 'true') : [];
+    const controls = bodyReady
+      ? Array.from(document.body.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [tabindex]:not([tabindex="-1"])'))
+        .filter((element) => !element.hasAttribute('data-xopc-inspect-overlay') && !element.hasAttribute('data-xopc-focus-probe') && visible(element) && !isInertOrDisabled(element))
+      : [];
     const unnamed = controls.filter((element) => !accessibleName(element));
+    const unfocusable = controls.filter((element) => !isSemanticallyFocusable(element));
     let interactionStatus = controls.length ? 'passed' : 'skipped';
     let interactionMessage = controls.length ? controls.length + ' interactive control(s) are discoverable' : 'No interactive controls to exercise';
     if (unnamed.length) {
       interactionStatus = 'failed';
-      interactionMessage = unnamed.length + ' interactive control(s) need an accessible name';
+      interactionMessage = text(unnamed.length + ' interactive control(s) need an accessible name (first: ' + describeControl(unnamed[0]) + ')');
+    } else if (unfocusable.length) {
+      interactionStatus = 'failed';
+      interactionMessage = text(unfocusable.length + ' interactive control(s) are not keyboard-focusable (first: ' + describeControl(unfocusable[0]) + '; use <button type="button"> or add tabindex="0")');
     } else if (controls.length) {
       const previous = document.activeElement;
-      controls[0].focus({ preventScroll: true });
-      if (document.activeElement !== controls[0]) {
-        interactionStatus = 'failed';
-        interactionMessage = 'The first interactive control could not receive focus';
+      const candidate = controls[0];
+      candidate.focus({ preventScroll: true });
+      if (document.activeElement !== candidate) {
+        const activeAfter = document.activeElement instanceof Element ? describeElement(document.activeElement).selector : 'none';
+        if (canFrameReceiveProgrammaticFocus()) {
+          interactionStatus = 'failed';
+          interactionMessage = text('Interactive control ' + describeControl(candidate) + ' could not receive focus (activeElement remained ' + activeAfter + ')');
+        } else {
+          interactionStatus = 'passed';
+          interactionMessage = text(controls.length + ' interactive control(s) are discoverable and keyboard-focusable (runtime focus deferred by frame policy)');
+        }
       }
-      if (previous && typeof previous.focus === 'function') previous.focus({ preventScroll: true });
-      else controls[0].blur();
+      if (previous && previous !== document.body && typeof previous.focus === 'function') previous.focus({ preventScroll: true });
+      else if (document.activeElement === candidate) candidate.blur();
     }
     checks.push({ id: 'interaction', status: interactionStatus, message: interactionMessage });
     const mobileCheckRequested = new URLSearchParams(location.search).get('xopcMobileCheck') === '1' || window.innerWidth <= 430;
@@ -192,7 +260,7 @@ export const LOCAL_APP_RUNTIME_BRIDGE_SCRIPT = `(() => {
         checks.push({
           id: 'mobile_viewport',
           status: 'failed',
-          message: smallControls.length + ' interactive control(s) are smaller than the 36px minimum mobile touch target',
+          message: text(smallControls.length + ' interactive control(s) are smaller than the 36px minimum mobile touch target (first: ' + describeControl(smallControls[0]) + ')'),
         });
       } else {
         checks.push({

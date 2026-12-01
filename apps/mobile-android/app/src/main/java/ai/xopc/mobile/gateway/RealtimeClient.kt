@@ -1022,7 +1022,7 @@ internal class RealtimeClient internal constructor(
                   }
                   "tool.invoke" -> {
                     val request = inner.getJSONObject("payload")
-                    val appReady = request.optString("toolName") == DeviceToolCatalog.appToolName &&
+                    val appReady = request.optString("toolName").startsWith("provider_mobile_app.") &&
                       providerAccepted && isAppForeground()
                     deviceTools?.invoke(request, appReady) { kind, payload -> socket.send(endpointFrame(kind, payload)) }
                   }
@@ -1030,6 +1030,7 @@ internal class RealtimeClient internal constructor(
                     val id = inner.getJSONObject("payload").getString("invocationId")
                     DeviceLocation.cancel(id)
                     DevicePersonalTools.cancel(id)
+                    MobileAppToolBridge.cancel(id)
                   }
                 }
               }

@@ -150,12 +150,13 @@ export async function patchSpacesLayout(patch: SpacesLayoutPatch): Promise<Space
 export async function listSpaceRecords(
   appId: string,
   collection: string,
-  options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number },
+  options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number; offset?: number },
 ): Promise<SpaceRecordsListResponse> {
   const params = new URLSearchParams();
   if (options?.sinceMs !== undefined) params.set('sinceMs', String(options.sinceMs));
   if (options?.includeDeleted) params.set('includeDeleted', '1');
   if (options?.limit !== undefined) params.set('limit', String(options.limit));
+  if (options?.offset !== undefined) params.set('offset', String(options.offset));
   const query = params.toString();
   return fetchJson<SpaceRecordsListResponse>(
     apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/records/${encodeURIComponent(collection)}${query ? `?${query}` : ''}`),

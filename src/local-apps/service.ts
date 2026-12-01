@@ -217,10 +217,14 @@ function validateLocalAppPackage(root: string, extensionId: string): {
   validateLocalAppCapabilityContracts(manifest.ui.capabilities);
   readPreviewFixtures(root);
   const html = readFileSync(join(root, manifest.ui.main), 'utf8');
-  if (/<script\b(?![^>]*\bsrc=)[^>]*>/i.test(html)) {
+  const htmlWithoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
+  if (/<script\b(?![^>]*\bsrc=)[^>]*>/i.test(htmlWithoutComments)) {
     throw new Error('Inline scripts are blocked in local app previews');
   }
-  if (/(?:src|href)\s*=\s*["']https?:\/\//i.test(html)) {
+  if (/<[a-z][a-z0-9-]*\b[^>]*\son[a-z]{2,}\s*=/i.test(htmlWithoutComments)) {
+    throw new Error('Inline event handlers are blocked in local app previews; bind listeners in ui/*.js');
+  }
+  if (/(?:src|href)\s*=\s*["']https?:\/\//i.test(htmlWithoutComments)) {
     throw new Error('Remote scripts, styles, and frames are blocked in Phase 1 local apps');
   }
   const acceptance = readLocalAppAcceptanceConfig(root);
@@ -738,7 +742,7 @@ export class LocalAppService {
     }
     const requiredIds = new Set(['document', 'content', 'interaction']);
     if (validation.acceptanceScenarioCount > 0) requiredIds.add('criteria');
-    const allowedIds = new Set([...requiredIds, 'criteria']);
+    const allowedIds = new Set([...requiredIds, 'criteria', 'mobile_viewport']);
     const allowedStatuses = new Set(['passed', 'failed', 'skipped']);
     if (!Array.isArray(input.checks)
       || input.checks.length < requiredIds.size
@@ -1273,6 +1277,12 @@ export class LocalAppService {
       rmSync(stagingRoot, { recursive: true, force: true });
       rmSync(backupWorkspace, { recursive: true, force: true });
     }
+  }
+
+  patchSpacesLayout(rawPatch: Parameters<SpacesLayoutStore['patchLayout']>[0]) {
+    const updated = this.layout.patchLayout(rawPatch);
+    this.options.emit('spaces.layout.updated', updated);
+    return updated;
   }
 
   async removeStoreApp(

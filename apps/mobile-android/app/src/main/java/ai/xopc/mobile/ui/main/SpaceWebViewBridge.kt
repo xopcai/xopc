@@ -5,8 +5,11 @@ import ai.xopc.mobile.gateway.SpaceApprovalKind
 import ai.xopc.mobile.gateway.SpaceBundleCache
 import ai.xopc.mobile.gateway.SpaceOfflineRecordsStore
 import ai.xopc.mobile.gateway.SpacePendingApproval
+import ai.xopc.mobile.gateway.SpacePickedImage
 import ai.xopc.mobile.gateway.SpaceRecordDTO
 import ai.xopc.mobile.gateway.SpaceSummary
+import ai.xopc.mobile.gateway.SpaceToastNotification
+import ai.xopc.mobile.gateway.SpaceUiGrant
 import ai.xopc.mobile.gateway.SpacesAccess
 import android.annotation.SuppressLint
 import android.content.Context
@@ -60,6 +63,8 @@ internal class SpaceNativeBridge(
   private val onConnectivityChanged: (Boolean, Int) -> Unit,
   private val onRequestApproval: (SpacePendingApproval, (Boolean) -> Unit) -> Unit,
   private val onShareText: (String) -> Unit,
+  private val onShowNotification: (SpaceToastNotification) -> Unit = {},
+  private val onPickImage: (String, (SpacePickedImage?) -> Unit) -> Unit = { _, cb -> cb(null) },
 ) {
   companion object {
     const val JS_INTERFACE_NAME = "XopcAndroidSpaceBridge"
@@ -86,6 +91,7 @@ internal class SpaceNativeBridge(
   private val mainHandler = Handler(Looper.getMainLooper())
   private val prefs = context.applicationContext.getSharedPreferences("xopc_space_storage", Context.MODE_PRIVATE)
   @Volatile var webView: WebView? = null
+  @Volatile private var cachedGrant: SpaceUiGrant? = null
 
   @JavascriptInterface
   fun postMessage(rawPayload: String) {
@@ -93,7 +99,12 @@ internal class SpaceNativeBridge(
     if (payload.optString("source") != "xopc-extension") return
     val type = payload.optString("type")
     if (type == "event") {
-      if (payload.optString("event") == "ui.connect") sendInit()
+      if (payload.optString("event") == "ui.connect") {
+        scope.launch(Dispatchers.IO) {
+          refreshUiGrant()
+          sendInit()
+        }
+      }
       return
     }
     if (type != "request") return
@@ -105,12 +116,25 @@ internal class SpaceNativeBridge(
     }
   }
 
+  private fun effectivePermissions(): JSONArray {
+    val perms = linkedSetOf("theme", "storage")
+    val grant = cachedGrant
+    if (grant != null && grant.granted) {
+      perms.addAll(grant.permissions)
+    }
+    return JSONArray().apply { perms.forEach { put(it) } }
+  }
+
+  private suspend fun refreshUiGrant(): SpaceUiGrant? = runCatching {
+    spacesAccess.fetchUiGrant(profile, space.extensionId).also { cachedGrant = it }
+  }.getOrElse { cachedGrant }
+
   fun sendInit() {
     val initMsg = JSONObject()
       .put("source", "xopc-host")
       .put("type", "init")
       .put("extensionId", space.extensionId)
-      .put("permissions", JSONArray().put("theme").put("storage"))
+      .put("permissions", effectivePermissions())
       .put("locale", if (Locale.getDefault().language == "zh") "zh" else "en")
       .put("theme", themeJson())
       .put("environment", environmentJson())
@@ -278,7 +302,88 @@ internal class SpaceNativeBridge(
           )
           sendSuccess(requestId, JSONObject().put("approved", approved))
         }
-        "ui.notification", "media.pickImage" -> sendSuccess(requestId, JSONObject.NULL)
+        "capability.describe" -> {
+          val capabilityId = params.optString("id").trim()
+          if (capabilityId.isEmpty()) {
+            sendError(requestId, 4002, "capability id is required")
+            return
+          }
+          val grant = refreshUiGrant()
+          if (grant == null || !grant.granted || grant.manifestDigest.isNullOrEmpty() || grant.grantRevision.isNullOrEmpty()) {
+            sendError(requestId, 4001, "Local app capability access has not been granted")
+            return
+          }
+          val capabilities = spacesAccess.fetchCapabilities(profile, space.extensionId, grant.manifestDigest, grant.grantRevision)
+          var matched: JSONObject? = null
+          for (i in 0 until capabilities.length()) {
+            val item = capabilities.optJSONObject(i)
+            if (item?.optString("id") == capabilityId) {
+              matched = item
+              break
+            }
+          }
+          if (matched == null) {
+            sendError(requestId, 4001, "Capability is unavailable for this release")
+            return
+          }
+          sendSuccess(requestId, matched)
+        }
+        "capability.call" -> {
+          val capabilityId = params.optString("id").trim()
+          val callObj = params.optJSONObject("call")
+          if (capabilityId.isEmpty() || callObj == null) {
+            sendError(requestId, 4002, "capability id and call are required")
+            return
+          }
+          val grant = refreshUiGrant()
+          if (grant == null || !grant.granted || grant.manifestDigest.isNullOrEmpty() || grant.grantRevision.isNullOrEmpty()) {
+            sendError(requestId, 4001, "Local app capability access has not been granted")
+            return
+          }
+          val result = spacesAccess.invokeCapability(
+            profile = profile,
+            extensionId = space.extensionId,
+            capabilityId = capabilityId,
+            manifestDigest = grant.manifestDigest,
+            grantRevision = grant.grantRevision,
+            call = callObj,
+          )
+          sendSuccess(requestId, result)
+        }
+        "ui.notification" -> {
+          val title = params.optString("title").trim()
+          if (title.isNotEmpty()) {
+            val type = params.optString("type", "info")
+            val message = params.optString("message").trim().takeIf { it.isNotEmpty() }
+            mainHandler.post {
+              onShowNotification(SpaceToastNotification(type = type, title = title, message = message))
+            }
+          }
+          sendSuccess(requestId, JSONObject.NULL)
+        }
+        "media.pickImage" -> {
+          val source = params.optString("source", "library")
+          val picked = suspendCancellableCoroutine<SpacePickedImage?> { cont ->
+            mainHandler.post {
+              onPickImage(source) { image ->
+                if (cont.isActive) cont.resume(image)
+              }
+            }
+          }
+          if (picked != null) {
+            sendSuccess(
+              requestId,
+              JSONObject()
+                .put("name", picked.name)
+                .put("mimeType", picked.mimeType)
+                .put("size", picked.size)
+                .put("encoding", "base64")
+                .put("content", picked.contentBase64),
+            )
+          } else {
+            sendSuccess(requestId, JSONObject.NULL)
+          }
+        }
         else -> sendError(requestId, 4003, "Unsupported method '$method' on Android bridge")
       }
     } catch (error: Throwable) {
@@ -354,7 +459,16 @@ internal class SpaceNativeBridge(
 
   private fun themeJson(): JSONObject = JSONObject()
     .put("mode", if (isDarkMode) "dark" else "light")
-    .put("tokens", JSONObject())
+    .put(
+      "tokens",
+      JSONObject()
+        .put("canvas", if (isDarkMode) "#111214" else "#F7F7F5")
+        .put("panel", if (isDarkMode) "#1A1C20" else "#FFFFFF")
+        .put("text", if (isDarkMode) "#F4F4F5" else "#18181B")
+        .put("muted", if (isDarkMode) "#A1A1AA" else "#71717A")
+        .put("accent", "#4B63D9")
+        .put("onAccent", "#FFFFFF"),
+    )
 
   private fun environmentJson(): JSONObject = JSONObject()
     .put("platform", "android")
