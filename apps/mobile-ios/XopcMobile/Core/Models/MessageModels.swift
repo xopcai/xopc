@@ -205,8 +205,12 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     }
 
     var isVisibleInTimeline: Bool {
-        if role != "assistant" { return true }
-        if answerConfirmed { return true }
+        if role != "assistant" {
+            return true
+        }
+        if answerConfirmed {
+            return true
+        }
         guard conversationSurface else { return false }
         return !Self.isSilentReplyFragment(text, streaming: isPending)
     }
@@ -214,7 +218,9 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     static func isSilentReplyFragment(_ rawText: String, streaming: Bool) -> Bool {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
-        if trimmed == "NO_REPLY" { return true }
+        if trimmed == "NO_REPLY" {
+            return true
+        }
         return streaming && "NO_REPLY".hasPrefix(trimmed)
     }
 }

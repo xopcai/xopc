@@ -45,7 +45,7 @@ struct SpaceRefineBar: View {
 
             HStack(spacing: 8) {
                 TextField("描述你想调整的布局、字段或提醒…", text: $instruction, axis: .vertical)
-                    .lineLimit(1...3)
+                    .lineLimit(1 ... 3)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: 16))
@@ -76,7 +76,6 @@ struct SpaceRefineBar: View {
         }
         .padding(14)
         .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
         .padding(.horizontal, 12)
     }
 }

@@ -211,7 +211,8 @@ struct DeviceRunSubscriptions: Sendable {
 
     private mutating func publishSessionEvent(_ event: RunStreamEvent, conversationID: String?) {
         if ["session.unread.updated", "run.started", "run.completed", "spaces.layout.updated"].contains(event.name)
-            || event.name.hasPrefix("local_app.") {
+            || event.name.hasPrefix("local_app.")
+        {
             publish(event, to: "sessions", conversationID: nil, globalSessionsOnly: true)
             return
         }

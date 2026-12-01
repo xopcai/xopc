@@ -1152,6 +1152,16 @@ struct AssistantView<Dock: View>: View {
         if let unanchored = cards[""] {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
         }
+        timelineActivity
+        ForEach(state.answeredSecretRequests) { secretRequest in
+            SecretRequestAnsweredRow(request: secretRequest)
+        }
+        handoffOutgoingBanner
+        timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
+    }
+
+    @ViewBuilder
+    private var timelineActivity: some View {
         if showsStagedProgress {
             let executionRunID = state.runProgress.runID ?? state.runID
             let openExecution: (() -> Void)? = if conversation?.isDraft == false, let executionRunID {
@@ -1175,7 +1185,7 @@ struct AssistantView<Dock: View>: View {
         } else if isPersonalConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
                   state.runProgress.runningTool != nil
-                      || !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.isVisibleInTimeline && !$0.text.isEmpty })
+                  || !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.isVisibleInTimeline && !$0.text.isEmpty })
         {
             AssistantActivityView(
                 connected: canSendOnChatConnection,
@@ -1183,11 +1193,6 @@ struct AssistantView<Dock: View>: View {
             )
             .id(state.runID ?? "sending")
         }
-        ForEach(state.answeredSecretRequests) { secretRequest in
-            SecretRequestAnsweredRow(request: secretRequest)
-        }
-        handoffOutgoingBanner
-        timelineBottomMarker(scroller: scroller, viewportHeight: viewportHeight)
     }
 
     @ViewBuilder

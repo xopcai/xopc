@@ -59,14 +59,14 @@ extension GatewayClient {
         let payload: [[String: Any]] = mutations.map { item in
             var dict: [String: Any] = [
                 "clientMutationId": item.clientMutationId,
-                "op": item.op,
+                "op": item.operation,
                 "collection": item.collection,
-                "recordId": item.recordId,
+                "recordId": item.recordId
             ]
             if let expectedVersion = item.expectedVersion {
                 dict["expectedVersion"] = expectedVersion
             }
-            if item.op == "upsert" {
+            if item.operation == "upsert" {
                 if let raw = item.dataJSON?.data(using: .utf8),
                    let parsed = try? JSONSerialization.jsonObject(with: raw)
                 {
