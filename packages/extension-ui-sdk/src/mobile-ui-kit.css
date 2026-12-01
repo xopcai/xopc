@@ -1,0 +1,90 @@
+/* Space Mobile UI Kit — mobile-first, theme-aware baseline for xopc Spaces */
+:root {
+  --xopc-safe-top: 0px;
+  --xopc-safe-bottom: 0px;
+  --xopc-tabbar-inset: 0px;
+  --xopc-space-bg: var(--canvas, #f7f7f5);
+  --xopc-space-card: var(--panel, #ffffff);
+  --xopc-space-fg: var(--text, #18181b);
+  --xopc-space-muted: var(--muted, #71717a);
+  --xopc-space-border: var(--border, rgba(24, 24, 27, 0.1));
+  --xopc-space-accent: var(--accent, #4b63d9);
+  --xopc-space-on-accent: var(--on-accent, #ffffff);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: var(--xopc-space-bg);
+  color: var(--xopc-space-fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+.xopc-page {
+  min-height: 100dvh;
+  padding: calc(16px + var(--xopc-safe-top)) 16px calc(24px + var(--xopc-safe-bottom) + var(--xopc-tabbar-inset));
+  max-width: 820px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.xopc-card {
+  background: var(--xopc-space-card);
+  border: 1px solid var(--xopc-space-border);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.xopc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--xopc-space-accent);
+  color: var(--xopc-space-on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.xopc-btn-secondary {
+  background: transparent;
+  color: var(--xopc-space-fg);
+  border-color: var(--xopc-space-border);
+}
+
+.xopc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+
+.xopc-muted {
+  color: var(--xopc-space-muted);
+  font-size: 0.875rem;
+}
+
+html[data-xopc-connectivity="offline"] [data-requires-online] {
+  opacity: 0.45;
+  pointer-events: none;
+}

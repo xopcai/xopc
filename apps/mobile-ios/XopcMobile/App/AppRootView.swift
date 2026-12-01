@@ -232,6 +232,23 @@ struct AppRootView: View {
                 tabStack(for: .workbench) { workbenchRoot }
                 tabStack(for: .notes) { notesRoot }
                 tabStack(for: .library) { libraryRoot }
+                ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
+                    if case let .pinnedSpace(extensionID) = spaceTab,
+                       let space = appState.space(forExtensionID: extensionID)
+                    {
+                        tabStack(for: spaceTab) {
+                            SpaceContainerView(
+                                space: space,
+                                configuration: appState.gatewayConfiguration,
+                                isPinnedTabRoot: true,
+                                tabBarInset: showBottomTabBar ? 76 + tabBarBottomPadding : 0,
+                                onOpenSidebar: { setSidebar(true) },
+                                onBack: nil,
+                                onOpenHub: { appState.push(.spacesHub, in: spaceTab) }
+                            )
+                        }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -244,6 +261,8 @@ struct AppRootView: View {
                     if showBottomTabBar {
                         FloatingTabBar(
                             configuration: appState.gatewayConfiguration,
+                            tabs: appState.visibleBottomTabs,
+                            spaceLabels: appState.spaceLabels,
                             selectedTab: appState.selectedTab,
                             personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
                             personalUnread: unreadState.adaItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
@@ -270,6 +289,7 @@ struct AppRootView: View {
             guard scenePhase == .active else { return }
             let configuration = appState.gatewayConfiguration
             guard !configuration.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            await appState.refreshSpaces()
             await unreadState.refreshSummary(
                 using: configuration,
                 viewedAda: personalUnreadLoad.viewed,
@@ -641,6 +661,35 @@ struct AppRootView: View {
                 try await appState.startLibraryConversation(configuration: configuration, agentID: defaultAgentID,
                                                             attachment: attachment, origin: origin)
             })
+        case .spacesHub:
+            SpacesHubView(
+                configuration: configuration,
+                spaces: appState.spaces,
+                layout: appState.spacesLayout,
+                onRefresh: { await appState.refreshSpaces() },
+                onOpenSpace: { space in
+                    appState.openSpace(extensionID: space.extensionId)
+                },
+                onUpdateLayout: { nextLayout in
+                    appState.spacesLayout = nextLayout
+                    appState.saveCachedSpaces()
+                }
+            )
+        case let .spaceDetail(extensionID):
+            if let space = appState.space(forExtensionID: extensionID) {
+                SpaceContainerView(
+                    space: space,
+                    configuration: configuration,
+                    isPinnedTabRoot: false,
+                    tabBarInset: 0,
+                    onOpenSidebar: nil,
+                    onBack: { appState.pop(in: tab) },
+                    onOpenHub: { appState.push(.spacesHub, in: tab) }
+                )
+            } else {
+                Text("未找到该空间")
+                    .foregroundStyle(mobileTheme.secondary)
+            }
         case let .taskDetail(taskID), let .notificationTask(taskID):
             TaskConversationView(configuration: configuration, taskID: taskID, opensDetails: true) { nextTaskID in
                 appState.openTaskChat(taskID: nextTaskID, in: tab)
@@ -783,6 +832,14 @@ struct AppRootView: View {
             onNew: {
                 leaveLinkedProject()
                 startNew()
+            },
+            spaces: appState.spaces,
+            activeScheduledSpaceIDs: appState.resolvedMobileTabLayout.activeScheduledSpaceIDs,
+            relocatedCoreTabs: appState.relocatedCoreTabs,
+            onOpenSpace: { space in
+                leaveLinkedProject()
+                setSidebar(false)
+                appState.openSpace(extensionID: space.extensionId)
             }
         )
     }

@@ -1,7 +1,10 @@
 import {
+  CORE_MOBILE_TABS,
   FLOATING_TAB_BAR_HEIGHT_VP,
   FLOATING_TAB_BAR_MARGIN_BOTTOM_VP,
   FLOATING_TAB_BAR_TOP_PADDING_VP,
+  isPinnedSpaceTab,
+  pinnedSpaceIdFromTab,
   XopcMobileTab,
 } from '../common/mobileTabNavigation';
 import { xopcClickEffect } from '../common/motionTokens';
@@ -20,6 +23,8 @@ export struct XopcFloatingTabBar {
   @Param pendingAttention: number = 0;
   @Param recordingAvailable: boolean = false;
   @Param recordingActive: boolean = false;
+  @Param visibleTabs: XopcMobileTab[] = CORE_MOBILE_TABS;
+  @Param spaceLabels: Record<string, string> = {};
   @Event onSelectTab: (tab: XopcMobileTab) => void = (_tab: XopcMobileTab): void => {};
   @Local colors: XopcThemeColors = appThemeColors;
 
@@ -152,16 +157,57 @@ export struct XopcFloatingTabBar {
     .onClick((): void => { this.onSelectTab(tab); })
   }
 
+  @Builder
+  pinnedSpaceTab(tab: XopcMobileTab, spaceId: string) {
+    Button({ type: ButtonType.Normal }) {
+      Column({ space: 1 }) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          SymbolGlyph($r('sys.symbol.wand_and_stars'))
+            .fontSize(18)
+            .fontColor([this.selectedTab === tab ? this.colors.accent : this.colors.secondary])
+            .accessibilityLevel('no')
+        }.width(26).height(21).alignContent(Alignment.Center)
+        Text(this.spaceLabels[spaceId] || spaceId)
+          .fontSize(10)
+          .fontWeight(this.selectedTab === tab ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.selectedTab === tab ? this.colors.accent : this.colors.secondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+    }
+    .id('floating-tab-' + tab)
+    .layoutWeight(1)
+    .constraintSize({ minWidth: 44, minHeight: 44 })
+    .height(46)
+    .padding({ left: 2, right: 2 })
+    .borderRadius(23)
+    .backgroundColor(this.selectedTab === tab ? this.colors.accentSoft : Color.Transparent)
+    .clickEffect(xopcClickEffect())
+    .accessibilitySelected(this.selectedTab === tab)
+    .accessibilityText(this.spaceLabels[spaceId] || spaceId)
+    .onClick((): void => { this.onSelectTab(tab); })
+  }
+
   build() {
     Row() {
       Row({ space: 2 }) {
-        this.adaTab()
-        this.iconTab('conversations', $r('app.string.sessions'), $r('sys.symbol.ellipsis_bubble'),
-          this.conversationsUnread, false, false, this.conversationsActive)
-        this.iconTab('workbench', $r('app.string.workbench'), $r('sys.symbol.square_grid_2x2'),
-          this.pendingAttention, false, true, false)
-        this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), 0, this.recordingAvailable, true, false)
-        this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'), 0, false, true, false)
+        ForEach(this.visibleTabs, (tab: XopcMobileTab): void => {
+          if (tab === 'ada') {
+            this.adaTab()
+          } else if (tab === 'conversations') {
+            this.iconTab('conversations', $r('app.string.sessions'), $r('sys.symbol.ellipsis_bubble'),
+              this.conversationsUnread, false, false, this.conversationsActive)
+          } else if (tab === 'workbench') {
+            this.iconTab('workbench', $r('app.string.workbench'), $r('sys.symbol.square_grid_2x2'),
+              this.pendingAttention, false, true, false)
+          } else if (tab === 'notes') {
+            this.iconTab('notes', $r('app.string.notes'), $r('sys.symbol.doc_text'), 0, this.recordingAvailable, true, false)
+          } else if (tab === 'library') {
+            this.iconTab('library', $r('app.string.library_title'), $r('sys.symbol.doc'), 0, false, true, false)
+          } else if (isPinnedSpaceTab(tab)) {
+            this.pinnedSpaceTab(tab, pinnedSpaceIdFromTab(tab))
+          }
+        }, (tab: XopcMobileTab): string => tab)
       }
       .id('floating-tab-bar')
       .width('100%')

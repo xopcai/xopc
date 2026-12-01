@@ -637,6 +637,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   val generatedMediaAccess = GeneratedMediaAccess(session)
   val modelSettingsAccess = ai.xopc.mobile.gateway.ModelSettingsAccess(session)
   val spaceLibraryAccess = ai.xopc.mobile.gateway.SpaceLibraryAccess(session)
+  val spacesAccess = ai.xopc.mobile.gateway.SpacesAccess(session)
   private var phoneRepositoryGateway: String? = null
   private var cachedPhoneRepository: ai.xopc.mobile.gateway.PhoneRepository? = null
   val phoneRepository: ai.xopc.mobile.gateway.PhoneRepository

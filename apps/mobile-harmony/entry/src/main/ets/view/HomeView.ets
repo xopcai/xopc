@@ -7,7 +7,10 @@ import {
 } from '../common/motionTokens';
 import {
   bottomChromeInsetFor,
+  CORE_MOBILE_TABS,
   isActiveMobileDestination,
+  isPinnedSpaceTab,
+  pinnedSpaceIdFromTab,
   shouldAllowSidebarEdgeSwipe,
   shouldMarkPersonalViewed,
   shouldShowBottomTabBar,
@@ -15,6 +18,16 @@ import {
   XopcMobileTab,
   XopcMobileTabNavState,
 } from '../common/mobileTabNavigation';
+import { resolveMobileTabLayout } from '../common/spaceScheduleResolver';
+import {
+  createEmptySpacesLayout,
+  XopcReplaceableMobileTab,
+  XopcSpacesLayout,
+  XopcSpaceSummary,
+} from '../common/spacesModels';
+import { spacesRepository } from '../repository/spacesRepository';
+import { XopcSpaceContainerView } from './SpaceContainerView';
+import { XopcSpacesHubView } from './SpacesHubView';
 import { XopcCapabilitiesView } from './CapabilitiesView';
 import { XopcCapabilityPanelView } from './CapabilityPanelView';
 import { XopcPersonalAgentRecord, XopcPersonalReadTarget } from '../model/personalAgent';
@@ -24,7 +37,7 @@ import { XopcPersonalAgentOverview } from './PersonalAgentOverview';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
-import { XopcChatSidebar } from './ChatSidebar';
+import { XopcChatSidebar, XopcRelocatedTabEntry } from './ChatSidebar';
 import { XopcFloatingTabBar } from './FloatingTabBar';
 import { XopcEvent } from '../model/realtime';
 import { realtimeClient } from '../service/realtimeClient';
@@ -105,17 +118,26 @@ export struct XopcHomeView {
   private workbenchStack: NavPathStack = new NavPathStack();
   private notesStack: NavPathStack = new NavPathStack();
   private libraryStack: NavPathStack = new NavPathStack();
+  private pinnedSpaceStack: NavPathStack = new NavPathStack();
   @Local selectedTab: XopcMobileTab = 'ada';
   @Local adaDepth: number = 0;
   @Local conversationsDepth: number = 0;
   @Local workbenchDepth: number = 0;
   @Local notesDepth: number = 0;
   @Local libraryDepth: number = 0;
+  @Local pinnedSpaceDepth: number = 0;
   @Local adaTopRoute: string = '';
   @Local conversationsTopRoute: string = '';
   @Local workbenchTopRoute: string = '';
   @Local notesTopRoute: string = '';
   @Local libraryTopRoute: string = '';
+  @Local pinnedSpaceTopRoute: string = '';
+  @Local spaces: XopcSpaceSummary[] = [];
+  @Local spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
+  @Local visibleBottomTabs: XopcMobileTab[] = CORE_MOBILE_TABS.slice();
+  @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = [];
+  @Local activeScheduledSpaceIds: string[] = [];
+  @Local spaceLabels: Record<string, string> = {};
   @Local tabTopEntries: Map<XopcMobileTab, number> = new Map<XopcMobileTab, number>();
   private nextStackEntryId: number = 0;
   @Local adaScrollRevision: number = 0;
@@ -170,6 +192,7 @@ export struct XopcHomeView {
     if (this.selectedTab === 'workbench') return this.workbenchDepth;
     if (this.selectedTab === 'notes') return this.notesDepth;
     if (this.selectedTab === 'library') return this.libraryDepth;
+    if (isPinnedSpaceTab(this.selectedTab)) return this.pinnedSpaceDepth;
     return this.adaDepth;
   }
 
@@ -178,6 +201,7 @@ export struct XopcHomeView {
     if (this.selectedTab === 'workbench') return this.workbenchTopRoute;
     if (this.selectedTab === 'notes') return this.notesTopRoute;
     if (this.selectedTab === 'library') return this.libraryTopRoute;
+    if (isPinnedSpaceTab(this.selectedTab)) return this.pinnedSpaceTopRoute;
     return this.adaTopRoute;
   }
 
@@ -252,6 +276,7 @@ export struct XopcHomeView {
     if (tab === 'workbench') return this.workbenchStack;
     if (tab === 'notes') return this.notesStack;
     if (tab === 'library') return this.libraryStack;
+    if (isPinnedSpaceTab(tab)) return this.pinnedSpaceStack;
     return this.adaStack;
   }
 
@@ -313,6 +338,90 @@ export struct XopcHomeView {
     });
   }
 
+  private attachPinnedSpaceStackInterception(): void {
+    const sync = (to: NavDestinationContext | NavBar): void => {
+      const name = typeof to === 'string' ? '' : to.pathInfo.name;
+      const depth = this.pinnedSpaceStack.size();
+      const routes: XopcMobileRoute[] = [];
+      for (let index = 0; index < depth; index++) {
+        const param = this.pinnedSpaceStack.getParamByIndex(index) as XopcMobileRoute | undefined;
+        if (param) routes.push(param);
+      }
+      if (isPinnedSpaceTab(this.selectedTab)) {
+        this.tabNav.syncStack(this.selectedTab, routes);
+      }
+      this.pinnedSpaceDepth = depth;
+      this.pinnedSpaceTopRoute = depth > 0 ? name : '';
+    };
+    this.pinnedSpaceStack.setInterception({
+      willShow: (_from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar): void => { sync(to); },
+      didShow: (_from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar): void => { sync(to); },
+    });
+  }
+
+  private findSpaceById(id: string): XopcSpaceSummary | undefined {
+    if (!id) return undefined;
+    return this.spaces.find((item: XopcSpaceSummary): boolean => item.extensionId === id || item.id === id);
+  }
+
+  private recomputeSpacesLayout(): void {
+    const installedIds = this.spaces.map((item: XopcSpaceSummary): string => item.extensionId);
+    const resolved = resolveMobileTabLayout(this.spacesLayout, installedIds);
+    this.visibleBottomTabs = resolved.visibleBottomTabs;
+    this.relocatedCoreTabs = resolved.relocatedCoreTabs;
+    this.activeScheduledSpaceIds = resolved.activeScheduledSpaceIds;
+    const labels: Record<string, string> = {};
+    for (const space of this.spaces) {
+      labels[space.extensionId] = space.name || space.extensionId;
+    }
+    this.spaceLabels = labels;
+    const pinnedIds: string[] = [];
+    for (const tab of resolved.visibleBottomTabs) {
+      if (isPinnedSpaceTab(tab)) pinnedIds.push(pinnedSpaceIdFromTab(tab));
+    }
+    this.tabNav.setPinnedSpaceIds(pinnedIds);
+    if (this.tabNav.selectedTab !== this.selectedTab) {
+      this.selectedTab = this.tabNav.selectedTab;
+    }
+  }
+
+  private async refreshSpaces(): Promise<void> {
+    try {
+      const results = await Promise.all([
+        spacesRepository.listSpaces().catch((): XopcSpaceSummary[] => this.spaces),
+        spacesRepository.fetchLayout().catch((): XopcSpacesLayout => this.spacesLayout),
+      ]);
+      if (this.disposed) return;
+      this.spaces = results[0];
+      this.spacesLayout = results[1];
+      this.recomputeSpacesLayout();
+    } catch (_err) {}
+  }
+
+  private relocatedTabEntries(): XopcRelocatedTabEntry[] {
+    return this.relocatedCoreTabs.map((tab: XopcReplaceableMobileTab): XopcRelocatedTabEntry => {
+      if (tab === 'conversations') {
+        return { tab, label: $r('app.string.sessions'), icon: $r('sys.symbol.ellipsis_bubble') };
+      }
+      if (tab === 'workbench') {
+        return { tab, label: $r('app.string.workbench'), icon: $r('sys.symbol.square_grid_2x2') };
+      }
+      if (tab === 'notes') {
+        return { tab, label: $r('app.string.notes'), icon: $r('sys.symbol.doc_text') };
+      }
+      return { tab, label: $r('app.string.library_title'), icon: $r('sys.symbol.doc') };
+    });
+  }
+
+  private openSpace(space: XopcSpaceSummary): void {
+    this.closeSidebar();
+    const res = this.tabNav.openSpace(space.extensionId);
+    this.selectedTab = this.tabNav.selectedTab;
+    if (res.operation === 'push') {
+      this.placeDestination(this.libraryStack, { page: 'space-detail', itemId: space.extensionId });
+    }
+  }
+
   aboutToAppear(): void {
     layoutState.dismissSidebar = (): boolean => this.closeSidebar();
     layoutState.handleBackPress = (): boolean => this.handleBackPress();
@@ -321,6 +430,7 @@ export struct XopcHomeView {
     this.attachStackInterception('workbench', this.workbenchStack);
     this.attachStackInterception('notes', this.notesStack);
     this.attachStackInterception('library', this.libraryStack);
+    this.attachPinnedSpaceStackInterception();
     pushNotifications.restore();
     const captureContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     void this.capture.restore(captureContext).catch((caught: Error): void => {
@@ -349,6 +459,7 @@ export struct XopcHomeView {
     void this.chatRepository.restoreRecent().catch((): void => {});
     void this.chatRepository.refreshRecent().catch((): void => {});
     void this.restoreInitialChat();
+    void this.refreshSpaces();
     this.attentionTimer = setInterval((): void => {
       if (!this.layout.foreground) return;
       void this.attention.refresh();
@@ -385,6 +496,7 @@ export struct XopcHomeView {
     void this.attention.refresh();
     this.refreshPersonalUnread();
     void this.restoreInitialChat();
+    void this.refreshSpaces();
   }
 
   private resetForGatewaySwitch(): void {
@@ -395,6 +507,15 @@ export struct XopcHomeView {
     this.workbenchStack.clear(false);
     this.notesStack.clear(false);
     this.libraryStack.clear(false);
+    this.pinnedSpaceStack.clear(false);
+    this.pinnedSpaceDepth = 0;
+    this.pinnedSpaceTopRoute = '';
+    this.spaces = [];
+    this.spacesLayout = createEmptySpacesLayout();
+    this.visibleBottomTabs = CORE_MOBILE_TABS.slice();
+    this.relocatedCoreTabs = [];
+    this.activeScheduledSpaceIds = [];
+    this.spaceLabels = {};
     this.sidebarOpen = false;
     this.sidebarMounted = false;
     this.sidebarProgress = 0;
@@ -967,6 +1088,36 @@ export struct XopcHomeView {
             if (personal) this.switchToAdaRoot(); else void this.openOrdinaryChat(id);
           } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
+    } else if (page === 'spaces-hub') {
+      NavDestination() {
+        XopcSpacesHubView({
+          spaces: this.spaces,
+          spacesLayout: this.spacesLayout,
+          onBack: (): void => { this.popActiveStack(); },
+          onRefresh: (): void => { void this.refreshSpaces(); },
+          onOpenSpace: (space: XopcSpaceSummary): void => { this.openSpace(space); },
+          onLayoutUpdated: (updated: XopcSpacesLayout): void => {
+            this.spacesLayout = updated;
+            this.recomputeSpacesLayout();
+          },
+        })
+      }.hideTitleBar(true).backgroundColor(this.colors.surface)
+    } else if (page === 'space-detail') {
+      NavDestination() {
+        if (this.findSpaceById((param as XopcMobileRoute).itemId)) {
+          XopcSpaceContainerView({
+            space: this.findSpaceById((param as XopcMobileRoute).itemId)!,
+            isPinnedTabRoot: false,
+            bottomChromeInset: 0,
+            onBack: (): void => { this.popActiveStack(); },
+            onOpenHub: (): void => { this.navigate({ page: 'spaces-hub', itemId: '' }); },
+          })
+        } else {
+          Column() {
+            Text('未找到该空间').fontSize(14).fontColor(this.colors.secondary)
+          }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(this.colors.surface)
+        }
+      }.hideTitleBar(true).backgroundColor(this.colors.surface)
     } else if (page === 'library') {
       NavDestination() {
         XopcSpaceLibraryView({ initialId: (param as XopcMobileRoute).itemId,
@@ -1295,6 +1446,28 @@ export struct XopcHomeView {
       .accessibilityLevel(this.selectedTab === 'library' && !this.sidebarOpen ? 'auto' : 'no-hide-descendants')
   }
 
+  @Builder
+  pinnedSpaceTabStack() {
+    Navigation(this.pinnedSpaceStack) {
+      if (isPinnedSpaceTab(this.selectedTab) && this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab))) {
+        XopcSpaceContainerView({
+          space: this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab))!,
+          isPinnedTabRoot: true,
+          bottomChromeInset: 0,
+          onOpenSidebar: (): void => { this.openSidebar(); },
+          onOpenHub: (): void => { this.navigate({ page: 'spaces-hub', itemId: '' }); },
+        })
+      } else {
+        Column().width('100%').height('100%').backgroundColor(this.colors.surface)
+      }
+    }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
+      .width('100%').height('100%').backgroundColor(this.colors.surface)
+      .visibility(isPinnedSpaceTab(this.selectedTab) ? Visibility.Visible : Visibility.Hidden)
+      .zIndex(isPinnedSpaceTab(this.selectedTab) ? 2 : 0)
+      .hitTestBehavior(isPinnedSpaceTab(this.selectedTab) ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(isPinnedSpaceTab(this.selectedTab) && !this.sidebarOpen ? 'auto' : 'no-hide-descendants')
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column() {
@@ -1304,6 +1477,7 @@ export struct XopcHomeView {
           this.workbenchTabStack()
           this.notesTabStack()
           this.libraryTabStack()
+          this.pinnedSpaceTabStack()
         }.width('100%').layoutWeight(1).clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)
           .parallelGesture(PanGesture({ fingers: 1, direction: PanDirection.Right, distance: CHAT_SIDEBAR_PAN_DISTANCE_VP })
             .tag('root-tab-sidebar-open')
@@ -1334,6 +1508,8 @@ export struct XopcHomeView {
             pendingAttention: this.pendingAttention,
             recordingAvailable: this.recordingAvailable,
             recordingActive: this.capture.phase === 'recording',
+            visibleTabs: this.visibleBottomTabs,
+            spaceLabels: this.spaceLabels,
             onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
           })
         }
@@ -1346,6 +1522,9 @@ export struct XopcHomeView {
             reveal: this.sidebarProgress,
             drawerWidth: this.sidebarWidth,
             interactive: this.sidebarOpen,
+            spaces: this.spaces,
+            activeScheduledSpaceIds: this.activeScheduledSpaceIds,
+            relocatedCoreTabs: this.relocatedTabEntries(),
             onClose: (): void => { this.closeSidebar(); },
             onDismissDrag: (offset: number): void => {
               if (this.sidebarOpen) this.sidebarProgress = 1 - chatSidebarDragProgress(-offset, this.sidebarWidth);
@@ -1357,6 +1536,12 @@ export struct XopcHomeView {
             },
             onNew: (): void => { void this.openOrdinaryChat(); },
             onNavigate: (route: XopcMobileRoute): void => { this.openSidebarRoute(route); },
+            onSelectRelocatedTab: (tab: XopcReplaceableMobileTab): void => {
+              this.closeSidebar();
+              this.selectTab(tab);
+            },
+            onOpenSpace: (space: XopcSpaceSummary): void => { this.openSpace(space); },
+            onOpenSpacesHub: (): void => { this.openSidebarRoute({ page: 'spaces-hub', itemId: '' }); },
           })
         }.width('100%').height(LayoutPolicy.matchParent).zIndex(45)
           .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])

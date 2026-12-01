@@ -60,7 +60,8 @@ export function scaffoldLocalApp(input: {
     type: 'module',
   }, null, 2)}\n`);
   writeText(workspaceRoot, LOCAL_APP_RUNTIME_ENTRY, LOCAL_APP_RUNTIME_SOURCE);
-  writeText(workspaceRoot, 'APP_BRIEF.md', `# ${name}\n\n${idea}\n\n## Product constraints\n\n- Keep the app local to this XOPC installation.\n- Preserve the extension id: \`${extensionId}\`.\n- Phase 1 is UI-only. Use declared UI permissions and explicitly approved host capability bindings only. Data access defaults to none; the user reviews resource scopes in the host.\n- Do not edit the manifest \`main\` field or \`${LOCAL_APP_RUNTIME_ENTRY}\`; xopc owns the trusted runtime entry.\n- Use the bundled extension UI SDK client.storage for app data; browser localStorage/sessionStorage are unavailable in the opaque-origin sandbox.\n- Native form submission is blocked: use type="button" actions and explicit Enter handlers.\n- Keep critical user journeys in \`.xopc/acceptance.json\`. Target only elements marked with \`data-xopc-test-id\`.\n- Run the local-app validation script before asking the user to install an update.\n`);
+  writeText(workspaceRoot, 'APP_BRIEF.md', `# ${name}\n\n${idea}\n\n## Product constraints\n\n- Keep the app local to this XOPC installation.\n- Preserve the extension id: \`${extensionId}\`.\n- Phase 1 is UI-only. Use declared UI permissions and explicitly approved host capability bindings only. Data access defaults to none; the user reviews resource scopes in the host.\n- Do not edit the manifest \`main\` field or \`${LOCAL_APP_RUNTIME_ENTRY}\`; xopc owns the trusted runtime entry.\n- Use the bundled extension UI SDK \`client.records\` for structured data shared with Ada and Automations, or \`client.storage\` for lightweight preferences; browser localStorage/sessionStorage are unavailable in the opaque-origin sandbox.
+- Build mobile-first responsive layouts that fit \`390x844\` without horizontal overflow, honor \`--xopc-safe-top\`, \`--xopc-safe-bottom\`, and \`--xopc-tabbar-inset\`, keep interactive controls >= 44px tall, and mark online-only buttons with \`data-requires-online\`.\n- Native form submission is blocked: use type="button" actions and explicit Enter handlers.\n- Keep critical user journeys in \`.xopc/acceptance.json\`. Target only elements marked with \`data-xopc-test-id\`.\n- Run the local-app validation script before asking the user to install an update.\n`);
   writeText(workspaceRoot, '.xopc/app.json', `${JSON.stringify({
     schemaVersion: 1,
     extensionId,
@@ -113,14 +114,27 @@ ${uiSource.markup}
 </html>
 `);
   writeText(workspaceRoot, 'ui/styles.css', uiSource?.styles ?? `${renderStandaloneBaseCssVars()}
+:root {
+  --xopc-safe-top: 0px;
+  --xopc-safe-bottom: 0px;
+  --xopc-tabbar-inset: 0px;
+}
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; font-family: var(--font-sans); background: var(--canvas); color: var(--text); }
-.app-shell { min-height: 100vh; display: grid; place-items: center; padding: 32px; }
-.hero { width: min(680px, 100%); padding: 40px; border-radius: var(--radius-2xl); background: var(--panel); box-shadow: var(--shadow-surface); }
-h1 { margin: 0 0 12px; font-size: clamp(32px, 6vw, 56px); line-height: 1.05; letter-spacing: -.03em; font-weight: 600; text-wrap: balance; }
-p { color: var(--muted); line-height: 1.7; }
-button { margin-top: 18px; border: 0; border-radius: var(--radius-lg); padding: 11px 18px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+html, body { margin: 0; max-width: 100%; overflow-x: hidden; }
+body {
+  min-height: 100dvh;
+  font-family: var(--font-sans);
+  background: var(--canvas);
+  color: var(--text);
+  padding: calc(16px + var(--xopc-safe-top)) 16px calc(24px + var(--xopc-safe-bottom) + var(--xopc-tabbar-inset));
+}
+.app-shell { min-height: calc(100dvh - 48px); display: grid; place-items: center; }
+.hero { width: min(680px, 100%); padding: clamp(20px, 5vw, 40px); border-radius: var(--radius-2xl); background: var(--panel); box-shadow: var(--shadow-surface); }
+h1 { margin: 0 0 12px; font-size: clamp(24px, 6vw, 44px); line-height: 1.12; letter-spacing: -.03em; font-weight: 600; text-wrap: balance; }
+p { color: var(--muted); line-height: 1.65; }
+button { min-height: 44px; min-width: 44px; margin-top: 16px; border: 0; border-radius: var(--radius-lg); padding: 11px 18px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
 button:hover { background: var(--accent-hover); }
+html[data-xopc-connectivity="offline"] [data-requires-online] { opacity: 0.45; pointer-events: none; }
 .feedback { min-height: 24px; font-size: 14px; }
 `);
   writeText(workspaceRoot, 'ui/app.js', uiSource?.script ?? `const button = document.querySelector('#primary-action');

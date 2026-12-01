@@ -53,6 +53,9 @@ import {
   LOCAL_APP_RUNTIME_SOURCE,
 } from './runtime-entry.js';
 import { readLocalAppPermissions, scaffoldLocalApp } from './scaffold.js';
+import { buildLocalAppBundleManifest } from './bundle-archive.js';
+import { SpacesLayoutStore } from './layout-store.js';
+import { SpaceRecordsStore } from './records-store.js';
 import { LocalAppStore } from './store.js';
 import { LocalAppSnapshotStore } from './snapshot-store.js';
 import { withLocalAppReleaseLock } from './release-lock.js';
@@ -219,6 +222,8 @@ function validateLocalAppPackage(root: string, extensionId: string): {
 }
 
 export class LocalAppService {
+  readonly records = new SpaceRecordsStore();
+  readonly layout = new SpacesLayoutStore();
   readonly previews = new LocalAppPreviewSessions(() => resolveStateDir(),
     (appId, hash) => this.previewSource(appId, hash), (appId, hash) => {
       if (this.validate(appId).sourceHash !== hash) throw new CapabilityError('CONTRACT_CHANGED', 'Draft changed; refresh the preview');
@@ -969,5 +974,17 @@ export class LocalAppService {
     this.refreshExtensions('local-app-uninstall');
     this.options.emit('local_app.uninstalled', { appId: id, projectId: app.projectId });
     return this.get(id)!;
+  }
+
+  findByExtensionId(extensionId: string) {
+    return this.store.findByExtensionId(extensionId);
+  }
+
+  getBundleManifest(appId: string, releaseId: string) {
+    const app = this.store.get(appId);
+    if (!app) throw new CapabilityError('NOT_FOUND', 'Space (local app) not found');
+    const release = this.store.getRelease(app.id, releaseId);
+    if (!release) throw new CapabilityError('NOT_FOUND', 'Space release not found');
+    return buildLocalAppBundleManifest(app, release);
   }
 }

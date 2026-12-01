@@ -211,6 +211,7 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             generatedMediaAccess = gateway.generatedMediaAccess,
             modelSettingsAccess = gateway.modelSettingsAccess,
             spaceLibraryAccess = gateway.spaceLibraryAccess,
+            spacesAccess = gateway.spacesAccess,
             onUseLibraryFile = gateway::useLibraryFile,
             onSpeechChunk = gateway::speechChunk,
             onTranscribeAudio = gateway::transcribeAudio,

@@ -328,6 +328,29 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'local-app-spaces',
+    samplePaths: [
+      '/api/spaces/layout',
+      '/api/local-apps/app-1/bundle/rel-1',
+      '/api/local-apps/app-1/records/expenses',
+      '/api/local-apps/app-1/records/expenses/rec-1',
+      '/api/local-apps/app-1/records/sync',
+      '/api/local-apps/app-1/mobile-refine',
+    ],
+    match: routeTemplates(
+      '/api/spaces/layout',
+      '/api/local-apps/:appId/bundle/:releaseId',
+      '/api/local-apps/:appId/records/sync',
+      '/api/local-apps/:appId/records/:collection',
+      '/api/local-apps/:appId/records/:collection/:recordId',
+      '/api/local-apps/:appId/mobile-refine',
+    ),
+    load: async () => {
+      const { registerLocalAppSpacesRoutes } = await import('./local-app-spaces.js');
+      return { register: registerLocalAppSpacesRoutes };
+    },
+  },
+  {
     id: 'local-app-capabilities',
     samplePaths: [
       '/api/local-app-capabilities/catalog',

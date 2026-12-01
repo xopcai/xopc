@@ -105,6 +105,48 @@ export function createExtensionClient(options?: CreateExtensionClientOptions): E
       },
     },
 
+    records: {
+      async list(collection, options) {
+        return transport.request('records.list', { collection, ...options });
+      },
+      async upsert(collection, input) {
+        return transport.request('records.upsert', { collection, ...input });
+      },
+      async delete(collection, recordId, options) {
+        return transport.request('records.delete', { collection, recordId, ...options });
+      },
+      onChange(collection, handler) {
+        return transport.on(`records.delta.${collection}`, (data) => {
+          if (Array.isArray(data)) handler(data as never);
+        });
+      },
+    },
+
+    connectivity: {
+      async getState() {
+        return transport.request('connectivity.getState');
+      },
+      onChange(handler) {
+        return transport.on('connectivity.changed', (data) => {
+          if (data && typeof data === 'object' && 'state' in data) {
+            handler(data as { state: 'online' | 'offline'; pendingMutations?: number });
+          }
+        });
+      },
+    },
+
+    device: {
+      async haptics(style = 'light') {
+        await transport.request('device.haptics', { style });
+      },
+    },
+
+    media: {
+      async pickImage(options) {
+        return transport.request('media.pickImage', options ?? {});
+      },
+    },
+
     ui: {
       async reviewPermissions() { await transport.request('ui.reviewPermissions'); },
       resize(height: number) {
@@ -112,6 +154,9 @@ export function createExtensionClient(options?: CreateExtensionClientOptions): E
       },
       async showNotification(options) {
         await transport.request('ui.notification', options);
+      },
+      async share(payload) {
+        await transport.request('ui.share', payload);
       },
       async navigate(path: string) {
         await transport.request('ui.navigate', { path });

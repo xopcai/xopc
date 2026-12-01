@@ -1,0 +1,112 @@
+import Foundation
+
+extension GatewayClient {
+    func fetchSpaces() async throws -> [SpaceSummary] {
+        let envelope: SpacesListEnvelope = try await request(path: "/api/local-apps")
+        return envelope.apps
+    }
+
+    func createSpace(name: String, idea: String, description: String? = nil) async throws -> SpaceSummary {
+        struct Body: Encodable {
+            let name: String
+            let idea: String
+            let description: String?
+        }
+        let body = try JSONEncoder().encode(Body(name: name, idea: idea, description: description))
+        let envelope: SpaceDetailEnvelope = try await request(path: "/api/local-apps", method: "POST", body: body)
+        return envelope.app
+    }
+
+    func fetchSpacesLayout() async throws -> SpacesLayout {
+        try await request(path: "/api/spaces/layout")
+    }
+
+    func patchSpacesLayout(_ patch: SpacesLayoutPatch) async throws -> SpacesLayout {
+        let body = try JSONEncoder().encode(patch)
+        return try await request(path: "/api/spaces/layout", method: "PATCH", body: body)
+    }
+
+    func fetchSpaceBundle(appID: String, releaseID: String) async throws -> SpaceBundleManifest {
+        let escapedApp = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let escapedRel = releaseID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? releaseID
+        return try await request(path: "/api/local-apps/\(escapedApp)/bundle/\(escapedRel)")
+    }
+
+    func fetchSpaceRecords(
+        appOrExtensionID: String,
+        collection: String,
+        sinceMs: Int64? = nil
+    ) async throws -> SpaceRecordsListDTO {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let escapedCol = collection.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? collection
+        var queryItems: [URLQueryItem] = []
+        if let sinceMs {
+            queryItems.append(URLQueryItem(name: "sinceMs", value: String(sinceMs)))
+            queryItems.append(URLQueryItem(name: "includeDeleted", value: "1"))
+        }
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/records/\(escapedCol)",
+            queryItems: queryItems
+        )
+    }
+
+    func syncSpaceRecordMutations(
+        appOrExtensionID: String,
+        mutations: [SpaceRecordMutationItem]
+    ) async throws -> SpaceRecordsSyncResponseDTO {
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let payload: [[String: Any]] = mutations.map { item in
+            var dict: [String: Any] = [
+                "clientMutationId": item.clientMutationId,
+                "op": item.op,
+                "collection": item.collection,
+                "recordId": item.recordId,
+            ]
+            if let expectedVersion = item.expectedVersion {
+                dict["expectedVersion"] = expectedVersion
+            }
+            if item.op == "upsert" {
+                if let raw = item.dataJSON?.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: raw)
+                {
+                    dict["data"] = parsed
+                } else {
+                    dict["data"] = [String: Any]()
+                }
+            }
+            return dict
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["mutations": payload])
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/records/sync",
+            method: "POST",
+            body: body
+        )
+    }
+
+    func submitSpaceMobileRefine(
+        appOrExtensionID: String,
+        instruction: String,
+        activePath: String? = nil,
+        recentError: String? = nil
+    ) async throws -> SpaceMobileRefineResponse {
+        struct Body: Encodable {
+            let instruction: String
+            let viewport: String
+            let activePath: String?
+            let recentError: String?
+        }
+        let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
+        let body = try JSONEncoder().encode(Body(
+            instruction: instruction,
+            viewport: "mobile",
+            activePath: activePath,
+            recentError: recentError
+        ))
+        return try await request(
+            path: "/api/local-apps/\(escapedApp)/mobile-refine",
+            method: "POST",
+            body: body
+        )
+    }
+}

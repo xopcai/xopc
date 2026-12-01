@@ -1,6 +1,14 @@
 export { LocalAppService, type LocalAppServiceOptions } from './service.js';
 export { LocalAppStore } from './store.js';
 export {
+  SpaceRecordsStore,
+  SpaceRecordVersionConflictError,
+  readCollectionsFromManifestJson,
+  readCollectionsFromWorkspace,
+} from './records-store.js';
+export { SpacesLayoutStore } from './layout-store.js';
+export { buildLocalAppBundleManifest } from './bundle-archive.js';
+export {
   encodeLocalAppAcceptanceConfig,
   parseLocalAppAcceptanceConfig,
   readLocalAppAcceptanceConfig,

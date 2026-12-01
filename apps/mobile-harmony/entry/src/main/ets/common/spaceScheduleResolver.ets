@@ -1,0 +1,164 @@
+import { CORE_MOBILE_TABS, pinnedSpaceTabId, XopcMobileTab } from './mobileTabNavigation';
+import {
+  XopcReplaceableMobileTab,
+  XopcResolvedMobileTabLayout,
+  XopcSpacesLayout,
+  XopcSpaceVisibilitySchedule,
+} from './spacesModels';
+
+const FALLBACK_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
+  'library',
+  'notes',
+  'workbench',
+  'conversations',
+];
+
+interface ClockSample {
+  weekday: number;
+  minuteOfDay: number;
+}
+
+function weekdayNumberFromShort(shortName: string): number | undefined {
+  if (shortName === 'Sun') return 0;
+  if (shortName === 'Mon') return 1;
+  if (shortName === 'Tue') return 2;
+  if (shortName === 'Wed') return 3;
+  if (shortName === 'Thu') return 4;
+  if (shortName === 'Fri') return 5;
+  if (shortName === 'Sat') return 6;
+  return undefined;
+}
+
+function weekdayAndMinutes(nowMs: number, timezone?: string): ClockSample {
+  if (timezone && timezone.trim().length > 0) {
+    try {
+      const formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone,
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+      const parts = formatter.formatToParts(new Date(nowMs));
+      let weekdayStr = 'Sun';
+      let hour = 0;
+      let minute = 0;
+      for (const part of parts) {
+        if (part.type === 'weekday') weekdayStr = part.value;
+        else if (part.type === 'hour') hour = parseInt(part.value, 10) % 24;
+        else if (part.type === 'minute') minute = parseInt(part.value, 10);
+      }
+      const weekday = weekdayNumberFromShort(weekdayStr) ?? new Date(nowMs).getDay();
+      const sample: ClockSample = { weekday, minuteOfDay: hour * 60 + minute };
+      return sample;
+    } catch (_err) {
+      // Fallback to local clock when Intl timezone is unavailable.
+    }
+  }
+  const date = new Date(nowMs);
+  const localSample: ClockSample = {
+    weekday: date.getDay(),
+    minuteOfDay: date.getHours() * 60 + date.getMinutes(),
+  };
+  return localSample;
+}
+
+export function isSpaceRuleActive(
+  rule: XopcSpaceVisibilitySchedule,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!rule.enabled) return false;
+  const clock = weekdayAndMinutes(nowMs, rule.timezone);
+  if (rule.startMinute <= rule.endMinute) {
+    if (!rule.weekdays.includes(clock.weekday)) return false;
+    return clock.minuteOfDay >= rule.startMinute && clock.minuteOfDay < rule.endMinute;
+  }
+  // Cross-midnight schedule window (e.g., 22:30 -> 01:30).
+  if (clock.minuteOfDay >= rule.startMinute) {
+    return rule.weekdays.includes(clock.weekday);
+  }
+  const previousWeekday = (clock.weekday + 6) % 7;
+  return clock.minuteOfDay < rule.endMinute && rule.weekdays.includes(previousWeekday);
+}
+
+export function activeScheduledSpaces(
+  layout: XopcSpacesLayout,
+  nowMs: number = Date.now(),
+): string[] {
+  const extIds = Object.keys(layout.schedules).sort();
+  const active: string[] = [];
+  for (const extId of extIds) {
+    const rules = layout.schedules[extId] ?? [];
+    if (rules.some((rule: XopcSpaceVisibilitySchedule): boolean => isSpaceRuleActive(rule, nowMs))) {
+      active.push(extId);
+    }
+  }
+  return active;
+}
+
+export function resolveMobileTabLayout(
+  layout: XopcSpacesLayout,
+  installedExtensionIds: string[],
+  attentionSpaceIds: string[] = [],
+  nowMs: number = Date.now(),
+): XopcResolvedMobileTabLayout {
+  const installedSet = new Set<string>(installedExtensionIds);
+  const scheduledNow = activeScheduledSpaces(layout, nowMs);
+  const sortedAttention = attentionSpaceIds.slice().sort();
+
+  const sortedPins = layout.mobilePins.slice().sort((a, b) => a.slot - b.slot);
+  const resolvedPinIds: string[] = [];
+
+  for (const pin of sortedPins) {
+    if (resolvedPinIds.length >= 2) break;
+    let candidateId = pin.extensionId;
+    if (pin.mode === 'scheduled' || layout.dynamicSlotIndex === pin.slot) {
+      const attentionMatch = sortedAttention.find(
+        (id: string): boolean => installedSet.has(id) && !resolvedPinIds.includes(id),
+      );
+      const scheduledMatch = scheduledNow.find(
+        (id: string): boolean => installedSet.has(id) && !resolvedPinIds.includes(id),
+      );
+      candidateId = attentionMatch ?? scheduledMatch ?? candidateId;
+    }
+    if (installedSet.has(candidateId) && !resolvedPinIds.includes(candidateId)) {
+      resolvedPinIds.push(candidateId);
+    }
+  }
+
+  if (resolvedPinIds.length === 0) {
+    return {
+      visibleBottomTabs: CORE_MOBILE_TABS.slice(),
+      relocatedCoreTabs: [],
+      activeScheduledSpaceIds: scheduledNow,
+    };
+  }
+
+  const replaced: XopcReplaceableMobileTab[] = [];
+  for (const tab of layout.replacedMobileTabs) {
+    if (replaced.length >= resolvedPinIds.length) break;
+    if (!replaced.includes(tab)) replaced.push(tab);
+  }
+  for (const tab of FALLBACK_REPLACEMENT_ORDER) {
+    if (replaced.length >= resolvedPinIds.length) break;
+    if (!replaced.includes(tab)) replaced.push(tab);
+  }
+
+  const visible: XopcMobileTab[] = ['ada'];
+  for (const coreTab of CORE_MOBILE_TABS) {
+    if (coreTab !== 'ada' && !replaced.includes(coreTab as XopcReplaceableMobileTab)) {
+      visible.push(coreTab);
+    }
+  }
+  for (const spaceId of resolvedPinIds) {
+    if (visible.length < 5) {
+      visible.push(pinnedSpaceTabId(spaceId));
+    }
+  }
+
+  return {
+    visibleBottomTabs: visible.slice(0, 5),
+    relocatedCoreTabs: replaced,
+    activeScheduledSpaceIds: scheduledNow,
+  };
+}
