@@ -130,6 +130,35 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
     catch (error) { return capabilityHttpError(c, error); }
   });
 
+  app.patch('/api/local-apps/:id', async (c) => {
+    try {
+      const body = await c.req.json<Record<string, unknown>>().catch(() => {
+        throw new CapabilityError('INVALID_INPUT', 'Invalid JSON body');
+      });
+      if (body.name !== undefined && typeof body.name !== 'string') {
+        throw new CapabilityError('INVALID_INPUT', 'name must be a string');
+      }
+      if (body.description !== undefined && typeof body.description !== 'string') {
+        throw new CapabilityError('INVALID_INPUT', 'description must be a string');
+      }
+      const appDetail = deps.service.localApps.updateMetadata(c.req.param('id'), {
+        ...(typeof body.name === 'string' ? { name: body.name } : {}),
+        ...(typeof body.description === 'string' ? { description: body.description } : {}),
+      });
+      return c.json({ app: appDetail });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.delete('/api/local-apps/:id', (c) => {
+    try {
+      return c.json(deps.service.localApps.deleteDraft(c.req.param('id')));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
   app.get('/api/local-apps/:id/snapshots/:sourceHash', (c) => {
     const sourceHash = LocalAppSourceHashSchema.safeParse(c.req.param('sourceHash'));
     if (!sourceHash.success) return c.json({ error: 'Invalid snapshot hash' }, 400);

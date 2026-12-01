@@ -33,7 +33,7 @@ describe('buildRouteSeeds', () => {
   it('offers the app workshop as a searchable route', () => {
     const seeds = buildRouteSeeds('en');
     const workshop = seeds.find((s) => s.id === 'route:local-apps');
-    expect(workshop?.path).toBe('/local-apps');
+    expect(workshop?.path).toBe('/apps');
     expect(workshop?.keywords).toContain('workshop');
   });
 

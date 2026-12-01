@@ -369,4 +369,27 @@ export class LocalAppStore {
     if (!app) throw new Error('Local app not found');
     return app;
   }
+
+  updateMetadata(appId: string, patch: { name?: string; description?: string | null }): LocalApp {
+    const existing = this.get(appId);
+    if (!existing) throw new Error('Local app not found');
+    const nextName = patch.name !== undefined ? patch.name : existing.name;
+    const nextDescription = patch.description === undefined ? (existing.description ?? null) : patch.description;
+    const now = Date.now();
+    getSqliteDatabase().prepare(
+      'UPDATE local_apps SET name = ?, description = ?, updated_at = ? WHERE app_id = ?',
+    ).run(nextName, nextDescription, now, appId);
+    return this.get(appId)!;
+  }
+
+  deleteApp(appId: string, extensionId: string): void {
+    runSqliteWriteTransaction((db) => {
+      db.prepare('DELETE FROM local_app_acceptance_runs WHERE app_id = ?').run(appId);
+      db.prepare('DELETE FROM local_app_releases WHERE app_id = ?').run(appId);
+      db.prepare('DELETE FROM local_app_records WHERE extension_id = ?').run(extensionId);
+      db.prepare('DELETE FROM local_app_record_mutations WHERE extension_id = ?').run(extensionId);
+      db.prepare('DELETE FROM local_app_presentation WHERE extension_id = ?').run(extensionId);
+      db.prepare('DELETE FROM local_apps WHERE app_id = ?').run(appId);
+    });
+  }
 }

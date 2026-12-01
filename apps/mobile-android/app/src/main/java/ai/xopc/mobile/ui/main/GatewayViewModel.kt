@@ -345,6 +345,7 @@ data class ConnectionUiState(
   val conversationUnreadTotal: Int = 0,
   val conversationUnreadById: Map<String, ConversationUnreadItem> = emptyMap(),
   val conversationsActiveRunCount: Int = 0,
+  val spacesSyncRevision: Int = 0,
   val adaActiveRun: Boolean = false,
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),
   val conversationSearch: String = "",
@@ -3280,7 +3281,9 @@ class GatewayViewModel internal constructor(application: Application, private va
           }
         },
         onTopicEventApplied = { topic, eventName, data ->
-          if (topic == "sessions") {
+          if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.")) {
+            mutableState.update { it.copy(spacesSyncRevision = it.spacesSyncRevision + 1) }
+          } else if (topic == "sessions") {
             handleSessionsTopicEvent(eventName, data)
           }
           true

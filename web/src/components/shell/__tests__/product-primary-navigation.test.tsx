@@ -58,7 +58,7 @@ describe('product primary navigation', () => {
       '/',
       '/space',
       '/capabilities/extensions',
-      '/local-apps',
+      '/apps',
     ]);
     expect(container.querySelector('a[href="/"]')?.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
@@ -106,7 +106,7 @@ describe('product primary navigation', () => {
       '/capabilities/extensions',
     ]);
     openMore();
-    expect(document.body.querySelector('a[href="/local-apps"]')?.textContent).toBe('Apps');
+    expect(document.body.querySelector('a[href="/apps"]')?.textContent).toBe('Apps');
   });
 
   it('allows the visible shortcut area to shrink to one item', () => {
@@ -121,7 +121,7 @@ describe('product primary navigation', () => {
 
     const links = [...container.querySelectorAll('a')];
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/', '/space', '/capabilities/extensions', '/local-apps', '/user-model',
+      '/', '/space', '/capabilities/extensions', '/apps', '/user-model',
     ]);
     expect(links[0]?.getAttribute('aria-current')).toBe('page');
   });
@@ -247,7 +247,7 @@ describe('product primary navigation', () => {
     useNavOrderStore.getState().setOrder(['ext:missing:page', 'builtin:automations', 'builtin:automations']);
     renderAt('/', <SidebarNavItems />);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal', '/', '/space', '/capabilities/extensions', '/local-apps',
+      '/personal', '/', '/space', '/capabilities/extensions', '/apps',
     ]);
     const work = container.querySelector('a[href="/"]')!;
     const event = new Event('drop', { bubbles: true, cancelable: true });

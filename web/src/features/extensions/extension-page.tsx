@@ -63,7 +63,7 @@ export function ExtensionPage() {
       ),
       end: matchingLocalApp ? (
         <Button asChild variant="ghost" className="h-9 px-3 text-xs">
-          <Link to={`/local-apps/${encodeURIComponent(matchingLocalApp.id)}`}>
+          <Link to={`/apps/${encodeURIComponent(matchingLocalApp.id)}`}>
             <Sparkles className="size-3.5 text-accent" />
             {zh ? '在应用工坊微调' : 'Edit in App Studio'}
           </Link>
@@ -73,19 +73,21 @@ export function ExtensionPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, extension, extensionId, matchingLocalApp, page, setPageHeader, zh]);
 
+  const unavailableBackTo = isLocalApp ? '/apps' : '/capabilities/extensions';
+
   if (!extensionId) {
-    return <ResourceUnavailable kind="plugin" backTo="/capabilities/extensions" />;
+    return <ResourceUnavailable kind="plugin" backTo={unavailableBackTo} />;
   }
 
   if (!extension) {
     return (
-      <ResourceUnavailable kind={extensions.some(ext => ext.id === extensionId) ? "plugin-page" : "plugin"} backTo="/capabilities/extensions" />
+      <ResourceUnavailable kind={extensions.some(ext => ext.id === extensionId) ? "plugin-page" : "plugin"} backTo={unavailableBackTo} />
     );
   }
 
   if (!pages?.length) {
     return (
-      <ResourceUnavailable kind="plugin-page" backTo="/capabilities/extensions" />
+      <ResourceUnavailable kind="plugin-page" backTo={unavailableBackTo} />
     );
   }
 

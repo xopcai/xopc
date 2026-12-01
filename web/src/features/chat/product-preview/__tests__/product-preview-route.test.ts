@@ -11,6 +11,7 @@ describe('chat product preview navigation', () => {
   it.each([
     ['/projects/project-1', 'project'],
     ['/automations?automation=automation-1', 'automation'],
+    ['/apps/app-1', 'local_app'],
     ['/local-apps/app-1', 'local_app'],
     ['/open?kind=local_app&id=app-1', 'local_app'],
   ])('keeps chat mounted for viewing %s', (href, kind) => {
@@ -25,7 +26,7 @@ describe('chat product preview navigation', () => {
   it.each([
     '/settings/capabilities/models', '/settings/agent-browser', '/capabilities/skills', '/capabilities/agents/coder',
     '/chat/other', '/chat/new', '/workflows/new', '/workflows/research/edit', '/workflows?def=research&copy=1',
-    '/projects/project-1/settings', '/extensions/app-1', '/automations?action=new', '/scenes/scene-1',
+    '/projects/project-1/settings', '/extensions/app-1', '/apps/new', '/apps/run/local-app-1', '/automations?action=new', '/scenes/scene-1',
   ])('keeps intentional page navigation for %s', (href) => {
     expect(chatProductHref(background, href)).toBe(href);
   });

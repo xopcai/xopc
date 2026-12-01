@@ -16,9 +16,12 @@ interface SpaceStarterTemplate {
 }
 
 const STARTER_TEMPLATES: SpaceStarterTemplate[] = [
-  { title: '晨间简报', idea: '每天早上展示今日日程、关键任务与天气摘要，支持一键打卡' },
-  { title: '习惯打卡', idea: '记录每日核心习惯，支持离线勾选与连续天数统计' },
-  { title: '阅读卡片', idea: '收集文章摘录和读书笔记，支持按标签快速检索' },
+  { title: '晨间简报', idea: '做一个清爽的晨间简报个人应用：顶部显示今日问候和完成进度，中间列出今日 3 件最重要的待办并支持一键离线勾选' },
+  { title: '饮水与运动', idea: '做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日目标进度和最近 7 天趋势' },
+  { title: '阅读清单', idea: '做一个阅读清单与灵感摘录应用，支持添加文章标题、链接、主题标签和笔记，并按待读/在读/已读筛选' },
+  { title: '订阅账单', idea: '做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项' },
+  { title: '习惯打卡', idea: '做一个极简微习惯打卡应用，展示每日核心习惯、连续天数和本周热力点，点击即可离线打卡' },
+  { title: '旅行预算', idea: '做一个旅行行程与预算追踪小应用，按日期分组展示行程项、是否已预订状态以及总预算汇总' },
 ];
 
 @ComponentV2
@@ -89,7 +92,7 @@ export struct XopcSpacesHubView {
   private async submitCreate(): Promise<void> {
     const name = this.createName.trim();
     const idea = this.createIdea.trim();
-    if (!name || !idea || this.busy) return;
+    if (!idea || this.busy) return;
     this.busy = true;
     this.statusMessage = '';
     try {
@@ -239,23 +242,27 @@ export struct XopcSpacesHubView {
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.foreground)
               .width('100%')
-            Row({ space: 6 }) {
-              ForEach(STARTER_TEMPLATES, (tpl: SpaceStarterTemplate): void => {
-                Text(tpl.title)
-                  .fontSize(12)
-                  .fontColor(this.colors.foreground)
-                  .backgroundColor(this.colors.input)
-                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                  .borderRadius(10)
-                  .onClick((): void => {
-                    this.createName = tpl.title;
-                    this.createIdea = tpl.idea;
-                  })
-              }, (tpl: SpaceStarterTemplate): string => tpl.title)
+            Scroll() {
+              Row({ space: 6 }) {
+                ForEach(STARTER_TEMPLATES, (tpl: SpaceStarterTemplate): void => {
+                  Text(tpl.title)
+                    .fontSize(12)
+                    .fontColor(this.colors.foreground)
+                    .backgroundColor(this.colors.input)
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(10)
+                    .onClick((): void => {
+                      this.createName = tpl.title;
+                      this.createIdea = tpl.idea;
+                    })
+                }, (tpl: SpaceStarterTemplate): string => tpl.title)
+              }
             }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
             .width('100%')
 
-            TextInput({ placeholder: '应用名称，例如：晨间简报', text: this.createName })
+            TextInput({ placeholder: '应用名称（可选，留空自动命名）', text: this.createName })
               .height(42)
               .fontSize(14)
               .fontColor(this.colors.foreground)
@@ -281,7 +288,7 @@ export struct XopcSpacesHubView {
                 .layoutWeight(1)
                 .backgroundColor(this.colors.accent)
                 .fontColor(this.colors.onAccent)
-                .enabled(!this.busy && this.createName.trim().length > 0 && this.createIdea.trim().length > 0)
+                .enabled(!this.busy && this.createIdea.trim().length > 0)
                 .onClick((): void => { void this.submitCreate(); })
             }
             .width('100%')

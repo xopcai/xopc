@@ -158,15 +158,15 @@ describe('chat product previews', () => {
     expect(mocks.runs).toHaveBeenCalledWith(5, 'a1');
   });
   it('previews the referenced app snapshot and offers intentional app navigation', async () => {
-    await render('/local-apps/app1?sourceHash=abc');
+    await render('/apps/app1?sourceHash=abc');
     expect(container.querySelector('iframe')?.getAttribute('src')).toContain('/api/local-apps/preview/snapshot/ui/index.html');
     expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('/extensions/calendar');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/apps/run/calendar');
     expect(mocks.snapshot).toHaveBeenCalledWith('app1', 'abc');
   });
   it('does not offer app usage for drafts', async () => {
     mocks.app.mockResolvedValueOnce({ id: 'app1', name: 'Draft', idea: '', installationState: 'not_installed', status: 'draft', enabled: false });
-    await render('/local-apps/app1');
+    await render('/apps/app1');
     expect(container.querySelector('a')).toBeNull();
   });
   it('shows a skeleton for pending content', async () => {

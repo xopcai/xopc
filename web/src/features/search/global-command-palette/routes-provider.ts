@@ -87,7 +87,7 @@ export function buildRouteSeeds(language: StoredLanguage): RouteHitSeed[] {
       id: 'route:local-apps',
       title: m.nav.localApps,
       subtitle: r.localAppsSubtitle,
-      path: '/local-apps',
+      path: '/apps',
       keywords: ['app', 'apps', 'local app', 'tool', 'workshop', 'coder', '应用', '本地应用', '工具', '工坊'],
     },
     {

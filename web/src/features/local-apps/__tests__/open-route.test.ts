@@ -17,22 +17,22 @@ describe('localAppOpenRoute', () => {
       installationState: 'installed',
       enabled: true,
       status: 'installed',
-    })).toBe('/extensions/reading-list');
+    })).toBe('/apps/run/reading-list');
   });
 
   it('opens drafts and disabled apps in the workbench', () => {
-    expect(localAppOpenRoute(app)).toBe('/local-apps/draft%2Freading%20list');
+    expect(localAppOpenRoute(app)).toBe('/apps/draft%2Freading%20list');
     expect(localAppOpenRoute({
       ...app,
       installationState: 'installed',
       enabled: false,
       status: 'installed',
-    })).toBe('/local-apps/draft%2Freading%20list');
+    })).toBe('/apps/draft%2Freading%20list');
     expect(localAppOpenRoute({
       ...app,
       installationState: 'installed',
       enabled: true,
       status: 'degraded',
-    })).toBe('/local-apps/draft%2Freading%20list');
+    })).toBe('/apps/draft%2Freading%20list');
   });
 });

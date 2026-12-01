@@ -449,6 +449,10 @@ export struct XopcHomeView {
     this.refreshPersonalUnread();
     this.stopSessionUnreadListener = realtimeClient.addSessionListener((event: XopcEvent): void => {
       if (this.disposed) return;
+      if (event.event === 'spaces.layout.updated' || event.event.startsWith('local_app.')) {
+        void this.refreshSpaces();
+        return;
+      }
       this.personalAgent.handleSessionsEvent(
         event,
         (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedPersonal,

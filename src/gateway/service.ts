@@ -1391,6 +1391,9 @@ export class GatewayService {
       }
     }
     this.realtime.broker.publish('gateway', type, payload);
+    if (type === 'spaces.layout.updated' || type.startsWith('local_app.')) {
+      this.realtime.broker.publish('sessions', type, payload);
+    }
     let notificationPayload = payload;
     if (type === 'agent.run.ended' && payload && typeof payload === 'object') {
       const event = payload as { conversationId?: string; runId?: string; status?: string; target?: unknown };

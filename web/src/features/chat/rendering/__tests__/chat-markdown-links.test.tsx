@@ -151,7 +151,7 @@ describe('chat Markdown links', () => {
   it.each([
     ['xopc://open?kind=project&id=p1', '/projects/p1'],
     ['xopc://open?kind=automation&id=a1', '/automations?automation=a1'],
-    ['xopc://open?kind=local_app&id=app1', '/local-apps/app1'],
+    ['xopc://open?kind=local_app&id=app1', '/apps/app1'],
   ])('opens a product preview from chat: %s', (href, preview) => {
     const container = renderMarkdown(`[Open](${href})`, undefined, '/chat/c1');
     act(() => container.querySelector('a')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
