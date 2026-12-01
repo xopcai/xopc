@@ -8,7 +8,7 @@ struct ChatSidebarView: View {
     var spaces: [SpaceSummary] = []
     var activeScheduledSpaceIDs: Set<String> = []
     var relocatedCoreTabs: [ReplaceableMobileTab] = []
-    var onOpenSpace: ((SpaceSummary) -> Void)? = nil
+    var onOpenSpace: ((SpaceSummary) -> Void)?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -126,7 +126,9 @@ struct ChatSidebarView: View {
         spaces.sorted { lhs, rhs in
             let lSched = activeScheduledSpaceIDs.contains(lhs.extensionId)
             let rSched = activeScheduledSpaceIDs.contains(rhs.extensionId)
-            if lSched != rSched { return lSched }
+            if lSched != rSched {
+                return lSched
+            }
             return lhs.updatedAt > rhs.updatedAt
         }
     }

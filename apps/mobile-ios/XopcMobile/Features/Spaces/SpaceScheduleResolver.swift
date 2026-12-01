@@ -17,8 +17,8 @@ enum SpaceScheduleResolver {
     ) -> Bool {
         guard rule.enabled else { return false }
         var effectiveCalendar = calendar
-        if let tzID = rule.timezone, let tz = TimeZone(identifier: tzID) {
-            effectiveCalendar.timeZone = tz
+        if let tzID = rule.timezone, let timeZone = TimeZone(identifier: tzID) {
+            effectiveCalendar.timeZone = timeZone
         }
         let components = effectiveCalendar.dateComponents([.weekday, .hour, .minute], from: date)
         guard let swiftWeekday = components.weekday,
@@ -52,21 +52,12 @@ enum SpaceScheduleResolver {
         let scheduledNow = activeScheduledSpaces(layout: layout, at: date, calendar: calendar)
         let scheduledSet = Set(scheduledNow)
 
-        var resolvedPinIDs: [String] = []
-        let sortedPins = layout.mobilePins.sorted { $0.slot < $1.slot }
-        for pin in sortedPins where resolvedPinIDs.count < 2 {
-            var candidateID = pin.extensionId
-            if pin.mode == "scheduled" || layout.dynamicSlotIndex == pin.slot {
-                if let attentionMatch = attentionSpaceIDs.sorted().first(where: { installedExtensionIDs.contains($0) && !resolvedPinIDs.contains($0) }) {
-                    candidateID = attentionMatch
-                } else if let scheduledMatch = scheduledNow.first(where: { installedExtensionIDs.contains($0) && !resolvedPinIDs.contains($0) }) {
-                    candidateID = scheduledMatch
-                }
-            }
-            if installedExtensionIDs.contains(candidateID), !resolvedPinIDs.contains(candidateID) {
-                resolvedPinIDs.append(candidateID)
-            }
-        }
+        let resolvedPinIDs = resolvePinnedSpaceIDs(
+            layout: layout,
+            installedExtensionIDs: installedExtensionIDs,
+            attentionSpaceIDs: attentionSpaceIDs,
+            scheduledNow: scheduledNow
+        )
 
         guard !resolvedPinIDs.isEmpty else {
             return ResolvedMobileTabLayout(
@@ -79,10 +70,14 @@ enum SpaceScheduleResolver {
         let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
         var replaced: [ReplaceableMobileTab] = []
         for tab in layout.replacedMobileTabs where replaced.count < resolvedPinIDs.count {
-            if !replaced.contains(tab) { replaced.append(tab) }
+            if !replaced.contains(tab) {
+                replaced.append(tab)
+            }
         }
         for tab in fallbackReplacementOrder where replaced.count < resolvedPinIDs.count {
-            if !replaced.contains(tab) { replaced.append(tab) }
+            if !replaced.contains(tab) {
+                replaced.append(tab)
+            }
         }
 
         let replacedSet = Set(replaced.map(\.mobileTab))
@@ -99,5 +94,29 @@ enum SpaceScheduleResolver {
             relocatedCoreTabs: replaced,
             activeScheduledSpaceIDs: scheduledSet
         )
+    }
+
+    private static func resolvePinnedSpaceIDs(
+        layout: SpacesLayout,
+        installedExtensionIDs: Set<String>,
+        attentionSpaceIDs: Set<String>,
+        scheduledNow: [String]
+    ) -> [String] {
+        var resolvedPinIDs: [String] = []
+        let sortedPins = layout.mobilePins.sorted { $0.slot < $1.slot }
+        for pin in sortedPins where resolvedPinIDs.count < 2 {
+            var candidateID = pin.extensionId
+            if pin.mode == "scheduled" || layout.dynamicSlotIndex == pin.slot {
+                if let attentionMatch = attentionSpaceIDs.sorted().first(where: { installedExtensionIDs.contains($0) && !resolvedPinIDs.contains($0) }) {
+                    candidateID = attentionMatch
+                } else if let scheduledMatch = scheduledNow.first(where: { installedExtensionIDs.contains($0) && !resolvedPinIDs.contains($0) }) {
+                    candidateID = scheduledMatch
+                }
+            }
+            if installedExtensionIDs.contains(candidateID), !resolvedPinIDs.contains(candidateID) {
+                resolvedPinIDs.append(candidateID)
+            }
+        }
+        return resolvedPinIDs
     }
 }

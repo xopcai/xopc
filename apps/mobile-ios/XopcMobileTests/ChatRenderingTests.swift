@@ -206,7 +206,9 @@ struct ChatRenderingTests {
         #expect(state.messages.first?.id == "answer")
         #expect(state.messages.first?.isPending == false)
     }
+}
 
+extension ChatRenderingTests {
     @Test func markdownRetainsPrefixTailAndTableCellIdentity() {
         let initial = MarkdownPart.project(MarkdownBlock.parse("# Title\n\nPartial"), previous: [])
         let next = MarkdownPart.project(MarkdownBlock.parse("# Title\n\nPartial **bold**"), previous: initial)

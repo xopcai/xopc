@@ -114,7 +114,10 @@ struct SpaceBundleManifest: Codable, Hashable, Sendable {
 }
 
 struct SpaceRecordDTO: Codable, Hashable, Sendable, Identifiable {
-    var id: String { "\(collection):\(recordId)" }
+    var id: String {
+        "\(collection):\(recordId)"
+    }
+
     let extensionId: String
     let collection: String
     let recordId: String
@@ -187,9 +190,11 @@ struct SpaceRecordDTO: Codable, Hashable, Sendable, Identifiable {
             "recordId": recordId,
             "version": version,
             "updatedAtMs": updatedAtMs,
-            "updatedBy": updatedBy,
+            "updatedBy": updatedBy
         ]
-        if let deletedAtMs { dict["deletedAtMs"] = deletedAtMs }
+        if let deletedAtMs {
+            dict["deletedAtMs"] = deletedAtMs
+        }
         if let rawData = dataJSON.data(using: .utf8),
            let parsed = try? JSONSerialization.jsonObject(with: rawData)
         {
@@ -208,18 +213,29 @@ struct SpaceRecordsListDTO: Decodable, Sendable {
 }
 
 struct SpaceRecordMutationItem: Codable, Hashable, Sendable, Identifiable {
-    var id: String { clientMutationId }
+    var id: String {
+        clientMutationId
+    }
+
     let clientMutationId: String
-    let op: String // "upsert" | "delete"
+    let operation: String // "upsert" | "delete"
     let collection: String
     let recordId: String
     let dataJSON: String?
     let expectedVersion: Int?
     let createdAtMs: Int64
+
+    private enum CodingKeys: String, CodingKey {
+        case clientMutationId, collection, recordId, dataJSON, expectedVersion, createdAtMs
+        case operation = "op"
+    }
 }
 
 struct SpaceRecordConflictItem: Codable, Hashable, Sendable, Identifiable {
-    var id: String { clientMutationId }
+    var id: String {
+        clientMutationId
+    }
+
     let clientMutationId: String
     let collection: String
     let recordId: String

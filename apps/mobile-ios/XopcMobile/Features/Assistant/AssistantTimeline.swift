@@ -100,7 +100,9 @@ extension AssistantState {
 
     private nonisolated static func toolCallCount(in message: WireMessage) -> Int {
         let direct = message.toolCalls?.count ?? 0
-        if direct > 0 { return direct }
+        if direct > 0 {
+            return direct
+        }
         let body: MessageContent = if case let .blocks(blocks)? = message.rawContent, !blocks.isEmpty {
             .blocks(blocks)
         } else {
