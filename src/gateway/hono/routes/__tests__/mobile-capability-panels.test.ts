@@ -347,7 +347,7 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
     expect(JSON.stringify(existingMcp.body)).not.toMatch(/secret-host|top-secret/);
     expect(existingMcp.body.payload.subtitle).toContain('Streamable HTTP');
     expect(existingMcp.body.payload.details).toContain('Authorization');
-    expect(existingMcp.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth', label: '配置认证与请求头' }));
+    expect(existingMcp.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth', label: '认证与请求头' }));
     expect(existingMcp.body.payload.actions.find((a: { id: string; advanced?: boolean }) => a.id === 'edit-auth')?.advanced).toBeUndefined();
     expect(existingMcp.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'remove', advanced: true }));
 
@@ -385,13 +385,15 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
 
       const initial = await getPanel('connections', 'mcp:teambition', 'zh-CN');
       expect(initial.status).toBe(200);
-      expect(initial.body.payload.details).toContain('未配置请求头或 OAuth');
-      expect(initial.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth', label: '配置认证与请求头' }));
+      expect(initial.body.payload.details).toContain('认证：未配置');
+      expect(initial.body.payload.actions).toContainEqual(expect.objectContaining({ id: 'edit-auth', label: '认证与请求头' }));
 
       const authForm = await postPanel('connections', 'mcp:teambition', { action: 'edit-auth', values: {} }, 'zh-CN');
       expect(authForm.status).toBe(200);
       expect(JSON.stringify(authForm.body)).not.toContain('https://open.teambition.com/mcp');
+      expect(authForm.body.payload.message).toBeUndefined();
       expect(authForm.body.payload.fields[0]).toMatchObject({ id: 'method', type: 'select', value: 'bearer' });
+      expect(authForm.body.payload.fields[0].description).toBeUndefined();
       expect(authForm.body.payload.fields).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: 'token', type: 'secret', visibleWhen: { field: 'method', value: 'bearer' } }),
         expect.objectContaining({ id: 'requestHeaders', type: 'headers', visibleWhen: { field: 'method', value: 'headers' } }),
@@ -430,7 +432,7 @@ describe('mobile capability panels guidance and schema-driven setup', () => {
       // Re-opening the panel reflects the updated auth summary safely without leaking secrets
       const reopened = await getPanel('connections', 'mcp:teambition', 'zh-CN');
       expect(reopened.status).toBe(200);
-      expect(reopened.body.payload.details).toContain('Authorization 及其他 1 个请求头');
+      expect(reopened.body.payload.details).toContain('Authorization + 1 项');
       expect(JSON.stringify(reopened.body)).not.toMatch(/tb-access-token|tenant-42|https:\/\/open\.teambition\.com/);
 
       // Re-opening edit-auth defaults to headers mode since multiple headers are configured

@@ -100,5 +100,5 @@ allowSidebarEdgeSwipe = activeStack.isEmpty && !fullScreenOverlayActive
   - 任务对话 `tid`（冷启动）→ `workbench: [TaskDetail(tid), TaskChat(tid)]`
   - 自动化运行 `rid` → `workbench: [Automations, AutomationRun(rid)]`
   - 笔记 `nid` → `notes: [NoteDetail(nid)]`
-- **系统返回优先级（Android / HarmonyOS）**：(1) 键盘 / 输入面板 / L2 弹层 → (2) 关闭侧栏 → (3) `activeStack.pop()` → (4) 非 `ada` Tab 切回 `ada` → (5) 交还系统。
+- **系统返回优先级（Android / HarmonyOS）**：(1) 键盘 / 输入面板 / L2 弹层 → (2) 关闭侧栏 → (3) `activeStack.pop()` → (4) 交还系统（底部 5 个 Tab 根页均直接退出，不再切回 `ada`）。
 - **Gateway 切换 / 移除**：原子清空全部 5 条栈、关闭侧栏、重置 `selectedTab = ada`。

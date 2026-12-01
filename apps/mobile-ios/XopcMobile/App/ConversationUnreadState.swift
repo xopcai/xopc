@@ -1,13 +1,6 @@
 import Foundation
 import Observation
 
-struct ConversationUnreadEventContext {
-    let adaConversationID: String?
-    let viewedAda: PersonalReadTarget?
-    let viewedSession: PersonalReadTarget?
-    let suppressBanner: Bool
-}
-
 @MainActor
 @Observable
 final class ConversationUnreadState {
@@ -17,9 +10,7 @@ final class ConversationUnreadState {
     private(set) var conversationsUnreadCount = 0
     private(set) var conversationsActiveRunCount = 0
     private(set) var byConversation: [String: ConversationUnreadItem] = [:]
-    private(set) var activeBanner: InAppMessageBannerItem?
     private(set) var listRevision = 0
-    private var bannerDismissTask: Task<Void, Never>?
 
     func adaItem(using configuration: GatewayConfiguration) -> ConversationUnreadItem? {
         ComposerDraftStore.accountScope(configuration) == accountScope ? ada : nil
@@ -58,13 +49,6 @@ final class ConversationUnreadState {
         conversationsUnreadCount = 0
         conversationsActiveRunCount = 0
         byConversation = [:]
-        dismissBanner()
-    }
-
-    func dismissBanner() {
-        bannerDismissTask?.cancel()
-        bannerDismissTask = nil
-        activeBanner = nil
     }
 }
 
@@ -120,9 +104,6 @@ extension ConversationUnreadState {
                     hasActiveRun: current.hasActiveRun
                 )
             }
-            if activeBanner?.conversationID == current.conversationId {
-                dismissBanner()
-            }
             do {
                 let confirmed = try await gateway.markPersonalRead(transcriptID: current.transcriptId, lastSeq: targetSeq)
                 guard !Task.isCancelled, accountScope == scope else { return }
@@ -171,9 +152,6 @@ extension ConversationUnreadState {
             }
             recomputeConversationTotals()
         }
-        if activeBanner?.conversationID == conversationID {
-            dismissBanner()
-        }
         do {
             let confirmed = try await GatewayClient(configuration: configuration)
                 .markConversationRead(conversationID: conversationID, transcriptID: transcriptID, lastSeq: lastSeq)
@@ -220,9 +198,6 @@ extension ConversationUnreadState {
         }
         conversationsTotalUnread = 0
         conversationsUnreadCount = 0
-        if activeBanner?.domain == "conversations" {
-            dismissBanner()
-        }
         do {
             let summary = try await GatewayClient(configuration: configuration).markAllOrdinaryConversationsRead()
             guard !Task.isCancelled, accountScope == scope else { return }
@@ -239,17 +214,17 @@ extension ConversationUnreadState {
     func applyRealtimeEvent(
         _ event: RunStreamEvent,
         using configuration: GatewayConfiguration,
-        context: ConversationUnreadEventContext
+        adaConversationID: String?
     ) {
         reset(for: configuration)
         switch event.name {
         case "run.started", "run.completed":
-            applyRunState(event, adaConversationID: context.adaConversationID)
+            applyRunState(event, adaConversationID: adaConversationID)
         case "session.unread.updated":
             guard let payload = event.sessionUnread else { return }
             switch payload.domain {
-            case "ada": applyAdaUnread(payload, context: context)
-            case "conversations": applyOrdinaryUnread(payload, context: context)
+            case "ada": applyAdaUnread(payload)
+            case "conversations": applyOrdinaryUnread(payload)
             default: break
             }
         default:
@@ -282,7 +257,7 @@ extension ConversationUnreadState {
         }
     }
 
-    private func applyAdaUnread(_ payload: SessionUnreadEvent, context: ConversationUnreadEventContext) {
+    private func applyAdaUnread(_ payload: SessionUnreadEvent) {
         let activeRun = ada?.hasActiveRun ?? false
         ada = ConversationUnreadItem(
             conversationId: payload.conversationId,
@@ -291,11 +266,9 @@ extension ConversationUnreadState {
             unreadCount: payload.unreadCount,
             hasActiveRun: activeRun
         )
-        let isViewingAda = context.viewedAda?.conversationID == payload.conversationId
-        updateBanner(from: payload, isViewing: isViewingAda, suppressBanner: context.suppressBanner)
     }
 
-    private func applyOrdinaryUnread(_ payload: SessionUnreadEvent, context: ConversationUnreadEventContext) {
+    private func applyOrdinaryUnread(_ payload: SessionUnreadEvent) {
         if payload.conversationId.isEmpty, payload.reason == "marked_read" {
             byConversation = byConversation.compactMapValues { item in
                 guard item.hasActiveRun else { return nil }
@@ -309,9 +282,6 @@ extension ConversationUnreadState {
             }
             conversationsTotalUnread = 0
             conversationsUnreadCount = 0
-            if activeBanner?.domain == "conversations" {
-                dismissBanner()
-            }
             return
         }
 
@@ -333,19 +303,6 @@ extension ConversationUnreadState {
         conversationsUnreadCount = max(0, payload.unreadConversationCount)
         conversationsActiveRunCount = byConversation.values.filter(\.hasActiveRun).count
         listRevision += 1
-
-        let isViewingSession = context.viewedSession?.conversationID == payload.conversationId
-        updateBanner(from: payload, isViewing: isViewingSession, suppressBanner: context.suppressBanner)
-    }
-
-    private func updateBanner(from payload: SessionUnreadEvent, isViewing: Bool, suppressBanner: Bool) {
-        if isViewing || payload.unreadCount == 0 {
-            if activeBanner?.conversationID == payload.conversationId {
-                dismissBanner()
-            }
-        } else if !suppressBanner, ["assistant_reply", "proactive", "task_result"].contains(payload.reason), payload.unreadCount > 0 {
-            showBanner(from: payload)
-        }
     }
 
     private func applySummary(_ summary: ConversationUnreadSummary) {
@@ -360,29 +317,5 @@ extension ConversationUnreadState {
         conversationsTotalUnread = byConversation.values.reduce(0) { $0 + $1.unreadCount }
         conversationsUnreadCount = byConversation.values.filter { $0.unreadCount > 0 }.count
         conversationsActiveRunCount = byConversation.values.filter(\.hasActiveRun).count
-    }
-
-    private func showBanner(from payload: SessionUnreadEvent) {
-        let previewText = payload.preview?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let title = payload.preview?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let displayTitle = title.isEmpty ? (payload.domain == "ada" ? "Ada" : "新消息") : title
-        let displayBody = previewText.isEmpty ? "收到一条新消息" : previewText
-        let banner = InAppMessageBannerItem(
-            id: "\(payload.conversationId):\(payload.lastSeq):\(payload.unreadCount)",
-            conversationID: payload.conversationId,
-            domain: payload.domain,
-            title: displayTitle,
-            previewText: displayBody,
-            unreadCount: payload.unreadCount
-        )
-        activeBanner = banner
-        bannerDismissTask?.cancel()
-        bannerDismissTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(3.5)) } catch { return }
-            guard !Task.isCancelled else { return }
-            if self?.activeBanner?.id == banner.id {
-                self?.activeBanner = nil
-            }
-        }
     }
 }

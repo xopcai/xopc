@@ -2,7 +2,6 @@ import {
   XopcConversationUnreadItem,
   XopcConversationUnreadSummary,
   XopcConversationUnreadSummaryResponse,
-  XopcInAppMessageBannerItem,
   XopcPersonalAgentRecord,
   XopcPersonalAgentResponse,
   XopcPersonalReadRequest,
@@ -26,25 +25,11 @@ export class XopcPersonalAgentViewModel {
   @Trace conversationsTotalUnread: number = 0;
   @Trace conversationsActiveRunCount: number = 0;
   @Trace unreadVersion: number = 0;
-  @Trace activeBanner: XopcInAppMessageBannerItem | null = null;
   unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
   private requestRevision: number = 0;
   private unreadConnection: number = -1;
   private unreadRevision: number = 0;
-  private bannerTimer: number = -1;
   private pendingCreate?: Promise<XopcPersonalAgentRecord | null>;
-
-  dispose(): void {
-    this.dismissBanner();
-  }
-
-  dismissBanner(): void {
-    if (this.bannerTimer >= 0) {
-      clearTimeout(this.bannerTimer);
-      this.bannerTimer = -1;
-    }
-    this.activeBanner = null;
-  }
 
   unreadItemFor(conversationId: string): XopcConversationUnreadItem | undefined {
     return this.unreadByConversation.get(conversationId);
@@ -140,7 +125,6 @@ export class XopcPersonalAgentViewModel {
       }
       this.recomputeConversationTotals();
     }
-    if (this.activeBanner?.conversationId === conversationId) this.dismissBanner();
     try {
       const body: XopcPersonalReadRequest = { transcriptId, lastSeq };
       const encoded = encodeURIComponent(conversationId);
@@ -191,7 +175,6 @@ export class XopcPersonalAgentViewModel {
     this.unreadByConversation = nextMap;
     this.conversationsTotalUnread = 0;
     this.unreadVersion++;
-    if (this.activeBanner?.domain === 'conversations') this.dismissBanner();
     try {
       const body: XopcReadAllConversationsRequest = { scope: 'conversations' };
       const response = JSON.parse(
@@ -212,7 +195,6 @@ export class XopcPersonalAgentViewModel {
     event: XopcEvent,
     viewedAda: () => XopcPersonalReadTarget | undefined,
     viewedSession: () => XopcPersonalReadTarget | undefined,
-    suppressBanner: boolean,
     onSessionsRefreshNeeded?: () => void,
   ): void {
     if (event.event === 'realtime.subscribed') {
@@ -254,8 +236,6 @@ export class XopcPersonalAgentViewModel {
     const totalDomainUnread = Math.max(0, data.totalDomainUnread ?? 0);
     const reason = data.reason ?? '';
     const isIncoming = (reason === 'assistant_reply' || reason === 'proactive' || reason === 'task_result') && unreadCount > 0;
-    const previewTitle = (data.preview?.title ?? '').trim();
-    const previewText = (data.preview?.text ?? '').trim();
 
     if (domain === 'ada') {
       this.unreadSnapshot = { conversationId: cid, transcriptId, lastSeq, unreadCount };
@@ -264,17 +244,6 @@ export class XopcPersonalAgentViewModel {
       const viewingAda = !!cid && adaTarget?.conversationId === cid;
       if (viewingAda && unreadCount > 0) {
         void this.acknowledgeCurrentTargets(adaTarget, viewedSession());
-      } else if (viewingAda || unreadCount === 0) {
-        if (this.activeBanner?.conversationId === cid) this.dismissBanner();
-      } else if (isIncoming && !suppressBanner) {
-        this.showBanner({
-          id: cid + ':' + lastSeq + ':' + unreadCount,
-          conversationId: cid,
-          domain: 'ada',
-          title: previewTitle || this.record?.displayName?.trim() || 'Ada',
-          previewText,
-          unreadCount,
-        });
       }
     } else if (domain === 'conversations') {
       if (!cid && reason === 'marked_read') {
@@ -293,7 +262,6 @@ export class XopcPersonalAgentViewModel {
         this.unreadByConversation = nextMap;
         this.conversationsTotalUnread = 0;
         this.unreadVersion++;
-        if (this.activeBanner?.domain === 'conversations') this.dismissBanner();
         return;
       }
       const activeRun = this.unreadByConversation.get(cid)?.hasActiveRun ?? false;
@@ -323,17 +291,6 @@ export class XopcPersonalAgentViewModel {
       const viewingSession = !!cid && sessionTarget?.conversationId === cid;
       if (viewingSession && unreadCount > 0) {
         void this.acknowledgeCurrentTargets(viewedAda(), sessionTarget);
-      } else if (viewingSession || unreadCount === 0) {
-        if (this.activeBanner?.conversationId === cid) this.dismissBanner();
-      } else if (isIncoming && !suppressBanner) {
-        this.showBanner({
-          id: cid + ':' + lastSeq + ':' + unreadCount,
-          conversationId: cid,
-          domain: 'conversations',
-          title: previewTitle || '对话',
-          previewText,
-          unreadCount,
-        });
       }
     }
   }
@@ -358,7 +315,6 @@ export class XopcPersonalAgentViewModel {
         };
         this.unreadVersion++;
       }
-      if (this.activeBanner?.conversationId === snapshot.conversationId) this.dismissBanner();
       try {
         const body: XopcPersonalReadRequest = { transcriptId: snapshot.transcriptId, lastSeq: targetSeq };
         const confirmed = JSON.parse(await gatewaySession.request('/api/personal-agent/read', 'POST',
@@ -420,16 +376,6 @@ export class XopcPersonalAgentViewModel {
     this.conversationsActiveRunCount = 0;
     this.unreadByConversation = new Map<string, XopcConversationUnreadItem>();
     this.unreadVersion++;
-    this.dismissBanner();
-  }
-
-  private showBanner(banner: XopcInAppMessageBannerItem): void {
-    this.dismissBanner();
-    this.activeBanner = banner;
-    this.bannerTimer = setTimeout((): void => {
-      if (this.activeBanner?.id === banner.id) this.activeBanner = null;
-      this.bannerTimer = -1;
-    }, 3500);
   }
 
   private async createPersonalAgent(): Promise<XopcPersonalAgentRecord | null> {

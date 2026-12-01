@@ -19,6 +19,13 @@ extension AssistantState {
     // swiftlint:disable:next function_body_length
     nonisolated static func timeline(from messages: [WireMessage], previous: [TimelineMessage] = []) -> [TimelineMessage] {
         let retained = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        var toolCountsByTurnID: [String: Int] = [:]
+        for message in messages where message.role == "assistant" {
+            let count = toolCallCount(in: message)
+            if count > 0, let turnId = message.turnId, !turnId.isEmpty {
+                toolCountsByTurnID[turnId, default: 0] += count
+            }
+        }
         return messages.enumerated().compactMap { index, message in
             guard message.display != false, message.metadata?.hiddenFromClient != true else { return nil }
             let text = (message.role == "assistant" ? message.answerText : message.content.text)
@@ -60,11 +67,20 @@ extension AssistantState {
             let old = retained[id]
             let parts = old?.text == text && old?.markdownParts.isEmpty == false ? old?.markdownParts ?? [] :
                 MarkdownPart.project(MarkdownBlock.parse(text), previous: old?.markdownParts ?? [])
+            let stepCount: Int = if message.role == "assistant" {
+                max(
+                    message.turnId.flatMap { toolCountsByTurnID[$0] } ?? toolCallCount(in: message),
+                    old?.executionStepCount ?? 0
+                )
+            } else {
+                0
+            }
             return TimelineMessage(
                 id: id,
                 role: message.role,
                 text: text,
                 isPending: false,
+                executionStepCount: stepCount,
                 turnId: message.turnId,
                 markdownParts: parts,
                 details: details,
@@ -80,6 +96,18 @@ extension AssistantState {
                 timestampMs: message.timestamp?.milliseconds ?? old?.timestampMs
             )
         }
+    }
+
+    private nonisolated static func toolCallCount(in message: WireMessage) -> Int {
+        let direct = message.toolCalls?.count ?? 0
+        if direct > 0 { return direct }
+        let body: MessageContent = if case let .blocks(blocks)? = message.rawContent, !blocks.isEmpty {
+            .blocks(blocks)
+        } else {
+            message.content
+        }
+        guard case let .blocks(blocks) = body else { return 0 }
+        return blocks.filter { ["toolCall", "tool_use", "tool_call"].contains($0.type) }.count
     }
 
     private nonisolated static func taskReceipts(from deliveries: [HistoryProductDelivery]?) -> [HistoryTaskReceipt] {

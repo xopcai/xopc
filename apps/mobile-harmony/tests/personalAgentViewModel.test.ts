@@ -77,7 +77,7 @@ describe('Personal AI on HarmonyOS', () => {
     expect(model.unreadSnapshot?.unreadCount).toBe(1);
   });
 
-  it('updates unread badges and in-app banner immediately on realtime session.unread.updated events', () => {
+  it('updates unread badges immediately on realtime session.unread.updated events', () => {
     const model = new XopcPersonalAgentViewModel();
     model.handleSessionsEvent(
       {
@@ -98,17 +98,8 @@ describe('Personal AI on HarmonyOS', () => {
       },
       () => undefined,
       () => undefined,
-      false,
     );
     expect(model.conversationsTotalUnread).toBe(4);
     expect(model.unreadItemFor('conv-42')?.unreadCount).toBe(2);
-    expect(model.activeBanner).toMatchObject({
-      conversationId: 'conv-42',
-      domain: 'conversations',
-      title: 'Launch',
-      previewText: 'Build is green',
-      unreadCount: 2,
-    });
-    model.dispose();
   });
 });

@@ -91,7 +91,17 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val targets: List<ConversationTarget> = emptyList(), val outcome: ConversationOutcome? = null,
   val sourceIds: Set<String> = setOf(id), val renderId: String = id, val answerConfirmed: Boolean = true,
   val narrations: List<ConversationNarration> = emptyList(), val generatedMediaIds: List<String> = emptyList(),
-  val agentReaction: AgentMessageReaction? = null, val timestampMs: Long? = null)
+  val agentReaction: AgentMessageReaction? = null, val timestampMs: Long? = null,
+  val conversationSurface: Boolean = false, val executionStepCount: Int = 0) {
+  fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
+    if (role != "assistant") return true
+    if (answerConfirmed) return true
+    if (!conversationSurface) return false
+    val trimmed = text.trim()
+    if (trimmed.isEmpty() || trimmed == "NO_REPLY") return false
+    return !(streaming && "NO_REPLY".startsWith(trimmed))
+  }
+}
 data class ConversationNarration(val id: String, val text: String)
 data class SessionHandoffFromMeta(
   val conversationId: String,
@@ -1734,9 +1744,12 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val content = item.opt("content")
         val raw = item.optJSONArray("rawContent")
         val textContent = raw ?: (content as? JSONArray)
-        val hasToolCall = (item.optJSONArray("toolCalls")?.length() ?: 0) > 0 || (0 until (textContent?.length() ?: 0)).any { part ->
+        val directToolCount = item.optJSONArray("toolCalls")?.length() ?: 0
+        val blockToolCount = (0 until (textContent?.length() ?: 0)).count { part ->
           textContent?.optJSONObject(part)?.optString("type") in setOf("toolCall", "tool_use", "tool_call")
         }
+        val toolCallCount = if (directToolCount > 0) directToolCount else blockToolCount
+        val hasToolCall = toolCallCount > 0
         val narration = role == "assistant" && (0 until (textContent?.length() ?: 0)).any { part ->
           textContent?.optJSONObject(part)?.optString("presentation") == "narration"
         }
@@ -1784,7 +1797,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
               val emoji = it.optString("emoji")
               if (emoji.isBlank()) null else AgentMessageReaction(emoji, it.optString("actorName"))
             },
-            timestampMs = parseMessageTimestamp(item.opt("timestamp")))
+            timestampMs = parseMessageTimestamp(item.opt("timestamp")),
+            executionStepCount = if (role == "assistant") toolCallCount else 0)
       }
       val grouped = mutableListOf<ConversationMessage>()
       parsed.forEach { message ->
@@ -1807,6 +1821,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             narrations = (previous.narrations + message.narrations).distinctBy { it.id },
             generatedMediaIds = (previous.generatedMediaIds + message.generatedMediaIds).distinct(),
             timestampMs = previous.timestampMs ?: message.timestampMs,
+            executionStepCount = previous.executionStepCount + message.executionStepCount,
           )
         }
       }

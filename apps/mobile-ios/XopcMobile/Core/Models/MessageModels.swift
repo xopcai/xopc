@@ -184,6 +184,8 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var isPending: Bool
     var answerConfirmed = true
     var revealAnswer = false
+    var conversationSurface = false
+    var executionStepCount = 0
     var turnId: String?
     var markdownParts: [MarkdownPart] = []
     var details: [TimelineDetail] = []
@@ -200,6 +202,20 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
 
     var scrollID: String {
         clientMessageID ?? id
+    }
+
+    var isVisibleInTimeline: Bool {
+        if role != "assistant" { return true }
+        if answerConfirmed { return true }
+        guard conversationSurface else { return false }
+        return !Self.isSilentReplyFragment(text, streaming: isPending)
+    }
+
+    static func isSilentReplyFragment(_ rawText: String, streaming: Bool) -> Bool {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        if trimmed == "NO_REPLY" { return true }
+        return streaming && "NO_REPLY".hasPrefix(trimmed)
     }
 }
 
