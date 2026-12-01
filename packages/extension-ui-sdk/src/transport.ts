@@ -1,10 +1,33 @@
 import type {
   ExtensionEventMessage,
   ExtensionRequest,
+  ExtensionToHostMessage,
+  HostEnvironmentInfo,
   HostInit,
   HostResponse,
   HostToExtensionMessage,
 } from './types.js';
+
+interface NativeBridgeHandle {
+  postMessage(payload: string): void;
+}
+
+function getNativeBridge(): NativeBridgeHandle | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const candidate = (window as unknown as { __XOPC_NATIVE_BRIDGE__?: NativeBridgeHandle }).__XOPC_NATIVE_BRIDGE__;
+  return candidate && typeof candidate.postMessage === 'function' ? candidate : undefined;
+}
+
+function applyEnvironmentToDocument(env?: HostEnvironmentInfo): void {
+  if (!env || typeof document === 'undefined' || !document.documentElement) return;
+  const root = document.documentElement;
+  root.dataset.xopcPlatform = env.platform;
+  root.dataset.xopcSurface = env.surface;
+  root.dataset.xopcConnectivity = env.connectivity;
+  root.style.setProperty('--xopc-safe-top', `${Math.max(0, env.safeArea.top)}px`);
+  root.style.setProperty('--xopc-safe-bottom', `${Math.max(0, env.safeArea.bottom)}px`);
+  root.style.setProperty('--xopc-tabbar-inset', `${Math.max(0, env.tabBarInset)}px`);
+}
 
 type PendingRequest = {
   resolve: (v: unknown) => void;
@@ -36,8 +59,18 @@ export class Transport {
       this.initResolve = resolve;
     });
     window.addEventListener('message', this.handleMessage);
+    window.addEventListener('xopc-native-host-message', this.handleNativeEvent as EventListener);
     // A module can await whenReady before window.load. Request init instead of waiting for load.
-    window.parent.postMessage({ source: 'xopc-extension', extensionId: '', type: 'event', event: 'ui.connect' }, '*');
+    this.postToHost({ source: 'xopc-extension', extensionId: '', type: 'event', event: 'ui.connect' });
+  }
+
+  private postToHost(message: ExtensionToHostMessage): void {
+    const native = getNativeBridge();
+    if (native) {
+      native.postMessage(JSON.stringify(message));
+      return;
+    }
+    window.parent.postMessage(message, '*');
   }
 
   get ready(): Promise<HostInit> {
@@ -52,6 +85,7 @@ export class Transport {
     if (this.disposed) return;
     this.disposed = true;
     window.removeEventListener('message', this.handleMessage);
+    window.removeEventListener('xopc-native-host-message', this.handleNativeEvent as EventListener);
     for (const [, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(new Error('Transport disposed'));
@@ -87,7 +121,7 @@ export class Transport {
         reject,
         timer,
       });
-      window.parent.postMessage(message, '*');
+      this.postToHost(message);
     });
   }
 
@@ -100,7 +134,7 @@ export class Transport {
       event,
       data,
     };
-    window.parent.postMessage(message, '*');
+    this.postToHost(message);
   }
 
   on(event: string, handler: (data: unknown) => void): () => void {
@@ -123,14 +157,22 @@ export class Transport {
     return `req_${Date.now()}_${this.requestCounter}`;
   }
 
+  private handleNativeEvent = (event: CustomEvent<HostToExtensionMessage>): void => {
+    this.dispatchHostMessage(event.detail);
+  };
+
   private handleMessage = (event: MessageEvent): void => {
+    this.dispatchHostMessage(event.data as HostToExtensionMessage | undefined);
+  };
+
+  private dispatchHostMessage(msg: HostToExtensionMessage | undefined): void {
     if (this.disposed) return;
-    const msg = event.data as HostToExtensionMessage | undefined;
     if (!msg || msg.source !== 'xopc-host') return;
 
     switch (msg.type) {
       case 'init': {
         this.extensionId = msg.extensionId;
+        applyEnvironmentToDocument(msg.environment);
         this.initResolve?.(msg);
         this.initResolve = null;
         return;
@@ -150,6 +192,14 @@ export class Transport {
       }
       case 'event': {
         const ev = msg as { event: string; data?: unknown };
+        if (ev.event === 'environment.changed' && ev.data && typeof ev.data === 'object') {
+          applyEnvironmentToDocument(ev.data as HostEnvironmentInfo);
+        } else if (ev.event === 'connectivity.changed' && ev.data && typeof ev.data === 'object' && 'state' in ev.data) {
+          const state = (ev.data as { state?: string }).state;
+          if ((state === 'online' || state === 'offline') && typeof document !== 'undefined' && document.documentElement) {
+            document.documentElement.dataset.xopcConnectivity = state;
+          }
+        }
         const handlers = this.eventHandlers.get(ev.event);
         if (handlers) {
           for (const h of handlers) {
@@ -165,5 +215,5 @@ export class Transport {
       default:
         return;
     }
-  };
+  }
 }

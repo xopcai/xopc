@@ -5,6 +5,10 @@ struct ChatSidebarView: View {
     let onClose: () -> Void
     let onNavigate: (HomeDestination) -> Void
     let onNew: () -> Void
+    var spaces: [SpaceSummary] = []
+    var activeScheduledSpaceIDs: Set<String> = []
+    var relocatedCoreTabs: [ReplaceableMobileTab] = []
+    var onOpenSpace: ((SpaceSummary) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 8) {
@@ -22,6 +26,51 @@ struct ChatSidebarView: View {
                     row("搜索对话", symbol: "magnifyingglass") { onNavigate(.conversationSearch) }
                         .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(20)))
                         .accessibilityIdentifier("chat-sidebar-search")
+
+                    if !relocatedCoreTabs.isEmpty {
+                        sidebarSection("快捷入口") {
+                            ForEach(relocatedCoreTabs, id: \.self) { relocated in
+                                row(relocatedLabel(for: relocated), symbol: relocatedSymbol(for: relocated)) {
+                                    onNavigate(relocated.destination)
+                                }
+                                .accessibilityIdentifier("chat-sidebar-relocated-\(relocated.rawValue)")
+                            }
+                        }
+                    }
+
+                    sidebarSection("我的空间") {
+                        ForEach(sortedSpaces.prefix(5)) { space in
+                            Button {
+                                if let onOpenSpace {
+                                    onOpenSpace(space)
+                                } else {
+                                    onNavigate(.spaceDetail(space.extensionId))
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "square.stack")
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(mobileTheme.secondary)
+                                        .frame(width: 24, height: 24)
+                                    Text(space.name)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if activeScheduledSpaceIDs.contains(space.extensionId) {
+                                        Circle()
+                                            .fill(mobileTheme.action)
+                                            .frame(width: 7, height: 7)
+                                    }
+                                }
+                                .frame(minHeight: 44)
+                                .padding(.horizontal, 10)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("chat-sidebar-space-\(space.extensionId)")
+                        }
+                        row("全部空间与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
+                            .accessibilityIdentifier("chat-sidebar-spaces-hub")
+                    }
 
                     sidebarSection("capability_title") {
                         ForEach(CapabilityCategory.allCases) { category in
@@ -71,6 +120,33 @@ struct ChatSidebarView: View {
         .padding(.vertical, 8)
         .background(mobileTheme.panel.ignoresSafeArea(edges: .vertical))
         .accessibilityAction(.escape, onClose)
+    }
+
+    private var sortedSpaces: [SpaceSummary] {
+        spaces.sorted { lhs, rhs in
+            let lSched = activeScheduledSpaceIDs.contains(lhs.extensionId)
+            let rSched = activeScheduledSpaceIDs.contains(rhs.extensionId)
+            if lSched != rSched { return lSched }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+    }
+
+    private func relocatedLabel(for tab: ReplaceableMobileTab) -> LocalizedStringKey {
+        switch tab {
+        case .conversations: "对话"
+        case .workbench: "工作台"
+        case .notes: "笔记"
+        case .library: "资料库"
+        }
+    }
+
+    private func relocatedSymbol(for tab: ReplaceableMobileTab) -> String {
+        switch tab {
+        case .conversations: "bubble.left.and.bubble.right"
+        case .workbench: "square.grid.2x2"
+        case .notes: "note.text"
+        case .library: "doc.on.doc"
+        }
     }
 
     private func sidebarSection(_ title: LocalizedStringKey, @ViewBuilder content: () -> some View) -> some View {

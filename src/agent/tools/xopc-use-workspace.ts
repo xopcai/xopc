@@ -96,6 +96,18 @@ export async function handleDirectWorkspaceCommand(
     return okText({ ...details, result: await runtime.call(args.capabilityId, call) });
   }
 
+  if (mode === 'local_app' && (command === 'records_list' || command === 'records_upsert' || command === 'records_delete')) {
+    const caller: CapabilityContext = {
+      principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
+      surface: 'agent',
+      scopes: ['gateway.admin'],
+      authorize: deps.authorizeCapability ?? (() => true),
+      signal,
+    };
+    const result = await capabilities.call(`xopc.local_apps.${command}`, args, caller);
+    return okText({ ...details, result });
+  }
+
   if (mode === 'local_app' && (command === 'get' || command === 'list' || command === 'validate')) {
     const caller: CapabilityContext = {
       principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,

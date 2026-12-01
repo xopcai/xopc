@@ -2,7 +2,7 @@ import { XOPC_ICON_HEADER, xopcBackIcon, xopcMoreIcon } from '../common/designTo
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { localizedTaskPhase } from '../common/chatHeaderPresentation';
-import { appSettings } from '../common/settings';
+import { appSettings } from '../service/settings';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceItem } from '../model/workspace';
 import { layoutState } from '../service/layoutState';
@@ -48,18 +48,22 @@ export struct XopcTaskChatHeader {
     }
   }
 
+  private currentTaskPhase(): string {
+    return (this.item?.displayStatus ?? this.item?.status ?? '').trim();
+  }
+
   private taskPhaseLabel(): string {
-    return localizedTaskPhase(this.item?.phase, appSettings.effectiveLanguage().startsWith('zh'));
+    return localizedTaskPhase(this.currentTaskPhase(), appSettings.effectiveLanguage().startsWith('zh'));
   }
 
   private taskPhaseNeedsAttention(): boolean {
-    const lower = (this.item?.phase ?? '').trim().toLowerCase();
+    const lower: string = this.currentTaskPhase().toLowerCase();
     return lower === 'review' || lower === 'failed' || lower === 'blocked'
       || lower === 'needsuser' || lower === 'needs_user' || lower === 'waiting_for_user';
   }
 
   private taskPhaseActive(): boolean {
-    const lower = (this.item?.phase ?? '').trim().toLowerCase();
+    const lower: string = this.currentTaskPhase().toLowerCase();
     return lower === 'running' || lower === 'active' || lower === 'in_progress'
       || lower === 'verifying' || lower === 'queued' || lower === 'allocating';
   }

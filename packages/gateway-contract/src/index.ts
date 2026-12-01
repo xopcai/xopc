@@ -79,4 +79,6 @@ export * from './music-generation.js';
 export * from './image-generation.js';
 
 export * from "./space.js";
+export * from './space-records.js';
+export * from './space-layout.js';
 export * from './gateway-routes-schemas.js';

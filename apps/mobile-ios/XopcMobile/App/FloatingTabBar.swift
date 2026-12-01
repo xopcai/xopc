@@ -7,6 +7,8 @@ struct FloatingTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let configuration: GatewayConfiguration
+    var tabs: [MobileTab] = MobileTab.coreTabs
+    var spaceLabels: [String: String] = [:]
     let selectedTab: MobileTab
     let personalAgent: PersonalAgentRecord?
     let personalUnread: Int
@@ -31,7 +33,7 @@ struct FloatingTabBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(MobileTab.coreTabs, id: \.self) { tab in
+            ForEach(tabs, id: \.self) { tab in
                 tabButton(for: tab)
             }
         }
@@ -194,7 +196,7 @@ struct FloatingTabBar: View {
         case .library:
             isZh ? "资料库" : "Library"
         case let .pinnedSpace(spaceID):
-            spaceID
+            spaceLabels[spaceID] ?? spaceID
         }
     }
 

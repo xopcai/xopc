@@ -72,6 +72,8 @@ internal fun FloatingTabBar(
   conversationsActive: Boolean = false,
   workbenchAttention: Int,
   notesPendingRecording: Boolean,
+  tabs: List<MobileTab> = MobileTab.coreTabs,
+  spaceLabels: Map<String, String> = emptyMap(),
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -118,33 +120,6 @@ internal fun FloatingTabBar(
         val adaUnreadDesc = if (personalUnread > 0) {
           pluralStringResource(R.plurals.personal_unread_messages, personalUnread, personalUnread)
         } else null
-        FloatingTabSlot(
-          label = adaLabel,
-          isSelected = selectedTab == MobileTab.Ada,
-          tag = "floating-tab-ada",
-          badgeCount = personalUnread,
-          badgeFill = scheme.primary,
-          badgeTextColor = scheme.onPrimary,
-          badgeTag = "floating-tab-ada-badge",
-          badgeContentDescription = adaUnreadDesc,
-          showDot = personalActive && personalUnread == 0,
-          dotColor = chatColors.action,
-          dotTag = "floating-tab-ada-active-dot",
-          dotDescription = null,
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onSelectTab(MobileTab.Ada)
-          },
-          modifier = Modifier.weight(1f),
-        ) { selected ->
-          PersonalAgentAvatar(
-            avatar = personalAvatar,
-            appearance = personalAppearance,
-            extent = 19.dp,
-            active = selected || personalActive,
-          )
-        }
-
         val conversationsUnreadDesc = when {
           conversationsUnread > 0 -> pluralStringResource(
             R.plurals.conversations_unread_messages, conversationsUnread, conversationsUnread
@@ -152,112 +127,171 @@ internal fun FloatingTabBar(
           conversationsActive -> stringResource(R.string.conversations_active_run_desc)
           else -> null
         }
-        FloatingTabSlot(
-          label = conversationsLabel,
-          isSelected = selectedTab == MobileTab.Conversations,
-          tag = "floating-tab-conversations",
-          badgeCount = conversationsUnread,
-          badgeFill = scheme.primary,
-          badgeTextColor = scheme.onPrimary,
-          badgeTag = "floating-tab-conversations-badge",
-          badgeContentDescription = conversationsUnreadDesc,
-          showDot = conversationsActive && conversationsUnread == 0,
-          dotColor = chatColors.action,
-          dotTag = "floating-tab-conversations-active-dot",
-          dotDescription = null,
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onSelectTab(MobileTab.Conversations)
-          },
-          modifier = Modifier.weight(1f),
-        ) { selected ->
-          Icon(
-            painter = painterResource(R.drawable.tab_conversations),
-            contentDescription = null,
-            tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
 
-        FloatingTabSlot(
-          label = workbenchLabel,
-          isSelected = selectedTab == MobileTab.Workbench,
-          tag = "floating-tab-workbench",
-          badgeCount = workbenchAttention,
-          badgeFill = attentionColors.fill,
-          badgeTextColor = attentionColors.foreground,
-          badgeTag = "floating-tab-workbench-badge",
-          badgeContentDescription = null,
-          showDot = false,
-          dotColor = attentionColors.foreground,
-          dotTag = null,
-          dotDescription = null,
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onSelectTab(MobileTab.Workbench)
-          },
-          modifier = Modifier.weight(1f),
-        ) { selected ->
-          Icon(
-            painter = painterResource(R.drawable.tab_progress),
-            contentDescription = null,
-            tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
+        for (tab in tabs) {
+          when (tab) {
+            MobileTab.Ada -> FloatingTabSlot(
+              label = adaLabel,
+              isSelected = selectedTab == MobileTab.Ada,
+              tag = "floating-tab-ada",
+              badgeCount = personalUnread,
+              badgeFill = scheme.primary,
+              badgeTextColor = scheme.onPrimary,
+              badgeTag = "floating-tab-ada-badge",
+              badgeContentDescription = adaUnreadDesc,
+              showDot = personalActive && personalUnread == 0,
+              dotColor = chatColors.action,
+              dotTag = "floating-tab-ada-active-dot",
+              dotDescription = null,
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectTab(MobileTab.Ada)
+              },
+              modifier = Modifier.weight(1f),
+            ) { selected ->
+              PersonalAgentAvatar(
+                avatar = personalAvatar,
+                appearance = personalAppearance,
+                extent = 19.dp,
+                active = selected || personalActive,
+              )
+            }
 
-        FloatingTabSlot(
-          label = notesLabel,
-          isSelected = selectedTab == MobileTab.Notes,
-          tag = "floating-tab-notes",
-          badgeCount = 0,
-          badgeFill = scheme.primary,
-          badgeTextColor = scheme.onPrimary,
-          badgeTag = null,
-          badgeContentDescription = null,
-          showDot = notesPendingRecording,
-          dotColor = scheme.error,
-          dotTag = "floating-tab-notes-dot",
-          dotDescription = pendingRecordingDescription,
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onSelectTab(MobileTab.Notes)
-          },
-          modifier = Modifier.weight(1f),
-        ) { selected ->
-          Icon(
-            painter = painterResource(R.drawable.tab_notes),
-            contentDescription = null,
-            tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
-        }
+            MobileTab.Conversations -> FloatingTabSlot(
+              label = conversationsLabel,
+              isSelected = selectedTab == MobileTab.Conversations,
+              tag = "floating-tab-conversations",
+              badgeCount = conversationsUnread,
+              badgeFill = scheme.primary,
+              badgeTextColor = scheme.onPrimary,
+              badgeTag = "floating-tab-conversations-badge",
+              badgeContentDescription = conversationsUnreadDesc,
+              showDot = conversationsActive && conversationsUnread == 0,
+              dotColor = chatColors.action,
+              dotTag = "floating-tab-conversations-active-dot",
+              dotDescription = null,
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectTab(MobileTab.Conversations)
+              },
+              modifier = Modifier.weight(1f),
+            ) { selected ->
+              Icon(
+                painter = painterResource(R.drawable.tab_conversations),
+                contentDescription = null,
+                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
 
-        FloatingTabSlot(
-          label = libraryLabel,
-          isSelected = selectedTab == MobileTab.Library,
-          tag = "floating-tab-library",
-          badgeCount = 0,
-          badgeFill = scheme.primary,
-          badgeTextColor = scheme.onPrimary,
-          badgeTag = null,
-          badgeContentDescription = null,
-          showDot = false,
-          dotColor = scheme.primary,
-          dotTag = null,
-          dotDescription = null,
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onSelectTab(MobileTab.Library)
-          },
-          modifier = Modifier.weight(1f),
-        ) { selected ->
-          Icon(
-            painter = painterResource(R.drawable.action_folder),
-            contentDescription = null,
-            tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-          )
+            MobileTab.Workbench -> FloatingTabSlot(
+              label = workbenchLabel,
+              isSelected = selectedTab == MobileTab.Workbench,
+              tag = "floating-tab-workbench",
+              badgeCount = workbenchAttention,
+              badgeFill = attentionColors.fill,
+              badgeTextColor = attentionColors.foreground,
+              badgeTag = "floating-tab-workbench-badge",
+              badgeContentDescription = null,
+              showDot = false,
+              dotColor = attentionColors.foreground,
+              dotTag = null,
+              dotDescription = null,
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectTab(MobileTab.Workbench)
+              },
+              modifier = Modifier.weight(1f),
+            ) { selected ->
+              Icon(
+                painter = painterResource(R.drawable.tab_progress),
+                contentDescription = null,
+                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+
+            MobileTab.Notes -> FloatingTabSlot(
+              label = notesLabel,
+              isSelected = selectedTab == MobileTab.Notes,
+              tag = "floating-tab-notes",
+              badgeCount = 0,
+              badgeFill = scheme.primary,
+              badgeTextColor = scheme.onPrimary,
+              badgeTag = null,
+              badgeContentDescription = null,
+              showDot = notesPendingRecording,
+              dotColor = scheme.error,
+              dotTag = "floating-tab-notes-dot",
+              dotDescription = pendingRecordingDescription,
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectTab(MobileTab.Notes)
+              },
+              modifier = Modifier.weight(1f),
+            ) { selected ->
+              Icon(
+                painter = painterResource(R.drawable.tab_notes),
+                contentDescription = null,
+                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+
+            MobileTab.Library -> FloatingTabSlot(
+              label = libraryLabel,
+              isSelected = selectedTab == MobileTab.Library,
+              tag = "floating-tab-library",
+              badgeCount = 0,
+              badgeFill = scheme.primary,
+              badgeTextColor = scheme.onPrimary,
+              badgeTag = null,
+              badgeContentDescription = null,
+              showDot = false,
+              dotColor = scheme.primary,
+              dotTag = null,
+              dotDescription = null,
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectTab(MobileTab.Library)
+              },
+              modifier = Modifier.weight(1f),
+            ) { selected ->
+              Icon(
+                painter = painterResource(R.drawable.action_folder),
+                contentDescription = null,
+                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+
+            is MobileTab.PinnedSpace -> FloatingTabSlot(
+              label = spaceLabels[tab.spaceId] ?: tab.spaceId,
+              isSelected = selectedTab == tab,
+              tag = "floating-tab-space-${tab.spaceId}",
+              badgeCount = 0,
+              badgeFill = scheme.primary,
+              badgeTextColor = scheme.onPrimary,
+              badgeTag = null,
+              badgeContentDescription = null,
+              showDot = false,
+              dotColor = scheme.primary,
+              dotTag = null,
+              dotDescription = null,
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onSelectTab(tab)
+              },
+              modifier = Modifier.weight(1f),
+            ) { selected ->
+              Icon(
+                painter = painterResource(R.drawable.action_capabilities),
+                contentDescription = null,
+                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
         }
       }
     }

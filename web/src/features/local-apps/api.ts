@@ -7,6 +7,13 @@ import type {
   LocalAppPreviewSnapshot,
   LocalAppRecord,
   LocalAppValidationResult,
+  SpaceMobileRefineRequest,
+  SpaceMobileRefineResponse,
+  SpaceRecord,
+  SpaceRecordsListResponse,
+  SpaceRecordUpsertInput,
+  SpacesLayout,
+  SpacesLayoutPatch,
 } from '@xopcai/gateway-contract';
 
 import { fetchJson } from '@/lib/fetch';
@@ -105,4 +112,62 @@ export async function uninstallLocalApp(id: string): Promise<LocalAppDetail> {
     apiUrl(`/api/local-apps/${encodeURIComponent(id)}/install`),
     { method: 'DELETE' },
   )).app;
+}
+
+export async function getSpacesLayout(): Promise<SpacesLayout> {
+  return fetchJson<SpacesLayout>(apiUrl('/api/spaces/layout'));
+}
+
+export async function patchSpacesLayout(patch: SpacesLayoutPatch): Promise<SpacesLayout> {
+  return fetchJson<SpacesLayout>(apiUrl('/api/spaces/layout'), {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function listSpaceRecords(
+  appId: string,
+  collection: string,
+  options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number },
+): Promise<SpaceRecordsListResponse> {
+  const params = new URLSearchParams();
+  if (options?.sinceMs !== undefined) params.set('sinceMs', String(options.sinceMs));
+  if (options?.includeDeleted) params.set('includeDeleted', '1');
+  if (options?.limit !== undefined) params.set('limit', String(options.limit));
+  const query = params.toString();
+  return fetchJson<SpaceRecordsListResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/records/${encodeURIComponent(collection)}${query ? `?${query}` : ''}`),
+  );
+}
+
+export async function upsertSpaceRecord(
+  appId: string,
+  collection: string,
+  input: SpaceRecordUpsertInput,
+): Promise<{ record: SpaceRecord; deduplicated: boolean }> {
+  return fetchJson<{ record: SpaceRecord; deduplicated: boolean }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/records/${encodeURIComponent(collection)}`),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function deleteSpaceRecord(
+  appId: string,
+  collection: string,
+  recordId: string,
+): Promise<{ record: SpaceRecord | null; deduplicated: boolean }> {
+  return fetchJson<{ record: SpaceRecord | null; deduplicated: boolean }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}`),
+    { method: 'DELETE' },
+  );
+}
+
+export async function submitSpaceMobileRefine(
+  appId: string,
+  input: SpaceMobileRefineRequest,
+): Promise<SpaceMobileRefineResponse> {
+  return fetchJson<SpaceMobileRefineResponse>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/mobile-refine`),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
 }

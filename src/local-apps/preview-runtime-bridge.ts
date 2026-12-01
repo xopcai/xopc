@@ -115,6 +115,33 @@ export const LOCAL_APP_RUNTIME_BRIDGE_SCRIPT = `(() => {
       else controls[0].blur();
     }
     checks.push({ id: 'interaction', status: interactionStatus, message: interactionMessage });
+    const mobileCheckRequested = new URLSearchParams(location.search).get('xopcMobileCheck') === '1' || window.innerWidth <= 430;
+    if (mobileCheckRequested && bodyReady) {
+      const overflowPx = Math.round(document.documentElement.scrollWidth - window.innerWidth);
+      const smallControls = controls.filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.width < 36 || rect.height < 36;
+      });
+      if (overflowPx > 2) {
+        checks.push({
+          id: 'mobile_viewport',
+          status: 'failed',
+          message: 'Mobile viewport overflows horizontally by ' + overflowPx + 'px at ' + window.innerWidth + 'px width',
+        });
+      } else if (smallControls.length > 0) {
+        checks.push({
+          id: 'mobile_viewport',
+          status: 'failed',
+          message: smallControls.length + ' interactive control(s) are smaller than the 36px minimum mobile touch target',
+        });
+      } else {
+        checks.push({
+          id: 'mobile_viewport',
+          status: 'passed',
+          message: 'Mobile viewport (' + window.innerWidth + 'px) passed overflow and touch-target checks',
+        });
+      }
+    }
     send('acceptance', {
       status: checks.some((check) => check.status === 'failed') ? 'failed' : 'passed',
       checks,

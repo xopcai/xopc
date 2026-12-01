@@ -295,10 +295,10 @@ function AppShellContent() {
           {/* Main + workspace: workspace is a right rail sibling (not a dialog), like app-sidebar */}
           <div className="app-main-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel text-fg">
             <div className={cn('flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden', routeKey === 'space' && '@container/space relative')}>
-              <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', routeKey === 'personal' && '@container/personal-chat',
+              <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base', routeKey === 'personal' && '@container/personal-chat',
                 routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={personalDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'personal' ? '' : undefined}>
                 {!isSettingsRoute ? <PrimaryAppHeader /> : null}
-                <main id="app-main-content" className={cn('flex min-h-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base')}>
+                <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   {(
                     <div
                       key={routeKey}

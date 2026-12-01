@@ -46,9 +46,15 @@ change, preserve working behaviour, and leave the draft previewable after every 
   feedback.
 - Support light and dark color schemes without assuming access to the host DOM.
 - Keep scripts and styles local. The preview CSP blocks network access and inline scripts.
-- The iframe permits scripts but has an opaque origin. Use the bundled `@xopcai/extension-ui-sdk`
-  client and `client.storage` for app data; never use `localStorage`, `sessionStorage`, or IndexedDB.
-  Bundle the SDK into a local `ui/` asset, await `client.whenReady()`, and disable controls until ready.
+- The iframe / mobile WebView permits scripts with an opaque or virtual origin. Use the bundled
+  `@xopcai/extension-ui-sdk` client: prefer `client.records` (with `ui.collections` declared in
+  `xopc.extension.json`) for structured data shared with Ada and Automations, and `client.storage`
+  for lightweight preferences; never use `localStorage`, `sessionStorage`, or IndexedDB. Bundle the
+  SDK into a local `ui/` asset, await `client.whenReady()`, and disable controls until ready.
+- Build mobile-first layouts that fit `390x844` without horizontal overflow, honor host CSS vars
+  `--xopc-safe-top`, `--xopc-safe-bottom`, and `--xopc-tabbar-inset`, keep interactive touch targets
+  >= 44px, and tag online-only actions with `data-requires-online` so they degrade cleanly when the
+  host computer is offline.
 - Native form submission is blocked by the sandbox. Use `type="button"` actions and explicit keyboard
   handlers for Enter. Do not rely on a submit button or form `submit` listener to run app actions.
 - Ask before expanding permissions. A permission change must be visible in the install review.

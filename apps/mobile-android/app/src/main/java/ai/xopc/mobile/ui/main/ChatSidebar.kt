@@ -1,6 +1,8 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ReplaceableMobileTab
+import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.theme.LocalChatColors
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -114,6 +116,12 @@ internal fun ChatSidebar(
   onGoals: () -> Unit,
   onNew: () -> Unit,
   onSettings: () -> Unit,
+  spaces: List<SpaceSummary> = emptyList(),
+  activeScheduledSpaceIds: Set<String> = emptySet(),
+  relocatedCoreTabs: List<ReplaceableMobileTab> = emptyList(),
+  onOpenRelocatedTab: (ReplaceableMobileTab) -> Unit = {},
+  onOpenSpace: (SpaceSummary) -> Unit = {},
+  onOpenSpacesHub: () -> Unit = {},
 ) {
   val motionAllowed = rememberMotionAllowed()
   LaunchedEffect(state.open, state.dragFraction != null, motionAllowed) {
@@ -250,6 +258,82 @@ internal fun ChatSidebar(
               .background(scheme.surfaceContainer),
             onClick = onSearch,
           )
+        }
+
+        if (relocatedCoreTabs.isNotEmpty()) {
+          item("section-relocated") {
+            Text(
+              "快捷入口",
+              style = MaterialTheme.typography.labelMedium,
+              color = scheme.onSurfaceVariant,
+              modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
+            )
+          }
+          relocatedCoreTabs.forEach { relocated ->
+            item("relocated-${relocated.wireKey}") {
+              val (labelRes, iconRes) = when (relocated) {
+                ReplaceableMobileTab.Conversations -> R.string.tab_conversations to R.drawable.tab_conversations
+                ReplaceableMobileTab.Workbench -> R.string.tab_workbench to R.drawable.tab_progress
+                ReplaceableMobileTab.Notes -> R.string.tab_notes to R.drawable.tab_notes
+                ReplaceableMobileTab.Library -> R.string.library_title to R.drawable.action_folder
+              }
+              SidebarRow(
+                label = labelRes,
+                icon = iconRes,
+                tag = "chat-sidebar-relocated-${relocated.wireKey}",
+                onClick = { onOpenRelocatedTab(relocated) },
+              )
+            }
+          }
+        }
+
+        item("section-spaces") {
+          Text(
+            "我的空间",
+            style = MaterialTheme.typography.labelMedium,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
+          )
+        }
+        val sortedSpaces = spaces.sortedWith(
+          compareByDescending<SpaceSummary> { it.extensionId in activeScheduledSpaceIds }.thenByDescending { it.updatedAt },
+        ).take(5)
+        sortedSpaces.forEach { space ->
+          item("space-${space.extensionId}") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .clickable { onOpenSpace(space) }
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("chat-sidebar-space-${space.extensionId}"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+              Text(space.name, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+              if (space.extensionId in activeScheduledSpaceIds) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
+              }
+            }
+          }
+        }
+        item("spaces-hub") {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 44.dp)
+              .clip(MaterialTheme.shapes.medium)
+              .clickable(onClick = onOpenSpacesHub)
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("chat-sidebar-spaces-hub"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = scheme.primary)
+            Text("全部空间与新建", style = MaterialTheme.typography.bodyMedium, color = scheme.primary, modifier = Modifier.weight(1f))
+          }
         }
 
         // Section 1: Capabilities (6 direct 1-tap rows flattened out of CapabilitiesScreen)

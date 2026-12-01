@@ -1,0 +1,305 @@
+import { xopcClickEffect } from '../common/motionTokens';
+import {
+  createEmptySpacesLayout,
+  XopcReplaceableMobileTab,
+  XopcSpaceMobilePinEntry,
+  XopcSpacesLayout,
+  XopcSpaceSummary,
+} from '../common/spacesModels';
+import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { spacesRepository } from '../repository/spacesRepository';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
+
+interface SpaceStarterTemplate {
+  title: string;
+  idea: string;
+}
+
+const STARTER_TEMPLATES: SpaceStarterTemplate[] = [
+  { title: '晨间简报', idea: '每天早上展示今日日程、关键任务与天气摘要，支持一键打卡' },
+  { title: '习惯打卡', idea: '记录每日核心习惯，支持离线勾选与连续天数统计' },
+  { title: '阅读卡片', idea: '收集文章摘录和读书笔记，支持按标签快速检索' },
+];
+
+@ComponentV2
+export struct XopcSpacesHubView {
+  @Param spaces: XopcSpaceSummary[] = [];
+  @Param spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
+  @Event onBack: () => void = (): void => {};
+  @Event onRefresh: () => void = (): void => {};
+  @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
+  @Event onLayoutUpdated: (layout: XopcSpacesLayout) => void = (_layout: XopcSpacesLayout): void => {};
+
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local showCreate: boolean = false;
+  @Local createName: string = '';
+  @Local createIdea: string = '';
+  @Local busy: boolean = false;
+  @Local statusMessage: string = '';
+
+  private isPinned(extensionId: string): boolean {
+    return this.spacesLayout.mobilePins.some(
+      (entry: XopcSpaceMobilePinEntry): boolean => entry.extensionId === extensionId,
+    );
+  }
+
+  private async togglePin(space: XopcSpaceSummary): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.statusMessage = '';
+    try {
+      const existing = this.spacesLayout.mobilePins.slice();
+      let nextPins: XopcSpaceMobilePinEntry[];
+      if (this.isPinned(space.extensionId)) {
+        nextPins = existing
+          .filter((entry: XopcSpaceMobilePinEntry): boolean => entry.extensionId !== space.extensionId)
+          .map((entry: XopcSpaceMobilePinEntry, idx: number): XopcSpaceMobilePinEntry => ({
+            slot: idx,
+            extensionId: entry.extensionId,
+            mode: entry.mode,
+          }));
+      } else {
+        const trimmed = existing.slice(0, 1);
+        trimmed.push({
+          slot: trimmed.length,
+          extensionId: space.extensionId,
+          mode: 'pinned',
+        });
+        nextPins = trimmed.map((entry: XopcSpaceMobilePinEntry, idx: number): XopcSpaceMobilePinEntry => ({
+          slot: idx,
+          extensionId: entry.extensionId,
+          mode: entry.mode,
+        }));
+      }
+      const nextReplaced: XopcReplaceableMobileTab[] = nextPins.length === 0
+        ? []
+        : (nextPins.length === 1 ? ['library'] : ['library', 'notes']);
+      const updated = await spacesRepository.patchLayout({
+        mobilePins: nextPins,
+        replacedMobileTabs: nextReplaced,
+      });
+      this.onLayoutUpdated(updated);
+    } catch (err) {
+      this.statusMessage = '更新固定栏失败：' + (err instanceof Error ? err.message : String(err));
+    }
+    this.busy = false;
+  }
+
+  private async submitCreate(): Promise<void> {
+    const name = this.createName.trim();
+    const idea = this.createIdea.trim();
+    if (!name || !idea || this.busy) return;
+    this.busy = true;
+    this.statusMessage = '';
+    try {
+      const created = await spacesRepository.createSpace(name, idea);
+      this.createName = '';
+      this.createIdea = '';
+      this.showCreate = false;
+      this.onRefresh();
+      this.onOpenSpace(created);
+    } catch (err) {
+      this.statusMessage = '创建空间失败：' + (err instanceof Error ? err.message : String(err));
+    }
+    this.busy = false;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(19).fontColor([this.colors.foreground])
+          }
+          .id('spaces-hub-back')
+          .width(40)
+          .height(40)
+          .padding(0)
+          .backgroundColor(this.colors.panel)
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { this.onBack(); })
+
+          Text('我的空间')
+            .fontSize(18)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground)
+            .layoutWeight(1)
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(18).fontColor([this.colors.foreground])
+          }
+          .id('spaces-hub-refresh')
+          .width(38)
+          .height(38)
+          .padding(0)
+          .backgroundColor(this.colors.panel)
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { this.onRefresh(); })
+
+          Button('新建')
+            .id('spaces-hub-create')
+            .height(36)
+            .fontSize(14)
+            .backgroundColor(this.colors.accent)
+            .fontColor(this.colors.onAccent)
+            .onClick((): void => { this.showCreate = true; })
+        }
+        .width('100%')
+        .padding({
+          left: 12,
+          right: 12,
+          top: this.getUIContext().px2vp(this.layout.systemTopInsetPx) + 6,
+          bottom: 10,
+        })
+
+        if (this.statusMessage) {
+          Text(this.statusMessage)
+            .fontSize(12)
+            .fontColor(this.colors.danger)
+            .width('100%')
+            .padding({ left: 16, right: 16, bottom: 8 })
+        }
+
+        if (this.spaces.length === 0) {
+          Column({ space: 12 }) {
+            Text('还没有自定义空间')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+            Text('让 Ada 为你生成专属晨间简报、习惯打卡或阅读工作台，并支持固定到底部栏。')
+              .fontSize(13)
+              .fontColor(this.colors.secondary)
+              .textAlign(TextAlign.Center)
+              .padding({ left: 28, right: 28 })
+            Button('创建第一个空间')
+              .backgroundColor(this.colors.accent)
+              .fontColor(this.colors.onAccent)
+              .onClick((): void => { this.showCreate = true; })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+        } else {
+          List({ space: 10 }) {
+            ForEach(this.spaces, (space: XopcSpaceSummary): void => {
+              ListItem() {
+                Row({ space: 12 }) {
+                  Column({ space: 4 }) {
+                    Text(space.name || space.extensionId)
+                      .fontSize(16)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.colors.foreground)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (space.description) {
+                      Text(space.description)
+                        .fontSize(13)
+                        .fontColor(this.colors.secondary)
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                    Text(this.isPinned(space.extensionId) ? '已固定到底部导航栏' : ('状态：' + space.status))
+                      .fontSize(11)
+                      .fontColor(this.isPinned(space.extensionId) ? this.colors.accent : this.colors.secondary)
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Button(this.isPinned(space.extensionId) ? '取消固定' : '固定底栏')
+                    .height(34)
+                    .fontSize(12)
+                    .backgroundColor(this.isPinned(space.extensionId) ? this.colors.accentSoft : this.colors.input)
+                    .fontColor(this.isPinned(space.extensionId) ? this.colors.accent : this.colors.foreground)
+                    .enabled(!this.busy)
+                    .onClick((): void => { void this.togglePin(space); })
+                }
+                .width('100%')
+                .padding(14)
+                .borderRadius(14)
+                .backgroundColor(this.colors.panel)
+                .onClick((): void => { this.onOpenSpace(space); })
+              }
+            }, (space: XopcSpaceSummary): string => space.id || space.extensionId)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .padding({ left: 12, right: 12, bottom: 16 })
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(this.colors.surface)
+
+      if (this.showCreate) {
+        Column() {
+          Column({ space: 12 }) {
+            Text('新建自定义空间')
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .width('100%')
+            Row({ space: 6 }) {
+              ForEach(STARTER_TEMPLATES, (tpl: SpaceStarterTemplate): void => {
+                Text(tpl.title)
+                  .fontSize(12)
+                  .fontColor(this.colors.foreground)
+                  .backgroundColor(this.colors.input)
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(10)
+                  .onClick((): void => {
+                    this.createName = tpl.title;
+                    this.createIdea = tpl.idea;
+                  })
+              }, (tpl: SpaceStarterTemplate): string => tpl.title)
+            }
+            .width('100%')
+
+            TextInput({ placeholder: '空间名称，例如：晨间简报', text: this.createName })
+              .height(42)
+              .fontSize(14)
+              .fontColor(this.colors.foreground)
+              .backgroundColor(this.colors.input)
+              .borderRadius(12)
+              .onChange((val: string): void => { this.createName = val; })
+
+            TextInput({ placeholder: '想在这个空间里看什么、做什么？', text: this.createIdea })
+              .height(72)
+              .fontSize(14)
+              .fontColor(this.colors.foreground)
+              .backgroundColor(this.colors.input)
+              .borderRadius(12)
+              .onChange((val: string): void => { this.createIdea = val; })
+
+            Row({ space: 10 }) {
+              Button('取消')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.input)
+                .fontColor(this.colors.foreground)
+                .onClick((): void => { this.showCreate = false; })
+              Button(this.busy ? '创建中…' : '创建')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.accent)
+                .fontColor(this.colors.onAccent)
+                .enabled(!this.busy && this.createName.trim().length > 0 && this.createIdea.trim().length > 0)
+                .onClick((): void => { void this.submitCreate(); })
+            }
+            .width('100%')
+          }
+          .width('88%')
+          .padding(18)
+          .borderRadius(16)
+          .backgroundColor(this.colors.panel)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(this.colors.scrim)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.colors.surface)
+  }
+}

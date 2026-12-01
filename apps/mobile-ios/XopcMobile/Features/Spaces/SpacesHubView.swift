@@ -1,0 +1,193 @@
+import SwiftUI
+
+struct SpacesHubView: View {
+    @Environment(\.mobileTheme) private var mobileTheme
+
+    let configuration: GatewayConfiguration
+    let spaces: [SpaceSummary]
+    let layout: SpacesLayout
+    let onRefresh: () async -> Void
+    let onOpenSpace: (SpaceSummary) -> Void
+    let onUpdateLayout: (SpacesLayout) -> Void
+
+    @State private var showCreateSheet = false
+    @State private var newName = ""
+    @State private var newIdea = ""
+    @State private var creating = false
+    @State private var errorMessage: String?
+
+    private let starterTemplates: [(String, String)] = [
+        ("每日饮水与运动", "做一个简洁的每日饮水与运动打卡空间，记录每次喝水毫升数与运动分钟数，展示今日目标进度和最近 7 天趋势。"),
+        ("旅行规划看板", "做一个旅行行程与预算追踪空间，按日期分组展示行程项、是否已预订状态，以及支出汇总。"),
+        ("订阅与账单管家", "做一个个人订阅与月度账单追踪空间，记录续费日期、金额和分类，高亮即将续费项。"),
+    ]
+
+    var body: some View {
+        List {
+            if let errorMessage {
+                Section {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section("我的空间") {
+                if spaces.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("还没有专属空间")
+                            .font(.subheadline.weight(.semibold))
+                        Text("用一句话告诉 Ada，生成一个可在手机离线使用的个人看板或追踪器。")
+                            .font(.caption)
+                            .foregroundStyle(mobileTheme.secondary)
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    ForEach(spaces) { space in
+                        let pinEntry = layout.mobilePins.first { $0.extensionId == space.extensionId }
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(space.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(mobileTheme.foreground)
+                                Text(space.description ?? space.idea)
+                                    .font(.caption)
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            if let pinEntry {
+                                Text("底栏 #\(pinEntry.slot + 1)")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(mobileTheme.action.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(mobileTheme.action)
+                            }
+                        }
+                        .contentShape(.rect)
+                        .onTapGesture { onOpenSpace(space) }
+                        .swipeActions(edge: .trailing) {
+                            if pinEntry != nil {
+                                Button("取消底栏固定") {
+                                    Task { await unpinFromMobile(extensionID: space.extensionId) }
+                                }
+                                .tint(.orange)
+                            } else {
+                                Button("固定到底栏") {
+                                    Task { await pinToMobile(extensionID: space.extensionId) }
+                                }
+                                .tint(.blue)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section("快速起手模板") {
+                ForEach(starterTemplates, id: \.0) { title, idea in
+                    Button {
+                        newName = title
+                        newIdea = idea
+                        showCreateSheet = true
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(title).font(.subheadline.weight(.medium))
+                                Text(idea).font(.caption).foregroundStyle(mobileTheme.secondary).lineLimit(2)
+                            }
+                            Spacer()
+                            Image(systemName: "plus.circle").foregroundStyle(mobileTheme.action)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .navigationTitle("空间")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    newName = ""
+                    newIdea = ""
+                    showCreateSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("新建空间")
+            }
+        }
+        .refreshable { await onRefresh() }
+        .sheet(isPresented: $showCreateSheet) {
+            NavigationStack {
+                Form {
+                    Section("空间名称") {
+                        TextField("例如：每日饮水追踪", text: $newName)
+                    }
+                    Section("告诉 Ada 你想要什么") {
+                        TextEditor(text: $newIdea)
+                            .frame(minHeight: 120)
+                    }
+                }
+                .navigationTitle("新建空间")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showCreateSheet = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(creating ? "创建中…" : "创建") {
+                            Task { await createNewSpace() }
+                        }
+                        .disabled(creating || newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func createNewSpace() async {
+        creating = true
+        errorMessage = nil
+        do {
+            let created = try await GatewayClient(configuration: configuration).createSpace(
+                name: newName.trimmingCharacters(in: .whitespacesAndNewlines),
+                idea: newIdea.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            showCreateSheet = false
+            await onRefresh()
+            onOpenSpace(created)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        creating = false
+    }
+
+    private func pinToMobile(extensionID: String) async {
+        var nextPins = layout.mobilePins.filter { $0.extensionId != extensionID }
+        let slot = nextPins.contains(where: { $0.slot == 0 }) ? 1 : 0
+        nextPins.removeAll { $0.slot == slot }
+        nextPins.append(SpaceMobilePinEntry(slot: slot, extensionId: extensionID, mode: "fixed"))
+        do {
+            let updated = try await GatewayClient(configuration: configuration).patchSpacesLayout(
+                SpacesLayoutPatch(mobilePins: nextPins)
+            )
+            onUpdateLayout(updated)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func unpinFromMobile(extensionID: String) async {
+        let nextPins = layout.mobilePins.filter { $0.extensionId != extensionID }
+        do {
+            let updated = try await GatewayClient(configuration: configuration).patchSpacesLayout(
+                SpacesLayoutPatch(mobilePins: nextPins)
+            )
+            onUpdateLayout(updated)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

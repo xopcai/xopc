@@ -24,7 +24,7 @@ export const LocalAppInstallationStateSchema = z.enum(['not_installed', 'install
 export const LocalAppReleaseHealthSchema = z.enum(['healthy', 'failed']);
 
 export const LocalAppAcceptanceCheckSchema = z.strictObject({
-  id: z.enum(['document', 'content', 'interaction', 'criteria']),
+  id: z.enum(['document', 'content', 'interaction', 'criteria', 'mobile_viewport']),
   status: z.enum(['passed', 'failed', 'skipped']),
   message: z.string().trim().min(1).max(500),
 });
@@ -37,8 +37,8 @@ export const LocalAppAcceptanceResultSchema = z.strictObject({
 
 export const LocalAppAcceptanceInputSchema = LocalAppAcceptanceResultSchema.extend({
   sourceHash: LocalAppSourceHashSchema,
-}).refine((value) => value.checks.length >= 3 && value.checks.length <= 4, {
-  message: 'Acceptance input must contain three or four checks',
+}).refine((value) => value.checks.length >= 3 && value.checks.length <= 5, {
+  message: 'Acceptance input must contain three to five checks',
   path: ['checks'],
 });
 

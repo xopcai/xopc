@@ -1,0 +1,328 @@
+import { gatewaySession } from '../service/gatewaySession';
+import {
+  createEmptySpacesLayout,
+  isReplaceableMobileTab,
+  XopcReplaceableMobileTab,
+  XopcSpaceBundleFile,
+  XopcSpaceBundleManifest,
+  XopcSpaceMobilePinEntry,
+  XopcSpaceMobileRefineResponse,
+  XopcSpaceRecordConflictItem,
+  XopcSpaceRecordDTO,
+  XopcSpaceRecordMutationItem,
+  XopcSpaceRecordsListDTO,
+  XopcSpaceRecordsSyncApplied,
+  XopcSpaceRecordsSyncResponse,
+  XopcSpacesLayout,
+  XopcSpaceSummary,
+  XopcSpaceVisibilitySchedule,
+} from '../common/spacesModels';
+
+export interface XopcSpacesLayoutPatch {
+  desktopPins?: string[];
+  mobilePins?: XopcSpaceMobilePinEntry[];
+  replacedMobileTabs?: XopcReplaceableMobileTab[];
+  dynamicSlotIndex?: number | null;
+}
+
+interface RawAppRelease {
+  id?: string;
+  version?: number;
+}
+
+interface RawSpaceItem {
+  id?: string;
+  extensionId?: string;
+  name?: string;
+  description?: string;
+  status?: string;
+  activeReleaseId?: string;
+  activeRelease?: RawAppRelease;
+  conversationId?: string;
+  updatedAt?: string;
+}
+
+interface RawListSpacesResponse {
+  apps?: RawSpaceItem[];
+}
+
+interface RawCreateSpaceResponse {
+  app?: RawSpaceItem;
+}
+
+interface RawLayoutResponse {
+  layout?: RawLayoutBody;
+  desktopPins?: string[];
+  mobilePins?: XopcSpaceMobilePinEntry[];
+  replacedMobileTabs?: string[];
+  dynamicSlotIndex?: number | null;
+  schedules?: Record<string, XopcSpaceVisibilitySchedule[]>;
+  updatedAt?: string;
+}
+
+interface RawLayoutBody {
+  desktopPins?: string[];
+  mobilePins?: XopcSpaceMobilePinEntry[];
+  replacedMobileTabs?: string[];
+  dynamicSlotIndex?: number | null;
+  schedules?: Record<string, XopcSpaceVisibilitySchedule[]>;
+  updatedAt?: string;
+}
+
+interface RawRecordItem {
+  extensionId?: string;
+  collection?: string;
+  recordId?: string;
+  data?: Object;
+  dataJson?: string;
+  version?: number;
+  updatedAtMs?: number;
+  updatedBy?: string;
+  deletedAtMs?: number;
+}
+
+interface RawRecordsListResponse {
+  collection?: string;
+  records?: RawRecordItem[];
+  cursorMs?: number;
+}
+
+interface RawSyncAppliedItem {
+  clientMutationId?: string;
+  record?: RawRecordItem;
+  deduplicated?: boolean;
+}
+
+interface RawSyncConflictItem {
+  clientMutationId?: string;
+  collection?: string;
+  recordId?: string;
+  serverRecord?: RawRecordItem;
+  clientData?: Object;
+  clientDataJson?: string;
+  clientOp?: string;
+}
+
+interface RawSyncResponse {
+  applied?: RawSyncAppliedItem[];
+  conflicts?: RawSyncConflictItem[];
+  cursorMs?: number;
+}
+
+function parseSpaceSummary(raw: RawSpaceItem): XopcSpaceSummary {
+  const id = raw.id ?? '';
+  const extensionId = raw.extensionId ?? id;
+  return {
+    id,
+    extensionId,
+    name: raw.name ?? extensionId,
+    description: raw.description ?? '',
+    status: raw.status ?? 'draft',
+    activeReleaseId: raw.activeReleaseId ?? raw.activeRelease?.id,
+    activeReleaseVersion: raw.activeRelease?.version,
+    conversationId: raw.conversationId,
+    updatedAt: raw.updatedAt ?? '',
+  };
+}
+
+function parseLayout(raw: RawLayoutResponse): XopcSpacesLayout {
+  const body: RawLayoutBody = raw.layout ?? raw;
+  const replaced: XopcReplaceableMobileTab[] = [];
+  if (Array.isArray(body.replacedMobileTabs)) {
+    for (const item of body.replacedMobileTabs) {
+      if (isReplaceableMobileTab(item)) {
+        replaced.push(item as XopcReplaceableMobileTab);
+      }
+    }
+  }
+  const mobilePins: XopcSpaceMobilePinEntry[] = Array.isArray(body.mobilePins)
+    ? body.mobilePins.map((entry: XopcSpaceMobilePinEntry): XopcSpaceMobilePinEntry => ({
+      slot: entry.slot,
+      extensionId: entry.extensionId,
+      mode: entry.mode || 'pinned',
+    }))
+    : [];
+  return {
+    desktopPins: Array.isArray(body.desktopPins) ? body.desktopPins.slice() : [],
+    mobilePins,
+    replacedMobileTabs: replaced,
+    dynamicSlotIndex: typeof body.dynamicSlotIndex === 'number' ? body.dynamicSlotIndex : undefined,
+    schedules: body.schedules ?? {},
+    updatedAt: body.updatedAt,
+  };
+}
+
+interface SyncMutationPayload {
+  clientMutationId: string;
+  op: string;
+  collection: string;
+  recordId: string;
+  data?: Object;
+  expectedVersion?: number;
+}
+
+interface SyncRequestPayload {
+  mutations: SyncMutationPayload[];
+}
+
+interface CreateSpacePayload {
+  name: string;
+  idea: string;
+  description?: string;
+}
+
+interface MobileRefinePayload {
+  instruction: string;
+}
+
+interface EmptyJsonObject {}
+
+function parseRecord(raw: RawRecordItem): XopcSpaceRecordDTO {
+  const emptyObj: EmptyJsonObject = {};
+  const dataJson = typeof raw.dataJson === 'string'
+    ? raw.dataJson
+    : JSON.stringify(raw.data ?? emptyObj);
+  return {
+    extensionId: raw.extensionId ?? '',
+    collection: raw.collection ?? '',
+    recordId: raw.recordId ?? '',
+    dataJson,
+    version: typeof raw.version === 'number' ? raw.version : 1,
+    updatedAtMs: typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : Date.now(),
+    updatedBy: raw.updatedBy ?? 'user',
+    deletedAtMs: typeof raw.deletedAtMs === 'number' ? raw.deletedAtMs : undefined,
+  };
+}
+
+export class XopcSpacesRepository {
+  async listSpaces(): Promise<XopcSpaceSummary[]> {
+    const raw = JSON.parse(await gatewaySession.request('/api/local-apps')) as RawListSpacesResponse;
+    if (!Array.isArray(raw.apps)) return [];
+    return raw.apps.map(parseSpaceSummary);
+  }
+
+  async createSpace(name: string, idea: string, description?: string): Promise<XopcSpaceSummary> {
+    const payload: CreateSpacePayload = { name, idea };
+    if (description && description.trim().length > 0) {
+      payload.description = description.trim();
+    }
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/local-apps', 'POST', JSON.stringify(payload)),
+    ) as RawCreateSpaceResponse;
+    if (!raw.app) throw new Error('INVALID_SPACE_CREATE_RESPONSE');
+    return parseSpaceSummary(raw.app);
+  }
+
+  async fetchLayout(): Promise<XopcSpacesLayout> {
+    const raw = JSON.parse(await gatewaySession.request('/api/spaces/layout')) as RawLayoutResponse;
+    if (!raw) return createEmptySpacesLayout();
+    return parseLayout(raw);
+  }
+
+  async patchLayout(patch: XopcSpacesLayoutPatch): Promise<XopcSpacesLayout> {
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/spaces/layout', 'PATCH', JSON.stringify(patch)),
+    ) as RawLayoutResponse;
+    return parseLayout(raw);
+  }
+
+  async fetchBundle(appId: string, releaseId: string): Promise<XopcSpaceBundleManifest> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/bundle/' + encodeURIComponent(releaseId);
+    const raw = JSON.parse(await gatewaySession.request(path)) as XopcSpaceBundleManifest;
+    const files: XopcSpaceBundleFile[] = Array.isArray(raw.files) ? raw.files : [];
+    return {
+      appId: raw.appId ?? appId,
+      extensionId: raw.extensionId ?? appId,
+      releaseId: raw.releaseId ?? releaseId,
+      version: typeof raw.version === 'number' ? raw.version : 1,
+      sourceHash: raw.sourceHash ?? '',
+      entrypoint: raw.entrypoint ?? 'ui/index.html',
+      permissions: Array.isArray(raw.permissions) ? raw.permissions : [],
+      etag: raw.etag ?? '',
+      files,
+    };
+  }
+
+  async listRecords(appId: string, collection: string, limit: number = 100): Promise<XopcSpaceRecordsListDTO> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId)
+      + '/records/' + encodeURIComponent(collection) + '?limit=' + limit.toString();
+    const raw = JSON.parse(await gatewaySession.request(path)) as RawRecordsListResponse;
+    return {
+      collection: raw.collection ?? collection,
+      records: Array.isArray(raw.records) ? raw.records.map(parseRecord) : [],
+      cursorMs: typeof raw.cursorMs === 'number' ? raw.cursorMs : Date.now(),
+    };
+  }
+
+  async syncRecords(appId: string, mutations: XopcSpaceRecordMutationItem[]): Promise<XopcSpaceRecordsSyncResponse> {
+    const emptyObj: EmptyJsonObject = {};
+    const serialized: SyncMutationPayload[] = mutations.map((item: XopcSpaceRecordMutationItem): SyncMutationPayload => {
+      const entry: SyncMutationPayload = {
+        clientMutationId: item.clientMutationId,
+        op: item.op,
+        collection: item.collection,
+        recordId: item.recordId,
+      };
+      if (item.dataJson !== undefined) {
+        try {
+          entry.data = JSON.parse(item.dataJson) as Object;
+        } catch (_err) {
+          entry.data = emptyObj;
+        }
+      }
+      if (item.expectedVersion !== undefined) {
+        entry.expectedVersion = item.expectedVersion;
+      }
+      return entry;
+    });
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/records/sync';
+    const requestPayload: SyncRequestPayload = { mutations: serialized };
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', JSON.stringify(requestPayload)),
+    ) as RawSyncResponse;
+    const applied: XopcSpaceRecordsSyncApplied[] = Array.isArray(raw.applied)
+      ? raw.applied
+        .filter((item: RawSyncAppliedItem): boolean => !!item.clientMutationId && !!item.record)
+        .map((item: RawSyncAppliedItem): XopcSpaceRecordsSyncApplied => ({
+          clientMutationId: item.clientMutationId!,
+          record: parseRecord(item.record!),
+          deduplicated: !!item.deduplicated,
+        }))
+      : [];
+    const conflicts: XopcSpaceRecordConflictItem[] = Array.isArray(raw.conflicts)
+      ? raw.conflicts
+        .filter((item: RawSyncConflictItem): boolean => !!item.clientMutationId && !!item.serverRecord)
+        .map((item: RawSyncConflictItem): XopcSpaceRecordConflictItem => ({
+          clientMutationId: item.clientMutationId!,
+          collection: item.collection ?? item.serverRecord?.collection ?? '',
+          recordId: item.recordId ?? item.serverRecord?.recordId ?? '',
+          serverRecord: parseRecord(item.serverRecord!),
+          clientDataJson: typeof item.clientDataJson === 'string'
+            ? item.clientDataJson
+            : (item.clientData !== undefined ? JSON.stringify(item.clientData) : undefined),
+          clientOp: item.clientOp ?? 'upsert',
+        }))
+      : [];
+    return {
+      applied,
+      conflicts,
+      cursorMs: typeof raw.cursorMs === 'number' ? raw.cursorMs : Date.now(),
+    };
+  }
+
+  async submitMobileRefine(appId: string, instruction: string): Promise<XopcSpaceMobileRefineResponse> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/mobile-refine';
+    const body: MobileRefinePayload = { instruction };
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', JSON.stringify(body)),
+    ) as XopcSpaceMobileRefineResponse;
+    return {
+      appId: raw.appId ?? appId,
+      conversationId: raw.conversationId ?? '',
+      runId: raw.runId,
+      accepted: raw.accepted !== false,
+    };
+  }
+}
+
+export const spacesRepository: XopcSpacesRepository = new XopcSpacesRepository();
