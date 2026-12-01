@@ -211,8 +211,10 @@ struct SpacesHubView: View {
             .presentationDetents([.medium, .large])
         }
     }
+}
 
-    private func loadStoreApps() async {
+private extension SpacesHubView {
+    func loadStoreApps() async {
         do {
             storeApps = try await GatewayClient(configuration: configuration).fetchStoreApps()
         } catch {
@@ -220,7 +222,7 @@ struct SpacesHubView: View {
         }
     }
 
-    private func installFromStore(item: StoreAppItem) async {
+    func installFromStore(item: StoreAppItem) async {
         installingPackage = item.name
         errorMessage = nil
         do {
@@ -234,7 +236,7 @@ struct SpacesHubView: View {
         installingPackage = nil
     }
 
-    private func upgradeFromStore(item: StoreAppItem, appID: String) async {
+    func upgradeFromStore(item: StoreAppItem, appID: String) async {
         installingPackage = item.name
         errorMessage = nil
         do {
@@ -247,7 +249,7 @@ struct SpacesHubView: View {
         installingPackage = nil
     }
 
-    private func createNewSpace() async {
+    func createNewSpace() async {
         creating = true
         errorMessage = nil
         do {
@@ -265,7 +267,7 @@ struct SpacesHubView: View {
         creating = false
     }
 
-    private func pinToMobile(extensionID: String) async {
+    func pinToMobile(extensionID: String) async {
         var nextPins = layout.mobilePins.filter { $0.extensionId != extensionID }
         let slot = nextPins.contains(where: { $0.slot == 0 }) ? 1 : 0
         nextPins.removeAll { $0.slot == slot }
@@ -280,7 +282,7 @@ struct SpacesHubView: View {
         }
     }
 
-    private func unpinFromMobile(extensionID: String) async {
+    func unpinFromMobile(extensionID: String) async {
         let nextPins = layout.mobilePins.filter { $0.extensionId != extensionID }
         do {
             let updated = try await GatewayClient(configuration: configuration).patchSpacesLayout(
