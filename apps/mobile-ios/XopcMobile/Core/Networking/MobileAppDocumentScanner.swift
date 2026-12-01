@@ -79,12 +79,12 @@ final class MobileAppDocumentScanner: NSObject {
     private func presentQRScanner(from presenter: UIViewController) {
         let controller = MobileQRScannerController { [weak self] result in
             guard let self else { return }
-            self.activePresenter = nil
+            activePresenter = nil
             switch result {
             case let .success(code):
-                self.finish(with: .success(MobileScanResult(mode: "qr", text: String(code.prefix(50_000)), pageCount: 1)))
+                finish(with: .success(MobileScanResult(mode: "qr", text: String(code.prefix(50000)), pageCount: 1)))
             case let .failure(error):
-                self.finish(with: .failure(error))
+                finish(with: .failure(error))
             }
         }
         let nav = UINavigationController(rootViewController: controller)
@@ -132,7 +132,7 @@ final class MobileAppDocumentScanner: NSObject {
                 continue
             }
         }
-        return String(pageTexts.joined(separator: "\n\n---\n\n").prefix(50_000))
+        return String(pageTexts.joined(separator: "\n\n---\n\n").prefix(50000))
     }
 }
 
@@ -155,7 +155,7 @@ extension MobileAppDocumentScanner: VNDocumentCameraViewControllerDelegate {
 
     nonisolated func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
         let pageCount = scan.pageCount
-        let cgImages: [CGImage] = (0..<pageCount).compactMap { scan.imageOfPage(at: $0).cgImage }
+        let cgImages: [CGImage] = (0 ..< pageCount).compactMap { scan.imageOfPage(at: $0).cgImage }
         Task { @MainActor in
             self.activePresenter = nil
             controller.dismiss(animated: true)
@@ -182,7 +182,7 @@ private final class MobileQRScannerController: UIViewController, AVCaptureMetada
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    required init?(coder _: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
@@ -246,9 +246,9 @@ private final class MobileQRScannerController: UIViewController, AVCaptureMetada
     }
 
     nonisolated func metadataOutput(
-        _ output: AVCaptureMetadataOutput,
+        _: AVCaptureMetadataOutput,
         didOutput metadataObjects: [AVMetadataObject],
-        from connection: AVCaptureConnection
+        from _: AVCaptureConnection
     ) {
         guard let object = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               let value = object.stringValue,

@@ -39,8 +39,12 @@ final class MobileAppToolBridgeTests: XCTestCase {
                 return true
             },
             setAppearance: { nextAppearance, nextPreset in
-                if let nextAppearance { appearance = nextAppearance }
-                if let nextPreset { colorPreset = nextPreset }
+                if let nextAppearance {
+                    appearance = nextAppearance
+                }
+                if let nextPreset {
+                    colorPreset = nextPreset
+                }
                 return (appearance, colorPreset)
             }
         ))
