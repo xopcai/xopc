@@ -59,23 +59,23 @@ export interface LocalAppStudioNavigationState {
 }
 
 const FALLBACK_ICON_TONES = [
-  'bg-sky-500/12 text-sky-600 dark:text-sky-300',
-  'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300',
-  'bg-violet-500/12 text-violet-600 dark:text-violet-300',
-  'bg-amber-500/12 text-amber-600 dark:text-amber-300',
-  'bg-rose-500/12 text-rose-600 dark:text-rose-300',
+  'bg-accent-soft text-accent-fg',
+  'bg-surface-active text-fg',
+  'bg-surface-inset text-fg-muted',
+  'bg-surface-hover text-fg',
+  'bg-surface-grouped text-fg-muted',
 ] as const;
 
 const SPOTLIGHT_SURFACES = [
-  'bg-gradient-to-br from-sky-500/14 via-blue-500/8 to-transparent',
-  'bg-gradient-to-br from-violet-500/14 via-indigo-500/8 to-transparent',
-  'bg-gradient-to-br from-emerald-500/14 via-teal-500/8 to-transparent',
+  'bg-gradient-to-br from-accent-soft via-surface-grouped to-transparent',
+  'bg-gradient-to-br from-surface-hover via-surface-grouped to-transparent',
+  'bg-gradient-to-br from-surface-inset via-surface-grouped to-transparent',
 ] as const;
 
 const SPOTLIGHT_KICKER_COLORS = [
-  'text-sky-600 dark:text-sky-400',
-  'text-violet-600 dark:text-violet-400',
-  'text-emerald-600 dark:text-emerald-400',
+  'text-accent-fg',
+  'text-fg-muted',
+  'text-fg-subtle',
 ] as const;
 
 function toneForSeed(seed: string): string {
@@ -712,7 +712,7 @@ export function LocalAppsPage() {
                         onClick={() => void handleStoreInstall(item, true)}
                         title={zh ? '基于此改版' : 'Remix in App Studio'}
                         aria-label={zh ? `基于 ${title} 改版` : `Remix ${title}`}
-                        className="flex size-8 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-all hover:bg-surface-hover hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-40"
+                        className="flex size-8 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-[background-color,color,opacity] hover:bg-surface-hover hover:text-fg group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-40"
                       >
                         <Sparkles className="size-3.5" />
                       </button>
@@ -813,9 +813,9 @@ export function LocalAppsPage() {
                 const isUsable = app.installationState === 'installed' && app.enabled && app.status === 'installed';
                 const iconUrl = resolveAppIconUrl(app);
                 const statusDot = app.installationState === 'not_installed'
-                  ? 'bg-amber-500'
+                  ? 'bg-warning-solid'
                   : app.enabled
-                    ? 'bg-emerald-500'
+                    ? 'bg-success-solid'
                     : 'bg-fg-subtle';
                 const statusLabel = app.installationState === 'not_installed'
                   ? (zh ? '预览草稿' : 'Draft')
@@ -870,7 +870,7 @@ export function LocalAppsPage() {
                           }}
                           title={app.installationState === 'installed' ? (zh ? '卸载应用' : 'Uninstall app') : (zh ? '删除草稿' : 'Delete draft')}
                           aria-label={app.installationState === 'installed' ? (zh ? `卸载 ${app.name}` : `Uninstall ${app.name}`) : (zh ? `删除 ${app.name}` : `Delete ${app.name}`)}
-                          className="flex size-7 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-all hover:bg-danger-soft hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
+                          className="flex size-7 items-center justify-center rounded-full text-fg-subtle opacity-0 transition-[background-color,color,opacity] hover:bg-danger-soft hover:text-danger group-hover:opacity-100 focus-visible:opacity-100"
                         >
                           <Trash2 className="size-3.5" />
                         </button>
