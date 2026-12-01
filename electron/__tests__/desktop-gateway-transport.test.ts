@@ -11,7 +11,11 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { DesktopGatewayTransport } from '../gateway/desktop-transport.js';
 import { registerDiscussionRoutes } from '../../src/gateway/hono/routes/discussions.js';
 import { registerSideChatRoutes } from '../../src/gateway/hono/routes/side-chats.js';
+import { registerPublicLocalAppPreviewRoutes } from '../../src/gateway/hono/routes/local-apps.js';
+import { registerPublicExtensionAssetRoutes } from '../../src/gateway/hono/routes/extension-ui-assets.js';
+import { LOCAL_APP_RUNTIME_BRIDGE_HASH } from '../../src/local-apps/preview-runtime-bridge.js';
 import type { AuthenticatedRouteDeps } from '../../src/gateway/hono/routes/deps.js';
+import type { GatewayService } from '../../src/gateway/service.js';
 
 let root: string;
 let transport: DesktopGatewayTransport;
@@ -223,4 +227,148 @@ it('forwards recording chunk sha256 headers and query fallback through real disc
     { id: 'disc-1', sequence: 0, sha256: expectedSha, bytes: 7 },
     { id: 'disc-1', sequence: 1, sha256: expectedSha, bytes: 7 },
   ]);
+});
+
+it('serves sandboxed local app preview and extension UI assets with same-origin framing, transport-scoped CSP, and opaque-origin subresource CORS', async () => {
+  const appDir = join(root, 'morning-brief');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  mkdirSync(join(appDir, 'ui'), { recursive: true });
+  writeFileSync(join(appDir, 'ui', 'index.html'), '<!doctype html><html><body><script type="module" src="./app.js"></script></body></html>');
+  writeFileSync(join(appDir, 'ui', 'app.js'), 'document.body.dataset.ready = "true";');
+
+  const sourceHash = 'b'.repeat(64);
+  const gatewayApp = new Hono();
+  const mockService = {
+    localApps: {
+      resolveDraftPreview: (token: string) =>
+        token === 'preview-tok' ? { app: { id: 'app-1' }, previewToken: 'preview-tok', uiRoot: appDir } : null,
+      resolveSnapshotPreview: (token: string, hash: string) =>
+        token === 'preview-tok' && hash === sourceHash
+          ? { app: { id: 'app-1' }, previewToken: 'preview-tok', uiRoot: appDir, sourceHash }
+          : null,
+      resolveUiAsset: (extensionId: string, assetPath: string) =>
+        extensionId === 'local-morning-brief' ? join(appDir, assetPath) : undefined,
+    },
+    getExtensionLoader: () => ({
+      discoverExtensions: () => [
+        {
+          id: 'local-morning-brief',
+          path: appDir,
+          manifest: { id: 'local-morning-brief', ui: { main: 'ui/index.html' } },
+        },
+      ],
+    }),
+  } as unknown as GatewayService;
+
+  registerPublicLocalAppPreviewRoutes(gatewayApp, mockService);
+  registerPublicExtensionAssetRoutes(gatewayApp, mockService);
+
+  const upstreamRequests: Array<{ url: string; auth?: string; origin?: string }> = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === '/api/browser-session') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{}');
+      return;
+    }
+    upstreamRequests.push({
+      url: req.url ?? '',
+      auth: req.headers.authorization,
+      origin: req.headers.origin,
+    });
+    const host = req.headers.host || '127.0.0.1';
+    const response = await gatewayApp.fetch(new Request(`http://${host}${req.url ?? '/'}`, {
+      method: req.method,
+      headers: req.headers as HeadersInit,
+    }));
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  servers.push(server);
+
+  const upstreamOrigin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  transport.select({ origin: upstreamOrigin, token: 'secret-gateway-token', scope: 'local-apps' });
+  const cookie = await login();
+
+  // 1. Preview document load from Electron renderer (same-origin iframe with desktop cookie)
+  const previewHtml = await fetch(
+    `${transport.origin}/api/local-apps/preview/preview-tok/snapshots/${sourceHash}/ui/index.html?xopcHostRun=1`,
+    {
+      headers: {
+        Cookie: cookie,
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-Dest': 'iframe',
+      },
+    },
+  );
+  expect(previewHtml.status).toBe(200);
+  expect(previewHtml.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+  const previewCsp = previewHtml.headers.get('content-security-policy') ?? '';
+  expect(previewCsp).toContain("frame-ancestors 'self'");
+  expect(previewCsp).toContain('sandbox allow-scripts');
+  expect(previewCsp).not.toContain('allow-same-origin');
+  expect(previewCsp).toContain(`script-src ${transport.origin}/api/local-apps/preview/preview-tok/snapshots/${sourceHash}/ 'sha256-${LOCAL_APP_RUNTIME_BRIDGE_HASH}'`);
+  expect(previewCsp).not.toContain(upstreamOrigin);
+  expect(await previewHtml.text()).toContain('data-xopc-runtime-bridge');
+
+  // 2. Opaque-origin sandboxed iframe ES module subresource (Origin: null, Sec-Fetch-Site: cross-site, no cookie)
+  const previewJs = await fetch(
+    `${transport.origin}/api/local-apps/preview/preview-tok/snapshots/${sourceHash}/ui/app.js`,
+    {
+      headers: {
+        Origin: 'null',
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Dest': 'script',
+      },
+    },
+  );
+  expect(previewJs.status).toBe(200);
+  expect(previewJs.headers.get('access-control-allow-origin')).toBe('null');
+  expect(await previewJs.text()).toContain('dataset.ready');
+  // Unauthenticated subresource requests must never leak gateway credentials upstream
+  expect(upstreamRequests.at(-1)?.auth).toBeUndefined();
+
+  // 3. Installed local app asset HTML + JS through /api/extensions/:id/assets/*
+  const extHtml = await fetch(`${transport.origin}/api/extensions/local-morning-brief/assets/ui/index.html`, {
+    headers: {
+      Cookie: cookie,
+      'Sec-Fetch-Site': 'same-origin',
+      'Sec-Fetch-Dest': 'iframe',
+    },
+  });
+  expect(extHtml.status).toBe(200);
+  expect(extHtml.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+  const extCsp = extHtml.headers.get('content-security-policy') ?? '';
+  expect(extCsp).toContain("frame-ancestors 'self'");
+  expect(extCsp).toContain('sandbox allow-scripts');
+  expect(extCsp).not.toContain('allow-same-origin');
+  expect(extCsp).toContain(`script-src ${transport.origin}/api/extensions/local-morning-brief/assets/`);
+  expect(extCsp).not.toContain(upstreamOrigin);
+
+  const extJs = await fetch(`${transport.origin}/api/extensions/local-morning-brief/assets/ui/app.js`, {
+    headers: {
+      Origin: 'null',
+      'Sec-Fetch-Site': 'cross-site',
+      'Sec-Fetch-Dest': 'script',
+    },
+  });
+  expect(extJs.status).toBe(200);
+  expect(extJs.headers.get('access-control-allow-origin')).toBe('null');
+  expect(upstreamRequests.at(-1)?.auth).toBeUndefined();
+
+  // 4. Security boundaries remain enforced
+  expect(
+    (await fetch(`${transport.origin}/api/local-apps/preview/preview-tok/draft/ui/app.js`, {
+      headers: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' },
+    })).status,
+  ).toBe(403);
+  expect(
+    (await fetch(`${transport.origin}/api/local-apps/preview/preview-tok/draft/ui/index.html`, {
+      headers: { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'iframe' },
+    })).status,
+  ).toBe(403);
+  expect(
+    (await fetch(`${transport.origin}/api/local-apps/preview/preview-tok/draft/%2e%2e/%2e%2e/config`)).status,
+  ).toBe(401);
 });
