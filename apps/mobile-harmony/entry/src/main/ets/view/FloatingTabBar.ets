@@ -6,7 +6,7 @@ import {
 } from '../common/mobileTabNavigation';
 import { xopcClickEffect } from '../common/motionTokens';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcInAppMessageBannerItem, XopcPersonalAgentRecord } from '../model/personalAgent';
+import { XopcPersonalAgentRecord } from '../model/personalAgent';
 import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
 
 @ComponentV2
@@ -181,95 +181,6 @@ export struct XopcFloatingTabBar {
       bottom: FLOATING_TAB_BAR_MARGIN_BOTTOM_VP,
     })
     .backgroundColor(Color.Transparent)
-    .justifyContent(FlexAlign.Center)
-  }
-}
-
-@ComponentV2
-export struct XopcInAppMessageBanner {
-  @Param banner: XopcInAppMessageBannerItem = {
-    id: '', conversationId: '', domain: 'conversations', title: '', previewText: '', unreadCount: 0,
-  };
-  @Param personalAgent: XopcPersonalAgentRecord | null = null;
-  @Param topInset: number = 0;
-  @Event onTap: () => void = (): void => {};
-  @Event onDismiss: () => void = (): void => {};
-  @Local colors: XopcThemeColors = appThemeColors;
-  @Local dragY: number = 0;
-
-  build() {
-    Row() {
-      Row({ space: 12 }) {
-        if (this.banner.domain === 'ada') {
-          XopcPersonalAgentAvatar({
-            extent: 32,
-            compact: true,
-            activePage: false,
-            agentId: this.personalAgent?.agentId ?? '',
-            appearance: this.personalAgent?.appearance ?? 'loopi',
-            revision: this.personalAgent?.revision ?? 0,
-          })
-        } else {
-          Row() {
-            SymbolGlyph($r('sys.symbol.ellipsis_bubble'))
-              .fontSize(16)
-              .fontColor([this.colors.accent])
-          }
-          .width(32)
-          .height(32)
-          .borderRadius(16)
-          .backgroundColor(this.colors.accentSoft)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-        }
-        Column({ space: 2 }) {
-          Text(this.banner.title)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.banner.previewText || $r('app.string.in_app_banner_fallback_body'))
-            .fontSize(12)
-            .fontColor(this.colors.secondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (this.banner.unreadCount > 0) {
-          Text(this.banner.unreadCount > 99 ? '99+' : this.banner.unreadCount.toString())
-            .fontSize(10)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.onAccent)
-            .backgroundColor(this.colors.accent)
-            .padding({ left: 6, right: 6 })
-            .constraintSize({ minWidth: 18, minHeight: 18 })
-            .borderRadius(9)
-            .textAlign(TextAlign.Center)
-            .maxLines(1)
-        }
-      }
-      .id('in-app-message-banner')
-      .width('100%')
-      .constraintSize({ maxWidth: 420 })
-      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-      .borderRadius(this.colors.corner(20))
-      .clipShape(this.colors.cornerClip(20))
-      .backgroundColor(this.colors.panel)
-      .translate({ y: Math.min(0, this.dragY) })
-      .clickEffect(xopcClickEffect())
-      .onClick((): void => { this.onTap(); })
-      .gesture(PanGesture({ fingers: 1, direction: PanDirection.Up, distance: 8 })
-        .onActionUpdate((event: GestureEvent): void => {
-          this.dragY = Math.min(0, event.offsetY);
-        })
-        .onActionEnd((event: GestureEvent): void => {
-          if (event.offsetY < -24) this.onDismiss();
-          this.dragY = 0;
-        })
-        .onActionCancel((): void => { this.dragY = 0; }))
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: this.topInset + 8 })
     .justifyContent(FlexAlign.Center)
   }
 }

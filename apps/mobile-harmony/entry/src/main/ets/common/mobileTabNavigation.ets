@@ -13,7 +13,7 @@ export const FLOATING_TAB_BAR_MARGIN_BOTTOM_VP: number = 0;
 export const FLOATING_TAB_BAR_COMPOSER_GAP_VP: number = 4;
 
 export type XopcTabTapResult = 'switched' | 'popped-to-root' | 'scroll-to-top';
-export type XopcBackAction = 'overlay' | 'sidebar' | 'pop' | 'switch-ada' | 'system';
+export type XopcBackAction = 'overlay' | 'sidebar' | 'pop' | 'system';
 
 export interface XopcStackTransition {
   tab: XopcMobileTab;
@@ -363,10 +363,6 @@ export class XopcMobileTabNavState {
     if (this.activeStackDepth() > 0) {
       this.popTab(this.selectedTab);
       return 'pop';
-    }
-    if (this.selectedTab !== 'ada') {
-      this.selectedTab = 'ada';
-      return 'switch-ada';
     }
     return 'system';
   }

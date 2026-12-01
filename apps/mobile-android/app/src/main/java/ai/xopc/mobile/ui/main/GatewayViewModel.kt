@@ -30,7 +30,6 @@ import ai.xopc.mobile.gateway.NextTurnSuggestion
 import ai.xopc.mobile.gateway.ConversationSummary
 import ai.xopc.mobile.gateway.ConversationUnreadItem
 import ai.xopc.mobile.gateway.ConversationUnreadSummary
-import ai.xopc.mobile.gateway.InAppMessageBannerItem
 import ai.xopc.mobile.gateway.ConversationTaskGroup
 import ai.xopc.mobile.gateway.ConversationSharePreview
 import ai.xopc.mobile.gateway.ConversationShare
@@ -347,7 +346,6 @@ data class ConnectionUiState(
   val conversationUnreadById: Map<String, ConversationUnreadItem> = emptyMap(),
   val conversationsActiveRunCount: Int = 0,
   val adaActiveRun: Boolean = false,
-  val inAppMessageBanner: InAppMessageBannerItem? = null,
   val conversationTaskGroups: Map<String, ConversationTaskGroup> = emptyMap(),
   val conversationSearch: String = "",
   val selectedConversationId: String? = null,
@@ -714,12 +712,10 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var sharesRevision = 0
   private var personalJob: Job? = null
   private var personalAgentJob: Job? = null
-  private var bannerDismissJob: Job? = null
   @Volatile private var viewedAdaConversationId: String? = null
   @Volatile private var viewedAdaTranscriptId: String? = null
   @Volatile private var viewedSessionConversationId: String? = null
   @Volatile private var viewedSessionTranscriptId: String? = null
-  @Volatile private var suppressInAppBanner: Boolean = false
   private var personalRevision = 0
   private var personalListJob: Job? = null
   private var personalListRevision = 0
@@ -868,35 +864,11 @@ class GatewayViewModel internal constructor(application: Application, private va
     adaTranscriptId: String?,
     sessionConversationId: String?,
     sessionTranscriptId: String?,
-    suppressBanner: Boolean,
   ) {
     viewedAdaConversationId = adaConversationId
     viewedAdaTranscriptId = adaTranscriptId
     viewedSessionConversationId = sessionConversationId
     viewedSessionTranscriptId = sessionTranscriptId
-    suppressInAppBanner = suppressBanner
-    val currentBanner = mutableState.value.inAppMessageBanner
-    if (currentBanner != null && (currentBanner.conversationId == adaConversationId ||
-        currentBanner.conversationId == sessionConversationId)) {
-      dismissInAppMessageBanner()
-    }
-  }
-
-  fun dismissInAppMessageBanner() {
-    bannerDismissJob?.cancel()
-    bannerDismissJob = null
-    mutableState.update { it.copy(inAppMessageBanner = null) }
-  }
-
-  private fun showInAppMessageBanner(banner: InAppMessageBannerItem) {
-    bannerDismissJob?.cancel()
-    mutableState.update { it.copy(inAppMessageBanner = banner) }
-    bannerDismissJob = viewModelScope.launch {
-      delay(3_500)
-      mutableState.update { state ->
-        if (state.inAppMessageBanner?.id == banner.id) state.copy(inAppMessageBanner = null) else state
-      }
-    }
   }
 
   fun markConversationRead(conversationId: String, transcriptId: String?, lastSeq: Long?) {
@@ -916,7 +888,6 @@ class GatewayViewModel internal constructor(application: Application, private va
         it.copy(
           conversationUnreadById = nextMap,
           conversationUnreadTotal = nextMap.values.sumOf { item -> item.unreadCount },
-          inAppMessageBanner = if (it.inAppMessageBanner?.conversationId == conversationId) null else it.inAppMessageBanner,
         )
       }
     }
@@ -968,7 +939,6 @@ class GatewayViewModel internal constructor(application: Application, private va
       it.copy(
         conversationUnreadById = optimisticMap,
         conversationUnreadTotal = 0,
-        inAppMessageBanner = if (it.inAppMessageBanner?.domain == "conversations") null else it.inAppMessageBanner,
       )
     }
     viewModelScope.launch {
@@ -1032,9 +1002,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     val totalDomainUnread = data.optInt("totalDomainUnread", 0).coerceAtLeast(0)
     val reason = data.optString("reason")
     val isIncoming = reason in setOf("assistant_reply", "proactive", "task_result") && unreadCount > 0
-    val previewObj = data.optJSONObject("preview")
-    val previewTitle = previewObj?.optString("title").orEmpty().trim()
-    val previewText = previewObj?.optString("text").orEmpty().trim()
 
     if (domain == "ada") {
       mutableState.update { it.copy(personal = it.personal.copy(unreadCount = unreadCount)) }
@@ -1043,20 +1010,6 @@ class GatewayViewModel internal constructor(application: Application, private va
         viewModelScope.launch {
           refreshPersonalUnread(gatewayId, viewedAdaConversationId, viewedAdaTranscriptId)
         }
-      } else if (viewingAda || unreadCount == 0) {
-        if (mutableState.value.inAppMessageBanner?.conversationId == cid) dismissInAppMessageBanner()
-      } else if (isIncoming && !suppressInAppBanner) {
-        val fallbackTitle = mutableState.value.personal.agent?.displayName?.takeIf { it.isNotBlank() } ?: "Ada"
-        showInAppMessageBanner(
-          InAppMessageBannerItem(
-            id = "$cid:$lastSeq:$unreadCount",
-            conversationId = cid,
-            domain = "ada",
-            title = previewTitle.ifBlank { fallbackTitle },
-            previewText = previewText,
-            unreadCount = unreadCount,
-          ),
-        )
       }
     } else if (domain == "conversations") {
       if (cid.isBlank() && reason == "marked_read") {
@@ -1068,7 +1021,6 @@ class GatewayViewModel internal constructor(application: Application, private va
             conversationUnreadById = nextMap,
             conversationUnreadTotal = 0,
             conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
-            inAppMessageBanner = if (state.inAppMessageBanner?.domain == "conversations") null else state.inAppMessageBanner,
           )
         }
         return
@@ -1100,20 +1052,6 @@ class GatewayViewModel internal constructor(application: Application, private va
         } else {
           markConversationRead(cid, transcriptId, minOf(lastSeq, current.historyLastSeq ?: lastSeq))
         }
-      } else if (viewingSession || unreadCount == 0) {
-        if (mutableState.value.inAppMessageBanner?.conversationId == cid) dismissInAppMessageBanner()
-      } else if (isIncoming && !suppressInAppBanner) {
-        val title = previewTitle.ifBlank { mutableState.value.conversationSummary(cid)?.title.orEmpty() }.ifBlank { "对话" }
-        showInAppMessageBanner(
-          InAppMessageBannerItem(
-            id = "$cid:$lastSeq:$unreadCount",
-            conversationId = cid,
-            domain = "conversations",
-            title = title,
-            previewText = previewText,
-            unreadCount = unreadCount,
-          ),
-        )
       }
     }
   }
@@ -3409,25 +3347,39 @@ class GatewayViewModel internal constructor(application: Application, private va
   private fun handleRunEvent(event: RunStreamEvent): Boolean {
     val current = mutableState.value
     if (event.runId != current.activeRunId || event.conversationId != current.selectedConversationId) return false
-    if (event.type == "tool_end") {
-      mutableState.update { it.copy(musicJobsRevision = it.musicJobsRevision + 1) }
-      return true
-    }
     if (event.type != "assistant_delta") flushStream()
-    mutableState.update { it.copy(runProgress = it.runProgress.forRun(event.runId)) }
+    mutableState.update { state ->
+      val nextProgress = state.runProgress.forRun(event.runId).apply(event)
+      val musicBump = if (event.type == "tool_end" && event.toolName == "music_generation" && event.status == "success") 1 else 0
+      state.copy(
+        runProgress = nextProgress,
+        musicJobsRevision = state.musicJobsRevision + musicBump,
+      )
+    }
     when (event.type) {
+      "run_start", "tool_start", "tool_end", "progress" -> return true
       "assistant_delta" -> {
         val delta = event.delta ?: return false
         val id = event.messageId ?: "live:${event.runId}"
-        if (id in closedNarrations || current.messages.any { id in it.sourceIds }) return false
-        if (!streamBuffer.append(id, event.runId, current.liveMessages, delta, event.offset)) {
+        val refreshed = mutableState.value
+        if (id in closedNarrations || refreshed.messages.any { id in it.sourceIds }) return false
+        val isConversationSurface = event.textSurface == "conversation" || refreshed.runProgress.textSurface == "conversation"
+        if (isConversationSurface) {
+          mutableState.update { state ->
+            state.copy(liveMessages = state.liveMessages.filterNot {
+              it.role == "assistant" && it.turnId == event.runId && it.conversationSurface && !it.answerConfirmed && it.id != id
+            })
+          }
+        }
+        val liveNow = mutableState.value.liveMessages
+        if (!streamBuffer.append(id, event.runId, liveNow, delta, event.offset, conversationSurface = isConversationSurface)) {
           flushStream()
           realtime.watchRun(null)
           realtime.watchRun(event.runId)
           refreshSelectedHistory(current.selectedConversationId)
           return false
         }
-        if (current.liveMessages.isEmpty()) flushStream()
+        if (liveNow.isEmpty() || liveNow.none { it.id == id }) flushStream()
         else if (streamCommitJob == null) streamCommitJob = viewModelScope.launch {
           delay(32)
           streamCommitJob = null
@@ -3453,14 +3405,28 @@ class GatewayViewModel internal constructor(application: Application, private va
         if (event.presentation == "narration") {
           val id = event.messageId ?: "live:${event.runId}"
           closedNarrations += id
-          mutableState.update { state -> state.copy(
-            runProgress = state.runProgress.record(id, state.liveMessages.firstOrNull { it.id == id }?.text.orEmpty()),
-            liveMessages = state.liveMessages.filterNot { it.id == id }) }
+          mutableState.update { state ->
+            val existing = state.liveMessages.firstOrNull { it.id == id }
+            if (existing?.conversationSurface == true) {
+              state
+            } else {
+              state.copy(
+                runProgress = state.runProgress.record(id, existing?.text.orEmpty()),
+                liveMessages = state.liveMessages.filterNot { it.id == id }
+              )
+            }
+          }
         } else if (event.presentation == "answer") {
           val id = event.messageId ?: "live:${event.runId}"
-          mutableState.update { state -> state.copy(liveMessages = state.liveMessages.map { message ->
-            if (message.id == id) message.copy(answerConfirmed = true) else message
-          }) }
+          mutableState.update { state ->
+            val steps = state.runProgress.completedToolCount
+            state.copy(liveMessages = state.liveMessages.map { message ->
+              if (message.id == id) message.copy(
+                answerConfirmed = true,
+                executionStepCount = maxOf(message.executionStepCount, steps),
+              ) else message
+            })
+          }
         }
         return true
       }
@@ -4216,8 +4182,11 @@ class GatewayViewModel internal constructor(application: Application, private va
   fun openExecution(messageId: String) {
     val current = mutableState.value
     val conversationId = current.selectedConversationId ?: return
-    val message = current.messages.firstOrNull { it.id == messageId && it.role == "assistant" } ?: return
-    val turnId = message.turnId ?: message.id
+    val message = current.messages.firstOrNull { it.id == messageId && it.role == "assistant" }
+      ?: current.liveMessages.firstOrNull { it.id == messageId && it.role == "assistant" }
+    val turnId = message?.turnId ?: message?.id
+      ?: messageId.takeIf { it == current.activeRunId || it == current.runProgress.runId }
+      ?: return
     mutableState.update { it.copy(executionMessageId = messageId, executionDetail = null,
       executionLoading = false, executionError = false) }
     loadExecution(conversationId, messageId, turnId)
@@ -4258,8 +4227,11 @@ class GatewayViewModel internal constructor(application: Application, private va
     val current = mutableState.value
     val conversationId = current.selectedConversationId ?: return
     val messageId = current.executionMessageId ?: return
-    val message = current.messages.firstOrNull { it.id == messageId } ?: return
-    val turnId = message.turnId ?: message.id
+    val message = current.messages.firstOrNull { it.id == messageId }
+      ?: current.liveMessages.firstOrNull { it.id == messageId }
+    val turnId = message?.turnId ?: message?.id
+      ?: messageId.takeIf { it == current.activeRunId || it == current.runProgress.runId }
+      ?: return
     loadExecution(conversationId, messageId, turnId)
   }
 

@@ -63,7 +63,7 @@ export struct XopcChatMessageContent {
   @Computed get displayedMedia(): XopcHistoryMedia[] { return this.mediaExpanded ? this.attachmentMedia : this.attachmentMedia.slice(0, 3); }
   @Computed get body(): XopcChatBlock[] {
     return (this.row.blocks || []).filter((block: XopcChatBlock): boolean =>
-      block.kind === 'review' || chatIsAnswerBlock(block));
+      block.kind === 'review' || chatIsAnswerBlock(block, !!this.row.live));
   }
   @Computed get hasProgress(): boolean {
     return !!this.row.live || !!this.row.executionActivity
@@ -131,7 +131,7 @@ export struct XopcChatMessageContent {
           Repeat<XopcChatBlock>(this.body).each((item: RepeatItem<XopcChatBlock>) => {
             if (item.item.kind === 'text' && item.item.text) {
               XopcChatAnswerView({ textSelectable: this.textSelectable, content: item.item.text, conversationId: this.conversationId,
-                reveal: this.animateStreaming,
+                reveal: this.animateStreaming && !item.item.conversationSurface,
                 onReading: this.onReading,
                 onNavigate: this.onNavigate })
             } else if (item.item.review) {

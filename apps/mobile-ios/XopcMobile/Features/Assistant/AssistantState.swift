@@ -527,6 +527,7 @@ final class AssistantState {
             musicJobsRevision += 1
         }
         runProgress.begin(runID)
+        runProgress.apply(event)
         if event.name != "assistant_delta" {
             flushStream()
         }
@@ -544,7 +545,11 @@ final class AssistantState {
         updateActivity(with: event)
         handleMessageEnd(event, runID: runID)
         guard event.name == "assistant_delta" else { return }
-        let result = streamBuffer.append(event, runID: runID, visible: messages)
+        let isConversationSurface = event.textSurface == "conversation" || runProgress.textSurface == "conversation"
+        if isConversationSurface, let deltaID = event.messageId, !deltaID.isEmpty {
+            messages.removeAll { $0.role == "assistant" && $0.turnId == runID && $0.conversationSurface && !$0.answerConfirmed && $0.id != deltaID }
+        }
+        let result = streamBuffer.append(event, runID: runID, visible: messages, conversationSurface: isConversationSurface)
         if result == "gap" {
             streamGap = true
         }
@@ -562,15 +567,23 @@ final class AssistantState {
         guard event.name == "assistant_message_end" else { return }
         let id = event.messageId ?? runID
         if event.presentation == "narration" {
-            if let narration = messages.first(where: { $0.id == id }) {
+            if let index = messages.firstIndex(where: { $0.id == id }) {
+                let narration = messages[index]
+                if narration.conversationSurface {
+                    messages[index].isPending = false
+                    streamBuffer.closeNarration(id)
+                    return
+                }
                 runProgress.record(id: id, text: narration.text)
                 appendActivity(id: "narration:\(id)", title: String(narration.text.prefix(160)), status: "done")
             }
             streamBuffer.closeNarration(id)
             messages.removeAll { $0.id == id }
         } else if event.presentation == "answer", let index = messages.firstIndex(where: { $0.id == id }) {
+            let alreadyStreamingLive = messages[index].conversationSurface && messages[index].isVisibleInTimeline
             messages[index].answerConfirmed = true
-            messages[index].revealAnswer = true
+            messages[index].revealAnswer = !alreadyStreamingLive
+            messages[index].executionStepCount = max(messages[index].executionStepCount, runProgress.completedToolCount)
         }
     }
 

@@ -67,6 +67,7 @@ export interface XopcAudioWire { uri?: string; url?: string; audioUri?: string; 
 export type XopcAudioCandidate = string | XopcAudioWire;
 export interface XopcReviewFinding { title: string; body: string; priority: number; filePath?: string; lineStart?: number; lineEnd?: number; }
 export interface XopcChatBlock { id: string; kind: string; text: string; segmentId?: string; presentation?: string; active?: boolean;
+  conversationSurface?: boolean;
   call?: XopcChatTool; file?: XopcHistoryMedia; review?: XopcContentBlock; plan?: XopcPlanStep[];
 }
 export interface XopcPlanStep { step: string; status: string; }
@@ -120,8 +121,9 @@ export interface XopcInputResult { state: XopcInputState; }
 export interface XopcRun { active: boolean; runId?: string; }
 export interface XopcAbort { runId: string; }
 export interface XopcRename { name: string; }
+export interface XopcStreamToolActivity { id?: string; category?: string; action?: string; status?: string; }
 export interface XopcStreamPayload { delta?: string; messageId?: string; message?: string; toolName?: string; status?: string;
-  stage?: string; toolCallId?: string;
+  stage?: string; toolCallId?: string; activity?: XopcStreamToolActivity; textSurface?: string;
   offset?: number; deliveries?: XopcProductDelivery[]; generatedMediaId?: string;
   args?: Object; result?: Object; details?: Object; textDelta?: string; presentation?: string;
   command?: string; cwd?: string; exitCode?: number; timedOut?: boolean; diff?: string; review?: XopcContentBlock;
@@ -131,7 +133,7 @@ export interface XopcStreamEvent { type: string; runId: string; conversationId: 
 export interface XopcChatTool { id: string; name: string; input?: Object; result?: string; isError?: boolean; status?: string; details?: Object; }
 export interface XopcExecutionStep { id: string; kind: string; category?: string; text?: string; preview?: string; failure?: string; status?: string; }
 export interface XopcExecutionDetail { turnId: string; steps: XopcExecutionStep[]; }
-export interface XopcLiveActivityTool { id: string; kind: string; status: string; }
+export interface XopcLiveActivityTool { id: string; kind: string; status: string; toolName?: string; category?: string; action?: string; }
 export interface XopcChatRow { id: string; role: string; text: string; thinking?: string; tools?: string; media?: XopcHistoryMedia[]; refs?: XopcContextRef[];
   timestampMs?: number;
   transcriptEntryId?: string; agentReaction?: XopcAgentReaction;
@@ -141,6 +143,7 @@ export interface XopcChatRow { id: string; role: string; text: string; thinking?
   toolCalls?: XopcChatTool[]; toolResultId?: string; toolResultError?: boolean; toolResultDetails?: Object;
   blocks?: XopcChatBlock[]; outcome?: XopcTurnOutcome; turnId?: string; live?: boolean; progress?: string; sourceIds?: string[];
   activity?: string; activityTools?: XopcLiveActivityTool[]; activityUpdatedAtMs?: number; executionActivity?: boolean; runStatus?: string;
+  textSurface?: string;
 }
 export interface XopcDrawerProfile { profile?: XopcProfileFields; suggestedCallName?: string; }
 export interface XopcProfileFields { callName?: string; role?: string; }

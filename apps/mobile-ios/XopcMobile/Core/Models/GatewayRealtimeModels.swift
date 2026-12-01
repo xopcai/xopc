@@ -1,3 +1,10 @@
+struct RunToolActivity: Decodable, Equatable, Sendable {
+    let id: String?
+    let category: String?
+    let action: String?
+    let status: String?
+}
+
 struct RunStreamEvent: Equatable, Sendable {
     let name: String
     let sequence: Int
@@ -11,6 +18,9 @@ struct RunStreamEvent: Equatable, Sendable {
     var presentation: String?
     var conversationId: String?
     var sessionUnread: SessionUnreadEvent?
+    var toolCallId: String?
+    var toolActivity: RunToolActivity?
+    var textSurface: String?
 
     var isTerminal: Bool {
         name == "run_end" || name == "error"
