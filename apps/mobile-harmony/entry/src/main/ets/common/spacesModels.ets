@@ -48,6 +48,7 @@ export interface XopcStoreAppItem {
   displayName: string;
   description: string;
   category?: string;
+  iconUrl?: string;
   latestVersion: string;
   verified: boolean;
   riskTier: string;

@@ -6,23 +6,28 @@ import { ResourceUnavailable } from '@/components/ui/resource-unavailable';
  */
 
 import { Sparkles } from 'lucide-react';
-import { useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { listLocalApps } from '@/features/local-apps/api';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
 import { ExtensionIframeHost } from './extension-iframe-host';
-import { useExtensions } from './extension-provider';
+import { useExtensions, useExtensionsLoading, useRefreshExtensions } from './extension-provider';
 import { extensionShellUiReachable } from './extension-ui-guards';
 
 export function ExtensionPage() {
   const { extensionId, pageId } = useParams<{ extensionId: string; pageId?: string }>();
   const zh = useLocaleStore((s) => s.language) === 'zh';
   const extensions = useExtensions();
+  const extensionsLoading = useExtensionsLoading();
+  const refreshExtensions = useRefreshExtensions();
+  const retriedIdRef = useRef<string | null>(null);
+  const [revalidating, setRevalidating] = useState(false);
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
 
@@ -35,6 +40,18 @@ export function ExtensionPage() {
   const extension = extensionId
     ? extensions.find((ext) => ext.id === extensionId && extensionShellUiReachable(ext))
     : undefined;
+
+  useEffect(() => {
+    if (!extensionId || extension || extensionsLoading) return;
+    if (retriedIdRef.current === extensionId) return;
+    retriedIdRef.current = extensionId;
+    let active = true;
+    setRevalidating(true);
+    void refreshExtensions().finally(() => {
+      if (active) setRevalidating(false);
+    });
+    return () => { active = false; };
+  }, [extensionId, extension, extensionsLoading, refreshExtensions]);
   const pages = extension?.ui?.contributions?.pages;
   const page =
     extensionId && pages?.length
@@ -80,6 +97,14 @@ export function ExtensionPage() {
   }
 
   if (!extension) {
+    if (extensionsLoading || revalidating) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-6">
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="min-h-0 flex-1 rounded-xl" />
+        </div>
+      );
+    }
     return (
       <ResourceUnavailable kind={extensions.some(ext => ext.id === extensionId) ? "plugin-page" : "plugin"} backTo={unavailableBackTo} />
     );
@@ -106,6 +131,7 @@ export function ExtensionPage() {
         permissions={extension.ui?.permissions}
         title={page.title}
         className="min-h-0 flex-1"
+        fillHeight
         fixedHeight={undefined}
         maxHeight={99999}
       />

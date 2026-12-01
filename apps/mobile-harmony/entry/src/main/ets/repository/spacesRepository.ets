@@ -52,6 +52,7 @@ interface RawStoreAppItem {
   displayName?: string;
   description?: string;
   category?: string;
+  iconUrl?: string;
   latestVersion?: string;
   verified?: boolean;
   riskTier?: string;
@@ -164,6 +165,7 @@ function parseStoreAppItem(raw: RawStoreAppItem): XopcStoreAppItem {
     displayName: raw.displayName ?? name,
     description: raw.description ?? '',
     category: raw.category,
+    iconUrl: raw.iconUrl,
     latestVersion: raw.latestVersion ?? '1.0.0',
     verified: raw.verified === true,
     riskTier: raw.riskTier ?? 'local-only',

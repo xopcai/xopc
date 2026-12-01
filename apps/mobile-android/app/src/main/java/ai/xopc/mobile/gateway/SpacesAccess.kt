@@ -37,6 +37,7 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
         displayName = o.optString("displayName", o.optString("name", "")),
         description = o.optString("description", ""),
         category = o.optString("category", "").ifBlank { null },
+        iconUrl = o.optString("iconUrl", "").ifBlank { null },
         latestVersion = o.optString("latestVersion", "1.0.0"),
         verified = o.optBoolean("verified", false),
         riskTier = o.optString("riskTier", "local-only"),

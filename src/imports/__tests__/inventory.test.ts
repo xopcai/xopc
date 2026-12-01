@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { ConfigSchema } from '../../config/schema.js';
 import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { listKnowledgeItems } from '../../knowledge-memory/index.js';
 import { ProjectService } from '../../projects/project-service.js';
@@ -58,4 +59,50 @@ it('returns sanitized MCP connections as setup-only inventory items', async () =
   const preview = previewInventoryItem(service, 'owner', inventory.id, connection.id).text;
   expect(preview).toContain('server.js');
   expect(preview).not.toContain('secret');
+});
+
+it('skips natively read ~/.agents/skills from import candidates and summarizes them as already available', async () => {
+  mkdirSync(join(home, '.codex'), { recursive: true });
+  mkdirSync(join(home, '.agents/skills/ctx'), { recursive: true });
+  writeFileSync(join(home, '.agents/skills/ctx/SKILL.md'), '---\nname: ctx\ndescription: Shared skill\n---\nUse ctx');
+  // Even a skill with non-portable metadata inside ~/.agents/skills should not trigger scan errors when natively read.
+  mkdirSync(join(home, '.agents/skills/custom'), { recursive: true });
+  writeFileSync(join(home, '.agents/skills/custom/SKILL.md'), '---\nname: custom\ndescription: Custom\ncontext: fork\n---\nBody');
+
+  const service = createRuntimeImportService('owner');
+  const inventory = await scanProduct(service, 'codex', 'owner');
+  expect(inventory.candidates.filter(item => item.kind === 'skill')).toEqual([]);
+  expect(inventory.complete).toBe(true);
+  expect(inventory.alreadyAvailable?.skills).toEqual([{ path: join(home, '.agents/skills'), count: 2 }]);
+
+  // If agentsGlobal is explicitly disabled in skills.json, ~/.agents/skills becomes importable again.
+  mkdirSync(join(home, 'xopc'), { recursive: true });
+  writeFileSync(join(home, 'xopc/skills.json'), JSON.stringify({ load: { sources: { agentsGlobal: { enabled: false } } } }));
+  const rescanned = await scanProduct(createRuntimeImportService('owner'), 'codex', 'owner');
+  expect(rescanned.candidates.some(item => item.kind === 'skill' && item.name === 'ctx' && item.status === 'ready')).toBe(true);
+  expect(rescanned.alreadyAvailable).toBeUndefined();
+});
+
+it('deduplicates MCP servers already configured in xopc by name, URL, or stdio command', async () => {
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({
+    mcpServers: {
+      'docs-api': { command: 'node', args: ['docs.js'] },
+      'remote-alias': { type: 'http', url: 'https://mcp.example.com/v1/' },
+      'stdio-alias': { command: 'npx', args: ['-y', '@acme/mcp-tool'] },
+      'fresh-mcp': { type: 'http', url: 'https://new.example.com/mcp' },
+    },
+  }));
+  const cfg = ConfigSchema.parse({
+    mcp: {
+      servers: {
+        docs_api: { command: 'node', args: ['other.js'] },
+        existingRemote: { type: 'http', url: 'https://mcp.example.com/v1' },
+        existingStdio: { command: 'npx', args: ['-y', '@acme/mcp-tool'] },
+      },
+    },
+  });
+  const service = createRuntimeImportService('owner', undefined, undefined, () => cfg);
+  const inventory = await scanProduct(service, 'claude-code', 'owner');
+  expect(inventory.candidates.filter(item => item.kind === 'connection').map(item => item.name)).toEqual(['fresh-mcp']);
+  expect(inventory.alreadyAvailable?.connections).toEqual(['docs-api', 'remote-alias', 'stdio-alias']);
 });
