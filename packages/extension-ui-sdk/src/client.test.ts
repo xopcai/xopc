@@ -68,4 +68,38 @@ describe('extension client product navigation', () => {
     await expect(client.ui.openProduct({ kind: 'file', id: '/tmp/result.md' }))
       .rejects.toThrow('cannot be opened');
   });
+
+  it('forwards structured records, connectivity, haptics, image picker, and share methods', async () => {
+    const request = vi.fn(async () => ({ records: [], cursorMs: 0, state: 'online' }));
+    const handlers = new Map<string, (data: unknown) => void>();
+    const on = vi.fn((event: string, handler: (data: unknown) => void) => {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    });
+    const client = createExtensionClient({ transport: { request, on } as unknown as Transport });
+
+    await client.records.list('logs', { sinceMs: 100 });
+    await client.records.upsert('logs', { recordId: 'r1', data: { ml: 250 } });
+    await client.records.delete('logs', 'r1', { expectedVersion: 1 });
+    await client.connectivity.getState();
+    await client.device.haptics('selection');
+    await client.media.pickImage({ source: 'library' });
+    await client.ui.share({ title: 'Tracker', text: 'Done' });
+
+    const onDelta = vi.fn();
+    const unsub = client.records.onChange('logs', onDelta);
+    handlers.get('records.delta.logs')?.([{ recordId: 'r1' }]);
+    expect(onDelta).toHaveBeenCalledWith([{ recordId: 'r1' }]);
+    unsub();
+
+    expect(request.mock.calls).toEqual([
+      ['records.list', { collection: 'logs', sinceMs: 100 }],
+      ['records.upsert', { collection: 'logs', recordId: 'r1', data: { ml: 250 } }],
+      ['records.delete', { collection: 'logs', recordId: 'r1', expectedVersion: 1 }],
+      ['connectivity.getState'],
+      ['device.haptics', { style: 'selection' }],
+      ['media.pickImage', { source: 'library' }],
+      ['ui.share', { title: 'Tracker', text: 'Done' }],
+    ]);
+  });
 });

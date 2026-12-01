@@ -1,0 +1,505 @@
+import { common } from '@kit.AbilityKit';
+import { webview } from '@kit.ArkWeb';
+import { xopcClickEffect } from '../common/motionTokens';
+import { sanitizeSpaceAssetPath, XopcSpaceCachedAsset } from '../common/spaceBundleCacheCore';
+import {
+  XopcSpacePendingApproval,
+  XopcSpaceRecordConflictItem,
+  XopcSpaceSummary,
+} from '../common/spacesModels';
+import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { spacesRepository } from '../repository/spacesRepository';
+import { gatewaySession } from '../service/gatewaySession';
+import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
+import { XopcSpaceNativeBridge } from '../service/spaceNativeBridge';
+import { XopcSpaceWebView } from './SpaceWebView';
+
+const REFINE_SUGGESTION_CHIPS: string[] = [
+  '精简卡片布局',
+  '放大文字和按钮',
+  '增加今日待办提醒',
+  '优化暗色模式对比',
+];
+
+@ComponentV2
+export struct XopcSpaceContainerView {
+  @Param space: XopcSpaceSummary = {
+    id: '',
+    extensionId: '',
+    name: '',
+    description: '',
+    status: 'draft',
+    updatedAt: '',
+  };
+  @Param isPinnedTabRoot: boolean = false;
+  @Param bottomChromeInset: number = 0;
+  @Event onOpenSidebar: () => void = (): void => {};
+  @Event onBack: () => void = (): void => {};
+  @Event onOpenHub: () => void = (): void => {};
+
+  @Local colors: XopcThemeColors = appThemeColors;
+  @Local layout: XopcLayoutState = layoutState;
+  @Local loading: boolean = true;
+  @Local loadError: string = '';
+  @Local entryUrl: string = '';
+  @Local releaseId: string = '';
+  @Local assets: Map<string, XopcSpaceCachedAsset> = new Map<string, XopcSpaceCachedAsset>();
+  @Local isOffline: boolean = false;
+  @Local pendingCount: number = 0;
+  @Local conflicts: XopcSpaceRecordConflictItem[] = [];
+  @Local showConflicts: boolean = false;
+  @Local showRefineBar: boolean = false;
+  @Local refineText: string = '';
+  @Local refineBusy: boolean = false;
+  @Local refineNotice: string = '';
+  @Local pendingApproval: XopcSpacePendingApproval | null = null;
+  @Local reloadToken: number = 0;
+
+  private approvalRespond?: (approved: boolean) => void;
+  private webController?: webview.WebviewController;
+  private recordsHolder?: XopcPersistentSpaceRecordsStore;
+  private bridge?: XopcSpaceNativeBridge;
+
+  private accountScope(): string {
+    const profile = gatewaySession.currentProfile();
+    if (!profile) return 'default';
+    return profile.gatewayId + '_' + profile.deviceId;
+  }
+
+  aboutToAppear(): void {
+    void this.prepareSpaceRuntime();
+  }
+
+  @Monitor('space')
+  private onSpaceChanged(): void {
+    void this.prepareSpaceRuntime();
+  }
+
+  private async prepareSpaceRuntime(): Promise<void> {
+    if (!this.space.id) return;
+    this.loading = true;
+    this.loadError = '';
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const scope = this.accountScope();
+    const cache = createHarmonySpaceBundleCache(context);
+    const recordsHolder = new XopcPersistentSpaceRecordsStore(context, scope);
+    await recordsHolder.ensureLoaded();
+    this.recordsHolder = recordsHolder;
+
+    const isDark = context.config.colorMode === 0;
+    const bridge = new XopcSpaceNativeBridge(
+      context,
+      this.space,
+      scope,
+      recordsHolder,
+      this.isPinnedTabRoot ? 'tab' : 'fullscreen',
+      this.isPinnedTabRoot ? this.bottomChromeInset : 0,
+      isDark,
+      {
+        dispatchToWeb: (jsonPayload: string): void => {
+          this.webController?.runJavaScript(
+            'window.__XOPC_DISPATCH_HOST_MESSAGE__ && window.__XOPC_DISPATCH_HOST_MESSAGE__(' + JSON.stringify(jsonPayload) + ');',
+          ).catch((): void => {});
+        },
+        onConnectivityChanged: (offline: boolean, pending: number): void => {
+          this.isOffline = offline;
+          this.pendingCount = pending;
+          this.conflicts = recordsHolder.store.conflicts(scope, this.space.extensionId);
+        },
+        onRequestApproval: (approval: XopcSpacePendingApproval, respond: (approved: boolean) => void): void => {
+          this.pendingApproval = approval;
+          this.approvalRespond = respond;
+        },
+      },
+    );
+    this.bridge = bridge;
+
+    const targetRelease = this.space.activeReleaseId ?? '';
+    if (!targetRelease) {
+      this.loading = false;
+      this.loadError = '该空间尚未发布可用版本，请先在桌面端或通过对话微调生成。';
+      return;
+    }
+
+    try {
+      const manifest = await spacesRepository.fetchBundle(this.space.id, targetRelease);
+      await cache.store(manifest, scope);
+      const assetMap = new Map<string, XopcSpaceCachedAsset>();
+      for (const file of manifest.files) {
+        const cleanPath = sanitizeSpaceAssetPath(file.path);
+        if (!cleanPath) continue;
+        const asset = await cache.readAsset(scope, manifest.extensionId, manifest.releaseId, cleanPath);
+        if (asset) assetMap.set(cleanPath, asset);
+      }
+      const entry = sanitizeSpaceAssetPath(manifest.entrypoint) ?? 'ui/index.html';
+      this.assets = assetMap;
+      this.releaseId = manifest.releaseId;
+      this.entryUrl = 'https://' + manifest.extensionId + '.space.xopc.invalid/' + manifest.releaseId + '/' + entry;
+      this.isOffline = false;
+      this.loading = false;
+      this.reloadToken++;
+      void bridge.flushPendingMutations();
+    } catch (err) {
+      const cachedEntry = await cache.readAsset(scope, this.space.extensionId, targetRelease, 'ui/index.html');
+      if (cachedEntry) {
+        const fallbackMap = new Map<string, XopcSpaceCachedAsset>();
+        fallbackMap.set('ui/index.html', cachedEntry);
+        this.assets = fallbackMap;
+        this.releaseId = targetRelease;
+        this.entryUrl = 'https://' + this.space.extensionId + '.space.xopc.invalid/' + targetRelease + '/ui/index.html';
+        this.isOffline = true;
+        this.loading = false;
+        this.reloadToken++;
+      } else {
+        this.loading = false;
+        this.loadError = err instanceof Error ? err.message : '空间资源加载失败';
+      }
+    }
+    this.pendingCount = recordsHolder.store.pendingMutationCount(scope, this.space.extensionId);
+    this.conflicts = recordsHolder.store.conflicts(scope, this.space.extensionId);
+  }
+
+  private async submitRefine(): Promise<void> {
+    const instruction = this.refineText.trim();
+    if (!instruction || this.refineBusy) return;
+    this.refineBusy = true;
+    this.refineNotice = '';
+    try {
+      await spacesRepository.submitMobileRefine(this.space.id, instruction);
+      this.refineText = '';
+      this.refineNotice = '已发送给 Ada 在后台改版，构建通过后可刷新预览。';
+    } catch (err) {
+      this.refineNotice = '提交失败：' + (err instanceof Error ? err.message : String(err));
+    }
+    this.refineBusy = false;
+  }
+
+  private async resolveFirstConflict(keepClient: boolean): Promise<void> {
+    const holder = this.recordsHolder;
+    const first = this.conflicts[0];
+    if (!holder || !first) return;
+    const scope = this.accountScope();
+    if (keepClient) {
+      holder.store.resolveConflictKeepClient(scope, this.space.extensionId, first);
+      await holder.persist();
+      await this.bridge?.flushPendingMutations();
+    } else {
+      holder.store.resolveConflictKeepServer(scope, this.space.extensionId, first.clientMutationId);
+      await holder.persist();
+    }
+    this.conflicts = holder.store.conflicts(scope, this.space.extensionId);
+    this.pendingCount = holder.store.pendingMutationCount(scope, this.space.extensionId);
+    if (this.conflicts.length === 0) this.showConflicts = false;
+  }
+
+  private answerApproval(approved: boolean): void {
+    const respond = this.approvalRespond;
+    this.pendingApproval = null;
+    this.approvalRespond = undefined;
+    if (respond) respond(approved);
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {
+        Row({ space: 8 }) {
+          if (this.isPinnedTabRoot) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(19).fontColor([this.colors.foreground])
+            }
+            .id('space-open-sidebar')
+            .width(40)
+            .height(40)
+            .padding(0)
+            .backgroundColor(this.colors.panel)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { this.onOpenSidebar(); })
+          } else {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(19).fontColor([this.colors.foreground])
+            }
+            .id('space-back')
+            .width(40)
+            .height(40)
+            .padding(0)
+            .backgroundColor(this.colors.panel)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { this.onBack(); })
+          }
+
+          Column({ space: 2 }) {
+            Text(this.space.name || this.space.extensionId)
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.isOffline || this.pendingCount > 0 || this.conflicts.length > 0) {
+              Row({ space: 6 }) {
+                if (this.isOffline) {
+                  Text('离线缓存')
+                    .fontSize(11)
+                    .fontColor(this.colors.attentionForeground)
+                    .backgroundColor(this.colors.attentionFill)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+                }
+                if (this.pendingCount > 0) {
+                  Text('待同步 ' + this.pendingCount.toString())
+                    .fontSize(11)
+                    .fontColor(this.colors.secondary)
+                    .backgroundColor(this.colors.panel)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+                }
+                if (this.conflicts.length > 0) {
+                  Text('冲突 ' + this.conflicts.length.toString())
+                    .fontSize(11)
+                    .fontColor(this.colors.danger)
+                    .backgroundColor(this.colors.panel)
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .borderRadius(6)
+                    .onClick((): void => { this.showConflicts = true; })
+                }
+              }
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(18).fontColor([this.colors.accent])
+          }
+          .id('space-toggle-refine')
+          .width(38)
+          .height(38)
+          .padding(0)
+          .backgroundColor(this.showRefineBar ? this.colors.accentSoft : this.colors.panel)
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { this.showRefineBar = !this.showRefineBar; })
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(18).fontColor([this.colors.foreground])
+          }
+          .id('space-reload')
+          .width(38)
+          .height(38)
+          .padding(0)
+          .backgroundColor(this.colors.panel)
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { void this.prepareSpaceRuntime(); })
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(18).fontColor([this.colors.foreground])
+          }
+          .id('space-open-hub')
+          .width(38)
+          .height(38)
+          .padding(0)
+          .backgroundColor(this.colors.panel)
+          .clickEffect(xopcClickEffect())
+          .onClick((): void => { this.onOpenHub(); })
+        }
+        .width('100%')
+        .padding({
+          left: 12,
+          right: 12,
+          top: this.getUIContext().px2vp(this.layout.systemTopInsetPx) + 6,
+          bottom: 8,
+        })
+        .alignItems(VerticalAlign.Center)
+
+        if (this.loading) {
+          Column({ space: 10 }) {
+            LoadingProgress().width(32).height(32).color(this.colors.accent)
+            Text('正在加载空间…').fontSize(14).fontColor(this.colors.secondary)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+        } else if (this.loadError) {
+          Column({ space: 12 }) {
+            Text(this.loadError)
+              .fontSize(14)
+              .fontColor(this.colors.secondary)
+              .textAlign(TextAlign.Center)
+              .padding({ left: 24, right: 24 })
+            Button('重试')
+              .backgroundColor(this.colors.accent)
+              .fontColor(this.colors.onAccent)
+              .onClick((): void => { void this.prepareSpaceRuntime(); })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+        } else if (this.bridge && this.entryUrl) {
+          Column() {
+            XopcSpaceWebView({
+              entryUrl: this.entryUrl,
+              extensionId: this.space.extensionId,
+              releaseId: this.releaseId,
+              surface: this.isPinnedTabRoot ? 'tab' : 'fullscreen',
+              tabBarInsetVp: this.isPinnedTabRoot ? this.bottomChromeInset : 0,
+              isDarkMode: false,
+              assets: this.assets,
+              jsProxy: this.bridge.jsProxy,
+              reloadToken: this.reloadToken,
+              onControllerReady: (ctrl: webview.WebviewController): void => {
+                this.webController = ctrl;
+              },
+            })
+          }
+          .width('100%')
+          .layoutWeight(1)
+        }
+
+        if (this.showRefineBar) {
+          Column({ space: 8 }) {
+            Scroll() {
+              Row({ space: 6 }) {
+                ForEach(REFINE_SUGGESTION_CHIPS, (chip: string): void => {
+                  Text(chip)
+                    .fontSize(12)
+                    .fontColor(this.colors.foreground)
+                    .backgroundColor(this.colors.input)
+                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                    .borderRadius(12)
+                    .onClick((): void => {
+                      this.refineText = this.refineText.trim().length === 0 ? chip : this.refineText + ' ' + chip;
+                    })
+                }, (chip: string): string => chip)
+              }
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '描述想微调的布局或功能…', text: this.refineText })
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(14)
+                .fontColor(this.colors.foreground)
+                .backgroundColor(this.colors.input)
+                .borderRadius(12)
+                .onChange((val: string): void => { this.refineText = val; })
+              Button(this.refineBusy ? '…' : '发送')
+                .height(40)
+                .backgroundColor(this.colors.accent)
+                .fontColor(this.colors.onAccent)
+                .enabled(!this.refineBusy && this.refineText.trim().length > 0)
+                .onClick((): void => { void this.submitRefine(); })
+            }
+            .width('100%')
+
+            if (this.refineNotice) {
+              Text(this.refineNotice).fontSize(12).fontColor(this.colors.secondary).width('100%')
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .backgroundColor(this.colors.panel)
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ bottom: this.isPinnedTabRoot ? this.bottomChromeInset : 0 })
+      .backgroundColor(this.colors.surface)
+
+      if (this.pendingApproval) {
+        Column() {
+          Column({ space: 12 }) {
+            Text(this.pendingApproval.title)
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .width('100%')
+            Text(this.pendingApproval.summary)
+              .fontSize(14)
+              .fontColor(this.colors.secondary)
+              .width('100%')
+            ForEach(this.pendingApproval.details, (detail: string): void => {
+              Text('• ' + detail).fontSize(13).fontColor(this.colors.secondary).width('100%')
+            }, (detail: string): string => detail)
+            Row({ space: 10 }) {
+              Button('拒绝')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.input)
+                .fontColor(this.colors.foreground)
+                .onClick((): void => { this.answerApproval(false); })
+              Button('确认授权')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.accent)
+                .fontColor(this.colors.onAccent)
+                .onClick((): void => { this.answerApproval(true); })
+            }
+            .width('100%')
+          }
+          .width('86%')
+          .padding(18)
+          .borderRadius(16)
+          .backgroundColor(this.colors.panel)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(this.colors.scrim)
+      }
+
+      if (this.showConflicts && this.conflicts.length > 0) {
+        Column() {
+          Column({ space: 12 }) {
+            Text('离线同步冲突')
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .width('100%')
+            Text(this.conflicts[0].collection + ' · ' + this.conflicts[0].recordId
+              + '（电脑端 v' + this.conflicts[0].serverRecord.version.toString() + '）')
+              .fontSize(13)
+              .fontColor(this.colors.secondary)
+              .width('100%')
+            Text('电脑端：' + this.conflicts[0].serverRecord.dataJson)
+              .fontSize(12)
+              .fontColor(this.colors.foreground)
+              .width('100%')
+            if (this.conflicts[0].clientDataJson) {
+              Text('手机离线：' + this.conflicts[0].clientDataJson)
+                .fontSize(12)
+                .fontColor(this.colors.accent)
+                .width('100%')
+            }
+            Row({ space: 10 }) {
+              Button('保留电脑端')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.input)
+                .fontColor(this.colors.foreground)
+                .onClick((): void => { void this.resolveFirstConflict(false); })
+              Button('采用手机修改')
+                .layoutWeight(1)
+                .backgroundColor(this.colors.accent)
+                .fontColor(this.colors.onAccent)
+                .onClick((): void => { void this.resolveFirstConflict(true); })
+            }
+            .width('100%')
+          }
+          .width('86%')
+          .padding(18)
+          .borderRadius(16)
+          .backgroundColor(this.colors.panel)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(this.colors.scrim)
+        .onClick((): void => { this.showConflicts = false; })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.colors.surface)
+  }
+}

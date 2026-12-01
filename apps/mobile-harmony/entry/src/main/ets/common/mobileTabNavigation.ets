@@ -332,6 +332,16 @@ export class XopcMobileTabNavState {
     return { popped: false };
   }
 
+  setPinnedSpaceIds(ids: string[]): void {
+    this.pinnedSpaceIds = ids.slice();
+    if (isPinnedSpaceTab(this.selectedTab)) {
+      const activeSpaceId = pinnedSpaceIdFromTab(this.selectedTab);
+      if (!this.pinnedSpaceIds.includes(activeSpaceId)) {
+        this.selectedTab = 'ada';
+      }
+    }
+  }
+
   openSpace(spaceId: string): XopcSpaceOpenResult {
     this.sidebarOpen = false;
     if (this.pinnedSpaceIds.includes(spaceId)) {

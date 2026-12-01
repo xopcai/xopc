@@ -46,6 +46,22 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/retry/extra')?.id).not.toBe('task-retry');
   });
 
+  it('loads custom spaces bundle, records, layout, and mobile-refine routes without overlapping space library or local-app development routes', () => {
+    for (const path of [
+      '/api/spaces/layout',
+      '/api/local-apps/app-1/bundle/rel-1',
+      '/api/local-apps/app-1/records/expenses',
+      '/api/local-apps/app-1/records/expenses/rec-1',
+      '/api/local-apps/app-1/records/sync',
+      '/api/local-apps/app-1/mobile-refine',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('local-app-spaces');
+    }
+    expect(findAuthenticatedLazyRouteBundle('/api/spaces/items')?.id).toBe('space');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
+  });
+
   it('maps proactive hub endpoints without capturing adjacent or retired RSI paths', () => {
     for (const path of [
       '/api/proactive/inbox',

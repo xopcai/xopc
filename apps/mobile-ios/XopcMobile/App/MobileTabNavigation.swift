@@ -41,6 +41,7 @@ enum HomeDestination: Hashable, Sendable {
     case personalOverview(allowsConversationSharing: Bool)
     case taskDetail(String), taskChat(String)
     case projectDetail(String), automationDetail(String), noteDetail(String)
+    case spacesHub, spaceDetail(String)
     case libraryTask(String), libraryAutomationRun(String), notificationTask(String)
 
     var sessionChatRoute: SessionChatRoute? {
@@ -144,6 +145,16 @@ extension AppState {
         }
         selectedTab = .ada
         popToRoot(in: .ada)
+    }
+
+    func openSpace(extensionID: String) {
+        let pinnedTab = MobileTab.pinnedSpace(extensionID)
+        if visibleBottomTabs.contains(pinnedTab) {
+            selectedTab = pinnedTab
+            popToRoot(in: pinnedTab)
+        } else {
+            push(.spaceDetail(extensionID))
+        }
     }
 
     func openOrdinaryConversation(_ conversation: ConversationSelection) {

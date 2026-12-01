@@ -1,9 +1,16 @@
 import { xopcClickEffect } from '../common/motionTokens';
+import { XopcReplaceableMobileTab, XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcMobileRoute } from '../model/home';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 
 const SIDEBAR_TAP_SLOP_VP = 8;
+
+export interface XopcRelocatedTabEntry {
+  tab: XopcReplaceableMobileTab;
+  label: Resource;
+  icon: Resource;
+}
 
 @ComponentV2
 export struct XopcChatSidebar {
@@ -12,14 +19,40 @@ export struct XopcChatSidebar {
   @Param reveal: number = 1;
   @Param drawerWidth: number = 0;
   @Param interactive: boolean = false;
+  @Param spaces: XopcSpaceSummary[] = [];
+  @Param activeScheduledSpaceIds: string[] = [];
+  @Param relocatedCoreTabs: XopcRelocatedTabEntry[] = [];
   @Event onClose: () => void = (): void => {};
   @Event onDismissDrag: (offset: number) => void = (_offset: number): void => {};
   @Event onDismissEnd: (offset: number, velocity: number) => void = (_offset: number, _velocity: number): void => {};
   @Event onNew: () => void = (): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
+  @Event onSelectRelocatedTab: (tab: XopcReplaceableMobileTab) => void = (_tab: XopcReplaceableMobileTab): void => {};
+  @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
+  @Event onOpenSpacesHub: () => void = (): void => {};
 
   private go(page: string, itemId: string = ''): void {
     this.onNavigate({ page, itemId });
+  }
+
+  @Builder
+  textSectionHeader(label: string) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.colors.secondary)
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 14, bottom: 4 })
+  }
+
+  private sortedSpaces(): XopcSpaceSummary[] {
+    const activeSet = new Set<string>(this.activeScheduledSpaceIds);
+    return this.spaces.slice().sort((a: XopcSpaceSummary, b: XopcSpaceSummary): number => {
+      const aActive = activeSet.has(a.extensionId) ? 1 : 0;
+      const bActive = activeSet.has(b.extensionId) ? 1 : 0;
+      if (bActive !== aActive) return bActive - aActive;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    }).slice(0, 5);
   }
 
   @Builder
@@ -82,6 +115,71 @@ export struct XopcChatSidebar {
                 .borderRadius(this.colors.corner(22)).clipShape(this.colors.cornerClip(22))
                 .onClick((): void => { this.go('sessions-search'); }, SIDEBAR_TAP_SLOP_VP)
             }.width('100%').padding({ bottom: 4 })
+          }
+          if (this.relocatedCoreTabs.length > 0) {
+            ListItem() { this.textSectionHeader('快捷入口') }
+            ForEach(this.relocatedCoreTabs, (entry: XopcRelocatedTabEntry): void => {
+              ListItem() {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 12 }) {
+                    Row() {
+                      SymbolGlyph(entry.icon).fontSize(19).fontColor([this.colors.secondary])
+                    }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
+                    Text(entry.label)
+                      .fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
+                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
+                }
+                .id('chat-sidebar-relocated-' + entry.tab)
+                .width('100%').padding(0)
+                .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+                .backgroundColor(Color.Transparent)
+                .clickEffect(xopcClickEffect())
+                .onClick((): void => { this.onSelectRelocatedTab(entry.tab); }, SIDEBAR_TAP_SLOP_VP)
+              }
+            }, (entry: XopcRelocatedTabEntry): string => entry.tab)
+          }
+          ListItem() { this.textSectionHeader('我的空间') }
+          ForEach(this.sortedSpaces(), (space: XopcSpaceSummary): void => {
+            ListItem() {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 12 }) {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(18).fontColor([this.colors.accent])
+                  }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
+                  Text(space.name || space.extensionId)
+                    .fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (this.activeScheduledSpaceIds.includes(space.extensionId)) {
+                    Circle().width(7).height(7).fill(this.colors.accent)
+                  }
+                }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
+              }
+              .id('chat-sidebar-space-' + space.extensionId)
+              .width('100%').padding(0)
+              .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+              .backgroundColor(Color.Transparent)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.onOpenSpace(space); }, SIDEBAR_TAP_SLOP_VP)
+            }
+          }, (space: XopcSpaceSummary): string => space.id || space.extensionId)
+          ListItem() {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 12 }) {
+                Row() {
+                  SymbolGlyph($r('sys.symbol.plus_square')).fontSize(18).fontColor([this.colors.secondary])
+                }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
+                Text('全部空间与新建')
+                  .fontSize(14).fontColor(this.colors.secondary).layoutWeight(1)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
+            }
+            .id('chat-sidebar-spaces-hub')
+            .width('100%').padding(0)
+            .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+            .backgroundColor(Color.Transparent)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { this.onOpenSpacesHub(); }, SIDEBAR_TAP_SLOP_VP)
           }
           ListItem() { this.sectionHeader($r('app.string.capability_title')) }
           ListItem() { this.shortcut($r('app.string.capability_plugins'), $r('sys.symbol.square_grid_2x2'), 'capabilities', 'plugins') }

@@ -1,4 +1,4 @@
-import { ExtensionErrorCode, type ThemeInfo } from '@xopcai/extension-ui-sdk';
+import { ExtensionErrorCode, type HostEnvironmentInfo, type ThemeInfo } from '@xopcai/extension-ui-sdk';
 import { CapabilityCallSchema, ExtensionCapabilityBindingSchema, type CapabilityDescriptor } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
@@ -34,6 +34,13 @@ const METHOD_PERMISSION_MAP: Record<string, string | null> = {
   'storage.set': 'storage',
   'storage.remove': 'storage',
   'storage.keys': 'storage',
+  'records.list': 'storage',
+  'records.upsert': 'storage',
+  'records.delete': 'storage',
+  'connectivity.getState': null,
+  'device.haptics': null,
+  'media.pickImage': null,
+  'ui.share': null,
   'ui.notification': 'notification',
   'theme.get': 'theme',
 };
@@ -341,7 +348,7 @@ export class ExtensionMessageRouter {
     };
   }
 
-  sendInit(extensionId: string, theme: ThemeInfo, locale: string): void {
+  sendInit(extensionId: string, theme: ThemeInfo, locale: string, environment?: HostEnvironmentInfo): void {
     const iframe = this.iframes.get(extensionId);
     if (!iframe?.contentWindow) return;
     this.rememberIframeWindow(extensionId, iframe);
@@ -354,6 +361,13 @@ export class ExtensionMessageRouter {
         permissions,
         theme,
         locale,
+        environment: environment ?? {
+          platform: 'web',
+          surface: 'fullscreen',
+          safeArea: { top: 0, bottom: 0 },
+          tabBarInset: 0,
+          connectivity: navigator.onLine ? 'online' : 'offline',
+        },
       },
       '*',
     );
@@ -697,5 +711,116 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     if (!response.ok) throw new Error(`Failed to list storage keys: ${response.status}`);
     const data = (await response.json()) as { keys?: string[] };
     return data.keys ?? [];
+  });
+
+  router.registerMethod('records.list', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as {
+      collection?: string;
+      sinceMs?: number;
+      includeDeleted?: boolean;
+      limit?: number;
+    };
+    const collection = String(raw.collection ?? '');
+    if (!collection) throw new Error('collection is required');
+    if (router.isPreview(extensionId)) {
+      return { collection, records: [], cursorMs: Date.now() };
+    }
+    const query = new URLSearchParams();
+    if (raw.sinceMs !== undefined) query.set('sinceMs', String(raw.sinceMs));
+    if (raw.includeDeleted) query.set('includeDeleted', '1');
+    if (raw.limit !== undefined) query.set('limit', String(raw.limit));
+    const qs = query.toString();
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}${qs ? `?${qs}` : ''}`),
+    );
+  });
+
+  router.registerMethod('records.upsert', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as {
+      collection?: string;
+      recordId?: string;
+      data?: Record<string, unknown>;
+      expectedVersion?: number;
+      clientMutationId?: string;
+    };
+    const collection = String(raw.collection ?? '');
+    if (!collection) throw new Error('collection is required');
+    if (router.isPreview(extensionId)) {
+      return {
+        record: {
+          extensionId,
+          collection,
+          recordId: raw.recordId ?? `preview_${Date.now()}`,
+          data: raw.data ?? {},
+          version: (raw.expectedVersion ?? 0) + 1,
+          updatedAtMs: Date.now(),
+          updatedBy: 'user',
+          deletedAtMs: null,
+        },
+        deduplicated: false,
+      };
+    }
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}`),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          recordId: raw.recordId,
+          data: raw.data ?? {},
+          expectedVersion: raw.expectedVersion,
+          clientMutationId: raw.clientMutationId,
+        }),
+      },
+    );
+  });
+
+  router.registerMethod('records.delete', async (extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as {
+      collection?: string;
+      recordId?: string;
+      expectedVersion?: number;
+      clientMutationId?: string;
+    };
+    const collection = String(raw.collection ?? '');
+    const recordId = String(raw.recordId ?? '');
+    if (!collection || !recordId) throw new Error('collection and recordId are required');
+    if (router.isPreview(extensionId)) return { record: null, deduplicated: false };
+    const query = new URLSearchParams();
+    if (raw.expectedVersion !== undefined) query.set('expectedVersion', String(raw.expectedVersion));
+    if (raw.clientMutationId) query.set('clientMutationId', raw.clientMutationId);
+    const qs = query.toString();
+    return fetchJson(
+      apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}/${encodeURIComponent(recordId)}${qs ? `?${qs}` : ''}`),
+      { method: 'DELETE' },
+    );
+  });
+
+  router.registerMethod('connectivity.getState', async () => ({
+    state: typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'online',
+    pendingMutations: 0,
+  }));
+
+  router.registerMethod('device.haptics', async () => undefined);
+
+  router.registerMethod('media.pickImage', async () => null);
+
+  router.registerMethod('ui.share', async (_extensionId, params) => {
+    const raw = (params && typeof params === 'object' ? params : {}) as {
+      title?: string;
+      text?: string;
+      url?: string;
+    };
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(raw);
+        return;
+      } catch {
+        // Fallback to clipboard when share sheet is cancelled or unavailable.
+      }
+    }
+    const text = [raw.title, raw.text, raw.url].filter(Boolean).join('\n');
+    if (text && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text).catch(() => {});
+    }
   });
 }

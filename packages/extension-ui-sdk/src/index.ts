@@ -7,6 +7,7 @@ export {
   type ExtensionEventMessage,
   type ExtensionRequest,
   type ExtensionToHostMessage,
+  type HostEnvironmentInfo,
   type HostEventMessage,
   type HostInit,
   type HostResponse,

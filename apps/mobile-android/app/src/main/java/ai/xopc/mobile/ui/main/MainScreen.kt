@@ -551,6 +551,7 @@ internal fun MainScreen(
   generatedMediaAccess: GeneratedMediaAccess? = null,
   modelSettingsAccess: ai.xopc.mobile.gateway.ModelSettingsAccess? = null,
   spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess? = null,
+  spacesAccess: ai.xopc.mobile.gateway.SpacesAccess? = null,
   onUseLibraryFile: suspend (String, ai.xopc.mobile.gateway.LibraryVersion, ai.xopc.mobile.gateway.LibraryOrigin?) -> Unit =
     { _, _, _ -> error("LIBRARY_UNAVAILABLE") },
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
@@ -909,7 +910,7 @@ internal fun MainScreen(
     onRegenerateMessage = onRegenerateMessage,
     onLoadMessageMedia = onLoadMessageMedia,
     generatedMediaAccess = generatedMediaAccess,
-    modelSettingsAccess = modelSettingsAccess, spaceLibraryAccess = spaceLibraryAccess, onUseLibraryFile = onUseLibraryFile,
+    modelSettingsAccess = modelSettingsAccess, spaceLibraryAccess = spaceLibraryAccess, spacesAccess = spacesAccess, onUseLibraryFile = onUseLibraryFile,
     onSpeechChunk = onSpeechChunk,
     onTranscribeAudio = onTranscribeAudio,
     onCreateVoiceCall = onCreateVoiceCall, onCancelVoiceCall = onCancelVoiceCall,
@@ -1140,6 +1141,7 @@ internal fun MainContent(
   generatedMediaAccess: GeneratedMediaAccess? = null,
   modelSettingsAccess: ai.xopc.mobile.gateway.ModelSettingsAccess? = null,
   spaceLibraryAccess: ai.xopc.mobile.gateway.SpaceLibraryAccess? = null,
+  spacesAccess: ai.xopc.mobile.gateway.SpacesAccess? = null,
   onUseLibraryFile: suspend (String, ai.xopc.mobile.gateway.LibraryVersion, ai.xopc.mobile.gateway.LibraryOrigin?) -> Unit =
     { _, _, _ -> error("LIBRARY_UNAVAILABLE") },
   onLoadMessageMedia: suspend (String, ConversationMedia) -> ByteArray = { _, _ ->
@@ -1393,6 +1395,38 @@ internal fun MainContent(
   var openingAutomation by remember(gatewayId) { mutableStateOf(false) }
   var openingProjectChat by remember(gatewayId) { mutableStateOf(false) }
   var openingOrdinaryDraft by remember(gatewayScope) { mutableStateOf(false) }
+
+  var spaces by remember(gatewayScope) { mutableStateOf<List<ai.xopc.mobile.gateway.SpaceSummary>>(emptyList()) }
+  var spacesLayout by remember(gatewayScope) { mutableStateOf(ai.xopc.mobile.gateway.SpacesLayout()) }
+  val refreshSpaces: suspend () -> Unit = {
+    val profile = connection.profile
+    val access = spacesAccess
+    if (profile != null && access != null) {
+      val fetchedSpaces = runCatching { access.listSpaces(profile) }.getOrNull()
+      val fetchedLayout = runCatching { access.fetchLayout(profile) }.getOrNull()
+      if (fetchedSpaces != null) spaces = fetchedSpaces
+      if (fetchedLayout != null) spacesLayout = fetchedLayout
+    }
+  }
+  LaunchedEffect(gatewayScope, connection.profile?.gatewayId, connection.profile?.deviceId, spacesAccess) {
+    refreshSpaces()
+  }
+  val resolvedSpaceLayout = remember(spaces, spacesLayout) {
+    ai.xopc.mobile.gateway.SpaceScheduleResolver.resolveMobileTabLayout(
+      layout = spacesLayout,
+      installedExtensionIds = spaces.map { it.extensionId }.toSet(),
+    )
+  }
+  val spaceLabels = remember(spaces) {
+    spaces.associate { it.extensionId to it.name }
+  }
+  LaunchedEffect(resolvedSpaceLayout.visibleBottomTabs) {
+    val pinnedIds = resolvedSpaceLayout.visibleBottomTabs
+      .filterIsInstance<MobileTab.PinnedSpace>()
+      .map { it.spaceId }
+      .toSet()
+    navState.setPinnedSpaceIds(pinnedIds)
+  }
   val latestGatewayScope by rememberUpdatedState(gatewayScope)
   var notesPendingVoiceCount by remember(gatewayId) { mutableIntStateOf(0) }
   val latestGateway by rememberUpdatedState(gatewayId)
@@ -1980,6 +2014,8 @@ internal fun MainContent(
       conversationsActive = connection.conversationsActiveRunCount > 0,
       workbenchAttention = workbenchAttention,
       notesPendingRecording = notesPendingVoiceCount > 0,
+      tabs = resolvedSpaceLayout.visibleBottomTabs,
+      spaceLabels = spaceLabels,
     )
   }
 
@@ -2608,7 +2644,7 @@ internal fun MainContent(
                 onPendingVoiceCountChange = { notesPendingVoiceCount = it },
                 sidebarGesture = sidebarGesture,
               )
-              MobileTab.Library, is MobileTab.PinnedSpace -> {
+              MobileTab.Library -> {
                 val profile = connection.profile
                 if (profile != null && spaceLibraryAccess != null) {
                   SpaceLibraryScreen(
@@ -2631,6 +2667,25 @@ internal fun MainContent(
                     bottomChromeInset = 0.dp,
                     scrollToTopRevision = navState.scrollToTopRevision(target.tab),
                     sidebarGesture = sidebarGesture,
+                  )
+                }
+              }
+              is MobileTab.PinnedSpace -> {
+                val profile = connection.profile
+                val pinnedSpace = spaces.firstOrNull {
+                  it.extensionId == target.tab.spaceId || it.id == target.tab.spaceId
+                }
+                if (profile != null && spacesAccess != null && pinnedSpace != null) {
+                  SpaceContainerScreen(
+                    space = pinnedSpace,
+                    profile = profile,
+                    spacesAccess = spacesAccess,
+                    isPinnedTabRoot = true,
+                    bottomChromeInset = FLOATING_TAB_BAR_TOTAL_INSET,
+                    onOpenSidebar = openSidebar,
+                    onBack = null,
+                    onOpenHub = { navState.openSidebarTool(MobileRoute.SpacesHub) },
+                    modifier = sidebarGesture,
                   )
                 }
               }
@@ -2909,7 +2964,40 @@ internal fun MainContent(
                 initialFileBrowser = route is MobileRoute.NoteFiles,
                 onExit = ::popCurrentRoute,
               )
-              is MobileRoute.FileDetail, is MobileRoute.SessionFiles, is MobileRoute.SpaceDetail,
+              is MobileRoute.SpaceDetail -> {
+                val profile = connection.profile
+                val detailSpace = spaces.firstOrNull {
+                  it.extensionId == route.spaceId || it.id == route.spaceId
+                }
+                if (profile != null && spacesAccess != null && detailSpace != null) {
+                  SpaceContainerScreen(
+                    space = detailSpace,
+                    profile = profile,
+                    spacesAccess = spacesAccess,
+                    isPinnedTabRoot = false,
+                    bottomChromeInset = 0.dp,
+                    onOpenSidebar = null,
+                    onBack = ::popCurrentRoute,
+                    onOpenHub = { navState.push(MobileRoute.SpacesHub) },
+                  )
+                }
+              }
+              MobileRoute.SpacesHub -> {
+                val profile = connection.profile
+                if (profile != null && spacesAccess != null) {
+                  SpacesHubScreen(
+                    profile = profile,
+                    spacesAccess = spacesAccess,
+                    spaces = spaces,
+                    layout = spacesLayout,
+                    onBack = ::popCurrentRoute,
+                    onRefresh = refreshSpaces,
+                    onOpenSpace = { selected -> navState.openSpace(selected.extensionId) },
+                    onLayoutUpdated = { updated -> spacesLayout = updated },
+                  )
+                }
+              }
+              is MobileRoute.FileDetail, is MobileRoute.SessionFiles,
               MobileRoute.LibraryBrowse -> {
                 val profile = connection.profile
                 if (profile != null && spaceLibraryAccess != null) {
@@ -3130,6 +3218,21 @@ internal fun MainContent(
         onSettings = {
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.Settings())
+        },
+        spaces = spaces,
+        activeScheduledSpaceIds = resolvedSpaceLayout.activeScheduledSpaceIds,
+        relocatedCoreTabs = resolvedSpaceLayout.relocatedCoreTabs,
+        onOpenRelocatedTab = { relocated ->
+          setSidebarOpen(false)
+          navState.selectTab(relocated.toMobileTab())
+        },
+        onOpenSpace = { selected ->
+          setSidebarOpen(false)
+          navState.openSpace(selected.extensionId)
+        },
+        onOpenSpacesHub = {
+          setSidebarOpen(false)
+          navState.openSidebarTool(MobileRoute.SpacesHub)
         },
       )
     },

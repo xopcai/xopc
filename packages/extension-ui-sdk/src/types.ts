@@ -1,4 +1,11 @@
-import type { CapabilityCall, CapabilityDescriptor } from '@xopcai/gateway-contract';
+import type {
+  CapabilityCall,
+  CapabilityDescriptor,
+  ProductReferenceLocator,
+  SpaceRecord,
+  SpaceRecordsListResponse,
+  SpaceRecordUpsertInput,
+} from '@xopcai/gateway-contract';
 
 export enum ExtensionErrorCode {
   PermissionDenied = 4001,
@@ -34,6 +41,14 @@ export interface ExtensionEventMessage {
   data?: unknown;
 }
 
+export interface HostEnvironmentInfo {
+  platform: 'web' | 'ios' | 'android' | 'harmony';
+  surface: 'tab' | 'fullscreen' | 'preview';
+  safeArea: { top: number; bottom: number };
+  tabBarInset: number;
+  connectivity: 'online' | 'offline';
+}
+
 export interface HostInit {
   source: 'xopc-host';
   type: 'init';
@@ -41,6 +56,7 @@ export interface HostInit {
   permissions: string[];
   theme: ThemeInfo;
   locale: string;
+  environment?: HostEnvironmentInfo;
 }
 
 export interface HostResponse {
@@ -103,6 +119,38 @@ export interface ExtensionClient {
     remove(key: string): Promise<void>;
     keys(): Promise<string[]>;
   };
+  records: {
+    list(
+      collection: string,
+      options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number },
+    ): Promise<SpaceRecordsListResponse & { offline?: boolean }>;
+    upsert(
+      collection: string,
+      input: SpaceRecordUpsertInput,
+    ): Promise<{ record: SpaceRecord; deduplicated: boolean; queuedOffline?: boolean }>;
+    delete(
+      collection: string,
+      recordId: string,
+      options?: { expectedVersion?: number; clientMutationId?: string },
+    ): Promise<{ record: SpaceRecord | null; deduplicated: boolean; queuedOffline?: boolean }>;
+    onChange(collection: string, handler: (records: SpaceRecord[]) => void): () => void;
+  };
+  connectivity: {
+    getState(): Promise<{ state: 'online' | 'offline'; pendingMutations?: number }>;
+    onChange(handler: (info: { state: 'online' | 'offline'; pendingMutations?: number }) => void): () => void;
+  };
+  device: {
+    haptics(style?: 'light' | 'medium' | 'selection' | 'success'): Promise<void>;
+  };
+  media: {
+    pickImage(options?: { source?: 'library' | 'camera' }): Promise<{
+      name: string;
+      mimeType: string;
+      size: number;
+      encoding: 'base64';
+      content: string;
+    } | null>;
+  };
   ui: {
     /** Open the host's permission review. This never grants access automatically. */
     reviewPermissions(): Promise<void>;
@@ -112,6 +160,7 @@ export interface ExtensionClient {
       title: string;
       message?: string;
     }): Promise<void>;
+    share(payload: { title?: string; text?: string; url?: string }): Promise<void>;
     navigate(path: string): Promise<void>;
     openProduct(reference: ProductReferenceLocator): Promise<void>;
     /** Chat/tool widget iframe: host sends the tool result via `widget.data` after load. */
@@ -123,4 +172,3 @@ export interface ExtensionClient {
   };
   onDispose(handler: () => void): () => void;
 }
-import type { ProductReferenceLocator } from '@xopcai/gateway-contract';

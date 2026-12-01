@@ -312,6 +312,27 @@ const router = createHashRouter([
         element: <Suspense fallback={<SecondaryRouteFallback />}><ConnectorServicePage /></Suspense>,
       },
       {
+        path: 'spaces',
+        children: [
+          {
+            index: true,
+            element: (
+              <Suspense fallback={<SecondaryRouteFallback />}>
+                <LocalAppsPage />
+              </Suspense>
+            ),
+          },
+          {
+            path: ':appId',
+            element: (
+              <Suspense fallback={<SecondaryRouteFallback />}>
+                <LocalAppWorkbenchPage />
+              </Suspense>
+            ),
+          },
+        ],
+      },
+      {
         path: 'local-apps',
         children: [
           {

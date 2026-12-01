@@ -156,6 +156,10 @@ internal sealed interface MobileRoute {
     override val routeKey: String get() = "spaceDetail:$spaceId"
   }
 
+  data object SpacesHub : MobileRoute {
+    override val routeKey: String = "spacesHub"
+  }
+
   data object LibraryBrowse : MobileRoute {
     override val routeKey: String = "libraryBrowse"
   }
@@ -603,6 +607,16 @@ internal data class MobileNavSnapshot(
     rootScrollToTopRevision = emptyMap(),
   )
 
+  fun setPinnedSpaceIds(ids: Set<String>): MobileNavSnapshot {
+    if (ids == pinnedSpaceIds) return this
+    val nextTab = if (selectedTab is MobileTab.PinnedSpace && selectedTab.spaceId !in ids) {
+      MobileTab.Ada
+    } else {
+      selectedTab
+    }
+    return copy(selectedTab = nextTab, pinnedSpaceIds = ids)
+  }
+
   companion object {
     fun defaultStacks(): Map<MobileTab, List<MobileRoute>> = mapOf(
       MobileTab.Ada to emptyList(),
@@ -712,6 +726,10 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
 
   fun openSpace(spaceId: String) {
     snapshot = snapshot.openSpace(spaceId)
+  }
+
+  fun setPinnedSpaceIds(ids: Set<String>) {
+    snapshot = snapshot.setPinnedSpaceIds(ids)
   }
 
   fun openPushTarget(target: PushNavTarget) {
