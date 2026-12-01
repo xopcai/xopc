@@ -174,7 +174,7 @@ async function executeMobileAppAsync(
 ): Promise<void> {
   const id = request.invocationId;
   const args = request.arguments;
-  const hooks = activeHooks;
+  const hooks: MobileAppToolHooks | undefined = activeHooks;
   if (!hooks) {
     failTool(send, id, 'ENDPOINT_NOT_FOREGROUND', 'Foreground UI hooks are unavailable');
     return;
@@ -219,14 +219,16 @@ async function executeMobileAppAsync(
         failTool(send, id, 'INVALID_ARGUMENTS');
         return;
       }
-      value = await hooks.setAppearance(appearance, colorPreset);
+      const appearanceChange: Promise<MobileAppAppearanceResult> = hooks.setAppearance(appearance, colorPreset);
+      value = await appearanceChange;
     } else if (request.toolName === 'provider_mobile_app.clipboard_write') {
       const text = stringArg(args, 'text');
       if (text.length === 0 || text.length > 20000) {
         failTool(send, id, 'INVALID_ARGUMENTS');
         return;
       }
-      await hooks.clipboardWrite(text);
+      const clipboardWrite: Promise<void> = hooks.clipboardWrite(text);
+      await clipboardWrite;
       const result: ClipboardWriteValue = { copied: true, length: text.length };
       value = result;
     } else if (request.toolName === 'provider_mobile_app.share_content') {
@@ -236,7 +238,8 @@ async function executeMobileAppAsync(
         failTool(send, id, 'INVALID_ARGUMENTS');
         return;
       }
-      await hooks.shareContent(text, title);
+      const shareContent: Promise<void> = hooks.shareContent(text, title);
+      await shareContent;
       const result: ShareContentValue = { presented: true };
       value = result;
     } else if (request.toolName === 'provider_mobile_app.schedule_reminder') {
@@ -247,14 +250,16 @@ async function executeMobileAppAsync(
         failTool(send, id, 'INVALID_ARGUMENTS');
         return;
       }
-      value = await hooks.scheduleReminder(title, body, afterSeconds);
+      const reminder: Promise<MobileAppReminderResult> = hooks.scheduleReminder(title, body, afterSeconds);
+      value = await reminder;
     } else if (request.toolName === 'provider_mobile_app.scan_document') {
       const mode = stringArg(args, 'mode');
       if (mode !== 'document' && mode !== 'qr') {
         failTool(send, id, 'INVALID_ARGUMENTS');
         return;
       }
-      value = await hooks.scanDocument(mode);
+      const scan: Promise<MobileAppScanResult> = hooks.scanDocument(mode);
+      value = await scan;
     } else {
       failTool(send, id, 'TOOL_NOT_FOUND');
       return;

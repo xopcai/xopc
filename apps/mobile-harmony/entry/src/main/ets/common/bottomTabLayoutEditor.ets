@@ -93,7 +93,7 @@ function cloneLayoutWith(
     replacedMobileTabs,
     dynamicSlotIndex: layout.dynamicSlotIndex,
     schedules: layout.schedules,
-    updatedAtMs: layout.updatedAtMs,
+    updatedAt: layout.updatedAt,
   };
 }
 
