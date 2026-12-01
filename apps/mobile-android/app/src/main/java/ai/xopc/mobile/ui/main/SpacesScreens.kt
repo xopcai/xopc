@@ -426,7 +426,7 @@ internal fun SpacesHubScreen(
   var storeApps by remember { mutableStateOf<List<StoreAppItem>>(emptyList()) }
   var installingPackage by remember { mutableStateOf<String?>(null) }
 
-  LaunchedEffect(profile.id, spaces.size) {
+  LaunchedEffect(profile.gatewayId, spaces.size) {
     runCatching { spacesAccess.listStoreApps(profile) }
       .onSuccess { storeApps = it }
   }

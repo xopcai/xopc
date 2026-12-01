@@ -40,9 +40,12 @@ extension GatewayClient {
     }
 
     func removeStoreApp(appID: String, deleteRecords: Bool = false) async throws {
+        struct Result: Decodable {
+            let removed: Bool
+        }
         let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
         let query = deleteRecords ? [URLQueryItem(name: "deleteRecords", value: "1")] : []
-        let _: [String: String] = try await request(path: "/api/local-apps/\(escaped)/store", method: "DELETE", queryItems: query)
+        let _: Result = try await request(path: "/api/local-apps/\(escaped)/store", queryItems: query, method: "DELETE")
     }
 
     func fetchSpacesLayout() async throws -> SpacesLayout {
