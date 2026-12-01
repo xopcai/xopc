@@ -297,7 +297,7 @@ extension UIArchitectureGuardTests {
             contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Assistant/AssistantView.swift"),
             encoding: .utf8
         )
-        #expect(assistant.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView chat header must use an opaque canvas bar")
+        #expect(!assistant.contains("mobileTheme.canvas.ignoresSafeArea(edges: .top)"), "AssistantView floating header must remain transparent")
         #expect(assistant.contains("ChatComposerContextDock("), "AssistantView must dock context chips above the composer")
 
         let taskDetail = try String(

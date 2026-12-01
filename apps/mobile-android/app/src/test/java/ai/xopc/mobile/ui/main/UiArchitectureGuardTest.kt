@@ -232,5 +232,8 @@ class UiArchitectureGuardTest {
     assertTrue("TaskChatChrome header must use an opaque background surface", taskChat.contains("color = MaterialTheme.colorScheme.background"))
     val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
     assertTrue("MainScreen must dock chat context chips above the composer", mainScreen.contains("ChatComposerContextDock("))
+    val chatHeaderChrome = File(uiMainDir(), "ChatHeaderChrome.kt").readText()
+    assertTrue("ChatHeaderIdentityPill must render in a floating CircleShape capsule",
+      chatHeaderChrome.contains("shape = CircleShape,\n    color = floatingPillSurfaceColor(MaterialTheme.colorScheme)"))
   }
 }

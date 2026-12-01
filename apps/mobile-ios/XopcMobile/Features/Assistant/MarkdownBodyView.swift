@@ -30,8 +30,8 @@ struct MarkdownBodyView: View {
         let entries = buildRenderEntries(from: displayedParts)
         let mathEnabled = displayedParts.reduce(0) { $0 + MathMarkdownSyntax.candidateCount($1.block) } <= 256
 
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(entries) { entry in
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 if !entry.hidden {
                     MarkdownPartView(
                         entry: entry,
@@ -58,6 +58,7 @@ struct MarkdownBodyView: View {
                     )
                     .background(highlightedPart == entry.id ? Color.accentColor.opacity(0.12) : Color.clear,
                                 in: .rect(cornerRadius: 6))
+                    .padding(.top, blockTopSpacing(at: index, in: entries))
                     .id(entry.id)
                 }
             }
@@ -162,6 +163,18 @@ struct MarkdownBodyView: View {
             index += 1
         }
         return entries
+    }
+
+    private func blockTopSpacing(at index: Int, in entries: [MarkdownRenderEntry]) -> CGFloat {
+        guard let previous = entries[..<index].last(where: { !$0.hidden }) else { return 0 }
+        return Self.isListBlock(entries[index].block) && Self.isListBlock(previous.block) ? 5 : 12
+    }
+
+    private static func isListBlock(_ block: MarkdownBlock) -> Bool {
+        switch block {
+        case .bullet, .numbered: true
+        default: false
+        }
     }
 
     private func headingEntry(_ part: MarkdownPart, blockIndex: Int, hidden: Bool) -> MarkdownRenderEntry {

@@ -7,6 +7,8 @@ import { LocalAppSourceHashSchema } from '@xopcai/gateway-contract';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 
 import { extensionAssetMimeType } from '../lib/extension-assets.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import type { GatewayService } from '../../service.js';
 import {
@@ -110,7 +112,10 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
   });
 
   app.post('/api/local-apps', async (c) => {
-    const body = await c.req.json<Record<string, unknown>>();
+    const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return c.json({ error: 'Invalid JSON body' }, 400);
+    }
     if (typeof body.idea !== 'string' || !body.idea.trim()) {
       return c.json({ error: 'idea is required' }, 400);
     }
@@ -122,7 +127,12 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
       idea: body.idea,
       description: typeof body.description === 'string' ? body.description : undefined,
     });
-    return c.json({ app: appDetail }, 201);
+    const principal = getGatewayPrincipal(c);
+    if (hasGatewayScope(principal.scopes, 'gateway.admin')) {
+      return c.json({ app: appDetail }, 201);
+    }
+    const { draftPreviewUrl: _draftPreviewUrl, ...nonAdminApp } = appDetail;
+    return c.json({ app: nonAdminApp }, 201);
   });
 
   app.get('/api/local-apps/:id', async (c) => {

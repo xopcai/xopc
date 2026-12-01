@@ -332,12 +332,12 @@ struct ChatHeaderIdentityButton: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 4)
             .frame(minHeight: 44)
-            .contentShape(.rect(cornerRadius: mobileTheme.corner(12)))
+            .contentShape(Capsule())
         }
-        .buttonStyle(MobilePressStyle(radius: mobileTheme.corner(12), restingBackground: .clear))
+        .buttonStyle(MobilePressStyle(radius: 22, restingBackground: mobileTheme.panel))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: identity.accessibilitySummary))
         .accessibilityIdentifier("chat-header-identity")

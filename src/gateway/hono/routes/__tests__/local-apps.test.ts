@@ -6,8 +6,11 @@ import { Hono } from 'hono';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { GatewayService } from '../../../service.js';
+import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
+import { DEFAULT_MOBILE_SCOPES, type GatewayScope } from '../../../security/gateway-scopes.js';
+import { gatewayScopes } from '../../middleware/scopes.js';
 
-import { registerPublicLocalAppPreviewRoutes } from '../local-apps.js';
+import { registerLocalAppsRoutes, registerPublicLocalAppPreviewRoutes } from '../local-apps.js';
 
 describe('local app preview routes', () => {
   const roots: string[] = [];
@@ -118,5 +121,92 @@ describe('local app preview routes', () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('dataset.snapshot');
     expect(response.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+  });
+});
+
+describe('local apps mobile scope routes', () => {
+  const sampleRecord = {
+    id: 'app-1',
+    extensionId: 'local-habits-1234abcd',
+    projectId: 'proj-1',
+    name: '习惯打卡',
+    description: '每日打卡',
+    idea: '做一个习惯打卡应用',
+    status: 'preview_ready' as const,
+    workspaceRoot: '/tmp/local-apps/local-habits-1234abcd',
+    draftVersion: 1,
+    installationState: 'not_installed' as const,
+    enabled: false,
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  };
+  const sampleDetail = {
+    ...sampleRecord,
+    draftPreviewUrl: '/api/local-apps/preview/secret-token/draft/ui/index.html',
+    permissions: [],
+    releases: [],
+    acceptanceRuns: [],
+  };
+
+  function createScopedApp(scopes: readonly GatewayScope[]) {
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      setGatewayPrincipal(c, { kind: 'device', principalId: 'phone-1', scopes });
+      await next();
+    });
+    app.use('*', gatewayScopes());
+    registerLocalAppsRoutes(app, {
+      service: {
+        localApps: {
+          list: () => [sampleRecord],
+          create: () => sampleDetail,
+          get: () => sampleDetail,
+          install: async () => sampleDetail,
+        },
+      },
+    } as never);
+    return app;
+  }
+
+  it('allows paired mobile clients to list and create apps without exposing draft preview URLs', async () => {
+    const app = createScopedApp(DEFAULT_MOBILE_SCOPES);
+
+    const listRes = await app.request('/api/local-apps');
+    expect(listRes.status).toBe(200);
+    expect(await listRes.json()).toEqual({ apps: [sampleRecord] });
+
+    const createRes = await app.request('/api/local-apps', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '习惯打卡', idea: '做一个习惯打卡应用' }),
+    });
+    expect(createRes.status).toBe(201);
+    const createdBody = await createRes.json() as { app: Record<string, unknown> };
+    expect(createdBody.app.id).toBe('app-1');
+    expect(createdBody.app.draftPreviewUrl).toBeUndefined();
+  });
+
+  it('still returns draft preview URLs to gateway admins on create and blocks mobile from admin routes', async () => {
+    const adminApp = createScopedApp(['gateway.admin']);
+    const createRes = await adminApp.request('/api/local-apps', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ idea: '做一个习惯打卡应用' }),
+    });
+    expect(createRes.status).toBe(201);
+    const adminBody = await createRes.json() as { app: Record<string, unknown> };
+    expect(adminBody.app.draftPreviewUrl).toBe(sampleDetail.draftPreviewUrl);
+
+    const mobileApp = createScopedApp(DEFAULT_MOBILE_SCOPES);
+    expect((await mobileApp.request('/api/local-apps/app-1')).status).toBe(403);
+    expect((await mobileApp.request('/api/local-apps/app-1/install', { method: 'POST' })).status).toBe(403);
+
+    const readOnlyApp = createScopedApp(['workspace.read']);
+    expect((await readOnlyApp.request('/api/local-apps')).status).toBe(200);
+    expect((await readOnlyApp.request('/api/local-apps', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ idea: '做一个习惯打卡应用' }),
+    })).status).toBe(403);
   });
 });

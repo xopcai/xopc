@@ -142,7 +142,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   val showPreview = !selectingText && previewEligible && needsPreview
   val voiceOnly = isUser && message.text.isBlank() && message.references.isEmpty() &&
     message.media.size == 1 && mediaPreviewKind(message.media.first()) == "audio"
-  val horizontalPadding = if (voiceOnly) 4.dp else 10.dp
+  val horizontalPadding = if (voiceOnly) 4.dp else 14.dp
   BoxWithConstraints(modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
     awaitPointerEventScope {
       while (true) {
@@ -151,8 +151,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
       }
     }
   }) {
-    // Keep the reading lane narrower than the list even when the bubble sits near the edge.
-    val maxBubbleWidth = (maxWidth - 24.dp).coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
+    // Keep the reading lane aligned with the 16dp timeline side insets across platforms.
+    val maxBubbleWidth = maxWidth.coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
     val textWidthAllowance = horizontalPadding * 2 + 2.dp
     val contentCount = message.media.size + message.references.size + message.targets.size +
       message.outcome?.artifacts.orEmpty().size
@@ -180,7 +180,9 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         (with(LocalDensity.current) { measured.toDp() } + textWidthAllowance).coerceAtLeast(minimumWidth)
       }
     }.coerceAtMost(maxBubbleWidth)
-    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment =
+    Column(modifier = Modifier.fillMaxWidth()
+      .padding(top = if (isUser && message.agentReaction != null) 14.dp else 0.dp),
+      horizontalAlignment =
       if (isUser) Alignment.End else Alignment.Start,
       verticalArrangement = Arrangement.spacedBy(4.dp)) {
     if (showExecutionSummary && !isUser && !streaming && message.executionStepCount > 0 && onOpenExecution != null) {
@@ -230,8 +232,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         .then(if (isUser) Modifier.testTag("message-more-${message.id}") else Modifier)
         else Modifier)
       .padding(start = horizontalPadding, end = horizontalPadding,
-        top = if (voiceOnly) 0.dp else if (isUser) 10.dp else 12.dp,
-        bottom = if (voiceOnly) 0.dp else if (isUser) 10.dp else 12.dp)
+        top = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp,
+        bottom = if (voiceOnly) 0.dp else if (isUser) 11.dp else 13.dp)
       .then(if (isUser) Modifier else Modifier.testTag("message-assistant-card-${message.id}")),
       verticalArrangement = Arrangement.spacedBy(8.dp)) {
       if (!isUser) MessageReferences(message.references, onOpenTarget)

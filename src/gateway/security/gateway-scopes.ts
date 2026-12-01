@@ -138,6 +138,36 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return methodScope(method, 'workspace.read', 'workspace.write');
   }
   if (
+    path === '/api/spaces/layout'
+  ) {
+    if (method === 'GET') return 'workspace.read';
+    if (method === 'PATCH') return 'workspace.write';
+    return 'gateway.admin';
+  }
+  if (path === '/api/local-apps') {
+    if (method === 'GET') return 'workspace.read';
+    if (method === 'POST') return 'workspace.write';
+    return 'gateway.admin';
+  }
+  if (method === 'GET' && /^\/api\/local-apps\/[^/]+\/bundle\/[^/]+$/.test(path)) {
+    return 'workspace.read';
+  }
+  if (/^\/api\/local-apps\/[^/]+\/records\/sync$/.test(path)) {
+    return method === 'POST' ? 'workspace.write' : 'gateway.admin';
+  }
+  if (/^\/api\/local-apps\/[^/]+\/records\/[^/]+$/.test(path)) {
+    if (method === 'GET') return 'workspace.read';
+    if (method === 'POST') return 'workspace.write';
+    return 'gateway.admin';
+  }
+  if (/^\/api\/local-apps\/[^/]+\/records\/[^/]+\/[^/]+$/.test(path)) {
+    if (method === 'PATCH' || method === 'DELETE') return 'workspace.write';
+    return 'gateway.admin';
+  }
+  if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/mobile-refine$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (
     path === '/api/discussions' || path.startsWith('/api/discussions/') || path === '/api/discussion-capture/settings' || path === '/api/discussion-capture/preflight'
     || path.startsWith('/api/workspace')
     || path.startsWith('/api/files')

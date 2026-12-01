@@ -77,16 +77,16 @@ struct XopcMarkdownInline {
     return 16;
   }
   @Computed get textLineHeight(): number {
-    if (!this.headingLevel) return this.compactReading ? 23 : 25;
+    if (!this.headingLevel) return 26;
     if (this.compactReading) {
-      if (this.headingLevel === 1) return 27;
-      if (this.headingLevel === 2) return 25;
-      return 23;
+      if (this.headingLevel === 1) return 29;
+      if (this.headingLevel === 2) return 27;
+      return 26;
     }
-    if (this.headingLevel === 1) return 32;
-    if (this.headingLevel === 2) return 28;
-    if (this.headingLevel === 3) return 26;
-    return 24;
+    if (this.headingLevel === 1) return 33;
+    if (this.headingLevel === 2) return 29;
+    if (this.headingLevel === 3) return 27;
+    return 26;
   }
   private spanWeight(kind: string): FontWeight {
     if (kind === 'bold' || this.strong) return this.compactReading ? FontWeight.Medium : FontWeight.Bold;
@@ -449,7 +449,7 @@ export struct XopcMarkdownView {
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: Math.min(item.item.level, 6) * 14 })
         } else if (item.item.kind === 'list') {
           Row() {
-            Text(this.listMarker(item.item)).fontSize(16).lineHeight(this.compactReading ? 23 : 25)
+            Text(this.listMarker(item.item)).fontSize(16).lineHeight(26)
               .fontColor(this.colors.foreground)
             XopcMarkdownInline({ textSelectable: this.textSelectable, allowMath: this.mathAllowed, content: item.item.text.slice(this.listMarker(item.item).length),
               compactReading: this.compactReading,

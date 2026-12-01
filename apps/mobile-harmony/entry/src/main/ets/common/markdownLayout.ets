@@ -35,7 +35,7 @@ export function markdownTableWidths(rows: XopcMarkdownTableRow[], available: num
 
 export function markdownBlockGap(block: XopcMarkdownBlock, previous?: XopcMarkdownBlock): number {
   if (!previous) return 0;
-  return block.kind === 'list' && previous.kind === 'list' ? 3 : 8;
+  return block.kind === 'list' && previous.kind === 'list' ? 5 : 12;
 }
 
 export function markdownEstimatedLines(block: XopcMarkdownBlock): number {
