@@ -23,6 +23,7 @@ const RecordsListInputSchema = z.strictObject({
   sinceMs: z.number().int().nonnegative().optional(),
   includeDeleted: z.boolean().optional(),
   limit: z.number().int().min(1).max(500).optional(),
+  offset: z.number().int().nonnegative().optional(),
 });
 
 const RecordsUpsertInputSchema = z.strictObject({
@@ -94,6 +95,7 @@ export function registerLocalAppRecordCapabilities(
         sinceMs: input.sinceMs,
         includeDeleted: input.includeDeleted,
         limit: input.limit,
+        offset: input.offset,
       });
     },
   }));

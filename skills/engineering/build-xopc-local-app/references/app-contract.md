@@ -45,8 +45,10 @@ Before marking a draft ready:
 - Declared files exist and remain inside the Project.
 - Navigation path stays `/extensions/<extension-id>`.
 - No remote scripts, stylesheets, images, frames, or fetch calls were introduced.
-- UI remains usable at narrow desktop widths, with keyboard navigation and both color schemes.
-- The user-facing acceptance checks pass in preview.
+- No inline `<script>` blocks or inline event attributes (`onclick=`, `onchange=`, etc.) exist in static HTML or rendered templates.
+- Interactive controls use native `<button type="button">` (or `role="button"` with `tabindex="0"` + keyboard activation) and every control has an accessible name.
+- UI remains usable at narrow desktop widths and 390px mobile without horizontal overflow, with keyboard navigation and both color schemes.
+- `validate-local-app.mjs . --smoke` and the user-facing acceptance checks pass in preview.
 
 ## Sandbox interactions and storage
 

@@ -76,6 +76,10 @@ class SpaceBundleCache(private val rootDir: File) {
     return SpaceCachedAsset(file.readBytes(), mimeType)
   }
 
+  fun removeExtension(scope: String, extensionId: String) {
+    File(File(rootDir, safeSegment(scope)), safeSegment(extensionId)).deleteRecursively()
+  }
+
   fun removeAll(scope: String) {
     File(rootDir, safeSegment(scope)).deleteRecursively()
   }

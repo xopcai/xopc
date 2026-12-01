@@ -216,6 +216,7 @@ describe('HarmonyOS Spaces runtime', () => {
     restored.importSnapshotJson(snapshot);
     expect(restored.conflicts(scope, ext)).toHaveLength(1);
     expect(restored.getKv(scope, ext, 'filter')).toBe('today');
+    expect(restored.listKvKeys(scope, ext)).toEqual(['filter']);
 
     const conflict = restored.conflicts(scope, ext)[0];
     restored.resolveConflictKeepClient(scope, ext, conflict, 4000);
@@ -224,6 +225,16 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(requeued).toHaveLength(1);
     expect(requeued[0].expectedVersion).toBe(4);
     expect(requeued[0].dataJson).toBe(JSON.stringify({ done: false }));
+
+    // Purging an uninstalled extension wipes its records, mutations, conflicts, and KV without affecting other apps
+    restored.saveServerRecords(scope, [
+      { extensionId: 'local-other', collection: 'items', recordId: 'o1', dataJson: '{}', version: 1, updatedAtMs: 1, updatedBy: 'user' },
+    ]);
+    restored.purgeExtension(scope, ext);
+    expect(restored.listRecords(scope, ext, 'todos', true)).toHaveLength(0);
+    expect(restored.pendingMutations(scope, ext)).toHaveLength(0);
+    expect(restored.getKv(scope, ext, 'filter')).toBeUndefined();
+    expect(restored.listRecords(scope, 'local-other', 'items', true)).toHaveLength(1);
   });
 
   it('falls back to Ada when an active pinned space tab is unpinned and wires views cleanly', () => {
@@ -238,14 +249,38 @@ describe('HarmonyOS Spaces runtime', () => {
     const tabBar = readFileSync(new URL('../entry/src/main/ets/view/FloatingTabBar.ets', import.meta.url), 'utf8');
     const sidebar = readFileSync(new URL('../entry/src/main/ets/view/ChatSidebar.ets', import.meta.url), 'utf8');
     const hub = readFileSync(new URL('../entry/src/main/ets/view/SpacesHubView.ets', import.meta.url), 'utf8');
+    const editor = readFileSync(new URL('../entry/src/main/ets/common/bottomTabLayoutEditor.ets', import.meta.url), 'utf8');
     const container = readFileSync(new URL('../entry/src/main/ets/view/SpaceContainerView.ets', import.meta.url), 'utf8');
     expect(home).toContain('XopcSpaceContainerView');
     expect(home).toContain('XopcSpacesHubView');
+    expect(home).toContain('XopcBottomTabEditorSheet');
     expect(tabBar).toContain('pinnedSpaceTab(');
+    expect(tabBar).toContain('onLongPressTab');
     expect(sidebar).toContain('我的应用');
+    expect(sidebar).toContain('onManageBottomTabs');
     expect(hub).toContain('XopcPageHeader');
+    expect(hub).toContain('XopcSpaceDragDropDock');
     expect(hub).not.toContain('systemTopInsetPx');
-    expect(hub).toContain("mode: 'fixed'");
+    expect(editor).toContain("mode: 'fixed'");
+    expect(hub).toContain('onCreateViaChat');
+    expect(hub).not.toContain('新建自定义应用');
+    expect(hub).not.toContain("'状态：' + space.status");
+    expect(hub).toContain('精选推荐');
+    expect(hub).toContain('用对话打造专属应用');
     expect(container).not.toContain('systemTopInsetPx');
+
+    // Verify HarmonyOS native bridge aligns with @xopcai/extension-ui-sdk protocol & supports capabilities/media/notifications
+    const bridgeSource = readFileSync(new URL('../entry/src/main/ets/service/spaceNativeBridge.ets', import.meta.url), 'utf8');
+    expect(bridgeSource).toContain("platform: 'harmony'");
+    expect(bridgeSource).toContain("method === 'storage.keys'");
+    expect(bridgeSource).toContain("method === 'capability.describe'");
+    expect(bridgeSource).toContain("method === 'capability.call'");
+    expect(bridgeSource).toContain("method === 'media.pickImage'");
+    expect(bridgeSource).toContain("method === 'ui.notification'");
+    expect(bridgeSource).toContain("method === 'ui.reviewPermissions'");
+    expect(bridgeSource).toContain("method === 'automation.reviewProposal'");
+    expect(bridgeSource).toContain("method === 'apps.reviewRequest'");
+    expect(bridgeSource).toContain('pendingMutations:');
+    expect(container).toContain('onShowNotification');
   });
 });

@@ -1,0 +1,247 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ReplaceableMobileTab
+import ai.xopc.mobile.gateway.SpaceSummary
+import ai.xopc.mobile.gateway.SpacesLayout
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+internal fun SpaceDragDropDock(
+  draggedSpace: SpaceSummary,
+  visibleTabs: List<MobileTab>,
+  spaceLabels: Map<String, String>,
+  layout: SpacesLayout,
+  installedExtensionIds: Set<String>,
+  hoveredTab: MobileTab?,
+  hoveringUnpinZone: Boolean,
+  isDraggedPinned: Boolean,
+  onSlotPositioned: (MobileTab, Rect) -> Unit,
+  onUnpinZonePositioned: (Rect) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val scheme = MaterialTheme.colorScheme
+
+  fun nativeLabel(tab: ReplaceableMobileTab): String = when (tab) {
+    ReplaceableMobileTab.Conversations -> "对话"
+    ReplaceableMobileTab.Workbench -> "工作台"
+    ReplaceableMobileTab.Notes -> "笔记"
+    ReplaceableMobileTab.Library -> "资料库"
+  }
+
+  val (calloutText, calloutBg, calloutFg) = when {
+    hoveringUnpinZone && isDraggedPinned -> Triple(
+      "松手取消「${draggedSpace.name}」的底栏固定",
+      scheme.errorContainer,
+      scheme.error,
+    )
+    hoveredTab == null -> Triple(
+      if (isDraggedPinned) "拖到另一应用可互换位置，或拖到上方取消固定" else "拖到下方底栏槽位即可固定",
+      scheme.surface,
+      scheme.onSurfaceVariant,
+    )
+    else -> when (val outcome = BottomTabLayoutEditor.evaluateDrop(layout, draggedSpace.extensionId, hoveredTab, installedExtensionIds)) {
+      BottomTabDropOutcome.LockedAda -> Triple("Ada 永久锁定在第 1 位", scheme.surfaceVariant, scheme.onSurfaceVariant)
+      BottomTabDropOutcome.SameSlot -> Triple("「${draggedSpace.name}」已在底栏，可拖到上方取消固定", scheme.surfaceVariant, scheme.onSurfaceVariant)
+      is BottomTabDropOutcome.PinReplacingNative -> Triple("松手固定 ·「${nativeLabel(outcome.nativeTab)}」将移至侧栏顶部", scheme.primaryContainer, scheme.primary)
+      is BottomTabDropOutcome.ReplacePinned -> Triple("松手替换「${spaceLabels[outcome.existingExtensionId] ?: outcome.existingExtensionId}」", scheme.primaryContainer, scheme.primary)
+      BottomTabDropOutcome.SwapPinned -> Triple("松手互换两个应用的位置", scheme.primaryContainer, scheme.primary)
+      BottomTabDropOutcome.SlotsFull -> Triple("已满 2 个应用，请拖到已有应用槽位替换", Color(0xFFFEF3C7), Color(0xFFB45309))
+      BottomTabDropOutcome.Unpin -> Triple("松手取消底栏固定", scheme.errorContainer, scheme.error)
+    }
+  }
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .navigationBarsPadding()
+      .padding(horizontal = 14.dp)
+      .padding(bottom = 22.dp)
+      .testTag("spaces-drag-drop-dock"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    if (isDraggedPinned) {
+      Surface(
+        shape = CircleShape,
+        color = if (hoveringUnpinZone) scheme.error else scheme.errorContainer,
+        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.45f)),
+        modifier = Modifier
+          .scale(if (hoveringUnpinZone) 1.05f else 1f)
+          .onGloballyPositioned { onUnpinZonePositioned(it.boundsInWindow()) },
+      ) {
+        Text(
+          text = "拖到此处取消底栏固定",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = if (hoveringUnpinZone) scheme.onError else scheme.error,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+        )
+      }
+    }
+
+    Surface(
+      shape = CircleShape,
+      color = calloutBg,
+      shadowElevation = 6.dp,
+      border = BorderStroke(0.5.dp, scheme.outlineVariant),
+    ) {
+      Text(
+        text = calloutText,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = calloutFg,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+      )
+    }
+
+    Surface(
+      shape = CircleShape,
+      color = scheme.surface,
+      shadowElevation = 10.dp,
+      border = BorderStroke(1.25.dp, scheme.primary.copy(alpha = 0.5f)),
+      modifier = Modifier.fillMaxWidth().widthIn(max = 440.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        visibleTabs.forEach { tab ->
+          val isHovered = hoveredTab == tab
+          val outcome = BottomTabLayoutEditor.evaluateDrop(layout, draggedSpace.extensionId, tab, installedExtensionIds)
+          val acceptsDrop = outcome is BottomTabDropOutcome.PinReplacingNative ||
+            outcome is BottomTabDropOutcome.ReplacePinned ||
+            outcome is BottomTabDropOutcome.SwapPinned
+          val highlight = isHovered && acceptsDrop
+          val title = when (tab) {
+            MobileTab.Ada -> "Ada"
+            MobileTab.Conversations -> "对话"
+            MobileTab.Workbench -> "工作台"
+            MobileTab.Notes -> "笔记"
+            MobileTab.Library -> "资料库"
+            is MobileTab.PinnedSpace -> spaceLabels[tab.spaceId] ?: tab.spaceId
+          }
+
+          Box(
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .scale(if (highlight) 1.07f else 1f)
+              .alpha(if (tab == MobileTab.Ada) 0.55f else if (acceptsDrop) 1f else 0.72f)
+              .clip(CircleShape)
+              .background(if (highlight) scheme.primaryContainer else if (isHovered) scheme.surfaceVariant else Color.Transparent)
+              .then(if (highlight) Modifier.border(1.5.dp, scheme.primary, CircleShape) else Modifier)
+              .onGloballyPositioned { onSlotPositioned(tab, it.boundsInWindow()) }
+              .padding(horizontal = 2.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              DockSlotIcon(tab, title, highlight)
+              Text(
+                text = title,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = if (isHovered) FontWeight.Bold else FontWeight.Medium,
+                color = if (tab == MobileTab.Ada) scheme.onSurfaceVariant else if (highlight) scheme.primary else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun SpaceDragPreviewPill(space: SpaceSummary, modifier: Modifier = Modifier) {
+  val scheme = MaterialTheme.colorScheme
+  val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(space.extensionId, scheme)
+  Surface(
+    shape = CircleShape,
+    color = scheme.surface,
+    shadowElevation = 10.dp,
+    border = BorderStroke(1.5.dp, scheme.primary),
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Box(
+        modifier = Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(bg),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(space.name.take(1).ifBlank { "A" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
+      }
+      Text(space.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+  }
+}
+
+@Composable
+private fun DockSlotIcon(tab: MobileTab, label: String, highlight: Boolean) {
+  val scheme = MaterialTheme.colorScheme
+  val tint = if (highlight) scheme.primary else scheme.onSurfaceVariant
+  when (tab) {
+    MobileTab.Ada -> Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(17.dp), tint = tint)
+    MobileTab.Conversations -> Icon(painterResource(R.drawable.tab_conversations), null, Modifier.size(17.dp), tint = tint)
+    MobileTab.Workbench -> Icon(painterResource(R.drawable.tab_progress), null, Modifier.size(17.dp), tint = tint)
+    MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(17.dp), tint = tint)
+    MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(17.dp), tint = tint)
+    is MobileTab.PinnedSpace -> {
+      val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(tab.spaceId, scheme)
+      Box(
+        modifier = Modifier
+          .size(19.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(if (highlight) scheme.primary else bg),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          label.take(1).ifBlank { "A" },
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = if (highlight) scheme.onPrimary else fg,
+        )
+      }
+    }
+  }
+}

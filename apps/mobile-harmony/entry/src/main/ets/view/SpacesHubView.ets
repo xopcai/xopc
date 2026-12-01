@@ -1,7 +1,20 @@
-import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
+import { common } from '@kit.AbilityKit';
+import {
+  applyBottomTabDrop,
+  evaluateBottomTabDrop,
+  installedSpaceExtensionIds,
+  MAX_MOBILE_PINNED_SPACES,
+  pinSpaceToLayout,
+  unpinSpaceFromLayout,
+  XopcBottomTabEditorRequest,
+} from '../common/bottomTabLayoutEditor';
+import { XOPC_PAGE_PADDING_X, xopcMoreIcon } from '../common/designTokens';
+import { xopcConfirmDialog } from '../common/dialogActions';
+import { pinnedSpaceTabId, XopcMobileTab } from '../common/mobileTabNavigation';
+import { xopcClickEffect } from '../common/motionTokens';
+import { resolveMobileTabLayout } from '../common/spaceScheduleResolver';
 import {
   createEmptySpacesLayout,
-  XopcReplaceableMobileTab,
   XopcSpaceMobilePinEntry,
   XopcSpacesLayout,
   XopcSpaceSummary,
@@ -9,21 +22,52 @@ import {
 } from '../common/spacesModels';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
+import { gatewaySession } from '../service/gatewaySession';
+import { appSettings } from '../service/settings';
+import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
+import { XopcRectBox, XopcSpaceDragDropDock, XopcSpaceDragPreviewPill } from './SpaceDragDropDock';
 
-interface SpaceStarterTemplate {
-  title: string;
-  idea: string;
+interface InspirationChip {
+  label: string;
+  prompt: string;
 }
 
-const STARTER_TEMPLATES: SpaceStarterTemplate[] = [
-  { title: '晨间简报', idea: '做一个清爽的晨间简报个人应用：顶部显示今日问候和完成进度，中间列出今日 3 件最重要的待办并支持一键离线勾选' },
-  { title: '饮水与运动', idea: '做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日目标进度和最近 7 天趋势' },
-  { title: '阅读清单', idea: '做一个阅读清单与灵感摘录应用，支持添加文章标题、链接、主题标签和笔记，并按待读/在读/已读筛选' },
-  { title: '订阅账单', idea: '做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项' },
-  { title: '习惯打卡', idea: '做一个极简微习惯打卡应用，展示每日核心习惯、连续天数和本周热力点，点击即可离线打卡' },
-  { title: '旅行预算', idea: '做一个旅行行程与预算追踪小应用，按日期分组展示行程项、是否已预订状态以及总预算汇总' },
+interface SpaceRowPair {
+  key: string;
+  left: XopcSpaceSummary;
+  right?: XopcSpaceSummary;
+}
+
+interface StatusPresentation {
+  label: string;
+  tone: 'accent' | 'success' | 'warning' | 'danger' | 'neutral';
+}
+
+const INSPIRATION_CHIPS: InspirationChip[] = [
+  {
+    label: '晨间简报',
+    prompt: '帮我创建一个可安装的自定义应用「晨间简报」：顶部显示今日问候与完成进度，列出今日最重要的 3 件事并支持离线一键勾选。',
+  },
+  {
+    label: '订阅账单',
+    prompt: '帮我创建一个可安装的自定义应用「订阅账单」：记录我的月度/年度订阅服务、金额和续费日，自动汇总月支出并提醒即将扣费项。',
+  },
+  {
+    label: '习惯热力图',
+    prompt: '帮我创建一个可安装的自定义应用「习惯打卡」：每天一键打卡核心微习惯，展示连胜天数和最近 7 天热力点。',
+  },
+  {
+    label: '专注复盘',
+    prompt: '帮我创建一个可安装的自定义应用「每日复盘」：记录今日 3 件收获、情绪打分和明日计划，支持按天翻阅。',
+  },
+  {
+    label: '阅读摘录',
+    prompt: '帮我创建一个可安装的自定义应用「阅读摘录」：收集文章和书摘，按待读、在读、已读分类筛选。',
+  },
 ];
+
+const FALLBACK_TONES: string[] = ['blue', 'mint', 'purple', 'coral', 'amber'];
 
 @ComponentV2
 export struct XopcSpacesHubView {
@@ -32,56 +76,107 @@ export struct XopcSpacesHubView {
   @Event onBack: () => void = (): void => {};
   @Event onRefresh: () => void = (): void => {};
   @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
-  @Event onLayoutUpdated: (layout: XopcSpacesLayout) => void = (_layout: XopcSpacesLayout): void => {};
+  @Event onCreateViaChat: (prompt: string) => void = (_prompt: string): void => {};
+  @Event onApplyLayout: (layout: XopcSpacesLayout) => Promise<void> = async (_layout: XopcSpacesLayout): Promise<void> => {};
+  @Event onOpenTabEditor: (request: XopcBottomTabEditorRequest) => void = (_req: XopcBottomTabEditorRequest): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local showCreate: boolean = false;
-  @Local createName: string = '';
-  @Local createIdea: string = '';
   @Local busy: boolean = false;
   @Local statusMessage: string = '';
   @Local storeApps: XopcStoreAppItem[] = [];
-  @Local installingPackage: string = '';
+  @Local storeLoading: boolean = false;
+  @Local selectedCategory: string = 'all';
+  @Local installingPackages: string[] = [];
+  @Local draggedSpace: XopcSpaceSummary | null = null;
+  @Local dragGlobalX: number = 0;
+  @Local dragGlobalY: number = 0;
+  @Local hoveredTab: XopcMobileTab | '' = '';
+  @Local hoveringUnpinZone: boolean = false;
+  @Local undoToastText: string = '';
+  @Local undoPreviousLayout: XopcSpacesLayout | null = null;
+
+  private rootGlobalX: number = 0;
+  private rootGlobalY: number = 0;
+  private slotAreas: Map<XopcMobileTab, XopcRectBox> = new Map<XopcMobileTab, XopcRectBox>();
+  private unpinZoneArea: XopcRectBox | null = null;
+  private undoTimerId: number = -1;
+  private editorTokenCounter: number = 1;
+
+  private isInstalling(packageName: string): boolean {
+    return this.installingPackages.includes(packageName);
+  }
+
+  private markInstalling(packageName: string): void {
+    if (!this.installingPackages.includes(packageName)) {
+      this.installingPackages = [...this.installingPackages, packageName];
+    }
+  }
+
+  private unmarkInstalling(packageName: string): void {
+    this.installingPackages = this.installingPackages.filter((name: string): boolean => name !== packageName);
+  }
 
   aboutToAppear(): void {
     void this.loadStoreApps();
   }
 
+  private createAppChatPrompt(): string {
+    return appSettings.effectiveLanguage().startsWith('zh')
+      ? '帮我创建一个可安装的自定义应用，先问我想做什么。'
+      : 'Help me create an installable custom app. Ask what it should do.';
+  }
+
   private async loadStoreApps(): Promise<void> {
+    if (this.storeLoading) return;
+    this.storeLoading = true;
     try {
       this.storeApps = await spacesRepository.listStoreApps();
     } catch (_err) {
-      // Offline / unreachable store gracefully falls back to local quick-create prompt.
+      // Offline / unreachable store degrades quietly while local apps and chat creation remain available.
     }
+    this.storeLoading = false;
+  }
+
+  private friendlyError(prefix: string, err: Object): string {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (raw.includes('HTTP_500') || raw.includes('500')) {
+      return prefix + '，请稍后重试或检查网关服务状态';
+    }
+    if (raw.includes('HTTP_401') || raw.includes('HTTP_403')) {
+      return prefix + '，当前设备权限不足或登录已失效';
+    }
+    if (raw.includes('network') || raw.includes('Network') || raw.includes('timeout')) {
+      return prefix + '，请检查网络连接后重试';
+    }
+    return prefix + '：' + raw;
   }
 
   private async installFromStore(item: XopcStoreAppItem): Promise<void> {
-    if (this.busy || this.installingPackage.length > 0) return;
-    this.installingPackage = item.name;
+    if (this.isInstalling(item.name)) return;
+    this.markInstalling(item.name);
     this.statusMessage = '';
     try {
-      const installed = await spacesRepository.installStoreApp(item.name);
+      await spacesRepository.installStoreApp(item.name);
       this.onRefresh();
       await this.loadStoreApps();
-      this.onOpenSpace(installed);
     } catch (err) {
-      this.statusMessage = '安装应用失败：' + (err instanceof Error ? err.message : String(err));
+      this.statusMessage = this.friendlyError('安装应用失败', err as Object);
     }
-    this.installingPackage = '';
+    this.unmarkInstalling(item.name);
   }
 
   private async upgradeInstalled(item: XopcStoreAppItem): Promise<void> {
-    if (!item.installedAppId || this.busy || this.installingPackage.length > 0) return;
-    this.installingPackage = item.name;
+    if (!item.installedAppId || this.isInstalling(item.name)) return;
+    this.markInstalling(item.name);
     this.statusMessage = '';
     try {
       await spacesRepository.upgradeStoreApp(item.installedAppId);
       this.onRefresh();
       await this.loadStoreApps();
     } catch (err) {
-      this.statusMessage = '升级应用失败：' + (err instanceof Error ? err.message : String(err));
+      this.statusMessage = this.friendlyError('升级应用失败', err as Object);
     }
-    this.installingPackage = '';
+    this.unmarkInstalling(item.name);
   }
 
   private isPinned(extensionId: string): boolean {
@@ -90,250 +185,902 @@ export struct XopcSpacesHubView {
     );
   }
 
-  private async togglePin(space: XopcSpaceSummary): Promise<void> {
+  private activePinnedCount(): number {
+    const installedSet = new Set<string>(installedSpaceExtensionIds(this.spaces));
+    let count = 0;
+    for (const pin of this.spacesLayout.mobilePins) {
+      if (installedSet.has(pin.extensionId)) count++;
+    }
+    return count;
+  }
+
+  private spaceLabelsMap(): Record<string, string> {
+    const labels: Record<string, string> = {};
+    for (const item of this.spaces) {
+      labels[item.extensionId] = item.name || item.extensionId;
+    }
+    return labels;
+  }
+
+  private visibleDockTabs(): XopcMobileTab[] {
+    return resolveMobileTabLayout(this.spacesLayout, installedSpaceExtensionIds(this.spaces)).visibleBottomTabs;
+  }
+
+  private openEditor(initialSelectedTab?: XopcMobileTab, pendingExtensionId?: string): void {
+    this.editorTokenCounter++;
+    this.onOpenTabEditor({
+      token: this.editorTokenCounter,
+      initialSelectedTab,
+      pendingExtensionId,
+    });
+  }
+
+  private async applyLayoutWithFeedback(nextLayout: XopcSpacesLayout, toast: string): Promise<void> {
     if (this.busy) return;
+    const previous = this.spacesLayout;
     this.busy = true;
     this.statusMessage = '';
     try {
-      const existing = this.spacesLayout.mobilePins.slice();
-      let nextPins: XopcSpaceMobilePinEntry[];
-      if (this.isPinned(space.extensionId)) {
-        nextPins = existing
-          .filter((entry: XopcSpaceMobilePinEntry): boolean => entry.extensionId !== space.extensionId)
-          .map((entry: XopcSpaceMobilePinEntry, idx: number): XopcSpaceMobilePinEntry => ({
-            slot: idx,
-            extensionId: entry.extensionId,
-            mode: entry.mode,
-          }));
-      } else {
-        const trimmed = existing.slice(0, 1);
-        trimmed.push({
-          slot: trimmed.length,
-          extensionId: space.extensionId,
-          mode: 'fixed',
-        });
-        nextPins = trimmed.map((entry: XopcSpaceMobilePinEntry, idx: number): XopcSpaceMobilePinEntry => ({
-          slot: idx,
-          extensionId: entry.extensionId,
-          mode: entry.mode,
-        }));
+      await this.onApplyLayout(nextLayout);
+      if (toast.length > 0) {
+        if (this.undoTimerId >= 0) {
+          clearTimeout(this.undoTimerId);
+          this.undoTimerId = -1;
+        }
+        this.undoPreviousLayout = previous;
+        this.undoToastText = toast;
+        this.undoTimerId = setTimeout((): void => {
+          this.undoToastText = '';
+          this.undoPreviousLayout = null;
+          this.undoTimerId = -1;
+        }, 4000) as number;
       }
-      const nextReplaced: XopcReplaceableMobileTab[] = nextPins.length === 0
-        ? []
-        : (nextPins.length === 1 ? ['library'] : ['library', 'notes']);
-      const updated = await spacesRepository.patchLayout({
-        mobilePins: nextPins,
-        replacedMobileTabs: nextReplaced,
-      });
-      this.onLayoutUpdated(updated);
     } catch (err) {
-      this.statusMessage = '更新固定栏失败：' + (err instanceof Error ? err.message : String(err));
+      this.statusMessage = this.friendlyError('更新底栏固定失败', err as Object);
     }
     this.busy = false;
   }
 
-  private async submitCreate(): Promise<void> {
-    const name = this.createName.trim();
-    const idea = this.createIdea.trim();
-    if (!idea || this.busy) return;
+  private updateDragHover(globalX: number, globalY: number, space: XopcSpaceSummary): void {
+    const isPinned = this.isPinned(space.extensionId);
+    const unpin = this.unpinZoneArea;
+    if (
+      isPinned &&
+      unpin &&
+      globalX >= unpin.left - 16 &&
+      globalX <= unpin.right + 16 &&
+      globalY >= unpin.top - 16 &&
+      globalY <= unpin.bottom + 16
+    ) {
+      this.hoveringUnpinZone = true;
+      this.hoveredTab = '';
+      return;
+    }
+    this.hoveringUnpinZone = false;
+    let matched: XopcMobileTab | '' = '';
+    this.slotAreas.forEach((box: XopcRectBox, tab: XopcMobileTab): void => {
+      if (
+        globalX >= box.left - 4 &&
+        globalX <= box.right + 4 &&
+        globalY >= box.top - 28 &&
+        globalY <= box.bottom + 28
+      ) {
+        matched = tab;
+      }
+    });
+    this.hoveredTab = matched;
+  }
+
+  private finishSpaceDrag(space: XopcSpaceSummary): void {
+    const isPinned = this.isPinned(space.extensionId);
+    const targetTab = this.hoveredTab;
+    const shouldUnpin = this.hoveringUnpinZone && isPinned;
+    this.draggedSpace = null;
+    this.hoveredTab = '';
+    this.hoveringUnpinZone = false;
+
+    const label = space.name || space.extensionId;
+    if (shouldUnpin) {
+      void this.applyLayoutWithFeedback(unpinSpaceFromLayout(this.spacesLayout, space.extensionId), '已取消「' + label + '」的底栏固定');
+      return;
+    }
+    if (!targetTab) return;
+    const installedIds = installedSpaceExtensionIds(this.spaces);
+    const next = applyBottomTabDrop(this.spacesLayout, space.extensionId, targetTab as XopcMobileTab, installedIds);
+    if (!next) return;
+    const outcome = evaluateBottomTabDrop(this.spacesLayout, space.extensionId, targetTab as XopcMobileTab, installedIds);
+    let toast = '已将「' + label + '」固定到底栏';
+    if (outcome.kind === 'swap-pinned') {
+      toast = '已互换底栏应用位置';
+    } else if (outcome.kind === 'replace-pinned' && outcome.existingExtensionId) {
+      const labels = this.spaceLabelsMap();
+      toast = '已用「' + label + '」替换「' + (labels[outcome.existingExtensionId] || outcome.existingExtensionId) + '」';
+    }
+    void this.applyLayoutWithFeedback(next, toast);
+  }
+
+  private async togglePin(space: XopcSpaceSummary): Promise<void> {
+    const label = space.name || space.extensionId;
+    if (this.isPinned(space.extensionId)) {
+      await this.applyLayoutWithFeedback(
+        unpinSpaceFromLayout(this.spacesLayout, space.extensionId),
+        '已取消「' + label + '」的底栏固定',
+      );
+      return;
+    }
+    if (this.activePinnedCount() >= MAX_MOBILE_PINNED_SPACES) {
+      this.openEditor(undefined, space.extensionId);
+      return;
+    }
+    await this.applyLayoutWithFeedback(
+      pinSpaceToLayout(this.spacesLayout, space.extensionId),
+      '已将「' + label + '」固定到底栏',
+    );
+  }
+
+  private async confirmAndRemove(space: XopcSpaceSummary): Promise<void> {
+    if (this.busy) return;
+    const label = space.name || space.extensionId;
+    const isDraft = space.status !== 'installed';
+    const confirmed = await xopcConfirmDialog(this.getUIContext(), {
+      title: (isDraft ? '删除「' : '卸载「') + label + '」',
+      message: '将同时取消底部导航栏固定；重新获取时可保留历史数据。',
+      cancelLabel: '取消',
+      confirmLabel: isDraft ? '删除' : '卸载',
+      destructive: true,
+    });
+    if (!confirmed) return;
     this.busy = true;
     this.statusMessage = '';
     try {
-      const created = await spacesRepository.createSpace(name, idea);
-      this.createName = '';
-      this.createIdea = '';
-      this.showCreate = false;
+      await spacesRepository.removeStoreApp(space.id, false);
+      try {
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        const profile = gatewaySession.currentProfile();
+        const scope = profile ? (profile.gatewayId + '_' + profile.deviceId) : 'default';
+        const cache = createHarmonySpaceBundleCache(context);
+        await cache.removeExtension(scope, space.extensionId);
+        const recordsHolder = new XopcPersistentSpaceRecordsStore(context, scope);
+        await recordsHolder.ensureLoaded();
+        recordsHolder.store.purgeExtension(scope, space.extensionId);
+        await recordsHolder.persist();
+      } catch (_cacheErr) {}
       this.onRefresh();
-      this.onOpenSpace(created);
+      await this.loadStoreApps();
     } catch (err) {
-      this.statusMessage = '创建应用失败：' + (err instanceof Error ? err.message : String(err));
+      this.statusMessage = this.friendlyError('卸载应用失败', err as Object);
     }
     this.busy = false;
+  }
+
+  @Builder
+  private spaceCardMenu(space: XopcSpaceSummary) {
+    Menu() {
+      if (space.status === 'installed') {
+        MenuItem({ content: this.isPinned(space.extensionId) ? '取消底栏固定' : '固定到底栏' })
+          .onClick((): void => { void this.togglePin(space); })
+        MenuItem({ content: '编辑底部导航' })
+          .onClick((): void => {
+            this.openEditor(
+              this.isPinned(space.extensionId) ? pinnedSpaceTabId(space.extensionId) : undefined,
+              this.isPinned(space.extensionId) ? undefined : space.extensionId,
+            );
+          })
+      }
+      MenuItem({ content: space.status === 'installed' ? '卸载应用' : '删除草稿' })
+        .contentFontColor(this.colors.danger)
+        .onClick((): void => { void this.confirmAndRemove(space); })
+    }
+    .borderRadius(this.colors.corner(16))
+  }
+
+  private categoryLabel(category: string): string {
+    const key = category.toLowerCase();
+    if (key === 'all') return '全部';
+    if (key === 'daily') return '日常';
+    if (key === 'productivity' || key === 'efficiency') return '效率';
+    if (key === 'finance') return '财务';
+    if (key === 'life' || key === 'lifestyle') return '生活';
+    if (key === 'health') return '健康';
+    if (key === 'reading') return '阅读';
+    if (key === 'travel') return '旅行';
+    if (key === 'tools' || key === 'utility') return '工具';
+    return category;
+  }
+
+  private availableCategories(): string[] {
+    const result: string[] = ['all'];
+    for (const item of this.storeApps) {
+      const cat = (item.category ?? '').trim();
+      if (cat.length > 0 && !result.includes(cat)) {
+        result.push(cat);
+      }
+    }
+    return result;
+  }
+
+  private filteredStoreApps(): XopcStoreAppItem[] {
+    if (this.selectedCategory === 'all') return this.storeApps;
+    return this.storeApps.filter(
+      (item: XopcStoreAppItem): boolean => (item.category ?? '') === this.selectedCategory,
+    );
+  }
+
+  private featuredStoreApps(): XopcStoreAppItem[] {
+    const verified = this.storeApps.filter((item: XopcStoreAppItem): boolean => item.verified);
+    const source = verified.length > 0 ? verified : this.storeApps;
+    return source.slice(0, 3);
+  }
+
+  private spotlightTone(index: number): string {
+    if (index === 0) return 'blue';
+    if (index === 1) return 'purple';
+    return 'mint';
+  }
+
+  private spotlightKicker(item: XopcStoreAppItem, index: number): string {
+    const cat = item.category ? this.categoryLabel(item.category) : '精选';
+    if (index === 0) return '今日推荐 · ' + cat;
+    if (index === 1) return '编辑精选 · ' + cat;
+    return '人气应用 · ' + cat;
+  }
+
+  private pairedSpaces(): SpaceRowPair[] {
+    const pairs: SpaceRowPair[] = [];
+    for (let i = 0; i < this.spaces.length; i += 2) {
+      const left = this.spaces[i];
+      const right = i + 1 < this.spaces.length ? this.spaces[i + 1] : undefined;
+      const key = (left.id || left.extensionId) + ':' + (right ? (right.id || right.extensionId) : '_');
+      pairs.push({ key, left, right });
+    }
+    return pairs;
+  }
+
+  private resolveSpaceIconUrl(space: XopcSpaceSummary): string {
+    for (const item of this.storeApps) {
+      if (!item.iconUrl) continue;
+      if (space.storePackageName && item.name === space.storePackageName) return item.iconUrl;
+      if (item.installedAppId && item.installedAppId === space.id) return item.iconUrl;
+    }
+    for (const item of this.storeApps) {
+      if (item.iconUrl && item.displayName === space.name) return item.iconUrl;
+    }
+    return '';
+  }
+
+  private toneForKey(seed: string): string {
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = (hash * 31 + seed.charCodeAt(i)) % 10000;
+    }
+    return FALLBACK_TONES[Math.abs(hash) % FALLBACK_TONES.length];
+  }
+
+  private statusInfo(space: XopcSpaceSummary): StatusPresentation {
+    if (this.isPinned(space.extensionId)) {
+      return { label: '已固定底栏', tone: 'accent' };
+    }
+    if (space.status === 'installed') {
+      return { label: '已就绪', tone: 'success' };
+    }
+    if (space.status === 'preview_ready') {
+      return { label: '预览草稿', tone: 'warning' };
+    }
+    if (space.status === 'failed' || space.status === 'error') {
+      return { label: '待修复', tone: 'danger' };
+    }
+    if (space.status === 'building' || space.status === 'draft') {
+      return { label: '草稿中', tone: 'neutral' };
+    }
+    return { label: '本地可用', tone: 'neutral' };
+  }
+
+  private statusDotColor(tone: string): ResourceColor {
+    if (tone === 'accent') return this.colors.accent;
+    if (tone === 'success') return this.colors.success;
+    if (tone === 'warning') return this.colors.warningForeground;
+    if (tone === 'danger') return this.colors.danger;
+    return this.colors.tertiary;
+  }
+
+  private statusTextColor(tone: string): ResourceColor {
+    if (tone === 'accent') return this.colors.accent;
+    if (tone === 'danger') return this.colors.danger;
+    return this.colors.secondary;
+  }
+
+  @Builder
+  private appIconBadge(iconUrl: string, title: string, seed: string, size: number, radius: number) {
+    if (iconUrl.length > 0) {
+      Image(iconUrl)
+        .width(size)
+        .height(size)
+        .borderRadius(radius)
+        .objectFit(ImageFit.Cover)
+    } else {
+      Stack({ alignContent: Alignment.Center }) {
+        Text((title || 'A').slice(0, 1))
+          .fontSize(Math.round(size * 0.42))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.highlightFg(this.toneForKey(seed)))
+      }
+      .width(size)
+      .height(size)
+      .borderRadius(radius)
+      .backgroundColor(this.colors.highlightBg(this.toneForKey(seed)))
+    }
+  }
+
+  @Builder
+  private creatorStudioCard() {
+    Column({ space: 12 }) {
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.wand_and_stars'))
+            .fontSize(18)
+            .fontColor([this.colors.accent])
+        }
+        .width(38)
+        .height(38)
+        .borderRadius(this.colors.corner(12))
+        .backgroundColor(this.colors.accentSoft)
+
+        Column({ space: 2 }) {
+          Text('用对话打造专属应用')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.foreground)
+          Text('描述你想要的看板或小工具，Ada 自动设计并生成')
+            .fontSize(12)
+            .fontColor(this.colors.secondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Text('说说你想做什么应用…')
+          .fontSize(13)
+          .fontColor(this.colors.tertiary)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.arrow_up'))
+            .fontSize(14)
+            .fontColor([this.colors.onAccent])
+        }
+        .width(28)
+        .height(28)
+        .borderRadius(14)
+        .backgroundColor(this.colors.accent)
+      }
+      .width('100%')
+      .height(42)
+      .padding({ left: 14, right: 7 })
+      .borderRadius(this.colors.corner(14))
+      .backgroundColor(this.colors.input)
+      .clickEffect(xopcClickEffect())
+      .onClick((): void => {
+        this.statusMessage = '';
+        this.onCreateViaChat(this.createAppChatPrompt());
+      })
+
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(INSPIRATION_CHIPS, (chip: InspirationChip): void => {
+            Text(chip.label)
+              .fontSize(12)
+              .fontColor(this.colors.secondary)
+              .backgroundColor(this.colors.grouped)
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+              .borderRadius(14)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => {
+                this.statusMessage = '';
+                this.onCreateViaChat(chip.prompt);
+              })
+          }, (chip: InspirationChip): string => chip.label)
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+    }
+    .width('100%')
+    .padding(16)
+    .borderRadius(this.colors.corner(20))
+    .backgroundColor(this.colors.panel)
+  }
+
+  @Builder
+  private mySpaceCard(space: XopcSpaceSummary) {
+    Column({ space: 10 }) {
+      Row() {
+        this.appIconBadge(
+          this.resolveSpaceIconUrl(space),
+          space.name || space.extensionId,
+          space.extensionId || space.id,
+          42,
+          this.colors.corner(12),
+        )
+        Blank()
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(xopcMoreIcon())
+            .fontSize(16)
+            .fontColor([this.colors.secondary])
+        }
+        .width(30)
+        .height(30)
+        .padding(0)
+        .backgroundColor(this.colors.grouped)
+        .enabled(!this.busy)
+        .accessibilityText('应用更多操作')
+        .clickEffect(xopcClickEffect())
+        .bindMenu(this.spaceCardMenu(space), { placement: Placement.BottomRight })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+
+      Column({ space: 3 }) {
+        Text(space.name || space.extensionId)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.foreground)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(space.description || (space.sourceKind === 'store' ? '官方精选应用' : '自定义个人应用'))
+          .fontSize(12)
+          .fontColor(this.colors.secondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Row({ space: 5 }) {
+        Row()
+          .width(6)
+          .height(6)
+          .borderRadius(3)
+          .backgroundColor(this.statusDotColor(this.statusInfo(space).tone))
+        Text(this.statusInfo(space).label)
+          .fontSize(11)
+          .fontColor(this.statusTextColor(this.statusInfo(space).tone))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .layoutWeight(1)
+    .padding(14)
+    .borderRadius(this.colors.corner(18))
+    .backgroundColor(this.draggedSpace?.extensionId === space.extensionId ? this.colors.accentSoft : this.colors.panel)
+    .opacity(this.draggedSpace?.extensionId === space.extensionId ? 0.45 : 1)
+    .clickEffect(xopcClickEffect())
+    .onClick((): void => {
+      if (!this.draggedSpace) this.onOpenSpace(space);
+    })
+    .gesture(
+      GestureGroup(
+        GestureMode.Sequence,
+        LongPressGesture({ duration: 220 }).onAction((event: GestureEvent): void => {
+          if (space.status !== 'installed') return;
+          const finger = event.fingerList && event.fingerList.length > 0 ? event.fingerList[0] : undefined;
+          const gx = finger ? finger.globalX : 0;
+          const gy = finger ? finger.globalY : 0;
+          this.dragGlobalX = gx;
+          this.dragGlobalY = gy;
+          this.draggedSpace = space;
+          this.updateDragHover(gx, gy, space);
+        }),
+        PanGesture({ distance: 1 })
+          .onActionUpdate((event: GestureEvent): void => {
+            if (!this.draggedSpace || this.draggedSpace.extensionId !== space.extensionId) return;
+            const finger = event.fingerList && event.fingerList.length > 0 ? event.fingerList[0] : undefined;
+            if (!finger) return;
+            this.dragGlobalX = finger.globalX;
+            this.dragGlobalY = finger.globalY;
+            this.updateDragHover(finger.globalX, finger.globalY, space);
+          })
+          .onActionEnd((): void => {
+            if (this.draggedSpace?.extensionId === space.extensionId) {
+              this.finishSpaceDrag(space);
+            }
+          }),
+      ).onCancel((): void => {
+        if (this.draggedSpace?.extensionId === space.extensionId) {
+          this.draggedSpace = null;
+          this.hoveredTab = '';
+          this.hoveringUnpinZone = false;
+        }
+      }),
+    )
+  }
+
+  @Builder
+  private storeActionPill(item: XopcStoreAppItem) {
+    if (item.installedAppId && item.updateAvailable) {
+      Button(this.isInstalling(item.name) ? '更新中' : '更新')
+        .height(30)
+        .constraintSize({ minWidth: 62 })
+        .padding({ left: 14, right: 14 })
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .borderRadius(15)
+        .backgroundColor(this.colors.accent)
+        .fontColor(this.colors.onAccent)
+        .enabled(!this.isInstalling(item.name))
+        .clickEffect(xopcClickEffect())
+        .onClick((): void => { void this.upgradeInstalled(item); })
+    } else if (item.installedAppId) {
+      Button('打开')
+        .height(30)
+        .constraintSize({ minWidth: 62 })
+        .padding({ left: 14, right: 14 })
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .borderRadius(15)
+        .backgroundColor(this.colors.grouped)
+        .fontColor(this.colors.foreground)
+        .clickEffect(xopcClickEffect())
+        .onClick((): void => {
+          const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
+          if (found) this.onOpenSpace(found);
+        })
+    } else {
+      Button(this.isInstalling(item.name) ? '安装中' : '获取')
+        .height(30)
+        .constraintSize({ minWidth: 62 })
+        .padding({ left: 14, right: 14 })
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .borderRadius(15)
+        .backgroundColor(this.colors.accentSoft)
+        .fontColor(this.colors.accent)
+        .enabled(!this.isInstalling(item.name))
+        .clickEffect(xopcClickEffect())
+        .onClick((): void => { void this.installFromStore(item); })
+    }
+  }
+
+  @Builder
+  private spotlightCard(item: XopcStoreAppItem, index: number) {
+    Column() {
+      // Apple App Store editorial top showcase
+      Column({ space: 6 }) {
+        Text(this.spotlightKicker(item, index))
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.highlightFg(this.spotlightTone(index)))
+        Text(item.displayName)
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.colors.foreground)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(item.description)
+          .fontSize(12.5)
+          .lineHeight(18)
+          .fontColor(this.colors.secondary)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 14 })
+      .alignItems(HorizontalAlign.Start)
+      .backgroundColor(this.colors.highlightBg(this.spotlightTone(index)))
+
+      // Apple App Store bottom action bar
+      Row({ space: 10 }) {
+        this.appIconBadge(
+          item.iconUrl ?? '',
+          item.displayName,
+          item.name,
+          40,
+          this.colors.corner(11),
+        )
+        Column({ space: 2 }) {
+          Row({ space: 4 }) {
+            Text(item.displayName)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (item.verified) {
+              SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
+                .fontSize(12)
+                .fontColor([this.colors.accent])
+            }
+          }
+          Text('官方认证 · 离线可用')
+            .fontSize(11)
+            .fontColor(this.colors.tertiary)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        this.storeActionPill(item)
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+      .backgroundColor(this.colors.panel)
+      .alignItems(VerticalAlign.Center)
+    }
+    .width(282)
+    .borderRadius(this.colors.corner(20))
+    .backgroundColor(this.colors.panel)
+    .clip(true)
+    .clickEffect(xopcClickEffect())
+    .onClick((): void => {
+      if (item.installedAppId) {
+        const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
+        if (found) this.onOpenSpace(found);
+      }
+    })
+  }
+
+  @Builder
+  private storeAppRow(item: XopcStoreAppItem, isLast: boolean) {
+    Column() {
+      Row({ space: 12 }) {
+        this.appIconBadge(
+          item.iconUrl ?? '',
+          item.displayName,
+          item.name,
+          50,
+          this.colors.corner(13),
+        )
+
+        Column({ space: 3 }) {
+          Row({ space: 5 }) {
+            Text(item.displayName)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.foreground)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: '82%' })
+            if (item.verified) {
+              SymbolGlyph($r('sys.symbol.checkmark_shield_fill'))
+                .fontSize(13)
+                .fontColor([this.colors.accent])
+            }
+          }
+          .alignItems(VerticalAlign.Center)
+
+          if (item.description) {
+            Text(item.description)
+              .fontSize(12)
+              .lineHeight(17)
+              .fontColor(this.colors.secondary)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+
+          if (item.installedAppId && item.updateAvailable) {
+            Text('有新版本 v' + item.latestVersion)
+              .fontSize(11)
+              .fontColor(this.colors.accent)
+          } else {
+            Text((item.category ? this.categoryLabel(item.category) + ' · ' : '') + '离线可用')
+              .fontSize(11)
+              .fontColor(this.colors.tertiary)
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        this.storeActionPill(item)
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        if (item.installedAppId) {
+          const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
+          if (found) this.onOpenSpace(found);
+        }
+      })
+
+      if (!isLast) {
+        Row().height(2).width('100%')
+      }
+    }
+    .width('100%')
   }
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
-        if (this.statusMessage) {
-          Text(this.statusMessage)
-            .fontSize(12)
-            .fontColor(this.colors.danger)
-            .width('100%')
-            .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
-        }
-
-        if (this.spaces.length === 0 && this.storeApps.length === 0) {
-          Column({ space: 12 }) {
-            Text('还没有自定义应用')
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground)
-            Text('让 Ada 为你生成专属晨间简报、习惯打卡或阅读工作台，并支持固定到底部栏。')
-              .fontSize(13)
-              .fontColor(this.colors.secondary)
-              .textAlign(TextAlign.Center)
-              .padding({ left: 28, right: 28 })
-            Button('创建第一个应用')
-              .backgroundColor(this.colors.accent)
-              .fontColor(this.colors.onAccent)
-              .onClick((): void => {
-                this.statusMessage = '';
-                this.showCreate = true;
-              })
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-        } else {
-          List({ space: 10 }) {
-            if (this.spaces.length > 0) {
-              ListItem() {
-                Text('已安装的应用')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.secondary)
-                  .padding({ top: 4, bottom: 2 })
+        List({ space: 12 }) {
+          if (this.statusMessage) {
+            ListItem() {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+                  .fontSize(16)
+                  .fontColor([this.colors.danger])
+                Text(this.statusMessage)
+                  .fontSize(12)
+                  .lineHeight(17)
+                  .fontColor(this.colors.danger)
+                  .layoutWeight(1)
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(12)
+                    .fontColor([this.colors.danger])
+                }
+                .width(24)
+                .height(24)
+                .padding(0)
+                .backgroundColor(Color.Transparent)
+                .onClick((): void => { this.statusMessage = ''; })
               }
-              ForEach(this.spaces, (space: XopcSpaceSummary): void => {
-                ListItem() {
-                  Row({ space: 12 }) {
-                    Column({ space: 4 }) {
-                      Text(space.name || space.extensionId)
-                        .fontSize(16)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(this.colors.foreground)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      if (space.description) {
-                        Text(space.description)
-                          .fontSize(13)
-                          .fontColor(this.colors.secondary)
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      }
-                      Text(this.isPinned(space.extensionId) ? '已固定到底部导航栏' : ('状态：' + space.status))
-                        .fontSize(11)
-                        .fontColor(this.isPinned(space.extensionId) ? this.colors.accent : this.colors.secondary)
-                    }
-                    .layoutWeight(1)
-                    .alignItems(HorizontalAlign.Start)
+              .width('100%')
+              .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+              .borderRadius(this.colors.corner(14))
+              .backgroundColor(this.colors.dangerSoft)
+            }
+          }
 
-                    Button(this.isPinned(space.extensionId) ? '取消固定' : '固定底栏')
-                      .height(34)
+          ListItem() {
+            this.creatorStudioCard()
+          }
+
+          if (this.spaces.length > 0) {
+            ListItem() {
+              Column({ space: 4 }) {
+                Row() {
+                  Row({ space: 6 }) {
+                    Text('我的应用')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.colors.foreground)
+                    Text(String(this.spaces.length))
+                      .fontSize(11)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.colors.secondary)
+                      .backgroundColor(this.colors.grouped)
+                      .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                      .borderRadius(10)
+                  }
+                  Blank()
+                  Text(this.activePinnedCount() > 0
+                    ? '底栏 ' + String(this.activePinnedCount()) + '/2 · 编辑'
+                    : '编辑底栏')
+                    .id('spaces-hub-edit-bottom-tabs')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.accent)
+                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                    .borderRadius(14)
+                    .backgroundColor(this.colors.accentSoft)
+                    .onClick((): void => { this.openEditor(); })
+                }
+                .width('100%')
+
+                if (installedSpaceExtensionIds(this.spaces).length > 0) {
+                  Text('长按应用卡片并拖到底部槽位，可直接固定或替换底栏')
+                    .fontSize(11)
+                    .fontColor(this.colors.tertiary)
+                    .width('100%')
+                }
+              }
+              .width('100%')
+              .padding({ top: 6, bottom: 0 })
+            }
+
+            ForEach(this.pairedSpaces(), (pair: SpaceRowPair): void => {
+              ListItem() {
+                Row({ space: 10 }) {
+                  this.mySpaceCard(pair.left)
+                  if (pair.right) {
+                    this.mySpaceCard(pair.right)
+                  } else {
+                    Blank().layoutWeight(1)
+                  }
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Top)
+              }
+            }, (pair: SpaceRowPair): string => pair.key)
+          }
+
+          if (this.storeApps.length > 0) {
+            if (this.featuredStoreApps().length > 0) {
+              ListItem() {
+                Column({ space: 10 }) {
+                  Row() {
+                    Text('精选推荐')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.colors.foreground)
+                    Blank()
+                    Text('编辑严选')
                       .fontSize(12)
-                      .backgroundColor(this.isPinned(space.extensionId) ? this.colors.accentSoft : this.colors.input)
-                      .fontColor(this.isPinned(space.extensionId) ? this.colors.accent : this.colors.foreground)
-                      .enabled(!this.busy)
-                      .onClick((): void => { void this.togglePin(space); })
+                      .fontColor(this.colors.tertiary)
                   }
                   .width('100%')
-                  .padding(14)
-                  .borderRadius(14)
-                  .backgroundColor(this.colors.panel)
-                  .onClick((): void => { this.onOpenSpace(space); })
+
+                  Scroll() {
+                    Row({ space: 12 }) {
+                      ForEach(this.featuredStoreApps(), (item: XopcStoreAppItem, idx: number): void => {
+                        this.spotlightCard(item, idx)
+                      }, (item: XopcStoreAppItem): string => 'spot:' + item.name + ':' + (item.installedVersion ?? '') + ':' + (item.updateAvailable ? '1' : '0'))
+                    }
+                  }
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
+                  .width('100%')
                 }
-              }, (space: XopcSpaceSummary): string => space.id || space.extensionId)
+                .width('100%')
+                .padding({ top: 8 })
+              }
             }
 
-            if (this.storeApps.length > 0) {
-              ListItem() {
-                Text('精选应用商店 · 一键安装即用')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors.secondary)
-                  .padding({ top: this.spaces.length > 0 ? 12 : 4, bottom: 2 })
-              }
-              ForEach(this.storeApps, (item: XopcStoreAppItem): void => {
-                ListItem() {
-                  Row({ space: 12 }) {
-                    if (item.iconUrl) {
-                      Image(item.iconUrl)
-                        .width(42)
-                        .height(42)
-                        .borderRadius(11)
-                        .objectFit(ImageFit.Cover)
-                    } else {
-                      Text(item.displayName.slice(0, 1))
-                        .width(42)
-                        .height(42)
-                        .borderRadius(11)
-                        .backgroundColor(this.colors.accentSoft)
-                        .fontColor(this.colors.accent)
-                        .fontSize(16)
-                        .fontWeight(FontWeight.Medium)
-                        .textAlign(TextAlign.Center)
-                    }
-                    Column({ space: 4 }) {
-                      Row({ space: 6 }) {
-                        Text(item.displayName)
-                          .fontSize(15)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(this.colors.foreground)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        if (item.verified) {
-                          Text('官方')
-                            .fontSize(10)
-                            .fontColor(this.colors.accent)
-                            .backgroundColor(this.colors.accentSoft)
-                            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                            .borderRadius(6)
-                        }
-                      }
-                      if (item.description) {
-                        Text(item.description)
-                          .fontSize(12)
-                          .fontColor(this.colors.secondary)
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      }
-                      Text('v' + item.latestVersion + ' · 仅本地离线')
-                        .fontSize(11)
-                        .fontColor(this.colors.secondary)
-                    }
-                    .layoutWeight(1)
-                    .alignItems(HorizontalAlign.Start)
+            ListItem() {
+              Column({ space: 10 }) {
+                Row() {
+                  Text('探索全部')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.foreground)
+                  Blank()
+                  Text('一键获取 · 离线可用')
+                    .fontSize(12)
+                    .fontColor(this.colors.tertiary)
+                }
+                .width('100%')
 
-                    if (item.installedAppId && item.updateAvailable) {
-                      Button(this.installingPackage === item.name ? '升级中…' : '升级')
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(this.colors.accent)
-                        .fontColor(this.colors.onAccent)
-                        .enabled(this.installingPackage.length === 0)
-                        .onClick((): void => { void this.upgradeInstalled(item); })
-                    } else if (item.installedAppId) {
-                      Button('打开')
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(this.colors.accentSoft)
-                        .fontColor(this.colors.accent)
-                        .onClick((): void => {
-                          const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.id === item.installedAppId);
-                          if (found) this.onOpenSpace(found);
-                        })
-                    } else {
-                      Button(this.installingPackage === item.name ? '安装中…' : '安装')
-                        .height(34)
-                        .fontSize(12)
-                        .backgroundColor(this.colors.accent)
-                        .fontColor(this.colors.onAccent)
-                        .enabled(this.installingPackage.length === 0)
-                        .onClick((): void => { void this.installFromStore(item); })
+                if (this.availableCategories().length > 2) {
+                  Scroll() {
+                    Row({ space: 8 }) {
+                      ForEach(this.availableCategories(), (cat: string): void => {
+                        Text(this.categoryLabel(cat))
+                          .fontSize(12)
+                          .fontWeight(this.selectedCategory === cat ? FontWeight.Medium : FontWeight.Normal)
+                          .fontColor(this.selectedCategory === cat ? this.colors.panel : this.colors.secondary)
+                          .backgroundColor(this.selectedCategory === cat ? this.colors.foreground : this.colors.panel)
+                          .padding({ left: 13, right: 13, top: 6, bottom: 6 })
+                          .borderRadius(16)
+                          .clickEffect(xopcClickEffect())
+                          .onClick((): void => { this.selectedCategory = cat; })
+                      }, (cat: string): string => cat)
                     }
                   }
+                  .scrollable(ScrollDirection.Horizontal)
+                  .scrollBar(BarState.Off)
                   .width('100%')
-                  .padding(14)
-                  .borderRadius(14)
-                  .backgroundColor(this.colors.panel)
                 }
-              }, (item: XopcStoreAppItem): string => item.name + ':' + (item.installedVersion ?? '') + ':' + (item.updateAvailable ? '1' : '0'))
+              }
+              .width('100%')
+              .padding({ top: 8 })
+            }
+
+            ListItem() {
+              Column() {
+                ForEach(this.filteredStoreApps(), (item: XopcStoreAppItem, idx: number): void => {
+                  this.storeAppRow(item, idx === this.filteredStoreApps().length - 1)
+                }, (item: XopcStoreAppItem): string => item.name + ':' + (item.installedVersion ?? '') + ':' + (item.updateAvailable ? '1' : '0') + ':' + this.selectedCategory)
+              }
+              .width('100%')
+              .borderRadius(this.colors.corner(20))
+              .backgroundColor(this.colors.panel)
+              .clip(true)
             }
           }
-          .width('100%')
-          .layoutWeight(1)
-          .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 16 })
         }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, top: 6, bottom: this.draggedSpace ? 140 : 28 })
+        .scrollBar(BarState.Off)
+        .enableScrollInteraction(this.draggedSpace === null)
       }
       .width('100%')
       .height('100%')
@@ -359,90 +1106,79 @@ export struct XopcSpacesHubView {
         actionTone: 'accent',
         onAction: (): void => {
           this.statusMessage = '';
-          this.showCreate = true;
+          this.onCreateViaChat(this.createAppChatPrompt());
         },
       })
 
-      if (this.showCreate) {
-        Column() {
-          Column({ space: 12 }) {
-            Text('新建自定义应用')
-              .fontSize(17)
+      if (this.draggedSpace) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          XopcSpaceDragDropDock({
+            draggedSpace: this.draggedSpace,
+            visibleTabs: this.visibleDockTabs(),
+            spaceLabels: this.spaceLabelsMap(),
+            spacesLayout: this.spacesLayout,
+            installedExtensionIds: installedSpaceExtensionIds(this.spaces),
+            hoveredTab: this.hoveredTab,
+            hoveringUnpinZone: this.hoveringUnpinZone,
+            isDraggedPinned: this.isPinned(this.draggedSpace.extensionId),
+            onSlotArea: (tab: XopcMobileTab, box: XopcRectBox): void => {
+              this.slotAreas.set(tab, box);
+            },
+            onUnpinZoneArea: (box: XopcRectBox): void => {
+              this.unpinZoneArea = box;
+            },
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.None)
+
+        XopcSpaceDragPreviewPill({ space: this.draggedSpace })
+          .position({
+            x: Math.max(12, this.dragGlobalX - this.rootGlobalX - 72),
+            y: Math.max(56, this.dragGlobalY - this.rootGlobalY - 56),
+          })
+          .hitTestBehavior(HitTestMode.None)
+      } else if (this.undoToastText.length > 0 && this.undoPreviousLayout) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Row({ space: 10 }) {
+            Text(this.undoToastText)
+              .fontSize(12)
+              .fontColor(this.colors.foreground)
+              .layoutWeight(1)
+            Text('撤销')
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.foreground)
-              .width('100%')
-            Scroll() {
-              Row({ space: 6 }) {
-                ForEach(STARTER_TEMPLATES, (tpl: SpaceStarterTemplate): void => {
-                  Text(tpl.title)
-                    .fontSize(12)
-                    .fontColor(this.colors.foreground)
-                    .backgroundColor(this.colors.input)
-                    .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                    .borderRadius(10)
-                    .onClick((): void => {
-                      this.createName = tpl.title;
-                      this.createIdea = tpl.idea;
-                    })
-                }, (tpl: SpaceStarterTemplate): string => tpl.title)
-              }
-            }
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .width('100%')
-
-            TextInput({ placeholder: '应用名称（可选，留空自动命名）', text: this.createName })
-              .height(42)
-              .fontSize(14)
-              .fontColor(this.colors.foreground)
-              .backgroundColor(this.colors.input)
-              .borderRadius(12)
-              .onChange((val: string): void => { this.createName = val; })
-
-            TextInput({ placeholder: '想在这个应用里看什么、做什么？', text: this.createIdea })
-              .height(72)
-              .fontSize(14)
-              .fontColor(this.colors.foreground)
-              .backgroundColor(this.colors.input)
-              .borderRadius(12)
-              .onChange((val: string): void => { this.createIdea = val; })
-
-            if (this.statusMessage) {
-              Text(this.statusMessage)
-                .fontSize(12)
-                .fontColor(this.colors.danger)
-                .width('100%')
-            }
-
-            Row({ space: 10 }) {
-              Button('取消')
-                .layoutWeight(1)
-                .backgroundColor(this.colors.input)
-                .fontColor(this.colors.foreground)
-                .onClick((): void => { this.showCreate = false; })
-              Button(this.busy ? '创建中…' : '创建')
-                .layoutWeight(1)
-                .backgroundColor(this.colors.accent)
-                .fontColor(this.colors.onAccent)
-                .enabled(!this.busy && this.createIdea.trim().length > 0)
-                .onClick((): void => { void this.submitCreate(); })
-            }
-            .width('100%')
+              .fontColor(this.colors.accent)
+              .onClick((): void => {
+                if (!this.undoPreviousLayout) return;
+                const prev = this.undoPreviousLayout;
+                if (this.undoTimerId >= 0) {
+                  clearTimeout(this.undoTimerId);
+                  this.undoTimerId = -1;
+                }
+                this.undoToastText = '';
+                this.undoPreviousLayout = null;
+                void this.applyLayoutWithFeedback(prev, '');
+              })
           }
-          .width('88%')
-          .padding(18)
-          .borderRadius(16)
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .borderRadius(14)
           .backgroundColor(this.colors.panel)
         }
         .width('100%')
         .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .backgroundColor(this.colors.scrim)
+        .padding({ left: 16, right: 16, bottom: 20 })
+        .hitTestBehavior(HitTestMode.Transparent)
       }
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors.surface)
+    .onAreaChange((_old: Area, next: Area): void => {
+      this.rootGlobalX = Number(next.globalPosition.x ?? 0);
+      this.rootGlobalY = Number(next.globalPosition.y ?? 0);
+    })
   }
 }

@@ -140,4 +140,47 @@ extension GatewayClient {
             body: body
         )
     }
+
+    func fetchSpaceUiGrant(extensionID: String) async throws -> SpaceUiGrantDTO {
+        let escapedExt = extensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? extensionID
+        let envelope: SpaceUiGrantEnvelope = try await request(path: "/api/extensions/\(escapedExt)/ui-grant")
+        return envelope.grant
+    }
+
+    func fetchLocalAppCapabilities(
+        extensionID: String,
+        manifestDigest: String,
+        grantRevision: String
+    ) async throws -> [AnyCodableJSON] {
+        let escapedExt = extensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? extensionID
+        let envelope: SpaceCapabilitiesListEnvelope = try await request(
+            path: "/api/local-app-capabilities/\(escapedExt)",
+            queryItems: [
+                URLQueryItem(name: "manifestDigest", value: manifestDigest),
+                URLQueryItem(name: "grantRevision", value: grantRevision)
+            ]
+        )
+        return envelope.capabilities
+    }
+
+    func invokeLocalAppCapability(
+        extensionID: String,
+        capabilityID: String,
+        manifestDigest: String,
+        grantRevision: String,
+        callObject: Any
+    ) async throws -> AnyCodableJSON {
+        let escapedExt = extensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? extensionID
+        let escapedCap = capabilityID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? capabilityID
+        let body = try JSONSerialization.data(withJSONObject: [
+            "manifestDigest": manifestDigest,
+            "grantRevision": grantRevision,
+            "call": callObject
+        ])
+        return try await request(
+            path: "/api/local-app-capabilities/\(escapedExt)/\(escapedCap)/invocations",
+            method: "POST",
+            body: body
+        )
+    }
 }

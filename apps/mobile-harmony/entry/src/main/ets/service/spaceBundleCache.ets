@@ -152,6 +152,11 @@ class HarmonySpaceBundleStorage implements XopcSpaceBundleStorage {
     }
   }
 
+  async removeExtension(scope: string, extensionId: string): Promise<void> {
+    const extDir = this.rootDir + '/' + safeSpaceSegment(scope) + '/' + safeSpaceSegment(extensionId);
+    await fs.rmdir(extDir).catch((): void => {});
+  }
+
   async removeScope(scope: string): Promise<void> {
     await fs.rmdir(this.rootDir + '/' + safeSpaceSegment(scope)).catch((): void => {});
   }
