@@ -63,8 +63,8 @@ it('retains the committed snapshot on reload errors so a later save cannot resto
 });
 
 it('rechecks a pending configuration grant at the serialized commit boundary', async () => {
-  const next = structuredClone(current); next.phone.enabled = true;
+  const next = structuredClone(current); next.browser.enabled = !current.browser.enabled;
   const beforeCommit = vi.fn(() => { throw new Error('setup cancelled'); });
   await expect(coordinator.saveConfig(next, current, beforeCommit)).rejects.toThrow('cancelled');
-  expect(io.save).not.toHaveBeenCalled(); expect(current.phone.enabled).toBe(false);
+  expect(io.save).not.toHaveBeenCalled(); expect(current.browser.enabled).toBe(!next.browser.enabled);
 });

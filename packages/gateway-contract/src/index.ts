@@ -61,11 +61,7 @@ export * from './recording-outcome.js';
 
 export * from './browser-setup.js';
 
-export * from './phone-setup.js';
-
 export * from './task-display.js';
-
-export * from './phone-workspace.js';
 
 export * from './desktop-host.js';
 export * from './desktop-execution-stop.js';

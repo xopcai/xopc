@@ -183,8 +183,7 @@ def analyze(state_dir, since=None):
                 byWorkload={name: summary([r for r in successful if predicate(r)]) for name, predicate in {
                     'one_model_no_tools': lambda r: r['modelCalls'] == 1 and r['toolCalls'] == 0,
                     'multiple_models_no_tools': lambda r: r['modelCalls'] > 1 and r['toolCalls'] == 0,
-                    'tools_without_phone': lambda r: r['toolCalls'] > 0 and 'tool.phone_use' not in r['toolNames'],
-                    'phone': lambda r: 'tool.phone_use' in r['toolNames'],
+                    'with_tools': lambda r: r['toolCalls'] > 0,
                 }.items()},
                 operations=operation_summary, models=models, runs=runs,
                 limitations=[

@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { usePhoneWorkspaceStore } from '@/features/phone/phone-workspace-store';
 
 import type { MessageAttachment } from '@/features/chat/messages/messages.types';
 import type { FileReferencePreview } from '@/features/workspace/file-reference-preview';
@@ -28,9 +27,8 @@ export type FileTab = {
   visitedAt: number;
 };
 export type BrowserTab = { id: string; kind: 'browser'; title: string; initialUrl?: string; visitedAt: number; returnTo?: string };
-export type PhoneTab = { id: string; kind: 'phone'; phoneSessionId: string; title: string; visitedAt: number; returnTo?: string };
 export const PERSONAL_TASKS_TAB_ID = 'personal-tasks';
-export type WorkspaceTab = PhoneTab | BrowserTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
+export type WorkspaceTab = BrowserTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
 export type WorkspacePane = { open: boolean; tabs: WorkspaceTab[]; activeId: string | null; personalDetailsOpen?: boolean };
 export const EMPTY_WORKSPACE_PANE: WorkspacePane = { open: false, tabs: [], activeId: null };
 
@@ -86,7 +84,6 @@ type State = Stored & {
   keepFileOpen: (id: string) => void;
   scope: string;
   migrateScope: (from: string, to: string) => void;
-  openPhone: (phoneSessionId: string, title: string, scope: string, activate?: boolean, showWindow?: boolean) => void;
   openTools: (scope?: string) => string;
   openFiles: (scope?: string) => void;
   openPersonalTasks: (scope: string) => void;
@@ -146,17 +143,6 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
       delete panes[from];
       set({ panes, scope: get().scope === from ? to : get().scope });
       persist(get());
-    },
-    openPhone: (phoneSessionId, title, scope, activate = true, showWindow = true) => {
-      const id = `phone:${phoneSessionId}`;
-      commit(scope, p => ({
-        open: activate || p.open,
-        activeId: activate ? id : p.activeId,
-        tabs: p.tabs.some(t => t.id === id)
-          ? p.tabs.map(t => t.id === id ? { ...t, title } : t)
-          : [...p.tabs, { id, kind: 'phone', phoneSessionId, title, visitedAt: Date.now() }],
-      }));
-      if (showWindow) usePhoneWorkspaceStore.getState().show(phoneSessionId, activate, /^[\da-f]{8}-[\da-f-]{27}$/i.test(scope) ? scope : undefined);
     },
     openTools: (scope = get().scope) => {
       const id = crypto.randomUUID();
@@ -227,10 +213,6 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
     },
     activate: (id, scope = get().scope) => {
       const tab = get().panes[scope]?.tabs.find(t => t.id === id);
-      if (tab?.kind === 'phone') {
-        usePhoneWorkspaceStore.getState().setDisplayMode('docked');
-        usePhoneWorkspaceStore.getState().show(tab.phoneSessionId, true, /^[\da-f]{8}-[\da-f-]{27}$/i.test(scope) ? scope : undefined);
-      }
       commit(scope, ({ personalDetailsOpen, ...p }) => ({
         ...p, open: Boolean(tab), activeId: tab?.id ?? p.activeId,
         tabs: p.tabs.map((t) => t.id === id ? { ...t, visitedAt: Date.now() } : t),

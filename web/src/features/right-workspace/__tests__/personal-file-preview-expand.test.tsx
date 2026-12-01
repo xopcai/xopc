@@ -56,10 +56,6 @@ vi.mock('@/components/shell/workspace-column', () => ({
 vi.mock('@/features/personal-agent/personal-task-panel', () => ({
   PersonalTaskPanel: () => <div data-personal-task-panel />,
 }));
-vi.mock('@/features/phone/phone-live-api', () => ({
-  phoneEnded: () => true,
-  useConversationPhone: () => ({ data: undefined, isLoading: false, error: undefined }),
-}));
 
 import '@/features/chat/attachments/attachment-preview-dialog';
 import '@/features/workspace/workspace-file-preview-dialog';

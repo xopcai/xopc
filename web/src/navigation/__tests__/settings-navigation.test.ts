@@ -12,7 +12,7 @@ describe('settings navigation information architecture', () => {
     expect(SETTINGS_SHELL_NAV_GROUPS.map(group => [group.id, group.tabs])).toEqual([
       ['general', ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsDesktopPet']],
       ['capabilities', ['settingsPersonal', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults']],
-      ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsPhoneUse', 'settingsTunnel']],
+      ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel']],
       ['data', ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp']],
       ['diagnostics', ['settingsRuntimes', 'tracing', 'logs']],
     ]);

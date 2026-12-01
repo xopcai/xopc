@@ -162,7 +162,6 @@ export function buildToolingSection(params: {
   const hasImageGenerate = availableTools.has('image_generate');
   const hasXopcUse = availableTools.has('xopc_use');
   const hasDeviceUse = availableTools.has('device_use');
-  const hasPhoneUse = availableTools.has('phone_use');
   const hasToolSearch = availableTools.has('tool_search');
   const hasDeviceEndpointTools = normalizedTools.some((tool) => tool.startsWith('device__'));
   const currentChannel = params.currentChannel?.trim().toLowerCase();
@@ -187,9 +186,6 @@ export function buildToolingSection(params: {
       ? [
           'For requests about the user\'s current device (location/weather/nearby, battery, device info, local calendar, contacts, recent photos, camera, or file picking), check the source device context and call the matching `[CURRENT SOURCE DEVICE]` `device__*` tool directly'
             + (hasToolSearch ? ' (or load it with `tool_search` using concise capability keywords)' : '') + '.',
-          hasPhoneUse
-            ? 'Prefer native `device__*` tools over `phone_use` screen automation whenever a native device capability covers the request.'
-            : '',
           hasDeviceUse
             ? 'When targeting another connected device, use `device_use` (`discover` then `select`); never silently substitute another device if the intended one is offline or ambiguous—ask the user to clarify when multiple devices match.'
             : '',

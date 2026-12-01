@@ -25,7 +25,6 @@ const ALL_DOMAINS: readonly Exclude<SelfConfigDomain, 'all'>[] = [
   'web_search',
   'channels',
   'browser',
-  'phone',
   'computer',
   'profile',
   'appearance',
@@ -147,7 +146,6 @@ export async function inspectSelfConfig(
               vision: models?.intents?.vision?.primary ?? null,
               imageGeneration: models?.imageGeneration?.primary ?? null,
               computerUse: models?.computerUse?.primary ?? null,
-              phoneUse: models?.phoneUse?.primary ?? null,
             },
             readiness: {
               vision: visionPlan?.status ?? 'unknown',
@@ -287,27 +285,6 @@ export async function inspectSelfConfig(
           setupScene: 'browser',
           ...(blockers.length > 0
             ? { nextAction: 'Run xopc_use({ mode: "browser_setup", command: "inspect" }) or mode "setup" with scene "browser".' }
-            : {}),
-        };
-      }
-
-      case 'phone': {
-        const enabled = config.phone?.enabled === true;
-        const blockers = enabled ? [] : ['Phone Use is disabled in configuration.'];
-        return {
-          domain: 'phone',
-          configured: enabled,
-          ready: enabled,
-          blockers,
-          summary: `Phone Use ${enabled ? 'enabled' : 'disabled'}.`,
-          details: {
-            enabled,
-            model: catalog?.defaults.models.phoneUse?.primary ?? null,
-          },
-          settingsSection: 'agent-phone',
-          setupScene: 'phone',
-          ...(blockers.length > 0
-            ? { nextAction: 'Run xopc_use({ mode: "phone_setup", command: "inspect" }) or mode "setup" with scene "phone".' }
             : {}),
         };
       }

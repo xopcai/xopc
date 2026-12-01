@@ -30,6 +30,6 @@
 
 ## 从 10 月版本升级
 
-浏览器流程录制、保存和重放已于 11 月 3 日移除，浏览器控制仍可使用。电脑控制在 macOS 和 Windows x64 桌面端提供预览。Android 手机还可使用独立的手机控制预览，Android 11 及以上支持局域网配对。[浏览器扩展](./browser-extension.md) · [电脑控制](./computer-use.md) · [手机控制](./phone-use.md)
+浏览器流程录制、保存和重放已于 11 月 3 日移除，浏览器控制仍可使用。电脑控制在 macOS 和 Windows x64 桌面端提供预览。[浏览器扩展](./browser-extension.md) · [电脑控制](./computer-use.md)
 
 查看发布说明，分别更新使用中的 Gateway 和客户端，然后验证一次模型调用及常用连接。[GitHub Releases](https://github.com/xopcai/xopc/releases) · [升级与恢复](./update.md)
