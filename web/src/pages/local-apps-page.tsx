@@ -154,9 +154,13 @@ export function LocalAppsPage() {
     setStoreError(null);
     try {
       const res = await installStoreApp({ packageName: item.name, remix });
-      await Promise.all([mutate('local-apps-list'), mutate('local-apps-store')]);
+      await Promise.all([
+        mutate('local-apps-list'),
+        mutate('local-apps-store'),
+        mutate('gateway-extensions-list'),
+      ]);
       if (remix) {
-        navigate(`/local-apps/${encodeURIComponent(res.app.id)}`);
+        navigate(`/apps/${encodeURIComponent(res.app.id)}`);
       } else {
         navigate(localAppOpenRoute(res.app));
       }
@@ -173,7 +177,11 @@ export function LocalAppsPage() {
     setStoreError(null);
     try {
       await upgradeStoreApp(item.installedAppId);
-      await Promise.all([mutate('local-apps-list'), mutate('local-apps-store')]);
+      await Promise.all([
+        mutate('local-apps-list'),
+        mutate('local-apps-store'),
+        mutate('gateway-extensions-list'),
+      ]);
     } catch (err) {
       setStoreError(err instanceof Error ? err.message : (zh ? '升级应用失败' : 'Failed to upgrade app'));
     } finally {
@@ -419,8 +427,21 @@ export function LocalAppsPage() {
                     key={item.name}
                     className="flex flex-col rounded-xl border border-edge-subtle bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                    <div className="flex items-start gap-3">
+                      {item.iconUrl ? (
+                        <img
+                          src={item.iconUrl}
+                          alt={title}
+                          loading="lazy"
+                          draggable={false}
+                          className="size-10 shrink-0 rounded-xl border border-edge-subtle bg-surface-base object-cover"
+                        />
+                      ) : (
+                        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-edge-subtle bg-accent-soft text-sm font-semibold text-accent-fg">
+                          {title.slice(0, 1)}
+                        </span>
+                      )}
+                      <div className="min-w-0 flex-1">
                         <h4 className="truncate text-sm font-semibold text-fg">{title}</h4>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-muted">
                           {item.verified ? (

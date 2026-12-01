@@ -142,6 +142,24 @@ function attachInstalledState(
   };
 }
 
+function readLocalIconDataUrl(appDir: string, iconRel: string | undefined): string | undefined {
+  if (!iconRel) return undefined;
+  const norm = iconRel.replace(/\\/g, '/').trim();
+  if (!norm || norm.startsWith('/') || norm.includes('..')) return undefined;
+  const fullPath = resolve(appDir, norm);
+  if (!existsSync(fullPath)) return undefined;
+  const ext = norm.toLowerCase().split('.').pop();
+  const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : null;
+  if (!mime) return undefined;
+  try {
+    const bytes = readFileSync(fullPath);
+    if (bytes.length === 0 || bytes.length > 128 * 1024) return undefined;
+    return `data:${mime};base64,${bytes.toString('base64')}`;
+  } catch {
+    return undefined;
+  }
+}
+
 function mapLocalCatalogEntryToItem(
   entry: LocalCatalogEntry,
   installedApps: readonly LocalApp[],
@@ -149,6 +167,7 @@ function mapLocalCatalogEntryToItem(
   const loc = entry.manifest.localizations;
   const zh = loc?.['zh-CN'];
   const en = loc?.en;
+  const iconUrl = readLocalIconDataUrl(entry.dir, entry.manifest.branding?.icon);
   return attachInstalledState(
     {
       name: entry.name,
@@ -162,6 +181,7 @@ function mapLocalCatalogEntryToItem(
       downloads: 0,
       verified: true,
       author: 'xopcai',
+      ...(iconUrl ? { iconUrl } : {}),
       source: 'local-catalog',
       riskTier: entry.riskTier,
       permissions: entry.permissions,

@@ -46,6 +46,9 @@ export interface AppPackageManifest {
   main?: string;
   categories?: string[];
   tags?: string[];
+  branding?: {
+    icon?: string;
+  };
   localizations?: Partial<Record<'en' | 'zh-CN', { displayName: string; description?: string }>>;
   ui: {
     main: string;
@@ -95,11 +98,20 @@ export function isAutoGrantablePermissions(permissions: readonly string[], capab
   return !hasCapabilities && permissions.every((p) => ALLOWED_LOCAL_ONLY_PERMISSIONS.has(p));
 }
 
+const MAX_BRANDING_ICON_BYTES = 128 * 1024;
+const ALLOWED_ICON_EXTENSIONS = /\.(?:svg|png|webp)$/i;
+
 function isAllowedPackageFile(relPath: string): boolean {
   const norm = relPath.split('\\').join('/');
   if (!norm || norm.startsWith('/') || norm.includes('..')) return false;
   if (norm === 'xopc.extension.json' || norm === 'README.md' || norm === 'package.json') return true;
   if (norm === '.xopc/app.json' || norm === '.xopc/acceptance.json') return true;
+  if (/^icon\.(?:svg|png|webp)$/i.test(norm)) return true;
+  if (norm.startsWith('assets/')) {
+    const segments = norm.split('/');
+    if (segments.some((part) => part.startsWith('.'))) return false;
+    return ALLOWED_ICON_EXTENSIONS.test(norm);
+  }
   if (norm.startsWith('ui/')) {
     const segments = norm.split('/');
     if (segments.some((part) => part.startsWith('.'))) return false;
@@ -123,7 +135,7 @@ function collectPackableFiles(rootDir: string): string[] {
       }
       const rel = relative(realRoot, fullPath).split('\\').join('/');
       if (stat.isDirectory()) {
-        if (rel === '.xopc' || rel === 'ui' || rel.startsWith('ui/')) {
+        if (rel === '.xopc' || rel === 'ui' || rel.startsWith('ui/') || rel === 'assets' || rel.startsWith('assets/')) {
           walk(fullPath);
         }
         continue;
@@ -180,6 +192,22 @@ export function verifyAppDirectory(dir: string): AppPackageVerificationResult {
   }
   if (!manifest.ui || typeof manifest.ui.main !== 'string' || !manifest.ui.main.startsWith('ui/')) {
     errors.push('Manifest "ui.main" must point to a file under ui/ (e.g. ui/index.html)');
+  }
+  if (manifest.branding !== undefined) {
+    const iconRel = typeof manifest.branding?.icon === 'string' ? manifest.branding.icon.replace(/\\/g, '/').trim() : '';
+    if (!iconRel || iconRel.startsWith('/') || iconRel.includes('..') || !ALLOWED_ICON_EXTENSIONS.test(iconRel)) {
+      errors.push('Manifest "branding.icon" must be a relative SVG, PNG, or WebP path (e.g. assets/icon.png)');
+    } else {
+      const iconPath = resolve(resolvedDir, iconRel);
+      if (!existsSync(iconPath) || !statSync(iconPath).isFile()) {
+        errors.push(`Manifest "branding.icon" file not found: ${iconRel}`);
+      } else {
+        const iconBytes = readFileSync(iconPath);
+        if (iconBytes.length === 0 || iconBytes.length > MAX_BRANDING_ICON_BYTES) {
+          errors.push(`Manifest "branding.icon" must be between 1 and ${MAX_BRANDING_ICON_BYTES} bytes`);
+        }
+      }
+    }
   }
 
   const permissions = Array.isArray(manifest.ui?.permissions)

@@ -140,6 +140,18 @@ class HarmonySpaceBundleStorage implements XopcSpaceBundleStorage {
     return { bytes, mimeType };
   }
 
+  async listFilePaths(scope: string, extensionId: string, releaseId: string): Promise<string[]> {
+    const dir = this.releaseDir(scope, extensionId, releaseId);
+    const mimeBytes = await readBytes(dir + '/_mime.json');
+    if (!mimeBytes) return [];
+    try {
+      const mimeMap = JSON.parse(bytesToUtf8(mimeBytes)) as Record<string, string>;
+      return Object.keys(mimeMap);
+    } catch (_err) {
+      return [];
+    }
+  }
+
   async removeScope(scope: string): Promise<void> {
     await fs.rmdir(this.rootDir + '/' + safeSpaceSegment(scope)).catch((): void => {});
   }

@@ -16,6 +16,7 @@ type Ctx = {
   router: ExtensionMessageRouter;
   extensions: ExtensionApiRow[];
   loading: boolean;
+  refreshExtensions: () => Promise<unknown>;
 };
 
 const ExtensionContext = createContext<Ctx | null>(null);
@@ -42,11 +43,18 @@ export function ExtensionProvider({ children }: { children: React.ReactNode }) {
     const refetch = () => {
       void mutate();
     };
-    window.addEventListener('config-reload', refetch);
-    window.addEventListener('registry-updated', refetch);
+    const events = [
+      'config-reload',
+      'registry-updated',
+      'local-app-created',
+      'local-app-installed',
+      'local-app-updated',
+      'local-app-removed',
+      'local-app-deleted',
+    ];
+    for (const ev of events) window.addEventListener(ev, refetch);
     return () => {
-      window.removeEventListener('config-reload', refetch);
-      window.removeEventListener('registry-updated', refetch);
+      for (const ev of events) window.removeEventListener(ev, refetch);
     };
   }, [mutate]);
 
@@ -90,12 +98,22 @@ export function ExtensionProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const refreshExtensions = useCallback(() => mutate(), [mutate]);
+
   const value = useMemo(
-    () => ({ router, extensions, loading: isLoading }),
-    [router, extensions, isLoading],
+    () => ({ router, extensions, loading: isLoading, refreshExtensions }),
+    [router, extensions, isLoading, refreshExtensions],
   );
 
   return <ExtensionContext.Provider value={value}>{children}</ExtensionContext.Provider>;
+}
+
+export function useRefreshExtensions(): () => Promise<unknown> {
+  const ctx = useContext(ExtensionContext);
+  if (!ctx) {
+    throw new Error('useRefreshExtensions must be used within ExtensionProvider');
+  }
+  return ctx.refreshExtensions;
 }
 
 export function useExtensionRouter(): ExtensionMessageRouter {

@@ -101,6 +101,7 @@ struct StoreAppItem: Codable, Hashable, Sendable, Identifiable {
     let displayName: String
     let description: String
     let category: String?
+    let iconUrl: String?
     let latestVersion: String
     let verified: Bool
     let riskTier: String

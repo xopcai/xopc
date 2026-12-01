@@ -20,6 +20,14 @@ export interface ImportCandidate {
   shared: boolean;
   connected?: boolean;
 }
+export interface NativeSkillSourceSummary {
+  path: string;
+  count: number;
+}
+export interface ImportAlreadyAvailableSummary {
+  skills: NativeSkillSourceSummary[];
+  connections: string[];
+}
 export interface ImportScan {
   id: string;
   createdAt: number;
@@ -27,6 +35,7 @@ export interface ImportScan {
   candidates: ImportCandidate[];
   diagnostics: string[];
   projectRoots?: string[];
+  nativeSkillSources?: NativeSkillSourceSummary[];
 }
 export interface ImportTarget { projectId?: string; root: string }
 export interface ImportAction {
@@ -87,6 +96,7 @@ export interface ImportInventory {
   candidates: InventoryItem[];
   notices: string[];
   complete: boolean;
+  alreadyAvailable?: ImportAlreadyAvailableSummary;
 }
 export interface StoredInventoryItem extends InventoryItem {
   location: string;
