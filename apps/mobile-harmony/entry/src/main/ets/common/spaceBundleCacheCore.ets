@@ -21,6 +21,7 @@ export interface XopcSpaceBundleStorage {
     releaseId: string,
     relativePath: string,
   ): Promise<XopcSpaceCachedAsset | undefined>;
+  listFilePaths?(scope: string, extensionId: string, releaseId: string): Promise<string[]>;
   removeScope(scope: string): Promise<void>;
 }
 
@@ -156,6 +157,23 @@ export class XopcSpaceBundleCacheCore {
     return this.storage.readFile(scope, extensionId, releaseId, cleanPath);
   }
 
+  async readAllAssets(
+    scope: string,
+    extensionId: string,
+    releaseId: string,
+  ): Promise<Map<string, XopcSpaceCachedAsset>> {
+    const out = new Map<string, XopcSpaceCachedAsset>();
+    if (!this.storage.listFilePaths) return out;
+    const paths = await this.storage.listFilePaths(scope, extensionId, releaseId);
+    for (const rawPath of paths) {
+      const cleanPath = sanitizeSpaceAssetPath(rawPath);
+      if (!cleanPath) continue;
+      const asset = await this.storage.readFile(scope, extensionId, releaseId, cleanPath);
+      if (asset) out.set(cleanPath, asset);
+    }
+    return out;
+  }
+
   async removeScope(scope: string): Promise<void> {
     await this.storage.removeScope(scope);
   }
@@ -205,6 +223,16 @@ export class XopcInMemorySpaceBundleStorage implements XopcSpaceBundleStorage {
     relativePath: string,
   ): Promise<XopcSpaceCachedAsset | undefined> {
     return this.releases.get(this.releaseKey(scope, extensionId, releaseId))?.get(relativePath);
+  }
+
+  async listFilePaths(scope: string, extensionId: string, releaseId: string): Promise<string[]> {
+    const bucket = this.releases.get(this.releaseKey(scope, extensionId, releaseId));
+    if (!bucket) return [];
+    const paths: string[] = [];
+    bucket.forEach((_v, key: string): void => {
+      paths.push(key);
+    });
+    return paths;
   }
 
   async removeScope(scope: string): Promise<void> {

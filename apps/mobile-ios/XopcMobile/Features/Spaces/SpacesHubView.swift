@@ -93,6 +93,25 @@ struct SpacesHubView: View {
                 Section("应用商店 · 一键安装即用") {
                     ForEach(storeApps) { item in
                         HStack(spacing: 12) {
+                            if let iconUrl = item.iconUrl, let url = URL(string: iconUrl) {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image
+                                            .resizable()
+                                            .scaledToFill()
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .fill(mobileTheme.action.opacity(0.14))
+                                            .overlay(
+                                                Text(String(item.displayName.prefix(1)))
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(mobileTheme.action)
+                                            )
+                                    }
+                                }
+                                .frame(width: 40, height: 40)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                            }
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(item.displayName)

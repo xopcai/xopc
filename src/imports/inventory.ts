@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { basename, isAbsolute, parse } from 'node:path';
+import { basename, dirname, isAbsolute, parse } from 'node:path';
 import { setImmediate as yieldIO } from 'node:timers/promises';
 import { resolveSkillsDir } from '../config/paths.js';
 import { resolveWorkspaceSkillsDir } from '../agent/skills/workspace-skills-dir.js';
@@ -21,10 +21,17 @@ export function existingContext(candidate: ImportCandidate, projectId?: string) 
     statuses: ['active', 'candidate', 'needs_review', 'stale', 'archived', 'rejected'] })[0];
 }
 export function publicInventory(inventory: StoredInventory): ImportInventory {
-  return { id: inventory.id, source: inventory.source, createdAt: inventory.createdAt, expiresAt: inventory.expiresAt,
-    complete: inventory.complete, notices: inventory.notices,
+  return {
+    id: inventory.id,
+    source: inventory.source,
+    createdAt: inventory.createdAt,
+    expiresAt: inventory.expiresAt,
+    complete: inventory.complete,
+    notices: inventory.notices,
+    ...(inventory.alreadyAvailable ? { alreadyAvailable: inventory.alreadyAvailable } : {}),
     candidates: inventory.candidates.map(({ id, kind, parentId, name, description, displayPath, scope, status, reason, suggested, targetName }) =>
-      ({ id, kind, parentId, name, description, displayPath, scope, status, reason, suggested, targetName })) };
+      ({ id, kind, parentId, name, description, displayPath, scope, status, reason, suggested, targetName })),
+  };
 }
 export function getLiveInventory(owner: string, id: string) {
   const inventory = new ImportSelectionRepository(owner).get('inventory', id);
@@ -36,14 +43,24 @@ export async function scanProduct(service: ImportService, source: ImportSource, 
   const inventory: StoredInventory = { id: randomUUID(), source, createdAt: Date.now(), expiresAt: Date.now() + 15 * 60_000, candidates: [], notices: [], complete: true, scanIds: [] };
   const budget = { bytes: 0, files: 0 };
   const projects = new ProjectService();
+  const nativeSkillByPath = new Map<string, number>();
+  const configuredConnections = new Set<string>();
   const addScan = (scan: ImportScan, targetRoot: string, parent?: StoredInventoryItem) => {
     inventory.scanIds.push(scan.id);
     inventory.notices.push(...scan.diagnostics);
     if (scan.diagnostics.length) inventory.complete = false;
+    for (const nativeSource of scan.nativeSkillSources ?? []) {
+      const current = nativeSkillByPath.get(nativeSource.path) ?? 0;
+      nativeSkillByPath.set(nativeSource.path, Math.max(current, nativeSource.count));
+    }
     const relevant = { ...scan, candidates: scan.candidates.filter(c => c.scope === (parent ? 'project' : 'user')) };
     const skills = service.describeSkills(relevant, { root: targetRoot, projectId: parent?.projectId });
     for (const candidate of relevant.candidates) {
       if (candidate.kind === 'mcp') {
+        if (service.isMcpConfigured(candidate, parent?.location)) {
+          configuredConnections.add(candidate.name);
+          continue;
+        }
         inventory.candidates.push({
           id: candidate.id,
           kind: 'connection',
@@ -59,6 +76,11 @@ export async function scanProduct(service: ImportService, source: ImportSource, 
           candidate,
           scanId: scan.id,
         });
+        continue;
+      }
+      if (candidate.kind === 'skill' && candidate.connected) {
+        const parentDir = dirname(candidate.location);
+        nativeSkillByPath.set(parentDir, (nativeSkillByPath.get(parentDir) ?? 0) + 1);
         continue;
       }
       const item: StoredInventoryItem = { id: candidate.id, kind: candidate.kind === 'rule' ? 'context' : 'skill', parentId: parent?.id,
@@ -119,6 +141,12 @@ export async function scanProduct(service: ImportService, source: ImportSource, 
     ...roots.flatMap(p => [p, ...inventory.candidates.filter(c => c.parentId === p.id)]),
     ...standaloneConnections,
   ];
+  if (nativeSkillByPath.size > 0 || configuredConnections.size > 0) {
+    inventory.alreadyAvailable = {
+      skills: [...nativeSkillByPath.entries()].map(([path, count]) => ({ path, count })),
+      connections: [...configuredConnections].sort((a, b) => a.localeCompare(b)),
+    };
+  }
   new ImportSelectionRepository(owner).save('inventory', inventory);
   return publicInventory(inventory);
 }
