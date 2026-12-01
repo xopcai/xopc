@@ -141,6 +141,12 @@ describe('product delivery contract', () => {
       title: 'Extension debug',
       capabilities: ['open'],
     })).toBe('/settings/extensions/debug');
+    expect(productReferenceRoute({
+      kind: 'local_app',
+      id: 'app/with spaces',
+      title: 'Local app',
+      capabilities: ['open'],
+    })).toBe('/apps/app%2Fwith%20spaces');
     expect(productReferenceOpenRoute({
       kind: 'local_app',
       id: 'app/with spaces',

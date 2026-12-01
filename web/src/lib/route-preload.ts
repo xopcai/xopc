@@ -101,9 +101,9 @@ export function preloadRouteForPath(to: string) {
   if (path === '/notes') return preload(loadNotesPage);
   if (path.startsWith('/notes/')) return preload(loadNotesPage);
 
-  if (path.startsWith('/extensions/')) return preload(loadExtensionPage);
-  if (path === '/local-apps') return preload(loadLocalAppsPage);
-  if (path.startsWith('/local-apps/')) return preload(loadLocalAppWorkbenchPage);
+  if (path.startsWith('/extensions/') || path.startsWith('/apps/run/')) return preload(loadExtensionPage);
+  if (path === '/apps' || path === '/local-apps' || path === '/spaces') return preload(loadLocalAppsPage);
+  if (path.startsWith('/apps/') || path.startsWith('/local-apps/') || path.startsWith('/spaces/')) return preload(loadLocalAppWorkbenchPage);
   if (path === '/open') return preload(loadProductOpenPage);
   if (path === '/onboarding/workspace') return preload(loadDeepUnderstandingOnboarding);
   if (path.startsWith('/share/')) return preload(loadSharePreviewPage);

@@ -15,6 +15,7 @@ import {
   MousePointerClick,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Power,
   PowerOff,
   RefreshCw,
@@ -43,6 +44,7 @@ import {
   type LocalAppAcceptanceScenarioSummary,
 } from '@/features/local-apps/acceptance-scenario-list';
 import {
+  deleteLocalAppDraft,
   getLocalApp,
   getLocalAppFixGuidance,
   installLocalApp,
@@ -51,6 +53,7 @@ import {
   rollbackLocalApp,
   setLocalAppEnabled,
   uninstallLocalApp,
+  updateLocalApp,
   validateLocalApp,
   type LocalAppAcceptanceRun,
   type LocalAppDetail,
@@ -140,6 +143,10 @@ export function LocalAppWorkbenchPage() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [justPublished, setJustPublished] = useState(false);
   const [uninstallOpen, setUninstallOpen] = useState(false);
+  const [deleteDraftOpen, setDeleteDraftOpen] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [renaming, setRenaming] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1280 : true));
   const [inspectorTab, setInspectorTab] = useState<'status' | 'records' | 'layout'>('status');
 
@@ -644,6 +651,57 @@ export function LocalAppWorkbenchPage() {
     if (ok) setUninstallOpen(false);
   }
 
+  async function onDeleteDraft() {
+    if (!app) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      await deleteLocalAppDraft(app.id);
+      await Promise.all([mutate('local-apps-list'), mutate('spaces-layout')]);
+      setDeleteDraftOpen(false);
+      navigate('/apps', { replace: true });
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const commitInlineRename = useCallback(async () => {
+    if (!app || renaming) return;
+    const trimmed = draftName.trim();
+    if (!trimmed || trimmed === app.name) {
+      setEditingName(false);
+      return;
+    }
+    setRenaming(true);
+    setActionError(null);
+    try {
+      const updated = await updateLocalApp(app.id, { name: trimmed });
+      await mutateApp(updated, { revalidate: false });
+      await mutate('local-apps-list');
+      setEditingName(false);
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRenaming(false);
+    }
+  }, [app, draftName, mutate, mutateApp, renaming]);
+
+  useEffect(() => {
+    if (!app) return;
+    const onAppChanged = () => { void mutateApp(); };
+    const onLayoutChanged = () => { void mutate('spaces-layout'); };
+    window.addEventListener('local_app-updated', onAppChanged);
+    window.addEventListener('local_app-installed', onAppChanged);
+    window.addEventListener('spaces-layout-updated', onLayoutChanged);
+    return () => {
+      window.removeEventListener('local_app-updated', onAppChanged);
+      window.removeEventListener('local_app-installed', onAppChanged);
+      window.removeEventListener('spaces-layout-updated', onLayoutChanged);
+    };
+  }, [app, mutate, mutateApp]);
+
   function submitAnnotation() {
     if (!pickedElement || !annotationNote.trim()) return;
     const viewportDesc = previewViewport === 'mobile' ? (zh ? '手机 390px 视口' : '390px mobile viewport') : (zh ? '桌面视口' : 'desktop viewport');
@@ -670,7 +728,7 @@ export function LocalAppWorkbenchPage() {
     setPageHeader({
       startExtra: (
         <Link
-          to="/local-apps"
+          to="/apps"
           className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-hover hover:text-fg"
           aria-label={zh ? '返回应用列表' : 'Back to Apps'}
         >
@@ -679,9 +737,37 @@ export function LocalAppWorkbenchPage() {
       ),
       main: (
         <div className="flex min-w-0 items-center gap-2">
-          <h1 className="truncate text-base font-semibold tracking-tight text-fg">
-            {app?.name || (zh ? '应用工坊' : 'App Studio')}
-          </h1>
+          {app && editingName ? (
+            <input
+              value={draftName}
+              onChange={(event) => setDraftName(event.target.value)}
+              onBlur={() => void commitInlineRename()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void commitInlineRename();
+                } else if (event.key === 'Escape') {
+                  setEditingName(false);
+                }
+              }}
+              autoFocus
+              disabled={renaming}
+              aria-label={zh ? '编辑应用名称' : 'Edit app name'}
+              className="h-8 w-48 max-w-full rounded-lg border border-accent bg-surface-panel px-2 text-sm font-semibold text-fg focus:outline-none sm:w-64"
+            />
+          ) : app ? (
+            <button
+              type="button"
+              onClick={() => { setDraftName(app.name); setEditingName(true); }}
+              className="group flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-left hover:bg-surface-hover"
+              title={zh ? '点击重命名应用' : 'Click to rename app'}
+            >
+              <h1 className="truncate text-base font-semibold tracking-tight text-fg">{app.name}</h1>
+              <Pencil className="size-3.5 shrink-0 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100" />
+            </button>
+          ) : (
+            <h1 className="truncate text-base font-semibold tracking-tight text-fg">{zh ? '应用工坊' : 'App Studio'}</h1>
+          )}
           {app ? (
             <span className="hidden rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted sm:inline-flex">
               {app.installationState === 'installed'
@@ -740,17 +826,21 @@ export function LocalAppWorkbenchPage() {
     canPublish,
     checkingDraft,
     clearPageHeader,
+    commitInlineRename,
     devConversationId,
+    draftName,
+    editingName,
     inspectorOpen,
     isInstalledAndEnabled,
     onReviewInstall,
+    renaming,
     setPageHeader,
     validation?.sourceHash,
     zh,
   ]);
 
   if (isNew) {
-    return <Navigate to="/local-apps?focusCreate=1" replace />;
+    return <Navigate to="/apps?focusCreate=1" replace />;
   }
 
   if (isLoading) {
@@ -768,7 +858,7 @@ export function LocalAppWorkbenchPage() {
       <ResourceUnavailable
         kind="app"
         missing={!error || /not found|404/i.test(String(error))}
-        backTo="/local-apps"
+        backTo="/apps"
         retry={() => void mutateApp()}
       />
     );
@@ -1124,10 +1214,27 @@ export function LocalAppWorkbenchPage() {
         </Dialog.Root>
       </section>
 
-      {/* Right: Collapsible Product Inspector (Release / Records / Pin & Schedule) */}
+      {/* Right: Collapsible Product Inspector (inline column on xl+, slide-over drawer on < xl) */}
       {inspectorOpen ? (
-        <aside className="hidden min-h-0 overflow-y-auto rounded-xl border border-edge-subtle bg-surface-panel p-4 xl:block">
-          <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg border border-edge-subtle bg-surface-base p-1 text-[11px]">
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-scrim xl:hidden"
+            aria-hidden
+            onClick={() => setInspectorOpen(false)}
+          />
+          <aside className="fixed inset-y-0 right-0 z-50 flex w-[min(340px,90vw)] min-h-0 flex-col overflow-y-auto border-l border-edge bg-surface-panel p-4 shadow-2xl xl:static xl:z-auto xl:w-auto xl:rounded-xl xl:border xl:border-edge-subtle xl:shadow-none">
+            <div className="mb-3 flex items-center justify-between xl:hidden">
+              <span className="text-xs font-semibold text-fg">{zh ? '应用详情与编排' : 'App inspector'}</span>
+              <button
+                type="button"
+                onClick={() => setInspectorOpen(false)}
+                aria-label={zh ? '收起面板' : 'Close inspector'}
+                className="rounded-lg p-1 text-fg-muted hover:bg-surface-hover hover:text-fg"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg border border-edge-subtle bg-surface-base p-1 text-[11px]">
             {([
               ['status', zh ? '发布' : 'Release'],
               ['records', zh ? '数据表' : 'Records'],
@@ -1186,7 +1293,16 @@ export function LocalAppWorkbenchPage() {
                       <Trash2 className="size-4" />
                     </Button>
                   </div>
-                ) : null}
+                ) : (
+                  <Button
+                    variant="ghost"
+                    className="w-full text-xs text-danger hover:bg-danger-soft hover:text-danger"
+                    onClick={() => setDeleteDraftOpen(true)}
+                    disabled={busy}
+                  >
+                    <Trash2 className="size-3.5" />{zh ? '删除未发布草稿' : 'Delete draft'}
+                  </Button>
+                )}
               </div>
 
               {/* Human-readable permissions */}
@@ -1306,6 +1422,7 @@ export function LocalAppWorkbenchPage() {
             </>
           )}
         </aside>
+        </>
       ) : null}
 
       {/* Publish & Post-Publish Multi-Device Pin Dialog */}
@@ -1439,6 +1556,37 @@ export function LocalAppWorkbenchPage() {
               <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger" onClick={() => void onUninstall()} disabled={busy}>
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                 {zh ? '卸载但保留数据' : 'Uninstall and keep data'}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Delete unpublished draft confirmation dialog */}
+      <Dialog.Root open={deleteDraftOpen} onOpenChange={setDeleteDraftOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-50 bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-50 flex h-[min(360px,calc(100vh-32px))] w-[min(460px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-2xl focus:outline-none">
+            <div className="flex items-start justify-between border-b border-edge-subtle p-5">
+              <div>
+                <Dialog.Title className="text-base font-semibold text-fg">{zh ? '彻底删除此草稿？' : 'Delete this draft permanently?'}</Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm leading-6 text-fg-muted">
+                  {zh ? '将移除该草稿源码、记录与底栏占位配置，此操作不可恢复。' : 'Removes draft files, local records, and layout pins. This cannot be undone.'}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close className="rounded-lg p-1.5 text-fg-muted hover:bg-surface-hover"><X className="size-4" /></Dialog.Close>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-5">
+              <div className="rounded-xl bg-surface-panel p-4">
+                <p className="text-sm font-medium text-fg">{app.name}</p>
+                <p className="mt-1 text-xs text-fg-muted">{app.description || app.idea}</p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-edge-subtle p-4">
+              <Dialog.Close asChild><Button>{zh ? '取消' : 'Cancel'}</Button></Dialog.Close>
+              <Button variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger" onClick={() => void onDeleteDraft()} disabled={busy}>
+                {busy ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                {zh ? '确认删除草稿' : 'Delete draft'}
               </Button>
             </div>
           </Dialog.Content>

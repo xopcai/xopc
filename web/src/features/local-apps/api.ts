@@ -87,6 +87,20 @@ export async function createLocalApp(input: { name?: string; idea: string; descr
   })).app;
 }
 
+export async function updateLocalApp(id: string, patch: { name?: string; description?: string }): Promise<LocalAppDetail> {
+  return (await fetchJson<{ app: LocalAppDetail }>(apiUrl(`/api/local-apps/${encodeURIComponent(id)}`), {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })).app;
+}
+
+export async function deleteLocalAppDraft(id: string): Promise<{ deleted: true; appId: string; extensionId: string }> {
+  return fetchJson<{ deleted: true; appId: string; extensionId: string }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(id)}`),
+    { method: 'DELETE' },
+  );
+}
+
 export async function installLocalApp(id: string): Promise<LocalAppDetail> {
   return (await fetchJson<{ app: LocalAppDetail }>(apiUrl(`/api/local-apps/${encodeURIComponent(id)}/install`), {
     method: 'POST',

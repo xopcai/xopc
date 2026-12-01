@@ -6,13 +6,14 @@ extension GatewayClient {
         return envelope.apps
     }
 
-    func createSpace(name: String, idea: String, description: String? = nil) async throws -> SpaceSummary {
+    func createSpace(name: String? = nil, idea: String, description: String? = nil) async throws -> SpaceSummary {
         struct Body: Encodable {
-            let name: String
+            let name: String?
             let idea: String
             let description: String?
         }
-        let body = try JSONEncoder().encode(Body(name: name, idea: idea, description: description))
+        let cleanedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try JSONEncoder().encode(Body(name: (cleanedName?.isEmpty == false) ? cleanedName : nil, idea: idea, description: description))
         let envelope: SpaceDetailEnvelope = try await request(path: "/api/local-apps", method: "POST", body: body)
         return envelope.app
     }

@@ -11,6 +11,7 @@ final class ConversationUnreadState {
     private(set) var conversationsActiveRunCount = 0
     private(set) var byConversation: [String: ConversationUnreadItem] = [:]
     private(set) var listRevision = 0
+    private(set) var spacesSyncRevision = 0
 
     func adaItem(using configuration: GatewayConfiguration) -> ConversationUnreadItem? {
         ComposerDraftStore.accountScope(configuration) == accountScope ? ada : nil
@@ -227,6 +228,10 @@ extension ConversationUnreadState {
             case "conversations": applyOrdinaryUnread(payload)
             default: break
             }
+        case "spaces.layout.updated":
+            spacesSyncRevision &+= 1
+        case let name where name.hasPrefix("local_app."):
+            spacesSyncRevision &+= 1
         default:
             break
         }

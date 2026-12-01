@@ -69,6 +69,18 @@ export function LocalAppsPage() {
   const { data: layout } = useSWR('spaces-layout', getSpacesLayout);
 
   useEffect(() => {
+    const refreshApps = () => { void mutate('local-apps-list'); };
+    const refreshLayout = () => { void mutate('spaces-layout'); };
+    const appEvents = ['local_app-created', 'local_app-updated', 'local_app-deleted', 'local_app-installed', 'local_app-uninstalled', 'local_app-enabled', 'local_app-disabled'];
+    for (const evt of appEvents) window.addEventListener(evt, refreshApps);
+    window.addEventListener('spaces-layout-updated', refreshLayout);
+    return () => {
+      for (const evt of appEvents) window.removeEventListener(evt, refreshApps);
+      window.removeEventListener('spaces-layout-updated', refreshLayout);
+    };
+  }, [mutate]);
+
+  useEffect(() => {
     if (searchParams.get('focusCreate') === '1') {
       textareaRef.current?.focus();
       const next = new URLSearchParams(searchParams);
@@ -161,7 +173,7 @@ export function LocalAppsPage() {
         fromTemplateId: options.templateId,
       };
       setPreviewTemplate(null);
-      navigate(`/local-apps/${encodeURIComponent(created.id)}`, { state: navState });
+      navigate(`/apps/${encodeURIComponent(created.id)}`, { state: navState });
     } catch (cause) {
       setCreateError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -429,7 +441,7 @@ export function LocalAppsPage() {
                         </Button>
                       ) : <span />}
                       <Link
-                        to={`/local-apps/${encodeURIComponent(app.id)}`}
+                        to={`/apps/${encodeURIComponent(app.id)}`}
                         className="inline-flex items-center text-xs font-medium text-accent hover:underline"
                       >
                         {zh ? '应用工坊' : 'App Studio'}

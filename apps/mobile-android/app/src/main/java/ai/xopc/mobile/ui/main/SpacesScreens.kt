@@ -424,9 +424,12 @@ internal fun SpacesHubScreen(
   var errorText by remember { mutableStateOf<String?>(null) }
 
   val templates = listOf(
-    "每日饮水与运动" to "做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日进度和 7 天趋势。",
-    "旅行规划看板" to "做一个旅行行程与预算追踪小应用，按日期分组展示行程项、预订状态和总预算。",
-    "订阅与账单管家" to "做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项。",
+    "晨间简报" to "做一个晨间简报小应用，聚合今日天气、核心待办、重要日程和一句灵感，支持一键标记完成。",
+    "饮水与运动打卡" to "做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日进度和 7 天趋势。",
+    "阅读清单与摘录" to "做一个个人阅读清单与书摘收集小应用，按“在读 / 想读 / 已读”分类，支持记录进度和金句摘录。",
+    "订阅与账单管家" to "做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项并汇总月度支出。",
+    "微习惯连续打卡" to "做一个微习惯连续打卡小应用，展示今日习惯卡片、一键完成、连胜天数和最近 30 天热力格子。",
+    "旅行行程与预算" to "做一个旅行行程与预算追踪小应用，按日期分组展示行程项、预订状态和总预算支出。",
   )
 
   Column(
@@ -535,19 +538,19 @@ internal fun SpacesHubScreen(
       title = { Text("新建应用") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("应用名称") }, singleLine = true)
+          OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("应用名称（可选，留空自动命名）") }, singleLine = true)
           OutlinedTextField(value = newIdea, onValueChange = { newIdea = it }, label = { Text("告诉 Ada 你想要什么") }, minLines = 3)
         }
       },
       confirmButton = {
         Button(
-          enabled = !busy && newName.isNotBlank() && newIdea.isNotBlank(),
+          enabled = !busy && newIdea.isNotBlank(),
           onClick = {
             scope.launch {
               busy = true
               errorText = null
               try {
-                val created = spacesAccess.createSpace(profile, newName.trim(), newIdea.trim())
+                val created = spacesAccess.createSpace(profile, newName.trim().ifBlank { null }, newIdea.trim())
                 showCreate = false
                 onRefresh()
                 onOpenSpace(created)
