@@ -328,6 +328,26 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'local-app-store',
+    samplePaths: [
+      '/api/local-apps/store',
+      '/api/local-apps/store/install',
+      '/api/local-apps/store/morning-brief',
+      '/api/local-apps/app-1/upgrade',
+      '/api/local-apps/app-1/store',
+    ],
+    match: routeTemplates(
+      '/api/local-apps/store',
+      '/api/local-apps/store/:name',
+      '/api/local-apps/:appId/upgrade',
+      '/api/local-apps/:appId/store',
+    ),
+    load: async () => {
+      const { registerLocalAppStoreRoutes } = await import('./local-app-store.js');
+      return { register: registerLocalAppStoreRoutes };
+    },
+  },
+  {
     id: 'local-app-spaces',
     samplePaths: [
       '/api/spaces/layout',

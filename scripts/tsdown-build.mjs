@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,6 +35,9 @@ cpSync(join(root, 'src/phone/autoglm-upstream.LICENSE'), join(root, 'dist/src/ph
 await buildPersonalResultWorker(root, join(root, 'dist/src/personal-agent/result-extraction.js'));
 
 copySqliteAssets(join(root, 'src/storage/sqlite'), join(root, 'dist/src/storage/sqlite'));
+const catalogDir = join(root, 'dist/src/local-apps/catalog/apps');
+rmSync(catalogDir, { recursive: true, force: true });
+cpSync(join(root, 'catalog/apps'), catalogDir, { recursive: true });
 
 const srcTpl = join(root, 'src/agent/context/workspace-templates');
 const distTpl = join(root, 'dist/src/agent/context/workspace-templates');
