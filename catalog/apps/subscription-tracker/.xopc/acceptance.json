@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "scenarios": [
+    {
+      "id": "add-sub",
+      "name": "Add subscription item",
+      "steps": [
+        { "action": "click", "target": "add-sub-btn" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "id": "hydration-fitness",
+  "name": "饮水与运动打卡",
+  "description": "一键记录饮水量与运动时长，实时看今日目标进度与最近 7 天趋势，支持离线打卡。",
+  "version": "1.0.0",
+  "kind": "utility",
+  "categories": ["life"],
+  "tags": ["hydration", "fitness", "health", "offline"],
+  "localizations": {
+    "zh-CN": {
+      "displayName": "饮水与运动打卡",
+      "description": "一键记录饮水量与运动时长，实时看今日目标进度与最近 7 天趋势，支持离线打卡。"
+    },
+    "en": {
+      "displayName": "Hydration & Fitness",
+      "description": "One-tap water & workout logging with live daily goals and 7-day history, offline-ready."
+    }
+  },
+  "ui": {
+    "main": "ui/index.html",
+    "permissions": ["theme", "storage"],
+    "recommendedMobilePin": true,
+    "collections": [
+      {
+        "name": "hydration_logs",
+        "title": "饮水记录",
+        "fields": [
+          { "key": "ml", "type": "number", "required": true },
+          { "key": "date", "type": "date", "required": true }
+        ]
+      },
+      {
+        "name": "workout_logs",
+        "title": "运动记录",
+        "fields": [
+          { "key": "minutes", "type": "number", "required": true },
+          { "key": "kind", "type": "string", "default": "有氧" },
+          { "key": "date", "type": "date", "required": true }
+        ]
+      }
+    ]
+  },
+  "engines": { "xopc": ">=0.0.106 <1.0.0" }
+}

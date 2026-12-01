@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "scenarios": [
+    {
+      "id": "add-habit",
+      "name": "Add a micro habit",
+      "steps": [
+        { "action": "click", "target": "add-habit-btn" }
+      ]
+    }
+  ]
+}

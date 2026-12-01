@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>订阅与账单管家</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="page">
+    <section class="card">
+      <div class="row">
+        <div>
+          <h1 id="monthly-total">¥0 / 月</h1>
+          <p class="muted" id="yearly-total">年化预计 ¥0 · 0 项生效中</p>
+        </div>
+        <span class="badge" id="soon-badge">无近期续费</span>
+      </div>
+    </section>
+
+    <section class="card form-stack">
+      <div class="input-row">
+        <input id="sub-name" data-xopc-test-id="sub-name" type="text" placeholder="服务名称（如：iCloud / 音乐）" maxlength="80" />
+        <input id="sub-amount" type="number" inputmode="decimal" placeholder="金额" min="0" step="0.01" style="max-width:110px" />
+      </div>
+      <div class="input-row">
+        <select id="sub-cycle" class="select-input">
+          <option value="monthly">按月</option>
+          <option value="yearly">按年</option>
+        </select>
+        <input id="sub-renew" type="date" class="select-input" />
+        <button id="add-sub-btn" data-xopc-test-id="add-sub-btn" type="button" class="btn">添加</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="list" class="list"></div>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

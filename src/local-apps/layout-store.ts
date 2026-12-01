@@ -219,4 +219,19 @@ export class SpacesLayoutStore {
 
     return this.getLayout();
   }
+
+  removeExtension(extensionId: string): SpacesLayout {
+    const current = this.getLayout();
+    const nextDesktopPins = current.desktopPins.filter((id) => id !== extensionId);
+    const nextMobilePins = current.mobilePins
+      .filter((entry) => entry.extensionId !== extensionId)
+      .map((entry, idx) => ({ ...entry, slot: (idx === 0 ? 0 : 1) as 0 | 1 }));
+    const nextSchedules = { ...current.schedules };
+    delete nextSchedules[extensionId];
+    return this.patchLayout({
+      desktopPins: nextDesktopPins,
+      mobilePins: nextMobilePins,
+      schedules: nextSchedules,
+    });
+  }
 }

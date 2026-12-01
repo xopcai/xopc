@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>阅读清单与摘录</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="page">
+    <section class="card">
+      <div class="row">
+        <div>
+          <h1>阅读清单与摘录</h1>
+          <p class="muted" id="stats">正在加载…</p>
+        </div>
+        <div class="seg">
+          <button type="button" class="seg-btn active" data-filter="all">全部</button>
+          <button type="button" class="seg-btn" data-filter="todo">待读</button>
+          <button type="button" class="seg-btn" data-filter="reading">在读</button>
+          <button type="button" class="seg-btn" data-filter="done">已读</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card form-stack">
+      <input id="title-input" data-xopc-test-id="title-input" type="text" placeholder="文章或书籍标题" maxlength="160" />
+      <div class="input-row">
+        <input id="tag-input" type="text" placeholder="标签（如：AI / 架构）" maxlength="32" />
+        <button id="add-article-btn" data-xopc-test-id="add-article-btn" type="button" class="btn">加入清单</button>
+      </div>
+      <input id="note-input" type="text" placeholder="摘录或想法（可选）" maxlength="300" />
+    </section>
+
+    <section class="card">
+      <div id="list" class="list"></div>
+    </section>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

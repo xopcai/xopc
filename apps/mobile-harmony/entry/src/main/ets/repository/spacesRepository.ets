@@ -16,6 +16,7 @@ import {
   XopcSpacesLayout,
   XopcSpaceSummary,
   XopcSpaceVisibilitySchedule,
+  XopcStoreAppItem,
 } from '../common/spacesModels';
 
 export interface XopcSpacesLayoutPatch {
@@ -39,7 +40,34 @@ interface RawSpaceItem {
   activeReleaseId?: string;
   activeRelease?: RawAppRelease;
   conversationId?: string;
-  updatedAt?: string;
+  updatedAt?: string | number;
+  sourceKind?: string;
+  storePackageName?: string;
+  storeVersion?: string;
+  customized?: boolean;
+}
+
+interface RawStoreAppItem {
+  name?: string;
+  displayName?: string;
+  description?: string;
+  category?: string;
+  latestVersion?: string;
+  verified?: boolean;
+  riskTier?: string;
+  recommendedMobilePin?: boolean;
+  installedAppId?: string;
+  installedVersion?: string;
+  updateAvailable?: boolean;
+}
+
+interface RawStoreCatalogResponse {
+  items?: RawStoreAppItem[];
+}
+
+interface StoreAppInstallPayload {
+  packageName: string;
+  remix?: boolean;
 }
 
 interface RawListSpacesResponse {
@@ -121,7 +149,28 @@ function parseSpaceSummary(raw: RawSpaceItem): XopcSpaceSummary {
     activeReleaseId: raw.activeReleaseId ?? raw.activeRelease?.id,
     activeReleaseVersion: raw.activeRelease?.version,
     conversationId: raw.conversationId,
-    updatedAt: raw.updatedAt ?? '',
+    updatedAt: raw.updatedAt !== undefined ? String(raw.updatedAt) : '',
+    sourceKind: raw.sourceKind,
+    storePackageName: raw.storePackageName,
+    storeVersion: raw.storeVersion,
+    customized: raw.customized,
+  };
+}
+
+function parseStoreAppItem(raw: RawStoreAppItem): XopcStoreAppItem {
+  const name = raw.name ?? '';
+  return {
+    name,
+    displayName: raw.displayName ?? name,
+    description: raw.description ?? '',
+    category: raw.category,
+    latestVersion: raw.latestVersion ?? '1.0.0',
+    verified: raw.verified === true,
+    riskTier: raw.riskTier ?? 'local-only',
+    recommendedMobilePin: raw.recommendedMobilePin === true,
+    installedAppId: raw.installedAppId,
+    installedVersion: raw.installedVersion,
+    updateAvailable: raw.updateAvailable === true,
   };
 }
 
@@ -214,6 +263,37 @@ export class XopcSpacesRepository {
     ) as RawCreateSpaceResponse;
     if (!raw.app) throw new Error('INVALID_SPACE_CREATE_RESPONSE');
     return parseSpaceSummary(raw.app);
+  }
+
+  async listStoreApps(): Promise<XopcStoreAppItem[]> {
+    const raw = JSON.parse(await gatewaySession.request('/api/local-apps/store')) as RawStoreCatalogResponse;
+    if (!Array.isArray(raw.items)) return [];
+    return raw.items.filter((item: RawStoreAppItem): boolean => Boolean(item.name)).map(parseStoreAppItem);
+  }
+
+  async installStoreApp(packageName: string, remix?: boolean): Promise<XopcSpaceSummary> {
+    const payload: StoreAppInstallPayload = { packageName };
+    if (remix) payload.remix = true;
+    const raw = JSON.parse(
+      await gatewaySession.request('/api/local-apps/store/install', 'POST', JSON.stringify(payload)),
+    ) as RawCreateSpaceResponse;
+    if (!raw.app) throw new Error('INVALID_STORE_APP_INSTALL_RESPONSE');
+    return parseSpaceSummary(raw.app);
+  }
+
+  async upgradeStoreApp(appId: string): Promise<XopcSpaceSummary> {
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/upgrade';
+    const raw = JSON.parse(
+      await gatewaySession.request(path, 'POST', '{}'),
+    ) as RawCreateSpaceResponse;
+    if (!raw.app) throw new Error('INVALID_STORE_APP_UPGRADE_RESPONSE');
+    return parseSpaceSummary(raw.app);
+  }
+
+  async removeStoreApp(appId: string, deleteRecords: boolean = false): Promise<void> {
+    const suffix = deleteRecords ? '?deleteRecords=1' : '';
+    const path = '/api/local-apps/' + encodeURIComponent(appId) + '/store' + suffix;
+    await gatewaySession.request(path, 'DELETE');
   }
 
   async fetchLayout(): Promise<XopcSpacesLayout> {
