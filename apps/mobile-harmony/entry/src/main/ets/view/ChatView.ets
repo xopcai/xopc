@@ -1816,7 +1816,7 @@ export struct XopcChatView {
       }.layoutWeight(1).width('100%')
     } else {
     Stack({ alignContent: Alignment.Bottom }) {
-    List({ space: 20, scroller: this.messagesScroller }) {
+    List({ space: 16, scroller: this.messagesScroller }) {
       if (!this.personalConversation && this.chat.handoffFrom) {
         ListItem() {
           this.handoffIncomingBanner()
@@ -1860,7 +1860,7 @@ export struct XopcChatView {
                     onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
                   }.id('chat-user-bubble-' + item.item.id).width('100%')
                   .padding(this.userVoiceOnly(item.item) ? { left: 4, right: 4, top: 0, bottom: 0 }
-                    : { left: 14, right: 14, top: 10, bottom: 10 }).alignItems(HorizontalAlign.Start)
+                    : { left: 14, right: 14, top: 11, bottom: 11 }).alignItems(HorizontalAlign.Start)
                   .borderRadius(this.colors.corner(18)).backgroundColor(this.colors.chat.bubble)
                   .onClick((): void => {
                     if (item.item.id !== this.latestMessageId && chatMessageNeedsPreview(item.item)) this.openMessageDetail(item.item);
@@ -1884,6 +1884,7 @@ export struct XopcChatView {
                 }.width(this.userBubbleWidth(item.item)).constraintSize({ minWidth: 44, maxWidth: CHAT_MESSAGE_MAX_WIDTH }).flexShrink(1)
               }.width('100%').justifyContent(FlexAlign.End)
             }.width('100%').alignItems(HorizontalAlign.End)
+              .padding({ top: this.reactionFor(item.item) ? 14 : 0 })
           } else if (item.item.role === 'assistant') {
             Column({ space: 4 }) {
               if (!this.personalConversation && !item.item.live && chatCompletedStepCount(item.item) > 0 && chatAnswerStarted(item.item)) {
@@ -1925,7 +1926,7 @@ export struct XopcChatView {
                     onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
                 }.id('chat-assistant-card-' + item.item.id).width(this.assistantBubbleWidth(item.item))
                   .constraintSize({ maxWidth: '100%' }).alignItems(HorizontalAlign.Start)
-                  .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                  .padding({ left: 14, right: 14, top: 13, bottom: 13 })
                   .backgroundColor(this.colors.assistantBubble).borderRadius(this.colors.corner(20))
                   .onClick((): void => {
                     if (this.selectingMessageId !== item.item.id
@@ -1988,7 +1989,7 @@ export struct XopcChatView {
       }.onAreaChange((previous: Area, current: Area): void => {
         if (Number(previous.height) !== Number(current.height)) this.onMessageChange();
       })
-    }.id('chat-message-list').height('100%').width('100%').padding({ left: 20, right: 20 }).cachedCount(3)
+    }.id('chat-message-list').height('100%').width('100%').padding({ left: 16, right: 16 }).cachedCount(3)
       .stackFromEnd(false)
       .contentStartOffset(this.messageHeaderClearance)
       .onAreaChange((previous: Area, current: Area): void => { this.onMessageViewportChange(previous, current); })
@@ -2470,7 +2471,7 @@ export struct XopcChatView {
   voiceCallButton() {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph($r('sys.symbol.phone')).fontSize(21).fontColor([this.colors.foreground])
-    }.id('chat-header-voice-call').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+    }.id('chat-header-voice-call').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
       .accessibilityText($r('app.string.voice_call_action_natural')).enabled(this.canStartVoiceCall())
       .onClick((): void => { this.startVoiceCall(); })
   }
@@ -2564,7 +2565,7 @@ export struct XopcChatView {
         SymbolGlyph(this.continuousReadSelected ? $r('sys.symbol.speaker_wave_2_fill') : $r('sys.symbol.speaker_slash'))
           .fontSize(21).fontColor([this.continuousReadSelected ? this.colors.accent : this.colors.foreground])
       }.id('chat-header-continuous-read').width(44).height(44).padding(0)
-        .backgroundColor(this.continuousReadSelected ? this.colors.accentSoft : Color.Transparent)
+        .backgroundColor(this.continuousReadSelected ? this.colors.accentSoft : this.colors.panel)
         .accessibilitySelected(this.continuousReadSelected)
         .accessibilityText(this.continuousReadSelected ? $r('app.string.chat_continuous_stop') : $r('app.string.chat_continuous_start'))
         .enabled(this.canToggleContinuousRead())
@@ -2581,7 +2582,7 @@ export struct XopcChatView {
             SymbolGlyph($r('sys.symbol.phone_1')).fontSize(21).fontColor([this.colors.foreground])
             if (this.phone.needsAttention) { Circle().width(7).height(7).fill(this.colors.attentionForeground) }
           }
-        }.id('chat-header-phone').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+        }.id('chat-header-phone').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
           .accessibilityText($r('app.string.phone_open')).onClick((): void => { this.dismissComposer(); this.phonePage = 1; })
       }
       if (this.personalConversation) {
@@ -2597,20 +2598,20 @@ export struct XopcChatView {
       if (this.sessionChat) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([this.colors.foreground])
-        }.id('session-chat-back').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+        }.id('session-chat-back').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
           .accessibilityText($r('app.string.back'))
           .onClick((): void => { this.dismissComposer(); this.onSessionClose(); })
       } else {
         if (this.projectChat) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(22).fontColor([this.colors.foreground])
-          }.id('project-chat-close').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+          }.id('project-chat-close').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
             .accessibilityText($r('app.string.back'))
             .onClick((): void => { this.dismissComposer(); this.onProjectClose(); })
         }
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(22).fontColor([this.colors.foreground])
-        }.id('chat-header-sidebar').width(44).height(44).padding(0).backgroundColor(Color.Transparent)
+        }.id('chat-header-sidebar').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
           .accessibilityText($r('app.string.chat_open_drawer'))
           .onClick((): void => { this.dismissComposer(); this.onOpenSidebar(); })
       }
@@ -2759,10 +2760,10 @@ export struct XopcChatView {
     }
     .id(this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity')
     .constraintSize({ minHeight: 44, maxWidth: '62%' })
-    .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-    .borderRadius(this.colors.corner(12))
+    .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+    .borderRadius(22)
     .clip(true)
-    .backgroundColor(Color.Transparent)
+    .backgroundColor(this.colors.panel)
     .hitTestBehavior(HitTestMode.Default)
     .accessibilityText(this.headerIdentity.accessibilitySummary)
     .onClick((): void => { this.dismissComposer(); this.openSheet('actions'); })
@@ -2942,57 +2943,57 @@ export struct XopcChatView {
 
   @Builder
   conversationHeader() {
-    Column() {
-      Column({ space: this.personalConversation ? 4 : 0 }) {
-        if (this.personalConversation) {
-          Stack({ alignContent: Alignment.Top }) {
-            Row() {
-              this.navigationButtons()
-              Blank().layoutWeight(1)
-              this.conversationActions()
-            }.width('100%').padding({ left: 12, right: 12, top: 3 })
-            Button({ type: ButtonType.Circle }) {
-              XopcPersonalAgentAvatar({ extent: 62,
-                activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
-                moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
-                agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
-                revision: this.personalAgent?.revision ?? 0 })
-            }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.panel)
-              .accessibilityText($r('app.string.personal_overview_open'))
-              .onClick((): void => { this.openPersonalOverview(); })
-          }.width('100%').height(64)
-          XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
-            activePage: this.activePage && this.layout.foreground && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen
-              && !this.chat.cachedHistory && !this.hasConnectionIssue(),
-            reduceMotion: this.layout.reduceMotion, runId: this.chat.runId ?? '', refreshRevision: this.chat.auxiliaryRevision,
-            promptId: this.prompt.prompt?.conversationId === this.chat.selectedId ? this.prompt.prompt?.id ?? '' : '',
-            onOpenAttention: (): void => { this.openPersonalOverview(); },
-            onOpenTask: (taskId: string): void => { this.dismissComposer(); this.onNavigate({ page: 'tasks', itemId: taskId }); } })
-        } else if (this.isStandaloneDraft()) {
-          Stack({ alignContent: Alignment.Center }) {
-            Row({ space: 8 }) {
-              this.navigationButtons()
-              Blank().layoutWeight(1)
-              this.continuousReadButton()
-            }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
-            this.chatIdentityPill()
-          }.width('100%')
-        } else {
-          Stack({ alignContent: Alignment.Center }) {
-            Row({ space: 8 }) {
-              this.navigationButtons()
-              Blank().layoutWeight(1)
-              this.conversationActions()
-            }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
-            this.chatIdentityPill()
-          }.width('100%')
-        }
-      }.width('100%')
-        .alignItems(this.personalConversation ? HorizontalAlign.Center : HorizontalAlign.Start)
-        .padding({ top: this.chatTopInset + 4, bottom: this.personalConversation ? 6 : 8 })
-      Column().width('100%').height(0.5).backgroundColor(this.colors.border).accessibilityLevel('no')
+    Column({ space: this.personalConversation ? 4 : 0 }) {
+      if (this.personalConversation) {
+        Stack({ alignContent: Alignment.Top }) {
+          Row() {
+            this.navigationButtons()
+            Blank().layoutWeight(1)
+            this.conversationActions()
+          }.width('100%').padding({ left: 12, right: 12, top: 3 }).hitTestBehavior(HitTestMode.None)
+          Button({ type: ButtonType.Circle }) {
+            XopcPersonalAgentAvatar({ extent: 62,
+              activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
+              moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
+              agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
+              revision: this.personalAgent?.revision ?? 0 })
+          }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.panel)
+            .accessibilityText($r('app.string.personal_overview_open'))
+            .onClick((): void => { this.openPersonalOverview(); })
+        }.width('100%').height(64).hitTestBehavior(HitTestMode.None)
+        XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
+          activePage: this.activePage && this.layout.foreground && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen
+            && !this.chat.cachedHistory && !this.hasConnectionIssue(),
+          reduceMotion: this.layout.reduceMotion, runId: this.chat.runId ?? '', refreshRevision: this.chat.auxiliaryRevision,
+          promptId: this.prompt.prompt?.conversationId === this.chat.selectedId ? this.prompt.prompt?.id ?? '' : '',
+          onOpenAttention: (): void => { this.openPersonalOverview(); },
+          onOpenTask: (taskId: string): void => { this.dismissComposer(); this.onNavigate({ page: 'tasks', itemId: taskId }); } })
+      } else if (this.isStandaloneDraft()) {
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 8 }) {
+            this.navigationButtons()
+            Blank().layoutWeight(1)
+            this.continuousReadButton()
+          }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
+          this.chatIdentityPill()
+        }.width('100%').hitTestBehavior(HitTestMode.None)
+      } else {
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 8 }) {
+            this.navigationButtons()
+            Blank().layoutWeight(1)
+            this.conversationActions()
+          }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
+          this.chatIdentityPill()
+        }.width('100%').hitTestBehavior(HitTestMode.None)
+      }
     }.id('chat-floating-header').width('100%')
-      .backgroundColor(this.colors.chat.canvas)
+      .alignItems(this.personalConversation ? HorizontalAlign.Center : HorizontalAlign.Start)
+      .padding({ top: this.chatTopInset + 8, bottom: 8 })
+      .backgroundColor(Color.Transparent)
+      .hitTestBehavior(HitTestMode.None)
       .onAreaChange((_previous: Area, current: Area): void => {
         const height = Number(current.height);
         if (height !== this.floatingHeaderHeight) this.floatingHeaderHeight = height;

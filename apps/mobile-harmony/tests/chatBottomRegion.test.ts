@@ -236,9 +236,12 @@ describe('chat bottom region composition', () => {
     expect(identityPill).toContain("this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity'");
     expect(identityPill).toContain('.justifyContent(FlexAlign.Center)');
     expect(identityPill).not.toContain('.layoutWeight(1)');
-    expect(identityPill).toContain('.backgroundColor(Color.Transparent)');
-    expect(conversationHeader).toContain('.backgroundColor(this.colors.chat.canvas)');
-    expect(conversationHeader).toContain('.height(0.5).backgroundColor(this.colors.border)');
+    expect(identityPill).toContain('.backgroundColor(this.colors.panel)');
+    expect(identityPill).toContain('.borderRadius(22)');
+    expect(conversationHeader).toContain('.backgroundColor(Color.Transparent)');
+    expect(conversationHeader).toContain('.hitTestBehavior(HitTestMode.None)');
+    expect(conversationHeader).not.toContain('.backgroundColor(this.colors.chat.canvas)');
+    expect(conversationHeader).not.toContain('.height(0.5).backgroundColor(this.colors.border)');
     expect(identityPill).toContain('Text(this.headerIdentity.primaryText)');
     expect(identityPill).toContain('Text(this.headerIdentity.secondaryText)');
     expect(identityPill).not.toContain('chatIdentityPill(identity');

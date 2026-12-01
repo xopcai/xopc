@@ -237,9 +237,15 @@ describe('HarmonyOS Spaces runtime', () => {
     const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
     const tabBar = readFileSync(new URL('../entry/src/main/ets/view/FloatingTabBar.ets', import.meta.url), 'utf8');
     const sidebar = readFileSync(new URL('../entry/src/main/ets/view/ChatSidebar.ets', import.meta.url), 'utf8');
+    const hub = readFileSync(new URL('../entry/src/main/ets/view/SpacesHubView.ets', import.meta.url), 'utf8');
+    const container = readFileSync(new URL('../entry/src/main/ets/view/SpaceContainerView.ets', import.meta.url), 'utf8');
     expect(home).toContain('XopcSpaceContainerView');
     expect(home).toContain('XopcSpacesHubView');
     expect(tabBar).toContain('pinnedSpaceTab(');
     expect(sidebar).toContain('我的应用');
+    expect(hub).toContain('XopcPageHeader');
+    expect(hub).not.toContain('systemTopInsetPx');
+    expect(hub).toContain("mode: 'fixed'");
+    expect(container).not.toContain('systemTopInsetPx');
   });
 });

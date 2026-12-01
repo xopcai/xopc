@@ -115,7 +115,7 @@ internal fun ChatSelectableText(source: String, pressInWindow: Offset?,
 
   BasicTextField(state = state, readOnly = true, outputTransformation = formatting,
     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface,
-      lineHeight = 24.sp),
+      lineHeight = 26.sp),
     onTextLayout = { getResult -> layout = getResult() },
     modifier = Modifier.fillMaxWidth().testTag("message-inline-selection")
       .focusRequester(focus).onFocusChanged {

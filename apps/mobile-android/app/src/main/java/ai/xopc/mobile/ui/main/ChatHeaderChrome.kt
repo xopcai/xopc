@@ -398,15 +398,15 @@ internal fun ChatHeaderIdentityPill(
 ) {
   Surface(
     onClick = onClick,
-    shape = themedCorners(12),
-    color = androidx.compose.ui.graphics.Color.Transparent,
+    shape = CircleShape,
+    color = floatingPillSurfaceColor(MaterialTheme.colorScheme),
     modifier = modifier
       .defaultMinSize(minHeight = 44.dp)
       .semantics { contentDescription = identity.accessibilitySummary }
       .testTag("chat-header-identity"),
   ) {
     Column(
-      modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {

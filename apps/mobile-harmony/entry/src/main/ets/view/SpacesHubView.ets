@@ -1,4 +1,4 @@
-import { xopcClickEffect } from '../common/motionTokens';
+import { XOPC_PAGE_PADDING_X } from '../common/designTokens';
 import {
   createEmptySpacesLayout,
   XopcReplaceableMobileTab,
@@ -8,7 +8,7 @@ import {
 } from '../common/spacesModels';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
-import { layoutState, XopcLayoutState } from '../service/layoutState';
+import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader } from './MobileComponents';
 
 interface SpaceStarterTemplate {
   title: string;
@@ -34,7 +34,6 @@ export struct XopcSpacesHubView {
   @Event onLayoutUpdated: (layout: XopcSpacesLayout) => void = (_layout: XopcSpacesLayout): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local layout: XopcLayoutState = layoutState;
   @Local showCreate: boolean = false;
   @Local createName: string = '';
   @Local createIdea: string = '';
@@ -67,7 +66,7 @@ export struct XopcSpacesHubView {
         trimmed.push({
           slot: trimmed.length,
           extensionId: space.extensionId,
-          mode: 'pinned',
+          mode: 'fixed',
         });
         nextPins = trimmed.map((entry: XopcSpaceMobilePinEntry, idx: number): XopcSpaceMobilePinEntry => ({
           slot: idx,
@@ -109,59 +108,14 @@ export struct XopcSpacesHubView {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
+    Stack({ alignContent: Alignment.Top }) {
       Column() {
-        Row({ space: 8 }) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(19).fontColor([this.colors.foreground])
-          }
-          .id('spaces-hub-back')
-          .width(40)
-          .height(40)
-          .padding(0)
-          .backgroundColor(this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .onClick((): void => { this.onBack(); })
-
-          Text('我的应用')
-            .fontSize(18)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.foreground)
-            .layoutWeight(1)
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(18).fontColor([this.colors.foreground])
-          }
-          .id('spaces-hub-refresh')
-          .width(38)
-          .height(38)
-          .padding(0)
-          .backgroundColor(this.colors.panel)
-          .clickEffect(xopcClickEffect())
-          .onClick((): void => { this.onRefresh(); })
-
-          Button('新建')
-            .id('spaces-hub-create')
-            .height(36)
-            .fontSize(14)
-            .backgroundColor(this.colors.accent)
-            .fontColor(this.colors.onAccent)
-            .onClick((): void => { this.showCreate = true; })
-        }
-        .width('100%')
-        .padding({
-          left: 12,
-          right: 12,
-          top: this.getUIContext().px2vp(this.layout.systemTopInsetPx) + 6,
-          bottom: 10,
-        })
-
         if (this.statusMessage) {
           Text(this.statusMessage)
             .fontSize(12)
             .fontColor(this.colors.danger)
             .width('100%')
-            .padding({ left: 16, right: 16, bottom: 8 })
+            .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 8 })
         }
 
         if (this.spaces.length === 0) {
@@ -178,7 +132,10 @@ export struct XopcSpacesHubView {
             Button('创建第一个应用')
               .backgroundColor(this.colors.accent)
               .fontColor(this.colors.onAccent)
-              .onClick((): void => { this.showCreate = true; })
+              .onClick((): void => {
+                this.statusMessage = '';
+                this.showCreate = true;
+              })
           }
           .width('100%')
           .layoutWeight(1)
@@ -227,12 +184,33 @@ export struct XopcSpacesHubView {
           }
           .width('100%')
           .layoutWeight(1)
-          .padding({ left: 12, right: 12, bottom: 16 })
+          .padding({ left: XOPC_PAGE_PADDING_X, right: XOPC_PAGE_PADDING_X, bottom: 16 })
         }
       }
       .width('100%')
       .height('100%')
+      .padding({ top: XOPC_PAGE_HEADER_HEIGHT_VP })
       .backgroundColor(this.colors.surface)
+
+      XopcPageHeader({
+        heading: '我的应用',
+        showStaticTitle: true,
+        backVisible: true,
+        backId: 'spaces-hub-back',
+        onBack: (): void => { this.onBack(); },
+        secondaryActionLabel: '刷新',
+        secondaryActionIcon: $r('sys.symbol.arrow_clockwise'),
+        secondaryActionId: 'spaces-hub-refresh',
+        onSecondaryAction: (): void => { this.onRefresh(); },
+        actionLabel: '新建',
+        actionIcon: $r('sys.symbol.plus'),
+        actionId: 'spaces-hub-create',
+        actionTone: 'accent',
+        onAction: (): void => {
+          this.statusMessage = '';
+          this.showCreate = true;
+        },
+      })
 
       if (this.showCreate) {
         Column() {
@@ -277,6 +255,13 @@ export struct XopcSpacesHubView {
               .backgroundColor(this.colors.input)
               .borderRadius(12)
               .onChange((val: string): void => { this.createIdea = val; })
+
+            if (this.statusMessage) {
+              Text(this.statusMessage)
+                .fontSize(12)
+                .fontColor(this.colors.danger)
+                .width('100%')
+            }
 
             Row({ space: 10 }) {
               Button('取消')
