@@ -5,7 +5,10 @@ import ai.xopc.mobile.gateway.SpaceMobilePinEntry
 import ai.xopc.mobile.gateway.SpaceScheduleResolver
 import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.gateway.SpacesLayout
+import ai.xopc.mobile.theme.LocalAttentionColors
+import ai.xopc.mobile.theme.LocalStatusColors
 import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import java.util.UUID
 
@@ -220,13 +223,16 @@ internal object BottomTabLayoutEditor {
       null
   }
 
+  @Composable
   fun spaceBadgeColors(seed: String, scheme: ColorScheme): Pair<Color, Color> {
+    val status = LocalStatusColors.current
+    val attention = LocalAttentionColors.current
     val palette = listOf(
       scheme.primaryContainer to scheme.primary,
-      Color(0xFFDCFCE7) to Color(0xFF15803D),
-      Color(0xFFF3E8FF) to Color(0xFF7E22CE),
+      status.successSoft to status.success,
+      scheme.tertiaryContainer to scheme.onTertiaryContainer,
       scheme.errorContainer to scheme.error,
-      Color(0xFFFEF3C7) to Color(0xFFB45309),
+      attention.fill to attention.foreground,
     )
     var hash = 0
     for (ch in seed) {

@@ -6,7 +6,6 @@ import ai.xopc.mobile.gateway.SpaceScheduleResolver
 import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.gateway.SpacesLayout
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,7 +28,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -135,7 +133,8 @@ internal fun BottomTabEditorSheet(
     }
   }
 
-  ModalBottomSheet(
+  XopcBottomSheet(
+    preset = XopcSheetPreset.Large,
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     containerColor = scheme.background,
@@ -187,8 +186,7 @@ internal fun BottomTabEditorSheet(
       } else if (undoMessage != null && undoLayout != null) {
         Surface(
           shape = RoundedCornerShape(12.dp),
-          color = scheme.surface,
-          border = BorderStroke(0.5.dp, scheme.outlineVariant),
+          color = scheme.surfaceContainerLow,
         ) {
           Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -226,8 +224,7 @@ internal fun BottomTabEditorSheet(
 
         Surface(
           shape = CircleShape,
-          color = scheme.surface,
-          border = BorderStroke(0.75.dp, scheme.outlineVariant),
+          color = scheme.surfaceContainerLow,
           modifier = Modifier.fillMaxWidth().testTag("bottom-tab-editor-preview"),
         ) {
           Row(
@@ -383,8 +380,7 @@ internal fun BottomTabEditorSheet(
           Text("已移入侧栏的原生入口", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
           Surface(
             shape = RoundedCornerShape(16.dp),
-            color = scheme.surface,
-            border = BorderStroke(0.5.dp, scheme.outlineVariant),
+            color = scheme.surfaceContainerLow,
           ) {
             Column(Modifier.fillMaxWidth()) {
               resolved.relocatedCoreTabs.forEachIndexed { index, nativeTab ->
@@ -451,8 +447,7 @@ internal fun BottomTabEditorSheet(
         } else {
           Surface(
             shape = RoundedCornerShape(16.dp),
-            color = scheme.surface,
-            border = BorderStroke(0.5.dp, scheme.outlineVariant),
+            color = scheme.surfaceContainerLow,
           ) {
             Column(Modifier.fillMaxWidth()) {
               installedSpaces.forEachIndexed { index, space ->
