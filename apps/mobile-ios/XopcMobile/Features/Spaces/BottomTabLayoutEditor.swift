@@ -200,7 +200,9 @@ enum BottomTabLayoutEditor {
                 return .sameSlot
             }
             let currentPinnedCount = resolved.visibleBottomTabs.filter {
-                if case .pinnedSpace = $0 { return true }
+                if case .pinnedSpace = $0 {
+                    return true
+                }
                 return false
             }.count
             if currentPinnedCount >= maxPinnedSpaces {
@@ -223,15 +225,15 @@ enum BottomTabLayoutEditor {
             installedExtensionIDs: installedExtensionIDs
         ) {
         case let .pinReplacingNative(nativeTab):
-            return pinSpace(layout: layout, extensionID: draggedExtensionID, displacedNativeTab: nativeTab)
+            pinSpace(layout: layout, extensionID: draggedExtensionID, displacedNativeTab: nativeTab)
         case let .replacePinned(slot, _):
-            return pinSpace(layout: layout, extensionID: draggedExtensionID, targetSlot: slot)
+            pinSpace(layout: layout, extensionID: draggedExtensionID, targetSlot: slot)
         case .swapPinned:
-            return swapPinnedSpaces(layout: layout)
+            swapPinnedSpaces(layout: layout)
         case .unpin:
-            return unpinSpace(layout: layout, extensionID: draggedExtensionID)
+            unpinSpace(layout: layout, extensionID: draggedExtensionID)
         case .lockedAda, .sameSlot, .slotsFull:
-            return nil
+            nil
         }
     }
 

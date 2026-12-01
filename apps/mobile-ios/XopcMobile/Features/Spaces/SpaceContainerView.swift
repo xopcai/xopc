@@ -46,7 +46,23 @@ struct SpaceContainerView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                headerBar
+                SpaceContainerHeader(
+                    title: space.name,
+                    isOffline: isOffline,
+                    pendingMutations: pendingMutations,
+                    isPinnedTabRoot: isPinnedTabRoot,
+                    isPinnedToBottomBar: isPinnedToBottomBar,
+                    onOpenSidebar: onOpenSidebar,
+                    onBack: onBack,
+                    onRefine: { withAnimation { showRefineBar.toggle() } },
+                    onToggleBottomPin: onToggleBottomPin,
+                    onEditBottomTabs: onEditBottomTabs,
+                    onRefresh: {
+                        reloadToken += 1
+                        Task { _ = await bridge?.flushPendingMutations() }
+                    },
+                    onOpenHub: onOpenHub
+                )
                 statusStrip
                 contentBody
             }
@@ -68,8 +84,8 @@ struct SpaceContainerView: View {
                 VStack {
                     HStack(spacing: 10) {
                         Image(systemName: toastNotification.type == "error"
-                              ? "exclamationmark.circle.fill"
-                              : (toastNotification.type == "success" ? "checkmark.circle.fill" : "info.circle.fill"))
+                            ? "exclamationmark.circle.fill"
+                            : (toastNotification.type == "success" ? "checkmark.circle.fill" : "info.circle.fill"))
                             .foregroundStyle(toastNotification.type == "error" ? .red : mobileTheme.action)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(toastNotification.title)
@@ -88,7 +104,6 @@ struct SpaceContainerView: View {
                     .padding(.vertical, 10)
                     .background(mobileTheme.panel)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                     .padding(.horizontal, 16)
                     .padding(.top, 56)
                     Spacer()
@@ -104,7 +119,7 @@ struct SpaceContainerView: View {
             Task { await completeImagePick(item: item) }
         }
         .onChange(of: showPhotoPicker) { _, presented in
-            if !presented && selectedPhotoItem == nil {
+            if !presented, selectedPhotoItem == nil {
                 finishPendingImagePick(nil)
             }
         }
@@ -160,91 +175,6 @@ struct SpaceContainerView: View {
                 .presentationDetents([.height(160)])
             }
         }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            if isPinnedTabRoot, let onOpenSidebar {
-                Button(action: onOpenSidebar) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 40, height: 40)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("打开导航")
-            } else if let onBack {
-                Button(action: onBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 40, height: 40)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("返回")
-            }
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(space.name)
-                    .font(.headline)
-                    .foregroundStyle(mobileTheme.foreground)
-                    .lineLimit(1)
-                if isOffline {
-                    Text(pendingMutations > 0 ? "离线模式 · 待同步 \(pendingMutations) 项" : "离线缓存")
-                        .font(.caption2)
-                        .foregroundStyle(mobileTheme.secondary)
-                } else if pendingMutations > 0 {
-                    Text("正在同步 \(pendingMutations) 项…")
-                        .font(.caption2)
-                        .foregroundStyle(mobileTheme.action)
-                }
-            }
-
-            Spacer()
-
-            Button {
-                withAnimation { showRefineBar.toggle() }
-            } label: {
-                Image(systemName: "sparkles")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .frame(width: 38, height: 38)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("微调这个应用")
-
-            Menu {
-                if let onToggleBottomPin {
-                    Button(
-                        isPinnedToBottomBar ? "取消底栏固定" : "固定到底栏",
-                        systemImage: isPinnedToBottomBar ? "pin.slash" : "pin"
-                    ) {
-                        onToggleBottomPin()
-                    }
-                }
-                if let onEditBottomTabs {
-                    Button("编辑底部导航", systemImage: "rectangle.grid.1x2") {
-                        onEditBottomTabs()
-                    }
-                }
-                if onToggleBottomPin != nil || onEditBottomTabs != nil {
-                    Divider()
-                }
-                Button("刷新应用", systemImage: "arrow.clockwise") {
-                    reloadToken += 1
-                    Task { _ = await bridge?.flushPendingMutations() }
-                }
-                Button("管理全部应用", systemImage: "square.stack") {
-                    onOpenHub()
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.body)
-                    .foregroundStyle(mobileTheme.secondary)
-                    .frame(width: 38, height: 38)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(mobileTheme.panel)
     }
 
     @ViewBuilder

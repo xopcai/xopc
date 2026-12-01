@@ -54,7 +54,9 @@ extension DeviceEndpointHost {
         }
         try await send("tool.received", ["invocationId": id])
         do {
-            let value = try await MobileAppToolBridge.shared.execute(toolName: toolName, arguments: arguments)
+            let argumentsJSON = try Self.json(arguments)
+            let result = try await MobileAppToolBridge.shared.executeJSON(toolName: toolName, argumentsJSON: argumentsJSON)
+            let value = try JSONSerialization.jsonObject(with: result)
             try Task.checkCancellation()
             guard deadline > Double(Self.now()) else {
                 try await fail("TOOL_TIMEOUT"); return

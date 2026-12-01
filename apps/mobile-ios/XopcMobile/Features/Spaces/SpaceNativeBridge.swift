@@ -44,7 +44,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
     var onPickImage: ((String, @escaping @MainActor (SpacePickedImage?) -> Void) -> Void)?
     var onRuntimeError: ((String) -> Void)?
 
-    private let recordsStore: SpaceOfflineRecordsStore
+    let recordsStore: SpaceOfflineRecordsStore
     private var cachedGrant: SpaceUiGrantDTO?
 
     init(
@@ -161,7 +161,9 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
             "data": records.map { $0.dictionaryRepresentation() }
         ])
     }
+}
 
+extension SpaceNativeBridge {
     private func handleRequest(requestId: String, method: String, params: [String: Any]) async {
         switch method {
         case "theme.get", "connectivity.getState", "device.haptics", "ui.share":
@@ -222,12 +224,15 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
                     sendError(requestId: requestId, code: 4002, message: "capability call payload is required")
                     return
                 }
+                let requestBody = try JSONSerialization.data(withJSONObject: [
+                    "manifestDigest": manifestDigest,
+                    "grantRevision": grantRevision,
+                    "call": callObject
+                ])
                 let result = try await client.invokeLocalAppCapability(
                     extensionID: space.extensionId,
                     capabilityID: capabilityID,
-                    manifestDigest: manifestDigest,
-                    grantRevision: grantRevision,
-                    callObject: callObject
+                    body: requestBody
                 )
                 sendSuccess(requestId: requestId, result: result.foundationObject)
             }
@@ -343,7 +348,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
         ]
     }
 
-    private func sendSuccess(requestId: String, result: Any) {
+    func sendSuccess(requestId: String, result: Any) {
         dispatchHostMessage([
             "source": "xopc-host",
             "type": "response",
@@ -352,7 +357,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
         ])
     }
 
-    private func sendError(requestId: String, code: Int, message: String) {
+    func sendError(requestId: String, code: Int, message: String) {
         dispatchHostMessage([
             "source": "xopc-host",
             "type": "response",
@@ -361,7 +366,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
         ])
     }
 
-    private func dispatchHostMessage(_ payload: [String: Any]) {
+    func dispatchHostMessage(_ payload: [String: Any]) {
         guard let webView,
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8)
@@ -398,41 +403,6 @@ extension SpaceNativeBridge {
                 onSharePayload?(combined)
             }
             sendSuccess(requestId: requestId, result: NSNull())
-
-        default:
-            break
-        }
-    }
-
-    private func handleRecordsRequest(requestId: String, method: String, params: [String: Any]) async {
-        switch method {
-        case "records.list":
-            guard let collection = params["collection"] as? String, !collection.isEmpty else {
-                sendError(requestId: requestId, code: 4002, message: "collection is required")
-                return
-            }
-            await handleRecordsList(requestId: requestId, collection: collection)
-
-        case "records.upsert":
-            guard let collection = params["collection"] as? String, !collection.isEmpty else {
-                sendError(requestId: requestId, code: 4002, message: "collection is required")
-                return
-            }
-            let recordId = params["recordId"] as? String
-            let dataObj = params["data"] as? [String: Any] ?? [:]
-            let rawJSON = (try? JSONSerialization.data(withJSONObject: dataObj, options: [.sortedKeys]))
-                .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            await handleRecordsUpsert(requestId: requestId, collection: collection, recordId: recordId, dataJSON: rawJSON)
-
-        case "records.delete":
-            guard let collection = params["collection"] as? String,
-                  let recordId = params["recordId"] as? String,
-                  !collection.isEmpty, !recordId.isEmpty
-            else {
-                sendError(requestId: requestId, code: 4002, message: "collection and recordId are required")
-                return
-            }
-            await handleRecordsDelete(requestId: requestId, collection: collection, recordId: recordId)
 
         default:
             break
@@ -518,103 +488,6 @@ extension SpaceNativeBridge {
 
         default:
             break
-        }
-    }
-
-    private func handleRecordsList(requestId: String, collection: String) async {
-        let client = GatewayClient(configuration: configuration)
-        do {
-            let remote = try await client.fetchSpaceRecords(appOrExtensionID: space.extensionId, collection: collection)
-            await recordsStore.saveServerRecords(scope: accountScope, records: remote.records)
-            markConnectivity(offline: false)
-            let merged = await recordsStore.listRecords(scope: accountScope, extensionID: space.extensionId, collection: collection)
-            sendSuccess(requestId: requestId, result: [
-                "collection": collection,
-                "records": merged.map { $0.dictionaryRepresentation() },
-                "cursorMs": remote.cursorMs,
-                "offline": false
-            ])
-        } catch {
-            markConnectivity(offline: true)
-            let cached = await recordsStore.listRecords(scope: accountScope, extensionID: space.extensionId, collection: collection)
-            sendSuccess(requestId: requestId, result: [
-                "collection": collection,
-                "records": cached.map { $0.dictionaryRepresentation() },
-                "cursorMs": Int64(Date().timeIntervalSince1970 * 1000),
-                "offline": true
-            ])
-        }
-    }
-
-    private func handleRecordsUpsert(requestId: String, collection: String, recordId: String?, dataJSON: String) async {
-        let optimistic = await recordsStore.enqueueUpsert(
-            scope: accountScope,
-            extensionID: space.extensionId,
-            collection: collection,
-            recordID: recordId,
-            dataJSON: dataJSON
-        )
-        let syncedNow = await flushPendingMutations()
-        sendSuccess(requestId: requestId, result: [
-            "record": optimistic.dictionaryRepresentation(),
-            "deduplicated": false,
-            "queuedOffline": !syncedNow
-        ])
-    }
-
-    private func handleRecordsDelete(requestId: String, collection: String, recordId: String) async {
-        let deleted = await recordsStore.enqueueDelete(
-            scope: accountScope,
-            extensionID: space.extensionId,
-            collection: collection,
-            recordID: recordId
-        )
-        let syncedNow = await flushPendingMutations()
-        sendSuccess(requestId: requestId, result: [
-            "record": (deleted?.dictionaryRepresentation() as Any?) ?? NSNull(),
-            "deduplicated": false,
-            "queuedOffline": !syncedNow
-        ])
-    }
-
-    @discardableResult
-    func flushPendingMutations() async -> Bool {
-        let pending = await recordsStore.pendingMutations(scope: accountScope, extensionID: space.extensionId)
-        guard !pending.isEmpty else {
-            onConnectivityChanged?(isOffline, 0)
-            return true
-        }
-        let client = GatewayClient(configuration: configuration)
-        do {
-            let response = try await client.syncSpaceRecordMutations(
-                appOrExtensionID: space.extensionId,
-                mutations: pending
-            )
-            await recordsStore.applySyncResponse(scope: accountScope, extensionID: space.extensionId, response: response)
-            markConnectivity(offline: false)
-            let remaining = await recordsStore.pendingMutationCount(scope: accountScope, extensionID: space.extensionId)
-            onConnectivityChanged?(false, remaining)
-            return true
-        } catch {
-            markConnectivity(offline: true)
-            onConnectivityChanged?(true, pending.count)
-            return false
-        }
-    }
-
-    private func markConnectivity(offline: Bool) {
-        guard isOffline != offline else { return }
-        isOffline = offline
-        Task { [weak self] in
-            guard let self else { return }
-            let pending = await recordsStore.pendingMutationCount(scope: accountScope, extensionID: space.extensionId)
-            onConnectivityChanged?(offline, pending)
-            dispatchHostMessage([
-                "source": "xopc-host",
-                "type": "event",
-                "event": "connectivity.changed",
-                "data": ["state": offline ? "offline" : "online", "pendingMutations": pending]
-            ])
         }
     }
 }

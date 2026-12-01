@@ -900,39 +900,45 @@ struct AppRootView: View {
                     language: language
                 )
             },
-            openUI: { target, tab, spaceId in
-                setSidebar(false)
-                switch target {
-                case "bottom_tab_editor":
-                    tabEditorRequest = BottomTabEditorRequest()
-                    return true
-                case "spaces_hub":
-                    appState.openSidebarDestination(.spacesHub)
-                    return true
-                case "settings":
-                    appState.openSidebarDestination(.settings)
-                    return true
-                case "search":
-                    appState.openSidebarDestination(.conversationSearch)
-                    return true
-                case "space":
-                    guard let spaceId, !spaceId.isEmpty else { return false }
-                    appState.openSpace(extensionID: spaceId)
-                    return true
-                case "tab":
-                    guard let tab, let resolved = Self.mobileTab(fromWireName: tab) else { return false }
-                    appState.switchTab(resolved)
-                    return true
-                default:
-                    return false
-                }
-            },
+            openUI: openMobileAppTarget,
             setAppearance: { nextAppearance, nextPreset in
-                if let nextAppearance { appearance = nextAppearance }
-                if let nextPreset { colorPreset = nextPreset }
+                if let nextAppearance {
+                    appearance = nextAppearance
+                }
+                if let nextPreset {
+                    colorPreset = nextPreset
+                }
                 return (appearance, colorPreset)
             }
         ))
+    }
+
+    private func openMobileAppTarget(_ target: String, _ tab: String?, _ spaceId: String?) -> Bool {
+        setSidebar(false)
+        switch target {
+        case "bottom_tab_editor":
+            tabEditorRequest = BottomTabEditorRequest()
+            return true
+        case "spaces_hub":
+            appState.openSidebarDestination(.spacesHub)
+            return true
+        case "settings":
+            appState.openSidebarDestination(.settings)
+            return true
+        case "search":
+            appState.openSidebarDestination(.conversationSearch)
+            return true
+        case "space":
+            guard let spaceId, !spaceId.isEmpty else { return false }
+            appState.openSpace(extensionID: spaceId)
+            return true
+        case "tab":
+            guard let tab, let resolved = Self.mobileTab(fromWireName: tab) else { return false }
+            appState.switchTab(resolved)
+            return true
+        default:
+            return false
+        }
     }
 
     private static func wireTabName(_ tab: MobileTab) -> String {
