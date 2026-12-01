@@ -1,8 +1,6 @@
 import { activeExternalTurnReplacements, updateExternalTurnReplacement } from '../storage/sqlite/session-turn-replace-repository.js';
 import type { AgentService } from '../agent/service.js';
 import { abortExternalTurn } from '../agent/external/index.js';
-import { cancelPhoneAssistance } from '../phone/assistance.js';
-import { getPhoneRuntime } from '../phone/runtime.js';
 import { isPersonalConversation } from '../personal-agent/repository.js';
 import { abortEmbeddedRun } from '../agent/embedded/runs.js';
 import type { SessionIndex } from '../session/index.js';
@@ -44,8 +42,6 @@ export async function performSessionReset(
 
   try {
     await deps.cancelConfigurationSetups(key);
-    cancelPhoneAssistance(key);
-    await getPhoneRuntime().stop(key, 'close');
   }
   catch (err) {
     log.warn({ err, conversationId: key, phase: 'setup_release' }, 'Configuration test release is unconfirmed');

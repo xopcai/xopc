@@ -93,8 +93,8 @@ export function CapabilitiesSettingsPanel({ inlineUse, inlineView = 'settings', 
   if (capability !== 'models') return <Navigate to="/settings/capabilities/models" replace />;
   return <SettingsPageFrame>
     <SettingsPageHeader title={zh ? '模型与能力' : 'Models and capabilities'} subtitle={zh ? '按用途选择模型，点击服务商名称管理连接。' : 'Choose models by purpose. Select a provider name to manage its connection.'} actions={<div className="flex items-center gap-2"><a href={docsGuidePageUrl(language, 'configuration')} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg px-2 text-xs text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{c.docsLink}</a></div>} />
-    {returnTo ? <Link to={returnTo} className="text-sm text-accent-fg hover:underline">{returnTo === '/settings/phone-use' ? (zh ? '返回手机控制并测试模型' : 'Return to phone control and test the model') : (zh ? '返回原来的工作' : 'Return to your work')}</Link> : null}
-    {returnTo ? <p className="text-sm text-fg-muted">{returnTo === '/settings/phone-use' ? (zh ? '正在为手机控制连接模型服务；此处保存服务设置后，还需返回选择并测试手机模型。' : 'Connect a model service for phone control, then return to select and test the phone model.') : (zh ? '正在为原来的工作配置模型。服务保存、模型选择和实际运行验证分别生效。' : 'Configure models for your work. Saving a service, choosing a model and verifying a run are separate steps.')}</p> : null}
+    {returnTo ? <Link to={returnTo} className="text-sm text-accent-fg hover:underline">{zh ? '返回原来的工作' : 'Return to your work'}</Link> : null}
+    {returnTo ? <p className="text-sm text-fg-muted">{zh ? '正在为原来的工作配置模型。服务保存、模型选择和实际运行验证分别生效。' : 'Configure models for your work. Saving a service, choosing a model and verifying a run are separate steps.'}</p> : null}
     <ModelSectionNavigation zh={zh}>
       <ModelUsesList data={providerData} zh={zh} videoRow={<VideoModelSettingsPanel zh={zh} disabled={settingsPending}
         onManage={providerId => setManageTarget({ providerId, isCustom: false })} />}

@@ -362,19 +362,6 @@ export function isDeviceAccessSessionActive(deviceId: string, sessionId: string,
     .get(deviceId, sessionId, now));
 }
 
-/** Changes only phone permissions, preserving all other grants. */
-export function setDevicePhoneAccess(deviceId: string, access: 'none' | 'view' | 'control'): DeviceRecord | undefined {
-  return runSqliteWriteTransaction(db => {
-    const device = getDevice(deviceId);
-    if (!device || device.revokedAt !== undefined || !isMobileDevicePlatform(device.platform)) return undefined;
-    const scopes: GatewayScope[] = device.scopes.filter(scope => scope !== 'phone.view' && scope !== 'phone.control');
-    if (access !== 'none') scopes.push('phone.view');
-    if (access === 'control') scopes.push('phone.control');
-    db.prepare('UPDATE devices SET scopes_json = ? WHERE device_id = ?').run(JSON.stringify(scopes), deviceId);
-    return getDevice(deviceId);
-  });
-}
-
 export function getDesktopStateObservation(deviceId: string): { deviceId: string; stateEnabled: boolean; revision: number } | undefined {
   const device = getDevice(deviceId);
   if (!device || device.revokedAt !== undefined || device.platform !== 'desktop') return;

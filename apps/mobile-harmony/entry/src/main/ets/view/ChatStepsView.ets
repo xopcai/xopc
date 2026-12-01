@@ -12,7 +12,6 @@ import {
 function liveStatusResource(key: string): Resource {
   switch (key) {
     case 'personal_ambient_computer': return $r('app.string.personal_ambient_computer');
-    case 'personal_ambient_phone': return $r('app.string.personal_ambient_phone');
     case 'personal_ambient_browser': return $r('app.string.personal_ambient_browser');
     case 'personal_ambient_image': return $r('app.string.personal_ambient_image');
     case 'personal_ambient_music': return $r('app.string.personal_ambient_music');
@@ -26,7 +25,6 @@ function liveStatusResource(key: string): Resource {
     case 'personal_ambient_working': return $r('app.string.personal_ambient_working');
     case 'agent_live_preparing_tools': return $r('app.string.agent_live_preparing_tools');
     case 'agent_live_computer': return $r('app.string.agent_live_computer');
-    case 'agent_live_phone': return $r('app.string.agent_live_phone');
     case 'agent_live_browser': return $r('app.string.agent_live_browser');
     case 'agent_live_image': return $r('app.string.agent_live_image');
     case 'agent_live_music': return $r('app.string.agent_live_music');

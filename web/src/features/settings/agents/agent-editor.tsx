@@ -1,4 +1,3 @@
-import { PhoneModelOverride } from '../phone/phone-model-picker';
 import {
   AlertTriangle,
   MessageSquarePlus,
@@ -669,11 +668,6 @@ export function AgentEditor({
                 description={zh ? '围绕主工作、前台快响应、后台省流巡检三层核心角色分配模型；专项意图按需在高级选项中覆盖。' : 'Assign models across three core tiers—primary work, fast foreground, and low-cost background—with optional specialist overrides below.'}
                 action={draft.models ? <Button variant="ghost" onClick={() => setDraft({ ...draft, models: undefined })}><RotateCcw className="size-4" />{zh ? '全部继承' : 'Inherit all'}</Button> : undefined}
               />
-              <PhoneModelOverride zh={zh} value={draft.models?.phoneUse} inherited={agent.effective.models.phoneUse} onChange={phoneUse => {
-                const models = { ...(draft.models ?? {}) };
-                if (phoneUse === undefined) delete models.phoneUse; else models.phoneUse = phoneUse;
-                setDraft({ ...draft, models: Object.keys(models).length ? models : undefined });
-              }} />
               <div>
                 <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-fg-subtle">{zh ? '核心三层角色' : 'Core model tiers'}</h4>
                 <div className="space-y-3">

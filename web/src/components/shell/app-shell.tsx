@@ -1,7 +1,6 @@
 import { ExternalIntakeHost } from '@/features/chat/external-intake-host';
 import { GlobalScreenshotHost } from '@/features/screenshot/global-screenshot-host';
 import { MobilePrimaryNav } from '@/components/shell/mobile-primary-nav';
-import { GlobalPhoneWorkspace } from '@/features/phone/global-phone-workspace';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
@@ -246,7 +245,6 @@ function AppShellContent() {
       <ExtensionNavigateListener />
       <GlobalCommandPaletteHost />
       <GlobalQuickCaptureHost />
-      <GlobalPhoneWorkspace conversationId={workspaceScope === parentConversationId ? parentConversationId : null} />
       <GlobalDiscussionCaptureHost />
       <Suspense fallback={null}>
         <CapabilitySettingsSheet />

@@ -16,7 +16,6 @@ const DOMAIN_VALUES = new Set<SelfConfigDomain>([
   'web_search',
   'channels',
   'browser',
-  'phone',
   'computer',
   'profile',
   'appearance',

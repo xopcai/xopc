@@ -334,9 +334,6 @@ export function getPersonalAmbientActivityStatus(
   if (id === 'computer_use') {
     return { emoji: '💻', label: zh ? '正在操作电脑…' : 'Working on your computer…' };
   }
-  if (id === 'phone_use') {
-    return { emoji: '📱', label: zh ? '正在操作手机…' : 'Working on your phone…' };
-  }
   if (id === 'browser_use') {
     return { emoji: '🌐', label: zh ? '正在浏览网页…' : 'Browsing the web…' };
   }

@@ -103,7 +103,6 @@ export function formatChannelAmbientToolStatus(toolName: string, _args?: unknown
     return null;
   }
   if (id === 'computer_use') return 'Working on your computer…';
-  if (id === 'phone_use') return 'Working on your phone…';
   if (id === 'browser_use') return 'Browsing the web…';
   if (id === 'image_generate') return 'Creating an image…';
   if (id === 'delegate_task' || id === 'personal_task') return 'Setting up the task…';

@@ -6,8 +6,6 @@ import { xopcConfirmDialog, xopcHandoffDialog, xopcSheetOptions, xopcToast } fro
 import { xopcWithMotion } from '../common/motionTokens';
 import { SEGMENTED_PAGE_TAP_SLOP_VP, XopcSegmentedTabs } from './SegmentedTabs';
 import { XopcTaskChatHeader } from './TaskChatHeader';
-import { XopcPhoneViewModel } from '../viewmodel/phoneViewModel';
-import { XopcPhoneView } from './PhoneView';
 import { XopcChatRenderKeys } from '../common/chatRenderKeys';
 import type { XopcAgentReaction } from '../model/chat';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
@@ -116,8 +114,6 @@ interface XopcGeneratedMediaReply {
 
 @ComponentV2
 export struct XopcChatView {
-  @Local phone: XopcPhoneViewModel = new XopcPhoneViewModel();
-  @Local phonePage: number = 0;
   @Local generatedMedia: XopcGeneratedMediaViewModel = new XopcGeneratedMediaViewModel();
   @Local generatedVideo?: XopcGeneratedMediaCard;
   @Local generatedVideoOpen: boolean = false;
@@ -254,7 +250,7 @@ export struct XopcChatView {
     return composerExpanded(this.draft, this.attachments.length, this.refs.length, !!this.palette.range);
   }
   @Computed get nextTurnEligible(): boolean {
-    return this.activePage && this.layout.foreground && this.phonePage === 0 && !this.panelOpen && !this.sheetOpen
+    return this.activePage && this.layout.foreground && !this.panelOpen && !this.sheetOpen
       && !this.restoringDraft && !this.chat.loading && !this.chat.cachedHistory && !this.chat.localDraft
       && this.chat.connection === 'connected' && !this.chat.sending && !this.chat.runId && !!this.chat.transcriptId
       && this.draft.length === 0 && !this.draftComposing && !this.attachments.length && !this.refs.length
@@ -965,13 +961,12 @@ export struct XopcChatView {
       this.onMessageChange();
     }
   }
-  @Monitor('phonePage', 'searchOpen', 'generatedVideoOpen', 'activePage')
+  @Monitor('searchOpen', 'generatedVideoOpen', 'activePage')
   onOverlayStateChange(): void {
-    this.onOverlayActiveChange(this.activePage && (this.phonePage === 1 || this.searchOpen || this.generatedVideoOpen));
+    this.onOverlayActiveChange(this.activePage && (this.searchOpen || this.generatedVideoOpen));
   }
   private dismissOverlay(): boolean {
     if (this.selectingMessageId) { this.selectingMessageId = ''; return true; }
-    if (this.phonePage === 1) { this.phonePage = 0; return true; }
     if (this.searchOpen) { this.closeMessageSearch(); return true; }
     if (this.panelOpen) { this.setPanel(false); return true; }
     return false;
@@ -1052,7 +1047,7 @@ export struct XopcChatView {
   }
 
   @Monitor('personalConversation', 'chat.selectedId', 'chat.transcriptId', 'chat.loading', 'chat.cachedHistory', 'chat.error',
-    'chat.historyLastSeq', 'activePage', 'searchOpen', 'phonePage')
+    'chat.historyLastSeq', 'activePage', 'searchOpen')
   onPersonalReadViewChange(): void {
     this.onPersonalReadTargetChange(this.personalReadTarget());
     this.onSessionReadTargetChange(this.sessionReadTarget());
@@ -1060,13 +1055,13 @@ export struct XopcChatView {
 
   private personalReadTarget(): XopcPersonalReadTarget | undefined {
     if (!this.activePage || !this.personalConversation || this.chat.loading || this.chat.cachedHistory ||
-      !!this.chat.error || this.phonePage !== 0 || this.searchOpen || !this.chat.transcriptId) return undefined;
+      !!this.chat.error || this.searchOpen || !this.chat.transcriptId) return undefined;
     return { conversationId: this.chat.selectedId, transcriptId: this.chat.transcriptId, lastSeq: this.chat.historyLastSeq };
   }
 
   private sessionReadTarget(): XopcPersonalReadTarget | undefined {
     if (!this.activePage || this.personalConversation || !this.chat.selectedId || this.chat.loading || this.chat.cachedHistory ||
-      !!this.chat.error || this.phonePage !== 0 || this.searchOpen || !this.chat.transcriptId) return undefined;
+      !!this.chat.error || this.searchOpen || !this.chat.transcriptId) return undefined;
     return { conversationId: this.chat.selectedId, transcriptId: this.chat.transcriptId, lastSeq: this.chat.historyLastSeq };
   }
 
@@ -1087,17 +1082,17 @@ export struct XopcChatView {
     }
   }
   @Monitor('chat.selectedId', 'chat.transcriptId', 'chat.runId', 'chat.cachedHistory', 'chat.musicJobsRevision',
-    'activePage', 'layout.foreground', 'phonePage')
+    'activePage', 'layout.foreground')
   onGeneratedMediaScopeChange(): void {
     const id = this.chat.selectedId;
     const profile = gatewaySession.currentProfile();
     const scope = profile?.gatewayId && profile.deviceId && id && this.chat.transcriptId
       ? JSON.stringify([profile.gatewayId, profile.deviceId, id, this.chat.transcriptId]) : '';
-    if (!this.activePage || !this.layout.foreground || this.phonePage !== 0 || this.generatedPlaybackScope !== scope) {
+    if (!this.activePage || !this.layout.foreground || this.generatedPlaybackScope !== scope) {
       this.generatedVideoOpen = false;
     }
     this.generatedPlaybackScope = scope;
-    this.generatedMedia.observe(id, scope, this.chat.transcriptId ?? '', this.activePage && this.phonePage === 0
+    this.generatedMedia.observe(id, scope, this.chat.transcriptId ?? '', this.activePage
       && this.layout.foreground && !this.chat.cachedHistory, !!this.chat.runId);
   }
   @Monitor('chat.loading', 'chat.agentId')
@@ -1169,7 +1164,7 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.phone.dispose(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
 
   private canHandoffConversation(): boolean {
     if (this.personalConversation || this.automationSetup || !!this.taskId) return false;
@@ -1625,7 +1620,7 @@ export struct XopcChatView {
       this.dismissComposer();
       const scope = this.generatedPlaybackScope;
       void this.generatedMusic.pause().then((): void => {
-        if (this.visible && this.layout.foreground && this.phonePage === 0 && scope === this.generatedPlaybackScope) {
+        if (this.visible && this.layout.foreground && scope === this.generatedPlaybackScope) {
           this.generatedVideo = card;
           this.generatedVideoOpen = true;
         }
@@ -1633,11 +1628,11 @@ export struct XopcChatView {
     }
   }
 
-  @Monitor('generatedMusic.track', 'generatedMusic.player.state', 'chat.selectedId', 'activePage', 'phonePage',
+  @Monitor('generatedMusic.track', 'generatedMusic.player.state', 'chat.selectedId', 'activePage',
     'bottomRegionHeight', 'overlayHeaderHeight')
   updateMusicPin(): void {
     const track = this.generatedMusic.track;
-    if (!track || !this.activePage || this.phonePage !== 0 || track.conversationId !== this.chat.selectedId
+    if (!track || !this.activePage || track.conversationId !== this.chat.selectedId
       || this.generatedMusic.player.state !== 'playing') {
       this.pinPlayingMusic = false;
       return;
@@ -2404,7 +2399,7 @@ export struct XopcChatView {
 
   private judgeSidebarPan(event: PanGestureEvent, recognizers: GestureRecognizer[]): GestureJudgeResult {
     const finger = event.fingerInfos?.[0] ?? event.fingerList[0];
-    if (!finger || event.source !== SourceType.TouchScreen || !this.sidebarSwipeEnabled || !this.activePage || this.phonePage !== 0
+    if (!finger || event.source !== SourceType.TouchScreen || !this.sidebarSwipeEnabled || !this.activePage
       || this.panelOpen || this.voiceHeld
       || !canStartChatSidebarPan(finger.globalX - event.offsetX, this.sidebarSwipeWidth, event.offsetX, event.offsetY)) {
       return GestureJudgeResult.REJECT;
@@ -2440,31 +2435,10 @@ export struct XopcChatView {
     });
   }
 
-  @Monitor('chat.selectedId', 'chat.connection', 'activePage', 'layout.foreground', 'phonePage')
-  syncPhoneWorkspace(): void {
-    this.phone.bind(this.chat.selectedId, this.activePage && this.layout.foreground, this.phonePage === 1);
-    if (this.phonePage === 1) this.dismissComposer();
-  }
-  @Monitor('phone.summary')
-  onPhoneAvailability(): void { if (this.phone.summary && !this.phone.summary.available) this.phonePage = 0; }
-
   build() {
-    Swiper() {
+    Column() {
       this.chatWorkspace()
-      if (this.phone.summary?.available || this.phonePage === 1) {
-        Column() {
-          Column() {
-            XopcPhoneView({ phone: this.phone, onReturn: (): void => { this.phonePage = 0; } })
-          }.width('100%').layoutWeight(1)
-          if (this.phonePage === 1 && this.generatedMusic.track) {
-            XopcMusicMiniPlayer()
-          }
-        }.width('100%').height('100%').padding({ top: this.chatTopInset + 8 })
-      }
-    }.index(this.phonePage).loop(false).indicator(false).cachedCount(1)
-      .disableSwipe(!this.phone.summary?.available || this.phone.state?.ownControl === true || this.phone.busy)
-      .onChange((index: number): void => { this.phonePage = index; })
-      .width('100%').height(LayoutPolicy.matchParent)
+    }.width('100%').height(LayoutPolicy.matchParent)
   }
 
   @Builder
@@ -2477,7 +2451,7 @@ export struct XopcChatView {
   }
 
   @Computed get showReadAloudPlayback(): boolean {
-    return this.activePage && this.phonePage === 0 && this.reader.owner === this.readAloudOwner &&
+    return this.activePage && this.reader.owner === this.readAloudOwner &&
       this.reader.state !== 'idle';
   }
 
@@ -2576,15 +2550,6 @@ export struct XopcChatView {
   @Builder
   conversationActions() {
     Row({ space: 3 }) {
-      if (this.phone.summary?.available) {
-        Button({ type: ButtonType.Circle }) {
-          Stack({ alignContent: Alignment.TopEnd }) {
-            SymbolGlyph($r('sys.symbol.phone_1')).fontSize(21).fontColor([this.colors.foreground])
-            if (this.phone.needsAttention) { Circle().width(7).height(7).fill(this.colors.attentionForeground) }
-          }
-        }.id('chat-header-phone').width(44).height(44).padding(0).backgroundColor(this.colors.panel)
-          .accessibilityText($r('app.string.phone_open')).onClick((): void => { this.dismissComposer(); this.phonePage = 1; })
-      }
       if (this.personalConversation) {
         this.voiceCallButton()
       }
@@ -2953,7 +2918,7 @@ export struct XopcChatView {
           }.width('100%').padding({ left: 12, right: 12, top: 3 }).hitTestBehavior(HitTestMode.None)
           Button({ type: ButtonType.Circle }) {
             XopcPersonalAgentAvatar({ extent: 62,
-              activePage: this.activePage && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen,
+              activePage: this.activePage && !this.searchOpen && !this.sheetOpen,
               moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
               agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
               revision: this.personalAgent?.revision ?? 0 })
@@ -2962,7 +2927,7 @@ export struct XopcChatView {
             .onClick((): void => { this.openPersonalOverview(); })
         }.width('100%').height(64).hitTestBehavior(HitTestMode.None)
         XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
-          activePage: this.activePage && this.layout.foreground && this.phonePage === 0 && !this.searchOpen && !this.sheetOpen
+          activePage: this.activePage && this.layout.foreground && !this.searchOpen && !this.sheetOpen
             && !this.chat.cachedHistory && !this.hasConnectionIssue(),
           reduceMotion: this.layout.reduceMotion, runId: this.chat.runId ?? '', refreshRevision: this.chat.auxiliaryRevision,
           promptId: this.prompt.prompt?.conversationId === this.chat.selectedId ? this.prompt.prompt?.id ?? '' : '',

@@ -2,8 +2,6 @@
 
 - Browser / Chrome / browser extension / 浏览器 / 浏览器控制: read browser/overview.md.
   Use `xopc_use({ mode: "setup", command: "inspect|start", args: { scene: "browser" } })` (or `mode: "browser_setup"`).
-- Phone / Android / HarmonyOS / 鸿蒙 / USB / ADB / 云手机 / 手机控制: read phone/overview.md.
-  Use `xopc_use({ mode: "setup", command: "inspect|start", args: { scene: "phone" } })` (or `mode: "phone_setup"`).
 - Models / Providers / Image generation / Vision / 模型与密钥:
   Inspect with `xopc_use({ mode: "settings", command: "inspect", args: { domain: "models" } })`.
   For global default models (Tier 2), use `settings patch { target: "defaults.models", patch, confirm: true }`.

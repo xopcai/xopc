@@ -639,16 +639,6 @@ class GatewayViewModel internal constructor(application: Application, private va
   val modelSettingsAccess = ai.xopc.mobile.gateway.ModelSettingsAccess(session)
   val spaceLibraryAccess = ai.xopc.mobile.gateway.SpaceLibraryAccess(session)
   val spacesAccess = ai.xopc.mobile.gateway.SpacesAccess(session)
-  private var phoneRepositoryGateway: String? = null
-  private var cachedPhoneRepository: ai.xopc.mobile.gateway.PhoneRepository? = null
-  val phoneRepository: ai.xopc.mobile.gateway.PhoneRepository
-    get() {
-      val id = session.currentProfile()?.gatewayId
-      if (cachedPhoneRepository == null || phoneRepositoryGateway != id) {
-        phoneRepositoryGateway = id; cachedPhoneRepository = ai.xopc.mobile.gateway.PhoneRepository(session)
-      }
-      return checkNotNull(cachedPhoneRepository)
-    }
   private val conversations = ConversationRepository(session, application)
   private val clarificationRepository = ClarificationRepository(session)
   private var clarificationJob: Job? = null

@@ -36,7 +36,7 @@ export const ROOT_HELP_COMMANDS: RootHelpCommand[] = [
   { name: 'project', description: 'Manage long-running projects' },
   { name: 'doctor [options]', description: 'Check xopc installation health and diagnose common issues' },
   { name: 'support', description: 'Create a redacted diagnostic report for an xopc problem' },
-  { name: 'runtime', description: 'Manage agent runtimes and phone dependencies' },
+  { name: 'runtime', description: 'Manage agent runtimes' },
   { name: 'device-host [options]', description: 'Publish explicitly installed device-local MCP capabilities to a Gateway' },
   { name: 'sandbox-host [options]', description: 'Connect an isolated stateless sandbox workspace daemon to a Gateway' },
   { name: 'mcp', description: 'Manage native pi MCP servers and expose Gateway capabilities' },

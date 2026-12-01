@@ -50,7 +50,6 @@ export interface AgentServiceConfig {
   canConfigureEndpoint?: (endpointId: string) => boolean;
   /** Gateway: direct verified outbound delivery for proactive cross-channel sends. */
   deliverOutbound?: (msg: OutboundMessage) => Promise<void>;
-  getPhoneSetupService?: () => import('../phone/setup/service.js').PhoneSetupService | undefined;
   getBrowserSetupService?: () => import('../browser/setup/service.js').BrowserSetupService | undefined;
   getMcpSetupService?: () => import('./mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../self-config/service.js').SelfConfigService | undefined;
