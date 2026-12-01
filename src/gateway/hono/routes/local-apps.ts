@@ -111,11 +111,14 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
 
   app.post('/api/local-apps', async (c) => {
     const body = await c.req.json<Record<string, unknown>>();
-    if (typeof body.name !== 'string' || typeof body.idea !== 'string') {
-      return c.json({ error: 'name and idea are required' }, 400);
+    if (typeof body.idea !== 'string' || !body.idea.trim()) {
+      return c.json({ error: 'idea is required' }, 400);
+    }
+    if (body.name !== undefined && typeof body.name !== 'string') {
+      return c.json({ error: 'name must be a string' }, 400);
     }
     const appDetail = deps.service.localApps.create({
-      name: body.name,
+      name: typeof body.name === 'string' && body.name.trim() ? body.name.trim() : undefined,
       idea: body.idea,
       description: typeof body.description === 'string' ? body.description : undefined,
     });

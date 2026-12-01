@@ -5,9 +5,14 @@ import { ResourceUnavailable } from '@/components/ui/resource-unavailable';
  * Mounted at /extensions/:extensionId (or /extensions/:extensionId/:pageId for multi-page extensions).
  */
 
+import { Sparkles } from 'lucide-react';
 import { useLayoutEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
+import useSWR from 'swr';
 
+import { Button } from '@/components/ui/button';
+import { listLocalApps } from '@/features/local-apps/api';
+import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
 import { ExtensionIframeHost } from './extension-iframe-host';
@@ -16,9 +21,16 @@ import { extensionShellUiReachable } from './extension-ui-guards';
 
 export function ExtensionPage() {
   const { extensionId, pageId } = useParams<{ extensionId: string; pageId?: string }>();
+  const zh = useLocaleStore((s) => s.language) === 'zh';
   const extensions = useExtensions();
   const setPageHeader = usePageHeaderStore((s) => s.setPageHeader);
   const clearPageHeader = usePageHeaderStore((s) => s.clearPageHeader);
+
+  const isLocalApp = Boolean(extensionId?.startsWith('local-'));
+  const { data: localApps } = useSWR(isLocalApp ? 'local-apps-list' : null, listLocalApps);
+  const matchingLocalApp = isLocalApp
+    ? localApps?.find((item) => item.extensionId === extensionId)
+    : undefined;
 
   const extension = extensionId
     ? extensions.find((ext) => ext.id === extensionId && extensionShellUiReachable(ext))
@@ -49,10 +61,17 @@ export function ExtensionPage() {
           </h1>
         </div>
       ),
-      end: null,
+      end: matchingLocalApp ? (
+        <Button asChild variant="ghost" className="h-9 px-3 text-xs">
+          <Link to={`/local-apps/${encodeURIComponent(matchingLocalApp.id)}`}>
+            <Sparkles className="size-3.5 text-accent" />
+            {zh ? '在应用工坊微调' : 'Edit in App Studio'}
+          </Link>
+        </Button>
+      ) : null,
     });
     return () => clearPageHeader();
-  }, [clearPageHeader, extension, extensionId, page, setPageHeader]);
+  }, [clearPageHeader, extension, extensionId, matchingLocalApp, page, setPageHeader, zh]);
 
   if (!extensionId) {
     return <ResourceUnavailable kind="plugin" backTo="/capabilities/extensions" />;

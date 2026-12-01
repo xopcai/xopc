@@ -50,4 +50,27 @@ describe('local app preview channel', () => {
     const current = ports[1].onmessage!; cleanup(); current({ data: { type: 'ready' } });
     expect(receive).not.toHaveBeenCalled();
   });
+
+  it('exposes onPortReady so App Studio can toggle inspect_mode on the active preview port', () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal('MessageChannel', class {
+      port1 = { close() {}, start() {}, onmessage: null, postMessage(msg: unknown) { sent.push(msg); } };
+      port2 = {};
+    });
+    const iframe = document.createElement('iframe');
+    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage() {} } });
+
+    let postToFrame: ((message: unknown) => void) | undefined;
+    const cleanup = attachLocalAppPreviewChannel(iframe, vi.fn(), {
+      runId: 'run-1',
+      beforeRun: async () => {},
+      onError: vi.fn(),
+      onPortReady: (post) => { postToFrame = post; },
+    });
+
+    expect(postToFrame).toBeDefined();
+    postToFrame?.({ type: 'inspect_mode', enabled: true });
+    expect(sent).toContainEqual({ type: 'inspect_mode', enabled: true });
+    cleanup();
+  });
 });
