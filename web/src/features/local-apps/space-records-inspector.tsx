@@ -82,8 +82,8 @@ export function SpaceRecordsInspector({
         <h3 className="text-xs font-semibold text-fg">{zh ? '结构化数据集合' : 'Structured collections'}</h3>
         <p className="mt-1 text-[11px] leading-4 text-fg-muted">
           {zh
-            ? 'HTML Space、Ada 对话与定时自动化共享读写这些记录，并自动离线同步到手机。'
-            : 'Shared live data across the Space UI, Ada chat, automations, and offline mobile sync.'}
+            ? '应用界面、Ada 对话与定时自动化共享读写这些记录，并自动离线同步到手机。'
+            : 'Shared live data across the app UI, Ada chat, automations, and offline mobile sync.'}
         </p>
         <form
           className="mt-2 flex gap-1.5"

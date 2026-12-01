@@ -118,7 +118,7 @@ export struct XopcSpaceContainerView {
     const targetRelease = this.space.activeReleaseId ?? '';
     if (!targetRelease) {
       this.loading = false;
-      this.loadError = '该空间尚未发布可用版本，请先在桌面端或通过对话微调生成。';
+      this.loadError = '该应用尚未发布可用版本，请先在应用工坊发布或通过对话微调生成。';
       return;
     }
 
@@ -153,7 +153,7 @@ export struct XopcSpaceContainerView {
         this.reloadToken++;
       } else {
         this.loading = false;
-        this.loadError = err instanceof Error ? err.message : '空间资源加载失败';
+        this.loadError = err instanceof Error ? err.message : '应用资源加载失败';
       }
     }
     this.pendingCount = recordsHolder.store.pendingMutationCount(scope, this.space.extensionId);
@@ -313,7 +313,7 @@ export struct XopcSpaceContainerView {
         if (this.loading) {
           Column({ space: 10 }) {
             LoadingProgress().width(32).height(32).color(this.colors.accent)
-            Text('正在加载空间…').fontSize(14).fontColor(this.colors.secondary)
+            Text('正在加载应用…').fontSize(14).fontColor(this.colors.secondary)
           }
           .width('100%')
           .layoutWeight(1)
