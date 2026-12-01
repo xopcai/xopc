@@ -13,6 +13,8 @@ const FALLBACK_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
   'conversations',
 ];
 
+const scheduleClock = new Date(0);
+
 interface ClockSample {
   weekday: number;
   minuteOfDay: number;
@@ -30,6 +32,7 @@ function weekdayNumberFromShort(shortName: string): number | undefined {
 }
 
 function weekdayAndMinutes(nowMs: number, timezone?: string): ClockSample {
+  scheduleClock.setTime(nowMs);
   if (timezone && timezone.trim().length > 0) {
     try {
       const formatter = new Intl.DateTimeFormat('en-US', {
@@ -39,7 +42,7 @@ function weekdayAndMinutes(nowMs: number, timezone?: string): ClockSample {
         minute: '2-digit',
         hour12: false,
       });
-      const parts = formatter.formatToParts(new Date(nowMs));
+      const parts = formatter.formatToParts(scheduleClock);
       let weekdayStr = 'Sun';
       let hour = 0;
       let minute = 0;
@@ -48,17 +51,16 @@ function weekdayAndMinutes(nowMs: number, timezone?: string): ClockSample {
         else if (part.type === 'hour') hour = parseInt(part.value, 10) % 24;
         else if (part.type === 'minute') minute = parseInt(part.value, 10);
       }
-      const weekday = weekdayNumberFromShort(weekdayStr) ?? new Date(nowMs).getDay();
+      const weekday = weekdayNumberFromShort(weekdayStr) ?? scheduleClock.getDay();
       const sample: ClockSample = { weekday, minuteOfDay: hour * 60 + minute };
       return sample;
     } catch (_err) {
       // Fallback to local clock when Intl timezone is unavailable.
     }
   }
-  const date = new Date(nowMs);
   const localSample: ClockSample = {
-    weekday: date.getDay(),
-    minuteOfDay: date.getHours() * 60 + date.getMinutes(),
+    weekday: scheduleClock.getDay(),
+    minuteOfDay: scheduleClock.getHours() * 60 + scheduleClock.getMinutes(),
   };
   return localSample;
 }
