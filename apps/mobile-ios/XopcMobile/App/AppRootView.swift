@@ -76,6 +76,9 @@ struct AppRootView: View {
             .mobileSheetPreset(.large)
         }
         .onChange(of: appState.gatewayConfiguration) { music.validateScope(appState.gatewayConfiguration) }
+        .onChange(of: unreadState.spacesSyncRevision) { _, _ in
+            Task { await appState.refreshSpaces() }
+        }
         .modifier(VoiceCallPresentation(call: realtimeVoiceCall, active: !linkedProjectChat))
         .sheet(isPresented: $settingsPresented) {
             GatewayProfilesView(

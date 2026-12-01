@@ -1,6 +1,6 @@
 import { ResourceUnavailable } from '@/components/ui/resource-unavailable';
 import { lazy, Suspense, useEffect } from 'react';
-import { createHashRouter, Link, Navigate, RouterProvider } from 'react-router-dom';
+import { createHashRouter, Link, Navigate, RouterProvider, useLocation, useParams } from 'react-router-dom';
 
 import { AppShell } from '@/components/shell/app-shell';
 import { isComputerUseAvailable } from '@/lib/electron-env';
@@ -129,6 +129,13 @@ function SettingsRouteFallback() {
       </div>
     </div>
   );
+}
+
+function LegacyAppsRedirect() {
+  const { appId } = useParams<{ appId?: string }>();
+  const location = useLocation();
+  const base = appId ? `/apps/${encodeURIComponent(appId)}` : '/apps';
+  return <Navigate to={`${base}${location.search}`} state={location.state} replace />;
 }
 
 function NotFoundRoute() {
@@ -312,13 +319,29 @@ const router = createHashRouter([
         element: <Suspense fallback={<SecondaryRouteFallback />}><ConnectorServicePage /></Suspense>,
       },
       {
-        path: 'spaces',
+        path: 'apps',
         children: [
           {
             index: true,
             element: (
               <Suspense fallback={<SecondaryRouteFallback />}>
                 <LocalAppsPage />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'run/:extensionId',
+            element: (
+              <Suspense fallback={<SecondaryRouteFallback />}>
+                <ExtensionPage />
+              </Suspense>
+            ),
+          },
+          {
+            path: 'run/:extensionId/:pageId',
+            element: (
+              <Suspense fallback={<SecondaryRouteFallback />}>
+                <ExtensionPage />
               </Suspense>
             ),
           },
@@ -333,24 +356,17 @@ const router = createHashRouter([
         ],
       },
       {
+        path: 'spaces',
+        children: [
+          { index: true, element: <LegacyAppsRedirect /> },
+          { path: ':appId', element: <LegacyAppsRedirect /> },
+        ],
+      },
+      {
         path: 'local-apps',
         children: [
-          {
-            index: true,
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <LocalAppsPage />
-              </Suspense>
-            ),
-          },
-          {
-            path: ':appId',
-            element: (
-              <Suspense fallback={<SecondaryRouteFallback />}>
-                <LocalAppWorkbenchPage />
-              </Suspense>
-            ),
-          },
+          { index: true, element: <LegacyAppsRedirect /> },
+          { path: ':appId', element: <LegacyAppsRedirect /> },
         ],
       },
       {

@@ -880,4 +880,43 @@ describe('LocalAppService', () => {
     expect(existsSync(join(paths.root, 'extensions', created.extensionId))).toBe(false);
     expect(events).toEqual(expect.arrayContaining(['local_app.disabled', 'local_app.enabled', 'local_app.uninstalled']));
   });
+
+  it('renames metadata in DB and xopc.extension.json and emits local_app.updated', () => {
+    const created = service.create({ idea: '做一个简洁的每日喝水打卡工具' });
+    const renamed = service.updateMetadata(created.id, {
+      name: '饮水小助手',
+      description: '每天 8 杯水提醒与趋势记录',
+    });
+
+    expect(renamed.name).toBe('饮水小助手');
+    expect(renamed.description).toBe('每天 8 杯水提醒与趋势记录');
+    const manifest = JSON.parse(readFileSync(join(created.workspaceRoot, 'xopc.extension.json'), 'utf8'));
+    expect(manifest.name).toBe('饮水小助手');
+    expect(manifest.description).toBe('每天 8 杯水提醒与趋势记录');
+    expect(manifest.ui?.title).toBe('饮水小助手');
+    expect(events).toContain('local_app.updated');
+  });
+
+  it('deletes unpublished drafts, cleans workspace and layout pins, and blocks deleting installed apps', async () => {
+    const installedApp = service.create({ name: 'Installed Guard', idea: 'Must be uninstalled before deleting' });
+    acceptCurrentDraft(installedApp.id);
+    await service.install(installedApp.id);
+
+    expect(() => service.deleteDraft(installedApp.id)).toThrow('Uninstall the app before deleting its draft');
+
+    const draft = service.create({ name: 'Disposable Draft', idea: 'Draft to delete' });
+    service.layout.patchLayout({
+      desktopPins: [draft.extensionId],
+      mobilePins: [{ slot: 0, extensionId: draft.extensionId, mode: 'fixed' }],
+    });
+    expect(existsSync(draft.workspaceRoot)).toBe(true);
+
+    const result = service.deleteDraft(draft.id);
+    expect(result).toEqual({ deleted: true, appId: draft.id, extensionId: draft.extensionId });
+    expect(service.get(draft.id)).toBeNull();
+    expect(existsSync(draft.workspaceRoot)).toBe(false);
+    expect(service.layout.getLayout().desktopPins).not.toContain(draft.extensionId);
+    expect(service.layout.getLayout().mobilePins).toEqual([]);
+    expect(events).toEqual(expect.arrayContaining(['spaces.layout.updated', 'local_app.deleted']));
+  });
 });

@@ -12,6 +12,6 @@ describe('buildAutomationActionHits', () => {
     expect(createApp).toBeDefined();
     createApp?.run();
     expect(closePalette).toHaveBeenCalledOnce();
-    expect(navigate).toHaveBeenCalledWith('/local-apps/new');
+    expect(navigate).toHaveBeenCalledWith('/apps/new');
   });
 });

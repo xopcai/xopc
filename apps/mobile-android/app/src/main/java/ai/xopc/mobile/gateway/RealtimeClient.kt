@@ -1064,6 +1064,8 @@ internal class RealtimeClient internal constructor(
                         if (conversationId.isNotBlank()) onTaskResult(conversationId)
                       } else if (topic == "sessions" && eventName in unreadAndRunStatusEvents) {
                         // Handled directly by onTopicEventApplied without full list invalidation spam.
+                      } else if (eventName == "spaces.layout.updated" || eventName.startsWith("local_app.")) {
+                        // Handled directly by onTopicEventApplied without invalidating conversation list.
                       } else {
                         onInvalidation(topic)
                       }

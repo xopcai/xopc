@@ -22,7 +22,7 @@ export function buildAutomationActionHits(
       keywords: ['app', 'local app', 'create app', 'tool', 'workshop', 'coder', '应用', '创建应用', '工具', '工坊'],
       run: () => {
         closePalette();
-        navigate('/local-apps/new');
+        navigate('/apps/new');
       },
     },
     {
