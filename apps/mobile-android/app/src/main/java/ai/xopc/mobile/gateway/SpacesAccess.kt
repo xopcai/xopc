@@ -1,0 +1,271 @@
+package ai.xopc.mobile.gateway
+
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import org.json.JSONArray
+import org.json.JSONObject
+
+class SpacesAccess internal constructor(private val gateway: GatewaySession) {
+
+  suspend fun listSpaces(profile: GatewayProfile): List<SpaceSummary> = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps"))
+    val apps = root.optJSONArray("apps") ?: JSONArray()
+    List(apps.length()) { parseSpaceSummary(apps.getJSONObject(it)) }
+  }
+
+  suspend fun createSpace(
+    profile: GatewayProfile,
+    name: String,
+    idea: String,
+    description: String? = null,
+  ): SpaceSummary = scoped(profile) {
+    val body = JSONObject().put("name", name).put("idea", idea)
+    if (!description.isNullOrBlank()) body.put("description", description)
+    val root = JSONObject(gateway.request("/api/local-apps", "POST", body.toString()))
+    parseSpaceSummary(root.getJSONObject("app"))
+  }
+
+  suspend fun fetchLayout(profile: GatewayProfile): SpacesLayout = scoped(profile) {
+    parseLayout(JSONObject(gateway.request("/api/spaces/layout")))
+  }
+
+  suspend fun patchLayout(
+    profile: GatewayProfile,
+    desktopPins: List<String>? = null,
+    mobilePins: List<SpaceMobilePinEntry>? = null,
+    replacedMobileTabs: List<ReplaceableMobileTab>? = null,
+    dynamicSlotIndex: Int? = null,
+    includeDynamicSlot: Boolean = false,
+  ): SpacesLayout = scoped(profile) {
+    val body = JSONObject()
+    desktopPins?.let { pins ->
+      body.put("desktopPins", JSONArray().apply { pins.forEach { put(it) } })
+    }
+    mobilePins?.let { pins ->
+      body.put("mobilePins", JSONArray().apply {
+        pins.forEach { entry ->
+          put(JSONObject().put("slot", entry.slot).put("extensionId", entry.extensionId).put("mode", entry.mode))
+        }
+      })
+    }
+    replacedMobileTabs?.let { tabs ->
+      body.put("replacedMobileTabs", JSONArray().apply { tabs.forEach { put(it.wireKey) } })
+    }
+    if (includeDynamicSlot) {
+      body.put("dynamicSlotIndex", dynamicSlotIndex ?: JSONObject.NULL)
+    }
+    parseLayout(JSONObject(gateway.request("/api/spaces/layout", "PATCH", body.toString())))
+  }
+
+  suspend fun fetchBundle(
+    profile: GatewayProfile,
+    appId: String,
+    releaseId: String,
+  ): SpaceBundleManifest = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/bundle/${encode(releaseId)}"))
+    val filesArr = root.getJSONArray("files")
+    val files = List(filesArr.length()) { index ->
+      val item = filesArr.getJSONObject(index)
+      SpaceBundleFile(
+        path = item.getString("path"),
+        mimeType = item.getString("mimeType"),
+        sha256 = item.getString("sha256"),
+        size = item.getInt("size"),
+        encoding = item.getString("encoding"),
+        content = item.getString("content"),
+      )
+    }
+    val permsArr = root.optJSONArray("permissions") ?: JSONArray()
+    SpaceBundleManifest(
+      appId = root.getString("appId"),
+      extensionId = root.getString("extensionId"),
+      releaseId = root.getString("releaseId"),
+      version = root.getInt("version"),
+      sourceHash = root.getString("sourceHash"),
+      entrypoint = root.getString("entrypoint"),
+      permissions = List(permsArr.length()) { permsArr.getString(it) },
+      etag = root.getString("etag"),
+      files = files,
+    )
+  }
+
+  suspend fun fetchRecords(
+    profile: GatewayProfile,
+    appOrExtensionId: String,
+    collection: String,
+    sinceMs: Long? = null,
+  ): SpaceRecordsListDTO = scoped(profile) {
+    val suffix = if (sinceMs != null) "?sinceMs=$sinceMs&includeDeleted=1" else ""
+    val root = JSONObject(
+      gateway.request("/api/local-apps/${encode(appOrExtensionId)}/records/${encode(collection)}$suffix"),
+    )
+    val arr = root.optJSONArray("records") ?: JSONArray()
+    SpaceRecordsListDTO(
+      collection = root.getString("collection"),
+      records = List(arr.length()) { parseRecord(arr.getJSONObject(it)) },
+      cursorMs = root.optLong("cursorMs", System.currentTimeMillis()),
+    )
+  }
+
+  suspend fun syncMutations(
+    profile: GatewayProfile,
+    appOrExtensionId: String,
+    mutations: List<SpaceRecordMutationItem>,
+  ): SpaceRecordsSyncResponse = scoped(profile) {
+    val arr = JSONArray()
+    for (item in mutations) {
+      val obj = JSONObject()
+        .put("clientMutationId", item.clientMutationId)
+        .put("op", item.op)
+        .put("collection", item.collection)
+        .put("recordId", item.recordId)
+      item.expectedVersion?.let { obj.put("expectedVersion", it) }
+      if (item.op == "upsert") {
+        obj.put("data", runCatching { JSONObject(item.dataJson ?: "{}") }.getOrElse { JSONObject() })
+      }
+      arr.put(obj)
+    }
+    val root = JSONObject(
+      gateway.request(
+        "/api/local-apps/${encode(appOrExtensionId)}/records/sync",
+        "POST",
+        JSONObject().put("mutations", arr).toString(),
+      ),
+    )
+    val appliedArr = root.optJSONArray("applied") ?: JSONArray()
+    val applied = List(appliedArr.length()) { i ->
+      val item = appliedArr.getJSONObject(i)
+      SpaceRecordsSyncApplied(
+        clientMutationId = item.getString("clientMutationId"),
+        record = parseRecord(item.getJSONObject("record")),
+        deduplicated = item.optBoolean("deduplicated", false),
+      )
+    }
+    val conflictsArr = root.optJSONArray("conflicts") ?: JSONArray()
+    val conflicts = List(conflictsArr.length()) { i ->
+      val item = conflictsArr.getJSONObject(i)
+      SpaceRecordConflictItem(
+        clientMutationId = item.getString("clientMutationId"),
+        collection = item.getString("collection"),
+        recordId = item.getString("recordId"),
+        serverRecord = parseRecord(item.getJSONObject("serverRecord")),
+        clientDataJson = item.optJSONObject("clientData")?.toString(),
+        clientOp = item.optString("clientOp", "upsert"),
+      )
+    }
+    SpaceRecordsSyncResponse(
+      applied = applied,
+      conflicts = conflicts,
+      cursorMs = root.optLong("cursorMs", System.currentTimeMillis()),
+    )
+  }
+
+  suspend fun submitMobileRefine(
+    profile: GatewayProfile,
+    appOrExtensionId: String,
+    instruction: String,
+    activePath: String? = null,
+    recentError: String? = null,
+  ): SpaceMobileRefineResponse = scoped(profile) {
+    val body = JSONObject()
+      .put("instruction", instruction)
+      .put("viewport", "mobile")
+    activePath?.let { body.put("activePath", it) }
+    recentError?.let { body.put("recentError", it) }
+    val root = JSONObject(
+      gateway.request("/api/local-apps/${encode(appOrExtensionId)}/mobile-refine", "POST", body.toString()),
+    )
+    SpaceMobileRefineResponse(
+      appId = root.getString("appId"),
+      conversationId = root.getString("conversationId"),
+      runId = root.optString("runId").takeIf { it.isNotEmpty() },
+      accepted = root.optBoolean("accepted", true),
+    )
+  }
+
+  private suspend fun <T> scoped(profile: GatewayProfile, block: () -> T): T =
+    runInterruptible(Dispatchers.IO) {
+      synchronized(gateway) {
+        val current = gateway.currentProfile()
+        check(current?.gatewayId == profile.gatewayId && current.deviceId == profile.deviceId) { "GATEWAY_CHANGED" }
+        block()
+      }
+    }
+
+  private fun parseSpaceSummary(obj: JSONObject): SpaceSummary = SpaceSummary(
+    id = obj.getString("id"),
+    extensionId = obj.getString("extensionId"),
+    projectId = obj.optString("projectId", ""),
+    name = obj.getString("name"),
+    description = obj.optString("description").takeIf { it.isNotEmpty() },
+    idea = obj.optString("idea", ""),
+    status = obj.optString("status", "preview_ready"),
+    draftVersion = obj.optInt("draftVersion", 1),
+    activeVersion = if (obj.isNull("activeVersion")) null else obj.optInt("activeVersion").takeIf { it > 0 },
+    activeReleaseId = obj.optString("activeReleaseId").takeIf { it.isNotEmpty() },
+    installationState = obj.optString("installationState", "not_installed"),
+    enabled = obj.optBoolean("enabled", false),
+    updatedAt = obj.optLong("updatedAt", 0L),
+  )
+
+  private fun parseLayout(obj: JSONObject): SpacesLayout {
+    val desktopArr = obj.optJSONArray("desktopPins") ?: JSONArray()
+    val desktopPins = List(desktopArr.length()) { desktopArr.getString(it) }
+    val mobileArr = obj.optJSONArray("mobilePins") ?: JSONArray()
+    val mobilePins = List(mobileArr.length()) { i ->
+      val item = mobileArr.getJSONObject(i)
+      SpaceMobilePinEntry(
+        slot = item.optInt("slot", i),
+        extensionId = item.getString("extensionId"),
+        mode = item.optString("mode", "fixed"),
+      )
+    }
+    val replacedArr = obj.optJSONArray("replacedMobileTabs") ?: JSONArray()
+    val replaced = (0 until replacedArr.length()).mapNotNull {
+      ReplaceableMobileTab.fromWireKey(replacedArr.getString(it))
+    }
+    val dynamicSlotIndex = if (obj.isNull("dynamicSlotIndex")) null else obj.optInt("dynamicSlotIndex", -1).takeIf { it in 0..1 }
+    val schedulesObj = obj.optJSONObject("schedules") ?: JSONObject()
+    val schedules = mutableMapOf<String, List<SpaceVisibilitySchedule>>()
+    val keys = schedulesObj.keys()
+    while (keys.hasNext()) {
+      val extId = keys.next()
+      val rulesArr = schedulesObj.optJSONArray(extId) ?: continue
+      schedules[extId] = List(rulesArr.length()) { i ->
+        val r = rulesArr.getJSONObject(i)
+        val daysArr = r.optJSONArray("weekdays") ?: JSONArray()
+        SpaceVisibilitySchedule(
+          id = r.getString("id"),
+          enabled = r.optBoolean("enabled", true),
+          weekdays = List(daysArr.length()) { daysArr.getInt(it) },
+          startMinute = r.getInt("startMinute"),
+          endMinute = r.getInt("endMinute"),
+          timezone = r.optString("timezone").takeIf { it.isNotEmpty() },
+          priorityOnAttention = r.optBoolean("priorityOnAttention", true),
+        )
+      }
+    }
+    return SpacesLayout(
+      desktopPins = desktopPins,
+      mobilePins = mobilePins,
+      replacedMobileTabs = replaced,
+      dynamicSlotIndex = dynamicSlotIndex,
+      schedules = schedules,
+      updatedAtMs = obj.optLong("updatedAtMs", 0L),
+    )
+  }
+
+  private fun parseRecord(obj: JSONObject): SpaceRecordDTO = SpaceRecordDTO(
+    extensionId = obj.getString("extensionId"),
+    collection = obj.getString("collection"),
+    recordId = obj.getString("recordId"),
+    dataJson = obj.optJSONObject("data")?.toString() ?: "{}",
+    version = obj.optInt("version", 1),
+    updatedAtMs = obj.optLong("updatedAtMs", 0L),
+    updatedBy = obj.optString("updatedBy", "user"),
+    deletedAtMs = if (obj.isNull("deletedAtMs")) null else obj.optLong("deletedAtMs"),
+  )
+
+  private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+}

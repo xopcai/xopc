@@ -1,0 +1,500 @@
+package ai.xopc.mobile.ui.main
+
+import ai.xopc.mobile.gateway.GatewayProfile
+import ai.xopc.mobile.gateway.SpaceApprovalKind
+import ai.xopc.mobile.gateway.SpaceBundleCache
+import ai.xopc.mobile.gateway.SpaceOfflineRecordsStore
+import ai.xopc.mobile.gateway.SpacePendingApproval
+import ai.xopc.mobile.gateway.SpaceRecordDTO
+import ai.xopc.mobile.gateway.SpaceSummary
+import ai.xopc.mobile.gateway.SpacesAccess
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayInputStream
+import java.util.Locale
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal const val SPACE_VIRTUAL_HOST_SUFFIX = ".space.xopc.invalid"
+
+internal fun buildAndroidSpaceEntryUrl(extensionId: String, releaseId: String, entrypoint: String): String {
+  val cleanEntry = entrypoint.trimStart('/')
+  return "https://$extensionId$SPACE_VIRTUAL_HOST_SUFFIX/$releaseId/$cleanEntry"
+}
+
+internal class SpaceNativeBridge(
+  private val context: Context,
+  private val scope: CoroutineScope,
+  private val space: SpaceSummary,
+  private val profile: GatewayProfile,
+  private val accountScope: String,
+  private val spacesAccess: SpacesAccess,
+  private val recordsStore: SpaceOfflineRecordsStore,
+  private val surface: String,
+  var tabBarInsetPx: Int,
+  var isDarkMode: Boolean,
+  var isOffline: Boolean = false,
+  private val onConnectivityChanged: (Boolean, Int) -> Unit,
+  private val onRequestApproval: (SpacePendingApproval, (Boolean) -> Unit) -> Unit,
+  private val onShareText: (String) -> Unit,
+) {
+  companion object {
+    const val JS_INTERFACE_NAME = "XopcAndroidSpaceBridge"
+
+    val INJECTION_SCRIPT: String = """
+      (() => {
+        if (window.__XOPC_NATIVE_BRIDGE__) return;
+        window.__XOPC_NATIVE_BRIDGE__ = {
+          postMessage(payload) {
+            try {
+              window.$JS_INTERFACE_NAME.postMessage(typeof payload === 'string' ? payload : JSON.stringify(payload));
+            } catch (err) {
+              console.error('XopcAndroidSpaceBridge postMessage failed', err);
+            }
+          }
+        };
+        window.__XOPC_DISPATCH_HOST_MESSAGE__ = (msg) => {
+          window.dispatchEvent(new CustomEvent('xopc-native-host-message', { detail: msg }));
+        };
+      })();
+    """.trimIndent()
+  }
+
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val prefs = context.applicationContext.getSharedPreferences("xopc_space_storage", Context.MODE_PRIVATE)
+  @Volatile var webView: WebView? = null
+
+  @JavascriptInterface
+  fun postMessage(rawPayload: String) {
+    val payload = runCatching { JSONObject(rawPayload) }.getOrNull() ?: return
+    if (payload.optString("source") != "xopc-extension") return
+    val type = payload.optString("type")
+    if (type == "event") {
+      if (payload.optString("event") == "ui.connect") sendInit()
+      return
+    }
+    if (type != "request") return
+    val requestId = payload.optString("requestId").takeIf { it.isNotEmpty() } ?: return
+    val method = payload.optString("method").takeIf { it.isNotEmpty() } ?: return
+    val params = payload.optJSONObject("params") ?: JSONObject()
+    scope.launch(Dispatchers.IO) {
+      handleRequest(requestId, method, params)
+    }
+  }
+
+  fun sendInit() {
+    val initMsg = JSONObject()
+      .put("source", "xopc-host")
+      .put("type", "init")
+      .put("extensionId", space.extensionId)
+      .put("permissions", JSONArray().put("theme").put("storage"))
+      .put("locale", if (Locale.getDefault().language == "zh") "zh" else "en")
+      .put("theme", themeJson())
+      .put("environment", environmentJson())
+    dispatchHostMessage(initMsg)
+  }
+
+  fun pushEnvironmentUpdate() {
+    dispatchHostMessage(
+      JSONObject()
+        .put("source", "xopc-host")
+        .put("type", "event")
+        .put("event", "theme.changed")
+        .put("data", themeJson()),
+    )
+    dispatchHostMessage(
+      JSONObject()
+        .put("source", "xopc-host")
+        .put("type", "event")
+        .put("event", "environment.changed")
+        .put("data", environmentJson()),
+    )
+  }
+
+  suspend fun flushPendingMutations(): Boolean {
+    val pending = recordsStore.pendingMutations(accountScope, space.extensionId)
+    if (pending.isEmpty()) {
+      mainHandler.post { onConnectivityChanged(isOffline, 0) }
+      return true
+    }
+    return try {
+      val response = spacesAccess.syncMutations(profile, space.extensionId, pending)
+      recordsStore.applySyncResponse(accountScope, space.extensionId, response)
+      markConnectivity(offline = false)
+      val remaining = recordsStore.pendingMutationCount(accountScope, space.extensionId)
+      mainHandler.post { onConnectivityChanged(false, remaining) }
+      true
+    } catch (_: Throwable) {
+      markConnectivity(offline = true)
+      mainHandler.post { onConnectivityChanged(true, pending.size) }
+      false
+    }
+  }
+
+  private suspend fun handleRequest(requestId: String, method: String, params: JSONObject) {
+    try {
+      when (method) {
+        "theme.get" -> sendSuccess(requestId, themeJson())
+        "connectivity.getState" -> {
+          val pending = recordsStore.pendingMutationCount(accountScope, space.extensionId)
+          sendSuccess(
+            requestId,
+            JSONObject().put("state", if (isOffline) "offline" else "online").put("pendingMutations", pending),
+          )
+        }
+        "device.haptics" -> {
+          val style = params.optString("style", "light")
+          mainHandler.post {
+            val constant = when (style) {
+              "selection" -> HapticFeedbackConstants.CLOCK_TICK
+              "medium" -> HapticFeedbackConstants.LONG_PRESS
+              else -> HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            webView?.performHapticFeedback(constant)
+          }
+          sendSuccess(requestId, JSONObject.NULL)
+        }
+        "ui.share" -> {
+          val combined = listOf(params.optString("title"), params.optString("text"), params.optString("url"))
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+          if (combined.isNotEmpty()) mainHandler.post { onShareText(combined) }
+          sendSuccess(requestId, JSONObject.NULL)
+        }
+        "records.list" -> {
+          val collection = params.optString("collection")
+          if (collection.isEmpty()) {
+            sendError(requestId, 4002, "collection is required")
+            return
+          }
+          handleRecordsList(requestId, collection)
+        }
+        "records.upsert" -> {
+          val collection = params.optString("collection")
+          if (collection.isEmpty()) {
+            sendError(requestId, 4002, "collection is required")
+            return
+          }
+          val recordId = params.optString("recordId").takeIf { it.isNotEmpty() }
+          val dataJson = params.optJSONObject("data")?.toString() ?: "{}"
+          val optimistic = recordsStore.enqueueUpsert(accountScope, space.extensionId, collection, recordId, dataJson)
+          val synced = flushPendingMutations()
+          sendSuccess(
+            requestId,
+            JSONObject()
+              .put("record", recordToJson(optimistic))
+              .put("deduplicated", false)
+              .put("queuedOffline", !synced),
+          )
+        }
+        "records.delete" -> {
+          val collection = params.optString("collection")
+          val recordId = params.optString("recordId")
+          if (collection.isEmpty() || recordId.isEmpty()) {
+            sendError(requestId, 4002, "collection and recordId are required")
+            return
+          }
+          val deleted = recordsStore.enqueueDelete(accountScope, space.extensionId, collection, recordId)
+          val synced = flushPendingMutations()
+          sendSuccess(
+            requestId,
+            JSONObject()
+              .put("record", deleted?.let { recordToJson(it) } ?: JSONObject.NULL)
+              .put("deduplicated", false)
+              .put("queuedOffline", !synced),
+          )
+        }
+        "storage.get" -> {
+          val key = params.optString("key")
+          val raw = prefs.getString(storageKey(key), null)
+          val parsed = raw?.let { runCatching { JSONObject(it).opt("v") }.getOrNull() } ?: JSONObject.NULL
+          sendSuccess(requestId, parsed)
+        }
+        "storage.set" -> {
+          val key = params.optString("key")
+          val wrapped = JSONObject().put("v", params.opt("value") ?: JSONObject.NULL).toString()
+          prefs.edit().putString(storageKey(key), wrapped).apply()
+          sendSuccess(requestId, JSONObject.NULL)
+        }
+        "storage.remove" -> {
+          prefs.edit().remove(storageKey(params.optString("key"))).apply()
+          sendSuccess(requestId, JSONObject.NULL)
+        }
+        "storage.keys" -> {
+          val prefix = storagePrefix()
+          val arr = JSONArray()
+          prefs.all.keys.filter { it.startsWith(prefix) }.forEach { arr.put(it.removePrefix(prefix)) }
+          sendSuccess(requestId, arr)
+        }
+        "ui.reviewPermissions" -> {
+          val approved = requestApproval(
+            SpaceApprovalKind.Permission,
+            "空间权限确认",
+            "「${space.name}」请求复核数据与设备访问权限。",
+            listOf("应用标识：${space.extensionId}", "本地数据：仅读写当前空间记录与配置"),
+          )
+          sendSuccess(requestId, JSONObject().put("approved", approved))
+        }
+        "automation.reviewProposal" -> {
+          val proposalId = params.optString("proposalId")
+          val approved = requestApproval(
+            SpaceApprovalKind.AutomationProposal,
+            "审批空间自动化提案",
+            "「${space.name}」提议创建或更新一条定时自动化任务。",
+            listOf("提案编号：$proposalId", "仅在你批准后启用，并受主机费用上限保护。"),
+          )
+          sendSuccess(requestId, JSONObject().put("approved", approved))
+        }
+        "apps.reviewRequest" -> {
+          val reqId = params.optString("requestId")
+          val approved = requestApproval(
+            SpaceApprovalKind.ResourceRequest,
+            "审批外部资源调用",
+            "「${space.name}」请求调用已授权的外部连接器或文件导出。",
+            listOf("请求编号：$reqId", "批准后交由主机安全执行。"),
+          )
+          sendSuccess(requestId, JSONObject().put("approved", approved))
+        }
+        "ui.notification", "media.pickImage" -> sendSuccess(requestId, JSONObject.NULL)
+        else -> sendError(requestId, 4003, "Unsupported method '$method' on Android bridge")
+      }
+    } catch (error: Throwable) {
+      sendError(requestId, 4004, error.message ?: "Bridge error")
+    }
+  }
+
+  private suspend fun handleRecordsList(requestId: String, collection: String) {
+    try {
+      val remote = spacesAccess.fetchRecords(profile, space.extensionId, collection)
+      recordsStore.saveServerRecords(accountScope, remote.records)
+      markConnectivity(offline = false)
+      val merged = recordsStore.listRecords(accountScope, space.extensionId, collection)
+      sendSuccess(
+        requestId,
+        JSONObject()
+          .put("collection", collection)
+          .put("records", JSONArray().apply { merged.forEach { put(recordToJson(it)) } })
+          .put("cursorMs", remote.cursorMs)
+          .put("offline", false),
+      )
+    } catch (_: Throwable) {
+      markConnectivity(offline = true)
+      val cached = recordsStore.listRecords(accountScope, space.extensionId, collection)
+      sendSuccess(
+        requestId,
+        JSONObject()
+          .put("collection", collection)
+          .put("records", JSONArray().apply { cached.forEach { put(recordToJson(it)) } })
+          .put("cursorMs", System.currentTimeMillis())
+          .put("offline", true),
+      )
+    }
+  }
+
+  private suspend fun requestApproval(
+    kind: SpaceApprovalKind,
+    title: String,
+    summary: String,
+    details: List<String>,
+  ): Boolean = suspendCancellableCoroutine { cont ->
+    val approval = SpacePendingApproval(
+      id = UUID.randomUUID().toString(),
+      kind = kind,
+      title = title,
+      summary = summary,
+      details = details,
+      extensionId = space.extensionId,
+    )
+    mainHandler.post {
+      onRequestApproval(approval) { decision ->
+        if (cont.isActive) cont.resume(decision)
+      }
+    }
+  }
+
+  private fun markConnectivity(offline: Boolean) {
+    if (isOffline == offline) return
+    isOffline = offline
+    val pending = recordsStore.pendingMutationCount(accountScope, space.extensionId)
+    mainHandler.post { onConnectivityChanged(offline, pending) }
+    dispatchHostMessage(
+      JSONObject()
+        .put("source", "xopc-host")
+        .put("type", "event")
+        .put("event", "connectivity.changed")
+        .put("data", JSONObject().put("state", if (offline) "offline" else "online").put("pendingMutations", pending)),
+    )
+  }
+
+  private fun storagePrefix() = "$accountScope|${space.extensionId}|"
+  private fun storageKey(key: String) = storagePrefix() + key
+
+  private fun themeJson(): JSONObject = JSONObject()
+    .put("mode", if (isDarkMode) "dark" else "light")
+    .put("tokens", JSONObject())
+
+  private fun environmentJson(): JSONObject = JSONObject()
+    .put("platform", "android")
+    .put("surface", surface)
+    .put("safeArea", JSONObject().put("top", 0).put("bottom", 0))
+    .put("tabBarInset", tabBarInsetPx)
+    .put("connectivity", if (isOffline) "offline" else "online")
+
+  private fun recordToJson(r: SpaceRecordDTO): JSONObject = JSONObject()
+    .put("extensionId", r.extensionId)
+    .put("collection", r.collection)
+    .put("recordId", r.recordId)
+    .put("data", runCatching { JSONObject(r.dataJson) }.getOrElse { JSONObject() })
+    .put("version", r.version)
+    .put("updatedAtMs", r.updatedAtMs)
+    .put("updatedBy", r.updatedBy)
+    .apply { r.deletedAtMs?.let { put("deletedAtMs", it) } }
+
+  private fun sendSuccess(requestId: String, result: Any) {
+    dispatchHostMessage(
+      JSONObject()
+        .put("source", "xopc-host")
+        .put("type", "response")
+        .put("requestId", requestId)
+        .put("result", result),
+    )
+  }
+
+  private fun sendError(requestId: String, code: Int, message: String) {
+    dispatchHostMessage(
+      JSONObject()
+        .put("source", "xopc-host")
+        .put("type", "response")
+        .put("requestId", requestId)
+        .put("error", JSONObject().put("code", code).put("message", message)),
+    )
+  }
+
+  private fun dispatchHostMessage(payload: JSONObject) {
+    val json = payload.toString()
+    mainHandler.post {
+      webView?.evaluateJavascript(
+        "window.__XOPC_DISPATCH_HOST_MESSAGE__ && window.__XOPC_DISPATCH_HOST_MESSAGE__($json);",
+        null,
+      )
+    }
+  }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun SpaceWebView(
+  entryUrl: String,
+  accountScope: String,
+  bundleCache: SpaceBundleCache,
+  bridge: SpaceNativeBridge,
+  tabBarInsetPx: Int,
+  isDarkMode: Boolean,
+  reloadToken: Int,
+  modifier: Modifier = Modifier,
+) {
+  val lastLoaded = remember { arrayOf("", "0") }
+  DisposableEffect(bridge) {
+    onDispose {
+      bridge.webView?.removeJavascriptInterface(SpaceNativeBridge.JS_INTERFACE_NAME)
+      bridge.webView = null
+    }
+  }
+
+  AndroidView(
+    modifier = modifier,
+    factory = { ctx ->
+      WebView(ctx).apply {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = false
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        addJavascriptInterface(bridge, SpaceNativeBridge.JS_INTERFACE_NAME)
+        webViewClient = object : WebViewClient() {
+          override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            view?.evaluateJavascript(SpaceNativeBridge.INJECTION_SCRIPT, null)
+          }
+
+          override fun onPageFinished(view: WebView?, url: String?) {
+            view?.evaluateJavascript(SpaceNativeBridge.INJECTION_SCRIPT, null)
+            bridge.sendInit()
+          }
+
+          override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+          ): WebResourceResponse? {
+            val uri = request?.url ?: return null
+            val host = uri.host ?: return null
+            if (!host.endsWith(SPACE_VIRTUAL_HOST_SUFFIX)) {
+              return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            val extensionId = host.removeSuffix(SPACE_VIRTUAL_HOST_SUFFIX)
+            val segments = uri.pathSegments
+            if (segments.size < 2) return null
+            val releaseId = segments[0]
+            val relPath = segments.drop(1).joinToString("/")
+            val asset = bundleCache.readAsset(accountScope, extensionId, releaseId, relPath)
+              ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            val baseMime = asset.mimeType.substringBefore(';').trim()
+            val encoding = if (baseMime.startsWith("text/") || baseMime.contains("javascript") || baseMime.contains("json")) "utf-8" else null
+            return WebResourceResponse(baseMime, encoding, ByteArrayInputStream(asset.bytes))
+          }
+
+          override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            val uri = request?.url ?: return true
+            val host = uri.host.orEmpty()
+            if (host.endsWith(SPACE_VIRTUAL_HOST_SUFFIX)) return false
+            if (uri.scheme == "https" || uri.scheme == "http") {
+              runCatching {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+              }
+            }
+            return true
+          }
+        }
+        bridge.webView = this
+        lastLoaded[0] = entryUrl
+        lastLoaded[1] = reloadToken.toString()
+        loadUrl(entryUrl)
+      }
+    },
+    update = { view ->
+      bridge.webView = view
+      val changed = bridge.tabBarInsetPx != tabBarInsetPx || bridge.isDarkMode != isDarkMode
+      bridge.tabBarInsetPx = tabBarInsetPx
+      bridge.isDarkMode = isDarkMode
+      if (changed) bridge.pushEnvironmentUpdate()
+      if (lastLoaded[0] != entryUrl || lastLoaded[1] != reloadToken.toString()) {
+        lastLoaded[0] = entryUrl
+        lastLoaded[1] = reloadToken.toString()
+        view.loadUrl(entryUrl)
+      }
+    },
+  )
+}

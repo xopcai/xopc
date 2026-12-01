@@ -11,14 +11,17 @@ import {
   History,
   Loader2,
   MessageSquareCode,
+  Monitor,
   PanelLeft,
   Power,
   PowerOff,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -67,6 +70,8 @@ import { useGatewayStore } from '@/stores/gateway-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { PageContextCaptureButton } from '@/features/chat/context/page-context-capture-button';
 import { LocalAppAccessPanel } from '@/features/local-apps/local-app-access-panel';
+import { SpaceRecordsInspector } from '@/features/local-apps/space-records-inspector';
+import { SpaceSchedulePinPanel } from '@/features/local-apps/space-schedule-pin-panel';
 import { formatShortMonthDateTime } from '@/lib/date-formatters';
 
 
@@ -113,6 +118,9 @@ export function LocalAppWorkbenchPage() {
   const [uninstallOpen, setUninstallOpen] = useState(false);
   const [previewKey, setPreviewKey] = useState(0);
   const [previewMode, setPreviewMode] = useState<LocalAppPreviewMode>('sample');
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [simulateOffline, setSimulateOffline] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<'status' | 'records' | 'layout'>('status');
   const [readonlyReview, setReadonlyReview] = useState(false);
   const [readonlyReviewHash, setReadonlyReviewHash] = useState('');
   const [readonlySourceHash, setReadonlySourceHash] = useState('');
@@ -629,8 +637,35 @@ export function LocalAppWorkbenchPage() {
             ? (zh ? '仅使用本次授权的数据，写入已禁止。' : 'Only approved live data. Production writes are blocked.')
             : (zh ? '使用独立示例数据；修改和存储不会影响正式数据。自动验收始终使用独立隔离环境。' : 'Separate example data and storage. Acceptance always runs in its own isolated environment.')}</p>
           {effectivePreviewMode === 'readonly' ? <Button variant="ghost" onClick={() => { setPreviewMode('sample'); setPreviewScopes(undefined); }}>{zh ? '停止真实数据预览' : 'Stop live preview'}</Button> : null}
+          <div className="ml-auto flex items-center gap-1.5">
+            <div className="inline-flex rounded-lg border border-edge-subtle bg-surface-base p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setPreviewViewport('desktop')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${previewViewport === 'desktop' ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted hover:text-fg'}`}
+              >
+                <Monitor className="size-3.5" />{zh ? '桌面' : 'Desktop'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewViewport('mobile')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${previewViewport === 'mobile' ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted hover:text-fg'}`}
+              >
+                <Smartphone className="size-3.5" />{zh ? '手机 390px' : 'Mobile 390px'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSimulateOffline((value) => !value)}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${simulateOffline ? 'border-danger/40 bg-danger-soft text-danger' : 'border-edge-subtle bg-surface-base text-fg-muted hover:text-fg'}`}
+              title={zh ? '模拟电脑离线状态' : 'Simulate offline host'}
+            >
+              <WifiOff className="size-3.5" />{simulateOffline ? (zh ? '离线中' : 'Offline') : (zh ? '模拟离线' : 'Sim offline')}
+            </button>
+          </div>
         </div>
         {validation?.sourceHash ? <LocalAppPreviewFrame appId={app.id} sourceHash={validation.sourceHash} mode={effectivePreviewMode} resourceScopes={effectivePreviewScopes}
+          viewport={previewViewport} simulateOffline={simulateOffline}
           runKey={visiblePreviewKey} title={`${app.name} preview`} onMessage={value => previewMessageRef.current?.(value)} /> : <Skeleton className="min-h-0 flex-1" />}
         {validation?.status === 'healthy' && validation.sourceHash && acceptanceScenarios.length > 0 && criteriaRunningTarget !== null ? <LocalAppPreviewFrame
           appId={app.id} sourceHash={validation.sourceHash} mode="isolated" hidden
@@ -653,6 +688,29 @@ export function LocalAppWorkbenchPage() {
       </section>
 
       <aside className="min-h-0 overflow-y-auto rounded-xl bg-surface-panel p-4">
+        <div className="mb-4 grid grid-cols-3 gap-1 rounded-lg border border-edge-subtle bg-surface-base p-1 text-[11px]">
+          {([
+            ['status', zh ? '发布' : 'Release'],
+            ['records', zh ? '数据表' : 'Records'],
+            ['layout', zh ? 'Pin/调度' : 'Pin & Sched'],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setInspectorTab(key)}
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${inspectorTab === key ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted hover:text-fg'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {inspectorTab === 'records' ? (
+          <SpaceRecordsInspector appId={app.id} zh={zh} />
+        ) : inspectorTab === 'layout' ? (
+          <SpaceSchedulePinPanel extensionId={app.extensionId} zh={zh} />
+        ) : (
+        <>
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-fg">{zh ? '发布状态' : 'Release status'}</h2>
@@ -749,6 +807,8 @@ export function LocalAppWorkbenchPage() {
           ) : <p className="mt-2 text-xs leading-5 text-fg-muted">{zh ? '安装首个版本后，可以从这里恢复。' : 'Install the first version to enable recovery.'}</p>}
         </div>
         {actionError ? <p className="mt-3 text-xs leading-5 text-danger" role="alert">{actionError}</p> : null}
+        </>
+        )}
       </aside>
 
       <Dialog.Root open={reviewOpen} onOpenChange={setReviewOpen}>

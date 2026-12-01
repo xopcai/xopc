@@ -15,6 +15,7 @@ import { registerTaskWriteCapabilities } from '../../tasks/capabilities/write.js
 import { registerTaskManagementCapabilities } from '../../tasks/capabilities/management.js';
 import type { ProjectService } from '../../projects/project-service.js';
 import { registerLocalAppP1Capabilities } from '../p1-services.js';
+import { registerLocalAppRecordCapabilities } from './records.js';
 
 /** Validate release bindings against the same production definitions without executing a domain service. */
 export function validateLocalAppCapabilityContracts(value: unknown): void {
@@ -37,6 +38,7 @@ export function validateLocalAppCapabilityContracts(value: unknown): void {
   registerTaskWriteCapabilities(dispatcher, {});
   registerTaskManagementCapabilities(dispatcher);
   registerLocalAppP1Capabilities(dispatcher, { getConfig: unavailable, getFiles: unavailable });
+  registerLocalAppRecordCapabilities(dispatcher, unavailable);
   const context = { principalId: 'release-validator', surface: 'extension' as const, scopes: ['gateway.admin'] as const, authorize: () => false };
   for (const binding of bindings) {
     const descriptor = dispatcher.describe(binding.id, context);

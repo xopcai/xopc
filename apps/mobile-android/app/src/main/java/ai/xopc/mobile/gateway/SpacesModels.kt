@@ -1,0 +1,268 @@
+package ai.xopc.mobile.gateway
+
+import ai.xopc.mobile.ui.main.MobileTab
+import java.util.Calendar
+import java.util.TimeZone
+
+enum class ReplaceableMobileTab(val wireKey: String) {
+  Conversations("conversations"),
+  Workbench("workbench"),
+  Notes("notes"),
+  Library("library");
+
+  internal fun toMobileTab(): MobileTab = when (this) {
+    Conversations -> MobileTab.Conversations
+    Workbench -> MobileTab.Workbench
+    Notes -> MobileTab.Notes
+    Library -> MobileTab.Library
+  }
+
+  companion object {
+    fun fromWireKey(raw: String): ReplaceableMobileTab? = entries.firstOrNull { it.wireKey == raw }
+  }
+}
+
+data class SpaceVisibilitySchedule(
+  val id: String,
+  val enabled: Boolean = true,
+  /** 0 = Sunday .. 6 = Saturday */
+  val weekdays: List<Int>,
+  val startMinute: Int,
+  val endMinute: Int,
+  val timezone: String? = null,
+  val priorityOnAttention: Boolean = true,
+)
+
+data class SpaceMobilePinEntry(
+  val slot: Int,
+  val extensionId: String,
+  val mode: String = "fixed",
+)
+
+data class SpacesLayout(
+  val desktopPins: List<String> = emptyList(),
+  val mobilePins: List<SpaceMobilePinEntry> = emptyList(),
+  val replacedMobileTabs: List<ReplaceableMobileTab> = emptyList(),
+  val dynamicSlotIndex: Int? = null,
+  val schedules: Map<String, List<SpaceVisibilitySchedule>> = emptyMap(),
+  val updatedAtMs: Long = 0L,
+) {
+  companion object {
+    val Empty = SpacesLayout()
+  }
+}
+
+data class SpaceSummary(
+  val id: String,
+  val extensionId: String,
+  val projectId: String,
+  val name: String,
+  val description: String?,
+  val idea: String,
+  val status: String,
+  val draftVersion: Int,
+  val activeVersion: Int?,
+  val activeReleaseId: String?,
+  val installationState: String,
+  val enabled: Boolean,
+  val updatedAt: Long,
+)
+
+data class SpaceBundleFile(
+  val path: String,
+  val mimeType: String,
+  val sha256: String,
+  val size: Int,
+  val encoding: String,
+  val content: String,
+)
+
+data class SpaceBundleManifest(
+  val appId: String,
+  val extensionId: String,
+  val releaseId: String,
+  val version: Int,
+  val sourceHash: String,
+  val entrypoint: String,
+  val permissions: List<String>,
+  val etag: String,
+  val files: List<SpaceBundleFile>,
+)
+
+data class SpaceRecordDTO(
+  val extensionId: String,
+  val collection: String,
+  val recordId: String,
+  val dataJson: String,
+  val version: Int,
+  val updatedAtMs: Long,
+  val updatedBy: String,
+  val deletedAtMs: Long? = null,
+)
+
+data class SpaceRecordsListDTO(
+  val collection: String,
+  val records: List<SpaceRecordDTO>,
+  val cursorMs: Long,
+)
+
+data class SpaceRecordMutationItem(
+  val clientMutationId: String,
+  val op: String,
+  val collection: String,
+  val recordId: String,
+  val dataJson: String?,
+  val expectedVersion: Int?,
+  val createdAtMs: Long,
+)
+
+data class SpaceRecordConflictItem(
+  val clientMutationId: String,
+  val collection: String,
+  val recordId: String,
+  val serverRecord: SpaceRecordDTO,
+  val clientDataJson: String?,
+  val clientOp: String,
+)
+
+data class SpaceRecordsSyncApplied(
+  val clientMutationId: String,
+  val record: SpaceRecordDTO,
+  val deduplicated: Boolean,
+)
+
+data class SpaceRecordsSyncResponse(
+  val applied: List<SpaceRecordsSyncApplied>,
+  val conflicts: List<SpaceRecordConflictItem>,
+  val cursorMs: Long,
+)
+
+data class SpaceMobileRefineResponse(
+  val appId: String,
+  val conversationId: String,
+  val runId: String?,
+  val accepted: Boolean,
+)
+
+enum class SpaceApprovalKind {
+  Permission,
+  AutomationProposal,
+  ResourceRequest,
+}
+
+data class SpacePendingApproval(
+  val id: String,
+  val kind: SpaceApprovalKind,
+  val title: String,
+  val summary: String,
+  val details: List<String>,
+  val extensionId: String,
+)
+
+internal data class ResolvedMobileTabLayout(
+  val visibleBottomTabs: List<MobileTab>,
+  val relocatedCoreTabs: List<ReplaceableMobileTab>,
+  val activeScheduledSpaceIds: Set<String>,
+)
+
+object SpaceScheduleResolver {
+  private val fallbackReplacementOrder = listOf(
+    ReplaceableMobileTab.Library,
+    ReplaceableMobileTab.Notes,
+    ReplaceableMobileTab.Workbench,
+    ReplaceableMobileTab.Conversations,
+  )
+
+  fun isRuleActive(
+    rule: SpaceVisibilitySchedule,
+    nowMs: Long = System.currentTimeMillis(),
+    defaultTimeZone: TimeZone = TimeZone.getDefault(),
+  ): Boolean {
+    if (!rule.enabled) return false
+    val tz = rule.timezone?.takeIf { it.isNotBlank() }?.let { TimeZone.getTimeZone(it) } ?: defaultTimeZone
+    val cal = Calendar.getInstance(tz).apply { timeInMillis = nowMs }
+    // Calendar.DAY_OF_WEEK is 1 (Sunday) .. 7 (Saturday); schema uses 0..6.
+    val zeroBasedWeekday = (cal.get(Calendar.DAY_OF_WEEK) + 6) % 7
+    val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    if (rule.startMinute <= rule.endMinute) {
+      if (zeroBasedWeekday !in rule.weekdays) return false
+      return minuteOfDay in rule.startMinute until rule.endMinute
+    }
+    // Cross-midnight window (e.g. 22:00..02:00)
+    if (minuteOfDay >= rule.startMinute) {
+      return zeroBasedWeekday in rule.weekdays
+    }
+    val previousWeekday = (zeroBasedWeekday + 6) % 7
+    return minuteOfDay < rule.endMinute && previousWeekday in rule.weekdays
+  }
+
+  fun activeScheduledSpaces(
+    layout: SpacesLayout,
+    nowMs: Long = System.currentTimeMillis(),
+    defaultTimeZone: TimeZone = TimeZone.getDefault(),
+  ): List<String> = layout.schedules.keys.sorted().filter { extId ->
+    layout.schedules[extId].orEmpty().any { isRuleActive(it, nowMs, defaultTimeZone) }
+  }
+
+  internal fun resolveMobileTabLayout(
+    layout: SpacesLayout,
+    installedExtensionIds: Set<String>,
+    attentionSpaceIds: Set<String> = emptySet(),
+    nowMs: Long = System.currentTimeMillis(),
+    defaultTimeZone: TimeZone = TimeZone.getDefault(),
+  ): ResolvedMobileTabLayout {
+    val scheduledNow = activeScheduledSpaces(layout, nowMs, defaultTimeZone)
+    val scheduledSet = scheduledNow.toSet()
+
+    val resolvedPinIds = mutableListOf<String>()
+    for (pin in layout.mobilePins.sortedBy { it.slot }) {
+      if (resolvedPinIds.size >= 2) break
+      var candidateId = pin.extensionId
+      if (pin.mode == "scheduled" || layout.dynamicSlotIndex == pin.slot) {
+        val attentionMatch = attentionSpaceIds.sorted().firstOrNull {
+          it in installedExtensionIds && it !in resolvedPinIds
+        }
+        val scheduledMatch = scheduledNow.firstOrNull {
+          it in installedExtensionIds && it !in resolvedPinIds
+        }
+        candidateId = attentionMatch ?: scheduledMatch ?: candidateId
+      }
+      if (candidateId in installedExtensionIds && candidateId !in resolvedPinIds) {
+        resolvedPinIds += candidateId
+      }
+    }
+
+    if (resolvedPinIds.isEmpty()) {
+      return ResolvedMobileTabLayout(
+        visibleBottomTabs = MobileTab.coreTabs,
+        relocatedCoreTabs = emptyList(),
+        activeScheduledSpaceIds = scheduledSet,
+      )
+    }
+
+    val replaced = mutableListOf<ReplaceableMobileTab>()
+    for (tab in layout.replacedMobileTabs) {
+      if (replaced.size >= resolvedPinIds.size) break
+      if (tab !in replaced) replaced += tab
+    }
+    for (tab in fallbackReplacementOrder) {
+      if (replaced.size >= resolvedPinIds.size) break
+      if (tab !in replaced) replaced += tab
+    }
+
+    val replacedSet = replaced.map { it.toMobileTab() }.toSet()
+    val visible = mutableListOf<MobileTab>(MobileTab.Ada)
+    for (tab in MobileTab.coreTabs) {
+      if (tab != MobileTab.Ada && tab !in replacedSet) visible += tab
+    }
+    for (spaceId in resolvedPinIds) {
+      if (visible.size < 5) visible += MobileTab.PinnedSpace(spaceId)
+    }
+
+    return ResolvedMobileTabLayout(
+      visibleBottomTabs = visible.take(5),
+      relocatedCoreTabs = replaced,
+      activeScheduledSpaceIds = scheduledSet,
+    )
+  }
+}

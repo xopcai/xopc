@@ -1,0 +1,197 @@
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
+import { buildLocalAppBundleManifest } from '../bundle-archive.js';
+import { SpacesLayoutStore } from '../layout-store.js';
+import { SpaceRecordsStore, SpaceRecordVersionConflictError } from '../records-store.js';
+
+describe('Spaces records, layout, and bundle archive', () => {
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'xopc-spaces-test-'));
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: join(tempDir, 'xopc.db') });
+  });
+
+  afterEach(() => {
+    resetXopcDatabaseSingletonForTest();
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('supports structured CRUD, idempotent retries, and conflict detection without overwriting server state', () => {
+    const store = new SpaceRecordsStore();
+    const extId = 'local-water-tracker';
+    const schema = {
+      name: 'logs',
+      title: 'Water Logs',
+      fields: [
+        { key: 'ml', type: 'number' as const, required: true },
+        { key: 'note', type: 'string' as const },
+      ],
+    };
+
+    const first = store.upsert(
+      extId,
+      'logs',
+      { recordId: 'log-1', data: { ml: 250, note: 'morning' }, clientMutationId: 'mut-1' },
+      'user',
+      schema,
+    );
+    expect(first.deduplicated).toBe(false);
+    expect(first.record.version).toBe(1);
+
+    // Duplicate clientMutationId is strictly idempotent.
+    const dup = store.upsert(
+      extId,
+      'logs',
+      { recordId: 'log-1', data: { ml: 999 }, clientMutationId: 'mut-1' },
+      'user',
+      schema,
+    );
+    expect(dup.deduplicated).toBe(true);
+    expect(dup.record.data).toEqual({ ml: 250, note: 'morning' });
+    expect(dup.record.version).toBe(1);
+
+    // Server/agent updates to v2.
+    const serverUpdate = store.upsert(
+      extId,
+      'logs',
+      { recordId: 'log-1', data: { ml: 500, note: 'agent updated' }, expectedVersion: 1 },
+      'agent',
+      schema,
+    );
+    expect(serverUpdate.record.version).toBe(2);
+
+    // Stale offline sync mutation targeting v1 reports conflict and preserves v2.
+    const sync = store.syncMutations(
+      extId,
+      [
+        {
+          clientMutationId: 'mut-offline-1',
+          op: 'upsert',
+          collection: 'logs',
+          recordId: 'log-1',
+          data: { ml: 300, note: 'offline edit' },
+          expectedVersion: 1,
+        },
+        {
+          clientMutationId: 'mut-offline-2',
+          op: 'upsert',
+          collection: 'logs',
+          recordId: 'log-2',
+          data: { ml: 400 },
+        },
+      ],
+      'user',
+      new Map([['logs', schema]]),
+    );
+
+    expect(sync.conflicts).toHaveLength(1);
+    expect(sync.conflicts[0]?.serverRecord.version).toBe(2);
+    expect(sync.conflicts[0]?.clientData).toEqual({ ml: 300, note: 'offline edit' });
+    expect(sync.applied).toHaveLength(1);
+    expect(sync.applied[0]?.record.recordId).toBe('log-2');
+
+    // Direct stale expectedVersion throws SpaceRecordVersionConflictError.
+    expect(() =>
+      store.upsert(extId, 'logs', { recordId: 'log-1', data: { ml: 100 }, expectedVersion: 1 }, 'user', schema),
+    ).toThrow(SpaceRecordVersionConflictError);
+
+    // Soft delete hides from active list but keeps in includeDeleted / incremental sync.
+    const deleted = store.delete(extId, 'logs', 'log-2', 'user');
+    expect(deleted.record?.deletedAtMs).toBeTypeOf('number');
+    expect(store.list(extId, 'logs').records.map((r) => r.recordId)).toEqual(['log-1']);
+    expect(store.list(extId, 'logs', { includeDeleted: true }).records.map((r) => r.recordId).sort()).toEqual(['log-1', 'log-2']);
+  });
+
+  it('persists desktop pins, bounded mobile pin slots, replaced tabs, and visibility schedules', () => {
+    const layoutStore = new SpacesLayoutStore();
+    expect(layoutStore.getLayout().mobilePins).toEqual([]);
+
+    const updated = layoutStore.patchLayout({
+      desktopPins: ['local-a', 'local-b'],
+      mobilePins: [
+        { slot: 0, extensionId: 'local-a', mode: 'fixed' },
+        { slot: 1, extensionId: 'local-b', mode: 'scheduled' },
+      ],
+      dynamicSlotIndex: 1,
+      schedules: {
+        'local-b': [
+          {
+            id: 'weekday-work',
+            enabled: true,
+            weekdays: [1, 2, 3, 4, 5],
+            startMinute: 510,
+            endMinute: 1110,
+            priorityOnAttention: true,
+          },
+        ],
+      },
+    });
+
+    expect(updated.desktopPins).toEqual(['local-a', 'local-b']);
+    expect(updated.mobilePins).toHaveLength(2);
+    expect(updated.replacedMobileTabs).toEqual(['library', 'notes']);
+    expect(updated.dynamicSlotIndex).toBe(1);
+    expect(updated.schedules['local-b']).toHaveLength(1);
+  });
+
+  it('builds a verified bundle manifest with SHA-256 hashes and deterministic ETag', () => {
+    const artifactRoot = join(tempDir, 'release-v1');
+    mkdirSync(join(artifactRoot, 'ui'), { recursive: true });
+    writeFileSync(join(artifactRoot, 'ui', 'index.html'), '<!doctype html><h1>Hi</h1>');
+    writeFileSync(join(artifactRoot, 'ui', 'app.js'), 'console.log(1);');
+    writeFileSync(join(artifactRoot, 'ui', 'app.js.map'), 'ignored');
+    writeFileSync(join(artifactRoot, 'ui', '.secret'), 'ignored');
+
+    const manifestJson = JSON.stringify({
+      id: 'local-demo',
+      ui: {
+        main: 'ui/index.html',
+        permissions: ['theme', 'storage'],
+        collections: [{ name: 'items', title: 'Items', fields: [{ key: 'title', type: 'string', required: true }] }],
+      },
+    });
+
+    const bundle = buildLocalAppBundleManifest(
+      {
+        id: 'app-1',
+        extensionId: 'local-demo',
+        projectId: 'proj-1',
+        name: 'Demo',
+        idea: 'Demo',
+        status: 'installed',
+        workspaceRoot: artifactRoot,
+        draftVersion: 1,
+        activeVersion: 1,
+        activeReleaseId: 'rel-1',
+        installationState: 'installed',
+        enabled: true,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'rel-1',
+        appId: 'app-1',
+        version: 1,
+        sourceHash: 'a'.repeat(64),
+        artifactPath: artifactRoot,
+        manifestJson,
+        healthStatus: 'healthy',
+        createdAt: 1,
+        isActive: true,
+      },
+    );
+
+    expect(bundle.files.map((f) => f.path)).toEqual(['ui/app.js', 'ui/index.html']);
+    expect(bundle.collections).toHaveLength(1);
+    expect(bundle.etag).toMatch(/^"sha256:[a-f0-9]{32}"$/);
+    const htmlHash = createHash('sha256').update('<!doctype html><h1>Hi</h1>').digest('hex');
+    expect(bundle.files.find((f) => f.path === 'ui/index.html')?.sha256).toBe(htmlHash);
+  });
+});
