@@ -37,6 +37,24 @@ export interface XopcSpaceSummary {
   activeReleaseVersion?: number;
   conversationId?: string;
   updatedAt: string;
+  sourceKind?: string;
+  storePackageName?: string;
+  storeVersion?: string;
+  customized?: boolean;
+}
+
+export interface XopcStoreAppItem {
+  name: string;
+  displayName: string;
+  description: string;
+  category?: string;
+  latestVersion: string;
+  verified: boolean;
+  riskTier: string;
+  recommendedMobilePin: boolean;
+  installedAppId?: string;
+  installedVersion?: string;
+  updateAvailable: boolean;
 }
 
 export interface XopcSpaceBundleFile {

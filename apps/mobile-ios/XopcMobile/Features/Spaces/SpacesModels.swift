@@ -92,6 +92,30 @@ struct SpaceDetailEnvelope: Decodable, Sendable {
     let app: SpaceSummary
 }
 
+struct StoreAppItem: Codable, Hashable, Sendable, Identifiable {
+    var id: String { name }
+    let name: String
+    let displayName: String
+    let description: String
+    let category: String?
+    let latestVersion: String
+    let verified: Bool
+    let riskTier: String
+    let recommendedMobilePin: Bool
+    let installedAppId: String?
+    let installedVersion: String?
+    let updateAvailable: Bool
+}
+
+struct StoreAppCatalogEnvelope: Decodable, Sendable {
+    let items: [StoreAppItem]
+}
+
+struct StoreAppInstallEnvelope: Decodable, Sendable {
+    let app: SpaceSummary
+    let alreadyInstalled: Bool?
+}
+
 struct SpaceBundleFile: Codable, Hashable, Sendable {
     let path: String
     let mimeType: String

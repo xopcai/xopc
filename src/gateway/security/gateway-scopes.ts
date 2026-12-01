@@ -149,6 +149,21 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     if (method === 'POST') return 'workspace.write';
     return 'gateway.admin';
   }
+  if (path === '/api/local-apps/store') {
+    return method === 'GET' ? 'workspace.read' : 'gateway.admin';
+  }
+  if (path === '/api/local-apps/store/install') {
+    return method === 'POST' ? 'workspace.write' : 'gateway.admin';
+  }
+  if (/^\/api\/local-apps\/store\/[^/]+$/.test(path)) {
+    return method === 'GET' ? 'workspace.read' : 'gateway.admin';
+  }
+  if (/^\/api\/local-apps\/[^/]+\/upgrade$/.test(path)) {
+    return method === 'POST' ? 'workspace.write' : 'gateway.admin';
+  }
+  if (/^\/api\/local-apps\/[^/]+\/store$/.test(path)) {
+    return method === 'DELETE' ? 'workspace.write' : 'gateway.admin';
+  }
   if (method === 'GET' && /^\/api\/local-apps\/[^/]+\/bundle\/[^/]+$/.test(path)) {
     return 'workspace.read';
   }

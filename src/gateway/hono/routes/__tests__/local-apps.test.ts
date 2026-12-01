@@ -162,6 +162,56 @@ describe('local apps mobile scope routes', () => {
           create: () => sampleDetail,
           get: () => sampleDetail,
           install: async () => sampleDetail,
+          listStoreApps: async () => ({
+            items: [{
+              name: 'morning-brief',
+              displayName: '晨间简报',
+              description: '每日聚焦',
+              categories: ['daily'],
+              tags: [],
+              latestVersion: '1.0.0',
+              downloads: 10,
+              verified: true,
+              source: 'local-catalog',
+              riskTier: 'local-only',
+              permissions: ['theme', 'storage'],
+              collections: ['priorities'],
+              recommendedMobilePin: true,
+              updateAvailable: false,
+            }],
+            source: 'local-catalog',
+            storeReachable: false,
+            meta: { page: 1, pageSize: 50, total: 1, totalPages: 1 },
+          }),
+          getStoreAppDetail: async (name: string) => name === 'morning-brief' ? {
+            name: 'morning-brief',
+            displayName: '晨间简报',
+            description: '每日聚焦',
+            categories: ['daily'],
+            tags: [],
+            latestVersion: '1.0.0',
+            downloads: 10,
+            verified: true,
+            source: 'local-catalog',
+            riskTier: 'local-only',
+            permissions: ['theme', 'storage'],
+            collections: ['priorities'],
+            recommendedMobilePin: true,
+            updateAvailable: false,
+          } : null,
+          installFromStore: async (opts: { verifiedOnly?: boolean }) => {
+            if (opts.verifiedOnly === false) {
+              return { app: sampleDetail, alreadyInstalled: false };
+            }
+            return { app: sampleDetail, alreadyInstalled: false };
+          },
+          upgradeFromStore: async () => sampleDetail,
+          removeStoreApp: async (_id: string, opts: { deleteRecords?: boolean }) => ({
+            removed: true,
+            appId: 'app-1',
+            extensionId: sampleRecord.extensionId,
+            deletedRecords: Boolean(opts.deleteRecords),
+          }),
         },
       },
     } as never);
@@ -208,5 +258,42 @@ describe('local apps mobile scope routes', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ idea: '做一个习惯打卡应用' }),
     })).status).toBe(403);
+  });
+
+  it('serves store app catalog, detail, install, upgrade, and remove to paired mobile without leaking draftPreviewUrl', async () => {
+    const mobileApp = createScopedApp(DEFAULT_MOBILE_SCOPES);
+
+    const catalogRes = await mobileApp.request('/api/local-apps/store');
+    expect(catalogRes.status).toBe(200);
+    const catalog = await catalogRes.json() as { items: Array<{ name: string }> };
+    expect(catalog.items[0]?.name).toBe('morning-brief');
+
+    const detailRes = await mobileApp.request('/api/local-apps/store/morning-brief');
+    expect(detailRes.status).toBe(200);
+
+    const installRes = await mobileApp.request('/api/local-apps/store/install', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ packageName: 'morning-brief' }),
+    });
+    expect(installRes.status).toBe(201);
+    const installed = await installRes.json() as { app: Record<string, unknown>; alreadyInstalled: boolean };
+    expect(installed.app.id).toBe('app-1');
+    expect(installed.app.draftPreviewUrl).toBeUndefined();
+
+    const upgradeRes = await mobileApp.request('/api/local-apps/app-1/upgrade', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(upgradeRes.status).toBe(200);
+    const upgraded = await upgradeRes.json() as { app: Record<string, unknown> };
+    expect(upgraded.app.draftPreviewUrl).toBeUndefined();
+
+    const removeRes = await mobileApp.request('/api/local-apps/app-1/store?deleteRecords=1', {
+      method: 'DELETE',
+    });
+    expect(removeRes.status).toBe(200);
+    expect(await removeRes.json()).toMatchObject({ removed: true, deletedRecords: true });
   });
 });

@@ -2,14 +2,19 @@ import * as Dialog from '@radix-ui/react-dialog';
 import {
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
+  Download,
   ExternalLink,
   ImagePlus,
   Layers,
   Loader2,
   Pin,
   Play,
+  RefreshCw,
+  ShieldCheck,
   Smartphone,
   Sparkles,
+  Store,
   X,
 } from 'lucide-react';
 import {
@@ -28,7 +33,15 @@ import useSWR, { useSWRConfig } from 'swr';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { createComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
-import { createLocalApp, getSpacesLayout, listLocalApps } from '@/features/local-apps/api';
+import {
+  createLocalApp,
+  getSpacesLayout,
+  installStoreApp,
+  listLocalApps,
+  listStoreApps,
+  upgradeStoreApp,
+  type StoreAppCatalogItem,
+} from '@/features/local-apps/api';
 import {
   APP_STARTER_TEMPLATES,
   deriveAppName,
@@ -61,15 +74,22 @@ export function LocalAppsPage() {
   const [referenceImage, setReferenceImage] = useState<{ file: File; previewUrl: string } | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<AppStarterTemplate | null>(null);
+  const [storeCategory, setStoreCategory] = useState<string>('all');
+  const [installingPkg, setInstallingPkg] = useState<string | null>(null);
+  const [storeError, setStoreError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading, error } = useSWR('local-apps-list', listLocalApps);
+  const { data: storeCatalog, isLoading: storeLoading } = useSWR('local-apps-store', () => listStoreApps());
   const { data: layout } = useSWR('spaces-layout', getSpacesLayout);
 
   useEffect(() => {
-    const refreshApps = () => { void mutate('local-apps-list'); };
+    const refreshApps = () => {
+      void mutate('local-apps-list');
+      void mutate('local-apps-store');
+    };
     const refreshLayout = () => { void mutate('spaces-layout'); };
     const appEvents = ['local_app-created', 'local_app-updated', 'local_app-deleted', 'local_app-installed', 'local_app-uninstalled', 'local_app-enabled', 'local_app-disabled'];
     for (const evt of appEvents) window.addEventListener(evt, refreshApps);
@@ -121,6 +141,45 @@ export function LocalAppsPage() {
     if (filter === 'drafts') return items.filter((item) => item.installationState !== 'installed' || !item.enabled);
     return items;
   }, [data, filter]);
+
+  const filteredStoreItems = useMemo(() => {
+    const items = storeCatalog?.items ?? [];
+    if (storeCategory === 'all') return items;
+    return items.filter((item) => item.category === storeCategory || item.categories.includes(storeCategory));
+  }, [storeCatalog, storeCategory]);
+
+  async function handleStoreInstall(item: StoreAppCatalogItem, remix = false) {
+    if (installingPkg) return;
+    setInstallingPkg(item.name);
+    setStoreError(null);
+    try {
+      const res = await installStoreApp({ packageName: item.name, remix });
+      await Promise.all([mutate('local-apps-list'), mutate('local-apps-store')]);
+      if (remix) {
+        navigate(`/local-apps/${encodeURIComponent(res.app.id)}`);
+      } else {
+        navigate(localAppOpenRoute(res.app));
+      }
+    } catch (err) {
+      setStoreError(err instanceof Error ? err.message : (zh ? '安装应用失败' : 'Failed to install app'));
+    } finally {
+      setInstallingPkg(null);
+    }
+  }
+
+  async function handleStoreUpgrade(item: StoreAppCatalogItem) {
+    if (!item.installedAppId || installingPkg) return;
+    setInstallingPkg(item.name);
+    setStoreError(null);
+    try {
+      await upgradeStoreApp(item.installedAppId);
+      await Promise.all([mutate('local-apps-list'), mutate('local-apps-store')]);
+    } catch (err) {
+      setStoreError(err instanceof Error ? err.message : (zh ? '升级应用失败' : 'Failed to upgrade app'));
+    } finally {
+      setInstallingPkg(null);
+    }
+  }
 
   function attachImageFile(file: File | null | undefined) {
     if (!file || !file.type.startsWith('image/')) return;
@@ -298,58 +357,195 @@ export function LocalAppsPage() {
           </form>
         </section>
 
-        {/* Interactive Starter Templates & Remix Gallery */}
+        {/* Official xopc-store App Catalog (with starter-template fallback) */}
         <section className="mt-9">
-          <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-fg">{zh ? '精选起手模板 · 先试玩再改版' : 'Starter templates · Try & remix'}</h3>
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold text-fg">
+                <Store className="size-4 text-accent-fg" />
+                {zh ? '应用商店 · 一键安装即用' : 'App Store · One-click install'}
+              </h3>
               <p className="text-xs text-fg-muted">
-                {zh ? '点开可互动试玩，点击「基于此改版」即可在应用工坊按你的习惯二次定制。' : 'Interact with a live demo first, then remix it in App Studio.'}
+                {zh
+                  ? '官方认证精品微应用，装完即用、支持手机离线与固定底栏，也可随时基于其二次改版。'
+                  : 'Verified ready-to-use micro-apps with offline mobile support and one-click remix.'}
               </p>
             </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {APP_STARTER_TEMPLATES.map((tpl) => {
-              const title = zh ? tpl.titleZh : tpl.titleEn;
-              const subtitle = zh ? tpl.subtitleZh : tpl.subtitleEn;
-              const badge = zh ? tpl.badgeZh : tpl.badgeEn;
-              const templateIdea = zh ? tpl.ideaZh : tpl.ideaEn;
-              return (
-                <div
-                  key={tpl.id}
-                  className="flex flex-col rounded-xl border border-edge-subtle bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover"
+            <div className="inline-flex flex-wrap rounded-lg border border-edge-subtle bg-surface-panel p-1 text-xs">
+              {([
+                ['all', zh ? '全部' : 'All'],
+                ['daily', zh ? '每日聚焦' : 'Daily'],
+                ['life', zh ? '生活健康' : 'Life'],
+                ['productivity', zh ? '效率整理' : 'Productivity'],
+                ['finance', zh ? '财务订阅' : 'Finance'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStoreCategory(key)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    storeCategory === key ? 'bg-accent-soft text-accent-fg' : 'text-fg-muted hover:text-fg'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <h4 className="text-sm font-semibold text-fg">{title}</h4>
-                    <span className="shrink-0 rounded-full bg-surface-hover px-2 py-0.5 text-[10px] font-medium text-fg-muted">
-                      {badge}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-fg-muted">{subtitle}</p>
-                  <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="h-8 px-2.5 text-xs"
-                      onClick={() => setPreviewTemplate(tpl)}
-                    >
-                      <Play className="size-3.5" />
-                      {zh ? '试玩预览' : 'Try demo'}
-                    </Button>
-                    <Button
-                      type="button"
-                      className="h-8 px-3 text-xs"
-                      disabled={creating}
-                      onClick={() => void startAppCreation({ name: title, ideaText: templateIdea, templateId: tpl.id })}
-                    >
-                      <Sparkles className="size-3.5" />
-                      {zh ? '基于此改版' : 'Remix'}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          {storeError ? <p className="mb-3 text-xs text-danger" role="alert">{storeError}</p> : null}
+
+          {storeLoading ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, idx) => (
+                <Skeleton key={idx} className="h-36 rounded-xl" />
+              ))}
+            </div>
+          ) : filteredStoreItems.length > 0 ? (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredStoreItems.map((item) => {
+                const title = zh
+                  ? (item.localizations?.['zh-CN']?.displayName ?? item.displayName)
+                  : (item.localizations?.en?.displayName ?? item.displayName);
+                const desc = zh
+                  ? (item.localizations?.['zh-CN']?.description ?? item.description)
+                  : (item.localizations?.en?.description ?? item.description);
+                const busy = installingPkg === item.name;
+                const installedApp = item.installedAppId
+                  ? (data ?? []).find((a) => a.id === item.installedAppId)
+                  : undefined;
+                return (
+                  <div
+                    key={item.name}
+                    className="flex flex-col rounded-xl border border-edge-subtle bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h4 className="truncate text-sm font-semibold text-fg">{title}</h4>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-fg-muted">
+                          {item.verified ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-accent-soft px-2 py-0.5 font-medium text-accent-fg">
+                              <ShieldCheck className="size-3" />
+                              {zh ? '官方认证' : 'Verified'}
+                            </span>
+                          ) : null}
+                          <span className="rounded-full bg-surface-hover px-2 py-0.5">
+                            {item.riskTier === 'local-only'
+                              ? (zh ? '仅本地离线' : 'Local offline')
+                              : item.riskTier}
+                          </span>
+                          <span>v{item.latestVersion}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <p className="mt-2 line-clamp-2 text-xs leading-5 text-fg-muted">{desc}</p>
+                    <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                      {installedApp ? (
+                        <>
+                          {item.updateAvailable ? (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              className="h-8 px-3 text-xs"
+                              disabled={Boolean(installingPkg)}
+                              onClick={() => void handleStoreUpgrade(item)}
+                            >
+                              {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                              {zh ? '升级新版' : 'Upgrade'}
+                            </Button>
+                          ) : (
+                            <Link
+                              to={localAppOpenRoute(installedApp)}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent-soft px-3 text-xs font-medium text-accent-fg hover:opacity-90"
+                            >
+                              <CheckCircle2 className="size-3.5" />
+                              {zh ? '打开使用' : 'Open'}
+                            </Link>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="h-8 px-2.5 text-xs"
+                            disabled={Boolean(installingPkg)}
+                            onClick={() => void handleStoreInstall(item, true)}
+                          >
+                            <Sparkles className="size-3.5" />
+                            {zh ? '改版副本' : 'Remix'}
+                          </Button>
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            className="h-8 px-3 text-xs"
+                            disabled={Boolean(installingPkg)}
+                            onClick={() => void handleStoreInstall(item, false)}
+                          >
+                            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
+                            {busy ? (zh ? '安装中…' : 'Installing…') : (zh ? '一键安装' : 'Install')}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="h-8 px-2.5 text-xs"
+                            disabled={Boolean(installingPkg)}
+                            onClick={() => void handleStoreInstall(item, true)}
+                          >
+                            <Sparkles className="size-3.5" />
+                            {zh ? '安装并改版' : 'Remix'}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {APP_STARTER_TEMPLATES.map((tpl) => {
+                const title = zh ? tpl.titleZh : tpl.titleEn;
+                const subtitle = zh ? tpl.subtitleZh : tpl.subtitleEn;
+                const badge = zh ? tpl.badgeZh : tpl.badgeEn;
+                const templateIdea = zh ? tpl.ideaZh : tpl.ideaEn;
+                return (
+                  <div
+                    key={tpl.id}
+                    className="flex flex-col rounded-xl border border-edge-subtle bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h4 className="text-sm font-semibold text-fg">{title}</h4>
+                      <span className="shrink-0 rounded-full bg-surface-hover px-2 py-0.5 text-[10px] font-medium text-fg-muted">
+                        {badge}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-fg-muted">{subtitle}</p>
+                    <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-8 px-2.5 text-xs"
+                        onClick={() => setPreviewTemplate(tpl)}
+                      >
+                        <Play className="size-3.5" />
+                        {zh ? '试玩预览' : 'Try demo'}
+                      </Button>
+                      <Button
+                        type="button"
+                        className="h-8 px-3 text-xs"
+                        disabled={creating}
+                        onClick={() => void startAppCreation({ name: title, ideaText: templateIdea, templateId: tpl.id })}
+                      >
+                        <Sparkles className="size-3.5" />
+                        {zh ? '基于此改版' : 'Remix'}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* My Apps Grid */}

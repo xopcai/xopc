@@ -47,6 +47,7 @@ export const REGISTRY_COMMAND_MODULES: Record<string, CommandLoader> = {
   import: () => import('./commands/import.js'),
   skills: () => import('./commands/skills.js'),
   connectors: () => import('./commands/connectors.js'),
+  app: () => import('./commands/app.js'),
   browser: () => import('./commands/browser.js'),
   update: () => import('./commands/update.js'),
   logs: () => import('./commands/logs.js'),

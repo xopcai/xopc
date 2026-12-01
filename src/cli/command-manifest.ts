@@ -52,6 +52,7 @@ export const ROOT_HELP_COMMANDS: RootHelpCommand[] = [
   { name: 'import [options] [source]', description: 'Select skills, context and projects to import from another AI app' },
   { name: 'skills', description: 'Manage skills' },
   { name: 'connectors', description: 'Browse and install verified connector capabilities from xopc-store' },
+  { name: 'app', description: 'Verify and package xopc-store local apps (type=app)' },
   { name: 'tailscale', description: 'Tailscale status for gateway remote access' },
   { name: 'browser', description: 'Browser Control v2 diagnostics and extension setup' },
   { name: 'agents', description: 'Manage agents' },

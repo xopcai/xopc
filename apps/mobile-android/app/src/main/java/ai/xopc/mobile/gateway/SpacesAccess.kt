@@ -27,6 +27,48 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     parseSpaceSummary(root.getJSONObject("app"))
   }
 
+  suspend fun listStoreApps(profile: GatewayProfile): List<StoreAppItem> = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/store"))
+    val items = root.optJSONArray("items") ?: JSONArray()
+    List(items.length()) { index ->
+      val o = items.getJSONObject(index)
+      StoreAppItem(
+        name = o.optString("name", ""),
+        displayName = o.optString("displayName", o.optString("name", "")),
+        description = o.optString("description", ""),
+        category = o.optString("category", "").ifBlank { null },
+        latestVersion = o.optString("latestVersion", "1.0.0"),
+        verified = o.optBoolean("verified", false),
+        riskTier = o.optString("riskTier", "local-only"),
+        recommendedMobilePin = o.optBoolean("recommendedMobilePin", false),
+        installedAppId = o.optString("installedAppId", "").ifBlank { null },
+        installedVersion = o.optString("installedVersion", "").ifBlank { null },
+        updateAvailable = o.optBoolean("updateAvailable", false),
+      )
+    }.filter { it.name.isNotBlank() }
+  }
+
+  suspend fun installStoreApp(
+    profile: GatewayProfile,
+    packageName: String,
+    remix: Boolean = false,
+  ): SpaceSummary = scoped(profile) {
+    val body = JSONObject().put("packageName", packageName)
+    if (remix) body.put("remix", true)
+    val root = JSONObject(gateway.request("/api/local-apps/store/install", "POST", body.toString()))
+    parseSpaceSummary(root.getJSONObject("app"))
+  }
+
+  suspend fun upgradeStoreApp(profile: GatewayProfile, appId: String): SpaceSummary = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/local-apps/${encode(appId)}/upgrade", "POST", "{}"))
+    parseSpaceSummary(root.getJSONObject("app"))
+  }
+
+  suspend fun removeStoreApp(profile: GatewayProfile, appId: String, deleteRecords: Boolean = false) = scoped(profile) {
+    val suffix = if (deleteRecords) "?deleteRecords=1" else ""
+    gateway.request("/api/local-apps/${encode(appId)}/store$suffix", "DELETE")
+  }
+
   suspend fun fetchLayout(profile: GatewayProfile): SpacesLayout = scoped(profile) {
     parseLayout(JSONObject(gateway.request("/api/spaces/layout")))
   }

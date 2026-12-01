@@ -22,6 +22,7 @@ export const LocalAppSourceHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const LocalAppStatusSchema = z.enum(['preview_ready', 'installed', 'degraded']);
 export const LocalAppInstallationStateSchema = z.enum(['not_installed', 'installed']);
 export const LocalAppReleaseHealthSchema = z.enum(['healthy', 'failed']);
+export const LocalAppSourceKindSchema = z.enum(['authored', 'store']);
 
 export const LocalAppAcceptanceCheckSchema = z.strictObject({
   id: z.enum(['document', 'content', 'interaction', 'criteria', 'mobile_viewport']),
@@ -76,6 +77,11 @@ export const LocalAppRecordSchema = z.strictObject({
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   installedAt: z.number().int().nonnegative().optional(),
+  sourceKind: LocalAppSourceKindSchema.optional(),
+  storePackageName: z.string().min(1).optional(),
+  storeVersion: z.string().min(1).optional(),
+  storeSourceHash: LocalAppSourceHashSchema.optional(),
+  customized: z.boolean().optional(),
 });
 
 export const LocalAppAcceptanceRunSchema = LocalAppAcceptanceOutputSchema;
@@ -212,6 +218,7 @@ export const LocalAppRuntimeMessageSchema = z.discriminatedUnion('type', [
 export type LocalAppStatus = z.infer<typeof LocalAppStatusSchema>;
 export type LocalAppInstallationState = z.infer<typeof LocalAppInstallationStateSchema>;
 export type LocalAppReleaseHealth = z.infer<typeof LocalAppReleaseHealthSchema>;
+export type LocalAppSourceKind = z.infer<typeof LocalAppSourceKindSchema>;
 export type LocalAppAcceptanceCheck = z.infer<typeof LocalAppAcceptanceCheckSchema>;
 export type LocalAppAcceptanceResult = z.infer<typeof LocalAppAcceptanceResultSchema>;
 export type LocalAppAcceptanceInput = z.infer<typeof LocalAppAcceptanceInputSchema>;

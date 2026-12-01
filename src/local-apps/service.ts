@@ -11,6 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import {
   ExtensionCapabilityBindingsSchema,
@@ -18,7 +19,20 @@ import {
   LocalAppResourceScopesSchema,
   type LocalAppResourceScopes,
   type LocalAppPreviewSnapshot,
+  type StoreAppCatalogResponse,
+  type StoreAppDetail,
+  type StoreAppRemoveResult,
 } from '@xopcai/gateway-contract';
+import {
+  extractStoreAppZipToStaging,
+  isAutoGrantablePermissions,
+} from './app-pack.js';
+import {
+  downloadOrPackStoreApp,
+  getStoreAppCatalogDetail,
+  listStoreAppCatalog,
+  type StoreAppListParams,
+} from './store-catalog.js';
 import { CapabilityError } from '../capabilities/runtime/errors.js';
 import { getAutomation } from '../automations/storage/index.js';
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
@@ -493,6 +507,9 @@ export class LocalAppService {
     const app = this.store.get(id);
     if (!app) throw new CapabilityError('NOT_FOUND', 'Local app not found');
     return runSqliteWriteTransaction(() => {
+      if (app.sourceKind === 'store' && !app.customized) {
+        this.store.markCustomized(id);
+      }
       const bindings = new DurableState<string>('local-app-development');
       const existing = this.findDevelopmentConversation(app);
       if (existing) {
@@ -1068,5 +1085,239 @@ export class LocalAppService {
       extensionId: existing.extensionId,
     });
     return { deleted: true, appId: existing.id, extensionId: existing.extensionId };
+  }
+
+  async listStoreApps(params: StoreAppListParams = {}): Promise<StoreAppCatalogResponse> {
+    return listStoreAppCatalog(this.options.getConfig(), this.store.list(), params);
+  }
+
+  async getStoreAppDetail(packageName: string): Promise<StoreAppDetail | null> {
+    return getStoreAppCatalogDetail(this.options.getConfig(), this.store.list(), packageName);
+  }
+
+  async installFromStore(input: {
+    packageName: string;
+    version?: string;
+    remix?: boolean;
+    verifiedOnly?: boolean;
+  }): Promise<{ app: LocalAppDetail; alreadyInstalled: boolean }> {
+    const packageName = requireText(input.packageName, 'Package name');
+    if (!input.remix) {
+      const existing = this.store.findByStorePackageName(packageName, { onlyUncustomized: true });
+      if (existing && existing.installationState === 'installed') {
+        return { app: this.get(existing.id)!, alreadyInstalled: true };
+      }
+    }
+
+    const downloaded = await downloadOrPackStoreApp(this.options.getConfig(), packageName, input.version);
+    if (input.verifiedOnly && !downloaded.verified) {
+      throw new CapabilityError('FORBIDDEN', 'Only verified official store apps can be installed directly from mobile');
+    }
+
+    const suffix = randomBytes(4).toString('hex');
+    const slug = slugifyProjectName(packageName).slice(0, 48);
+    const extensionId = `local-${slug}-${suffix}`;
+    const workspaceRoot = join(this.options.workspaceRoot, 'local-apps', extensionId);
+    const previewToken = randomBytes(24).toString('base64url');
+    const stagingRoot = mkdtempSync(join(tmpdir(), 'xopc-store-app-stage-'));
+
+    let createdProjectId: string | null = null;
+    let createdAppId: string | null = null;
+    try {
+      const extracted = extractStoreAppZipToStaging(downloaded.buffer, stagingRoot, extensionId);
+      validateLocalAppPackage(stagingRoot, extensionId);
+
+      mkdirSync(workspaceRoot, { recursive: true });
+      cpSync(stagingRoot, workspaceRoot, { recursive: true, filter: shouldCopyLocalAppPath });
+
+      const displayName = downloaded.displayName || extracted.manifest.name || packageName;
+      const description = downloaded.description || extracted.manifest.description || undefined;
+      const project = this.options.projects.create({
+        name: displayName,
+        slug: extensionId,
+        description: description || `Store app: ${packageName}`,
+        brief: description || `Installed from xopc-store package ${packageName}@${downloaded.version}`,
+        instructions: 'Use the $build-xopc-local-app skill. Preserve the extension id and validate the app before each install.',
+        defaultAgentId: 'coder',
+        workspaceRoot,
+        projectKind: 'coding',
+      });
+      createdProjectId = project.id;
+
+      const app = this.store.create({
+        extensionId,
+        projectId: project.id,
+        name: displayName,
+        description,
+        idea: description || displayName,
+        workspaceRoot: project.workspaceRoot ?? workspaceRoot,
+        previewToken,
+        sourceKind: 'store',
+        storePackageName: packageName,
+        storeVersion: downloaded.version,
+        storeSourceHash: extracted.sourceHash,
+        customized: Boolean(input.remix),
+      });
+      createdAppId = app.id;
+      this.options.emit('local_app.created', { appId: app.id, projectId: project.id });
+
+      await this.install(app.id);
+
+      if (isAutoGrantablePermissions(extracted.permissions, extracted.manifest.ui.capabilities)) {
+        const grant = this.getUiGrant(extensionId);
+        if (grant.manifestDigest && !grant.granted) {
+          this.grantUiPermissions(extensionId, grant.manifestDigest);
+        }
+      }
+
+      log.info(
+        { appId: app.id, extensionId, packageName, version: downloaded.version, source: downloaded.source },
+        'Installed local app from store',
+      );
+      return { app: this.get(app.id)!, alreadyInstalled: false };
+    } catch (error) {
+      if (createdAppId) {
+        try {
+          const existingApp = this.store.get(createdAppId);
+          if (existingApp?.installationState === 'installed') {
+            await this.uninstall(createdAppId);
+          }
+          this.store.deleteApp(createdAppId, extensionId, { deleteRecords: true });
+        } catch {
+          // Best-effort cleanup after failed store install.
+        }
+      }
+      if (createdProjectId) {
+        try {
+          this.options.projects.delete(createdProjectId);
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+      rmSync(workspaceRoot, { recursive: true, force: true });
+      throw error;
+    } finally {
+      rmSync(stagingRoot, { recursive: true, force: true });
+    }
+  }
+
+  async upgradeFromStore(
+    id: string,
+    input: { version?: string; verifiedOnly?: boolean } = {},
+  ): Promise<LocalAppDetail> {
+    const existing = this.store.get(id);
+    if (!existing) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+    if (existing.sourceKind !== 'store' || !existing.storePackageName) {
+      throw new CapabilityError('INVALID_INPUT', 'Only store-installed apps can be upgraded from the store');
+    }
+    if (existing.customized) {
+      throw new CapabilityError('REVISION_CONFLICT', 'Customized apps cannot be auto-overwritten by store upgrades');
+    }
+
+    const downloaded = await downloadOrPackStoreApp(
+      this.options.getConfig(),
+      existing.storePackageName,
+      input.version,
+    );
+    if (input.verifiedOnly && !downloaded.verified) {
+      throw new CapabilityError('FORBIDDEN', 'Only verified official store apps can be upgraded from mobile');
+    }
+
+    const stagingRoot = mkdtempSync(join(tmpdir(), 'xopc-store-app-upgrade-'));
+    const backupWorkspace = mkdtempSync(join(tmpdir(), 'xopc-store-app-backup-'));
+    let workspaceReplaced = false;
+    try {
+      const extracted = extractStoreAppZipToStaging(downloaded.buffer, stagingRoot, existing.extensionId);
+      validateLocalAppPackage(stagingRoot, existing.extensionId);
+
+      if (existsSync(existing.workspaceRoot)) {
+        cpSync(existing.workspaceRoot, backupWorkspace, { recursive: true });
+        rmSync(existing.workspaceRoot, { recursive: true, force: true });
+      }
+      mkdirSync(existing.workspaceRoot, { recursive: true });
+      cpSync(stagingRoot, existing.workspaceRoot, { recursive: true, filter: shouldCopyLocalAppPath });
+      workspaceReplaced = true;
+
+      await this.install(existing.id);
+
+      this.store.updateStoreMetadata(existing.id, {
+        storeVersion: downloaded.version,
+        storeSourceHash: extracted.sourceHash,
+        name: downloaded.displayName || existing.name,
+        description: downloaded.description || existing.description || null,
+      });
+
+      if (isAutoGrantablePermissions(extracted.permissions, extracted.manifest.ui.capabilities)) {
+        const grant = this.getUiGrant(existing.extensionId);
+        if (grant.manifestDigest && !grant.granted) {
+          this.grantUiPermissions(existing.extensionId, grant.manifestDigest);
+        }
+      }
+
+      log.info(
+        { appId: existing.id, packageName: existing.storePackageName, version: downloaded.version },
+        'Upgraded store app',
+      );
+      return this.get(existing.id)!;
+    } catch (error) {
+      if (workspaceReplaced) {
+        try {
+          rmSync(existing.workspaceRoot, { recursive: true, force: true });
+          cpSync(backupWorkspace, existing.workspaceRoot, { recursive: true });
+        } catch {
+          // Best-effort restore.
+        }
+      }
+      throw error;
+    } finally {
+      rmSync(stagingRoot, { recursive: true, force: true });
+      rmSync(backupWorkspace, { recursive: true, force: true });
+    }
+  }
+
+  async removeStoreApp(
+    id: string,
+    options: { deleteRecords?: boolean } = {},
+  ): Promise<StoreAppRemoveResult> {
+    const existing = this.store.get(id);
+    if (!existing) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+
+    if (existing.installationState === 'installed') {
+      await this.uninstall(existing.id);
+    }
+
+    const nextLayout = this.layout.removeExtension(existing.extensionId);
+    this.options.emit('spaces.layout.updated', nextLayout);
+
+    const deleteRecords = Boolean(options.deleteRecords);
+    this.store.deleteApp(existing.id, existing.extensionId, { deleteRecords });
+
+    const releaseDir = this.releaseRoot(existing.id);
+    if (existsSync(releaseDir)) {
+      rmSync(releaseDir, { recursive: true, force: true });
+    }
+    if (existsSync(existing.workspaceRoot)) {
+      rmSync(existing.workspaceRoot, { recursive: true, force: true });
+    }
+    try {
+      this.options.projects.delete(existing.projectId);
+    } catch {
+      // Backing project may already be removed.
+    }
+
+    this.options.emit('local_app.deleted', {
+      appId: existing.id,
+      extensionId: existing.extensionId,
+    });
+    log.info(
+      { appId: existing.id, extensionId: existing.extensionId, deleteRecords },
+      'Removed local app',
+    );
+    return {
+      removed: true,
+      appId: existing.id,
+      extensionId: existing.extensionId,
+      deletedRecords: deleteRecords,
+    };
   }
 }
