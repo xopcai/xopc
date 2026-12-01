@@ -203,6 +203,136 @@ export async function listSkillCategories(
   return response.items;
 }
 
+export const MAX_APP_STORE_ZIP_BYTES = 5 * 1024 * 1024;
+
+/** Public local-app (`type=app`) catalog exposed by xopc-store. */
+export async function listAppPackages(
+  storeBaseUrl: string,
+  params: SkillsStoreListParams,
+  options?: { signal?: AbortSignal },
+): Promise<SkillsStoreListResponse> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const sp = new URLSearchParams();
+  sp.set('type', 'app');
+  if (params.q?.trim()) sp.set('q', params.q.trim());
+  if (params.page != null) sp.set('page', String(params.page));
+  if (params.pageSize != null) sp.set('pageSize', String(params.pageSize));
+  if (params.sort) sp.set('sort', params.sort);
+  if (params.category?.trim()) sp.set('category', params.category.trim());
+  return fetchJson<SkillsStoreListResponse>(`${base}/api/v1/packages?${sp.toString()}`, {
+    signal: options?.signal ?? AbortSignal.timeout(15_000),
+  });
+}
+
+export interface StoreAppPackageMeta {
+  riskTier?: 'local-only' | 'device' | 'capabilities';
+  permissions?: string[];
+  collections?: string[];
+  recommendedMobilePin?: boolean;
+}
+
+export interface StoreAppPackageDetail extends MarketplacePackageDetail {
+  type: 'app';
+  category?: string | null;
+  categories?: string[];
+  tags?: string[];
+  appMeta?: StoreAppPackageMeta;
+}
+
+export async function fetchStoreAppPackageDetail(
+  storeBaseUrl: string,
+  packageName: string,
+  signal?: AbortSignal,
+): Promise<StoreAppPackageDetail> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const enc = encodeURIComponent(packageName.trim());
+  const pkg = await fetchJson<StoreAppPackageDetail>(`${base}/api/v1/packages/${enc}`, {
+    signal: signal ?? AbortSignal.timeout(15_000),
+  });
+  if (pkg.type !== 'app') {
+    throw new Error(`Package "${packageName}" has type "${pkg.type}" (expected app).`);
+  }
+  return pkg;
+}
+
+export async function resolveAppZipDownloadUrl(
+  storeBaseUrl: string,
+  packageName: string,
+  version?: string,
+): Promise<{
+  downloadUrl: string;
+  version: string;
+  sha256?: string;
+  verified: boolean;
+  pkg: StoreAppPackageDetail;
+}> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const pkg = await fetchStoreAppPackageDetail(base, packageName);
+  const verified = pkg.publisher?.verification === 'verified' || pkg.author?.username === 'xopcai';
+  if (version?.trim() && version.trim() !== pkg.latestVersion.version) {
+    const enc = encodeURIComponent(packageName.trim());
+    const v = encodeURIComponent(version.trim());
+    const detail = await fetchJson<{
+      downloadUrl: string;
+      version: string;
+      sha256?: string | null;
+    }>(`${base}/api/v1/packages/${enc}/versions/${v}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!detail.downloadUrl) {
+      throw new Error('Store app version has no download URL');
+    }
+    assertDownloadUrlAllowed(detail.downloadUrl, base);
+    return {
+      downloadUrl: detail.downloadUrl,
+      version: detail.version,
+      ...(detail.sha256 ? { sha256: detail.sha256 } : {}),
+      verified,
+      pkg,
+    };
+  }
+  const lv = pkg.latestVersion;
+  if (!lv?.downloadUrl) {
+    throw new Error('Store app package has no published version');
+  }
+  assertDownloadUrlAllowed(lv.downloadUrl, base);
+  return {
+    downloadUrl: lv.downloadUrl,
+    version: lv.version,
+    ...(lv.sha256 ? { sha256: lv.sha256 } : {}),
+    verified,
+    pkg,
+  };
+}
+
+export async function downloadAppStoreZipBuffer(
+  storeBaseUrl: string,
+  downloadUrl: string,
+  expectedSha256?: string,
+): Promise<Buffer> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  assertDownloadUrlAllowed(downloadUrl, base);
+  const res = await fetch(downloadUrl, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) {
+    throw new Error(`Failed to download app archive (${res.status})`);
+  }
+  const len = res.headers.get('content-length');
+  if (len) {
+    const n = Number(len);
+    if (Number.isFinite(n) && n > MAX_APP_STORE_ZIP_BYTES) {
+      throw new Error(`App archive exceeds maximum size (${MAX_APP_STORE_ZIP_BYTES} bytes)`);
+    }
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_APP_STORE_ZIP_BYTES) {
+    throw new Error(`App archive exceeds maximum size (${MAX_APP_STORE_ZIP_BYTES} bytes)`);
+  }
+  if (expectedSha256 !== undefined) {
+    verifyStoreArtifactSha256(buf, expectedSha256);
+  }
+  return buf;
+}
+
 /** Public integration catalog exposed by xopc-store. */
 export function listConnectorPackages(storeBaseUrl: string, params: SkillsStoreListParams) {
   return listIntegrationPackages(storeBaseUrl, params);

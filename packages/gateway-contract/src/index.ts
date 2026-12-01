@@ -46,6 +46,7 @@ export * from './capabilities.js';
 export * from './app-context.js';
 export * from './extension-capabilities.js';
 export * from './local-apps.js';
+export * from './local-app-store.js';
 export * from './chat-previews.js';
 export * from './usage.js';
 export * from './task-result-delivery.js';

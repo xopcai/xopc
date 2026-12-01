@@ -341,7 +341,9 @@ export class ProjectStore {
   }
 
   list(query: ProjectListQuery = {}): ProjectListResult {
-    const conditions: string[] = [];
+    const conditions: string[] = [
+      `NOT EXISTS (SELECT 1 FROM local_apps la WHERE la.project_id = p.project_id AND la.source_kind = 'store' AND la.customized = 0)`,
+    ];
     const params: Array<string | number> = [];
     if (query.resourceRestriction) {
       const scope = query.resourceRestriction.scope;
@@ -379,7 +381,9 @@ export class ProjectStore {
   }
 
   listWithSidebarSessions(query: SidebarProjectListQuery = {}): ProjectListResult {
-    const projectConditions: string[] = [];
+    const projectConditions: string[] = [
+      `NOT EXISTS (SELECT 1 FROM local_apps la WHERE la.project_id = p.project_id AND la.source_kind = 'store' AND la.customized = 0)`,
+    ];
     const sessionConditions: string[] = [];
     const params: Array<string | number> = [];
 
