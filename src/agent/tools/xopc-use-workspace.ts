@@ -502,6 +502,25 @@ export async function handleLocalApp(
   const localApps = deps.getLocalAppService?.();
   if (!localApps) return { ok: false, error: 'Local app service is unavailable' };
 
+  if (command === 'store_search') {
+    const q = trimString(args.query) ?? trimString(args.q);
+    const category = trimString(args.category);
+    const catalog = await localApps.listStoreApps({ q, category, page: 1, pageSize: 20 });
+    return { ok: true, ...catalog };
+  }
+
+  if (command === 'store_install') {
+    const packageName = trimString(args.packageName) ?? trimString(args.name);
+    if (!packageName) return { ok: false, error: 'packageName is required' };
+    const version = trimString(args.version);
+    const remix = args.remix === true;
+    if (dryRun) {
+      return { ok: true, dryRun: true, action: 'install_store_app', input: { packageName, version, remix } };
+    }
+    const result = await localApps.installFromStore({ packageName, version, remix, verifiedOnly: false });
+    return { ok: true, ...result };
+  }
+
   if (command === 'create') {
     const name = trimString(args.name);
     const idea = trimString(args.idea);
