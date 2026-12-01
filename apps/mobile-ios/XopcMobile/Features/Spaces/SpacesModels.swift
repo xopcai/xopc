@@ -93,7 +93,10 @@ struct SpaceDetailEnvelope: Decodable, Sendable {
 }
 
 struct StoreAppItem: Codable, Hashable, Sendable, Identifiable {
-    var id: String { name }
+    var id: String {
+        name
+    }
+
     let name: String
     let displayName: String
     let description: String
