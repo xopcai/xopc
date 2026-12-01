@@ -1,7 +1,6 @@
 import { currentDeviceExecutionActor } from '../../endpoint-tools/execution-actor.js';
 import { hasGatewayScope } from '../security/gateway-scopes.js';
 import type { RealtimeAudience } from '../../realtime/broker.js';
-import { isPhoneAssistanceSuspended } from '../../phone/assistance.js';
 import { isBrowserAssistanceSuspended } from '../../browser/assistance.js';
 import { getConnectionResumeInput, isConnectionSuspended } from '../../storage/sqlite/connection-wait-repository.js';
 import { isClarificationSuspended } from '../../storage/sqlite/clarification-wait-repository.js';
@@ -379,7 +378,7 @@ export async function *runGatewayAgent(
         const clarificationSuspended = isClarificationSuspended(conversationId, runId);
         const secretSuspended = isSecretRequestSuspended(conversationId, runId);
         const browserSuspended = isBrowserAssistanceSuspended(conversationId, runId);
-        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || isPhoneAssistanceSuspended(conversationId, runId) || browserSuspended;
+        const suspended = connectionSuspended || clarificationSuspended || secretSuspended || browserSuspended;
         const cancelled = mergedSignal.aborted || embeddedAborted;
         const endStatus = cancelled ? 'cancelled' : suspended ? 'suspended' : streamError ? 'error' : 'success';
         const endSummary = cancelled

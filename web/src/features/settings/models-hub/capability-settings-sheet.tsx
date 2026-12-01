@@ -21,7 +21,7 @@ export function CapabilitySettingsSheet() {
   const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [use, setUse] = useState<ModelSetupUse>();
-  const [purpose, setPurpose] = useState<'phone' | 'automation'>();
+  const [purpose, setPurpose] = useState<'automation'>();
   const [view, setView] = useState<'settings' | 'services'>('settings');
   const [pending, setPending] = useState(false);
   isOpen.current = open;
@@ -34,7 +34,7 @@ export function CapabilitySettingsSheet() {
         returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         const nearestDialog = returnFocus.current?.closest<HTMLElement>(modalDialogSelector);
         if (!nearestDialog?.closest('[data-capability-settings-sheet]')) setPortalHost(nearestDialog?.parentElement?.closest<HTMLElement>(modalDialogSelector) ?? nearestDialog ?? null);
-      } setUse(use); setPurpose(detail?.purpose === 'phone' || detail?.purpose === 'automation' ? detail.purpose : undefined); setOpen(true); setView(detail?.view === 'services' ? 'services' : 'settings'); }
+      } setUse(use); setPurpose(detail?.purpose === 'automation' ? detail.purpose : undefined); setOpen(true); setView(detail?.view === 'services' ? 'services' : 'settings'); }
     };
     const close = () => {
       if (pending) return;
@@ -61,7 +61,7 @@ export function CapabilitySettingsSheet() {
   return <Dialog.Root open={open} onOpenChange={value => { if (!pending) setOpen(value); }}><Dialog.Portal forceMount container={portalHost ?? undefined}><div className="contents"><Activity mode={open ? 'visible' : 'hidden'}>
     <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[150] bg-scrim" />
     <Dialog.Content data-capability-settings-sheet aria-describedby={undefined} forceMount onCloseAutoFocus={event => { event.preventDefault(); requestAnimationFrame(() => returnFocus.current?.focus()); }} className="xopc-dialog-content fixed inset-x-3 top-1/2 z-[151] mx-auto flex h-[min(48rem,calc(100dvh-2rem))] w-[calc(100%-1.5rem)] max-w-3xl -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay" onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} onInteractOutside={event => { if (pending) event.preventDefault(); }}>
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-edge px-5 py-4"><div><Dialog.Title className="text-base font-semibold text-fg">{purpose === 'phone' ? (zh ? '手机模型服务' : 'Phone model services') : purpose === 'automation' ? (zh ? '自动化模型' : 'Automation models') : use ? capabilityLabels[use][zh ? 0 : 1] : ''}</Dialog.Title></div><Button variant="ghost" className="size-11 shrink-0 p-0" aria-label={zh ? '关闭设置' : 'Close settings'} disabled={pending} onClick={() => setOpen(false)}><X className="size-4" aria-hidden /></Button></header>
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-edge px-5 py-4"><div><Dialog.Title className="text-base font-semibold text-fg">{purpose === 'automation' ? (zh ? '自动化模型' : 'Automation models') : use ? capabilityLabels[use][zh ? 0 : 1] : ''}</Dialog.Title></div><Button variant="ghost" className="size-11 shrink-0 p-0" aria-label={zh ? '关闭设置' : 'Close settings'} disabled={pending} onClick={() => setOpen(false)}><X className="size-4" aria-hidden /></Button></header>
       <div className="shrink-0 border-b border-edge px-5 py-3"><SlidingTabList role="tablist" aria-label={zh ? '能力配置' : 'Capability configuration'} className="inline-flex gap-1 rounded-xl bg-surface-inset p-1" indicatorClassName="rounded-md bg-surface-panel shadow-sm">{(['settings', 'services'] as const).map(tab => <Button key={tab} id={`${id}-${tab}`} role="tab" aria-selected={view === tab} aria-controls={`${id}-panel`} tabIndex={view === tab ? 0 : -1} variant="ghost" className={view === tab ? 'bg-surface-panel text-fg shadow-sm hover:bg-surface-panel' : ''} disabled={pending} onClick={() => changeView(tab)} onKeyDown={event => {
         if (pending || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
@@ -69,7 +69,7 @@ export function CapabilitySettingsSheet() {
         changeView(next); document.getElementById(`${id}-${next}`)?.focus();
       }}>{tab === 'settings' ? (zh ? '模型与参数' : 'Model and parameters') : (zh ? '管理服务' : 'Manage services')}</Button>)}</SlidingTabList></div>
       <div ref={body} id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${view}`} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5">{use ? <Suspense fallback={<SettingsPanelSkeleton />}><Editor key={use} inlineUse={use} inlineView={view} onViewChange={setView} onPendingChange={setPending} /></Suspense> : null}</div>
-      <footer className="flex shrink-0 items-center justify-between gap-4 border-t border-edge px-5 py-3"><p className="text-xs leading-relaxed text-fg-muted">{pending ? (zh ? '正在保存…' : 'Saving…') : view === 'settings' ? (zh ? '自动保存' : 'Saves automatically') : null}</p><Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>{purpose === 'phone' ? (zh ? '返回手机设置' : 'Back to phone settings') : purpose === 'automation' ? (zh ? '返回自动化' : 'Back to automation') : (zh ? '完成' : 'Done')}</Button></footer>
+      <footer className="flex shrink-0 items-center justify-between gap-4 border-t border-edge px-5 py-3"><p className="text-xs leading-relaxed text-fg-muted">{pending ? (zh ? '正在保存…' : 'Saving…') : view === 'settings' ? (zh ? '自动保存' : 'Saves automatically') : null}</p><Button variant="secondary" disabled={pending} onClick={() => setOpen(false)}>{purpose === 'automation' ? (zh ? '返回自动化' : 'Back to automation') : (zh ? '完成' : 'Done')}</Button></footer>
     </Dialog.Content>
   </Activity></div></Dialog.Portal></Dialog.Root>;
 }

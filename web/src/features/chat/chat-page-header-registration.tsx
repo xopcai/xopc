@@ -12,7 +12,6 @@ import { BrowserPreviewButton } from '@/features/browser-preview/browser-preview
 import { ComputerChatButton } from '@/features/chat/computer/computer-chat-button';
 import { ChatExecutionTargetPill } from '@/features/endpoint-tools/chat-execution-target-pill';
 import { ExecutionDevicePicker } from '@/features/endpoint-tools/execution-device-picker';
-import { PhoneChatButton } from '@/features/phone/phone-chat-button';
 import { ChatWorkspaceControl } from '@/features/chat/workspace/chat-workspace-control';
 import { matchesTerminalShortcut } from '@/features/chat/terminal/terminal-shortcut';
 import {
@@ -260,7 +259,6 @@ export const ChatPageHeaderRegistration = memo(function ChatPageHeaderRegistrati
           {showContextControls && !workspaceOpen ? <span aria-hidden className="mx-0.5 h-6 w-px shrink-0 bg-edge-subtle" /> : null}
           {activeConversationId ? <BrowserPreviewButton conversationId={activeConversationId} /> : null}
           {activeConversationId ? <ComputerChatButton key={activeConversationId} conversationId={activeConversationId} /> : null}
-          {activeConversationId ? <PhoneChatButton conversationId={activeConversationId} /> : null}
           {showContextControls && !workspaceOpen ? (
             <ChatWorkspaceControl
               key={`workspace:${activeConversationId ?? projectId}`}

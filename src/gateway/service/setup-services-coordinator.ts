@@ -8,7 +8,6 @@ import type { ChannelManager } from '../../channels/manager.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 import type { Config } from '../../config/schema.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
-import type { PhoneSetupService } from '../../phone/setup/service.js';
 import { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
 import { withGatewayConfigWriteLock } from '../hono/lib/config-write-lock.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
@@ -25,13 +24,11 @@ export interface GatewaySetupServicesDeps {
   getOptionalAgentService: () => AgentService | null;
   endpointTools: EndpointToolRuntime;
   refreshAgentCatalog: () => void;
-  createPhoneSetup: () => PhoneSetupService;
   emit: (type: string, payload: unknown) => void;
 }
 
 export class GatewaySetupServicesCoordinator {
   private _mcpSetup?: McpConversationSetup;
-  private _phoneSetup?: PhoneSetupService;
   private _selfConfig?: SelfConfigService;
   private _setupScenes?: UnifiedSetupSceneService;
   private _browserSetup?: BrowserSetupService;
@@ -64,10 +61,6 @@ export class GatewaySetupServicesCoordinator {
         content: `MCP configuration is saved. This is the automatic continuation, not the setup turn. Use tool_search with the exact query mcp__${goal.serverId.replace(/-/g, '_')} to discover this server’s native tools, then complete the original user objective. A natural-language tool search may miss the service; retry with this exact namespace before reporting unavailable tools. For a connection-only request, briefly report the verified connection and its capabilities without reading account data or running business tools. For a task request, finish the original task and report the verified result. A connection check is not a business result. Do not repeat configuration, request secrets, or treat this status as extra write permission. Setup data: ${JSON.stringify({ serverId: goal.serverId, originalObjective: goal.purpose, objective: goal.objective })}`,
       })).ok,
     });
-  }
-
-  get phoneSetup(): PhoneSetupService {
-    return this._phoneSetup ??= this.deps.createPhoneSetup();
   }
 
   get selfConfig(): SelfConfigService {

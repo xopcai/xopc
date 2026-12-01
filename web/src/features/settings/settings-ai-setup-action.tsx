@@ -5,11 +5,6 @@ import { Button } from '@/components/ui/button';
 import { useLocaleStore } from '@/stores/locale-store';
 
 const setupTargets = {
-  phone: {
-    scene: 'configure-phone',
-    zh: '帮我配置 Phone Use，从模型、依赖、手机连接到验收。',
-    en: 'Help configure Phone Use: model, dependencies, phone connection and verification.',
-  },
   browser: {
     scene: 'configure-xopc',
     zh: '帮我配置 Browser Use，连接本机 Chrome 并完成验收。',

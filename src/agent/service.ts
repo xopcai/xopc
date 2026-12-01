@@ -300,7 +300,6 @@ export class AgentService {
       getSelfConfigService: config.getSelfConfigService,
       getSetupSceneService: config.getSetupSceneService,
       getCapabilityChannelState: config.getCapabilityChannelState,
-      getPhoneSetupService: config.getPhoneSetupService,
       canConfigureEndpoint: config.canConfigureEndpoint,
       deliverOutbound: config.deliverOutbound,
       emitBrowserEvent: config.emitBrowserEvent,
@@ -1035,7 +1034,6 @@ export class AgentService {
   async cancelConfigurationSetups(conversationId: string): Promise<void> {
     await Promise.all([
       this.config.getMcpSetupService?.()?.cancelConversation(conversationId),
-      this.config.getPhoneSetupService?.()?.cancelConversation(conversationId),
       this.config.getBrowserSetupService?.()?.cancelConversation(conversationId),
     ]);
   }
@@ -1050,10 +1048,7 @@ export class AgentService {
     const { abortEmbeddedRun } = await import('./embedded/runs.js');
     await abortEmbeddedRun(key);
     await this.cancelConfigurationSetups(key);
-    const { getPhoneRuntime } = await import('../phone/runtime.js');
-    const { cancelPhoneAssistance } = await import('../phone/assistance.js');
     const { cancelBrowserAssistance } = await import('../browser/assistance.js');
-    cancelPhoneAssistance(key); await getPhoneRuntime().stop(key, 'close');
     cancelBrowserAssistance(key);
     const task = await this.sessionStore.reset(key);
     if (!task) {

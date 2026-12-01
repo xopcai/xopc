@@ -16,7 +16,6 @@ const SCENE_TO_SETTINGS_SECTION: Record<SetupSceneId, string> = {
   channels: 'channels',
   computer: 'agent-computer',
   browser: 'agent-browser',
-  phone: 'agent-phone',
   mcp: 'capabilities',
 };
 

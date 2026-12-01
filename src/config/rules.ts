@@ -76,7 +76,6 @@ export const BASE_RELOAD_RULES: ReloadRule[] = [
   { prefix: 'session', kind: 'hot', description: 'Session routing, reset, and storage policy' },
   { prefix: 'browser', kind: 'hot', description: 'Browser driver, observation, and security policy' },
   { prefix: 'computer', kind: 'hot', description: 'Desktop control policy' },
-  { prefix: 'phone', kind: 'hot', description: 'Phone control policy' },
   { prefix: 'workspace', kind: 'hot', description: 'Workspace import settings' },
   { prefix: 'messages', kind: 'hot', description: 'Message delivery and TTS settings' },
   { prefix: 'voice', kind: 'hot', description: 'Voice input and realtime settings' },

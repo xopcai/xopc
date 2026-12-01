@@ -1,6 +1,6 @@
 ---
 name: configure-xopc
-description: Guide xopc self-configuration, readiness inspection, connection, repair, and verification across Models, Web Search, Voice, Channels, Computer Use, Browser Use, Phone Use, MCP, and Avatars/Preferences. Use for App setup requests or missing capability recovery.
+description: Guide xopc self-configuration, readiness inspection, connection, repair, and verification across Models, Web Search, Voice, Channels, Computer Use, Browser Use, MCP, and Avatars/Preferences. Use for App setup requests or missing capability recovery.
 metadata:
   i18n:
     en:
@@ -41,8 +41,7 @@ Keep the user-facing explanation focused on one next action; avoid
 exposing setup IDs, internal state keys, or narrating every document/tool read.
 
 Read [the scene index](references/scene-index.md) when the target is unclear. For Browser Use,
-read [Browser overview](references/browser/overview.md) directly. For Phone Use / Android / HarmonyOS / 鸿蒙 / 云手机,
-read [Phone overview](references/phone/overview.md) directly. Load only the selected branch;
+read [Browser overview](references/browser/overview.md) directly. Load only the selected branch;
 read matching troubleshooting guidance on failure and acceptance guidance before testing.
 Other configuration areas currently use their existing settings; do not invent setup tools.
 

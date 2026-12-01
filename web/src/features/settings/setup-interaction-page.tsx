@@ -10,8 +10,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { useLocaleStore } from '@/stores/locale-store';
-import { AddPhoneDialog } from './phone/add-phone-dialog';
-import { PhoneModelConnection } from './phone/phone-model-connection';
 
 type Setup = {
   id: string;
@@ -32,17 +30,15 @@ type Setup = {
 };
 
 const MANAGED_SCENES = new Set(['models', 'web_search', 'voice', 'channels', 'computer']);
-const LEGACY_SCENES = new Set(['browser', 'phone']);
+const LEGACY_SCENES = new Set(['browser']);
 
 /** Owner-authenticated manual steps only. Saving never grants a new task or a broader device scope. */
 export function SetupInteractionPage() {
   const { scene, setupId } = useParams();
   const [params] = useSearchParams();
   const conversationId = params.get('conversationId') ?? '';
-  const step = params.get('step');
   const zh = useLocaleStore(state => state.language) === 'zh';
   const navigate = useNavigate();
-  const [connectionAdded, setConnectionAdded] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -56,7 +52,6 @@ export function SetupInteractionPage() {
 
   useEffect(() => {
     returning.current = false;
-    setConnectionAdded(false);
     setSelected('');
     setSecretValue('');
     setSecondaryValue('');
@@ -106,9 +101,7 @@ export function SetupInteractionPage() {
       const objective = overrideObjective ?? fresh.resumeObjective;
       const sceneLabel = scene === 'browser'
         ? 'Browser Use'
-        : scene === 'phone'
-          ? 'Phone Use'
-          : scene === 'models'
+        : scene === 'models'
             ? (zh ? '模型与密钥' : 'Models')
             : scene === 'web_search'
               ? (zh ? '联网搜索' : 'Web Search')
@@ -181,23 +174,10 @@ export function SetupInteractionPage() {
   };
 
   const active = data && current(data);
-  if (active && scene === 'phone' && step === 'connection' && data.source === 'aliyun' && !connectionAdded) {
-    return (
-      <AddPhoneDialog
-        zh={zh}
-        initialMethod="aliyun"
-        onClose={close}
-        onSelect={() => { setError(zh ? '请在原对话确认本机设备。' : 'Confirm the local device in the original chat.'); }}
-        onAdded={() => { setConnectionAdded(true); void resume(); }}
-      />
-    );
-  }
 
   const title = scene === 'browser'
     ? (zh ? '完成浏览器连接' : 'Finish browser connection')
-    : scene === 'phone'
-      ? (step === 'model' ? (zh ? '配置手机模型' : 'Set up Phone model') : (zh ? '完成手机连接' : 'Finish phone connection'))
-      : scene === 'models'
+    : scene === 'models'
         ? (zh ? '配置模型供应商密钥' : 'Configure model provider')
         : scene === 'web_search'
           ? (zh ? '配置联网搜索' : 'Configure web search')
@@ -236,40 +216,20 @@ export function SetupInteractionPage() {
                 <p role="alert" className="text-sm text-fg-muted">
                   {zh ? '此配置请求已失效或无法读取，请返回原对话重新检查。' : 'This setup is no longer valid or could not be loaded. Return to the original chat to recheck.'}
                 </p>
-              ) : scene === 'phone' && step === 'model' ? (
-                <PhoneModelConnection
-                  zh={zh}
-                  value={data.readiness?.model.ref ?? ''}
-                  disabled={busy}
-                  onSave={async modelRef => {
-                    setBusy(true);
-                    try {
-                      await request('set_model', { modelRef, expectedRevision: data.revision, replaceExisting: true });
-                      await mutate();
-                    } finally {
-                      setBusy(false);
-                    }
-                    await resume();
-                  }}
-                />
               ) : isLegacy ? (
                 <>
                   <p className="text-sm leading-relaxed text-fg-muted">
-                    {scene === 'browser'
-                      ? (zh ? '在 Gateway 所在电脑的 Chrome 加载已准备的扩展，并接受你同意的原生权限。随后选择这个 Chrome，系统会在独立测试页验证读取、点击和输入，再释放控制。' : 'Load the prepared extension in Chrome on the Gateway computer and accept the native permissions you agree to. Select that Chrome to verify read, click and fill on an isolated test page, then release control.')
-                      : (zh ? '连接并解锁 Gateway 所在电脑上的测试手机，按手机提示确认 USB 调试。返回后会重新检查设备，只继续此前授权的设置页测试。' : 'Connect and unlock the test phone on the Gateway computer and confirm USB debugging on the phone. The device will be rechecked before the previously authorized Settings test continues.')}
+                    {zh ? '在 Gateway 所在电脑的 Chrome 加载已准备的扩展，并接受你同意的原生权限。随后选择这个 Chrome，系统会在独立测试页验证读取、点击和输入，再释放控制。' : 'Load the prepared extension in Chrome on the Gateway computer and accept the native permissions you agree to. Select that Chrome to verify read, click and fill on an isolated test page, then release control.'}
                   </p>
-                  {scene === 'browser' ? (
-                    <label className="block space-y-2 text-sm">
-                      <span>{zh ? '用于验收的 Chrome' : 'Chrome to verify'}</span>
-                      <Select aria-label={zh ? '用于验收的 Chrome' : 'Chrome to verify'} value={selected} onChange={event => setSelected(event.target.value)}>
-                        <SelectOption value="">{zh ? '选择 Chrome' : 'Choose Chrome'}</SelectOption>
-                        {data.endpoints?.map(endpoint => (
-                          <SelectOption key={endpoint.endpointId} value={endpoint.endpointId}>{endpoint.displayName}</SelectOption>
-                        ))}
-                      </Select>
-                    </label>
-                  ) : null}
+                  <label className="block space-y-2 text-sm">
+                    <span>{zh ? '用于验收的 Chrome' : 'Chrome to verify'}</span>
+                    <Select aria-label={zh ? '用于验收的 Chrome' : 'Chrome to verify'} value={selected} onChange={event => setSelected(event.target.value)}>
+                      <SelectOption value="">{zh ? '选择 Chrome' : 'Choose Chrome'}</SelectOption>
+                      {data.endpoints?.map(endpoint => (
+                        <SelectOption key={endpoint.endpointId} value={endpoint.endpointId}>{endpoint.displayName}</SelectOption>
+                      ))}
+                    </Select>
+                  </label>
                 </>
               ) : (
                 <div className="space-y-4">
@@ -434,9 +394,9 @@ export function SetupInteractionPage() {
             </div>
 
             <footer className="shrink-0 space-y-2 border-t border-edge p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-              {active && isLegacy && !(scene === 'phone' && step === 'model') ? (
-                <Button variant="primary" className="min-h-12 w-full" disabled={busy || (scene === 'browser' && !selected)} onClick={() => { void resume(selected); }}>
-                  {scene === 'browser' ? (zh ? '核对并开始安全验收' : 'Recheck and start safe test') : (zh ? '检查并继续原对话' : 'Recheck and continue in chat')}
+              {active && isLegacy ? (
+                <Button variant="primary" className="min-h-12 w-full" disabled={busy || !selected} onClick={() => { void resume(selected); }}>
+                  {zh ? '核对并开始安全验收' : 'Recheck and start safe test'}
                 </Button>
               ) : null}
               {active && isManaged ? (

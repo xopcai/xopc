@@ -67,7 +67,6 @@ Nine superseded Markdown documents were removed after retaining their useful dec
 | Workflow removal assessment and completed implementation plan (2) | [Removal decision and scoped acceptance](technical/workflow-removal-acceptance-2026-10-23.md) |
 | Initial workspace verification and screenshot-based Codex parity report (2) | [Workspace acceptance and browser baseline](electron-packaged-acceptance-2026-10-18.md) |
 | Early Store lifecycle and real-account acceptance reports (2) | [Complete plugin-chain rerun](plugin-e2e-rerun-2026-10-19.md), [installation contract](plugin-install-authorization-2026-10-19.md) and [permission recovery](plugin-permission-recovery-2026-10-19.md) |
-| Initial local Phone Use delivery and screenshot-era V2 proposal (2) | [V2 implementation, baseline and acceptance](technical/phone-use-video-v2.md) and [current workspace contract](phone-use-product-technical-design.md) |
 | Phone setup report blocked by the former model's quota (1) | [Setup fixes, current acceptance and historical blocker](technical/browser-phone-setup-review-fixes-2026-10-28.md) |
 
 Completed implementation alone is not a deletion criterion. Architecture contracts, security/migration decisions, unfinished remote Runner/cloud designs, provider native-catalog research and distinct performance comparisons remain where they still carry unique scope or evidence.
