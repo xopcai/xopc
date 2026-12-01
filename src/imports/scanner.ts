@@ -9,7 +9,15 @@ import { ImportError, type ImportScan, type ImportScope, type ImportSource } fro
 import { IMPORT_SOURCES, sourceLayout } from './sources.js';
 import { containsSecret } from './secrets.js';
 export { IMPORT_SOURCES } from './sources.js';
-export interface ScanInput { source: ImportSource; root?: string; projectRoot?: string; home?: string; projectOnly?: boolean; budget?: { bytes: number; files: number } }
+export interface ScanInput {
+  source: ImportSource;
+  root?: string;
+  projectRoot?: string;
+  home?: string;
+  projectOnly?: boolean;
+  budget?: { bytes: number; files: number };
+  isNativeSkillDir?: (dir: string, scope: ImportScope) => boolean;
+}
 function scanResult(source: ImportSource): ImportScan {
   if (!IMPORT_SOURCES.some(s => s.id === source)) throw new ImportError('unsupported_source', 'Unsupported source');
   return { id: randomUUID(), createdAt: Date.now(), source, candidates: [], diagnostics: [] };
@@ -38,6 +46,31 @@ export async function scanLocal(input: ScanInput): Promise<ImportScan> {
   };
   for (const scope of scopes) {
     if (!existsSync(scope.path)) continue;
+    if (input.isNativeSkillDir?.(scope.path, scope.scope)) {
+      try {
+        let count = 0;
+        for (const entry of readdirSync(scope.path, { withFileTypes: true })) {
+          if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+          const location = join(scope.path, entry.name);
+          if (!existsSync(join(location, 'SKILL.md'))) continue;
+          try {
+            const real = realpathSync(location);
+            if (seen.has(real)) continue;
+            seen.add(real);
+            count += 1;
+          } catch {
+            // Ignore unreadable entries in native skill directories.
+          }
+        }
+        if (count > 0) {
+          scan.nativeSkillSources ??= [];
+          scan.nativeSkillSources.push({ path: scope.path, count });
+        }
+      } catch {
+        // Native skill directories are loaded directly by xopc at runtime.
+      }
+      continue;
+    }
     let entries;
     try { entries = readdirSync(scope.path, { withFileTypes: true }); }
     catch { scan.diagnostics.push('Unable to read skills directory'); continue; }

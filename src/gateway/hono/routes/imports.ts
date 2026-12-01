@@ -11,8 +11,12 @@ import type { AuthenticatedRouteDeps } from './deps.js';
 
 const selectionSchema = z.object({ inventoryId: z.string().uuid(), candidateIds: z.array(z.string().uuid()).min(1).max(5000), requestId: z.string().uuid(), retryOf: z.string().uuid().optional() }).strict();
 export function registerImportRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
-  const service = () => createRuntimeImportService('gateway-owner', () => deps.service.agentService.refreshSkillsAfterDiskChange(),
-    root => deps.service.agentService.getWorkspaceTrust(root).trusted);
+  const service = () => createRuntimeImportService(
+    'gateway-owner',
+    () => deps.service.agentService.refreshSkillsAfterDiskChange(),
+    root => deps.service.agentService.getWorkspaceTrust(root).trusted,
+    () => deps.service.currentConfig,
+  );
   const respond = async (c: Context, run: () => unknown | Promise<unknown>) => {
     try {
       if (getGatewayPrincipal(c).kind !== 'owner') throw new ImportError('owner_required', 'Only the Gateway owner can import local capabilities', 403);

@@ -73,6 +73,7 @@ data class StoreAppItem(
   val displayName: String,
   val description: String,
   val category: String? = null,
+  val iconUrl: String? = null,
   val latestVersion: String = "1.0.0",
   val verified: Boolean = false,
   val riskTier: String = "local-only",
