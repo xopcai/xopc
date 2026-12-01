@@ -106,7 +106,7 @@ function acceptanceRunMatches(
 export function LocalAppWorkbenchPage() {
   const { appId } = useParams<{ appId: string }>();
   const isNew = appId === 'new';
-  const location = useLocation();
+  const { pathname, state: routeState } = useLocation();
   const navigate = useNavigate();
   const zh = useLocaleStore((state) => state.language) === 'zh';
   const language = useLocaleStore((state) => state.language);
@@ -245,7 +245,7 @@ export function LocalAppWorkbenchPage() {
   // Consume initial prompt / reference screenshot passed from /local-apps hub
   useEffect(() => {
     if (!devConversationId || consumedNavStateRef.current) return;
-    const navState = location.state as LocalAppStudioNavigationState | null;
+    const navState = routeState as LocalAppStudioNavigationState | null;
     if (!navState?.initialBuildPrompt) return;
     consumedNavStateRef.current = true;
     initialBuildSessionRef.current = true;
@@ -255,8 +255,8 @@ export function LocalAppWorkbenchPage() {
     } else {
       pushChatInstruction(navState.initialBuildPrompt, true);
     }
-    navigate(location.pathname, { replace: true, state: null });
-  }, [devConversationId, location.pathname, location.state, navigate, pushChatInstruction]);
+    navigate(pathname, { replace: true, state: null });
+  }, [devConversationId, pathname, routeState, navigate, pushChatInstruction]);
 
   useEffect(() => {
     consumedNavStateRef.current = false;
