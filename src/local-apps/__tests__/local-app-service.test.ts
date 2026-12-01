@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 
@@ -216,6 +216,33 @@ describe('LocalAppService', () => {
     expect(existsSync(orphan)).toBe(false);
     expect(service.get(app.id)?.activeReleaseId).toBe(first.activeReleaseId);
     await service.recoverPendingReleases();
+  });
+
+  it('isolates an orphaned recovery marker and still recovers registered apps', async () => {
+    const orphanId = '00000000-0000-4000-8000-000000000000';
+    const orphanArtifact = join(paths.root, 'local-apps', 'releases', orphanId, 'v1');
+    mkdirSync(orphanArtifact, { recursive: true });
+    writeFileSync(join(orphanArtifact, 'retained.txt'), 'retained artifact');
+
+    const app = service.create({ name: 'Recoverable app', idea: 'Restore committed files' });
+    await service.install(app.id);
+    const orphanMarker = interrupted(orphanId);
+    const marker = interrupted(app.id);
+    const installedScript = join(paths.root, 'extensions', app.extensionId, 'ui/app.js');
+    const original = readFileSync(installedScript, 'utf8');
+    writeFileSync(installedScript, 'uncommitted code');
+
+    await service.recoverPendingReleases();
+    await service.recoverPendingReleases();
+
+    expect(existsSync(orphanMarker)).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+    const retainedRoot = join(paths.root, 'local-apps', 'orphaned-releases');
+    const retained = readdirSync(retainedRoot);
+    expect(retained).toEqual([expect.stringMatching(orphanId)]);
+    expect(existsSync(join(retainedRoot, retained[0]!, 'marker'))).toBe(true);
+    expect(readFileSync(join(orphanArtifact, 'retained.txt'), 'utf8')).toBe('retained artifact');
+    expect(readFileSync(installedScript, 'utf8')).toBe(original);
   });
 
   it('recovers a committed uninstall and a committed disable without restoring old state', async () => {
