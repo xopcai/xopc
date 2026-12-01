@@ -93,6 +93,7 @@ for (const name of ${JSON.stringify(PI_RUNTIME_PACKAGES)}) {
       ...process.env, XOPC_STATE_DIR: state, XOPC_CONFIG: config, XOPC_CONFIG_PATH: config,
       XOPC_WORKSPACE: join(state, 'workspace'), XOPC_LOG_DIR: join(state, 'logs'),
       XOPC_GATEWAY_AUTH_MODE: 'token', XOPC_GATEWAY_TOKEN: token, XOPC_GATEWAY_PASSWORD: '',
+      XOPC_APP_STORE_LOCAL_ONLY: '1', XOPC_APP_STORE_LOCAL_DIR: '',
       XOPC_NO_RESPAWN: '1', XOPC_SKIP_CHANNELS: '1', XOPC_LOG_LEVEL: 'error',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -118,6 +119,20 @@ for (const name of ${JSON.stringify(PI_RUNTIME_PACKAGES)}) {
   });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).version, manifest.version);
+  const catalog = await fetch('http://127.0.0.1:' + port + '/api/local-apps/store', {
+    headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(catalog.status, 200);
+  assert.ok(
+    (await catalog.json()).items.some(item => item.name === 'morning-brief' && item.source === 'local-catalog'),
+    'Clean npm install must include the built-in app catalog',
+  );
+  const installed = await fetch('http://127.0.0.1:' + port + '/api/local-apps/store/install', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ packageName: 'morning-brief' }), signal: AbortSignal.timeout(10000),
+  });
+  assert.equal(installed.status, 201, 'Built-in store app installation failed');
   console.log(`Clean npm install smoke passed: xopc ${manifest.version}, Pi ${expectedPiVersion}, gateway ready, authenticated status 200.`);
 } catch (err) {
   if (gatewayOutput) console.error(gatewayOutput);
