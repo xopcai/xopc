@@ -207,7 +207,6 @@ export interface AgentManagerConfig {
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
   canConfigureEndpoint?: (endpointId: string) => boolean;
   deliverOutbound?: (msg: import('../infra/bus/index.js').OutboundMessage) => Promise<void>;
-  getPhoneSetupService?: () => import('../phone/setup/service.js').PhoneSetupService | undefined;
   getBrowserSetupService?: () => import('../browser/setup/service.js').BrowserSetupService | undefined;
   getMcpSetupService?: () => import('./mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../self-config/service.js').SelfConfigService | undefined;
@@ -523,7 +522,6 @@ export class AgentManager implements AgentInstanceGateway {
       getSelfConfigService: this.config.getSelfConfigService,
       getSetupSceneService: this.config.getSetupSceneService,
       getCapabilityChannelState: this.config.getCapabilityChannelState,
-      getPhoneSetupService: this.config.getPhoneSetupService,
       canConfigureEndpoint: this.config.canConfigureEndpoint,
       deliverOutbound: this.config.deliverOutbound,
       emitBrowserEvent: this.config.emitBrowserEvent,
@@ -1102,7 +1100,7 @@ export class AgentManager implements AgentInstanceGateway {
     const existing = this.agents.get(conversationId);
     const pluginRuntimeAccessVersion = pluginRuntimeAccessKey(new AgentPluginStore(), targetPath, resolveEffectiveAgentProfileForSession(conversationId).agentId);
     const executionToolPolicyVersion = JSON.stringify(resolveExecutionToolPolicy(conversationId));
-    const toolAvailabilityVersion = JSON.stringify([this.config.config?.browser.enabled, this.config.config?.computer.enabled, this.config.config?.phone.enabled]);
+    const toolAvailabilityVersion = JSON.stringify([this.config.config?.browser.enabled, this.config.config?.computer.enabled]);
     if (existing) {
       const currentConfig = resolveEffectiveAgentProfileForSession(conversationId).config;
       if (!existing.agent.state.isStreaming && (

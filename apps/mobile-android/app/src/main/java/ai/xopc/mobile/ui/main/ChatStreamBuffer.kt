@@ -30,7 +30,6 @@ internal object AssistantLiveActivityClassifier {
     if (isInternalDiscoveryTool(id)) return null
     when (id) {
       "computer_use" -> return PersonalAmbientStatus("💻", R.string.personal_ambient_computer)
-      "phone_use" -> return PersonalAmbientStatus("📱", R.string.personal_ambient_phone)
       "browser_use" -> return PersonalAmbientStatus("🌐", R.string.personal_ambient_browser)
       "image_generate", "image_generation" -> return PersonalAmbientStatus("🎨", R.string.personal_ambient_image)
       "music_generation" -> return PersonalAmbientStatus("🎵", R.string.personal_ambient_music)
@@ -67,7 +66,6 @@ internal object AssistantLiveActivityClassifier {
       if (isInternalDiscoveryTool(id)) return R.string.agent_live_preparing_tools
       when (id) {
         "computer_use" -> return R.string.agent_live_computer
-        "phone_use" -> return R.string.agent_live_phone
         "browser_use" -> return R.string.agent_live_browser
         "image_generate", "image_generation" -> return R.string.agent_live_image
         "music_generation" -> return R.string.agent_live_music

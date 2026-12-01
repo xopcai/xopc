@@ -1,7 +1,5 @@
 import { abortEmbeddedRun } from '../agent/embedded/runs.js';
 import { evictEmbeddedSessionRunner } from '../agent/embedded/session-runner.js';
-import { cancelPhoneAssistance } from '../phone/assistance.js';
-import { getPhoneRuntime } from '../phone/runtime.js';
 import { expireConversationMatters } from '../proactive-hub/matters.js';
 import type { SessionIndex } from '../session/index.js';
 import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
@@ -72,8 +70,6 @@ export async function resetPersonalConversation(
 
       try {
         await service.agentService?.cancelConfigurationSetups?.(conversationId);
-        cancelPhoneAssistance(conversationId);
-        await getPhoneRuntime().stop(conversationId, 'close');
       } catch (err) {
         log.warn({ err, ownerId, conversationId, phase: 'setup_release' }, 'Configuration test release is unconfirmed');
         return {

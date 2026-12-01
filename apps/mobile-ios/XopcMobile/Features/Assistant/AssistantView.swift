@@ -36,7 +36,6 @@ struct AssistantView<Dock: View>: View {
     var sidebarOpen = false
     var homeChatError: String?
     var onRetryHomeChat: () -> Void = {}
-    var onPhoneVisibilityChanged: (Bool) -> Void = { _ in }
     var onActionPanelVisibilityChanged: (Bool) -> Void = { _ in }
     var sessionActionsRequest = 0
     var messageSearchRequest = 0
@@ -121,15 +120,12 @@ struct AssistantView<Dock: View>: View {
     }
 
     @State private var reselectingDesktop = false
-    @State private var phone = PhoneWorkspaceModel()
-    @State private var showingPhone = false
     @State private var backgroundPauseTask: Task<Void, Never>?
     @State private var conversationSuspendedInBackground = false
     @State private var timestampReferenceDate = Date()
 
     var body: some View {
-        PhoneConversationPages(showingPhone: showingPhone, canPage: phone.summary?.available == true && phone.live?.ownControl != true,
-                               onPage: { showingPhone = $0 }, phone: phone) { chatBody }
+        chatBody
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     timestampReferenceDate = Date()
@@ -138,19 +134,8 @@ struct AssistantView<Dock: View>: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
                 timestampReferenceDate = Date()
             }
-            .task(id: PhoneObservationKey(configuration: configuration, conversationID: conversation?.id,
-                                          active: isActive && scenePhase == .active))
-            {
-                guard isActive, scenePhase == .active, let conversation, !conversation.isDraft else { phone.leave(); return }
-                await phone.observe(configuration: configuration, conversationID: conversation.id, visible: showingPhone)
-            }
             .task(id: desktopTargetObservationKey) { await observeDesktopTarget() }
-            .onChange(of: showingPhone) {
-                phone.setVisible(showingPhone)
-                onPhoneVisibilityChanged(showingPhone)
-            }
             .onChange(of: state.isRunActive, initial: true) { onRunningStateChanged?(state.isRunActive) }
-            .onChange(of: conversation?.id) { showingPhone = false }
             .onChange(of: personalReadTarget, initial: true) { onPersonalReadTargetChanged(personalReadTarget) }
             .onChange(of: sessionReadTarget, initial: true) { onSessionReadTargetChanged(sessionReadTarget) }
             .task(id: unreadHistoryToLoad) {
@@ -158,14 +143,12 @@ struct AssistantView<Dock: View>: View {
                 await state.refreshUnreadHistory(conversation, using: GatewayClient(configuration: configuration))
             }
             .onDisappear {
-                phone.leave()
-                onPhoneVisibilityChanged(false)
                 onSessionReadTargetChanged(nil)
             }
     }
 
     private var personalReadTarget: PersonalReadTarget? {
-        guard isActive, !showingPhone, !showingMessageSearch, let conversation, !conversation.isDraft,
+        guard isActive, !showingMessageSearch, let conversation, !conversation.isDraft,
               personalAgent?.conversationId == conversation.id, state.isCurrentConversation(conversation.id),
               !state.isLoadingHistory, state.errorMessage == nil,
               let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
@@ -174,7 +157,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var sessionReadTarget: PersonalReadTarget? {
-        guard isActive, !showingPhone, !showingMessageSearch, let conversation, !conversation.isDraft,
+        guard isActive, !showingMessageSearch, let conversation, !conversation.isDraft,
               personalAgent?.conversationId != conversation.id, state.isCurrentConversation(conversation.id),
               !state.isLoadingHistory, state.errorMessage == nil,
               let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
@@ -333,7 +316,7 @@ struct AssistantView<Dock: View>: View {
                 .modifier(ChatScrollEdgeEffect())
                 .ignoresSafeArea(.container, edges: .top)
             VStack(spacing: 0) {
-                if chatConnectionObservation.active, !showingPhone {
+                if chatConnectionObservation.active {
                     ChatConnectionNotice(phase: chatConnectionPhase, stage: chatConnectionNoticeStage,
                                          syncFailed: state.historyConnectionError, onRetry: retryChatConnection)
                         .padding(.horizontal, 12)
@@ -344,13 +327,13 @@ struct AssistantView<Dock: View>: View {
                 } else if readAloud.owner == readAloudOwner, readAloud.state != .idle {
                     readAloudBar
                 }
-                if isActive, !showingPhone, showsFloatingHeader,
+                if isActive, showsFloatingHeader,
                    music.track?.conversationID != conversation?.id || !mediaCards.contains(where: { $0.id == music.track?.id })
                 {
                     GeneratedMusicDock(playback: music)
                 }
                 if conversation != nil {
-                    if let conversation, !conversation.isDraft, isActive, !showingPhone {
+                    if let conversation, !conversation.isDraft, isActive {
                         ConversationMcpAction(configuration: configuration, conversationID: conversation.id, activeRun: state.isRunActive)
                     }
                     if state.clarification != nil {
@@ -416,7 +399,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var pinsPlayingMusic: Bool {
-        guard isActive, !showingPhone, music.phase == .playing, let track = music.track,
+        guard isActive, music.phase == .playing, let track = music.track,
               track.conversationID == conversation?.id, !visibleMusicCardIDs.contains(track.id) else { return false }
         return mediaCards.contains { $0.kind == .music && $0.id == track.id }
     }
@@ -685,7 +668,7 @@ struct AssistantView<Dock: View>: View {
         let scope = generatedMediaScope
         let key = GeneratedMediaObservationKey(configuration: configuration, conversationID: conversation?.id,
                                                transcriptID: scope?.transcriptID, busy: state.isRunActive,
-                                               visible: isActive && scenePhase == .active && !showingPhone,
+                                               visible: isActive && scenePhase == .active,
                                                musicJobsRevision: state.musicJobsRevision)
         return chatLifecycle
             .task(id: key) {
@@ -702,11 +685,6 @@ struct AssistantView<Dock: View>: View {
                 if let id = scope?.id {
                     GeneratedVideoDrawer(card: card, conversationID: id, configuration: configuration)
                         .mobileSheetPreset(.large)
-                }
-            }
-            .onChange(of: showingPhone) {
-                if showingPhone {
-                    presentedGeneratedVideo = nil
                 }
             }
     }
@@ -1650,7 +1628,7 @@ struct AssistantView<Dock: View>: View {
     }
 
     private var suggestionKey: NextTurnObservationKey {
-        let eligible = isActive && scenePhase == .active && !sidebarOpen && !showingPhone && !startingVoice
+        let eligible = isActive && scenePhase == .active && !sidebarOpen && !startingVoice
             && !voiceMode && !isActionPanelExpanded && !state.isLoadingHistory && !state.isSending && !state.isRunActive
             && state.clarification == nil && state.activePendingSecretRequest == nil && draft.isEmpty
             && attachments.isEmpty && references.isEmpty && !showingPhotoPicker && !showingFilePicker
@@ -1674,7 +1652,7 @@ struct AssistantView<Dock: View>: View {
         return AssistantComposer(
             configuration: configuration,
             embeddedInDock: embeddedInDock,
-            focusAllowed: !sidebarOpen && !showingPhone && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
+            focusAllowed: !sidebarOpen && !startingVoice && !state.isLoadingHistory && state.clarification?.kind != "approval",
             connectionReady: canSendOnChatConnection,
             personalName: isPersonalConversation ? personalAgent?.displayName : nil,
             suggestion: suggestion,
@@ -2001,9 +1979,6 @@ struct AssistantView<Dock: View>: View {
                             headerButton("打开导航", icon: Image(systemName: "line.3.horizontal"), action: onOpenSidebar)
                                 .accessibilityIdentifier("chat-header-sidebar")
                         }
-                        if phone.summary?.available == true {
-                            phoneWorkspaceButton
-                        }
                         Spacer(minLength: 0)
                         headerButton("语音通话", icon: Image(systemName: "phone"), action: startRealtimeVoice)
                             .disabled(!canStartRealtimeVoice)
@@ -2027,11 +2002,7 @@ struct AssistantView<Dock: View>: View {
                         sessionSheetDestination = .actions
                         showingSessionActions = true
                     }
-                    HStack(spacing: 8) {
-                        if phone.summary?.available == true {
-                            phoneWorkspaceButton
-                        }
-                    }
+                    HStack(spacing: 8) {}
                 }
             }
         }
@@ -2067,16 +2038,6 @@ struct AssistantView<Dock: View>: View {
                 onOpenTask: onOpenPersonalTask
             )
         }
-    }
-
-    private var phoneWorkspaceButton: some View {
-        headerButton("查看手机", icon: Image(systemName: "iphone")) { showingPhone = true }
-            .overlay(alignment: .topTrailing) {
-                if phone.needsAttention {
-                    Circle().fill(mobileTheme.onAttention).frame(width: 6, height: 6).padding(6).allowsHitTesting(false)
-                }
-            }
-            .accessibilityIdentifier("chat-header-phone")
     }
 
     private func headerButton(_ title: LocalizedStringKey, icon: Image, action: @escaping () -> Void) -> some View {
@@ -2672,12 +2633,6 @@ private struct ChatMessageSearchView: View {
             }.mobileSheetPreset(.immersive)
         }
     }
-}
-
-private struct PhoneObservationKey: Equatable {
-    let configuration: GatewayConfiguration
-    let conversationID: String?
-    let active: Bool
 }
 
 private struct OptionsObservationKey: Equatable {

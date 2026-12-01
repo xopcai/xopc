@@ -61,7 +61,6 @@ function voice(modes: Array<'transcription.stream' | 'speech.stream' | 'conversa
 }
 
 const completeCatalog = source([
-  model({ id: 'phone', kind: 'language', input: ['text', 'image'], phoneUse: { profile: 'autoglm-phone-v1' }, maxOutputTokens: 2048 }),
   model({ id: 'chat', kind: 'language' }),
   model({ id: 'vision-other', kind: 'language', input: ['text', 'image'], priority: 0 }),
   model({ id: 'vision-recommended', kind: 'language', input: ['text', 'image'], priority: 10 }),
@@ -172,7 +171,6 @@ describe('XOPC Cloud capability setup', () => {
       chat: { primary: 'xopc-cloud/chat' },
       imageUnderstanding: { primary: 'xopc-cloud/vision-recommended' },
       imageGeneration: { primary: 'xopc-cloud/image-recommended' },
-      phoneUse: { primary: 'xopc-cloud/phone' },
       background: { primary: 'xopc-cloud/chat' },
       intents: { fast: { primary: 'xopc-cloud/chat' }, understanding: { primary: 'xopc-cloud/chat' }, coding: { primary: 'xopc-cloud/chat' } },
     });
@@ -357,28 +355,4 @@ describe('XOPC Cloud capability setup', () => {
 
     expect(prepared).toMatchObject({ ok: false, missing: ['chat', 'vision'] });
   });
-});
-
- it('fills only an absent phone default and preserves BYOK choices', () => {
-  const models = AgentModelsDefaultsSchema.parse({ chat: { primary: 'xopc-cloud/auto', fallbacks: [] } });
-  const cloud = source([model({ id: 'phone', kind: 'language', input: ['text', 'image'], phoneUse: { profile: 'autoglm-phone-v1' } })]);
-  expect(completeXopcCloudModelRoutes(models, cloud).phoneUse).toEqual({ primary: 'xopc-cloud/phone', fallbacks: [] });
-  models.phoneUse = { primary: 'zhipu-cn/autoglm-phone', fallbacks: [] };
-  expect(completeXopcCloudModelRoutes(models, cloud).phoneUse).toEqual(models.phoneUse);
-  expect(completeXopcCloudModelRoutes(AgentModelsDefaultsSchema.parse({ chat: { primary: 'xopc-cloud/auto', fallbacks: [] } }), source([])).phoneUse).toBeUndefined();
-});
-
-it('defaults to AutoGLM with additional phone products available and preserves explicit choices', () => {
-  const defaults = AgentModelsDefaultsSchema.parse({ chat: { primary: 'xopc-cloud/auto', fallbacks: [] } });
-  const phone = model({ id: 'phone', kind: 'language', input: ['text', 'image'], phoneUse: { profile: 'autoglm-phone-v1' } });
-  const pro = model({ id: 'phone-doubao', kind: 'language', input: ['text', 'image'], phoneUse: { profile: 'doubao-seed-phone-v1' } });
-  const bailian = model({ id: 'phone-gui-plus', kind: 'language', input: ['text', 'image'], phoneUse: { profile: 'gui-owl-phone-v1' } });
-  const cloud = source([bailian, pro, phone]);
-  expect(completeXopcCloudModelRoutes(defaults, cloud).phoneUse).toEqual({ primary: 'xopc-cloud/phone', fallbacks: [] });
-  for (const primary of ['xopc-cloud/phone-doubao', 'xopc-cloud/phone-gui-plus', 'zhipu-cn/autoglm-phone']) {
-    const explicit = { ...defaults, phoneUse: { primary, fallbacks: [] } };
-    expect(completeXopcCloudModelRoutes(explicit, cloud).phoneUse).toEqual(explicit.phoneUse);
-  }
-  expect(completeXopcCloudModelRoutes(defaults, source([bailian, pro])).phoneUse?.primary).toBe('xopc-cloud/phone-doubao');
-  expect(completeXopcCloudModelRoutes(defaults, source([bailian])).phoneUse?.primary).toBe('xopc-cloud/phone-gui-plus');
 });

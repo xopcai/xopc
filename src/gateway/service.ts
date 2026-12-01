@@ -56,8 +56,6 @@ import { PACKAGE_VERSION } from '../package-version.js';
 import { allowsPersonalTaskNotification, personalRunDelegated } from '../personal-agent/notifications.js';
 import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
 import { stopPersonalResultPreparations } from '../personal-agent/result-reader.js';
-import type { PhoneSetupService } from '../phone/setup/service.js';
-import { PhoneStreamGateway } from '../phone/stream-gateway.js';
 import type { MatterInvestigatorService, ProactiveHubService } from '../proactive-hub/index.js';
 import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
@@ -115,7 +113,6 @@ import {
 } from './auth.js';
 import { registerClarificationChannelRuntime } from './clarify-runtime.js';
 import { getGatewayFileSpaceService } from './file-space-service.js';
-import { createPhoneSetupService } from './hono/routes/phone-setup.js';
 import { resolveEffectiveGatewayPort } from './host.js';
 import { resolveReverseProxyPublicUrl } from './public-url.js';
 import { buckets, isGatewayStrictSecurityEnabled } from './rate-limit/index.js';
@@ -214,7 +211,6 @@ export class GatewayService {
     resumeBrowserAssistance: (conversationId, waitId) => this.resumeBrowserAssistance(conversationId, waitId),
   });
   readonly realtime = new RealtimeRuntime(this.endpointTools, this.isRealtimePrincipalActive, this.browserPreviews);
-  readonly phoneStreams = new PhoneStreamGateway(this.isRealtimePrincipalActive);
   readonly discussionLiveStreams = new DiscussionLiveStreamGateway({
     getConfig: () => this.config,
     principalActive: this.isRealtimePrincipalActive,
@@ -395,7 +391,6 @@ export class GatewayService {
       getOptionalAgentService: () => this._agentService,
       endpointTools: this.endpointTools,
       refreshAgentCatalog: () => this.refreshAgentCatalog(),
-      createPhoneSetup: () => createPhoneSetupService(this),
       emit: (type, payload) => this.emit(type, payload),
     });
 
@@ -534,7 +529,6 @@ export class GatewayService {
   getConfig(): Config { return this.config; }
   get mcpSetup(): McpConversationSetup { return this.setupCoordinator.mcpSetup; }
   getModelCatalogSync(): ModelCatalogSyncService { return this.modelCatalogSync; }
-  get phoneSetup(): PhoneSetupService { return this.setupCoordinator.phoneSetup; }
   get selfConfig(): SelfConfigService { return this.setupCoordinator.selfConfig; }
   get setupScenes(): UnifiedSetupSceneService { return this.setupCoordinator.setupScenes; }
   get browserSetup(): BrowserSetupService { return this.setupCoordinator.browserSetup; }
@@ -600,7 +594,6 @@ export class GatewayService {
       getMcpSetup: () => this.mcpSetup,
       getSelfConfig: () => this.selfConfig,
       getSetupScenes: () => this.setupScenes,
-      getPhoneSetup: () => this.phoneSetup,
       getRunningChannelIds: () => this.getRunningChannelIds(),
       dispatchTaskEvents: () => this.dispatchTaskEvents(),
       dispatchTaskRuns: () => this.dispatchTaskRuns(),
@@ -698,9 +691,6 @@ export class GatewayService {
 
   submitSessionInput(...args: Parameters<GatewayAgentRunner['submitSessionInput']>) {
     return this.agentRunner.submitSessionInput(...args);
-  }
-  resumePhoneAssistance(conversationId: string, waitId: string): void {
-    this.agentRunner.inputs.resumePhone(conversationId, waitId);
   }
   resumeBrowserAssistance(conversationId: string, waitId: string): void {
     this.agentRunner.inputs.resumeBrowser(conversationId, waitId);
@@ -840,15 +830,6 @@ export class GatewayService {
       const { recoverCapabilityImports } = await import('../imports/runtime.js');
       await recoverCapabilityImports(importOwners, selectionOwners);
     }
-    const pendingPhoneLocation = getSqliteDatabase()
-      .prepare("SELECT 1 FROM durable_state WHERE namespace = 'phone.location-environment' LIMIT 1")
-      .get();
-    if (pendingPhoneLocation) {
-      const { getPhoneRuntime } = await import('../phone/runtime.js');
-      void getPhoneRuntime().environment.sweep().catch(() =>
-        log.warn({ phase: 'phone_location_recovery' }, 'Phone location recovery remains pending'));
-    }
-
     this.createNotificationService().start();
     this.startTime = Date.now();
     this.running = true;
@@ -1053,9 +1034,6 @@ export class GatewayService {
     if (!this.running) return;
     this.stopping = true;
     this.setupCoordinator.disposeMcpSetup();
-    const { getPhoneRuntime } = await import('../phone/runtime.js');
-    await getPhoneRuntime().shutdown();
-    this.phoneStreams.close();
     this.discussionLiveStreams.close();
     this.managedBrowserLive.close();
     const { cancelAllPluginCliAuthorizations } = await import('../extensions/agent-plugins/cli-authorization.js');

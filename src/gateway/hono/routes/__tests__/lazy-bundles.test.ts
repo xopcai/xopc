@@ -307,14 +307,15 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/mcp/setup-other/goal-id')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/mcp/setup/goal-id/extra')).toBeUndefined();
   });
-  it('maps authorized location sharing separately from basic reports and phone cleanup', () => {
+  it('maps authorized location sharing separately from basic reports', () => {
     for (const path of ['/api/user-context/environment/location-shares', '/api/user-context/environment/location-shares/id', '/api/user-context/environment/location-shares/id/samples'])
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('location-sharing');
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/location-shares-other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/location-shares/id/other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/reports')?.id).toBe('endpoint-environment');
-    for (const path of ['/api/phone/devices/id/environment', '/api/phone/devices/id/environment/cleanup']) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('phone');
-    expect(findAuthenticatedLazyRouteBundle('/api/phone-other/devices/id/environment')).toBeUndefined();
+    for (const path of ['/api/phone/devices/id/environment', '/api/phone/devices/id/environment/cleanup', '/api/phone/status', '/api/phone/setup']) {
+      expect(findAuthenticatedLazyRouteBundle(path)).toBeUndefined();
+    }
   });
   it('maps per-endpoint environment paths without capturing neighboring namespaces', () => {
     for (const path of ['/api/user-context/environment', '/api/user-context/environment/reports',
@@ -323,27 +324,15 @@ describe('lazy route bundles', () => {
     }
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment-other')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/user-context/environment/reports/extra')).toBeUndefined();
-    expect(findAuthenticatedLazyRouteBundle('/api/phone/devices/id')?.id).toBe('phone');
-  });
-  it('maps wireless pairing and reconnection through Phone without capturing nearby prefixes', () => {
-    for (const path of ['/api/phone/wireless/discovery', '/api/phone/wireless/pairings', '/api/phone/wireless/pairings/id', '/api/phone/wireless/connect', '/api/phone/devices/id/reconnect'])
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('phone');
-    expect(findAuthenticatedLazyRouteBundle('/api/phone-wireless/pairings')).toBeUndefined();
-  });
-  it('routes guided Phone setup through the authenticated Phone admin bundle', () => {
-    expect(findAuthenticatedLazyRouteBundle('/api/phone/setup')?.id).toBe('phone');
-    expect(findAuthenticatedLazyRouteBundle('/api/phone-other/setup')).toBeUndefined();
   });
   it('maps Browser guided setup before general browser routes without capturing neighboring shapes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser/setup')?.id).toBe('browser-setup');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/setup-other')?.id).not.toBe('browser-setup');
     expect(findAuthenticatedLazyRouteBundle('/api/browser/status')?.id).toBe('browser');
   });
-  it('maps phone dependency management through runtime tools without capturing neighboring prefixes', () => {
-    for (const path of ['/api/runtime-tools/phone-dependencies', '/api/runtime-tools/phone-dependencies/adb/path', '/api/runtime-tools/phone-dependencies/adb/install/stream', '/api/runtime-tools/phone-dependencies/scrcpy/repair/stream', '/api/runtime-tools/phone-dependencies/scrcpy/import/stream', '/api/runtime-tools/phone-dependencies/hdc/install/stream', '/api/runtime-tools/phone-dependencies/java/install/stream', '/api/runtime-tools/phone-dependencies/hoscrcpy/repair/stream'])
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('runtime-tools');
-    expect(findAuthenticatedLazyRouteBundle('/api/runtime-tools-other/phone-dependencies')).toBeUndefined();
-    expect(findAuthenticatedLazyRouteBundle('/api/phone/devices')?.id).not.toBe('runtime-tools');
+  it('maps runtime tool management without capturing neighboring prefixes', () => {
+    expect(findAuthenticatedLazyRouteBundle('/api/runtime-tools/status')?.id).toBe('runtime-tools');
+    expect(findAuthenticatedLazyRouteBundle('/api/runtime-tools-other/status')).toBeUndefined();
   });
   it('maps provider setup preview and apply through the models bundle', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/mobile/model-settings')?.id).toBe('mobile-model-settings');
@@ -758,19 +747,6 @@ it('routes MCP draft testing, OAuth, tools, deletion and commit without overlapp
   }
 });
 
-
-it('maps all Phone Use route families without swallowing nearby paths', () => {
-  for (const path of ['/api/phone/connections', '/api/phone/devices/id/view', '/api/phone/devices/id/conversations', '/api/phone/devices/id/disconnect', '/api/phone/conversations/device%3Adevice-id', '/api/phone/cloud/aliyun/test', '/api/phone/cloud/aliyun/add', '/api/phone/cloud/aliyun/tests/token', '/api/phone/conversations/conversation-id', '/api/phone/conversations/conversation-id/session-id/frame', '/api/phone/conversations/conversation-id/session-id/control', '/api/phone/conversations/conversation-id/session-id/video-ticket', '/api/phone/live/v1/ws', '/api/phone/settings', '/api/phone/apps', '/api/phone/devices/id/apps', '/api/phone/devices/id/input-status', '/api/phone/devices', '/api/phone/devices/id', '/api/phone/devices/id/default', '/api/phone/devices/id/diagnostics', '/api/phone/devices/id/screen', '/api/phone/models', '/api/phone/models/autoglm-preset', '/api/phone/sessions', '/api/phone/sessions/id', '/api/phone/sessions/id/execute', '/api/phone/sessions/id/screen']) {
-    expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('phone');
-  }
-  for (const path of ['/api/phones', '/api/phone-extra/settings', '/api/browser/status']) expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('phone');
-});
-
-it('maps phone execution strategy changes without capturing neighboring routes', () => {
-  expect(findAuthenticatedLazyRouteBundle('/api/phone/conversations/id/session/execution-mode')?.id).toBe('phone');
-  expect(findAuthenticatedLazyRouteBundle('/api/phone-other/conversations/id/session/execution-mode')).toBeUndefined();
-});
-
 it('maps task configuration conversations without matching neighboring automation prefixes', () => {
   for (const path of ['/api/automations/configuration-conversations', '/api/automations/configuration-conversations/session-id']) {
     expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('automations');
@@ -778,11 +754,6 @@ it('maps task configuration conversations without matching neighboring automatio
   expect(findAuthenticatedLazyRouteBundle('/api/automations-other/configuration-conversations')).toBeUndefined();
 });
 
-it('maps mobile phone workspace and permission routes without neighboring prefixes', () => {
-  for (const path of ['/api/phone/conversations/id/summary', '/api/phone/conversations/id/session/video-ticket', '/api/phone/conversations/id/session/control']) expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('phone');
-  expect(findAuthenticatedLazyRouteBundle('/api/phone-other/conversations/id/summary')).toBeUndefined();
-  expect(findAuthenticatedLazyRouteBundle('/api/phone/device-access/id')?.id).toBe('phone');
-});
 it('keeps purpose-authenticated stop receipts outside owner/device-token lazy routes', () => {
   expect(findAuthenticatedLazyRouteBundle('/api/device-auth/execution-stops')).toBeUndefined();
   expect(findAuthenticatedLazyRouteBundle('/api/device-auth/execution-stops/extra')).toBeUndefined();

@@ -1,5 +1,3 @@
-import { getPhoneRuntime, phoneExecutionContext } from '../../phone/runtime.js';
-import { createPhoneUseTool } from './phone-use-tool.js';
 import { createWorkbookEditTool, createWorkbookReadTool } from './workbook-tools.js';
 import { createPersonalAttentionTool } from './personal-attention-tool.js';
 import { createPersonalInboxTool } from './personal-inbox-tool.js';
@@ -197,7 +195,6 @@ export interface ToolFactoryDeps {
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
   canConfigureEndpoint?: (endpointId: string) => boolean;
   deliverOutbound?: (msg: import('../../infra/bus/index.js').OutboundMessage) => Promise<void>;
-  getPhoneSetupService?: () => import('../../phone/setup/service.js').PhoneSetupService | undefined;
   getBrowserSetupService?: () => import('../../browser/setup/service.js').BrowserSetupService | undefined;
   getMcpSetupService?: () => import('../mcp/conversation-setup.js').McpConversationSetup | undefined;
   getSelfConfigService?: () => import('../../self-config/service.js').SelfConfigService | undefined;
@@ -280,7 +277,6 @@ export class AgentToolsFactory {
       candidate.tools,
       cfg?.browser?.enabled ?? null,
       cfg?.computer?.enabled ?? null,
-      cfg?.phone?.enabled ?? null,
       this.hasBrowserEndpoint(),
       this.hasSandboxEndpoint(),
       this.hasArtifactCapableEndpoint(),
@@ -536,7 +532,6 @@ export class AgentToolsFactory {
   async closeBrowserPageForSession(conversationId: string): Promise<void> {
     await this.closeBrowserResources([
       ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes(conversationId)] : []),
-      () => getPhoneRuntime().releaseConversation(conversationId),
       async () => { await this.computerRuntime?.close(conversationId); },
       async () => { await this.browserRuntime?.closeTaskSession(conversationId); },
     ]);
@@ -713,7 +708,6 @@ export class AgentToolsFactory {
       getChatPreviewService: this.deps.getChatPreviewService,
       getBrowserSetupService: this.deps.getBrowserSetupService,
       getMcpSetupService: this.deps.getMcpSetupService,
-      getPhoneSetupService: this.deps.getPhoneSetupService,
       getSelfConfigService: this.deps.getSelfConfigService,
       getSetupSceneService: this.deps.getSetupSceneService,
       dispatchTaskEvents: this.deps.dispatchTaskEvents,
@@ -1031,8 +1025,7 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
-      ...(this.deps.getPhoneSetupService
-        || this.deps.getBrowserSetupService
+      ...(this.deps.getBrowserSetupService
         || this.deps.getSelfConfigService
         || this.deps.getSetupSceneService
         || this.deps.getAutomationService
@@ -1080,18 +1073,6 @@ export class AgentToolsFactory {
             ] : []),
           ]
         : []),
-      ...((cfg?.phone?.enabled || this.deps.getPhoneSetupService) ? [createPhoneUseTool({
-        runtime: getPhoneRuntime(),
-        getSetupService: this.deps.getPhoneSetupService,
-        context: () => {
-          const config = this.deps.getConfig?.();
-          const conversationId = getEmbeddedExecutionSession() ?? currentConversationId();
-          if (!config || !conversationId) throw new Error('Phone Use requires an active conversation');
-          const phoneDeviceId = getSessionMetadata(conversationId)?.customData?.phoneDeviceId;
-          return { owner: conversationId, ...phoneExecutionContext(config, resolvedAgentId),
-            ...(typeof phoneDeviceId === 'string' ? { preferredDeviceId: phoneDeviceId } : {}) };
-        },
-      })] : []),
       ...(this.deps.endpointTools ? [createDeviceUseTool({ runtime: this.deps.endpointTools, requestClarification: this.deps.gatewayClarify?.requestClarification,
         conversationId: () => {
           const id = getEmbeddedExecutionSession() ?? currentConversationId();

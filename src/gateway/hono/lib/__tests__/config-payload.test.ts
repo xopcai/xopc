@@ -58,7 +58,7 @@ describe('buildSafeWebConfigPayload', () => {
       defaults: {
         models: {
           chat: { primary: 'openai/gpt-4.1', fallbacks: [] },
-          intents: { fast: { primary: 'ollama/AutoGLM-Phone-9B:latest', fallbacks: [] } },
+          intents: { fast: { primary: 'ollama/qwen3:8b', fallbacks: [] } },
         },
       },
       agents: [{

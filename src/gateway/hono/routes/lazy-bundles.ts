@@ -208,15 +208,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'phone',
-    samplePaths: ['/api/phone/devices', '/api/phone/setup'],
-    match: prefixPaths('/api/phone'),
-    load: async () => {
-      const { registerPhoneRoutes } = await import('./phone.js');
-      return { register: registerPhoneRoutes };
-    },
-  },
-  {
     id: 'session-unread',
     samplePaths: ['/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/session-1/read'],
     match: routeTemplates('/api/sessions/unread-summary', '/api/sessions/read-all', '/api/sessions/:key/read'),
@@ -605,7 +596,7 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
   },
   {
     id: 'runtime-tools',
-    samplePaths: ['/api/runtime-tools/phone-dependencies'],
+    samplePaths: ['/api/runtime-tools/status'],
     match: prefixPaths('/api/runtime-tools'),
     load: async () => {
       const { registerRuntimeToolsRoutes } = await import('./runtime-tools.js');

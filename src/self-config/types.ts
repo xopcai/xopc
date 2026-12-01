@@ -5,7 +5,6 @@ export type SelfConfigDomain =
   | 'web_search'
   | 'channels'
   | 'browser'
-  | 'phone'
   | 'computer'
   | 'profile'
   | 'appearance'
@@ -22,7 +21,6 @@ export type SetupSceneId =
   | 'channels'
   | 'computer'
   | 'browser'
-  | 'phone'
   | 'mcp';
 
 export type ManagedSetupSceneId = 'models' | 'web_search' | 'voice' | 'channels' | 'computer';

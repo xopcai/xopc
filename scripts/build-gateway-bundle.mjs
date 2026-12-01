@@ -18,8 +18,7 @@ import { electronPiRuntimePlugin } from './electron-pi-runtime.mjs';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 export async function buildGatewayBundle({ cliBuild = false } = {}) {
   const serverDir = cliBuild ? 'dist/gateway/server' : 'out/server';
-  mkdirSync(dirname(join(root, serverDir, 'autoglm-upstream.LICENSE')), { recursive: true });
-  cpSync(join(root, 'src/phone/autoglm-upstream.LICENSE'), join(root, serverDir, 'autoglm-upstream.LICENSE'));
+  mkdirSync(join(root, serverDir), { recursive: true });
   const entry = join(root, cliBuild ? 'src/cli/gateway-bundled-entry.ts' : 'src/cli/bin.ts');
   const outfile = join(root, serverDir, 'index.js');
   const runtimeFile = join(root, serverDir, 'gateway.js');

@@ -398,7 +398,6 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
   'dashscope-cn': { name: 'Alibaba Bailian / DashScope China', category: 'domestic', supportsApiKey: true },
   'dashscope-intl': { name: 'Alibaba Bailian / DashScope International', category: 'domestic', supportsApiKey: true },
   modelscope: { name: 'ModelScope', category: 'domestic', supportsApiKey: true },
-  'dashscope-phone': { name: 'Bailian Phone Use', category: 'domestic', supportsApiKey: true },
   'volcengine-ark': { name: 'Volcengine Ark', category: 'domestic', supportsApiKey: true },
   'volcengine-plan': { name: 'Volcengine Doubao Coding Plan', category: 'domestic', supportsApiKey: true },
   'byteplus-plan': { name: 'BytePlus Doubao Coding Plan', category: 'domestic', supportsApiKey: true },

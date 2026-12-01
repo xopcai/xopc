@@ -1,4 +1,3 @@
-import { completePhoneAssistanceFromUser, preparePhoneContinuation } from '../../phone/assistance-service.js';
 import {
   readClarificationPresentation,
   type ClarificationResponseAction,
@@ -152,11 +151,10 @@ export class GatewayAgentRunner {
             await this.secretRequests.saveToFile({ conversationId: input.conversationId, request: record.view });
           }
         }
-        return (await opts.validateConnectionResume?.(input) ?? true) && await preparePhoneContinuation(input, opts.getConfig());
+        return await opts.validateConnectionResume?.(input) ?? true;
       },
       continueConnection: opts.continueConnection,
       cancelConnection: opts.cancelConnection,
-      completePhone: wait => completePhoneAssistanceFromUser(wait, opts.getConfig()),
       onSecretRequestsUpdated: (requests) => {
         for (const req of requests) {
           this.publishSecretRequestUpdate(req);

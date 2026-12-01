@@ -18,7 +18,6 @@ import {
   PawPrint,
   Share2,
   Shield,
-  Smartphone,
   Search,
 } from 'lucide-react';
 
@@ -41,7 +40,6 @@ const TAB_ICONS: Record<Exclude<Tab, 'settingsPersonal'>, LucideIcon> = {
   settingsDesktopApp: Package,
   settingsAgentBrowser: PanelsTopLeft,
   settingsComputerUse: MousePointer2,
-  settingsPhoneUse: Smartphone,
   settingsAgentDefaults: Layers,
   settingsGateway: Network,
   settingsRuntimes: TerminalSquare,

@@ -369,17 +369,15 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     }
   });
 
-  it('Scenario 4: prompt guidance distinguishes native device tools from phone_use and personal_task without leaking unavailable tools', () => {
+  it('Scenario 4: prompt guidance distinguishes native device tools and personal_task without leaking unavailable tools', () => {
     const withAll = buildSystemPrompt('/ws', {
-      toolNames: ['tool_search', 'device_use', 'phone_use', 'device__mobile_device_get_power_1234567890ab'],
+      toolNames: ['tool_search', 'device_use', 'device__mobile_device_get_power_1234567890ab'],
       channels: ['webchat'],
     });
     expect(withAll).toContain('[CURRENT SOURCE DEVICE]');
-    expect(withAll).toContain('Prefer native `device__*` tools over `phone_use`');
     expect(withAll).toContain('use `device_use`');
 
     const minimal = buildSystemPrompt('/ws', { toolNames: ['read_file'], channels: ['webchat'] });
-    expect(minimal).not.toContain('phone_use');
     expect(minimal).not.toContain('device_use');
     expect(minimal).not.toContain('tool_search');
 

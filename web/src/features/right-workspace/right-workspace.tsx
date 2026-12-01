@@ -1,9 +1,8 @@
-import { PanelRight, Smartphone, Globe, FileText, Folders, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Plus, X } from 'lucide-react';
+import { PanelRight, Globe, FileText, Folders, FolderOpen, ListTodo, Maximize2, MessageSquare, Minimize2, Plus, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 
-import { phoneEnded, useConversationPhone } from '@/features/phone/phone-live-api';
 import { FileIcon } from '@/features/file-tree/file-icon';
 import { SlidingTabList } from '@/components/ui/sliding-tab-list';
 import { useBrowserEvents } from '@/features/browser/browser-tab';
@@ -143,31 +142,19 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
       }
     }
   }, [personalTasks, visible]);
-  const phone = useConversationPhone(scope, enabled);
-  useEffect(() => {
-    if (!enabled || phone.isLoading || phone.error) return;
-    const report = phone.data?.report;
-    const phoneId = report && !phoneEnded(report.status) ? report.deviceId ?? report.sessionId : undefined;
-    const state = useRightWorkspaceStore.getState();
-    for (const tab of state.panes[scope]?.tabs ?? []) {
-      if (tab.kind === 'phone' && tab.phoneSessionId !== phoneId) state.remove(tab.id, scope);
-    }
-    if (report && phoneId) state.openPhone(phoneId, report.deviceName, scope, false, false);
-  }, [phone.data, phone.isLoading, phone.error, scope, enabled]);
-  const phoneLayout = active?.kind === 'phone';
   const workspaceExpanded = expanded && !personalTasks;
   const defaultPreviewChatWidth = Math.min(420, Math.round(available * 0.3));
-  const minPanelWidth = personalTasks ? 300 : phoneLayout ? 360
+  const minPanelWidth = personalTasks ? 300
     : personalPreview ? Math.max(460, Math.round(available * 0.4)) : 460;
-  const chatMinimum = personalPreview ? 280 : phoneLayout ? 420 : 380;
+  const chatMinimum = personalPreview ? 280 : 380;
   const maxPanelWidth = Math.max(minPanelWidth, available - chatMinimum);
-  const single = available < (personalTasks ? 760 : phoneLayout ? 900 : 840);
+  const single = available < (personalTasks ? 760 : 840);
   const taskDrawer = personalTasks && single;
   const treePreference = active?.kind === 'browser' ? browserTreeOpen : active?.kind === 'sidechat' ? sideTreeOpen : fileTreeOpen;
   const clampPanelWidth = (value: number) => Math.max(minPanelWidth, Math.min(maxPanelWidth, value));
   const preferredWidth = personalTasks ? personalTasksWidth || 396
     : personalPreview ? available - (personalPreviewChatWidth || defaultPreviewChatWidth)
-      : width || (phoneLayout ? 420 : available * 0.6);
+      : width || available * 0.6;
   const panelWidth = active ? clampPanelWidth(preferredWidth) : 320;
   const setPanelWidth = personalTasks ? store.setPersonalTasksWidth
     : personalPreview ? (value: number) => store.setPersonalPreviewChatWidth(value === 0 ? 0 : available - value)
@@ -304,7 +291,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     else if (active.kind === 'browser') setBrowserTreeOpen(!browserTreeOpen);
     else store.setTreeOpen(active.kind === 'sidechat' ? 'sidechat' : 'file', !treePreference);
   }
-  const treeControl = active && !treeHome && active.kind !== 'home' && active.kind !== 'phone' && !personalTasks ? <button type="button" className={cn(buttonClass, 'rounded-full border border-edge-subtle', treeShown && 'border-accent/20 bg-accent-soft text-accent-fg')} aria-label={zh ? '切换文件树' : 'Toggle file tree'} aria-pressed={treeShown} onClick={toggleTree}><Folders className="size-4" strokeWidth={1.75} aria-hidden /></button> : null;
+  const treeControl = active && !treeHome && active.kind !== 'home' && !personalTasks ? <button type="button" className={cn(buttonClass, 'rounded-full border border-edge-subtle', treeShown && 'border-accent/20 bg-accent-soft text-accent-fg')} aria-label={zh ? '切换文件树' : 'Toggle file tree'} aria-pressed={treeShown} onClick={toggleTree}><Folders className="size-4" strokeWidth={1.75} aria-hidden /></button> : null;
   function drag(event: ReactPointerEvent<HTMLDivElement>, tree = false) {
     if (event.button !== 0 || dragCleanup.current) return;
     event.preventDefault();
@@ -415,7 +402,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
           return <div key={tab.id} data-sliding-active={tab.id === pane.activeId} className={cn('group flex h-9 shrink-0 items-center rounded-md transition-colors', tab.id === pane.activeId ? 'bg-surface-panel text-fg' : 'text-fg-muted hover:bg-surface-hover')}>
             <button role="tab" id={`workspace-tab-${tab.id}`} aria-controls="workspace-content" aria-selected={tab.id === pane.activeId} tabIndex={tab.id === pane.activeId ? 0 : -1}
               title={tab.kind === 'file' ? tab.path || title : title} className="flex max-w-56 items-center gap-1.5 rounded-md px-2 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={() => select(tab.id)} onDoubleClick={() => { if (tab.kind === 'file') store.keepFileOpen(tab.id); }}>
-              {tab.kind === 'phone' ? <Smartphone className="size-4 shrink-0" aria-hidden /> : tab.kind === 'browser' || tab.kind === 'browser-preview' ? <Globe className="size-4 shrink-0" aria-hidden /> : tab.kind === 'sidechat' ? <MessageSquare className="size-4 shrink-0" aria-hidden /> : tab.kind === 'files' ? <FolderOpen className="size-4 shrink-0" aria-hidden /> : tab.kind === 'personal-tasks' ? <ListTodo className="size-4 shrink-0" aria-hidden /> : <FileIcon name={tab.title} />}
+              {tab.kind === 'browser' || tab.kind === 'browser-preview' ? <Globe className="size-4 shrink-0" aria-hidden /> : tab.kind === 'sidechat' ? <MessageSquare className="size-4 shrink-0" aria-hidden /> : tab.kind === 'files' ? <FolderOpen className="size-4 shrink-0" aria-hidden /> : tab.kind === 'personal-tasks' ? <ListTodo className="size-4 shrink-0" aria-hidden /> : <FileIcon name={tab.title} />}
               <span className={cn("truncate", tab.kind === 'file' && tab.preview && "italic")}>{title}</span>{stateLabel ? <span className="shrink-0 text-xs text-fg-muted">{stateLabel}</span> : null}
             </button>
             <button className={cn(buttonClass, 'size-7')} tabIndex={tab.id === pane.activeId ? 0 : -1} aria-label={`${zh ? '关闭' : 'Close'} ${title}`} disabled={closing === tab.id} onClick={() => {
@@ -458,7 +445,6 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
             onNavigate={floatingPersonalTasks ? () => closeFloatingTasks(false) : undefined} /></Suspense>, taskPanelHost)}
         </div> : null}
         {visible && active?.kind === 'browser-preview' ? <Suspense fallback={null}><BrowserPreviewPanel key={active.id} conversationId={scope} mode={active.mode} /></Suspense> : null}
-        {visible && phoneLayout ? <div id="phone-workspace-slot" data-phone-conversation-id={scope} className="flex min-h-0 flex-1 flex-col overflow-hidden" /> : null}
         {treeHome && !treeOnly ? <div data-workspace-file-placeholder className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <FileText className="size-9 text-fg-muted" strokeWidth={1.25} aria-hidden />
           <p className="text-sm font-medium text-fg">{zh ? '选择文件预览' : 'Select a file to preview'}</p>

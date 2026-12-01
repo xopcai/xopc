@@ -12,7 +12,6 @@ import type { ChatPreviewService } from '../../chat-previews/index.js';
 import type { Config } from '../../config/schema.js';
 import type { LocalAppService } from '../../local-apps/index.js';
 import type { NotesService } from '../../notes/index.js';
-import type { PhoneSetupService } from '../../phone/setup/service.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { SelfConfigService, UnifiedSetupSceneService } from '../../self-config/index.js';
 import { getSessionMetadata } from '../../storage/sqlite/index.js';
@@ -34,7 +33,6 @@ export const XOPC_USE_MODES = [
   'settings',
   'setup',
   'browser_setup',
-  'phone_setup',
   'mcp_setup',
 ] as const;
 
@@ -53,7 +51,6 @@ export interface XopcUseToolDeps {
   canShowMcpSetupCard?: () => boolean;
   canRequestWeixinMcpSetup?: () => boolean;
   canOpenMobileMcpForm?: () => boolean;
-  getPhoneSetupService?: () => PhoneSetupService | undefined;
   getBrowserSetupService?: () => BrowserSetupService | undefined;
   getMcpSetupService?: () => McpConversationSetup | undefined;
   getSelfConfigService?: () => SelfConfigService | undefined;

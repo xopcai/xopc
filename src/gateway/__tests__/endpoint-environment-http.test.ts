@@ -15,12 +15,6 @@ import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest 
 import { createHonoApp } from '../hono/app.js';
 import type { GatewayService } from '../service.js';
 
-const phone = vi.hoisted(() => ({
-  repository: { get: vi.fn(() => ({ enabled: true, connection: { kind: 'aliyun-adb' } })) },
-  environment: { apply: vi.fn(async () => {}), clear: vi.fn(async () => true), status: vi.fn(() => ({ status: 'clean' })) },
-}));
-vi.mock('../../phone/runtime.js', async importOriginal => ({ ...await importOriginal<object>(), getPhoneRuntime: () => phone }));
-
 it('serves authenticated environment reports through the real lazy-loaded Gateway path', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'xopc-context-http-'));
   resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: join(directory, 'xopc.db') });
@@ -32,7 +26,7 @@ it('serves authenticated environment reports through the real lazy-loaded Gatewa
     nonce: 'nonce', signedAt: Date.now(), signature: 'signature', tools: [] };
   const registration = registry.register(hello, 'epoch', { readyState: 1, send() {}, close() {} });
   const token = 'context-http-owner-token';
-  const service = { currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } }, phone: { enabled: true } }),
+  const service = { currentConfig: ConfigSchema.parse({ gateway: { auth: { mode: 'token', token } } }),
     getResolvedAuth: () => ({ mode: 'token', token }), getAuthToken: () => token,
     isGatewayReady: () => true, getExtensionLoader: () => null, endpointTools: { registry, contexts, locations },
     sessions: { getSession: async () => ({ agentId: 'main' }) },
@@ -62,8 +56,8 @@ it('serves authenticated environment reports through the real lazy-loaded Gatewa
     expect((await post('reports', { origin: { ...origin, token: 'wrong'.repeat(8) }, report })).status).toBe(409);
     expect((await post('reports', { origin, report: { ...report, reportId: 'invalid', sequence: 2, values: { 'physical.location': { latitude: 1 } } } })).status).toBe(400);
     expect((await post('reports', { origin, report, padding: 'x'.repeat(17_000) })).status).toBe(413);
-    const conversationId = randomUUID(); const phoneId = randomUUID();
-    const request = { conversationId, phoneId, precision: 'precise', mode: 'while_in_use', durationMs: 60_000 };
+    const conversationId = randomUUID();
+    const request = { conversationId, precision: 'precise', mode: 'while_in_use', durationMs: 60_000 };
     expect((await post('location-shares', { origin, request })).status).toBe(400);
     const created = await post('location-shares', { origin, request, disclosureVersion: 'location-sharing-v1' });
     expect(created.status, await created.clone().text()).toBe(201);
@@ -75,20 +69,12 @@ it('serves authenticated environment reports through the real lazy-loaded Gatewa
     expect((await post(`location-shares/${share.id}/samples`, { origin: { ...origin, token: 'incorrect-token'.repeat(4) }, sequence: 1, sample })).status).toBe(403);
     const applied = await post(`location-shares/${share.id}/samples`, { origin, sequence: 1, sample });
     expect(applied.status, await applied.clone().text()).toBe(200);
-    expect(phone.environment.apply).toHaveBeenCalledOnce();
     expect(await applied.text()).not.toContain(String(sample.latitude));
     expect((await post(`location-shares/${share.id}/samples`, { origin, sequence: 1, sample })).status).toBe(409);
     expect((await fetch(`${root}/location-shares?endpointId=someone-else`, { headers })).status).toBe(403);
     const revoked = await fetch(`${root}/location-shares/${share.id}`, { method: 'DELETE', headers, body: JSON.stringify({ origin }) });
     expect(revoked.status, await revoked.clone().text()).toBe(200);
-    expect((await revoked.json()).payload).toMatchObject({ status: 'revoked', sync: 'clean' });
-    expect(phone.environment.clear).toHaveBeenCalledWith(share.id, phoneId);
-    const environmentUrl = `http://127.0.0.1:${address.port}/api/phone/devices/${phoneId}/environment`;
-    expect((await fetch(environmentUrl)).status).toBe(401);
-    expect((await fetch(environmentUrl, { headers })).status).toBe(200);
-    const cleaned = await fetch(`${environmentUrl}/cleanup`, { method: 'POST', headers });
-    expect(cleaned.status, await cleaned.clone().text()).toBe(200);
-    expect((await cleaned.json()).payload).toMatchObject({ cleared: true, status: 'clean' });
+    expect((await revoked.json()).payload).toMatchObject({ status: 'revoked', sync: 'not_requested' });
     registry.disconnect('phone');
     expect((await fetch(`${root}/endpoints/phone`, { headers })).status).toBe(409);
   } finally {

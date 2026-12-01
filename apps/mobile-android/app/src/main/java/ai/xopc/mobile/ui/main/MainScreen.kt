@@ -427,7 +427,6 @@ private fun ChatRouteLoading(
 internal fun MainScreen(
   modifier: Modifier = Modifier,
   connection: ConnectionUiState = ConnectionUiState(),
-  phoneRepository: ai.xopc.mobile.gateway.PhoneRepository? = null,
   browserPreviewAccess: ai.xopc.mobile.gateway.BrowserPreviewAccess? = null,
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
@@ -805,7 +804,7 @@ internal fun MainScreen(
     onMessageNoteFeedbackHandled(feedback)
   }
   BrowserPreviewHost(browserPreviewAccess, connection) {
-  MainContent(navState = navState, phoneRepository = phoneRepository, mobilePush = mobilePush, connection = connection,
+  MainContent(navState = navState, mobilePush = mobilePush, connection = connection,
     onPair = onPair, onCancelPairing = onCancelPairing, onScanPairing = scanPairingCode,
     pairingScanning = pairingScannerOpen || pairingPermissionRequesting,
     pairingScanError = pairingScanError, onConversationSearchChange = onConversationSearchChange,
@@ -1019,7 +1018,6 @@ internal fun MainContent(
   selectedTab: HomeTab? = null,
   onSelectTab: (HomeTab) -> Unit = {},
   connection: ConnectionUiState = ConnectionUiState(),
-  phoneRepository: ai.xopc.mobile.gateway.PhoneRepository? = null,
   mobilePush: ai.xopc.mobile.gateway.MobilePushClient? = null,
   onPair: (String) -> Unit = {},
   onCancelPairing: () -> Unit = {},
@@ -1791,14 +1789,10 @@ internal fun MainContent(
     keyboardController?.hide()
     musicPlayerOpen = true
   }
-  var phonePage by remember(gatewayId, conversationId) { mutableStateOf(false) }
-  var messageSearchOpen by remember(gatewayId, conversationId, activeTab, topRoute?.routeKey, phonePage) { mutableStateOf(false) }
-  val phoneController = rememberPhoneWorkspace(phoneRepository, conversationId,
-    gatewayId, isChatRoute, phonePage)
-  val phoneUi = phoneWorkspaceState(phoneController)
+  var messageSearchOpen by remember(gatewayId, conversationId, activeTab, topRoute?.routeKey) { mutableStateOf(false) }
   val imeVisible = WindowInsets.isImeVisible
   var voiceExpanded by remember(voiceCall) { mutableStateOf(true) }
-  val fullScreenOverlayActive = phonePage || musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
+  val fullScreenOverlayActive = musicPlayerOpen || (voiceCall.phase != "idle" && voiceExpanded)
   val showBottomTabBar = isPaired && navState.showBottomTabBar(
     imeVisible = imeVisible,
     fullScreenOverlayActive = fullScreenOverlayActive,
@@ -1808,8 +1802,8 @@ internal fun MainContent(
     !assistantActionsOpen && !messageSearchOpen && !inputVoiceHeld
   val showOverview = topRoute is MobileRoute.PersonalOverview
   val showMusicMini = activeMusic != null &&
-    (!isChatRoute || phonePage || inlineMusicKey != activeMusic.key || activeMusic.conversationId != conversationId)
-  val showBottomChrome = isPaired && isChatRoute && chatRouteReady && !phonePage && !showOverview &&
+    (!isChatRoute || inlineMusicKey != activeMusic.key || activeMusic.conversationId != conversationId)
+  val showBottomChrome = isPaired && isChatRoute && chatRouteReady && !showOverview &&
     (conversationId != null || !activeChatConnection.restoringHomeChat)
   LaunchedEffect(showBottomChrome) {
     if (!showBottomChrome) {
@@ -1976,7 +1970,7 @@ internal fun MainContent(
   // 3. Active tab stack non-empty -> pop()
   // 4. Any tab root -> disabled (system exits/backgrounds app)
   val hasTransientUi = assistantActionsOpen || messageSearchOpen || musicPlayerOpen ||
-    linkedMcp != null || phonePage
+    linkedMcp != null
   val canHandleBack = (isPaired && (
     hasTransientUi ||
     sidebar.open ||
@@ -1989,7 +1983,6 @@ internal fun MainContent(
         musicPlayerOpen -> musicPlayerOpen = false
         messageSearchOpen -> messageSearchOpen = false
         assistantActionsOpen -> assistantActionsOpen = false
-        phonePage -> phonePage = false
       }
       return@BackHandler
     }
@@ -2339,9 +2332,8 @@ internal fun MainContent(
             projectChatRoute: MobileRoute.ProjectChat? = null,
             automationSetupRoute: MobileRoute.AutomationSetupChat? = null,
           ) {
-            PhoneConversationPager(phoneController, phonePage, { phonePage = it }) {
-              AssistantScreen(
-                connection = chatConn,
+            AssistantScreen(
+              connection = chatConn,
                 readingPosition = readingPosition,
                 insets = rootInsets,
                 bottomChromeInsets = insets,
@@ -2415,9 +2407,6 @@ internal fun MainContent(
                 contextOpenModeRequest = contextOpenModeRequest,
                 onContextOpenModeConsumed = { contextOpenModeRequest = null },
                 onActionsOpenChange = { assistantActionsOpen = it },
-                phoneAvailable = phoneUi.summary?.available == true,
-                phoneNeedsUser = phoneUi.summary?.access != "none" && phoneUi.attention,
-                onOpenPhone = { phonePage = true },
                 onShareConversation = onBeginConversationShare,
                 messageSearchOpen = messageSearchOpen,
                 onMessageSearchOpenChange = { messageSearchOpen = it },
@@ -2448,7 +2437,7 @@ internal fun MainContent(
                   assistantActionsOpen = false
                   requestVoice("auto")
                 },
-                generatedMediaAccess = generatedMediaAccess.takeUnless { phonePage },
+                generatedMediaAccess = generatedMediaAccess,
                 activeMusic = activeMusic,
                 onInlineMusic = { inlineMusicKey = it },
                 onExpandMusic = openMusicPlayer,
@@ -2490,7 +2479,6 @@ internal fun MainContent(
                   }
                 },
               )
-            }
           }
 
           if (route == null) {
@@ -2999,6 +2987,7 @@ internal fun MainContent(
                     onBack = ::popCurrentRoute,
                     onRefresh = refreshSpaces,
                     onOpenSpace = { selected -> navState.openSpace(selected.extensionId) },
+                    onCreateViaChat = { prompt -> onCapabilitySetupChat(prompt, false) },
                     onLayoutUpdated = { updated -> spacesLayout = updated },
                   )
                 }
@@ -3982,7 +3971,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   agentPickerOpen: Boolean, onAgentPickerOpenChange: (Boolean) -> Unit,
   contextOpenModeRequest: String? = null, onContextOpenModeConsumed: () -> Unit = {},
   onActionsOpenChange: (Boolean) -> Unit,
-  phoneAvailable: Boolean = false, phoneNeedsUser: Boolean = false, onOpenPhone: () -> Unit = {},
   onShareConversation: (String) -> Unit,
   messageSearchOpen: Boolean,
   onMessageSearchOpenChange: (Boolean) -> Unit,
@@ -4941,14 +4929,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                   Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
                 }
               }
-              if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-phone")) {
-                Box {
-                  Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
-                  if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape))
-                }
-              }
               IconButton(onClick = {
                 focusManager.clearFocus()
                 keyboardController?.hide()
@@ -5015,7 +4995,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
               )
             },
             trailing = {
-              val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
+              val hasTrailingActions = LocalBrowserPreviewOpen.current != null
               if (hasTrailingActions) {
                 Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
                   verticalAlignment = Alignment.CenterVertically) {
@@ -5023,14 +5003,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
                     IconButton(onClick = openPreview,
                       modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-browser-preview")) {
                       Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
-                    }
-                  }
-                  if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-phone")) {
-                    Box {
-                      Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
-                      if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape))
                     }
                   }
                 }
