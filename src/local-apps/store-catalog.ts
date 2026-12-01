@@ -66,6 +66,7 @@ function resolveDefaultLocalCatalogDir(): string | null {
   // Auto-discover `<repoRoot>/catalog/apps` for local dev and offline bundled fallback.
   const currentDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    resolve(currentDir, 'catalog/apps'),
     resolve(currentDir, '../../catalog/apps'),
     resolve(currentDir, '../../../catalog/apps'),
     resolve(process.cwd(), 'catalog/apps'),

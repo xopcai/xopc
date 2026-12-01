@@ -10,6 +10,7 @@ import { setGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { DEFAULT_MOBILE_SCOPES, type GatewayScope } from '../../../security/gateway-scopes.js';
 import { gatewayScopes } from '../../middleware/scopes.js';
 
+import { registerLocalAppStoreRoutes } from '../local-app-store.js';
 import { registerLocalAppsRoutes, registerPublicLocalAppPreviewRoutes } from '../local-apps.js';
 
 describe('local app preview routes', () => {
@@ -155,7 +156,7 @@ describe('local apps mobile scope routes', () => {
       await next();
     });
     app.use('*', gatewayScopes());
-    registerLocalAppsRoutes(app, {
+    const deps = {
       service: {
         localApps: {
           list: () => [sampleRecord],
@@ -214,7 +215,9 @@ describe('local apps mobile scope routes', () => {
           }),
         },
       },
-    } as never);
+    } as never;
+    registerLocalAppStoreRoutes(app, deps);
+    registerLocalAppsRoutes(app, deps);
     return app;
   }
 
