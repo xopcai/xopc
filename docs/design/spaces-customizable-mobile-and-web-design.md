@@ -1,6 +1,7 @@
 # Spaces（自定义空间）：移动端与 WebUI 产品与技术设计方案
 
 > 状态：已对齐定稿（Proposed） · 2026-12-01  
+> 命名修订说明（2026-12-01）：为避免与仓库内既有的「项目（长期事项空间）」与「资料库 / 文件空间」发生中文术语冲突，**全端面向用户的产品命名统一对齐为「应用 / 应用工坊（Apps / App Studio）」**（Web 主路由 `/local-apps`，保留 `/spaces` 兼容别名；手机侧栏分组为「我的应用 / 全部应用与新建」）。底层数据表（`space_layout_settings`）、API 路径（`/api/spaces/layout`）及内部模块命名维持向后兼容。  
 > 适用范围：Gateway、`packages/gateway-contract`、`packages/extension-ui-sdk`、`src/local-apps/`、`web/`、`apps/mobile-{ios,android,harmony}`  
 > 相关基线：[Local Apps PRD](./local-apps-prd.md) · [移动端底部 Tab 与路由架构设计](./mobile-bottom-tab-routing-design.md) · [Space 成果库设计](./space-product-technical-design.md) · [Space 工作簿](./space-workbooks.md)
 

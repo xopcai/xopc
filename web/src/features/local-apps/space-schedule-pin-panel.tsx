@@ -143,7 +143,7 @@ export function SpaceSchedulePinPanel({
         </h3>
         <p className="text-[11px] leading-4 text-fg-muted">
           {zh
-            ? 'Ada 永久锁定第 1 槽；Pin Space 到手机底栏时，被替换的原生入口会自动升至手机侧栏顶部。'
+            ? 'Ada 永久锁定第 1 槽；固定应用到手机底栏时，被替换的原生入口会自动升至手机侧栏顶部。'
             : 'Ada stays locked in slot 1. Replaced native tabs automatically move to the top of the mobile sidebar.'}
         </p>
         <Select

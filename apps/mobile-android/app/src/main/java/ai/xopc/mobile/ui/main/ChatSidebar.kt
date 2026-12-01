@@ -289,7 +289,7 @@ internal fun ChatSidebar(
 
         item("section-spaces") {
           Text(
-            "我的空间",
+            "我的应用",
             style = MaterialTheme.typography.labelMedium,
             color = scheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
@@ -332,7 +332,7 @@ internal fun ChatSidebar(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
             Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = scheme.primary)
-            Text("全部空间与新建", style = MaterialTheme.typography.bodyMedium, color = scheme.primary, modifier = Modifier.weight(1f))
+            Text("全部应用与新建", style = MaterialTheme.typography.bodyMedium, color = scheme.primary, modifier = Modifier.weight(1f))
           }
         }
 

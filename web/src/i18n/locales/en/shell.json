@@ -14,7 +14,7 @@
     "settings": "Settings",
     "sessions": "Conversation history",
     "usage": "Usage & cost",
-    "localApps": "Spaces",
+    "localApps": "Apps",
     "profile": "You",
     "skills": "Skills",
     "connectors": "Connections",
@@ -51,7 +51,7 @@
       "work": "Work",
       "space": "Library",
       "capabilities": "Capabilities",
-      "apps": "Spaces",
+      "apps": "Apps",
       "me": "Me"
     },
     "sections": {
@@ -340,7 +340,7 @@
       "chatSubtitle": "Open chat",
       "agentsSubtitle": "Manage agents and their capabilities",
       "extensionsSubtitle": "Discover and manage plugins",
-      "localAppsSubtitle": "Build, schedule, and pin your own XOPC Spaces across desktop and mobile",
+      "localAppsSubtitle": "Build, schedule, and pin your personal apps across desktop and mobile",
       "sessionsSubtitle": "Manage and search sessions",
       "usageSubtitle": "Review AI calls, tokens, and estimated cost",
       "logsSubtitle": "Gateway diagnostic logs",

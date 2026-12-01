@@ -139,7 +139,7 @@ export struct XopcChatSidebar {
               }
             }, (entry: XopcRelocatedTabEntry): string => entry.tab)
           }
-          ListItem() { this.textSectionHeader('我的空间') }
+          ListItem() { this.textSectionHeader('我的应用') }
           ForEach(this.sortedSpaces(), (space: XopcSpaceSummary): void => {
             ListItem() {
               Button({ type: ButtonType.Normal }) {
@@ -169,7 +169,7 @@ export struct XopcChatSidebar {
                 Row() {
                   SymbolGlyph($r('sys.symbol.plus_square')).fontSize(18).fontColor([this.colors.secondary])
                 }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
-                Text('全部空间与新建')
+                Text('全部应用与新建')
                   .fontSize(14).fontColor(this.colors.secondary).layoutWeight(1)
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })

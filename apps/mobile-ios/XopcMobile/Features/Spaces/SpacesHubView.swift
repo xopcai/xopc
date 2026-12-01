@@ -17,9 +17,9 @@ struct SpacesHubView: View {
     @State private var errorMessage: String?
 
     private let starterTemplates: [(String, String)] = [
-        ("每日饮水与运动", "做一个简洁的每日饮水与运动打卡空间，记录每次喝水毫升数与运动分钟数，展示今日目标进度和最近 7 天趋势。"),
-        ("旅行规划看板", "做一个旅行行程与预算追踪空间，按日期分组展示行程项、是否已预订状态，以及支出汇总。"),
-        ("订阅与账单管家", "做一个个人订阅与月度账单追踪空间，记录续费日期、金额和分类，高亮即将续费项。"),
+        ("每日饮水与运动", "做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日目标进度和最近 7 天趋势。"),
+        ("旅行规划看板", "做一个旅行行程与预算追踪小应用，按日期分组展示行程项、是否已预订状态，以及支出汇总。"),
+        ("订阅与账单管家", "做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项。"),
     ]
 
     var body: some View {
@@ -32,10 +32,10 @@ struct SpacesHubView: View {
                 }
             }
 
-            Section("我的空间") {
+            Section("我的应用") {
                 if spaces.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("还没有专属空间")
+                        Text("还没有自定义应用")
                             .font(.subheadline.weight(.semibold))
                         Text("用一句话告诉 Ada，生成一个可在手机离线使用的个人看板或追踪器。")
                             .font(.caption)
@@ -104,7 +104,7 @@ struct SpacesHubView: View {
                 }
             }
         }
-        .navigationTitle("空间")
+        .navigationTitle("我的应用")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -114,14 +114,14 @@ struct SpacesHubView: View {
                 } label: {
                     Image(systemName: "plus")
                 }
-                .accessibilityLabel("新建空间")
+                .accessibilityLabel("新建应用")
             }
         }
         .refreshable { await onRefresh() }
         .sheet(isPresented: $showCreateSheet) {
             NavigationStack {
                 Form {
-                    Section("空间名称") {
+                    Section("应用名称") {
                         TextField("例如：每日饮水追踪", text: $newName)
                     }
                     Section("告诉 Ada 你想要什么") {
@@ -129,7 +129,7 @@ struct SpacesHubView: View {
                             .frame(minHeight: 120)
                     }
                 }
-                .navigationTitle("新建空间")
+                .navigationTitle("新建应用")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
