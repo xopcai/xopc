@@ -26,24 +26,32 @@ final class MobileAppToolBridge {
         self.hooks = hooks
     }
 
+    func executeJSON(toolName: String, argumentsJSON: Data) async throws -> Data {
+        guard let arguments = try JSONSerialization.jsonObject(with: argumentsJSON) as? [String: Any] else {
+            throw MobileAppToolError.failure(code: "INVALID_ARGUMENTS", message: "Expected an arguments object")
+        }
+        let result = try await execute(toolName: toolName, arguments: arguments)
+        return try JSONSerialization.data(withJSONObject: result)
+    }
+
     func execute(toolName: String, arguments: [String: Any]) async throws -> [String: Any] {
         switch toolName {
         case "provider_mobile_app.check_interactive":
-            return try executeCheckInteractive(arguments)
+            try executeCheckInteractive(arguments)
         case "provider_mobile_app.get_ui_state":
-            return try executeGetUIState(arguments)
+            try executeGetUIState(arguments)
         case "provider_mobile_app.open_ui":
-            return try executeOpenUI(arguments)
+            try executeOpenUI(arguments)
         case "provider_mobile_app.set_appearance":
-            return try executeSetAppearance(arguments)
+            try executeSetAppearance(arguments)
         case "provider_mobile_app.clipboard_write":
-            return try executeClipboardWrite(arguments)
+            try executeClipboardWrite(arguments)
         case "provider_mobile_app.share_content":
-            return try executeShareContent(arguments)
+            try executeShareContent(arguments)
         case "provider_mobile_app.schedule_reminder":
-            return try await executeScheduleReminder(arguments)
+            try await executeScheduleReminder(arguments)
         case "provider_mobile_app.scan_document":
-            return try await executeScanDocument(arguments)
+            try await executeScanDocument(arguments)
         default:
             throw MobileAppToolError.failure(code: "TOOL_NOT_FOUND", message: "Unknown mobile_app tool")
         }
@@ -103,7 +111,7 @@ final class MobileAppToolBridge {
     }
 
     private func executeClipboardWrite(_ arguments: [String: Any]) throws -> [String: Any] {
-        guard let text = arguments["text"] as? String, !text.isEmpty, text.count <= 20_000 else {
+        guard let text = arguments["text"] as? String, !text.isEmpty, text.count <= 20000 else {
             throw MobileAppToolError.failure(code: "INVALID_ARGUMENTS", message: "Invalid clipboard text")
         }
         UIPasteboard.general.string = text
@@ -111,7 +119,7 @@ final class MobileAppToolBridge {
     }
 
     private func executeShareContent(_ arguments: [String: Any]) throws -> [String: Any] {
-        guard let text = arguments["text"] as? String, !text.isEmpty, text.count <= 20_000 else {
+        guard let text = arguments["text"] as? String, !text.isEmpty, text.count <= 20000 else {
             throw MobileAppToolError.failure(code: "INVALID_ARGUMENTS", message: "Invalid share text")
         }
         let title = arguments["title"] as? String
@@ -177,8 +185,12 @@ final class MobileAppToolBridge {
             return hooks.setAppearance(appearance, colorPreset)
         }
         let defaults = UserDefaults.standard
-        if let appearance { defaults.set(appearance, forKey: "app.appearance") }
-        if let colorPreset { defaults.set(colorPreset, forKey: "app.colorPreset") }
+        if let appearance {
+            defaults.set(appearance, forKey: "app.appearance")
+        }
+        if let colorPreset {
+            defaults.set(colorPreset, forKey: "app.colorPreset")
+        }
         let currentAppearance = defaults.string(forKey: "app.appearance") ?? "system"
         let currentPreset = defaults.string(forKey: "app.colorPreset") ?? "default"
         return (
