@@ -36,16 +36,22 @@ change, preserve working behaviour, and leave the draft previewable after every 
    or `.xopc/runtime/local-ui.js`; xopc owns that trusted gateway runtime entry.
 4. Keep the extension `id`, page `path`, and UI `entrypoint` stable. Do not rename them during an
    iteration.
-5. Run `node "$XOPC_LOCAL_APP_SKILL_DIR/scripts/validate-local-app.mjs" .` when that environment
-   variable is available. Otherwise validate the same contract directly.
+5. Run `node "$XOPC_LOCAL_APP_SKILL_DIR/scripts/validate-local-app.mjs" . --smoke` when that environment
+   variable is available (it checks manifest, CSP/inline-handler rules, syntax, a11y focusability,
+   acceptance `data-xopc-test-id` references, and runs headless smoke checks). Fix any errors before
+   finishing. Otherwise validate the same contract directly.
 6. Report what changed, what was verified, and whether the draft is ready for the user to install.
 
 ## Interface constraints
 
-- Use semantic HTML, keyboard-accessible controls, visible focus states, and `aria-live` for async
-  feedback.
+- Use semantic HTML, keyboard-accessible controls, visible `:focus-visible` states, and `aria-live`
+  for async feedback. Prefer native `<button type="button">` over `<div role="button">`; if a custom
+  `role="button"` element is unavoidable, always include `tabindex="0"` and Enter/Space handlers.
+  Every icon-only button must have an `aria-label`.
 - Support light and dark color schemes without assuming access to the host DOM.
-- Keep scripts and styles local. The preview CSP blocks network access and inline scripts.
+- Keep scripts and styles local. The preview CSP blocks network access, inline `<script>` blocks,
+  and inline event attributes (`onclick=`, `onchange=`, etc. — including inside `innerHTML` templates);
+  always bind events via `addEventListener`.
 - The iframe / mobile WebView permits scripts with an opaque or virtual origin. Use the bundled
   `@xopcai/extension-ui-sdk` client: prefer `client.records` (with `ui.collections` declared in
   `xopc.extension.json`) for structured data shared with Ada and Automations, and `client.storage`

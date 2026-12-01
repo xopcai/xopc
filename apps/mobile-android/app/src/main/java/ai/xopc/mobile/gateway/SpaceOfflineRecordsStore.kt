@@ -166,6 +166,15 @@ class InMemorySpaceOfflineRecordsStore : SpaceOfflineRecordsStore {
       enqueueDelete(scope, extensionId, conflict.collection, conflict.recordId)
     }
   }
+
+  @Synchronized
+  fun purgeExtension(scope: String, extensionId: String) {
+    val seKey = scopeExtKey(scope, extensionId)
+    val prefix = "$seKey|"
+    records.keys.removeAll { it.startsWith(prefix) }
+    mutations.removeAll { it.first == seKey }
+    conflictMap.keys.removeAll { it.startsWith(prefix) }
+  }
 }
 
 class AndroidSqliteSpaceOfflineRecordsStore(private val context: Context) : SpaceOfflineRecordsStore {
@@ -440,6 +449,20 @@ class AndroidSqliteSpaceOfflineRecordsStore(private val context: Context) : Spac
       enqueueUpsert(scope, extensionId, conflict.collection, conflict.recordId, conflict.clientDataJson)
     } else if (conflict.clientOp == "delete") {
       enqueueDelete(scope, extensionId, conflict.collection, conflict.recordId)
+    }
+  }
+
+  @Synchronized
+  fun purgeExtension(scope: String, extensionId: String) {
+    val database = db(scope)
+    database.beginTransaction()
+    try {
+      database.delete("cached_records", "extension_id = ?", arrayOf(extensionId))
+      database.delete("pending_mutations", "extension_id = ?", arrayOf(extensionId))
+      database.delete("sync_conflicts", "extension_id = ?", arrayOf(extensionId))
+      database.setTransactionSuccessful()
+    } finally {
+      database.endTransaction()
     }
   }
 }

@@ -42,6 +42,8 @@ type MutationRow = {
 
 const MAX_RECORDS_PER_QUERY = 500;
 const MAX_RECORD_JSON_BYTES = 64 * 1024;
+export const MAX_RECORDS_PER_APP = 5000;
+export const MAX_TOTAL_RECORD_BYTES_PER_APP = 20 * 1024 * 1024;
 
 function rowToRecord(row: RecordRow): SpaceRecord {
   return {
@@ -128,48 +130,95 @@ export class SpaceRecordVersionConflictError extends Error {
   }
 }
 
+export class SpaceRecordQuotaExceededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SpaceRecordQuotaExceededError';
+  }
+}
+
+export interface SpaceRecordQuotaLimits {
+  maxRecordsPerApp?: number;
+  maxTotalBytesPerApp?: number;
+}
+
 export class SpaceRecordsStore {
+  private readonly maxRecordsPerApp: number;
+  private readonly maxTotalBytesPerApp: number;
+
+  constructor(limits?: SpaceRecordQuotaLimits) {
+    this.maxRecordsPerApp = limits?.maxRecordsPerApp ?? MAX_RECORDS_PER_APP;
+    this.maxTotalBytesPerApp = limits?.maxTotalBytesPerApp ?? MAX_TOTAL_RECORD_BYTES_PER_APP;
+  }
+
   list(
     extensionId: string,
     collection: string,
-    options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number },
+    options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number; offset?: number },
   ): SpaceRecordsListResponse {
     const safeCollection = SpaceCollectionNameSchema.parse(collection);
     const limit = Math.min(MAX_RECORDS_PER_QUERY, Math.max(1, options?.limit ?? 200));
+    const offset = Math.max(0, Math.floor(options?.offset ?? 0));
     const sinceMs = options?.sinceMs;
     const includeDeleted = Boolean(options?.includeDeleted || sinceMs !== undefined);
     const db = getSqliteDatabase();
 
     let rows: RecordRow[];
+    let totalRow: { total: number };
     if (sinceMs !== undefined && Number.isFinite(sinceMs)) {
+      const safeSince = Math.max(0, Math.floor(sinceMs));
+      totalRow = db.prepare(`
+        SELECT COUNT(*) AS total
+        FROM local_app_records
+        WHERE extension_id = ? AND collection = ? AND updated_at_ms >= ?
+      `).get(extensionId, safeCollection, safeSince) as { total: number };
       rows = db.prepare(`
         SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
         FROM local_app_records
         WHERE extension_id = ? AND collection = ? AND updated_at_ms >= ?
         ORDER BY updated_at_ms ASC, record_id ASC
-        LIMIT ?
-      `).all(extensionId, safeCollection, Math.max(0, Math.floor(sinceMs)), limit) as RecordRow[];
+        LIMIT ? OFFSET ?
+      `).all(extensionId, safeCollection, safeSince, limit, offset) as RecordRow[];
     } else if (includeDeleted) {
+      totalRow = db.prepare(`
+        SELECT COUNT(*) AS total
+        FROM local_app_records
+        WHERE extension_id = ? AND collection = ?
+      `).get(extensionId, safeCollection) as { total: number };
       rows = db.prepare(`
         SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
         FROM local_app_records
         WHERE extension_id = ? AND collection = ?
         ORDER BY updated_at_ms DESC, record_id ASC
-        LIMIT ?
-      `).all(extensionId, safeCollection, limit) as RecordRow[];
+        LIMIT ? OFFSET ?
+      `).all(extensionId, safeCollection, limit, offset) as RecordRow[];
     } else {
+      totalRow = db.prepare(`
+        SELECT COUNT(*) AS total
+        FROM local_app_records
+        WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL
+      `).get(extensionId, safeCollection) as { total: number };
       rows = db.prepare(`
         SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
         FROM local_app_records
         WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL
         ORDER BY updated_at_ms DESC, record_id ASC
-        LIMIT ?
-      `).all(extensionId, safeCollection, limit) as RecordRow[];
+        LIMIT ? OFFSET ?
+      `).all(extensionId, safeCollection, limit, offset) as RecordRow[];
     }
 
+    const total = Number(totalRow?.total ?? 0);
     const records = rows.map(rowToRecord);
     const cursorMs = records.reduce((max, item) => Math.max(max, item.updatedAtMs), Date.now());
-    return { collection: safeCollection, records, cursorMs };
+    const hasMore = offset + records.length < total;
+    return {
+      collection: safeCollection,
+      records,
+      cursorMs,
+      total,
+      hasMore,
+      nextOffset: hasMore ? offset + records.length : null,
+    };
   }
 
   listCollectionNames(extensionId: string): string[] {
@@ -233,6 +282,26 @@ export class SpaceRecordsStore {
       const now = Date.now();
       const nextVersion = existing ? existing.version + 1 : 1;
       const dataJson = JSON.stringify(input.data);
+      const nextBytes = Buffer.byteLength(dataJson, 'utf8');
+      const stats = db.prepare(`
+        SELECT COUNT(*) AS count, COALESCE(SUM(LENGTH(CAST(data_json AS BLOB))), 0) AS totalBytes
+        FROM local_app_records
+        WHERE extension_id = ? AND deleted_at_ms IS NULL
+      `).get(extensionId) as { count: number; totalBytes: number };
+      const existingIsActive = Boolean(existing && existing.deletedAtMs === null);
+      const existingBytes = existingIsActive ? Buffer.byteLength(JSON.stringify(existing!.data), 'utf8') : 0;
+      const nextActiveCount = Number(stats?.count ?? 0) + (existingIsActive ? 0 : 1);
+      const nextTotalBytes = Number(stats?.totalBytes ?? 0) - existingBytes + nextBytes;
+      if (nextActiveCount > this.maxRecordsPerApp) {
+        throw new SpaceRecordQuotaExceededError(
+          `App record quota exceeded (max ${this.maxRecordsPerApp} active records)`,
+        );
+      }
+      if (nextTotalBytes > this.maxTotalBytesPerApp) {
+        throw new SpaceRecordQuotaExceededError(
+          `App storage quota exceeded (max ${Math.round(this.maxTotalBytesPerApp / (1024 * 1024))} MB)`,
+        );
+      }
       db.prepare(`
         INSERT INTO local_app_records (
           extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms

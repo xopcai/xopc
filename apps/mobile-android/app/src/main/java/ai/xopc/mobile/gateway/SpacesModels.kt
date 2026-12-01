@@ -174,6 +174,27 @@ data class SpacePendingApproval(
   val extensionId: String,
 )
 
+data class SpaceUiGrant(
+  val granted: Boolean,
+  val extensionId: String,
+  val manifestDigest: String?,
+  val grantRevision: String?,
+  val permissions: List<String>,
+)
+
+data class SpacePickedImage(
+  val name: String,
+  val mimeType: String,
+  val size: Int,
+  val contentBase64: String,
+)
+
+data class SpaceToastNotification(
+  val type: String,
+  val title: String,
+  val message: String?,
+)
+
 internal data class ResolvedMobileTabLayout(
   val visibleBottomTabs: List<MobileTab>,
   val relocatedCoreTabs: List<ReplaceableMobileTab>,

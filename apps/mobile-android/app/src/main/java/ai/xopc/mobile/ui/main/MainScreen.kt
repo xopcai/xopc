@@ -1396,6 +1396,9 @@ internal fun MainContent(
 
   var spaces by remember(gatewayScope) { mutableStateOf<List<ai.xopc.mobile.gateway.SpaceSummary>>(emptyList()) }
   var spacesLayout by remember(gatewayScope) { mutableStateOf(ai.xopc.mobile.gateway.SpacesLayout()) }
+  var tabEditorRequest by remember(gatewayScope) { mutableStateOf<BottomTabEditorRequest?>(null) }
+  val spacesScope = rememberCoroutineScope()
+  var pendingToolQrScan by remember { mutableStateOf<Pair<String, (Result<String>) -> Unit>?>(null) }
   val refreshSpaces: suspend () -> Unit = {
     val profile = connection.profile
     val access = spacesAccess
@@ -1405,6 +1408,41 @@ internal fun MainContent(
       if (fetchedSpaces != null) spaces = fetchedSpaces
       if (fetchedLayout != null) spacesLayout = fetchedLayout
     }
+  }
+  val applySpacesLayout: suspend (ai.xopc.mobile.gateway.SpacesLayout) -> Unit = { nextLayout ->
+    val profile = connection.profile
+    val access = spacesAccess
+    val previousLayout = spacesLayout
+    spacesLayout = nextLayout
+    if (profile != null && access != null) {
+      try {
+        val synced = access.patchLayout(
+          profile = profile,
+          mobilePins = nextLayout.mobilePins,
+          replacedMobileTabs = nextLayout.replacedMobileTabs,
+        )
+        spacesLayout = synced
+      } catch (e: Throwable) {
+        spacesLayout = previousLayout
+        throw e
+      }
+    }
+  }
+  fun toggleSpaceBottomPin(space: ai.xopc.mobile.gateway.SpaceSummary) {
+    val isPinned = spacesLayout.mobilePins.any { it.extensionId == space.extensionId }
+    if (isPinned) {
+      val next = BottomTabLayoutEditor.unpinSpace(spacesLayout, space.extensionId)
+      spacesScope.launch { runCatching { applySpacesLayout(next) } }
+      return
+    }
+    val installedIds = BottomTabLayoutEditor.installedExtensionIds(spaces)
+    val activePinnedCount = spacesLayout.mobilePins.count { it.extensionId in installedIds }
+    if (activePinnedCount >= BottomTabLayoutEditor.MAX_PINNED_SPACES) {
+      tabEditorRequest = BottomTabEditorRequest(pendingExtensionId = space.extensionId)
+      return
+    }
+    val next = BottomTabLayoutEditor.pinSpace(spacesLayout, space.extensionId)
+    spacesScope.launch { runCatching { applySpacesLayout(next) } }
   }
   LaunchedEffect(
     gatewayScope,
@@ -1418,7 +1456,7 @@ internal fun MainContent(
   val resolvedSpaceLayout = remember(spaces, spacesLayout) {
     ai.xopc.mobile.gateway.SpaceScheduleResolver.resolveMobileTabLayout(
       layout = spacesLayout,
-      installedExtensionIds = spaces.map { it.extensionId }.toSet(),
+      installedExtensionIds = BottomTabLayoutEditor.installedExtensionIds(spaces),
     )
   }
   val spaceLabels = remember(spaces) {
@@ -1430,6 +1468,100 @@ internal fun MainContent(
       .map { it.spaceId }
       .toSet()
     navState.setPinnedSpaceIds(pinnedIds)
+  }
+  val latestAppearance by rememberUpdatedState(appearanceMode)
+  val latestColorScheme by rememberUpdatedState(colorScheme)
+  val latestLanguage by rememberUpdatedState(language)
+  val latestVisibleTabs by rememberUpdatedState(resolvedSpaceLayout.visibleBottomTabs)
+  DisposableEffect(navState, onAppearanceModeChange, onColorSchemeChange) {
+    fun wireTab(tab: MobileTab): String = when (tab) {
+      MobileTab.Ada -> "ada"
+      MobileTab.Conversations -> "conversations"
+      MobileTab.Workbench -> "workbench"
+      MobileTab.Notes -> "notes"
+      MobileTab.Library -> "library"
+      is MobileTab.PinnedSpace -> "space:${tab.spaceId}"
+    }
+    ai.xopc.mobile.gateway.MobileAppToolBridge.register(object : ai.xopc.mobile.gateway.MobileAppToolBridge.Hooks {
+      override fun readUIState(): ai.xopc.mobile.gateway.MobileAppUIStateSnapshot =
+        ai.xopc.mobile.gateway.MobileAppUIStateSnapshot(
+          activeTab = wireTab(navState.selectedTab),
+          visibleTabs = latestVisibleTabs.map(::wireTab),
+          appearance = latestAppearance,
+          colorPreset = latestColorScheme,
+          language = latestLanguage,
+        )
+
+      override fun openUI(target: String, tab: String?, spaceId: String?): Boolean {
+        navState.setSidebarOpen(false)
+        return when (target) {
+          "bottom_tab_editor" -> {
+            tabEditorRequest = BottomTabEditorRequest()
+            true
+          }
+          "spaces_hub" -> {
+            navState.openSidebarTool(MobileRoute.SpacesHub)
+            true
+          }
+          "settings" -> {
+            navState.openSidebarTool(MobileRoute.Settings())
+            true
+          }
+          "search" -> {
+            navState.openSidebarTool(MobileRoute.ConversationSearch())
+            true
+          }
+          "space" -> {
+            val id = spaceId?.trim().orEmpty()
+            if (id.isEmpty()) false else {
+              val pinnedTab = MobileTab.PinnedSpace(id)
+              if (latestVisibleTabs.contains(pinnedTab)) {
+                navState.selectTab(pinnedTab)
+              } else {
+                navState.push(MobileRoute.SpaceDetail(id))
+              }
+              true
+            }
+          }
+          "tab" -> {
+            val nextTab = when (tab) {
+              "ada" -> MobileTab.Ada
+              "conversations" -> MobileTab.Conversations
+              "workbench" -> MobileTab.Workbench
+              "notes" -> MobileTab.Notes
+              "library" -> MobileTab.Library
+              else -> null
+            } ?: return false
+            navState.selectTab(nextTab)
+            true
+          }
+          else -> false
+        }
+      }
+
+      override fun setAppearance(appearance: String?, colorPreset: String?): Pair<String, String> {
+        val nextAppearance = appearance ?: latestAppearance
+        val nextPreset = colorPreset ?: latestColorScheme
+        if (appearance != null) onAppearanceModeChange(appearance)
+        if (colorPreset != null) onColorSchemeChange(colorPreset)
+        return nextAppearance to nextPreset
+      }
+
+      override fun startQrScan(invocationId: String, onComplete: (Result<String>) -> Unit): Boolean {
+        if (pendingToolQrScan != null) return false
+        pendingToolQrScan = invocationId to onComplete
+        return true
+      }
+
+      override fun cancelScan(invocationId: String) {
+        if (pendingToolQrScan?.first == invocationId) {
+          pendingToolQrScan = null
+        }
+      }
+    })
+    onDispose {
+      ai.xopc.mobile.gateway.MobileAppToolBridge.register(null)
+    }
   }
   val latestGatewayScope by rememberUpdatedState(gatewayScope)
   var notesPendingVoiceCount by remember(gatewayId) { mutableIntStateOf(0) }
@@ -2015,6 +2147,10 @@ internal fun MainContent(
       notesPendingRecording = notesPendingVoiceCount > 0,
       tabs = resolvedSpaceLayout.visibleBottomTabs,
       spaceLabels = spaceLabels,
+      onLongPressTab = { tab ->
+        closeKeyboard()
+        tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = if (tab == MobileTab.Ada) null else tab)
+      },
     )
   }
 
@@ -2679,6 +2815,11 @@ internal fun MainContent(
                     onOpenSidebar = openSidebar,
                     onBack = null,
                     onOpenHub = { navState.openSidebarTool(MobileRoute.SpacesHub) },
+                    isPinnedToBottomBar = true,
+                    onToggleBottomPin = { toggleSpaceBottomPin(pinnedSpace) },
+                    onEditBottomTabs = {
+                      tabEditorRequest = BottomTabEditorRequest(initialSelectedTab = target.tab)
+                    },
                     modifier = sidebarGesture,
                   )
                 }
@@ -2964,6 +3105,7 @@ internal fun MainContent(
                   it.extensionId == route.spaceId || it.id == route.spaceId
                 }
                 if (profile != null && spacesAccess != null && detailSpace != null) {
+                  val isPinned = spacesLayout.mobilePins.any { it.extensionId == detailSpace.extensionId }
                   SpaceContainerScreen(
                     space = detailSpace,
                     profile = profile,
@@ -2973,6 +3115,15 @@ internal fun MainContent(
                     onOpenSidebar = null,
                     onBack = ::popCurrentRoute,
                     onOpenHub = { navState.push(MobileRoute.SpacesHub) },
+                    isPinnedToBottomBar = isPinned,
+                    onToggleBottomPin = if (detailSpace.enabled && detailSpace.installationState == "installed") {
+                      { toggleSpaceBottomPin(detailSpace) }
+                    } else null,
+                    onEditBottomTabs = {
+                      tabEditorRequest = BottomTabEditorRequest(
+                        initialSelectedTab = if (isPinned) MobileTab.PinnedSpace(detailSpace.extensionId) else null,
+                      )
+                    },
                   )
                 }
               }
@@ -2988,7 +3139,8 @@ internal fun MainContent(
                     onRefresh = refreshSpaces,
                     onOpenSpace = { selected -> navState.openSpace(selected.extensionId) },
                     onCreateViaChat = { prompt -> onCapabilitySetupChat(prompt, false) },
-                    onLayoutUpdated = { updated -> spacesLayout = updated },
+                    onApplyLayout = applySpacesLayout,
+                    onOpenTabEditor = { request -> tabEditorRequest = request },
                   )
                 }
               }
@@ -3229,9 +3381,41 @@ internal fun MainContent(
           setSidebarOpen(false)
           navState.openSidebarTool(MobileRoute.SpacesHub)
         },
+        onManageBottomTabs = {
+          setSidebarOpen(false)
+          tabEditorRequest = BottomTabEditorRequest()
+        },
       )
     },
   )
+  tabEditorRequest?.let { editorReq ->
+    BottomTabEditorSheet(
+      spaces = spaces,
+      layout = spacesLayout,
+      personalName = connection.personal.agent?.displayName,
+      personalAvatar = connection.personal.agentAvatar,
+      personalAppearance = connection.personal.agent?.appearance ?: "loopi",
+      request = editorReq,
+      onDismiss = { tabEditorRequest = null },
+      onApplyLayout = applySpacesLayout,
+    )
+  }
+  pendingToolQrScan?.let { (_, callback) ->
+    PairingQrScannerDialog(
+      onDetected = { code ->
+        pendingToolQrScan = null
+        callback(Result.success(code))
+      },
+      onClose = {
+        pendingToolQrScan = null
+        callback(Result.failure(java.util.concurrent.CancellationException("Cancelled by user")))
+      },
+      onError = {
+        pendingToolQrScan = null
+        callback(Result.failure(IllegalStateException("Camera unavailable for QR scanning")))
+      },
+    )
+  }
   if (connection.renameDraftId != null) AlertDialog(
     onDismissRequest = onCancelRename,
     title = { Text(stringResource(R.string.conversations_rename)) },

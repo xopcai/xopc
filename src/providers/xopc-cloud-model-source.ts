@@ -60,6 +60,7 @@ export class XopcCloudModelSource {
           operations?: unknown;
           capabilities?: {
             computerUse?: { profile?: unknown };
+            phoneUse?: unknown;
             input?: unknown;
             output?: unknown;
             operations?: unknown;
@@ -111,7 +112,7 @@ export class XopcCloudModelSource {
     }
     const models = [...new Map(body.data
       .filter((model): model is typeof model & { id: string } =>
-        typeof model.id === 'string' && model.id.length > 0)
+        typeof model.id === 'string' && model.id.length > 0 && !model.xopc?.capabilities?.phoneUse)
       .map((model) => {
         const declaredInput = model.xopc?.capabilities?.input;
         const parsedInput: Array<'text' | 'image' | 'audio'> = Array.isArray(declaredInput)

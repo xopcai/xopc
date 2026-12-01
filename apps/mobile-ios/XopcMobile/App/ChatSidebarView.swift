@@ -9,6 +9,7 @@ struct ChatSidebarView: View {
     var activeScheduledSpaceIDs: Set<String> = []
     var relocatedCoreTabs: [ReplaceableMobileTab] = []
     var onOpenSpace: ((SpaceSummary) -> Void)?
+    var onManageBottomTabs: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -28,12 +29,33 @@ struct ChatSidebarView: View {
                         .accessibilityIdentifier("chat-sidebar-search")
 
                     if !relocatedCoreTabs.isEmpty {
-                        sidebarSection("快捷入口") {
-                            ForEach(relocatedCoreTabs, id: \.self) { relocated in
-                                row(relocatedLabel(for: relocated), symbol: relocatedSymbol(for: relocated)) {
-                                    onNavigate(relocated.destination)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text("快捷入口")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                if let onManageBottomTabs {
+                                    Button("编辑底栏") {
+                                        onManageBottomTabs()
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(mobileTheme.action)
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("chat-sidebar-manage-bottom-tabs")
                                 }
-                                .accessibilityIdentifier("chat-sidebar-relocated-\(relocated.rawValue)")
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 4)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(relocatedCoreTabs, id: \.self) { relocated in
+                                    row(relocatedLabel(for: relocated), symbol: relocatedSymbol(for: relocated)) {
+                                        onNavigate(relocated.destination)
+                                    }
+                                    .accessibilityIdentifier("chat-sidebar-relocated-\(relocated.rawValue)")
+                                }
                             }
                         }
                     }

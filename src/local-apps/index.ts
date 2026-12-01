@@ -13,6 +13,13 @@ export {
   parseLocalAppAcceptanceConfig,
   readLocalAppAcceptanceConfig,
 } from './acceptance.js';
+export {
+  classifyAcceptanceCheckFailure,
+  summarizeLocalAppAcceptanceQuality,
+  type LocalAppFailureCode,
+  type LocalAppFailureCount,
+  type LocalAppQualitySummary,
+} from './acceptance-metrics.js';
 export type {
   LocalAppAcceptanceConfig,
   LocalAppAcceptanceScenario,

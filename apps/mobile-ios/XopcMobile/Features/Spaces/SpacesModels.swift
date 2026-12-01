@@ -316,6 +316,43 @@ struct SpacePendingApproval: Identifiable, Sendable {
     let extensionId: String
 }
 
+struct SpaceUiGrantDTO: Decodable, Sendable {
+    let granted: Bool
+    let extensionId: String
+    let manifestDigest: String?
+    let grantRevision: String?
+    let permissions: [String]
+}
+
+struct SpaceUiGrantEnvelope: Decodable, Sendable {
+    let grant: SpaceUiGrantDTO
+}
+
+struct SpaceCapabilitiesListEnvelope: Decodable, Sendable {
+    let capabilities: [AnyCodableJSON]
+}
+
+struct SpacePickedImage: Sendable {
+    let name: String
+    let mimeType: String
+    let size: Int
+    let contentBase64: String
+}
+
+struct SpaceToastNotification: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let type: String
+    let title: String
+    let message: String?
+
+    init(id: UUID = UUID(), type: String, title: String, message: String?) {
+        self.id = id
+        self.type = type
+        self.title = title
+        self.message = message
+    }
+}
+
 /// Minimal Sendable bridge for arbitrary JSON payloads inside Space records.
 struct AnyCodableJSON: Codable, @unchecked Sendable {
     let foundationObject: Any

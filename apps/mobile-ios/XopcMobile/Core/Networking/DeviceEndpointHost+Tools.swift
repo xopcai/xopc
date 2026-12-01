@@ -2,16 +2,71 @@ import Foundation
 import UIKit
 
 extension DeviceEndpointHost {
+    private static let appProviderWriteTools: Set<String> = [
+        "provider_mobile_app.open_ui",
+        "provider_mobile_app.set_appearance",
+        "provider_mobile_app.clipboard_write",
+        "provider_mobile_app.share_content",
+        "provider_mobile_app.schedule_reminder"
+    ]
+
     func invoke(_ requestData: Data) async throws {
         guard let request = try JSONSerialization.jsonObject(with: requestData) as? [String: Any], let id = request["invocationId"] as? String else { throw GatewayClientError.invalidResponse }
         if request["toolName"] as? String == "mobile.device.get_location" {
             try await invokeLocation(request, id: id)
             return
         }
+        if let name = request["toolName"] as? String, name.hasPrefix("provider_mobile_app.") {
+            try await invokeAppProviderTool(request, id: id)
+            return
+        }
         if let name = request["toolName"] as? String, Self.personalNames.contains(name) {
             try await invokePersonal(requestData, id: id); return
         }
         try await invokeState(request, id: id)
+    }
+
+    private func invokeAppProviderTool(_ request: [String: Any], id: String) async throws {
+        func fail(_ code: String, message: String? = nil) async throws {
+            try await send("tool.error", ["invocationId": id, "code": code, "message": message ?? "Mobile app tool unavailable: \(code)"])
+        }
+        guard let toolName = request["toolName"] as? String,
+              let expectedRevision = DeviceToolCatalog.appToolRevisions[toolName]
+        else {
+            try await fail("TOOL_NOT_FOUND"); return
+        }
+        guard request["descriptorRevision"] as? String == expectedRevision else {
+            try await fail("TOOL_REVISION_MISMATCH"); return
+        }
+        let expectedConfirm = Self.appProviderWriteTools.contains(toolName)
+        guard request["confirmationRequired"] as? Bool == expectedConfirm,
+              let arguments = request["arguments"] as? [String: Any]
+        else {
+            try await fail("INVALID_ARGUMENTS"); return
+        }
+        guard let deadline = request["deadlineAt"] as? Double, deadline > Double(Self.now()) else {
+            try await fail("TOOL_TIMEOUT"); return
+        }
+        let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
+        try Task.checkCancellation()
+        guard appProviderAccepted, foreground else {
+            try await fail("ENDPOINT_NOT_FOREGROUND"); return
+        }
+        try await send("tool.received", ["invocationId": id])
+        do {
+            let value = try await MobileAppToolBridge.shared.execute(toolName: toolName, arguments: arguments)
+            try Task.checkCancellation()
+            guard deadline > Double(Self.now()) else {
+                try await fail("TOOL_TIMEOUT"); return
+            }
+            try await send("tool.result", ["invocationId": id, "content": [["type": "json", "value": value]]])
+        } catch is CancellationError {
+            try await send("tool.cancelled", ["invocationId": id])
+        } catch let error as MobileAppToolError {
+            try await fail(error.code, message: error.message)
+        } catch {
+            try await fail("PERMISSION_DENIED", message: error.localizedDescription)
+        }
     }
 
     private func invokeState(_ request: [String: Any], id: String) async throws {
@@ -22,10 +77,9 @@ extension DeviceEndpointHost {
         switch request["toolName"] as? String {
         case "mobile.device.get_state": index = 0
         case "mobile.device.get_power": index = 1
-        case DeviceToolCatalog.appToolName: index = 2
         default: try await fail("TOOL_NOT_FOUND"); return
         }
-        let revision = index == 2 ? DeviceToolCatalog.appToolRevision : DeviceToolCatalog.revisions[index]
+        let revision = DeviceToolCatalog.revisions[index]
         guard request["descriptorRevision"] as? String == revision else {
             try await fail("TOOL_REVISION_MISMATCH"); return
         }
@@ -36,15 +90,6 @@ extension DeviceEndpointHost {
         }
         guard let deadline = request["deadlineAt"] as? Double, deadline > Double(Self.now()) else {
             try await fail("TOOL_TIMEOUT"); return
-        }
-        if index == 2 {
-            let foreground = await MainActor.run { UIApplication.shared.applicationState == .active }
-            try Task.checkCancellation()
-            guard appProviderAccepted, foreground else { try await fail("ENDPOINT_NOT_FOREGROUND"); return }
-            try await send("tool.received", ["invocationId": id])
-            try Task.checkCancellation()
-            try await send("tool.result", ["invocationId": id, "content": [["type": "json", "value": ["active": true]]]])
-            return
         }
         try await send("tool.received", ["invocationId": id])
         let reading = try await deviceReading(index)

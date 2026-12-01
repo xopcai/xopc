@@ -2,6 +2,7 @@ import { connectionProof } from './requestProof';
 import { XopcEndpointContextPublisher } from './endpointContext';
 import { cancelDevicePersonalTool, cancelAllDevicePersonalTools } from './devicePersonalTools';
 import { cancelDeviceLocation, cancelAllDeviceLocations } from './deviceLocation';
+import { cancelMobileAppTool } from './mobileAppToolBridge';
 import { i18n } from '@kit.LocalizationKit';
 import { XopcEndpointContext } from '../model/sessionCommand';
 import { deviceToolCatalog, invokeDeviceTool } from './deviceTools';
@@ -794,7 +795,12 @@ export class XopcRealtimeClient {
         this.providerAccepted = ack.revision === 1 && ack.accepted;
         this.publishProviderState(true);
       } else if (inner.type === 'tool.invoke') invokeDeviceTool(inner.payload, (kind: string, body: Object): void => { this.send(kind, body); }, this.providerAccepted && gatewaySession.isForeground());
-      else if (inner.type === 'tool.cancel') { cancelDeviceLocation((inner.payload as XopcDeviceCancellation).invocationId); cancelDevicePersonalTool((inner.payload as XopcDeviceCancellation).invocationId); }
+      else if (inner.type === 'tool.cancel') {
+        const cancelId = (inner.payload as XopcDeviceCancellation).invocationId;
+        cancelDeviceLocation(cancelId);
+        cancelDevicePersonalTool(cancelId);
+        cancelMobileAppTool(cancelId);
+      }
     } else if (frame.kind === 'realtime.event') {
       const event = frame.payload as XopcEvent;
       if (typeof event.topic !== 'string' || typeof event.event !== 'string') throw new Error('INVALID_EVENT');

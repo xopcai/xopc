@@ -19,8 +19,10 @@ struct FloatingTabBar: View {
     let hasPendingRecording: Bool
     var bottomPadding: CGFloat = 0
     let onSelect: (MobileTab) -> Void
+    var onLongPressTab: ((MobileTab) -> Void)?
 
     @Namespace private var activePillNamespace
+    @State private var longPressRevision = 0
 
     private var isZh: Bool {
         locale.language.languageCode?.identifier == "zh"
@@ -48,6 +50,7 @@ struct FloatingTabBar: View {
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: personalUnread)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
         .sensoryFeedback(.selection, trigger: selectedTab)
+        .sensoryFeedback(.impact(weight: .medium), trigger: longPressRevision)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mobile-floating-tab-bar")
     }
@@ -62,43 +65,51 @@ struct FloatingTabBar: View {
             ? mobileTheme.active.opacity(0.92)
             : mobileTheme.action.opacity(0.13)
 
-        return Button {
-            onSelect(tab)
-        } label: {
-            VStack(spacing: 2) {
-                tabIcon(for: tab, selected: isSelected)
-                    .frame(width: 22, height: 20)
-                    .overlay(alignment: .topTrailing) {
-                        tabBadge(for: tab)
-                            .offset(x: 9, y: -5)
-                    }
-                Text(verbatim: title)
-                    .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 3)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background {
-                if isSelected {
-                    if reduceMotion {
-                        Capsule().fill(activeFill)
-                    } else {
-                        Capsule()
-                            .fill(activeFill)
-                            .matchedGeometryEffect(id: "floating-tab-active-pill", in: activePillNamespace)
-                    }
+        return VStack(spacing: 2) {
+            tabIcon(for: tab, selected: isSelected)
+                .frame(width: 22, height: 20)
+                .overlay(alignment: .topTrailing) {
+                    tabBadge(for: tab)
+                        .offset(x: 9, y: -5)
                 }
-            }
-            .contentShape(Capsule())
+            Text(verbatim: title)
+                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(foreground)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background { tabBackground(isSelected: isSelected, activeFill: activeFill) }
+        .contentShape(Capsule())
+        .onTapGesture { onSelect(tab) }
+        .onLongPressGesture(minimumDuration: 0.35) {
+            guard let onLongPressTab else { return }
+            longPressRevision += 1
+            onLongPressTab(tab)
+        }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(accessibilityValue(for: tab))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: Text(isZh ? "编辑底部导航" : "Edit Bottom Bar")) {
+            onLongPressTab?(tab)
+        }
         .accessibilityIdentifier(tab.accessibilityID)
+    }
+
+    @ViewBuilder
+    private func tabBackground(isSelected: Bool, activeFill: Color) -> some View {
+        if isSelected {
+            if reduceMotion {
+                Capsule().fill(activeFill)
+            } else {
+                Capsule()
+                    .fill(activeFill)
+                    .matchedGeometryEffect(id: "floating-tab-active-pill", in: activePillNamespace)
+            }
+        }
     }
 
     @ViewBuilder
@@ -129,9 +140,17 @@ struct FloatingTabBar: View {
             Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc")
                 .font(.subheadline.weight(selected ? .semibold : .medium))
                 .accessibilityHidden(true)
-        case .pinnedSpace:
-            Image(systemName: selected ? "square.stack.fill" : "square.stack")
-                .font(.subheadline.weight(selected ? .semibold : .medium))
+        case let .pinnedSpace(spaceID):
+            let badge = BottomTabLayoutEditor.badgeColors(for: spaceID, theme: mobileTheme)
+            let name = spaceLabels[spaceID] ?? spaceID
+            RoundedRectangle(cornerRadius: 6)
+                .fill(selected ? mobileTheme.action : badge.fill)
+                .frame(width: 19, height: 19)
+                .overlay(
+                    Text(String((name.isEmpty ? "A" : name).prefix(1)))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(selected ? mobileTheme.onAction : badge.foreground)
+                )
                 .accessibilityHidden(true)
         }
     }

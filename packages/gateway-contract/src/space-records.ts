@@ -39,6 +39,9 @@ export const SpaceRecordsListResponseSchema = z.strictObject({
   collection: SpaceCollectionNameSchema,
   records: z.array(SpaceRecordSchema),
   cursorMs: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative().optional(),
+  hasMore: z.boolean().optional(),
+  nextOffset: z.number().int().nonnegative().nullable().optional(),
 });
 
 export const SpaceRecordUpsertInputSchema = z.strictObject({

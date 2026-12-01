@@ -243,6 +243,47 @@ export class XopcSpaceOfflineRecordsStore {
     this.kvMap.delete(scope + '|' + extensionId + '|' + key);
   }
 
+  listKvKeys(scope: string, extensionId: string): string[] {
+    const prefix = scope + '|' + extensionId + '|';
+    const keys: string[] = [];
+    this.kvMap.forEach((_v, k): void => {
+      if (k.startsWith(prefix)) {
+        keys.push(k.slice(prefix.length));
+      }
+    });
+    return keys;
+  }
+
+  purgeExtension(scope: string, extensionId: string): void {
+    const sePrefix = this.scopeExtKey(scope, extensionId) + '|';
+    const seExact = this.scopeExtKey(scope, extensionId);
+    const kvPrefix = scope + '|' + extensionId + '|';
+
+    const recordKeys: string[] = [];
+    this.records.forEach((_v, k): void => {
+      if (k.startsWith(sePrefix)) recordKeys.push(k);
+    });
+    for (const k of recordKeys) this.records.delete(k);
+
+    for (let i = this.mutations.length - 1; i >= 0; i--) {
+      if (this.mutations[i].scopeExt === seExact) {
+        this.mutations.splice(i, 1);
+      }
+    }
+
+    const conflictKeys: string[] = [];
+    this.conflictMap.forEach((_v, k): void => {
+      if (k.startsWith(sePrefix)) conflictKeys.push(k);
+    });
+    for (const k of conflictKeys) this.conflictMap.delete(k);
+
+    const kvKeys: string[] = [];
+    this.kvMap.forEach((_v, k): void => {
+      if (k.startsWith(kvPrefix)) kvKeys.push(k);
+    });
+    for (const k of kvKeys) this.kvMap.delete(k);
+  }
+
   exportSnapshotJson(): string {
     const records: Array<[string, XopcSpaceRecordDTO]> = [];
     this.records.forEach((v, k): void => { records.push([k, v]); });

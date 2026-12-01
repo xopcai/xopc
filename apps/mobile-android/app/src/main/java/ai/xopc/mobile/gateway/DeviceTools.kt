@@ -36,14 +36,8 @@ internal class DeviceTools(private val context: Context, private val gateway: Ga
     val id = request.getString("invocationId")
     fun fail(code: String) { send("tool.error", JSONObject().put("invocationId", id)
       .put("code", code).put("message", "Device reading unavailable: $code")) }
-    if (request.optString("toolName") == DeviceToolCatalog.appToolName) {
-      if (!appProviderReady) { fail("ENDPOINT_NOT_FOREGROUND"); return }
-      if (request.optString("descriptorRevision") != DeviceToolCatalog.appToolRevision) { fail("TOOL_REVISION_MISMATCH"); return }
-      if (request.optBoolean("confirmationRequired") || request.optJSONObject("arguments")?.length() != 0) { fail("INVALID_ARGUMENTS"); return }
-      if (request.optLong("deadlineAt") <= System.currentTimeMillis()) { fail("TOOL_TIMEOUT"); return }
-      send("tool.received", JSONObject().put("invocationId", id))
-      val result = JSONObject().put("type", "json").put("value", JSONObject().put("active", true))
-      send("tool.result", JSONObject().put("invocationId", id).put("content", JSONArray().put(result)))
+    if (request.optString("toolName").startsWith("provider_mobile_app.")) {
+      MobileAppToolBridge.invoke(context, request, appProviderReady, send)
       return
     }
     if (request.optString("toolName") == "mobile.device.get_location") { DeviceLocation.invoke(request, send); return }
