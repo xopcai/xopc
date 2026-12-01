@@ -415,6 +415,13 @@ export struct XopcHomeView {
 
   private openSpace(space: XopcSpaceSummary): void {
     this.closeSidebar();
+    const exists = this.spaces.some(
+      (item: XopcSpaceSummary): boolean => item.extensionId === space.extensionId || item.id === space.id,
+    );
+    if (!exists && space.extensionId) {
+      this.spaces = [space, ...this.spaces];
+      this.recomputeSpacesLayout();
+    }
     const res = this.tabNav.openSpace(space.extensionId);
     this.selectedTab = this.tabNav.selectedTab;
     if (res.operation === 'push') {

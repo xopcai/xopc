@@ -1,9 +1,45 @@
 import { webview } from '@kit.ArkWeb';
-import { sanitizeSpaceAssetPath, XopcSpaceCachedAsset } from '../common/spaceBundleCacheCore';
+import { sanitizeSpaceAssetPath, utf8ToBytes, XopcSpaceCachedAsset } from '../common/spaceBundleCacheCore';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { buildSpaceBridgeBootstrapScript, XopcSpaceJsProxy } from '../service/spaceNativeBridge';
 
 const SPACE_VIRTUAL_HOST_SUFFIX = '.space.xopc.invalid';
+
+function decodeUtf8Bytes(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const b0 = bytes[i];
+    if (b0 < 0x80) {
+      out += String.fromCharCode(b0);
+    } else if ((b0 & 0xe0) === 0xc0 && i + 1 < bytes.length) {
+      const b1 = bytes[++i];
+      out += String.fromCharCode(((b0 & 0x1f) << 6) | (b1 & 0x3f));
+    } else if ((b0 & 0xf0) === 0xe0 && i + 2 < bytes.length) {
+      const b1 = bytes[++i];
+      const b2 = bytes[++i];
+      out += String.fromCharCode(((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
+    } else if ((b0 & 0xf8) === 0xf0 && i + 3 < bytes.length) {
+      const b1 = bytes[++i];
+      const b2 = bytes[++i];
+      const b3 = bytes[++i];
+      const cp = (((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)) - 0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+    }
+  }
+  return out;
+}
+
+function injectBootstrapIntoHtml(html: string, bootstrapScript: string): string {
+  const tag = '<script>' + bootstrapScript + '</script>';
+  const headIdx = html.search(/<head\b[^>]*>/i);
+  if (headIdx >= 0) {
+    const closeIdx = html.indexOf('>', headIdx);
+    if (closeIdx >= 0) {
+      return html.slice(0, closeIdx + 1) + tag + html.slice(closeIdx + 1);
+    }
+  }
+  return tag + html;
+}
 
 function extractSpaceAssetPath(url: string, extensionId: string, releaseId: string): string | undefined {
   const expectedPrefix = 'https://' + extensionId + SPACE_VIRTUAL_HOST_SUFFIX + '/' + releaseId + '/';
@@ -109,11 +145,23 @@ export struct XopcSpaceWebView {
             return response;
           }
           const mimeParts = asset.mimeType.split(';');
+          const mimeType = mimeParts[0].trim();
+          let bodyBytes: Uint8Array = asset.bytes;
+          if (mimeType === 'text/html') {
+            const bootstrap = buildSpaceBridgeBootstrapScript(this.surface, this.tabBarInsetVp, this.isDarkMode);
+            const html = injectBootstrapIntoHtml(decodeUtf8Bytes(asset.bytes), bootstrap);
+            bodyBytes = utf8ToBytes(html);
+          }
+          response.setResponseHeader([
+            { headerKey: 'Content-Type', headerValue: asset.mimeType },
+            { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+            { headerKey: 'Cache-Control', headerValue: 'no-store' },
+          ]);
           response.setResponseCode(200);
           response.setReasonMessage('OK');
-          response.setResponseMimeType(mimeParts[0].trim());
+          response.setResponseMimeType(mimeType);
           response.setResponseEncoding('utf-8');
-          response.setResponseData(asset.bytes.buffer.slice(asset.bytes.byteOffset, asset.bytes.byteOffset + asset.bytes.byteLength));
+          response.setResponseData(bodyBytes.buffer.slice(bodyBytes.byteOffset, bodyBytes.byteOffset + bodyBytes.byteLength));
           response.setResponseIsReady(true);
           return response;
         })

@@ -11,21 +11,64 @@ import { XopcSpacesRepository, spacesRepository } from '../repository/spacesRepo
 import { XopcPersistentSpaceRecordsStore } from './spaceBundleCache';
 
 interface SpaceBridgeRpcRequest {
+  source?: string;
+  type?: string;
+  event?: string;
+  requestId?: string;
   id?: string;
   method?: string;
   params?: Record<string, Object>;
 }
 
+interface BridgeErrorDetail {
+  code: number;
+  message: string;
+}
+
 interface BridgeOkEnvelope {
+  source: string;
+  type: string;
+  requestId: string;
   id: string;
   ok: boolean;
   result: Object;
 }
 
 interface BridgeErrorEnvelope {
+  source: string;
+  type: string;
+  requestId: string;
   id: string;
   ok: boolean;
-  error: string;
+  error: BridgeErrorDetail;
+}
+
+interface BridgeSafeArea {
+  top: number;
+  bottom: number;
+}
+
+interface BridgeThemeInfo {
+  mode: string;
+  tokens: Record<string, string>;
+}
+
+interface BridgeEnvironmentInfo {
+  platform: string;
+  surface: string;
+  safeArea: BridgeSafeArea;
+  tabBarInset: number;
+  connectivity: string;
+}
+
+interface BridgeInitEnvelope {
+  source: string;
+  type: string;
+  extensionId: string;
+  permissions: string[];
+  locale: string;
+  theme: BridgeThemeInfo;
+  environment: BridgeEnvironmentInfo;
 }
 
 interface EmptyPayload {}
@@ -55,14 +98,18 @@ interface ThemeStateResult {
 interface RecordsListResult {
   collection: string;
   records: SerializedSpaceRecord[];
+  cursorMs: number;
 }
 
 interface RecordUpsertResult {
   record: SerializedSpaceRecord;
+  deduplicated: boolean;
 }
 
 interface RecordDeleteResult {
   deleted: boolean;
+  record: SerializedSpaceRecord | null;
+  deduplicated: boolean;
 }
 
 interface StorageGetResult {
@@ -121,6 +168,7 @@ export function buildSpaceBridgeBootstrapScript(
       for (var i = 0; i < listeners.length; i++) {
         try { listeners[i](parsed); } catch (e) {}
       }
+      try { window.dispatchEvent(new CustomEvent('xopc-native-host-message', { detail: parsed })); } catch (e) {}
       try { window.dispatchEvent(new MessageEvent('message', { data: parsed })); } catch (e) {}
     };
   })();`;
@@ -177,15 +225,74 @@ export class XopcSpaceNativeBridge {
     });
   }
 
+  private buildThemeTokens(): Record<string, string> {
+    if (this.isDarkMode) {
+      return {
+        '--xopc-bg': '#0f172a',
+        '--xopc-surface': '#1e293b',
+        '--xopc-surface-subtle': '#273549',
+        '--xopc-fg': '#f8fafc',
+        '--xopc-fg-muted': '#94a3b8',
+        '--xopc-border': '#334155',
+        '--xopc-accent': '#3b82f6',
+      };
+    }
+    return {
+      '--xopc-bg': '#f6f8fb',
+      '--xopc-surface': '#ffffff',
+      '--xopc-surface-subtle': '#f1f5f9',
+      '--xopc-fg': '#0f172a',
+      '--xopc-fg-muted': '#64748b',
+      '--xopc-border': '#e2e8f0',
+      '--xopc-accent': '#2563eb',
+    };
+  }
+
+  sendInit(): void {
+    const initEnvelope: BridgeInitEnvelope = {
+      source: 'xopc-host',
+      type: 'init',
+      extensionId: this.space.extensionId,
+      permissions: ['theme', 'storage'],
+      locale: 'zh',
+      theme: {
+        mode: this.isDarkMode ? 'dark' : 'light',
+        tokens: this.buildThemeTokens(),
+      },
+      environment: {
+        platform: 'harmonyos',
+        surface: this.surface,
+        safeArea: { top: 0, bottom: 0 },
+        tabBarInset: Math.round(this.tabBarInsetVp),
+        connectivity: this.offline ? 'offline' : 'online',
+      },
+    };
+    this.callbacks.dispatchToWeb(JSON.stringify(initEnvelope));
+  }
+
   private respondOk(id: string, result: Object): void {
     if (!id) return;
-    const envelope: BridgeOkEnvelope = { id, ok: true, result };
+    const envelope: BridgeOkEnvelope = {
+      source: 'xopc-host',
+      type: 'response',
+      requestId: id,
+      id,
+      ok: true,
+      result,
+    };
     this.callbacks.dispatchToWeb(JSON.stringify(envelope));
   }
 
   private respondError(id: string, message: string): void {
     if (!id) return;
-    const envelope: BridgeErrorEnvelope = { id, ok: false, error: message };
+    const envelope: BridgeErrorEnvelope = {
+      source: 'xopc-host',
+      type: 'response',
+      requestId: id,
+      id,
+      ok: false,
+      error: { code: -32000, message },
+    };
     this.callbacks.dispatchToWeb(JSON.stringify(envelope));
   }
 
@@ -238,7 +345,15 @@ export class XopcSpaceNativeBridge {
     } catch (_err) {
       return;
     }
-    const id = typeof req.id === 'string' ? req.id : '';
+    if (req.type === 'event') {
+      if (req.event === 'ui.connect') {
+        this.sendInit();
+      }
+      return;
+    }
+    const id = typeof req.requestId === 'string' && req.requestId.length > 0
+      ? req.requestId
+      : (typeof req.id === 'string' ? req.id : '');
     const method = typeof req.method === 'string' ? req.method : '';
     const params: Record<string, Object> = req.params ?? {};
 
@@ -276,7 +391,7 @@ export class XopcSpaceNativeBridge {
         const records = this.recordsHolder.store
           .listRecords(this.accountScope, this.space.extensionId, collection)
           .map((item: XopcSpaceRecordDTO): SerializedSpaceRecord => this.serializeRecord(item));
-        const res: RecordsListResult = { collection, records };
+        const res: RecordsListResult = { collection, records, cursorMs: Date.now() };
         this.respondOk(id, res);
         return;
       }
@@ -295,7 +410,7 @@ export class XopcSpaceNativeBridge {
         );
         await this.recordsHolder.persist();
         this.notifyConnectivity();
-        const res: RecordUpsertResult = { record: this.serializeRecord(optimistic) };
+        const res: RecordUpsertResult = { record: this.serializeRecord(optimistic), deduplicated: false };
         this.respondOk(id, res);
         void this.flushPendingMutations();
         return;
@@ -312,7 +427,11 @@ export class XopcSpaceNativeBridge {
         );
         await this.recordsHolder.persist();
         this.notifyConnectivity();
-        const res: RecordDeleteResult = { deleted: !!deleted };
+        const res: RecordDeleteResult = {
+          deleted: !!deleted,
+          record: deleted ? this.serializeRecord(deleted) : null,
+          deduplicated: false,
+        };
         this.respondOk(id, res);
         void this.flushPendingMutations();
         return;

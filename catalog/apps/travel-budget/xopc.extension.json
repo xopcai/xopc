@@ -2,8 +2,9 @@
   "id": "travel-budget",
   "name": "旅行行程与预算",
   "description": "按天数管理旅行行程与预订状态，同步记账汇总总预算与分类花费，离线随时查看。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
+  "branding": { "icon": "assets/icon.png" },
   "categories": ["life"],
   "tags": ["travel", "budget", "itinerary", "offline"],
   "localizations": {

@@ -54,6 +54,7 @@ export struct XopcSpaceContainerView {
   @Local refineNotice: string = '';
   @Local pendingApproval: XopcSpacePendingApproval | null = null;
   @Local reloadToken: number = 0;
+  @Local isDarkMode: boolean = false;
 
   private approvalRespond?: (approved: boolean) => void;
   private webController?: webview.WebviewController;
@@ -87,6 +88,7 @@ export struct XopcSpaceContainerView {
     this.recordsHolder = recordsHolder;
 
     const isDark = context.config.colorMode === 0;
+    this.isDarkMode = isDark;
     const bridge = new XopcSpaceNativeBridge(
       context,
       this.space,
@@ -140,11 +142,14 @@ export struct XopcSpaceContainerView {
       this.reloadToken++;
       void bridge.flushPendingMutations();
     } catch (err) {
-      const cachedEntry = await cache.readAsset(scope, this.space.extensionId, targetRelease, 'ui/index.html');
+      const cachedAssets = await cache.readAllAssets(scope, this.space.extensionId, targetRelease);
+      const cachedEntry = cachedAssets.get('ui/index.html')
+        ?? await cache.readAsset(scope, this.space.extensionId, targetRelease, 'ui/index.html');
       if (cachedEntry) {
-        const fallbackMap = new Map<string, XopcSpaceCachedAsset>();
-        fallbackMap.set('ui/index.html', cachedEntry);
-        this.assets = fallbackMap;
+        if (!cachedAssets.has('ui/index.html')) {
+          cachedAssets.set('ui/index.html', cachedEntry);
+        }
+        this.assets = cachedAssets;
         this.releaseId = targetRelease;
         this.entryUrl = 'https://' + this.space.extensionId + '.space.xopc.invalid/' + targetRelease + '/ui/index.html';
         this.isOffline = true;
@@ -340,7 +345,7 @@ export struct XopcSpaceContainerView {
               releaseId: this.releaseId,
               surface: this.isPinnedTabRoot ? 'tab' : 'fullscreen',
               tabBarInsetVp: this.isPinnedTabRoot ? this.bottomChromeInset : 0,
-              isDarkMode: false,
+              isDarkMode: this.isDarkMode,
               assets: this.assets,
               jsProxy: this.bridge.jsProxy,
               reloadToken: this.reloadToken,

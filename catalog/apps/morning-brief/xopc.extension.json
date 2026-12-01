@@ -2,8 +2,9 @@
   "id": "morning-brief",
   "name": "晨间简报",
   "description": "今日重点待办、完成进度与快速聚焦，支持手机离线勾选与 Ada 协同写入。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "utility",
+  "branding": { "icon": "assets/icon.png" },
   "categories": ["daily"],
   "tags": ["brief", "todo", "daily", "offline"],
   "localizations": {

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="50%" stop-color="#F97316"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+    <linearGradient id="innerFlame" x1="128" y1="114" x2="128" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="100%" stop-color="#FDBA74"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Outer flame -->
+  <path d="M132 46c6 26-10 38-20 50-16 18-32 34-32 60 0 28 22 50 48 50s48-22 48-50c0-22-11-40-22-54-2 10-8 16-14 18 4-22 8-48-8-74Z" fill="#FFFFFF" fill-opacity="0.96"/>
+  <!-- Inner warm glow -->
+  <path d="M128 118c12 14 22 25 22 40a22 22 0 1 1-44 0c0-15 10-26 22-40Z" fill="url(#innerFlame)"/>
+  <!-- Checkmark inside flame -->
+  <path d="M117 159l8 8 16-17" stroke="#E11D48" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

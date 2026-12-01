@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="55%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Open book left & right pages -->
+  <path d="M52 76c0-10 8-18 18-18h34c13 0 24 8 24 20v116c-6-9-16-14-28-14H66c-8 0-14-6-14-14V76Z" fill="#FFFFFF" fill-opacity="0.96"/>
+  <path d="M204 76c0-10-8-18-18-18h-34c-13 0-24 8-24 20v116c6-9 16-14 28-14h34c8 0 14-6 14-14V76Z" fill="#EDE9FE"/>
+  <!-- Page lines left -->
+  <rect x="68" y="88" width="40" height="9" rx="4.5" fill="#C4B5FD"/>
+  <rect x="68" y="110" width="44" height="9" rx="4.5" fill="#DDD6FE"/>
+  <rect x="68" y="132" width="32" height="9" rx="4.5" fill="#DDD6FE"/>
+  <!-- Bookmark ribbon right -->
+  <path d="M158 58h24v66l-12-10-12 10V58Z" fill="#F59E0B"/>
+  <!-- Page lines right -->
+  <rect x="144" y="142" width="42" height="9" rx="4.5" fill="#C4B5FD"/>
+</svg>

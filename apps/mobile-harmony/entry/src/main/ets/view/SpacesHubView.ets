@@ -246,6 +246,23 @@ export struct XopcSpacesHubView {
               ForEach(this.storeApps, (item: XopcStoreAppItem): void => {
                 ListItem() {
                   Row({ space: 12 }) {
+                    if (item.iconUrl) {
+                      Image(item.iconUrl)
+                        .width(42)
+                        .height(42)
+                        .borderRadius(11)
+                        .objectFit(ImageFit.Cover)
+                    } else {
+                      Text(item.displayName.slice(0, 1))
+                        .width(42)
+                        .height(42)
+                        .borderRadius(11)
+                        .backgroundColor(this.colors.accentSoft)
+                        .fontColor(this.colors.accent)
+                        .fontSize(16)
+                        .fontWeight(FontWeight.Medium)
+                        .textAlign(TextAlign.Center)
+                    }
                     Column({ space: 4 }) {
                       Row({ space: 6 }) {
                         Text(item.displayName)

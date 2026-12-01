@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="20" y1="16" x2="236" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="10" y="10" width="236" height="236" rx="54" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="4"/>
+  <!-- Water drop -->
+  <path d="M128 46C128 46 68 114 68 152a60 60 0 0 0 120 0c0-38-60-106-60-106Z" fill="#FFFFFF" fill-opacity="0.96"/>
+  <!-- Soft wave highlight -->
+  <path d="M84 156c10-6 22-6 32 0s22 6 32 0 18-6 24-2a44 44 0 0 1-88 2Z" fill="#BAE6FD"/>
+  <!-- Activity pulse line -->
+  <path d="M90 148h16l10-22 14 40 12-26 8 8h16" stroke="#0284C7" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
