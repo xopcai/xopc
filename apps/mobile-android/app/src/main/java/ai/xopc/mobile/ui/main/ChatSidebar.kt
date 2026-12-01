@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -122,6 +123,7 @@ internal fun ChatSidebar(
   onOpenRelocatedTab: (ReplaceableMobileTab) -> Unit = {},
   onOpenSpace: (SpaceSummary) -> Unit = {},
   onOpenSpacesHub: () -> Unit = {},
+  onManageBottomTabs: (() -> Unit)? = null,
 ) {
   val motionAllowed = rememberMotionAllowed()
   LaunchedEffect(state.open, state.dragFraction != null, motionAllowed) {
@@ -262,12 +264,30 @@ internal fun ChatSidebar(
 
         if (relocatedCoreTabs.isNotEmpty()) {
           item("section-relocated") {
-            Text(
-              "快捷入口",
-              style = MaterialTheme.typography.labelMedium,
-              color = scheme.onSurfaceVariant,
-              modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                "快捷入口",
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+              )
+              if (onManageBottomTabs != null) {
+                Text(
+                  "编辑底栏",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Medium,
+                  color = scheme.primary,
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onManageBottomTabs)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .testTag("chat-sidebar-manage-bottom-tabs"),
+                )
+              }
+            }
           }
           relocatedCoreTabs.forEach { relocated ->
             item("relocated-${relocated.wireKey}") {

@@ -50,7 +50,14 @@ export * from './schema/providers-mcp-extensions.js';
 export * from './schema/session-and-tools.js';
 export * from './schema/voice-and-tts.js';
 
-export const ConfigSchema = z.object({
+/** Ignore retired top-level `phone` key in existing local xopc.json files before strict validation. */
+function stripRetiredConfigKeys(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('phone' in value)) return value;
+  const { phone: _retired, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
+const BaseConfigSchema = z.object({
   observability: z.object({ tracing: TracingConfigSchema.prefault({}) }).optional(),
   userContext: UserContextConfigSchema.prefault({}),
   session: SessionConfigSchema,
@@ -113,5 +120,7 @@ export const ConfigSchema = z.object({
     slots: {},
   },
 });
+
+export const ConfigSchema = z.preprocess(stripRetiredConfigKeys, BaseConfigSchema);
 
 export type Config = z.infer<typeof ConfigSchema>;

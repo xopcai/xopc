@@ -40,9 +40,12 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
     var onConnectivityChanged: ((Bool, Int) -> Void)?
     var onRequestApproval: ((SpacePendingApproval, @escaping @MainActor (Bool) -> Void) -> Void)?
     var onSharePayload: ((String) -> Void)?
+    var onShowNotification: ((SpaceToastNotification) -> Void)?
+    var onPickImage: ((String, @escaping @MainActor (SpacePickedImage?) -> Void) -> Void)?
     var onRuntimeError: ((String) -> Void)?
 
     private let recordsStore: SpaceOfflineRecordsStore
+    private var cachedGrant: SpaceUiGrantDTO?
 
     init(
         space: SpaceSummary,
@@ -82,7 +85,10 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
 
         if type == "event", let event = payload["event"] as? String {
             if event == "ui.connect" {
-                sendInit()
+                Task { [weak self] in
+                    await self?.refreshUiGrant()
+                    self?.sendInit()
+                }
             }
             return
         }
@@ -98,12 +104,33 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
         }
     }
 
+    private func effectivePermissions() -> [String] {
+        var permissions = ["theme", "storage"]
+        if let grant = cachedGrant, grant.granted {
+            for perm in grant.permissions where !permissions.contains(perm) {
+                permissions.append(perm)
+            }
+        }
+        return permissions
+    }
+
+    @discardableResult
+    func refreshUiGrant() async -> SpaceUiGrantDTO? {
+        do {
+            let grant = try await GatewayClient(configuration: configuration).fetchSpaceUiGrant(extensionID: space.extensionId)
+            cachedGrant = grant
+            return grant
+        } catch {
+            return cachedGrant
+        }
+    }
+
     func sendInit() {
         let initMsg: [String: Any] = [
             "source": "xopc-host",
             "type": "init",
             "extensionId": space.extensionId,
-            "permissions": ["theme", "storage"],
+            "permissions": effectivePermissions(),
             "locale": Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh" : "en",
             "theme": themePayload(),
             "environment": environmentPayload()
@@ -149,10 +176,103 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
             }
         case "ui.reviewPermissions", "automation.reviewProposal", "apps.reviewRequest":
             await handleApprovalRequest(requestId: requestId, method: method, params: params)
-        case "ui.notification", "media.pickImage":
-            sendSuccess(requestId: requestId, result: NSNull())
+        case "capability.describe", "capability.call":
+            await handleCapabilityRequest(requestId: requestId, method: method, params: params)
+        case "ui.notification":
+            handleNotificationRequest(requestId: requestId, params: params)
+        case "media.pickImage":
+            await handlePickImageRequest(requestId: requestId, params: params)
         default:
             sendError(requestId: requestId, code: 4003, message: "Unsupported method '\(method)' on iOS bridge")
+        }
+    }
+
+    private func handleCapabilityRequest(requestId: String, method: String, params: [String: Any]) async {
+        guard let capabilityID = (params["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !capabilityID.isEmpty
+        else {
+            sendError(requestId: requestId, code: 4002, message: "capability id is required")
+            return
+        }
+        guard let grant = await refreshUiGrant(),
+              grant.granted,
+              let manifestDigest = grant.manifestDigest, !manifestDigest.isEmpty,
+              let grantRevision = grant.grantRevision, !grantRevision.isEmpty
+        else {
+            sendError(requestId: requestId, code: 4001, message: "Local app capability access has not been granted")
+            return
+        }
+        let client = GatewayClient(configuration: configuration)
+        do {
+            if method == "capability.describe" {
+                let capabilities = try await client.fetchLocalAppCapabilities(
+                    extensionID: space.extensionId,
+                    manifestDigest: manifestDigest,
+                    grantRevision: grantRevision
+                )
+                guard let descriptor = capabilities.first(where: {
+                    ($0.foundationObject as? [String: Any])?["id"] as? String == capabilityID
+                }) else {
+                    sendError(requestId: requestId, code: 4001, message: "Capability is unavailable for this release")
+                    return
+                }
+                sendSuccess(requestId: requestId, result: descriptor.foundationObject)
+            } else {
+                guard let callObject = params["call"] else {
+                    sendError(requestId: requestId, code: 4002, message: "capability call payload is required")
+                    return
+                }
+                let result = try await client.invokeLocalAppCapability(
+                    extensionID: space.extensionId,
+                    capabilityID: capabilityID,
+                    manifestDigest: manifestDigest,
+                    grantRevision: grantRevision,
+                    callObject: callObject
+                )
+                sendSuccess(requestId: requestId, result: result.foundationObject)
+            }
+        } catch {
+            sendError(requestId: requestId, code: 4004, message: error.localizedDescription)
+        }
+    }
+
+    private func handleNotificationRequest(requestId: String, params: [String: Any]) {
+        let title = (params["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !title.isEmpty {
+            let type = (params["type"] as? String) ?? "info"
+            let rawMessage = (params["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = rawMessage?.isEmpty == false ? rawMessage : nil
+            if type == "success" {
+                triggerHaptics(style: "success")
+            } else if type == "error" {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+            }
+            onShowNotification?(SpaceToastNotification(type: type, title: title, message: message))
+        }
+        sendSuccess(requestId: requestId, result: NSNull())
+    }
+
+    private func handlePickImageRequest(requestId: String, params: [String: Any]) async {
+        guard let onPickImage else {
+            sendSuccess(requestId: requestId, result: NSNull())
+            return
+        }
+        let source = (params["source"] as? String) ?? "library"
+        let picked: SpacePickedImage? = await withCheckedContinuation { continuation in
+            onPickImage(source) { image in
+                continuation.resume(returning: image)
+            }
+        }
+        if let picked {
+            sendSuccess(requestId: requestId, result: [
+                "name": picked.name,
+                "mimeType": picked.mimeType,
+                "size": picked.size,
+                "encoding": "base64",
+                "content": picked.contentBase64
+            ])
+        } else {
+            sendSuccess(requestId: requestId, result: NSNull())
         }
     }
 

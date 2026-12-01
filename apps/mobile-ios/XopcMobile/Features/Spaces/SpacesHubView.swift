@@ -1,196 +1,153 @@
+// swiftlint:disable file_length
 import SwiftUI
 
 struct SpacesHubView: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
 
     let configuration: GatewayConfiguration
     let spaces: [SpaceSummary]
     let layout: SpacesLayout
     let onRefresh: () async -> Void
     let onOpenSpace: (SpaceSummary) -> Void
-    let onUpdateLayout: (SpacesLayout) -> Void
+    let onCreateViaChat: (String) -> Void
+    let onApplyLayout: (SpacesLayout) async throws -> Void
+    let onOpenTabEditor: (BottomTabEditorRequest) -> Void
 
-    @State private var showCreateSheet = false
-    @State private var newName = ""
-    @State private var newIdea = ""
-    @State private var creating = false
     @State private var errorMessage: String?
     @State private var storeApps: [StoreAppItem] = []
-    @State private var installingPackage: String?
+    @State private var selectedCategory = "all"
+    @State private var installingPackages: Set<String> = []
+    @State private var pendingRemoveSpace: SpaceSummary?
+    @State private var draggedSpace: SpaceSummary?
+    @State private var dragLocation: CGPoint = .zero
+    @State private var slotFrames: [MobileTab: CGRect] = [:]
+    @State private var unpinZoneFrame: CGRect = .zero
+    @State private var hoveredTab: MobileTab?
+    @State private var hoveringUnpinZone = false
+    @State private var dragStartFeedback = 0
+    @State private var dropSuccessFeedback = 0
+    @State private var undoToastMessage: String?
+    @State private var undoPreviousLayout: SpacesLayout?
+    @State private var undoDismissTask: Task<Void, Never>?
 
-    private let starterTemplates: [(String, String)] = [
-        ("晨间简报", "做一个清爽的晨间简报个人应用：顶部显示今日问候和完成进度，中间列出今日 3 件最重要的待办并支持一键离线勾选。"),
-        ("饮水与运动打卡", "做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日目标进度和最近 7 天趋势。"),
-        ("阅读清单与摘录", "做一个阅读清单与灵感摘录应用，支持添加文章标题、链接、主题标签和笔记，并按待读/在读/已读筛选。"),
-        ("订阅与账单管家", "做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项。"),
-        ("微习惯连续打卡", "做一个极简微习惯打卡应用，展示每日核心习惯、连续天数和本周热力点，点击即可离线打卡。"),
-        ("旅行行程与预算", "做一个旅行行程与预算追踪小应用，按日期分组展示行程项、是否已预订状态以及总预算汇总。")
+    private var createAppChatPrompt: String {
+        locale.identifier.lowercased().hasPrefix("zh")
+            ? "帮我创建一个可安装的自定义应用，先问我想做什么。"
+            : "Help me create an installable custom app. Ask what it should do."
+    }
+
+    private let inspirationChips: [(String, String)] = [
+        ("晨间简报", "帮我创建一个可安装的自定义应用「晨间简报」：顶部显示今日问候与完成进度，列出今日最重要的 3 件事并支持离线一键勾选。"),
+        ("订阅账单", "帮我创建一个可安装的自定义应用「订阅账单」：记录月度/年度订阅服务、金额和续费日，自动汇总月支出并提醒即将扣费项。"),
+        ("习惯热力图", "帮我创建一个可安装的自定义应用「习惯打卡」：每天一键打卡核心微习惯，展示连胜天数和最近 7 天热力点。"),
+        ("专注复盘", "帮我创建一个可安装的自定义应用「每日复盘」：记录今日 3 件收获、情绪打分和明日计划，支持按天翻阅。"),
+        ("阅读摘录", "帮我创建一个可安装的自定义应用「阅读摘录」：收集文章和书摘，按待读、在读、已读分类筛选。")
     ]
 
-    var body: some View {
-        List {
-            if let errorMessage {
-                Section {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            Section("我的应用") {
-                if spaces.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("还没有自定义应用")
-                            .font(.subheadline.weight(.semibold))
-                        Text("用一句话告诉 Ada，生成一个可在手机离线使用的个人看板或追踪器。")
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.secondary)
-                    }
-                    .padding(.vertical, 8)
-                } else {
-                    ForEach(spaces) { space in
-                        let pinEntry = layout.mobilePins.first { $0.extensionId == space.extensionId }
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(space.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(mobileTheme.foreground)
-                                Text(space.description ?? space.idea)
-                                    .font(.caption)
-                                    .foregroundStyle(mobileTheme.secondary)
-                                    .lineLimit(2)
-                            }
-                            Spacer()
-                            if let pinEntry {
-                                Text("底栏 #\(pinEntry.slot + 1)")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(mobileTheme.action.opacity(0.14), in: Capsule())
-                                    .foregroundStyle(mobileTheme.action)
-                            }
-                        }
-                        .contentShape(.rect)
-                        .onTapGesture { onOpenSpace(space) }
-                        .swipeActions(edge: .trailing) {
-                            if pinEntry != nil {
-                                Button("取消底栏固定") {
-                                    Task { await unpinFromMobile(extensionID: space.extensionId) }
-                                }
-                                .tint(.orange)
-                            } else {
-                                Button("固定到底栏") {
-                                    Task { await pinToMobile(extensionID: space.extensionId) }
-                                }
-                                .tint(.blue)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !storeApps.isEmpty {
-                Section("应用商店 · 一键安装即用") {
-                    ForEach(storeApps) { item in
-                        HStack(spacing: 12) {
-                            if let iconUrl = item.iconUrl, let url = URL(string: iconUrl) {
-                                AsyncImage(url: url) { phase in
-                                    if let image = phase.image {
-                                        image
-                                            .resizable()
-                                            .scaledToFill()
-                                    } else {
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .fill(mobileTheme.action.opacity(0.14))
-                                            .overlay(
-                                                Text(String(item.displayName.prefix(1)))
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .foregroundStyle(mobileTheme.action)
-                                            )
-                                    }
-                                }
-                                .frame(width: 40, height: 40)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(item.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(mobileTheme.foreground)
-                                    if item.verified {
-                                        Text("官方")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(mobileTheme.action.opacity(0.14), in: Capsule())
-                                            .foregroundStyle(mobileTheme.action)
-                                    }
-                                }
-                                Text(item.description)
-                                    .font(.caption)
-                                    .foregroundStyle(mobileTheme.secondary)
-                                    .lineLimit(2)
-                                Text("v\(item.latestVersion) · 仅本地离线")
-                                    .font(.caption2)
-                                    .foregroundStyle(mobileTheme.secondary)
-                            }
-                            Spacer()
-                            if let installedId = item.installedAppId, item.updateAvailable {
-                                Button(installingPackage == item.name ? "升级中…" : "升级") {
-                                    Task { await upgradeFromStore(item: item, appID: installedId) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(installingPackage != nil)
-                            } else if let installedId = item.installedAppId {
-                                Button("打开") {
-                                    if let space = spaces.first(where: { $0.id == installedId }) {
-                                        onOpenSpace(space)
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            } else {
-                                Button(installingPackage == item.name ? "安装中…" : "安装") {
-                                    Task { await installFromStore(item: item) }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .disabled(installingPackage != nil)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
-            } else {
-                Section("快速起手模板") {
-                    ForEach(starterTemplates, id: \.0) { title, idea in
-                        Button {
-                            newName = title
-                            newIdea = idea
-                            showCreateSheet = true
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(title).font(.subheadline.weight(.medium))
-                                    Text(idea).font(.caption).foregroundStyle(mobileTheme.secondary).lineLimit(2)
-                                }
-                                Spacer()
-                                Image(systemName: "plus.circle").foregroundStyle(mobileTheme.action)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+    private var availableCategories: [String] {
+        var result = ["all"]
+        for item in storeApps {
+            if let cat = item.category?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !cat.isEmpty,
+               !result.contains(cat)
+            {
+                result.append(cat)
             }
         }
+        return result
+    }
+
+    private var filteredStoreApps: [StoreAppItem] {
+        guard selectedCategory != "all" else { return storeApps }
+        return storeApps.filter { $0.category == selectedCategory }
+    }
+
+    private var featuredStoreApps: [StoreAppItem] {
+        let verified = storeApps.filter(\.verified)
+        return Array((verified.isEmpty ? storeApps : verified).prefix(3))
+    }
+
+    private var installedExtensionIDs: Set<String> {
+        BottomTabLayoutEditor.installedExtensionIDs(from: spaces)
+    }
+
+    private var resolvedTabLayout: ResolvedMobileTabLayout {
+        SpaceScheduleResolver.resolveMobileTabLayout(
+            layout: layout,
+            installedExtensionIDs: installedExtensionIDs
+        )
+    }
+
+    private var spaceLabels: [String: String] {
+        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if let errorMessage {
+                        errorBanner(errorMessage)
+                    }
+
+                    creatorStudioCard
+
+                    if !spaces.isEmpty {
+                        mySpacesSection
+                    }
+
+                    if !storeApps.isEmpty {
+                        if !featuredStoreApps.isEmpty {
+                            spotlightSection
+                        }
+                        exploreStoreSection
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, draggedSpace != nil ? 140 : 28)
+            }
+            .scrollDisabled(draggedSpace != nil)
+            .background(mobileTheme.canvas)
+
+            if let draggedSpace {
+                SpaceDragDropDock(
+                    draggedSpace: draggedSpace,
+                    visibleTabs: resolvedTabLayout.visibleBottomTabs,
+                    spaceLabels: spaceLabels,
+                    layout: layout,
+                    installedExtensionIDs: installedExtensionIDs,
+                    hoveredTab: hoveredTab,
+                    hoveringUnpinZone: hoveringUnpinZone,
+                    isDraggedPinned: layout.mobilePins.contains { $0.extensionId == draggedSpace.extensionId }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(5)
+
+                SpaceDragPreviewPill(space: draggedSpace)
+                    .position(x: dragLocation.x, y: max(56, dragLocation.y - 34))
+                    .allowsHitTesting(false)
+                    .zIndex(6)
+            } else if let undoToastMessage, let undoPreviousLayout {
+                undoToastBanner(message: undoToastMessage, previousLayout: undoPreviousLayout)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(4)
+            }
+        }
+        .coordinateSpace(name: "spaces-hub-root")
+        .onPreferenceChange(SpaceDragSlotFrameKey.self) { slotFrames = $0 }
+        .onPreferenceChange(SpaceUnpinZoneFrameKey.self) { unpinZoneFrame = $0 }
+        .sensoryFeedback(.impact(weight: .medium), trigger: dragStartFeedback)
+        .sensoryFeedback(.success, trigger: dropSuccessFeedback)
+        .sensoryFeedback(.selection, trigger: hoveredTab)
         .navigationTitle("我的应用")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    newName = ""
-                    newIdea = ""
-                    showCreateSheet = true
+                    onCreateViaChat(createAppChatPrompt)
                 } label: {
                     Image(systemName: "plus")
                 }
@@ -202,61 +159,582 @@ struct SpacesHubView: View {
             await onRefresh()
             await loadStoreApps()
         }
-        .sheet(isPresented: $showCreateSheet) {
-            NavigationStack {
-                Form {
-                    Section("应用名称（可选，留空自动命名）") {
-                        TextField("例如：每日饮水追踪（可不填）", text: $newName)
-                    }
-                    Section("告诉 Ada 你想要什么") {
-                        TextEditor(text: $newIdea)
-                            .frame(minHeight: 120)
-                    }
-                }
-                .navigationTitle("新建应用")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("取消") { showCreateSheet = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(creating ? "创建中…" : "创建") {
-                            Task { await createNewSpace() }
-                        }
-                        .disabled(creating || newIdea.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
+        .confirmationDialog(
+            pendingRemoveSpace.map { $0.status == "installed" ? "卸载「\($0.name)」" : "删除「\($0.name)」" } ?? "",
+            isPresented: Binding(
+                get: { pendingRemoveSpace != nil },
+                set: { if !$0 { pendingRemoveSpace = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let target = pendingRemoveSpace {
+                Button(target.status == "installed" ? "卸载应用" : "删除草稿", role: .destructive) {
+                    Task { await removeSpace(target) }
                 }
             }
-            .presentationDetents([.medium, .large])
+            Button("取消", role: .cancel) { pendingRemoveSpace = nil }
+        } message: {
+            Text("卸载后将自动取消底部导航栏固定，重新获取可继续使用原有数据。")
         }
     }
 }
 
 private extension SpacesHubView {
+    func errorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle")
+                .foregroundStyle(mobileTheme.danger)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(mobileTheme.danger)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                errorMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.danger)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(mobileTheme.dangerSoft, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    var creatorStudioCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(mobileTheme.action)
+                    .frame(width: 38, height: 38)
+                    .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("用对话打造专属应用")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                    Text("描述想要的看板或小工具，Ada 自动设计并生成")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+
+            Button {
+                onCreateViaChat(createAppChatPrompt)
+            } label: {
+                HStack(spacing: 10) {
+                    Text("说说你想做什么应用…")
+                        .font(.footnote)
+                        .foregroundStyle(mobileTheme.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "arrow.up")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(mobileTheme.onAction)
+                        .frame(width: 28, height: 28)
+                        .background(mobileTheme.action, in: Circle())
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 7)
+                .frame(height: 42)
+                .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.plain)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(inspirationChips, id: \.0) { label, prompt in
+                        Button {
+                            onCreateViaChat(prompt)
+                        } label: {
+                            Text(label)
+                                .font(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(mobileTheme.grouped, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(mobileTheme.border, lineWidth: 0.5))
+    }
+
+    var mySpacesSection: some View {
+        let activePinnedCount = layout.mobilePins.filter { installedExtensionIDs.contains($0.extensionId) }.count
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HStack(spacing: 6) {
+                    Text("我的应用")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(mobileTheme.foreground)
+                    Text("\(spaces.count)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(mobileTheme.grouped, in: Capsule())
+                }
+                Spacer()
+                Button {
+                    onOpenTabEditor(BottomTabEditorRequest())
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.grid.1x2")
+                            .font(.caption2.weight(.semibold))
+                        Text(activePinnedCount > 0 ? "底栏 \(activePinnedCount)/2 · 编辑" : "编辑底栏")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(mobileTheme.action)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(mobileTheme.accentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("spaces-hub-edit-bottom-tabs")
+            }
+
+            if !installedExtensionIDs.isEmpty {
+                Text("长按应用卡片并拖到底部槽位，可直接固定或替换底栏")
+                    .font(.caption2)
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                ForEach(spaces) { space in
+                    mySpaceCard(space)
+                }
+            }
+        }
+    }
+
+    func mySpaceCard(_ space: SpaceSummary) -> some View {
+        let isPinned = layout.mobilePins.contains { $0.extensionId == space.extensionId }
+        let canDragToPin = space.enabled && space.installationState == "installed"
+        let isBeingDragged = draggedSpace?.extensionId == space.extensionId
+        let status = statusPresentation(for: space, isPinned: isPinned)
+
+        let cardBody = VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                appIconView(iconUrl: resolveIconUrl(for: space), title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
+                Spacer()
+                spaceCardMenu(for: space, isPinned: isPinned, canDragToPin: canDragToPin)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(space.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                Text(space.description ?? (space.idea.isEmpty ? "自定义个人应用" : space.idea))
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 5) {
+                Circle().fill(status.dot).frame(width: 6, height: 6)
+                Text(status.label).font(.caption2).foregroundStyle(status.text).lineLimit(1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(isBeingDragged ? mobileTheme.action : mobileTheme.border, lineWidth: isBeingDragged ? 1.5 : 0.5))
+        .opacity(isBeingDragged ? 0.45 : 1.0)
+        .scaleEffect(isBeingDragged ? 0.96 : 1.0)
+        .contentShape(.rect)
+        .onTapGesture {
+            guard draggedSpace == nil else { return }
+            onOpenSpace(space)
+        }
+
+        if canDragToPin {
+            return AnyView(cardBody.gesture(spaceCardDragGesture(for: space)))
+        }
+        return AnyView(cardBody)
+    }
+
+    func spaceCardMenu(for space: SpaceSummary, isPinned: Bool, canDragToPin: Bool) -> some View {
+        Menu {
+            if canDragToPin {
+                Button {
+                    Task {
+                        if isPinned {
+                            await unpinFromMobile(space: space)
+                        } else {
+                            await pinToMobile(space: space)
+                        }
+                    }
+                } label: {
+                    Label(isPinned ? "取消底栏固定" : "固定到底栏", systemImage: isPinned ? "pin.slash" : "pin")
+                }
+                Button {
+                    onOpenTabEditor(BottomTabEditorRequest(
+                        initialSelectedTab: isPinned ? .pinnedSpace(space.extensionId) : nil,
+                        pendingExtensionID: isPinned ? nil : space.extensionId
+                    ))
+                } label: {
+                    Label("编辑底部导航", systemImage: "rectangle.grid.1x2")
+                }
+                Divider()
+            }
+            Button(role: .destructive) {
+                pendingRemoveSpace = space
+            } label: {
+                Label(space.status == "installed" ? "卸载应用" : "删除草稿", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(mobileTheme.secondary)
+                .frame(width: 30, height: 30)
+                .background(mobileTheme.grouped, in: Circle())
+        }
+        .accessibilityLabel("应用更多操作")
+    }
+
+    func spaceCardDragGesture(for space: SpaceSummary) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.22)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("spaces-hub-root")))
+            .onChanged { phase in
+                guard case let .second(true, drag) = phase else { return }
+                if draggedSpace?.extensionId != space.extensionId {
+                    dragStartFeedback += 1
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                        draggedSpace = space
+                    }
+                }
+                if let drag {
+                    dragLocation = drag.location
+                    updateDragHover(at: drag.location, space: space)
+                }
+            }
+            .onEnded { phase in
+                if case let .second(true, drag) = phase {
+                    if let drag { updateDragHover(at: drag.location, space: space) }
+                    finishCardDrag(for: space)
+                } else {
+                    clearDragState()
+                }
+            }
+    }
+
+    var spotlightSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("精选推荐")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                Spacer()
+                Text("编辑严选")
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(Array(featuredStoreApps.enumerated()), id: \.element.id) { index, item in
+                        spotlightCard(item, index: index)
+                    }
+                }
+            }
+        }
+    }
+
+    func spotlightCard(_ item: StoreAppItem, index: Int) -> some View {
+        let tint: Color = index == 0 ? mobileTheme.accentSoft : (index == 1 ? Color.purple.opacity(0.12) : mobileTheme.successSoft)
+        let kickerColor: Color = index == 0 ? mobileTheme.action : (index == 1 ? Color.purple : mobileTheme.success)
+        let kickerPrefix = index == 0 ? "今日推荐" : (index == 1 ? "编辑精选" : "人气应用")
+        let cat = item.category.map(categoryLabel) ?? "精选"
+
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(kickerPrefix) · \(cat)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(kickerColor)
+                Text(item.displayName)
+                    .font(.headline.weight(.bold))
+                    .foregroundStyle(mobileTheme.foreground)
+                    .lineLimit(1)
+                Text(item.description)
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(2)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tint)
+
+            HStack(spacing: 10) {
+                appIconView(iconUrl: item.iconUrl, title: item.displayName, seed: item.name, size: 40, cornerRadius: 11)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(item.displayName)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(mobileTheme.foreground)
+                            .lineLimit(1)
+                        if item.verified {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.caption2)
+                                .foregroundStyle(mobileTheme.action)
+                        }
+                    }
+                    Text("官方认证 · 离线可用")
+                        .font(.caption2)
+                        .foregroundStyle(mobileTheme.tertiary)
+                }
+                Spacer(minLength: 4)
+                storeActionButton(for: item)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(mobileTheme.panel)
+        }
+        .frame(width: 282)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(mobileTheme.border, lineWidth: 0.5))
+    }
+
+    var exploreStoreSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("探索全部")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                Spacer()
+                Text("一键获取 · 离线可用")
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+
+            if availableCategories.count > 2 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(availableCategories, id: \.self) { cat in
+                            let active = selectedCategory == cat
+                            Button {
+                                selectedCategory = cat
+                            } label: {
+                                Text(categoryLabel(cat))
+                                    .font(.caption.weight(active ? .semibold : .regular))
+                                    .foregroundStyle(active ? mobileTheme.panel : mobileTheme.secondary)
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 6)
+                                    .background(active ? mobileTheme.foreground : mobileTheme.panel, in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : mobileTheme.border, lineWidth: 0.5))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            VStack(spacing: 0) {
+                ForEach(Array(filteredStoreApps.enumerated()), id: \.element.id) { idx, item in
+                    HStack(spacing: 12) {
+                        appIconView(iconUrl: item.iconUrl, title: item.displayName, seed: item.name, size: 50, cornerRadius: 13)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
+                                Text(item.displayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(mobileTheme.foreground)
+                                    .lineLimit(1)
+                                if item.verified {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(mobileTheme.action)
+                                }
+                            }
+                            Text(item.description)
+                                .font(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(2)
+                            if item.installedAppId != nil && item.updateAvailable {
+                                Text("有新版本 v\(item.latestVersion)")
+                                    .font(.caption2)
+                                    .foregroundStyle(mobileTheme.action)
+                            } else {
+                                Text("\(item.category.map { categoryLabel($0) + " · " } ?? "")离线可用")
+                                    .font(.caption2)
+                                    .foregroundStyle(mobileTheme.tertiary)
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+                        storeActionButton(for: item)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 13)
+                    .contentShape(.rect)
+                    .onTapGesture {
+                        if let installedId = item.installedAppId,
+                           let space = spaces.first(where: { $0.id == installedId })
+                        {
+                            onOpenSpace(space)
+                        }
+                    }
+
+                    if idx < filteredStoreApps.count - 1 {
+                        Divider()
+                            .padding(.leading, 76)
+                            .padding(.trailing, 14)
+                    }
+                }
+            }
+            .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(mobileTheme.border, lineWidth: 0.5))
+        }
+    }
+
+    @ViewBuilder
+    func storeActionButton(for item: StoreAppItem) -> some View {
+        let isBusy = installingPackages.contains(item.name)
+        if let installedId = item.installedAppId, item.updateAvailable {
+            Button(isBusy ? "更新中" : "更新") {
+                Task { await upgradeFromStore(item: item, appID: installedId) }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.onAction)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 62, minHeight: 30)
+            .background(mobileTheme.action, in: Capsule())
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+        } else if let installedId = item.installedAppId {
+            Button("打开") {
+                if let space = spaces.first(where: { $0.id == installedId }) {
+                    onOpenSpace(space)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.foreground)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 62, minHeight: 30)
+            .background(mobileTheme.grouped, in: Capsule())
+            .buttonStyle(.plain)
+        } else {
+            Button(isBusy ? "安装中" : "获取") {
+                Task { await installFromStore(item: item) }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.action)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 62, minHeight: 30)
+            .background(mobileTheme.accentSoft, in: Capsule())
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+        }
+    }
+
+    @ViewBuilder
+    func appIconView(iconUrl: String?, title: String, seed: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
+        if let iconUrl, let url = URL(string: iconUrl) {
+            AsyncImage(url: url) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    fallbackIcon(title: title, seed: seed, size: size, cornerRadius: cornerRadius)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(mobileTheme.border, lineWidth: 0.5))
+        } else {
+            fallbackIcon(title: title, seed: seed, size: size, cornerRadius: cornerRadius)
+        }
+    }
+
+    func fallbackIcon(title: String, seed: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
+        let palette: [(Color, Color)] = [
+            (mobileTheme.accentSoft, mobileTheme.action),
+            (mobileTheme.successSoft, mobileTheme.success),
+            (Color.purple.opacity(0.14), Color.purple),
+            (mobileTheme.dangerSoft, mobileTheme.danger),
+            (mobileTheme.warningFill, mobileTheme.warningForeground)
+        ]
+        let idx = abs(seed.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }) % palette.count
+        return RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(palette[idx].0)
+            .frame(width: size, height: size)
+            .overlay(
+                Text(String((title.isEmpty ? "A" : title).prefix(1)))
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(palette[idx].1)
+            )
+    }
+
+    func resolveIconUrl(for space: SpaceSummary) -> String? {
+        if let matched = storeApps.first(where: { $0.installedAppId == space.id && $0.iconUrl != nil }) {
+            return matched.iconUrl
+        }
+        return storeApps.first(where: { $0.displayName == space.name && $0.iconUrl != nil })?.iconUrl
+    }
+
+    func categoryLabel(_ category: String) -> String {
+        switch category.lowercased() {
+        case "all": "全部"
+        case "daily": "日常"
+        case "productivity", "efficiency": "效率"
+        case "finance": "财务"
+        case "life", "lifestyle": "生活"
+        case "health": "健康"
+        case "reading": "阅读"
+        case "travel": "旅行"
+        case "tools", "utility": "工具"
+        default: category
+        }
+    }
+
+    func statusPresentation(for space: SpaceSummary, isPinned: Bool) -> (label: String, dot: Color, text: Color) {
+        if isPinned {
+            return ("已固定底栏", mobileTheme.action, mobileTheme.action)
+        }
+        switch space.status {
+        case "installed":
+            return ("已就绪", mobileTheme.success, mobileTheme.secondary)
+        case "preview_ready":
+            return ("预览草稿", mobileTheme.warningForeground, mobileTheme.secondary)
+        case "failed", "error":
+            return ("待修复", mobileTheme.danger, mobileTheme.danger)
+        case "building", "draft":
+            return ("草稿中", mobileTheme.tertiary, mobileTheme.secondary)
+        default:
+            return ("本地可用", mobileTheme.tertiary, mobileTheme.secondary)
+        }
+    }
+
     func loadStoreApps() async {
         do {
             storeApps = try await GatewayClient(configuration: configuration).fetchStoreApps()
         } catch {
-            // Fall back to starter templates when store catalog is unreachable.
+            // Degrade quietly when store catalog is unreachable.
         }
     }
 
     func installFromStore(item: StoreAppItem) async {
-        installingPackage = item.name
+        guard !installingPackages.contains(item.name) else { return }
+        installingPackages.insert(item.name)
         errorMessage = nil
         do {
-            let installed = try await GatewayClient(configuration: configuration).installStoreApp(packageName: item.name)
+            _ = try await GatewayClient(configuration: configuration).installStoreApp(packageName: item.name)
             await onRefresh()
             await loadStoreApps()
-            onOpenSpace(installed)
         } catch {
             errorMessage = error.localizedDescription
         }
-        installingPackage = nil
+        installingPackages.remove(item.name)
     }
 
     func upgradeFromStore(item: StoreAppItem, appID: String) async {
-        installingPackage = item.name
+        guard !installingPackages.contains(item.name) else { return }
+        installingPackages.insert(item.name)
         errorMessage = nil
         do {
             _ = try await GatewayClient(configuration: configuration).upgradeStoreApp(appID: appID)
@@ -265,49 +743,146 @@ private extension SpacesHubView {
         } catch {
             errorMessage = error.localizedDescription
         }
-        installingPackage = nil
+        installingPackages.remove(item.name)
     }
 
-    func createNewSpace() async {
-        creating = true
+    func undoToastBanner(message: String, previousLayout: SpacesLayout) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(mobileTheme.action)
+            Text(message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(mobileTheme.foreground)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("撤销") {
+                undoDismissTask?.cancel()
+                undoToastMessage = nil
+                undoPreviousLayout = nil
+                Task { await applyLayoutWithFeedback(previousLayout, toast: nil) }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.action)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(mobileTheme.border, lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+    }
+
+    func updateDragHover(at point: CGPoint, space: SpaceSummary) {
+        let isPinned = layout.mobilePins.contains { $0.extensionId == space.extensionId }
+        if isPinned, unpinZoneFrame != .zero, unpinZoneFrame.insetBy(dx: -16, dy: -16).contains(point) {
+            hoveringUnpinZone = true
+            hoveredTab = nil
+            return
+        }
+        hoveringUnpinZone = false
+        for (tab, rect) in slotFrames where rect.insetBy(dx: -4, dy: -26).contains(point) {
+            hoveredTab = tab
+            return
+        }
+        hoveredTab = nil
+    }
+
+    func finishCardDrag(for space: SpaceSummary) {
+        let isPinned = layout.mobilePins.contains { $0.extensionId == space.extensionId }
+        let targetTab = hoveredTab
+        let shouldUnpin = hoveringUnpinZone && isPinned
+        clearDragState()
+
+        if shouldUnpin {
+            let next = BottomTabLayoutEditor.unpinSpace(layout: layout, extensionID: space.extensionId)
+            dropSuccessFeedback += 1
+            Task { await applyLayoutWithFeedback(next, toast: "已取消「\(space.name)」的底栏固定") }
+            return
+        }
+        guard let targetTab else { return }
+        guard let next = BottomTabLayoutEditor.applyDrop(
+            layout: layout,
+            draggedExtensionID: space.extensionId,
+            hoveredTab: targetTab,
+            installedExtensionIDs: installedExtensionIDs
+        ) else {
+            return
+        }
+        dropSuccessFeedback += 1
+        let outcome = BottomTabLayoutEditor.evaluateDrop(
+            layout: layout,
+            draggedExtensionID: space.extensionId,
+            hoveredTab: targetTab,
+            installedExtensionIDs: installedExtensionIDs
+        )
+        let toast: String = switch outcome {
+        case .swapPinned:
+            "已互换底栏应用位置"
+        case let .replacePinned(_, existingID):
+            "已用「\(space.name)」替换「\(spaceLabels[existingID] ?? existingID)」"
+        default:
+            "已将「\(space.name)」固定到底栏"
+        }
+        Task { await applyLayoutWithFeedback(next, toast: toast) }
+    }
+
+    func clearDragState() {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+            draggedSpace = nil
+            hoveredTab = nil
+            hoveringUnpinZone = false
+        }
+    }
+
+    func pinToMobile(space: SpaceSummary) async {
+        let activePinnedCount = layout.mobilePins.filter { installedExtensionIDs.contains($0.extensionId) }.count
+        if activePinnedCount >= BottomTabLayoutEditor.maxPinnedSpaces {
+            onOpenTabEditor(BottomTabEditorRequest(pendingExtensionID: space.extensionId))
+            return
+        }
+        let next = BottomTabLayoutEditor.pinSpace(layout: layout, extensionID: space.extensionId)
+        await applyLayoutWithFeedback(next, toast: "已将「\(space.name)」固定到底栏")
+    }
+
+    func unpinFromMobile(space: SpaceSummary) async {
+        let next = BottomTabLayoutEditor.unpinSpace(layout: layout, extensionID: space.extensionId)
+        await applyLayoutWithFeedback(next, toast: "已取消「\(space.name)」的底栏固定")
+    }
+
+    func applyLayoutWithFeedback(_ nextLayout: SpacesLayout, toast: String?) async {
+        let previous = layout
         errorMessage = nil
         do {
-            let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let created = try await GatewayClient(configuration: configuration).createSpace(
-                name: trimmedName.isEmpty ? nil : trimmedName,
-                idea: newIdea.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-            showCreateSheet = false
+            try await onApplyLayout(nextLayout)
+            if let toast {
+                undoDismissTask?.cancel()
+                withAnimation {
+                    undoPreviousLayout = previous
+                    undoToastMessage = toast
+                }
+                undoDismissTask = Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    guard !Task.isCancelled else { return }
+                    withAnimation {
+                        undoToastMessage = nil
+                        undoPreviousLayout = nil
+                    }
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func removeSpace(_ space: SpaceSummary) async {
+        errorMessage = nil
+        do {
+            try await GatewayClient(configuration: configuration).removeStoreApp(appID: space.id, deleteRecords: false)
+            let scope = ComposerDraftStore.accountScope(configuration)
+            await SpaceBundleCache.shared.removeExtension(scope: scope, extensionID: space.extensionId)
+            await SpaceOfflineRecordsStore.shared.purgeExtension(scope: scope, extensionID: space.extensionId)
+            pendingRemoveSpace = nil
             await onRefresh()
-            onOpenSpace(created)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        creating = false
-    }
-
-    func pinToMobile(extensionID: String) async {
-        var nextPins = layout.mobilePins.filter { $0.extensionId != extensionID }
-        let slot = nextPins.contains(where: { $0.slot == 0 }) ? 1 : 0
-        nextPins.removeAll { $0.slot == slot }
-        nextPins.append(SpaceMobilePinEntry(slot: slot, extensionId: extensionID, mode: "fixed"))
-        do {
-            let updated = try await GatewayClient(configuration: configuration).patchSpacesLayout(
-                SpacesLayoutPatch(mobilePins: nextPins)
-            )
-            onUpdateLayout(updated)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func unpinFromMobile(extensionID: String) async {
-        let nextPins = layout.mobilePins.filter { $0.extensionId != extensionID }
-        do {
-            let updated = try await GatewayClient(configuration: configuration).patchSpacesLayout(
-                SpacesLayoutPatch(mobilePins: nextPins)
-            )
-            onUpdateLayout(updated)
+            await loadStoreApps()
         } catch {
             errorMessage = error.localizedDescription
         }

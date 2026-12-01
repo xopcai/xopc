@@ -4,6 +4,7 @@ import {
   DEFAULT_BROWSER_EXTENSION_SCOPES,
   DEFAULT_MOBILE_SCOPES,
   hasGatewayScope,
+  parseGatewayScopes,
   requiredGatewayScope,
 } from '../gateway-scopes.js';
 
@@ -102,6 +103,9 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('DELETE', '/api/spaces/layout')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/local-apps/app-1/bundle/rel-1')).toBe('workspace.read');
     expect(requiredGatewayScope('POST', '/api/local-apps/app-1/bundle/rel-1')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/extensions/local-app-1/ui-grant')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/extensions/local-app-1/ui-grant')).toBe('gateway.admin');
+    expect(requiredGatewayScope('DELETE', '/api/extensions/local-app-1/ui-grant')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/local-apps/app-1/records/habits')).toBe('workspace.read');
     expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/habits')).toBe('workspace.write');
     expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/sync')).toBe('workspace.write');
@@ -180,5 +184,13 @@ describe('gateway scopes', () => {
     ]);
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.read')).toBe(false);
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'gateway.admin')).toBe(false);
+  });
+
+  it('drops retired phone scopes when reading stored devices while still rejecting unknown scopes', () => {
+    expect(parseGatewayScopes(JSON.stringify(['gateway.status', 'phone.view', 'phone.control', 'sessions.read']))).toEqual([
+      'gateway.status',
+      'sessions.read',
+    ]);
+    expect(() => parseGatewayScopes(JSON.stringify(['gateway.status', 'unknown.scope']))).toThrow('Stored device scopes are invalid');
   });
 });

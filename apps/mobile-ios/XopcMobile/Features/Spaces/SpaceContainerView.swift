@@ -1,4 +1,7 @@
+import PhotosUI
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 struct SpaceContainerView: View {
     @Environment(\.mobileTheme) private var mobileTheme
@@ -11,6 +14,9 @@ struct SpaceContainerView: View {
     let onOpenSidebar: (() -> Void)?
     let onBack: (() -> Void)?
     let onOpenHub: () -> Void
+    var isPinnedToBottomBar: Bool = false
+    var onToggleBottomPin: (() -> Void)?
+    var onEditBottomTabs: (() -> Void)?
 
     @State private var entryURL: URL?
     @State private var loading = true
@@ -26,6 +32,10 @@ struct SpaceContainerView: View {
     @State private var pendingApproval: SpacePendingApproval?
     @State private var approvalCallback: (@MainActor (Bool) -> Void)?
     @State private var shareText: String?
+    @State private var toastNotification: SpaceToastNotification?
+    @State private var showPhotoPicker = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var imagePickCallback: (@MainActor (SpacePickedImage?) -> Void)?
     @State private var reloadToken = 0
     @State private var bridge: SpaceNativeBridge?
 
@@ -53,8 +63,51 @@ struct SpaceContainerView: View {
                 .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            if let toastNotification {
+                VStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: toastNotification.type == "error"
+                              ? "exclamationmark.circle.fill"
+                              : (toastNotification.type == "success" ? "checkmark.circle.fill" : "info.circle.fill"))
+                            .foregroundStyle(toastNotification.type == "error" ? .red : mobileTheme.action)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(toastNotification.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(mobileTheme.foreground)
+                            if let msg = toastNotification.message, !msg.isEmpty {
+                                Text(msg)
+                                    .font(.caption)
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(mobileTheme.panel)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 56)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+        .onChange(of: selectedPhotoItem) { _, item in
+            guard let item else { return }
+            Task { await completeImagePick(item: item) }
+        }
+        .onChange(of: showPhotoPicker) { _, presented in
+            if !presented && selectedPhotoItem == nil {
+                finishPendingImagePick(nil)
+            }
+        }
         .task(id: "\(space.id)-\(space.activeReleaseId ?? "draft")-\(accountScope)") {
             await prepareSpaceRuntime()
         }
@@ -159,6 +212,22 @@ struct SpaceContainerView: View {
             .accessibilityLabel("微调这个应用")
 
             Menu {
+                if let onToggleBottomPin {
+                    Button(
+                        isPinnedToBottomBar ? "取消底栏固定" : "固定到底栏",
+                        systemImage: isPinnedToBottomBar ? "pin.slash" : "pin"
+                    ) {
+                        onToggleBottomPin()
+                    }
+                }
+                if let onEditBottomTabs {
+                    Button("编辑底部导航", systemImage: "rectangle.grid.1x2") {
+                        onEditBottomTabs()
+                    }
+                }
+                if onToggleBottomPin != nil || onEditBottomTabs != nil {
+                    Divider()
+                }
                 Button("刷新应用", systemImage: "arrow.clockwise") {
                     reloadToken += 1
                     Task { _ = await bridge?.flushPendingMutations() }
@@ -307,7 +376,59 @@ extension SpaceContainerView {
         activeBridge.onSharePayload = { text in
             shareText = text
         }
+        activeBridge.onShowNotification = { notification in
+            withAnimation { toastNotification = notification }
+            Task {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if toastNotification?.id == notification.id {
+                    withAnimation { toastNotification = nil }
+                }
+            }
+        }
+        activeBridge.onPickImage = { _, callback in
+            finishPendingImagePick(nil)
+            selectedPhotoItem = nil
+            imagePickCallback = callback
+            showPhotoPicker = true
+        }
         return activeBridge
+    }
+
+    @MainActor
+    private func finishPendingImagePick(_ image: SpacePickedImage?) {
+        let callback = imagePickCallback
+        imagePickCallback = nil
+        selectedPhotoItem = nil
+        callback?(image)
+    }
+
+    @MainActor
+    private func completeImagePick(item: PhotosPickerItem) async {
+        do {
+            guard var data = try await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                finishPendingImagePick(nil)
+                return
+            }
+            var ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+            var mime = item.supportedContentTypes.first?.preferredMIMEType ?? "image/jpeg"
+            // Keep WebView bridge payload compact (< 1.4 MB raw before base64).
+            if data.count > 1_400_000, let uiImage = UIImage(data: data),
+               let compressed = uiImage.jpegData(compressionQuality: 0.72)
+            {
+                data = compressed
+                ext = "jpg"
+                mime = "image/jpeg"
+            }
+            let name = "photo-\(Int(Date().timeIntervalSince1970)).\(ext)"
+            finishPendingImagePick(SpacePickedImage(
+                name: name,
+                mimeType: mime,
+                size: data.count,
+                contentBase64: data.base64EncodedString()
+            ))
+        } catch {
+            finishPendingImagePick(nil)
+        }
     }
 
     private func submitRefine() async {

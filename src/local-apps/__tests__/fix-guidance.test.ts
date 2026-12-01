@@ -67,6 +67,22 @@ describe('local app fix guidance', () => {
     expect(guidance).toMatchObject({ owner: 'platform', action: 'retry' });
   });
 
+  it('attaches targeted playbook hints for focus, accessible-name, and mobile failures', () => {
+    const guidance = buildLocalAppFixGuidance(app, validation, {
+      locale: 'zh',
+      diagnostics: [
+        { phase: 'acceptance', code: 'interaction', message: '1 interactive control(s) are not keyboard-focusable (first: <div.card role="button">; use <button type="button"> or add tabindex="0")' },
+        { phase: 'acceptance', code: 'mobile_viewport', message: 'Mobile viewport overflows horizontally by 24px at 390px width' },
+      ],
+    });
+    expect(guidance.owner).toBe('generated_code');
+    expect(guidance.action).toBe('fix_code');
+    expect(guidance.prompt).toContain('聚焦修复');
+    expect(guidance.prompt).toContain('tabindex="0"');
+    expect(guidance.prompt).toContain('移动端适配修复');
+    expect(guidance.prompt).toContain('--smoke');
+  });
+
   it('rejects stale revisions and malformed diagnostics', () => {
     expect(() => buildLocalAppFixGuidance(app, validation, {
       sourceHash: 'b'.repeat(64),

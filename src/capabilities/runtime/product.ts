@@ -3,6 +3,7 @@ import type { LocalAppService } from '../../local-apps/service.js';
 import { registerLocalAppReadCapabilities } from '../../local-apps/capabilities/read.js';
 import { registerLocalAppWriteCapabilities } from '../../local-apps/capabilities/write.js';
 import { registerLocalAppRecordCapabilities } from '../../local-apps/capabilities/records.js';
+import { registerLocalAppLayoutCapabilities } from '../../local-apps/capabilities/layout.js';
 import { registerNoteReadCapabilities } from '../../notes/capabilities/read.js';
 import { registerNoteWriteCapabilities } from '../../notes/capabilities/write.js';
 import { registerTaskReadCapabilities } from '../../tasks/capabilities/read.js';
@@ -47,6 +48,7 @@ export function createProductDispatcher(getNotes?: () => NotesService | undefine
     registerLocalAppReadCapabilities(dispatcher, localApps);
     registerLocalAppWriteCapabilities(dispatcher, localApps);
     registerLocalAppRecordCapabilities(dispatcher, () => localApps);
+    registerLocalAppLayoutCapabilities(dispatcher, () => localApps);
   }
   registerNoteReadCapabilities(dispatcher, () => {
     const notes = getNotes?.();

@@ -197,6 +197,20 @@ actor SpaceOfflineRecordsStore {
     func pendingMutationCount(scope: String, extensionID: String) -> Int {
         pendingMutations(scope: scope, extensionID: extensionID).count
     }
+
+    func purgeExtension(scope: String, extensionID: String) {
+        guard let databaseHandle = database(for: scope) else { return }
+        exec(databaseHandle, "BEGIN IMMEDIATE")
+        defer { exec(databaseHandle, "COMMIT") }
+        for table in ["cached_records", "pending_mutations", "sync_conflicts"] {
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(databaseHandle, "DELETE FROM \(table) WHERE extension_id = ?", -1, &stmt, nil) == SQLITE_OK, let stmt {
+                bindText(stmt, index: 1, value: extensionID)
+                sqlite3_step(stmt)
+                sqlite3_finalize(stmt)
+            }
+        }
+    }
 }
 
 extension SpaceOfflineRecordsStore {

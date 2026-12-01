@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
-import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
+import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon, xopcMoreIcon } from '../common/designTokens';
+import { xopcToast } from '../common/dialogActions';
 import { xopcClickEffect } from '../common/motionTokens';
 import { sanitizeSpaceAssetPath, XopcSpaceCachedAsset } from '../common/spaceBundleCacheCore';
 import {
@@ -12,7 +13,7 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
 import { gatewaySession } from '../service/gatewaySession';
 import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
-import { XopcSpaceNativeBridge } from '../service/spaceNativeBridge';
+import { XopcSpaceNativeBridge, XopcSpaceNotificationPayload } from '../service/spaceNativeBridge';
 import { XopcSpaceWebView } from './SpaceWebView';
 
 const REFINE_SUGGESTION_CHIPS: string[] = [
@@ -34,9 +35,13 @@ export struct XopcSpaceContainerView {
   };
   @Param isPinnedTabRoot: boolean = false;
   @Param bottomChromeInset: number = 0;
+  @Param isPinnedToBottomBar: boolean = false;
+  @Param canPinToBottomBar: boolean = false;
   @Event onOpenSidebar: () => void = (): void => {};
   @Event onBack: () => void = (): void => {};
   @Event onOpenHub: () => void = (): void => {};
+  @Event onToggleBottomPin: () => void = (): void => {};
+  @Event onEditBottomTabs: () => void = (): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
   @Local loading: boolean = true;
@@ -111,6 +116,12 @@ export struct XopcSpaceContainerView {
         onRequestApproval: (approval: XopcSpacePendingApproval, respond: (approved: boolean) => void): void => {
           this.pendingApproval = approval;
           this.approvalRespond = respond;
+        },
+        onShowNotification: (notification: XopcSpaceNotificationPayload): void => {
+          const text = notification.message && notification.message.length > 0
+            ? notification.title + ' · ' + notification.message
+            : notification.title;
+          xopcToast(this.getUIContext(), text);
         },
       },
     );
@@ -204,6 +215,23 @@ export struct XopcSpaceContainerView {
     if (respond) respond(approved);
   }
 
+  @Builder
+  private spaceMoreMenu() {
+    Menu() {
+      if (this.canPinToBottomBar) {
+        MenuItem({ content: this.isPinnedToBottomBar ? '取消底栏固定' : '固定到底栏' })
+          .onClick((): void => { this.onToggleBottomPin(); })
+      }
+      MenuItem({ content: '编辑底部导航' })
+        .onClick((): void => { this.onEditBottomTabs(); })
+      MenuItem({ content: '刷新应用' })
+        .onClick((): void => { void this.prepareSpaceRuntime(); })
+      MenuItem({ content: '管理全部应用' })
+        .onClick((): void => { this.onOpenHub(); })
+    }
+    .borderRadius(this.colors.corner(16))
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column() {
@@ -295,7 +323,7 @@ export struct XopcSpaceContainerView {
           .onClick((): void => { void this.prepareSpaceRuntime(); })
 
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
+            SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
           }
           .id('space-open-hub')
           .width(44)
@@ -303,7 +331,7 @@ export struct XopcSpaceContainerView {
           .padding(0)
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
-          .onClick((): void => { this.onOpenHub(); })
+          .bindMenu(this.spaceMoreMenu(), { placement: Placement.BottomRight })
         }
         .width('100%')
         .padding({

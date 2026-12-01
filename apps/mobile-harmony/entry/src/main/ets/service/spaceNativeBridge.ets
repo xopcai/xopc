@@ -1,13 +1,15 @@
 import { common } from '@kit.AbilityKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
+import { vibrator } from '@kit.SensorServiceKit';
 import {
   XopcSpaceApprovalKind,
   XopcSpacePendingApproval,
   XopcSpaceRecordDTO,
   XopcSpaceSummary,
 } from '../common/spacesModels';
-import { XopcSpacesRepository, spacesRepository } from '../repository/spacesRepository';
+import { XopcSpaceUiGrant, XopcSpacesRepository, spacesRepository } from '../repository/spacesRepository';
+import { pickChatPhoto } from './chatPhotoPicker';
 import { XopcPersistentSpaceRecordsStore } from './spaceBundleCache';
 
 interface SpaceBridgeRpcRequest {
@@ -23,15 +25,6 @@ interface SpaceBridgeRpcRequest {
 interface BridgeErrorDetail {
   code: number;
   message: string;
-}
-
-interface BridgeOkEnvelope {
-  source: string;
-  type: string;
-  requestId: string;
-  id: string;
-  ok: boolean;
-  result: Object;
 }
 
 interface BridgeErrorEnvelope {
@@ -71,6 +64,13 @@ interface BridgeInitEnvelope {
   environment: BridgeEnvironmentInfo;
 }
 
+interface BridgeEventEnvelope {
+  source: string;
+  type: string;
+  event: string;
+  data: Object;
+}
+
 interface EmptyPayload {}
 
 interface SerializedSpaceRecord {
@@ -85,53 +85,60 @@ interface SerializedSpaceRecord {
 }
 
 interface ConnectivityStateResult {
-  online: boolean;
-  pendingMutationCount: number;
-}
-
-interface ThemeStateResult {
-  dark: boolean;
-  surface: string;
-  tabBarInsetPx: number;
+  state: string;
+  pendingMutations: number;
 }
 
 interface RecordsListResult {
   collection: string;
   records: SerializedSpaceRecord[];
   cursorMs: number;
+  offline: boolean;
 }
 
 interface RecordUpsertResult {
   record: SerializedSpaceRecord;
   deduplicated: boolean;
+  queuedOffline: boolean;
 }
 
 interface RecordDeleteResult {
-  deleted: boolean;
   record: SerializedSpaceRecord | null;
   deduplicated: boolean;
+  queuedOffline: boolean;
 }
 
-interface StorageGetResult {
-  value: string | null;
-}
-
-interface SimpleOkResult {
-  ok: boolean;
-}
-
-interface ShareResult {
-  shared: boolean;
+interface PickedImageResult {
+  name: string;
+  mimeType: string;
+  size: number;
+  encoding: string;
+  content: string;
 }
 
 interface ApprovalResult {
   approved: boolean;
 }
 
+interface CapabilityDescriptorSummary {
+  id?: string;
+}
+
+interface CapabilityListEnvelope {
+  capabilities?: Object[];
+}
+
+export interface XopcSpaceNotificationPayload {
+  type: string;
+  title: string;
+  message?: string;
+}
+
 export interface XopcSpaceBridgeCallbacks {
   dispatchToWeb: (jsonPayload: string) => void;
   onConnectivityChanged: (offline: boolean, pendingCount: number) => void;
   onRequestApproval: (approval: XopcSpacePendingApproval, respond: (approved: boolean) => void) => void;
+  onShowNotification?: (notification: XopcSpaceNotificationPayload) => void;
 }
 
 export function buildSpaceBridgeBootstrapScript(
@@ -144,7 +151,7 @@ export function buildSpaceBridgeBootstrapScript(
     if (window.__XOPC_NATIVE_BRIDGE__) return;
     var listeners = [];
     window.__XOPC_NATIVE_BRIDGE__ = {
-      platform: 'harmonyos',
+      platform: 'harmony',
       surface: ${safeSurface},
       tabBarInsetPx: ${Math.round(tabBarInsetVp)},
       dark: ${isDarkMode ? 'true' : 'false'},
@@ -197,6 +204,7 @@ export class XopcSpaceNativeBridge {
   private readonly isDarkMode: boolean;
   private readonly callbacks: XopcSpaceBridgeCallbacks;
   private offline: boolean = false;
+  private cachedGrant: XopcSpaceUiGrant | null = null;
 
   readonly jsProxy: XopcSpaceJsProxy;
 
@@ -228,24 +236,51 @@ export class XopcSpaceNativeBridge {
   private buildThemeTokens(): Record<string, string> {
     if (this.isDarkMode) {
       return {
-        '--xopc-bg': '#0f172a',
-        '--xopc-surface': '#1e293b',
-        '--xopc-surface-subtle': '#273549',
-        '--xopc-fg': '#f8fafc',
-        '--xopc-fg-muted': '#94a3b8',
-        '--xopc-border': '#334155',
-        '--xopc-accent': '#3b82f6',
+        'canvas': '#111214',
+        'panel': '#1A1C20',
+        'text': '#F4F4F5',
+        'muted': '#A1A1AA',
+        'accent': '#4B63D9',
+        'onAccent': '#FFFFFF',
       };
     }
     return {
-      '--xopc-bg': '#f6f8fb',
-      '--xopc-surface': '#ffffff',
-      '--xopc-surface-subtle': '#f1f5f9',
-      '--xopc-fg': '#0f172a',
-      '--xopc-fg-muted': '#64748b',
-      '--xopc-border': '#e2e8f0',
-      '--xopc-accent': '#2563eb',
+      'canvas': '#F7F7F5',
+      'panel': '#FFFFFF',
+      'text': '#18181B',
+      'muted': '#71717A',
+      'accent': '#4B63D9',
+      'onAccent': '#FFFFFF',
     };
+  }
+
+  private buildThemeInfo(): BridgeThemeInfo {
+    return {
+      mode: this.isDarkMode ? 'dark' : 'light',
+      tokens: this.buildThemeTokens(),
+    };
+  }
+
+  private effectivePermissions(): string[] {
+    const perms: string[] = ['theme', 'storage'];
+    if (this.cachedGrant && this.cachedGrant.granted) {
+      for (const perm of this.cachedGrant.permissions) {
+        if (!perms.includes(perm)) {
+          perms.push(perm);
+        }
+      }
+    }
+    return perms;
+  }
+
+  async refreshUiGrant(): Promise<XopcSpaceUiGrant | null> {
+    try {
+      const grant = await this.repo.fetchUiGrant(this.space.extensionId);
+      this.cachedGrant = grant;
+      return grant;
+    } catch (_err) {
+      return this.cachedGrant;
+    }
   }
 
   sendInit(): void {
@@ -253,14 +288,11 @@ export class XopcSpaceNativeBridge {
       source: 'xopc-host',
       type: 'init',
       extensionId: this.space.extensionId,
-      permissions: ['theme', 'storage'],
+      permissions: this.effectivePermissions(),
       locale: 'zh',
-      theme: {
-        mode: this.isDarkMode ? 'dark' : 'light',
-        tokens: this.buildThemeTokens(),
-      },
+      theme: this.buildThemeInfo(),
       environment: {
-        platform: 'harmonyos',
+        platform: 'harmony',
         surface: this.surface,
         safeArea: { top: 0, bottom: 0 },
         tabBarInset: Math.round(this.tabBarInsetVp),
@@ -270,20 +302,19 @@ export class XopcSpaceNativeBridge {
     this.callbacks.dispatchToWeb(JSON.stringify(initEnvelope));
   }
 
-  private respondOk(id: string, result: Object): void {
+  private respondRawJson(id: string, resultJson: string): void {
     if (!id) return;
-    const envelope: BridgeOkEnvelope = {
-      source: 'xopc-host',
-      type: 'response',
-      requestId: id,
-      id,
-      ok: true,
-      result,
-    };
-    this.callbacks.dispatchToWeb(JSON.stringify(envelope));
+    const envelope = '{"source":"xopc-host","type":"response","requestId":' + JSON.stringify(id)
+      + ',"id":' + JSON.stringify(id)
+      + ',"ok":true,"result":' + resultJson + '}';
+    this.callbacks.dispatchToWeb(envelope);
   }
 
-  private respondError(id: string, message: string): void {
+  private respondOk(id: string, result: Object | null): void {
+    this.respondRawJson(id, result === null ? 'null' : JSON.stringify(result));
+  }
+
+  private respondError(id: string, code: number, message: string): void {
     if (!id) return;
     const envelope: BridgeErrorEnvelope = {
       source: 'xopc-host',
@@ -291,32 +322,52 @@ export class XopcSpaceNativeBridge {
       requestId: id,
       id,
       ok: false,
-      error: { code: -32000, message },
+      error: { code, message },
     };
     this.callbacks.dispatchToWeb(JSON.stringify(envelope));
   }
 
-  private notifyConnectivity(): void {
-    const pending = this.recordsHolder.store.pendingMutationCount(this.accountScope, this.space.extensionId);
-    this.callbacks.onConnectivityChanged(this.offline, pending);
+  private emitHostEvent(eventName: string, data: Object): void {
+    const envelope: BridgeEventEnvelope = {
+      source: 'xopc-host',
+      type: 'event',
+      event: eventName,
+      data,
+    };
+    this.callbacks.dispatchToWeb(JSON.stringify(envelope));
   }
 
-  async flushPendingMutations(): Promise<void> {
+  private setOfflineState(nextOffline: boolean): void {
+    const changed = this.offline !== nextOffline;
+    this.offline = nextOffline;
+    const pending = this.recordsHolder.store.pendingMutationCount(this.accountScope, this.space.extensionId);
+    this.callbacks.onConnectivityChanged(this.offline, pending);
+    if (changed) {
+      const statePayload: ConnectivityStateResult = {
+        state: this.offline ? 'offline' : 'online',
+        pendingMutations: pending,
+      };
+      this.emitHostEvent('connectivity.changed', statePayload);
+    }
+  }
+
+  async flushPendingMutations(): Promise<boolean> {
     await this.recordsHolder.ensureLoaded();
     const pending = this.recordsHolder.store.pendingMutations(this.accountScope, this.space.extensionId);
     if (pending.length === 0) {
-      this.notifyConnectivity();
-      return;
+      this.setOfflineState(this.offline);
+      return true;
     }
     try {
       const response = await this.repo.syncRecords(this.space.id, pending);
       this.recordsHolder.store.applySyncResponse(this.accountScope, this.space.extensionId, response);
       await this.recordsHolder.persist();
-      this.offline = false;
+      this.setOfflineState(false);
+      return true;
     } catch (_err) {
-      this.offline = true;
+      this.setOfflineState(true);
+      return false;
     }
-    this.notifyConnectivity();
   }
 
   private serializeRecord(rec: XopcSpaceRecordDTO): SerializedSpaceRecord {
@@ -338,6 +389,44 @@ export class XopcSpaceNativeBridge {
     return serialized;
   }
 
+  private triggerHaptics(style: string): void {
+    const duration = style === 'medium' ? 28 : (style === 'success' ? 22 : (style === 'selection' ? 8 : 12));
+    try {
+      vibrator.startVibration({ type: 'time', duration }, { id: 0, usage: 'touch' }).catch((): void => {});
+    } catch (_err) {
+      // Ignore on devices/emulators without vibrator support.
+    }
+  }
+
+  private async ensureAuthorizedGrant(): Promise<XopcSpaceUiGrant> {
+    const grant = await this.refreshUiGrant();
+    if (!grant || !grant.granted || !grant.manifestDigest || !grant.grantRevision) {
+      throw new Error('PERMISSION_DENIED:Local app capability access has not been granted');
+    }
+    return grant;
+  }
+
+  private requestApproval(
+    id: string,
+    kind: XopcSpaceApprovalKind,
+    title: string,
+    summary: string,
+    details: string[],
+  ): void {
+    const approval: XopcSpacePendingApproval = {
+      id: id || ('apr_' + Date.now().toString()),
+      kind,
+      title,
+      summary,
+      details,
+      extensionId: this.space.extensionId,
+    };
+    this.callbacks.onRequestApproval(approval, (approved: boolean): void => {
+      const res: ApprovalResult = { approved };
+      this.respondOk(id, res);
+    });
+  }
+
   async handleMessage(raw: string): Promise<void> {
     let req: SpaceBridgeRpcRequest;
     try {
@@ -347,6 +436,7 @@ export class XopcSpaceNativeBridge {
     }
     if (req.type === 'event') {
       if (req.event === 'ui.connect') {
+        await this.refreshUiGrant();
         this.sendInit();
       }
       return;
@@ -362,42 +452,52 @@ export class XopcSpaceNativeBridge {
     try {
       if (method === 'connectivity.getState') {
         const pending = this.recordsHolder.store.pendingMutationCount(this.accountScope, this.space.extensionId);
-        const res: ConnectivityStateResult = { online: !this.offline, pendingMutationCount: pending };
-        this.respondOk(id, res);
-        return;
-      }
-
-      if (method === 'theme.get') {
-        const res: ThemeStateResult = {
-          dark: this.isDarkMode,
-          surface: this.surface,
-          tabBarInsetPx: Math.round(this.tabBarInsetVp),
+        const res: ConnectivityStateResult = {
+          state: this.offline ? 'offline' : 'online',
+          pendingMutations: pending,
         };
         this.respondOk(id, res);
         return;
       }
 
+      if (method === 'theme.get') {
+        this.respondOk(id, this.buildThemeInfo());
+        return;
+      }
+
       if (method === 'records.list') {
-        const collection = String(params['collection'] ?? 'default');
+        const collection = String(params['collection'] ?? '');
+        if (!collection) {
+          this.respondError(id, 4002, 'collection is required');
+          return;
+        }
         try {
           const remote = await this.repo.listRecords(this.space.id, collection);
           this.recordsHolder.store.saveServerRecords(this.accountScope, remote.records);
           await this.recordsHolder.persist();
-          this.offline = false;
+          this.setOfflineState(false);
         } catch (_err) {
-          this.offline = true;
+          this.setOfflineState(true);
         }
-        this.notifyConnectivity();
         const records = this.recordsHolder.store
           .listRecords(this.accountScope, this.space.extensionId, collection)
           .map((item: XopcSpaceRecordDTO): SerializedSpaceRecord => this.serializeRecord(item));
-        const res: RecordsListResult = { collection, records, cursorMs: Date.now() };
+        const res: RecordsListResult = {
+          collection,
+          records,
+          cursorMs: Date.now(),
+          offline: this.offline,
+        };
         this.respondOk(id, res);
         return;
       }
 
       if (method === 'records.upsert') {
-        const collection = String(params['collection'] ?? 'default');
+        const collection = String(params['collection'] ?? '');
+        if (!collection) {
+          this.respondError(id, 4002, 'collection is required');
+          return;
+        }
         const recordId = params['recordId'] !== undefined ? String(params['recordId']) : undefined;
         const emptyObj: EmptyPayload = {};
         const dataJson = JSON.stringify(params['data'] ?? emptyObj);
@@ -409,16 +509,23 @@ export class XopcSpaceNativeBridge {
           dataJson,
         );
         await this.recordsHolder.persist();
-        this.notifyConnectivity();
-        const res: RecordUpsertResult = { record: this.serializeRecord(optimistic), deduplicated: false };
+        const synced = await this.flushPendingMutations();
+        const res: RecordUpsertResult = {
+          record: this.serializeRecord(optimistic),
+          deduplicated: false,
+          queuedOffline: !synced,
+        };
         this.respondOk(id, res);
-        void this.flushPendingMutations();
         return;
       }
 
       if (method === 'records.delete') {
-        const collection = String(params['collection'] ?? 'default');
+        const collection = String(params['collection'] ?? '');
         const recordId = String(params['recordId'] ?? '');
+        if (!collection || !recordId) {
+          this.respondError(id, 4002, 'collection and recordId are required');
+          return;
+        }
         const deleted = this.recordsHolder.store.enqueueDelete(
           this.accountScope,
           this.space.extensionId,
@@ -426,32 +533,38 @@ export class XopcSpaceNativeBridge {
           recordId,
         );
         await this.recordsHolder.persist();
-        this.notifyConnectivity();
+        const synced = await this.flushPendingMutations();
         const res: RecordDeleteResult = {
-          deleted: !!deleted,
           record: deleted ? this.serializeRecord(deleted) : null,
           deduplicated: false,
+          queuedOffline: !synced,
         };
         this.respondOk(id, res);
-        void this.flushPendingMutations();
         return;
       }
 
       if (method === 'storage.get') {
         const key = String(params['key'] ?? '');
-        const value = this.recordsHolder.store.getKv(this.accountScope, this.space.extensionId, key);
-        const res: StorageGetResult = { value: value ?? null };
-        this.respondOk(id, res);
+        const stored = this.recordsHolder.store.getKv(this.accountScope, this.space.extensionId, key);
+        if (stored === undefined) {
+          this.respondOk(id, null);
+          return;
+        }
+        try {
+          JSON.parse(stored);
+          this.respondRawJson(id, stored);
+        } catch (_err) {
+          this.respondRawJson(id, JSON.stringify(stored));
+        }
         return;
       }
 
       if (method === 'storage.set') {
         const key = String(params['key'] ?? '');
-        const value = String(params['value'] ?? '');
-        this.recordsHolder.store.setKv(this.accountScope, this.space.extensionId, key, value);
+        const serialized = params['value'] === undefined ? 'null' : JSON.stringify(params['value']);
+        this.recordsHolder.store.setKv(this.accountScope, this.space.extensionId, key, serialized);
         await this.recordsHolder.persist();
-        const res: SimpleOkResult = { ok: true };
-        this.respondOk(id, res);
+        this.respondOk(id, null);
         return;
       }
 
@@ -459,33 +572,159 @@ export class XopcSpaceNativeBridge {
         const key = String(params['key'] ?? '');
         this.recordsHolder.store.removeKv(this.accountScope, this.space.extensionId, key);
         await this.recordsHolder.persist();
-        const res: SimpleOkResult = { ok: true };
-        this.respondOk(id, res);
+        this.respondOk(id, null);
+        return;
+      }
+
+      if (method === 'storage.keys') {
+        const keys = this.recordsHolder.store.listKvKeys(this.accountScope, this.space.extensionId);
+        this.respondOk(id, keys);
+        return;
+      }
+
+      if (method === 'capability.describe') {
+        const capabilityId = String(params['id'] ?? '').trim();
+        if (!capabilityId) {
+          this.respondError(id, 4002, 'capability id is required');
+          return;
+        }
+        const grant = await this.ensureAuthorizedGrant();
+        const rawCaps = await this.repo.listCapabilitiesRaw(
+          this.space.extensionId,
+          grant.manifestDigest!,
+          grant.grantRevision!,
+        );
+        const parsed = JSON.parse(rawCaps) as CapabilityListEnvelope;
+        const list = Array.isArray(parsed.capabilities) ? parsed.capabilities : [];
+        let matched: Object | null = null;
+        for (const item of list) {
+          const summary = item as CapabilityDescriptorSummary;
+          if (summary.id === capabilityId) {
+            matched = item;
+            break;
+          }
+        }
+        if (!matched) {
+          this.respondError(id, 4001, 'Capability is unavailable for this release');
+          return;
+        }
+        this.respondOk(id, matched);
+        return;
+      }
+
+      if (method === 'capability.call') {
+        const capabilityId = String(params['id'] ?? '').trim();
+        const callObj = params['call'];
+        if (!capabilityId || !callObj) {
+          this.respondError(id, 4002, 'capability id and call are required');
+          return;
+        }
+        const grant = await this.ensureAuthorizedGrant();
+        const rawResponse = await this.repo.invokeCapabilityRaw(
+          this.space.extensionId,
+          capabilityId,
+          grant.manifestDigest!,
+          grant.grantRevision!,
+          JSON.stringify(callObj),
+        );
+        this.respondRawJson(id, rawResponse);
         return;
       }
 
       if (method === 'device.haptics') {
-        const res: SimpleOkResult = { ok: true };
-        this.respondOk(id, res);
+        const style = typeof params['style'] === 'string' ? String(params['style']) : 'light';
+        this.triggerHaptics(style);
+        this.respondOk(id, null);
+        return;
+      }
+
+      if (method === 'media.pickImage') {
+        const source = typeof params['source'] === 'string' ? String(params['source']) : 'library';
+        const picked = await pickChatPhoto(this.context, [], source === 'camera');
+        if (!picked) {
+          this.respondOk(id, null);
+          return;
+        }
+        const imageResult: PickedImageResult = {
+          name: picked.name,
+          mimeType: picked.mimeType,
+          size: picked.size,
+          encoding: 'base64',
+          content: picked.data,
+        };
+        this.respondOk(id, imageResult);
+        return;
+      }
+
+      if (method === 'ui.notification') {
+        const title = String(params['title'] ?? '').trim();
+        if (title.length > 0) {
+          const type = typeof params['type'] === 'string' ? String(params['type']) : 'info';
+          const message = typeof params['message'] === 'string' ? String(params['message']).trim() : undefined;
+          if (this.callbacks.onShowNotification) {
+            this.callbacks.onShowNotification({ type, title, message });
+          }
+        }
+        this.respondOk(id, null);
         return;
       }
 
       if (method === 'ui.share') {
-        const text = String(params['text'] ?? params['title'] ?? '');
-        const title = String(params['title'] ?? this.space.name);
-        if (text.trim().length > 0) {
+        const parts: string[] = [];
+        const titleStr = typeof params['title'] === 'string' ? String(params['title']).trim() : '';
+        const textStr = typeof params['text'] === 'string' ? String(params['text']).trim() : '';
+        const urlStr = typeof params['url'] === 'string' ? String(params['url']).trim() : '';
+        if (titleStr.length > 0) parts.push(titleStr);
+        if (textStr.length > 0) parts.push(textStr);
+        if (urlStr.length > 0) parts.push(urlStr);
+        const combined = parts.join('\n');
+        if (combined.length > 0) {
           const data = new systemShare.SharedData({
             utd: utd.UniformDataType.PLAIN_TEXT,
-            content: text,
-            title,
+            content: combined,
+            title: titleStr.length > 0 ? titleStr : this.space.name,
           });
           await new systemShare.ShareController(data).show(this.context, {
             selectionMode: systemShare.SelectionMode.SINGLE,
             previewMode: systemShare.SharePreviewMode.DEFAULT,
           });
         }
-        const res: ShareResult = { shared: true };
-        this.respondOk(id, res);
+        this.respondOk(id, null);
+        return;
+      }
+
+      if (method === 'ui.reviewPermissions') {
+        this.requestApproval(
+          id,
+          'permission',
+          '应用权限确认',
+          '「' + this.space.name + '」请求复核其数据与设备访问权限。',
+          ['应用标识：' + this.space.extensionId, '本地数据：仅读写当前应用记录与配置'],
+        );
+        return;
+      }
+
+      if (method === 'automation.reviewProposal') {
+        const proposalId = String(params['proposalId'] ?? '');
+        this.requestApproval(
+          id,
+          'automationProposal',
+          '审批应用自动化提案',
+          '「' + this.space.name + '」提议创建或更新一条定时自动化任务。',
+          ['提案编号：' + proposalId, '仅在你批准后才会启用，并受主机预算上限约束。'],
+        );
+        return;
+      }
+
+      if (method === 'apps.reviewRequest') {
+        const reqId = String(params['requestId'] ?? '');
+        this.requestApproval(
+          id,
+          'resourceRequest',
+          '审批外部资源调用',
+          '「' + this.space.name + '」请求调用已授权的外部连接器或文件导出。',
+          ['请求编号：' + reqId, '点击批准后将交由主机安全执行。'],
+        );
         return;
       }
 
@@ -497,24 +736,24 @@ export class XopcSpaceNativeBridge {
         const details = Array.isArray(params['details'])
           ? (params['details'] as Object[]).map((d: Object): string => String(d))
           : [];
-        const approval: XopcSpacePendingApproval = {
-          id: id || ('apr_' + Date.now().toString()),
+        this.requestApproval(
+          id,
           kind,
-          title: String(params['title'] ?? '权限确认'),
-          summary: String(params['summary'] ?? '该应用请求执行敏感操作'),
+          String(params['title'] ?? '权限确认'),
+          String(params['summary'] ?? '该应用请求执行敏感操作'),
           details,
-          extensionId: this.space.extensionId,
-        };
-        this.callbacks.onRequestApproval(approval, (approved: boolean): void => {
-          const res: ApprovalResult = { approved };
-          this.respondOk(id, res);
-        });
+        );
         return;
       }
 
-      this.respondError(id, 'UNSUPPORTED_METHOD:' + method);
+      this.respondError(id, 4003, 'Unsupported method \'' + method + '\' on HarmonyOS bridge');
     } catch (err) {
-      this.respondError(id, err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.startsWith('PERMISSION_DENIED:')) {
+        this.respondError(id, 4001, msg.slice('PERMISSION_DENIED:'.length));
+      } else {
+        this.respondError(id, 4004, msg);
+      }
     }
   }
 }

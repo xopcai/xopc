@@ -37,6 +37,13 @@ export const ComputerModelRouteSchema = ModelRouteSchema.extend({
   fallbacks: z.array(ModelRefSchema).max(0, 'Computer Use does not support fallback models').default([]),
 }).strict();
 
+/** Ignore retired `phoneUse` key in existing local agent model records before strict validation. */
+function stripRetiredModelFields(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('phoneUse' in value)) return value;
+  const { phoneUse: _retired, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
 export const ModelIntentSchema = z.enum([
   'fast',
   'reasoning',
@@ -49,23 +56,29 @@ export const ModelIntentSchema = z.enum([
 const ModelIntentRoutesSchema = z.partialRecord(ModelIntentSchema, ModelRouteSchema);
 const ModelIntentOverridesSchema = z.partialRecord(ModelIntentSchema, ModelRouteSchema.nullable());
 
-export const AgentModelsDefaultsSchema = z.object({
-  chat: ModelRouteSchema,
-  background: ModelRouteSchema.optional(),
-  intents: ModelIntentRoutesSchema.default({}),
-  imageUnderstanding: ModelRouteSchema.optional(),
-  computerUse: ComputerModelRouteSchema.optional(),
-  imageGeneration: ImageGenerationRouteSchema.optional(),
-}).strict();
+export const AgentModelsDefaultsSchema = z.preprocess(
+  stripRetiredModelFields,
+  z.object({
+    chat: ModelRouteSchema,
+    background: ModelRouteSchema.optional(),
+    intents: ModelIntentRoutesSchema.default({}),
+    imageUnderstanding: ModelRouteSchema.optional(),
+    computerUse: ComputerModelRouteSchema.optional(),
+    imageGeneration: ImageGenerationRouteSchema.optional(),
+  }).strict(),
+);
 
-export const AgentModelsOverrideSchema = z.object({
-  chat: ModelRouteSchema.optional(),
-  background: ModelRouteSchema.nullable().optional(),
-  intents: ModelIntentOverridesSchema.optional(),
-  imageUnderstanding: ModelRouteSchema.nullable().optional(),
-  computerUse: ComputerModelRouteSchema.nullable().optional(),
-  imageGeneration: ImageGenerationRouteSchema.nullable().optional(),
-}).strict();
+export const AgentModelsOverrideSchema = z.preprocess(
+  stripRetiredModelFields,
+  z.object({
+    chat: ModelRouteSchema.optional(),
+    background: ModelRouteSchema.nullable().optional(),
+    intents: ModelIntentOverridesSchema.optional(),
+    imageUnderstanding: ModelRouteSchema.nullable().optional(),
+    computerUse: ComputerModelRouteSchema.nullable().optional(),
+    imageGeneration: ImageGenerationRouteSchema.nullable().optional(),
+  }).strict(),
+);
 
 export const ToolModeSchema = z.enum(['allow', 'ask', 'deny']);
 export const ToolPolicySchema = z.object({

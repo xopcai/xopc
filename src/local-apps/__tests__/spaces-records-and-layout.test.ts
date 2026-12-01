@@ -4,10 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { loadExtensionStore, saveExtensionStore } from '../../gateway/hono/lib/extension-store.js';
 import { openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { buildLocalAppBundleManifest } from '../bundle-archive.js';
 import { SpacesLayoutStore } from '../layout-store.js';
-import { SpaceRecordsStore, SpaceRecordVersionConflictError } from '../records-store.js';
+import {
+  SpaceRecordQuotaExceededError,
+  SpaceRecordsStore,
+  SpaceRecordVersionConflictError,
+} from '../records-store.js';
+import { LocalAppStore } from '../store.js';
 
 describe('Spaces records, layout, and bundle archive', () => {
   let tempDir: string;
@@ -193,5 +199,49 @@ describe('Spaces records, layout, and bundle archive', () => {
     expect(bundle.etag).toMatch(/^"sha256:[a-f0-9]{32}"$/);
     const htmlHash = createHash('sha256').update('<!doctype html><h1>Hi</h1>').digest('hex');
     expect(bundle.files.find((f) => f.path === 'ui/index.html')?.sha256).toBe(htmlHash);
+  });
+
+  it('paginates records with offset/total/hasMore/nextOffset and enforces per-app count and byte quotas', async () => {
+    const store = new SpaceRecordsStore({ maxRecordsPerApp: 3, maxTotalBytesPerApp: 256 });
+    const extId = 'local-quota-app';
+
+    store.upsert(extId, 'items', { recordId: 'r1', data: { n: 1 } }, 'user');
+    store.upsert(extId, 'items', { recordId: 'r2', data: { n: 2 } }, 'user');
+    store.upsert(extId, 'items', { recordId: 'r3', data: { n: 3 } }, 'user');
+
+    const p1 = store.list(extId, 'items', { limit: 2, offset: 0 });
+    expect(p1.records).toHaveLength(2);
+    expect(p1.total).toBe(3);
+    expect(p1.hasMore).toBe(true);
+    expect(p1.nextOffset).toBe(2);
+
+    const p2 = store.list(extId, 'items', { limit: 2, offset: 2 });
+    expect(p2.records).toHaveLength(1);
+    expect(p2.total).toBe(3);
+    expect(p2.hasMore).toBe(false);
+    expect(p2.nextOffset).toBeNull();
+
+    // 4th active record exceeds maxRecordsPerApp = 3
+    expect(() => store.upsert(extId, 'items', { recordId: 'r4', data: { n: 4 } }, 'user'))
+      .toThrow(SpaceRecordQuotaExceededError);
+
+    // Updating an existing record in-place is allowed while within byte quota
+    expect(store.upsert(extId, 'items', { recordId: 'r1', data: { n: 10 } }, 'user').record.version).toBe(2);
+
+    // Oversized payload exceeding total byte quota is rejected
+    expect(() => store.upsert(extId, 'items', { recordId: 'r1', data: { blob: 'x'.repeat(300) } }, 'user'))
+      .toThrow(SpaceRecordQuotaExceededError);
+
+    // Deleting a record frees up an active count slot
+    store.delete(extId, 'items', 'r3', 'user');
+    expect(store.upsert(extId, 'items', { recordId: 'r4', data: { n: 4 } }, 'user').record.recordId).toBe('r4');
+
+    // Deleting the app with deleteRecords=true wipes both records and extension-ui KV storage
+    await saveExtensionStore(extId, { filter: 'active' });
+    expect(await loadExtensionStore(extId)).toEqual({ filter: 'active' });
+    const appStore = new LocalAppStore();
+    appStore.deleteApp('app-quota', extId, { deleteRecords: true });
+    expect(store.list(extId, 'items', { includeDeleted: true }).records).toHaveLength(0);
+    expect(await loadExtensionStore(extId)).toEqual({});
   });
 });

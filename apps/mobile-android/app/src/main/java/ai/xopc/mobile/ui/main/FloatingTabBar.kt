@@ -4,9 +4,11 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +76,7 @@ internal fun FloatingTabBar(
   notesPendingRecording: Boolean,
   tabs: List<MobileTab> = MobileTab.coreTabs,
   spaceLabels: Map<String, String> = emptyMap(),
+  onLongPressTab: ((MobileTab) -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -147,6 +150,12 @@ internal fun FloatingTabBar(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectTab(MobileTab.Ada)
               },
+              onLongClick = onLongPressTab?.let { handler ->
+                {
+                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  handler(MobileTab.Ada)
+                }
+              },
               modifier = Modifier.weight(1f),
             ) { selected ->
               PersonalAgentAvatar(
@@ -173,6 +182,12 @@ internal fun FloatingTabBar(
               onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectTab(MobileTab.Conversations)
+              },
+              onLongClick = onLongPressTab?.let { handler ->
+                {
+                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  handler(MobileTab.Conversations)
+                }
               },
               modifier = Modifier.weight(1f),
             ) { selected ->
@@ -201,6 +216,12 @@ internal fun FloatingTabBar(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectTab(MobileTab.Workbench)
               },
+              onLongClick = onLongPressTab?.let { handler ->
+                {
+                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  handler(MobileTab.Workbench)
+                }
+              },
               modifier = Modifier.weight(1f),
             ) { selected ->
               Icon(
@@ -227,6 +248,12 @@ internal fun FloatingTabBar(
               onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectTab(MobileTab.Notes)
+              },
+              onLongClick = onLongPressTab?.let { handler ->
+                {
+                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  handler(MobileTab.Notes)
+                }
               },
               modifier = Modifier.weight(1f),
             ) { selected ->
@@ -255,6 +282,12 @@ internal fun FloatingTabBar(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectTab(MobileTab.Library)
               },
+              onLongClick = onLongPressTab?.let { handler ->
+                {
+                  haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                  handler(MobileTab.Library)
+                }
+              },
               modifier = Modifier.weight(1f),
             ) { selected ->
               Icon(
@@ -265,31 +298,49 @@ internal fun FloatingTabBar(
               )
             }
 
-            is MobileTab.PinnedSpace -> FloatingTabSlot(
-              label = spaceLabels[tab.spaceId] ?: tab.spaceId,
-              isSelected = selectedTab == tab,
-              tag = "floating-tab-space-${tab.spaceId}",
-              badgeCount = 0,
-              badgeFill = scheme.primary,
-              badgeTextColor = scheme.onPrimary,
-              badgeTag = null,
-              badgeContentDescription = null,
-              showDot = false,
-              dotColor = scheme.primary,
-              dotTag = null,
-              dotDescription = null,
-              onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onSelectTab(tab)
-              },
-              modifier = Modifier.weight(1f),
-            ) { selected ->
-              Icon(
-                painter = painterResource(R.drawable.action_capabilities),
-                contentDescription = null,
-                tint = if (selected) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-              )
+            is MobileTab.PinnedSpace -> {
+              val spaceTitle = spaceLabels[tab.spaceId] ?: tab.spaceId
+              val (badgeBg, badgeFg) = BottomTabLayoutEditor.spaceBadgeColors(tab.spaceId, scheme)
+              FloatingTabSlot(
+                label = spaceTitle,
+                isSelected = selectedTab == tab,
+                tag = "floating-tab-space-${tab.spaceId}",
+                badgeCount = 0,
+                badgeFill = scheme.primary,
+                badgeTextColor = scheme.onPrimary,
+                badgeTag = null,
+                badgeContentDescription = null,
+                showDot = false,
+                dotColor = scheme.primary,
+                dotTag = null,
+                dotDescription = null,
+                onClick = {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onSelectTab(tab)
+                },
+                onLongClick = onLongPressTab?.let { handler ->
+                  {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    handler(tab)
+                  }
+                },
+                modifier = Modifier.weight(1f),
+              ) { selected ->
+                Box(
+                  modifier = Modifier
+                    .size(19.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) scheme.primary else badgeBg),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text = spaceTitle.take(1).ifBlank { "A" },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) scheme.onPrimary else badgeFg,
+                  )
+                }
+              }
             }
           }
         }
@@ -298,6 +349,7 @@ internal fun FloatingTabBar(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FloatingTabSlot(
   label: String,
@@ -313,6 +365,7 @@ private fun FloatingTabSlot(
   dotTag: String?,
   dotDescription: String?,
   onClick: () -> Unit,
+  onLongClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   icon: @Composable (selected: Boolean) -> Unit,
 ) {
@@ -326,11 +379,12 @@ private fun FloatingTabSlot(
       .heightIn(min = 44.dp)
       .clip(CircleShape)
       .background(capsuleColor)
-      .clickable(
+      .combinedClickable(
         interactionSource = interaction,
         indication = null,
         role = Role.Tab,
         onClick = onClick,
+        onLongClick = onLongClick,
       )
       .semantics {
         selected = isSelected

@@ -11,6 +11,7 @@ import {
 import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
 import {
   readCollectionsFromWorkspace,
+  SpaceRecordQuotaExceededError,
   SpaceRecordVersionConflictError,
 } from '../../../local-apps/records-store.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -103,6 +104,9 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       }
       return c.json(result);
     } catch (error) {
+      if (error instanceof SpaceRecordQuotaExceededError) {
+        return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
+      }
       return capabilityHttpError(c, error);
     }
   });
@@ -113,13 +117,16 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       if (!target) return c.json({ error: 'Space not found' }, 404);
       const sinceRaw = c.req.query('sinceMs');
       const limitRaw = c.req.query('limit');
+      const offsetRaw = c.req.query('offset');
       const includeDeleted = c.req.query('includeDeleted') === '1' || c.req.query('includeDeleted') === 'true';
       const sinceMs = sinceRaw !== undefined ? Number(sinceRaw) : undefined;
       const limit = limitRaw !== undefined ? Number(limitRaw) : undefined;
+      const offset = offsetRaw !== undefined ? Number(offsetRaw) : undefined;
       const response = deps.service.localApps.records.list(target.extensionId, c.req.param('collection'), {
         sinceMs: Number.isFinite(sinceMs) ? sinceMs : undefined,
         includeDeleted,
         limit: Number.isFinite(limit) ? limit : undefined,
+        offset: Number.isFinite(offset) ? offset : undefined,
       });
       return c.json(response);
     } catch (error) {
@@ -157,6 +164,9 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
     } catch (error) {
       if (error instanceof SpaceRecordVersionConflictError) {
         return c.json({ error: error.message, code: 'VERSION_CONFLICT', serverRecord: error.serverRecord }, 409);
+      }
+      if (error instanceof SpaceRecordQuotaExceededError) {
+        return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
       }
       return capabilityHttpError(c, error);
     }
@@ -196,6 +206,9 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       if (error instanceof SpaceRecordVersionConflictError) {
         return c.json({ error: error.message, code: 'VERSION_CONFLICT', serverRecord: error.serverRecord }, 409);
       }
+      if (error instanceof SpaceRecordQuotaExceededError) {
+        return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
+      }
       return capabilityHttpError(c, error);
     }
   });
@@ -229,6 +242,9 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
     } catch (error) {
       if (error instanceof SpaceRecordVersionConflictError) {
         return c.json({ error: error.message, code: 'VERSION_CONFLICT', serverRecord: error.serverRecord }, 409);
+      }
+      if (error instanceof SpaceRecordQuotaExceededError) {
+        return c.json({ error: error.message, code: 'QUOTA_EXCEEDED' }, 413);
       }
       return capabilityHttpError(c, error);
     }
