@@ -19,6 +19,26 @@ import {
   XopcStoreAppItem,
 } from '../common/spacesModels';
 
+export interface XopcSpaceUiGrant {
+  granted: boolean;
+  extensionId: string;
+  manifestDigest?: string;
+  grantRevision?: string;
+  permissions: string[];
+}
+
+interface RawUiGrantResponse {
+  grant?: RawUiGrantBody;
+}
+
+interface RawUiGrantBody {
+  granted?: boolean;
+  extensionId?: string;
+  manifestDigest?: string;
+  grantRevision?: string;
+  permissions?: string[];
+}
+
 export interface XopcSpacesLayoutPatch {
   desktopPins?: string[];
   mobilePins?: XopcSpaceMobilePinEntry[];
@@ -407,6 +427,41 @@ export class XopcSpacesRepository {
       runId: raw.runId,
       accepted: raw.accepted !== false,
     };
+  }
+
+  async fetchUiGrant(extensionId: string): Promise<XopcSpaceUiGrant> {
+    const path = '/api/extensions/' + encodeURIComponent(extensionId) + '/ui-grant';
+    const raw = JSON.parse(await gatewaySession.request(path)) as RawUiGrantResponse;
+    const grant = raw.grant;
+    return {
+      granted: grant?.granted === true,
+      extensionId: grant?.extensionId ?? extensionId,
+      manifestDigest: grant?.manifestDigest,
+      grantRevision: grant?.grantRevision,
+      permissions: Array.isArray(grant?.permissions) ? grant!.permissions.slice() : [],
+    };
+  }
+
+  async listCapabilitiesRaw(extensionId: string, manifestDigest: string, grantRevision: string): Promise<string> {
+    const path = '/api/local-app-capabilities/' + encodeURIComponent(extensionId)
+      + '?manifestDigest=' + encodeURIComponent(manifestDigest)
+      + '&grantRevision=' + encodeURIComponent(grantRevision);
+    return await gatewaySession.request(path);
+  }
+
+  async invokeCapabilityRaw(
+    extensionId: string,
+    capabilityId: string,
+    manifestDigest: string,
+    grantRevision: string,
+    callJson: string,
+  ): Promise<string> {
+    const path = '/api/local-app-capabilities/' + encodeURIComponent(extensionId)
+      + '/' + encodeURIComponent(capabilityId) + '/invocations';
+    const body = '{"manifestDigest":' + JSON.stringify(manifestDigest)
+      + ',"grantRevision":' + JSON.stringify(grantRevision)
+      + ',"call":' + callJson + '}';
+    return await gatewaySession.request(path, 'POST', body);
   }
 }
 

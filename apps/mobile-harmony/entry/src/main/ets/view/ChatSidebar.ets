@@ -30,6 +30,7 @@ export struct XopcChatSidebar {
   @Event onSelectRelocatedTab: (tab: XopcReplaceableMobileTab) => void = (_tab: XopcReplaceableMobileTab): void => {};
   @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
   @Event onOpenSpacesHub: () => void = (): void => {};
+  @Event onManageBottomTabs: () => void = (): void => {};
 
   private go(page: string, itemId: string = ''): void {
     this.onNavigate({ page, itemId });
@@ -117,7 +118,23 @@ export struct XopcChatSidebar {
             }.width('100%').padding({ bottom: 4 })
           }
           if (this.relocatedCoreTabs.length > 0) {
-            ListItem() { this.textSectionHeader('快捷入口') }
+            ListItem() {
+              Row() {
+                Text('快捷入口')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.secondary)
+                  .layoutWeight(1)
+                Text('编辑底栏')
+                  .id('chat-sidebar-manage-bottom-tabs')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.colors.accent)
+                  .onClick((): void => { this.onManageBottomTabs(); })
+              }
+              .width('100%')
+              .padding({ left: 10, right: 10, top: 14, bottom: 4 })
+            }
             ForEach(this.relocatedCoreTabs, (entry: XopcRelocatedTabEntry): void => {
               ListItem() {
                 Button({ type: ButtonType.Normal }) {

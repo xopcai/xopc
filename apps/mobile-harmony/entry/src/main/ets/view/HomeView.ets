@@ -1,3 +1,10 @@
+import {
+  installedSpaceExtensionIds,
+  MAX_MOBILE_PINNED_SPACES,
+  pinSpaceToLayout,
+  unpinSpaceFromLayout,
+  XopcBottomTabEditorRequest,
+} from '../common/bottomTabLayoutEditor';
 import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
 import {
   XOPC_MOTION_STANDARD_MS,
@@ -28,6 +35,7 @@ import {
 import { spacesRepository } from '../repository/spacesRepository';
 import { XopcSpaceContainerView } from './SpaceContainerView';
 import { XopcSpacesHubView } from './SpacesHubView';
+import { XopcBottomTabEditorSheet } from './BottomTabEditorSheet';
 import { XopcCapabilitiesView } from './CapabilitiesView';
 import { XopcCapabilityPanelView } from './CapabilityPanelView';
 import { XopcPersonalAgentRecord, XopcPersonalReadTarget } from '../model/personalAgent';
@@ -68,6 +76,19 @@ import { XopcIncomingShare } from '../model/share';
 import { XopcChatRepository } from '../repository/chatRepository';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { appSettings } from '../service/settings';
+import {
+  MobileAppAppearanceResult,
+  MobileAppReminderResult,
+  MobileAppScanResult,
+  MobileAppUIStateSnapshot,
+  registerMobileAppToolHooks,
+} from '../service/mobileAppToolBridge';
+import {
+  nativeClipboardWrite,
+  nativeScanDocument,
+  nativeScheduleReminder,
+  nativeShareContent,
+} from '../service/mobileAppNativeActions';
 import { XopcHttpError } from '../service/transport';
 import { XopcPersonalAgentViewModel } from '../viewmodel/personalAgentViewModel';
 import { userErrorMessage } from '../common/userError';
@@ -138,6 +159,8 @@ export struct XopcHomeView {
   @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = [];
   @Local activeScheduledSpaceIds: string[] = [];
   @Local spaceLabels: Record<string, string> = {};
+  @Local tabEditorRequest: XopcBottomTabEditorRequest | null = null;
+  private tabEditorTokenCounter: number = 1;
   @Local tabTopEntries: Map<XopcMobileTab, number> = new Map<XopcMobileTab, number>();
   private nextStackEntryId: number = 0;
   @Local adaScrollRevision: number = 0;
@@ -365,7 +388,7 @@ export struct XopcHomeView {
   }
 
   private recomputeSpacesLayout(): void {
-    const installedIds = this.spaces.map((item: XopcSpaceSummary): string => item.extensionId);
+    const installedIds = installedSpaceExtensionIds(this.spaces);
     const resolved = resolveMobileTabLayout(this.spacesLayout, installedIds);
     this.visibleBottomTabs = resolved.visibleBottomTabs;
     this.relocatedCoreTabs = resolved.relocatedCoreTabs;
@@ -383,6 +406,56 @@ export struct XopcHomeView {
     if (this.tabNav.selectedTab !== this.selectedTab) {
       this.selectedTab = this.tabNav.selectedTab;
     }
+  }
+
+  private openBottomTabEditor(initialSelectedTab?: XopcMobileTab, pendingExtensionId?: string): void {
+    this.tabEditorTokenCounter++;
+    this.tabEditorRequest = {
+      token: this.tabEditorTokenCounter,
+      initialSelectedTab,
+      pendingExtensionId,
+    };
+  }
+
+  private async applySpacesLayout(nextLayout: XopcSpacesLayout): Promise<void> {
+    const previous = this.spacesLayout;
+    this.spacesLayout = nextLayout;
+    this.recomputeSpacesLayout();
+    try {
+      const synced = await spacesRepository.patchLayout({
+        mobilePins: nextLayout.mobilePins,
+        replacedMobileTabs: nextLayout.replacedMobileTabs,
+      });
+      if (this.disposed) return;
+      this.spacesLayout = synced;
+      this.recomputeSpacesLayout();
+    } catch (err) {
+      if (!this.disposed) {
+        this.spacesLayout = previous;
+        this.recomputeSpacesLayout();
+      }
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+  }
+
+  private toggleSpaceBottomPin(space: XopcSpaceSummary): void {
+    const isPinned = this.spacesLayout.mobilePins.some(
+      (entry): boolean => entry.extensionId === space.extensionId,
+    );
+    if (isPinned) {
+      void this.applySpacesLayout(unpinSpaceFromLayout(this.spacesLayout, space.extensionId)).catch((): void => {});
+      return;
+    }
+    const installedIds = new Set<string>(installedSpaceExtensionIds(this.spaces));
+    let activeCount = 0;
+    for (const pin of this.spacesLayout.mobilePins) {
+      if (installedIds.has(pin.extensionId)) activeCount++;
+    }
+    if (activeCount >= MAX_MOBILE_PINNED_SPACES) {
+      this.openBottomTabEditor(undefined, space.extensionId);
+      return;
+    }
+    void this.applySpacesLayout(pinSpaceToLayout(this.spacesLayout, space.extensionId)).catch((): void => {});
   }
 
   private async refreshSpaces(): Promise<void> {
@@ -440,6 +513,68 @@ export struct XopcHomeView {
     this.attachPinnedSpaceStackInterception();
     pushNotifications.restore();
     const captureContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    registerMobileAppToolHooks({
+      readUIState: (): MobileAppUIStateSnapshot => ({
+        activeTab: this.selectedTab,
+        visibleTabs: this.visibleTabs.slice(),
+        appearance: appSettings.theme,
+        colorPreset: appSettings.colorScheme,
+        language: appSettings.effectiveLanguage(),
+      }),
+      openUI: (target: string, tab: string, spaceId: string): boolean => {
+        this.closeSidebar();
+        if (target === 'bottom_tab_editor' || target === 'spaces_hub') {
+          this.openSidebarRoute({ page: 'spaces-hub', itemId: '' });
+          return true;
+        }
+        if (target === 'settings') {
+          this.openSidebarRoute({ page: 'settings', itemId: '' });
+          return true;
+        }
+        if (target === 'search') {
+          this.openSidebarRoute({ page: 'sessions-search', itemId: '' });
+          return true;
+        }
+        if (target === 'space' && spaceId.trim().length > 0) {
+          const found = this.spaces.find(
+            (s: XopcSpaceSummary): boolean => s.extensionId === spaceId || s.id === spaceId,
+          );
+          if (found) {
+            this.openSpace(found);
+          } else {
+            const res = this.tabNav.openSpace(spaceId);
+            this.selectedTab = this.tabNav.selectedTab;
+            if (res.operation === 'push') {
+              this.placeDestination(this.libraryStack, { page: 'space-detail', itemId: spaceId });
+            }
+          }
+          return true;
+        }
+        if (target === 'tab' && ['ada', 'conversations', 'workbench', 'notes', 'library'].includes(tab)) {
+          this.selectTab(tab as XopcMobileTab);
+          return true;
+        }
+        return false;
+      },
+      setAppearance: async (appearance: string, colorPreset: string): Promise<MobileAppAppearanceResult> => {
+        const nextTheme = appearance || appSettings.theme;
+        const nextScheme = colorPreset || appSettings.colorScheme;
+        await appSettings.update(captureContext, appSettings.language, nextTheme, nextScheme);
+        return { appearance: appSettings.theme, colorPreset: appSettings.colorScheme };
+      },
+      clipboardWrite: async (text: string): Promise<void> => {
+        await nativeClipboardWrite(text);
+      },
+      shareContent: async (text: string, title: string): Promise<void> => {
+        await nativeShareContent(captureContext, text, title);
+      },
+      scheduleReminder: async (title: string, body: string, afterSeconds: number): Promise<MobileAppReminderResult> => {
+        return nativeScheduleReminder(captureContext, title, body, afterSeconds);
+      },
+      scanDocument: async (mode: string): Promise<MobileAppScanResult> => {
+        return nativeScanDocument(captureContext, mode);
+      },
+    });
     void this.capture.restore(captureContext).catch((caught: Error): void => {
       xopcToast(this.getUIContext(), userErrorMessage(caught.message, 'save'));
     });
@@ -482,6 +617,7 @@ export struct XopcHomeView {
   }
 
   aboutToDisappear(): void {
+    registerMobileAppToolHooks(undefined);
     chatDraftIntake.clear();
     this.disposed = true;
     this.stopSessionUnreadListener?.();
@@ -1107,9 +1243,10 @@ export struct XopcHomeView {
           onBack: (): void => { this.popActiveStack(); },
           onRefresh: (): void => { void this.refreshSpaces(); },
           onOpenSpace: (space: XopcSpaceSummary): void => { this.openSpace(space); },
-          onLayoutUpdated: (updated: XopcSpacesLayout): void => {
-            this.spacesLayout = updated;
-            this.recomputeSpacesLayout();
+          onCreateViaChat: (prompt: string): void => { void this.openOrdinaryChat('', prompt, false); },
+          onApplyLayout: (nextLayout: XopcSpacesLayout): Promise<void> => this.applySpacesLayout(nextLayout),
+          onOpenTabEditor: (req: XopcBottomTabEditorRequest): void => {
+            this.openBottomTabEditor(req.initialSelectedTab, req.pendingExtensionId);
           },
         })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
@@ -1120,8 +1257,23 @@ export struct XopcHomeView {
             space: this.findSpaceById((param as XopcMobileRoute).itemId)!,
             isPinnedTabRoot: false,
             bottomChromeInset: 0,
+            isPinnedToBottomBar: this.spacesLayout.mobilePins.some(
+              (entry): boolean => entry.extensionId === this.findSpaceById((param as XopcMobileRoute).itemId)!.extensionId,
+            ),
+            canPinToBottomBar: this.findSpaceById((param as XopcMobileRoute).itemId)!.status === 'installed',
             onBack: (): void => { this.popActiveStack(); },
             onOpenHub: (): void => { this.navigate({ page: 'spaces-hub', itemId: '' }); },
+            onToggleBottomPin: (): void => {
+              const target = this.findSpaceById((param as XopcMobileRoute).itemId);
+              if (target) this.toggleSpaceBottomPin(target);
+            },
+            onEditBottomTabs: (): void => {
+              const target = this.findSpaceById((param as XopcMobileRoute).itemId);
+              const pinned = target !== undefined && this.spacesLayout.mobilePins.some(
+                (entry): boolean => entry.extensionId === target.extensionId,
+              );
+              this.openBottomTabEditor(pinned && target ? ('space:' + target.extensionId) as XopcMobileTab : undefined);
+            },
           })
         } else {
           Column() {
@@ -1465,8 +1617,17 @@ export struct XopcHomeView {
           space: this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab))!,
           isPinnedTabRoot: true,
           bottomChromeInset: 0,
+          isPinnedToBottomBar: true,
+          canPinToBottomBar: true,
           onOpenSidebar: (): void => { this.openSidebar(); },
           onOpenHub: (): void => { this.navigate({ page: 'spaces-hub', itemId: '' }); },
+          onToggleBottomPin: (): void => {
+            const target = this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab));
+            if (target) this.toggleSpaceBottomPin(target);
+          },
+          onEditBottomTabs: (): void => {
+            this.openBottomTabEditor(this.selectedTab);
+          },
         })
       } else {
         Column().width('100%').height('100%').backgroundColor(this.colors.surface)
@@ -1522,6 +1683,9 @@ export struct XopcHomeView {
             visibleTabs: this.visibleBottomTabs,
             spaceLabels: this.spaceLabels,
             onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
+            onLongPressTab: (tab: XopcMobileTab): void => {
+              this.openBottomTabEditor(tab === 'ada' ? undefined : tab);
+            },
           })
         }
       }.width('100%').height('100%').backgroundColor(this.colors.surface)
@@ -1553,9 +1717,25 @@ export struct XopcHomeView {
             },
             onOpenSpace: (space: XopcSpaceSummary): void => { this.openSpace(space); },
             onOpenSpacesHub: (): void => { this.openSidebarRoute({ page: 'spaces-hub', itemId: '' }); },
+            onManageBottomTabs: (): void => {
+              this.closeSidebar();
+              this.openBottomTabEditor();
+            },
           })
         }.width('100%').height(LayoutPolicy.matchParent).zIndex(45)
           .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+      }
+
+      if (this.tabEditorRequest) {
+        XopcBottomTabEditorSheet({
+          spaces: this.spaces,
+          spacesLayout: this.spacesLayout,
+          personalName: this.personalAgent.record?.displayName ?? 'Ada',
+          request: this.tabEditorRequest,
+          onClose: (): void => { this.tabEditorRequest = null; },
+          onApplyLayout: (nextLayout: XopcSpacesLayout): Promise<void> => this.applySpacesLayout(nextLayout),
+        })
+          .zIndex(60)
       }
 
       if (this.recordingAvailable && (!this.recordingDocked || !this.recordingPanel.small) &&

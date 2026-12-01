@@ -15,3 +15,8 @@ export async function saveExtensionStore(namespace: string, data: Record<string,
   validateNamespace(namespace);
   state.set(namespace, data);
 }
+
+export async function deleteExtensionStore(namespace: string): Promise<boolean> {
+  validateNamespace(namespace);
+  return state.delete(namespace);
+}

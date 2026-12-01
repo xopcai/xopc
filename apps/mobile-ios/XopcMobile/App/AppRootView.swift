@@ -18,6 +18,7 @@ struct AppRootView: View {
     @State private var personalWorking = false
     @State private var hasPendingRecording = false
     @State private var settingsPresented = false
+    @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @State private var composerFocused = false
     @State private var keyboardVisible = false
@@ -92,6 +93,19 @@ struct AppRootView: View {
             )
             .mobileSheetPreset(.large)
         }
+        .sheet(item: $tabEditorRequest) { request in
+            BottomTabEditorSheet(
+                configuration: appState.gatewayConfiguration,
+                spaces: appState.spaces,
+                layout: appState.spacesLayout,
+                personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
+                initialSelectedTab: request.initialSelectedTab,
+                pendingExtensionID: request.pendingExtensionID,
+                onApplyLayout: { nextLayout in
+                    try await appState.applySpacesLayout(nextLayout)
+                }
+            )
+        }
         .sheet(item: Binding(get: {
             if case .route("tasks", _) = messageLinks.destination {
                 return nil
@@ -120,6 +134,7 @@ struct AppRootView: View {
             Button("关闭", role: .cancel) { messageLinks.errorMessage = nil }
         } message: { Text(messageLinks.errorMessage ?? "") }
         // State initializers also run for discarded view values; refresh only the mounted view.
+        .onAppear { registerMobileAppToolBridge() }
         .task { await appState.refreshGatewayOnForeground() }
         .task(id: appState.activeGatewayProfileID) {
             await push.restore(appState.gatewayConfiguration)
@@ -195,6 +210,7 @@ struct AppRootView: View {
 
     private var fullScreenOverlayActive: Bool {
         settingsPresented
+            || tabEditorRequest != nil
             || messageLinks.destination != nil
             || music.expanded
             || (realtimeVoiceCall.phase != .idle && realtimeVoiceCall.expanded)
@@ -245,7 +261,14 @@ struct AppRootView: View {
                                 tabBarInset: showBottomTabBar ? 76 + tabBarBottomPadding : 0,
                                 onOpenSidebar: { setSidebar(true) },
                                 onBack: nil,
-                                onOpenHub: { appState.push(.spacesHub, in: spaceTab) }
+                                onOpenHub: { appState.push(.spacesHub, in: spaceTab) },
+                                isPinnedToBottomBar: true,
+                                onToggleBottomPin: {
+                                    toggleSpaceBottomPin(space)
+                                },
+                                onEditBottomTabs: {
+                                    tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: spaceTab)
+                                }
                             )
                         }
                     }
@@ -275,6 +298,9 @@ struct AppRootView: View {
                             bottomPadding: tabBarBottomPadding,
                             onSelect: { tab in
                                 appState.switchTab(tab)
+                            },
+                            onLongPressTab: { tab in
+                                tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: tab == .ada ? nil : tab)
                             }
                         )
                     }
@@ -673,13 +699,16 @@ struct AppRootView: View {
                 onCreateViaChat: { prompt in
                     appState.startCapabilityChat(agentId: defaultAgentID, prompt: prompt, agentSetupLanguage: nil)
                 },
-                onUpdateLayout: { nextLayout in
-                    appState.spacesLayout = nextLayout
-                    appState.saveCachedSpaces()
+                onApplyLayout: { nextLayout in
+                    try await appState.applySpacesLayout(nextLayout)
+                },
+                onOpenTabEditor: { request in
+                    tabEditorRequest = request
                 }
             )
         case let .spaceDetail(extensionID):
             if let space = appState.space(forExtensionID: extensionID) {
+                let isPinned = appState.spacesLayout.mobilePins.contains { $0.extensionId == space.extensionId }
                 SpaceContainerView(
                     space: space,
                     configuration: configuration,
@@ -687,7 +716,16 @@ struct AppRootView: View {
                     tabBarInset: 0,
                     onOpenSidebar: nil,
                     onBack: { appState.pop(in: tab) },
-                    onOpenHub: { appState.push(.spacesHub, in: tab) }
+                    onOpenHub: { appState.push(.spacesHub, in: tab) },
+                    isPinnedToBottomBar: isPinned,
+                    onToggleBottomPin: space.enabled && space.installationState == "installed"
+                        ? { toggleSpaceBottomPin(space) }
+                        : nil,
+                    onEditBottomTabs: {
+                        tabEditorRequest = BottomTabEditorRequest(
+                            initialSelectedTab: isPinned ? .pinnedSpace(space.extensionId) : nil
+                        )
+                    }
                 )
             } else {
                 Text("未找到该空间")
@@ -842,8 +880,98 @@ struct AppRootView: View {
                 leaveLinkedProject()
                 setSidebar(false)
                 appState.openSpace(extensionID: space.extensionId)
+            },
+            onManageBottomTabs: {
+                leaveLinkedProject()
+                setSidebar(false)
+                tabEditorRequest = BottomTabEditorRequest()
             }
         )
+    }
+
+    private func registerMobileAppToolBridge() {
+        MobileAppToolBridge.shared.register(.init(
+            readUIState: {
+                MobileAppUIStateSnapshot(
+                    activeTab: Self.wireTabName(appState.selectedTab),
+                    visibleTabs: appState.visibleBottomTabs.map(Self.wireTabName),
+                    appearance: appearance,
+                    colorPreset: colorPreset,
+                    language: language
+                )
+            },
+            openUI: { target, tab, spaceId in
+                setSidebar(false)
+                switch target {
+                case "bottom_tab_editor":
+                    tabEditorRequest = BottomTabEditorRequest()
+                    return true
+                case "spaces_hub":
+                    appState.openSidebarDestination(.spacesHub)
+                    return true
+                case "settings":
+                    appState.openSidebarDestination(.settings)
+                    return true
+                case "search":
+                    appState.openSidebarDestination(.conversationSearch)
+                    return true
+                case "space":
+                    guard let spaceId, !spaceId.isEmpty else { return false }
+                    appState.openSpace(extensionID: spaceId)
+                    return true
+                case "tab":
+                    guard let tab, let resolved = Self.mobileTab(fromWireName: tab) else { return false }
+                    appState.switchTab(resolved)
+                    return true
+                default:
+                    return false
+                }
+            },
+            setAppearance: { nextAppearance, nextPreset in
+                if let nextAppearance { appearance = nextAppearance }
+                if let nextPreset { colorPreset = nextPreset }
+                return (appearance, colorPreset)
+            }
+        ))
+    }
+
+    private static func wireTabName(_ tab: MobileTab) -> String {
+        switch tab {
+        case .ada: "ada"
+        case .conversations: "conversations"
+        case .workbench: "workbench"
+        case .notes: "notes"
+        case .library: "library"
+        case let .pinnedSpace(spaceID): "space:\(spaceID)"
+        }
+    }
+
+    private static func mobileTab(fromWireName name: String) -> MobileTab? {
+        switch name {
+        case "ada": .ada
+        case "conversations": .conversations
+        case "workbench": .workbench
+        case "notes": .notes
+        case "library": .library
+        default: nil
+        }
+    }
+
+    private func toggleSpaceBottomPin(_ space: SpaceSummary) {
+        let isPinned = appState.spacesLayout.mobilePins.contains { $0.extensionId == space.extensionId }
+        if isPinned {
+            let next = BottomTabLayoutEditor.unpinSpace(layout: appState.spacesLayout, extensionID: space.extensionId)
+            Task { try? await appState.applySpacesLayout(next) }
+            return
+        }
+        let installedIDs = BottomTabLayoutEditor.installedExtensionIDs(from: appState.spaces)
+        let activePinnedCount = appState.spacesLayout.mobilePins.filter { installedIDs.contains($0.extensionId) }.count
+        if activePinnedCount >= BottomTabLayoutEditor.maxPinnedSpaces {
+            tabEditorRequest = BottomTabEditorRequest(pendingExtensionID: space.extensionId)
+            return
+        }
+        let next = BottomTabLayoutEditor.pinSpace(layout: appState.spacesLayout, extensionID: space.extensionId)
+        Task { try? await appState.applySpacesLayout(next) }
     }
 
     private func handleConversationDeleted(_ id: String) {

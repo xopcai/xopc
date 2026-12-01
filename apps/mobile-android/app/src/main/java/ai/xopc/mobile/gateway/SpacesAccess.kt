@@ -228,6 +228,47 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     )
   }
 
+  suspend fun fetchUiGrant(profile: GatewayProfile, extensionId: String): SpaceUiGrant = scoped(profile) {
+    val root = JSONObject(gateway.request("/api/extensions/${encode(extensionId)}/ui-grant"))
+    val grant = root.optJSONObject("grant") ?: JSONObject()
+    val permsArr = grant.optJSONArray("permissions") ?: JSONArray()
+    SpaceUiGrant(
+      granted = grant.optBoolean("granted", false),
+      extensionId = grant.optString("extensionId", extensionId),
+      manifestDigest = grant.optString("manifestDigest").takeIf { it.isNotEmpty() },
+      grantRevision = grant.optString("grantRevision").takeIf { it.isNotEmpty() },
+      permissions = List(permsArr.length()) { permsArr.getString(it) },
+    )
+  }
+
+  suspend fun fetchCapabilities(
+    profile: GatewayProfile,
+    extensionId: String,
+    manifestDigest: String,
+    grantRevision: String,
+  ): JSONArray = scoped(profile) {
+    val path = "/api/local-app-capabilities/${encode(extensionId)}" +
+      "?manifestDigest=${encode(manifestDigest)}&grantRevision=${encode(grantRevision)}"
+    val root = JSONObject(gateway.request(path))
+    root.optJSONArray("capabilities") ?: JSONArray()
+  }
+
+  suspend fun invokeCapability(
+    profile: GatewayProfile,
+    extensionId: String,
+    capabilityId: String,
+    manifestDigest: String,
+    grantRevision: String,
+    call: JSONObject,
+  ): JSONObject = scoped(profile) {
+    val body = JSONObject()
+      .put("manifestDigest", manifestDigest)
+      .put("grantRevision", grantRevision)
+      .put("call", call)
+    val path = "/api/local-app-capabilities/${encode(extensionId)}/${encode(capabilityId)}/invocations"
+    JSONObject(gateway.request(path, "POST", body.toString()))
+  }
+
   private suspend fun <T> scoped(profile: GatewayProfile, block: () -> T): T =
     runInterruptible(Dispatchers.IO) {
       synchronized(gateway) {

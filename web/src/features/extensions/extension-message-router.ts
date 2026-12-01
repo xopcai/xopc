@@ -72,6 +72,18 @@ export class ExtensionMessageRouter {
   private handlers = new Map<string, MethodHandler>();
   private extensionPermissions = new Map<string, Set<string>>();
   private releaseBindings = new Map<string, { digest: string; grantRevision?: string; previewSessionId?: string; localApp: boolean; baseUrl: string; namespace: string | undefined }>();
+  /** Ephemeral in-memory records per previewSessionId so App Studio previews support full CRUD without touching production SQLite. */
+  private previewRecords = new Map<string, Map<string, Map<string, {
+    extensionId: string;
+    collection: string;
+    recordId: string;
+    data: Record<string, unknown>;
+    version: number;
+    updatedAtMs: number;
+    updatedBy: 'user';
+    deletedAtMs: number | null;
+  }>>>();
+  private previewMutations = new Map<string, Map<string, { collection: string; recordId: string }>>();
   private requestBudgets = new Map<string, { start: number; count: number; pending: number }>();
   private delegationControllers = new Map<string, AbortController>();
   private runSubscriptions = new Map<string, Map<string, AbortController>>();
@@ -106,6 +118,8 @@ export class ExtensionMessageRouter {
     this.handlers.clear();
     this.extensionPermissions.clear();
     this.releaseBindings.clear();
+    this.previewRecords.clear();
+    this.previewMutations.clear();
     this.requestBudgets.clear();
     this.eventSubscribers.clear();
     this.agentStreamSubscriptions.clear();
@@ -120,6 +134,11 @@ export class ExtensionMessageRouter {
     }
     this.iframes.set(extensionId, iframe);
     this.extensionPermissions.set(extensionId, new Set(permissions));
+    const prevSessionId = this.releaseBindings.get(extensionId)?.previewSessionId;
+    if (prevSessionId && prevSessionId !== previewSessionId) {
+      this.previewRecords.delete(prevSessionId);
+      this.previewMutations.delete(prevSessionId);
+    }
     this.releaseBindings.delete(extensionId);
     if (manifestDigest) {
       const gateway = useGatewayStore.getState();
@@ -292,6 +311,122 @@ export class ExtensionMessageRouter {
   }
 
   isPreview(extensionId: string): boolean { return Boolean(this.releaseBindings.get(extensionId)?.previewSessionId); }
+
+  private previewScopeKey(extensionId: string): string {
+    return this.releaseBindings.get(extensionId)?.previewSessionId ?? `preview:${extensionId}`;
+  }
+
+  previewRecordsList(
+    extensionId: string,
+    collection: string,
+    options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number; offset?: number },
+  ) {
+    const scope = this.previewRecords.get(this.previewScopeKey(extensionId));
+    const colMap = scope?.get(collection);
+    const all = colMap ? Array.from(colMap.values()) : [];
+    const sinceMs = options?.sinceMs;
+    const includeDeleted = Boolean(options?.includeDeleted || sinceMs !== undefined);
+    const filtered = all.filter((rec) => {
+      if (sinceMs !== undefined && Number.isFinite(sinceMs)) return rec.updatedAtMs >= sinceMs;
+      if (!includeDeleted && rec.deletedAtMs !== null) return false;
+      return true;
+    });
+    filtered.sort((a, b) => (
+      sinceMs !== undefined && Number.isFinite(sinceMs)
+        ? (a.updatedAtMs - b.updatedAtMs) || a.recordId.localeCompare(b.recordId)
+        : (b.updatedAtMs - a.updatedAtMs) || a.recordId.localeCompare(b.recordId)
+    ));
+    const limit = Math.min(500, Math.max(1, options?.limit ?? 200));
+    const offset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const page = filtered.slice(offset, offset + limit);
+    const cursorMs = page.reduce((max, item) => Math.max(max, item.updatedAtMs), Date.now());
+    const hasMore = offset + page.length < filtered.length;
+    return {
+      collection,
+      records: page,
+      cursorMs,
+      total: filtered.length,
+      hasMore,
+      nextOffset: hasMore ? offset + page.length : null,
+    };
+  }
+
+  previewRecordsUpsert(
+    extensionId: string,
+    collection: string,
+    raw: { recordId?: string; data?: Record<string, unknown>; expectedVersion?: number; clientMutationId?: string },
+  ) {
+    const scopeKey = this.previewScopeKey(extensionId);
+    let scope = this.previewRecords.get(scopeKey);
+    if (!scope) { scope = new Map(); this.previewRecords.set(scopeKey, scope); }
+    let colMap = scope.get(collection);
+    if (!colMap) { colMap = new Map(); scope.set(collection, colMap); }
+
+    if (raw.clientMutationId) {
+      const seen = this.previewMutations.get(scopeKey)?.get(raw.clientMutationId);
+      if (seen) {
+        const existingSeen = scope.get(seen.collection)?.get(seen.recordId);
+        if (existingSeen) return { record: existingSeen, deduplicated: true };
+      }
+    }
+
+    const recordId = raw.recordId?.trim() || `preview_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const existing = colMap.get(recordId);
+    if (existing && raw.expectedVersion !== undefined && raw.expectedVersion !== existing.version) {
+      throw new Error(`Record '${recordId}' version conflict (server v${existing.version})`);
+    }
+    const record = {
+      extensionId,
+      collection,
+      recordId,
+      data: raw.data ?? {},
+      version: existing ? existing.version + 1 : 1,
+      updatedAtMs: Date.now(),
+      updatedBy: 'user' as const,
+      deletedAtMs: null,
+    };
+    colMap.set(recordId, record);
+
+    if (raw.clientMutationId) {
+      let muts = this.previewMutations.get(scopeKey);
+      if (!muts) { muts = new Map(); this.previewMutations.set(scopeKey, muts); }
+      muts.set(raw.clientMutationId, { collection, recordId });
+    }
+    this.sendEvent(extensionId, `records.delta.${collection}`, [record]);
+    return { record, deduplicated: false };
+  }
+
+  previewRecordsDelete(
+    extensionId: string,
+    collection: string,
+    recordId: string,
+    options?: { expectedVersion?: number; clientMutationId?: string },
+  ) {
+    const scopeKey = this.previewScopeKey(extensionId);
+    const scope = this.previewRecords.get(scopeKey);
+    if (options?.clientMutationId) {
+      const seen = this.previewMutations.get(scopeKey)?.get(options.clientMutationId);
+      if (seen) {
+        return { record: scope?.get(seen.collection)?.get(seen.recordId) ?? null, deduplicated: true };
+      }
+    }
+    const colMap = scope?.get(collection);
+    const existing = colMap?.get(recordId);
+    if (!existing) return { record: null, deduplicated: false };
+    if (options?.expectedVersion !== undefined && options.expectedVersion !== existing.version) {
+      throw new Error(`Record '${recordId}' version conflict (server v${existing.version})`);
+    }
+    const now = Date.now();
+    const tombstoned = { ...existing, version: existing.version + 1, updatedAtMs: now, deletedAtMs: now };
+    colMap!.set(recordId, tombstoned);
+    if (options?.clientMutationId) {
+      let muts = this.previewMutations.get(scopeKey);
+      if (!muts) { muts = new Map(); this.previewMutations.set(scopeKey, muts); }
+      muts.set(options.clientMutationId, { collection, recordId });
+    }
+    this.sendEvent(extensionId, `records.delta.${collection}`, [tombstoned]);
+    return { record: tombstoned, deduplicated: false };
+  }
 
   async previewRequest(extensionId: string, method: string, params?: unknown): Promise<unknown> {
     this.getReleaseDigest(extensionId);
@@ -719,16 +854,18 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
       sinceMs?: number;
       includeDeleted?: boolean;
       limit?: number;
+      offset?: number;
     };
     const collection = String(raw.collection ?? '');
     if (!collection) throw new Error('collection is required');
     if (router.isPreview(extensionId)) {
-      return { collection, records: [], cursorMs: Date.now() };
+      return router.previewRecordsList(extensionId, collection, raw);
     }
     const query = new URLSearchParams();
     if (raw.sinceMs !== undefined) query.set('sinceMs', String(raw.sinceMs));
     if (raw.includeDeleted) query.set('includeDeleted', '1');
     if (raw.limit !== undefined) query.set('limit', String(raw.limit));
+    if (raw.offset !== undefined) query.set('offset', String(raw.offset));
     const qs = query.toString();
     return fetchJson(
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}${qs ? `?${qs}` : ''}`),
@@ -746,19 +883,7 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     const collection = String(raw.collection ?? '');
     if (!collection) throw new Error('collection is required');
     if (router.isPreview(extensionId)) {
-      return {
-        record: {
-          extensionId,
-          collection,
-          recordId: raw.recordId ?? `preview_${Date.now()}`,
-          data: raw.data ?? {},
-          version: (raw.expectedVersion ?? 0) + 1,
-          updatedAtMs: Date.now(),
-          updatedBy: 'user',
-          deletedAtMs: null,
-        },
-        deduplicated: false,
-      };
+      return router.previewRecordsUpsert(extensionId, collection, raw);
     }
     return fetchJson(
       apiUrl(`/api/local-apps/${encodeURIComponent(extensionId)}/records/${encodeURIComponent(collection)}`),
@@ -784,7 +909,12 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
     const collection = String(raw.collection ?? '');
     const recordId = String(raw.recordId ?? '');
     if (!collection || !recordId) throw new Error('collection and recordId are required');
-    if (router.isPreview(extensionId)) return { record: null, deduplicated: false };
+    if (router.isPreview(extensionId)) {
+      return router.previewRecordsDelete(extensionId, collection, recordId, {
+        expectedVersion: raw.expectedVersion,
+        clientMutationId: raw.clientMutationId,
+      });
+    }
     const query = new URLSearchParams();
     if (raw.expectedVersion !== undefined) query.set('expectedVersion', String(raw.expectedVersion));
     if (raw.clientMutationId) query.set('clientMutationId', raw.clientMutationId);
@@ -802,7 +932,49 @@ export function registerBuiltinMethods(router: ExtensionMessageRouter): void {
 
   router.registerMethod('device.haptics', async () => undefined);
 
-  router.registerMethod('media.pickImage', async () => null);
+  router.registerMethod('media.pickImage', async (_extensionId, params) => {
+    if (typeof document === 'undefined') return null;
+    const raw = (params && typeof params === 'object' ? params : {}) as { source?: string };
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      if (raw.source === 'camera') input.setAttribute('capture', 'environment');
+      let settled = false;
+      const finish = (value: { name: string; mimeType: string; size: number; encoding: 'base64'; content: string } | null) => {
+        if (settled) return;
+        settled = true;
+        input.remove();
+        resolve(value);
+      };
+      input.addEventListener('cancel', () => finish(null), { once: true });
+      input.addEventListener('change', () => {
+        const file = input.files?.[0];
+        if (!file || file.size === 0 || file.size > 5 * 1024 * 1024) {
+          finish(null);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          const comma = dataUrl.indexOf(',');
+          if (comma < 0) { finish(null); return; }
+          finish({
+            name: file.name || 'image.png',
+            mimeType: file.type || 'image/png',
+            size: file.size,
+            encoding: 'base64',
+            content: dataUrl.slice(comma + 1),
+          });
+        };
+        reader.onerror = () => finish(null);
+        reader.readAsDataURL(file);
+      }, { once: true });
+      input.style.display = 'none';
+      document.body.appendChild(input);
+      input.click();
+    });
+  });
 
   router.registerMethod('ui.share', async (_extensionId, params) => {
     const raw = (params && typeof params === 'object' ? params : {}) as {

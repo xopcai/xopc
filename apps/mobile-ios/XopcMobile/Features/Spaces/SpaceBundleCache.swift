@@ -84,6 +84,13 @@ actor SpaceBundleCache {
         return SpaceCachedAsset(data: data, mimeType: mimeType)
     }
 
+    func removeExtension(scope: String, extensionID: String) {
+        let extDir = rootDirectory
+            .appendingPathComponent(safeSegment(scope), isDirectory: true)
+            .appendingPathComponent(safeSegment(extensionID), isDirectory: true)
+        try? FileManager.default.removeItem(at: extDir)
+    }
+
     func removeAll(scope: String) {
         let scopeDir = rootDirectory.appendingPathComponent(safeSegment(scope), isDirectory: true)
         try? FileManager.default.removeItem(at: scopeDir)

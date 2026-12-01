@@ -201,4 +201,102 @@ describe('local app preview runtime bridge', () => {
     dom.window.close();
   });
 
+  async function runBridgeAcceptance(
+    bodyHtml: string,
+    beforeParse?: (window: import('jsdom').DOMWindow) => void,
+    url = 'http://localhost/preview',
+  ) {
+    const html = injectLocalAppRuntimeBridge(`<!doctype html><html><head></head><body>${bodyHtml}</body></html>`);
+    const dom = new JSDOM(html, {
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      url,
+      beforeParse(window) {
+        window.HTMLElement.prototype.getBoundingClientRect = () => ({
+          x: 0, y: 0, width: 100, height: 44, top: 0, left: 0, bottom: 44, right: 100, toJSON() {},
+        });
+        beforeParse?.(window);
+      },
+    });
+    const messages: Array<{ type?: string; detail?: Record<string, unknown> }> = [];
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    dom.window.dispatchEvent(new dom.window.MessageEvent('message', {
+      source: dom.window,
+      data: { source: 'xopc-local-app-host', version: 1, type: 'connect' },
+      ports: [{
+        close() {},
+        start() {},
+        postMessage(message: unknown) { messages.push(message as { type?: string; detail?: Record<string, unknown> }); },
+      } as MessagePort],
+    }));
+    await vi.waitFor(() => {
+      expect(messages.some((m) => m.type === 'acceptance')).toBe(true);
+    });
+    const acceptance = messages.find((m) => m.type === 'acceptance')?.detail as {
+      status: string;
+      interactiveCount: number;
+      checks: Array<{ id: string; status: string; message: string }>;
+    };
+    dom.window.close();
+    return acceptance;
+  }
+
+  it('flags non-native role=button controls missing tabindex with exact element details', async () => {
+    const acceptance = await runBridgeAcceptance(
+      '<div class="card" role="button" data-xopc-test-id="habit-card">Check in</div>',
+    );
+    const interaction = acceptance.checks.find((c) => c.id === 'interaction');
+    expect(acceptance.status).toBe('failed');
+    expect(interaction?.status).toBe('failed');
+    expect(interaction?.message).toContain('not keyboard-focusable');
+    expect(interaction?.message).toContain('habit-card');
+    expect(interaction?.message).toContain('tabindex="0"');
+  });
+
+  it('passes when role=button has tabindex=0 and ignores tabindex=-1 containers and inert regions', async () => {
+    const acceptance = await runBridgeAcceptance(
+      '<main tabindex="-1"><section inert><div role="button">Hidden inert</div></section><div class="card" role="button" tabindex="0">Check in</div></main>',
+    );
+    const interaction = acceptance.checks.find((c) => c.id === 'interaction');
+    expect(acceptance.status).toBe('passed');
+    expect(acceptance.interactiveCount).toBe(1);
+    expect(interaction?.status).toBe('passed');
+  });
+
+  it('avoids false positives when the browser frame blocks programmatic focus', async () => {
+    const acceptance = await runBridgeAcceptance(
+      '<button id="start-btn" type="button">Start</button>',
+      (window) => {
+        window.HTMLElement.prototype.focus = () => {};
+      },
+    );
+    const interaction = acceptance.checks.find((c) => c.id === 'interaction');
+    expect(acceptance.status).toBe('passed');
+    expect(interaction?.status).toBe('passed');
+    expect(interaction?.message).toContain('deferred by frame policy');
+  });
+
+  it('fails with exact control details when an app control actively rejects focus while the frame allows focus', async () => {
+    const acceptance = await runBridgeAcceptance(
+      `<button id="broken-btn" type="button">Start</button>
+       <script>document.getElementById('broken-btn').addEventListener('focus', (e) => e.target.blur());</script>`,
+    );
+    const interaction = acceptance.checks.find((c) => c.id === 'interaction');
+    expect(acceptance.status).toBe('failed');
+    expect(interaction?.status).toBe('failed');
+    expect(interaction?.message).toContain('button#broken-btn');
+    expect(interaction?.message).toContain('could not receive focus');
+  });
+
+  it('reports the offending selector when an interactive control lacks an accessible name', async () => {
+    const acceptance = await runBridgeAcceptance(
+      '<button id="icon-only" type="button"><svg width="16" height="16"></svg></button>',
+    );
+    const interaction = acceptance.checks.find((c) => c.id === 'interaction');
+    expect(acceptance.status).toBe('failed');
+    expect(interaction?.status).toBe('failed');
+    expect(interaction?.message).toContain('need an accessible name');
+    expect(interaction?.message).toContain('button#icon-only');
+  });
+
 });

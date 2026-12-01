@@ -82,6 +82,9 @@
             android:name=".gateway.RealtimeKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".gateway.LocalReminderReceiver"
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.camera-capture"
