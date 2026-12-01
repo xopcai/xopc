@@ -166,17 +166,10 @@ extension GatewayClient {
     func invokeLocalAppCapability(
         extensionID: String,
         capabilityID: String,
-        manifestDigest: String,
-        grantRevision: String,
-        callObject: Any
+        body: Data
     ) async throws -> AnyCodableJSON {
         let escapedExt = extensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? extensionID
         let escapedCap = capabilityID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? capabilityID
-        let body = try JSONSerialization.data(withJSONObject: [
-            "manifestDigest": manifestDigest,
-            "grantRevision": grantRevision,
-            "call": callObject
-        ])
         return try await request(
             path: "/api/local-app-capabilities/\(escapedExt)/\(escapedCap)/invocations",
             method: "POST",
