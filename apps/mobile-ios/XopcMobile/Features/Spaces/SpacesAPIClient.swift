@@ -18,6 +18,33 @@ extension GatewayClient {
         return envelope.app
     }
 
+    func fetchStoreApps() async throws -> [StoreAppItem] {
+        let envelope: StoreAppCatalogEnvelope = try await request(path: "/api/local-apps/store")
+        return envelope.items
+    }
+
+    func installStoreApp(packageName: String, remix: Bool = false) async throws -> SpaceSummary {
+        struct Body: Encodable {
+            let packageName: String
+            let remix: Bool?
+        }
+        let body = try JSONEncoder().encode(Body(packageName: packageName, remix: remix ? true : nil))
+        let envelope: StoreAppInstallEnvelope = try await request(path: "/api/local-apps/store/install", method: "POST", body: body)
+        return envelope.app
+    }
+
+    func upgradeStoreApp(appID: String) async throws -> SpaceSummary {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let envelope: SpaceDetailEnvelope = try await request(path: "/api/local-apps/\(escaped)/upgrade", method: "POST", body: Data("{}".utf8))
+        return envelope.app
+    }
+
+    func removeStoreApp(appID: String, deleteRecords: Bool = false) async throws {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let query = deleteRecords ? [URLQueryItem(name: "deleteRecords", value: "1")] : []
+        let _: [String: String] = try await request(path: "/api/local-apps/\(escaped)/store", method: "DELETE", queryItems: query)
+    }
+
     func fetchSpacesLayout() async throws -> SpacesLayout {
         try await request(path: "/api/spaces/layout")
     }

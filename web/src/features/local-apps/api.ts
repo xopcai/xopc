@@ -14,6 +14,10 @@ import type {
   SpaceRecordUpsertInput,
   SpacesLayout,
   SpacesLayoutPatch,
+  StoreAppCatalogResponse,
+  StoreAppDetail,
+  StoreAppInstallRequest,
+  StoreAppRemoveResult,
 } from '@xopcai/gateway-contract';
 
 import { fetchJson } from '@/lib/fetch';
@@ -26,6 +30,10 @@ export type {
   LocalAppFixGuidance,
   LocalAppPreviewSnapshot,
   LocalAppValidationResult,
+  StoreAppCatalogItem,
+  StoreAppCatalogResponse,
+  StoreAppDetail,
+  StoreAppRemoveResult,
 } from '@xopcai/gateway-contract';
 export type LocalApp = LocalAppRecord;
 
@@ -183,5 +191,58 @@ export async function submitSpaceMobileRefine(
   return fetchJson<SpaceMobileRefineResponse>(
     apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/mobile-refine`),
     { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function listStoreApps(params?: {
+  q?: string;
+  category?: string;
+  sort?: 'downloads' | 'newest';
+  page?: number;
+  pageSize?: number;
+}): Promise<StoreAppCatalogResponse> {
+  const sp = new URLSearchParams();
+  if (params?.q?.trim()) sp.set('q', params.q.trim());
+  if (params?.category?.trim()) sp.set('category', params.category.trim());
+  if (params?.sort) sp.set('sort', params.sort);
+  if (params?.page !== undefined) sp.set('page', String(params.page));
+  if (params?.pageSize !== undefined) sp.set('pageSize', String(params.pageSize));
+  const query = sp.toString();
+  return fetchJson<StoreAppCatalogResponse>(apiUrl(`/api/local-apps/store${query ? `?${query}` : ''}`));
+}
+
+export async function getStoreAppDetail(packageName: string): Promise<StoreAppDetail> {
+  return (await fetchJson<{ app: StoreAppDetail }>(
+    apiUrl(`/api/local-apps/store/${encodeURIComponent(packageName)}`),
+  )).app;
+}
+
+export async function installStoreApp(
+  input: StoreAppInstallRequest,
+): Promise<{ app: LocalAppDetail; alreadyInstalled: boolean }> {
+  return fetchJson<{ app: LocalAppDetail; alreadyInstalled: boolean }>(
+    apiUrl('/api/local-apps/store/install'),
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+}
+
+export async function upgradeStoreApp(
+  appId: string,
+  version?: string,
+): Promise<LocalAppDetail> {
+  return (await fetchJson<{ app: LocalAppDetail }>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/upgrade`),
+    { method: 'POST', body: JSON.stringify(version ? { version } : {}) },
+  )).app;
+}
+
+export async function removeStoreApp(
+  appId: string,
+  options?: { deleteRecords?: boolean },
+): Promise<StoreAppRemoveResult> {
+  const query = options?.deleteRecords ? '?deleteRecords=1' : '';
+  return fetchJson<StoreAppRemoveResult>(
+    apiUrl(`/api/local-apps/${encodeURIComponent(appId)}/store${query}`),
+    { method: 'DELETE' },
   );
 }

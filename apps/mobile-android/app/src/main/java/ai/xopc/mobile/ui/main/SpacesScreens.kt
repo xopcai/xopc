@@ -10,6 +10,7 @@ import ai.xopc.mobile.gateway.SpaceRecordConflictItem
 import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.gateway.SpacesAccess
 import ai.xopc.mobile.gateway.SpacesLayout
+import ai.xopc.mobile.gateway.StoreAppItem
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -422,6 +423,13 @@ internal fun SpacesHubScreen(
   var newIdea by remember { mutableStateOf("") }
   var busy by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
+  var storeApps by remember { mutableStateOf<List<StoreAppItem>>(emptyList()) }
+  var installingPackage by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(profile.id, spaces.size) {
+    runCatching { spacesAccess.listStoreApps(profile) }
+      .onSuccess { storeApps = it }
+  }
 
   val templates = listOf(
     "晨间简报" to "做一个晨间简报小应用，聚合今日天气、核心待办、重要日程和一句灵感，支持一键标记完成。",
@@ -510,22 +518,94 @@ internal fun SpacesHubScreen(
         }
       }
 
-      item {
-        Text("快速起手模板", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-      }
-      items(templates) { (title, idea) ->
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = scheme.surface,
-          modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
-            newName = title
-            newIdea = idea
-            showCreate = true
-          },
-        ) {
-          Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-            Text(idea, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
+      if (storeApps.isNotEmpty()) {
+        item {
+          Text("应用商店 · 一键安装即用", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        }
+        items(storeApps, key = { "store:${it.name}" }) { item ->
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = scheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  if (item.verified) "${item.displayName} · 官方" else item.displayName,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Medium,
+                )
+                Text(item.description, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("v${item.latestVersion} · 仅本地离线", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+              }
+              val installedId = item.installedAppId
+              when {
+                installedId != null && item.updateAvailable -> {
+                  Button(
+                    enabled = installingPackage == null,
+                    onClick = {
+                      scope.launch {
+                        installingPackage = item.name
+                        errorText = null
+                        try {
+                          spacesAccess.upgradeStoreApp(profile, installedId)
+                          onRefresh()
+                          storeApps = spacesAccess.listStoreApps(profile)
+                        } catch (e: Throwable) {
+                          errorText = e.message
+                        }
+                        installingPackage = null
+                      }
+                    },
+                  ) { Text(if (installingPackage == item.name) "升级中…" else "升级") }
+                }
+                installedId != null -> {
+                  OutlinedButton(onClick = {
+                    spaces.firstOrNull { it.id == installedId }?.let(onOpenSpace)
+                  }) { Text("打开") }
+                }
+                else -> {
+                  Button(
+                    enabled = installingPackage == null,
+                    onClick = {
+                      scope.launch {
+                        installingPackage = item.name
+                        errorText = null
+                        try {
+                          val installed = spacesAccess.installStoreApp(profile, item.name)
+                          onRefresh()
+                          storeApps = spacesAccess.listStoreApps(profile)
+                          onOpenSpace(installed)
+                        } catch (e: Throwable) {
+                          errorText = e.message
+                        }
+                        installingPackage = null
+                      }
+                    },
+                  ) { Text(if (installingPackage == item.name) "安装中…" else "安装") }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        item {
+          Text("快速起手模板", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        }
+        items(templates) { (title, idea) ->
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = scheme.surface,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable {
+              newName = title
+              newIdea = idea
+              showCreate = true
+            },
+          ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+              Text(idea, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2)
+            }
           }
         }
       }

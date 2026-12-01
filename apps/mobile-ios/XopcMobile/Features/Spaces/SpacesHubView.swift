@@ -15,6 +15,8 @@ struct SpacesHubView: View {
     @State private var newIdea = ""
     @State private var creating = false
     @State private var errorMessage: String?
+    @State private var storeApps: [StoreAppItem] = []
+    @State private var installingPackage: String?
 
     private let starterTemplates: [(String, String)] = [
         ("晨间简报", "做一个清爽的晨间简报个人应用：顶部显示今日问候和完成进度，中间列出今日 3 件最重要的待办并支持一键离线勾选。"),
@@ -87,23 +89,79 @@ struct SpacesHubView: View {
                 }
             }
 
-            Section("快速起手模板") {
-                ForEach(starterTemplates, id: \.0) { title, idea in
-                    Button {
-                        newName = title
-                        newIdea = idea
-                        showCreateSheet = true
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title).font(.subheadline.weight(.medium))
-                                Text(idea).font(.caption).foregroundStyle(mobileTheme.secondary).lineLimit(2)
+            if !storeApps.isEmpty {
+                Section("应用商店 · 一键安装即用") {
+                    ForEach(storeApps) { item in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(item.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(mobileTheme.foreground)
+                                    if item.verified {
+                                        Text("官方")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(mobileTheme.action.opacity(0.14), in: Capsule())
+                                            .foregroundStyle(mobileTheme.action)
+                                    }
+                                }
+                                Text(item.description)
+                                    .font(.caption)
+                                    .foregroundStyle(mobileTheme.secondary)
+                                    .lineLimit(2)
+                                Text("v\(item.latestVersion) · 仅本地离线")
+                                    .font(.caption2)
+                                    .foregroundStyle(mobileTheme.secondary)
                             }
                             Spacer()
-                            Image(systemName: "plus.circle").foregroundStyle(mobileTheme.action)
+                            if let installedId = item.installedAppId, item.updateAvailable {
+                                Button(installingPackage == item.name ? "升级中…" : "升级") {
+                                    Task { await upgradeFromStore(item: item, appID: installedId) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(installingPackage != nil)
+                            } else if let installedId = item.installedAppId {
+                                Button("打开") {
+                                    if let space = spaces.first(where: { $0.id == installedId }) {
+                                        onOpenSpace(space)
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            } else {
+                                Button(installingPackage == item.name ? "安装中…" : "安装") {
+                                    Task { await installFromStore(item: item) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(installingPackage != nil)
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .buttonStyle(.plain)
+                }
+            } else {
+                Section("快速起手模板") {
+                    ForEach(starterTemplates, id: \.0) { title, idea in
+                        Button {
+                            newName = title
+                            newIdea = idea
+                            showCreateSheet = true
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(title).font(.subheadline.weight(.medium))
+                                    Text(idea).font(.caption).foregroundStyle(mobileTheme.secondary).lineLimit(2)
+                                }
+                                Spacer()
+                                Image(systemName: "plus.circle").foregroundStyle(mobileTheme.action)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
         }
@@ -120,7 +178,11 @@ struct SpacesHubView: View {
                 .accessibilityLabel("新建应用")
             }
         }
-        .refreshable { await onRefresh() }
+        .task { await loadStoreApps() }
+        .refreshable {
+            await onRefresh()
+            await loadStoreApps()
+        }
         .sheet(isPresented: $showCreateSheet) {
             NavigationStack {
                 Form {
@@ -148,6 +210,41 @@ struct SpacesHubView: View {
             }
             .presentationDetents([.medium, .large])
         }
+    }
+
+    private func loadStoreApps() async {
+        do {
+            storeApps = try await GatewayClient(configuration: configuration).fetchStoreApps()
+        } catch {
+            // Fall back to starter templates when store catalog is unreachable.
+        }
+    }
+
+    private func installFromStore(item: StoreAppItem) async {
+        installingPackage = item.name
+        errorMessage = nil
+        do {
+            let installed = try await GatewayClient(configuration: configuration).installStoreApp(packageName: item.name)
+            await onRefresh()
+            await loadStoreApps()
+            onOpenSpace(installed)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        installingPackage = nil
+    }
+
+    private func upgradeFromStore(item: StoreAppItem, appID: String) async {
+        installingPackage = item.name
+        errorMessage = nil
+        do {
+            _ = try await GatewayClient(configuration: configuration).upgradeStoreApp(appID: appID)
+            await onRefresh()
+            await loadStoreApps()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        installingPackage = nil
     }
 
     private func createNewSpace() async {

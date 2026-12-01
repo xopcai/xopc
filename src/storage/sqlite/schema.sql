@@ -218,8 +218,15 @@ CREATE TABLE local_apps (
   updated_at      INTEGER NOT NULL,
   installed_at    INTEGER, installation_state TEXT NOT NULL DEFAULT 'not_installed'
   CHECK (installation_state IN ('not_installed', 'installed')), enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)), active_release_id TEXT,
+  source_kind     TEXT NOT NULL DEFAULT 'authored' CHECK (source_kind IN ('authored', 'store')),
+  store_package_name TEXT,
+  store_version   TEXT,
+  store_source_hash TEXT,
+  customized      INTEGER NOT NULL DEFAULT 0 CHECK (customized IN (0, 1)),
   FOREIGN KEY (project_id) REFERENCES projects(project_id) ON DELETE CASCADE
 );
+
+CREATE INDEX idx_local_apps_store_package ON local_apps(store_package_name);
 
 CREATE TABLE local_app_releases (
   release_id      TEXT PRIMARY KEY,

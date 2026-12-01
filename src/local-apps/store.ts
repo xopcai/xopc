@@ -31,6 +31,11 @@ type LocalAppRow = {
   installation_state: string;
   enabled: number;
   active_release_id: string | null;
+  source_kind?: string | null;
+  store_package_name?: string | null;
+  store_version?: string | null;
+  store_source_hash?: string | null;
+  customized?: number | null;
 };
 
 type LocalAppReleaseRow = {
@@ -87,6 +92,11 @@ function fromRow(row: LocalAppRow): LocalApp {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     installedAt: row.installed_at ?? undefined,
+    sourceKind: (row.source_kind === 'store' ? 'store' : 'authored'),
+    ...(row.store_package_name ? { storePackageName: row.store_package_name } : {}),
+    ...(row.store_version ? { storeVersion: row.store_version } : {}),
+    ...(row.store_source_hash ? { storeSourceHash: row.store_source_hash } : {}),
+    customized: row.customized === 1,
   };
 }
 
@@ -126,14 +136,22 @@ export class LocalAppStore {
     idea: string;
     workspaceRoot: string;
     previewToken: string;
+    sourceKind?: 'authored' | 'store';
+    storePackageName?: string;
+    storeVersion?: string;
+    storeSourceHash?: string;
+    customized?: boolean;
   }): LocalApp {
     const now = Date.now();
     const id = randomUUID();
+    const sourceKind = input.sourceKind ?? 'authored';
+    const customized = input.customized ? 1 : 0;
     runSqliteWriteTransaction((db) => {
       db.prepare(`INSERT INTO local_apps (
         app_id, extension_id, project_id, name, description, idea, status,
-        workspace_root, preview_token, draft_version, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'preview_ready', ?, ?, 1, ?, ?)`).run(
+        workspace_root, preview_token, draft_version, created_at, updated_at,
+        source_kind, store_package_name, store_version, store_source_hash, customized
+      ) VALUES (?, ?, ?, ?, ?, ?, 'preview_ready', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`).run(
         id,
         input.extensionId,
         input.projectId,
@@ -144,9 +162,57 @@ export class LocalAppStore {
         input.previewToken,
         now,
         now,
+        sourceKind,
+        input.storePackageName ?? null,
+        input.storeVersion ?? null,
+        input.storeSourceHash ?? null,
+        customized,
       );
     });
     return this.get(id)!;
+  }
+
+  findByStorePackageName(
+    packageName: string,
+    options?: { onlyUncustomized?: boolean },
+  ): LocalApp | null {
+    const sql = options?.onlyUncustomized
+      ? `SELECT * FROM local_apps WHERE source_kind = 'store' AND store_package_name = ? AND customized = 0 ORDER BY updated_at DESC LIMIT 1`
+      : `SELECT * FROM local_apps WHERE source_kind = 'store' AND store_package_name = ? ORDER BY customized ASC, updated_at DESC LIMIT 1`;
+    const row = getSqliteDatabase().prepare(sql).get(packageName) as LocalAppRow | undefined;
+    return row ? fromRow(row) : null;
+  }
+
+  markCustomized(appId: string): LocalApp {
+    const now = Date.now();
+    getSqliteDatabase().prepare(
+      'UPDATE local_apps SET customized = 1, updated_at = ? WHERE app_id = ?',
+    ).run(now, appId);
+    const app = this.get(appId);
+    if (!app) throw new Error('Local app not found');
+    return app;
+  }
+
+  updateStoreMetadata(
+    appId: string,
+    input: {
+      storeVersion: string;
+      storeSourceHash: string;
+      name?: string;
+      description?: string | null;
+    },
+  ): LocalApp {
+    const existing = this.get(appId);
+    if (!existing) throw new Error('Local app not found');
+    const nextName = input.name !== undefined ? input.name : existing.name;
+    const nextDescription = input.description === undefined ? (existing.description ?? null) : input.description;
+    const now = Date.now();
+    getSqliteDatabase().prepare(
+      `UPDATE local_apps
+       SET store_version = ?, store_source_hash = ?, name = ?, description = ?, updated_at = ?
+       WHERE app_id = ?`,
+    ).run(input.storeVersion, input.storeSourceHash, nextName, nextDescription, now, appId);
+    return this.get(appId)!;
   }
 
   get(id: string): LocalApp | null {
@@ -382,12 +448,16 @@ export class LocalAppStore {
     return this.get(appId)!;
   }
 
-  deleteApp(appId: string, extensionId: string): void {
+  deleteApp(appId: string, extensionId: string, options?: { deleteRecords?: boolean }): void {
+    const deleteRecords = options?.deleteRecords ?? true;
     runSqliteWriteTransaction((db) => {
       db.prepare('DELETE FROM local_app_acceptance_runs WHERE app_id = ?').run(appId);
       db.prepare('DELETE FROM local_app_releases WHERE app_id = ?').run(appId);
-      db.prepare('DELETE FROM local_app_records WHERE extension_id = ?').run(extensionId);
-      db.prepare('DELETE FROM local_app_record_mutations WHERE extension_id = ?').run(extensionId);
+      db.prepare('DELETE FROM extension_ui_grants WHERE extension_id = ?').run(extensionId);
+      if (deleteRecords) {
+        db.prepare('DELETE FROM local_app_records WHERE extension_id = ?').run(extensionId);
+        db.prepare('DELETE FROM local_app_record_mutations WHERE extension_id = ?').run(extensionId);
+      }
       db.prepare('DELETE FROM local_app_presentation WHERE extension_id = ?').run(extensionId);
       db.prepare('DELETE FROM local_apps WHERE app_id = ?').run(appId);
     });
