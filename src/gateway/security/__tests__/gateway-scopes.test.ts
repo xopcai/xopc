@@ -93,6 +93,41 @@ describe('gateway scopes', () => {
     expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.read')).toBe(false);
   });
 
+  it('allows paired phones to list, create, sync, and refine custom apps without admin privileges', () => {
+    expect(requiredGatewayScope('GET', '/api/local-apps')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/spaces/layout')).toBe('workspace.read');
+    expect(requiredGatewayScope('PATCH', '/api/spaces/layout')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/spaces/layout')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/bundle/rel-1')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/bundle/rel-1')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/records/habits')).toBe('workspace.read');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/habits')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/records/sync')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/app-1/records/sync')).toBe('gateway.admin');
+    expect(requiredGatewayScope('PATCH', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/mobile-refine')).toBe('workspace.write');
+
+    for (const [method, path] of [
+      ['GET', '/api/local-apps/app-1'],
+      ['PATCH', '/api/local-apps/app-1'],
+      ['DELETE', '/api/local-apps/app-1'],
+      ['POST', '/api/local-apps/app-1/install'],
+      ['DELETE', '/api/local-apps/app-1/install'],
+      ['POST', '/api/local-apps/app-1/enable'],
+      ['POST', '/api/local-apps/app-1/disable'],
+      ['POST', '/api/local-apps/app-1/validate'],
+      ['POST', '/api/local-apps/app-1/development-conversation'],
+    ]) {
+      expect(requiredGatewayScope(method, path)).toBe('gateway.admin');
+    }
+
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, requiredGatewayScope('POST', '/api/local-apps')!)).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, requiredGatewayScope('GET', '/api/local-apps')!)).toBe(false);
+  });
+
   it('authorizes only native capability panel reads and commands for supported categories', () => {
     const base = '/api/capabilities/mobile-actions/panel/';
     for (const category of ['plugins', 'skills', 'connections', 'agents', 'channels']) {

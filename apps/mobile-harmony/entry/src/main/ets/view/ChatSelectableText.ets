@@ -107,7 +107,7 @@ export struct XopcChatSelectableText {
           .decoration({ type: span.kind === 'strike' ? TextDecorationType.LineThrough
             : span.kind === 'link' ? TextDecorationType.Underline : TextDecorationType.None })
       }, (span: XopcSelectionSpan): string => span.id)
-    }.id('chat-inline-text-selection').fontSize(16).lineHeight(23).fontColor(this.colors.foreground)
+    }.id('chat-inline-text-selection').fontSize(16).lineHeight(26).fontColor(this.colors.foreground)
       .width('100%').textAlign(TextAlign.Start).copyOption(CopyOptions.LocalDevice)
       .editMenuOptions(this.selectionMenu())
       .onAreaChange((_previous: Area, _current: Area): void => { this.startSelection(); })

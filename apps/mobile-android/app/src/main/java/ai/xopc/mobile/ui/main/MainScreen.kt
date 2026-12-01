@@ -4401,7 +4401,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
       }
     }.testTag("assistant-content-area")) {
   Column(modifier = Modifier.fillMaxSize().then(sidebarGesture)
-    .padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
+    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)) {
     if (connection.selectedConversationId == null) {
       Spacer(Modifier.height(headerClearance))
@@ -4572,7 +4572,7 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         .nestedScroll(messageScrollDirection),
         state = messageListState,
         contentPadding = ChatMessagePadding(bottomChromeInsets, timelineHeaderClearance, bottomGap),
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.Top)) {
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Top)) {
         if (!isPersonalChat && connection.handoffFrom != null) {
           val handoffFrom = connection.handoffFrom
           item(key = "assistant-handoff-incoming") {
@@ -4904,150 +4904,139 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         isFastEnabled = headerFastEnabled,
         isZh = modelLanguage == "zh",
       )
+      val headerPillColor = floatingPillSurfaceColor(MaterialTheme.colorScheme)
       if (personalAgent != null) {
-        Surface(
-          color = canvas,
-          modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-            .onSizeChanged { headerHeightPx = it.height },
-        ) {
-          Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("chat-floating-header"),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Box(Modifier.fillMaxWidth().height(64.dp)) {
-                Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                  if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
-                    modifier = Modifier.testTag("project-chat-close")) {
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+          .onSizeChanged { headerHeightPx = it.height }
+          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+          .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Box(Modifier.fillMaxWidth().height(64.dp)) {
+            Row(Modifier.align(Alignment.TopStart), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+              if (onCloseProjectChat != null) IconButton(onClick = onCloseProjectChat,
+                modifier = Modifier.background(headerPillColor, CircleShape).testTag("project-chat-close")) {
+                Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+              }
+              if (onBackFromChat != null) IconButton(onClick = onBackFromChat,
+                modifier = Modifier.background(headerPillColor, CircleShape).testTag("session-chat-back")) {
+                Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
+              } else IconButton(onClick = onOpenSidebar,
+                modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-sidebar")) {
+                Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
+              }
+            }
+            IconButton(onClick = onOpenPersonalOverview,
+              modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(headerPillColor, CircleShape).semantics {
+                contentDescription = personalOverviewLabel
+              }.testTag("chat-personal-overview")) {
+              PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, 62.dp,
+                active = !messageSearchOpen)
+            }
+            Row(Modifier.align(Alignment.TopEnd),
+              horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
+              LocalBrowserPreviewOpen.current?.let { openPreview ->
+                IconButton(onClick = openPreview,
+                  modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-browser-preview")) {
+                  Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
+                }
+              }
+              if (phoneAvailable) IconButton(onClick = onOpenPhone,
+                modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-phone")) {
+                Box {
+                  Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
+                  if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape))
+                }
+              }
+              IconButton(onClick = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                onStartVoiceCall()
+              }, enabled = canStartVoiceCall,
+                modifier = Modifier.background(headerPillColor, CircleShape).testTag("chat-header-voice-call")) {
+                Icon(painterResource(R.drawable.action_call),
+                  stringResource(R.string.assistant_action_voice_natural), Modifier.size(22.dp))
+              }
+            }
+          }
+          PersonalChatActivityBar(
+            access = personalOverviewAccess,
+            conversationId = personalAgent.conversationId,
+            displayName = personalAgent.displayName,
+            active = !messageSearchOpen && !connection.chatError,
+            pendingAttention = connection.progress.needsUser.size,
+            refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
+            onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
+            onOpenTask = onOpenPersonalTask,
+          )
+        }
+      } else {
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+          .onSizeChanged { headerHeightPx = it.height }
+          .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+          .padding(horizontal = 12.dp, vertical = 8.dp).testTag("chat-floating-header"),
+          horizontalAlignment = Alignment.Start) {
+          val resolvedTitle = selected?.title?.takeIf { it.isNotBlank() && !selected.isLocalDraft }
+            ?: sessionTitleOverride?.takeIf { it.isNotBlank() }
+          val headerIdentity = chatHeaderIdentity(
+            conversationTitle = resolvedTitle,
+            isDraft = selected?.isLocalDraft == true || resolvedTitle == null,
+            agentId = headerAgentId,
+            defaultAgentId = connection.defaultAgentId,
+            agentName = headerAgentName,
+            runtimeBadge = headerAgent?.externalRuntimeBadge,
+            modelParts = headerModelParts,
+            isZh = modelLanguage == "zh",
+          )
+          ChatHeaderBar(
+            leading = {
+              Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                when {
+                  onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
+                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("project-chat-close")) {
                     Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
                   }
-                  if (onBackFromChat != null) IconButton(onClick = onBackFromChat,
-                    modifier = Modifier.testTag("session-chat-back")) {
+                  onBackFromChat != null -> IconButton(onClick = onBackFromChat,
+                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("session-chat-back")) {
                     Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                  } else IconButton(onClick = onOpenSidebar,
-                    modifier = Modifier.testTag("chat-header-sidebar")) {
+                  }
+                  else -> IconButton(onClick = onOpenSidebar,
+                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-sidebar")) {
                     Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
                   }
                 }
-                IconButton(onClick = onOpenPersonalOverview,
-                  modifier = Modifier.align(Alignment.TopCenter).size(62.dp).background(MaterialTheme.colorScheme.surface, CircleShape).semantics {
-                    contentDescription = personalOverviewLabel
-                  }.testTag("chat-personal-overview")) {
-                  PersonalAgentAvatar(connection.personal.agentAvatar, personalAgent.appearance, 62.dp,
-                    active = !messageSearchOpen)
-                }
-                Row(Modifier.align(Alignment.TopEnd),
-                  horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 3.dp else 0.dp)) {
+              }
+            },
+            center = {
+              ChatHeaderIdentityPill(
+                identity = headerIdentity,
+                onClick = { optionsOpen = true },
+              )
+            },
+            trailing = {
+              val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
+              if (hasTrailingActions) {
+                Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
+                  verticalAlignment = Alignment.CenterVertically) {
                   LocalBrowserPreviewOpen.current?.let { openPreview ->
                     IconButton(onClick = openPreview,
-                      modifier = Modifier.testTag("chat-header-browser-preview")) {
+                      modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-browser-preview")) {
                       Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
                     }
                   }
                   if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                    modifier = Modifier.testTag("chat-header-phone")) {
+                    modifier = Modifier.size(44.dp).background(headerPillColor, CircleShape).testTag("chat-header-phone")) {
                     Box {
                       Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
                       if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape))
                     }
                   }
-                  IconButton(onClick = {
-                    focusManager.clearFocus()
-                    keyboardController?.hide()
-                    onStartVoiceCall()
-                  }, enabled = canStartVoiceCall,
-                    modifier = Modifier.testTag("chat-header-voice-call")) {
-                    Icon(painterResource(R.drawable.action_call),
-                      stringResource(R.string.assistant_action_voice_natural), Modifier.size(22.dp))
-                  }
                 }
               }
-              PersonalChatActivityBar(
-                access = personalOverviewAccess,
-                conversationId = personalAgent.conversationId,
-                displayName = personalAgent.displayName,
-                active = !messageSearchOpen && !connection.chatError,
-                pendingAttention = connection.progress.needsUser.size,
-                refreshKey = Triple(connection.activeRunId, connection.messages.size, connection.progress.needsUser.size),
-                onOpenAttention = { onOpenMessageTarget(ConversationTarget("progress", "", "")) },
-                onOpenTask = onOpenPersonalTask,
-              )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-          }
-        }
-      } else {
-        Surface(
-          color = canvas,
-          modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-            .onSizeChanged { headerHeightPx = it.height },
-        ) {
-          Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("chat-floating-header"),
-              horizontalAlignment = Alignment.Start) {
-              val resolvedTitle = selected?.title?.takeIf { it.isNotBlank() && !selected.isLocalDraft }
-                ?: sessionTitleOverride?.takeIf { it.isNotBlank() }
-              val headerIdentity = chatHeaderIdentity(
-                conversationTitle = resolvedTitle,
-                isDraft = selected?.isLocalDraft == true || resolvedTitle == null,
-                agentId = headerAgentId,
-                defaultAgentId = connection.defaultAgentId,
-                agentName = headerAgentName,
-                runtimeBadge = headerAgent?.externalRuntimeBadge,
-                modelParts = headerModelParts,
-                isZh = modelLanguage == "zh",
-              )
-              ChatHeaderBar(
-                leading = {
-                  Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    when {
-                      onCloseProjectChat != null -> IconButton(onClick = onCloseProjectChat,
-                        modifier = Modifier.size(44.dp).testTag("project-chat-close")) {
-                        Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                      }
-                      onBackFromChat != null -> IconButton(onClick = onBackFromChat,
-                        modifier = Modifier.size(44.dp).testTag("session-chat-back")) {
-                        Icon(painterResource(R.drawable.action_chevron_left), stringResource(R.string.progress_back))
-                      }
-                      else -> IconButton(onClick = onOpenSidebar,
-                        modifier = Modifier.size(44.dp).testTag("chat-header-sidebar")) {
-                        Icon(painterResource(R.drawable.action_menu), stringResource(R.string.chat_open_drawer), Modifier.size(22.dp))
-                      }
-                    }
-                  }
-                },
-                center = {
-                  ChatHeaderIdentityPill(
-                    identity = headerIdentity,
-                    onClick = { optionsOpen = true },
-                  )
-                },
-                trailing = {
-                  val hasTrailingActions = LocalBrowserPreviewOpen.current != null || phoneAvailable
-                  if (hasTrailingActions) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(if (onCloseProjectChat == null) 4.dp else 0.dp),
-                      verticalAlignment = Alignment.CenterVertically) {
-                      LocalBrowserPreviewOpen.current?.let { openPreview ->
-                        IconButton(onClick = openPreview,
-                          modifier = Modifier.size(44.dp).testTag("chat-header-browser-preview")) {
-                          Icon(painterResource(R.drawable.action_browser_preview), stringResource(R.string.browser_preview_open), Modifier.size(22.dp))
-                        }
-                      }
-                      if (phoneAvailable) IconButton(onClick = onOpenPhone,
-                        modifier = Modifier.size(44.dp).testTag("chat-header-phone")) {
-                        Box {
-                          Icon(painterResource(R.drawable.action_phone), stringResource(R.string.phone_open), Modifier.size(22.dp))
-                          if (phoneNeedsUser) Box(Modifier.align(Alignment.TopEnd).size(6.dp)
-                            .background(MaterialTheme.colorScheme.primary, CircleShape))
-                        }
-                      }
-                    }
-                  }
-                },
-              )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
-          }
+            },
+          )
         }
       }
     }

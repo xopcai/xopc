@@ -139,7 +139,7 @@ function parseLayout(raw: RawLayoutResponse): XopcSpacesLayout {
     ? body.mobilePins.map((entry: XopcSpaceMobilePinEntry): XopcSpaceMobilePinEntry => ({
       slot: entry.slot,
       extensionId: entry.extensionId,
-      mode: entry.mode || 'pinned',
+      mode: entry.mode || 'fixed',
     }))
     : [];
   return {

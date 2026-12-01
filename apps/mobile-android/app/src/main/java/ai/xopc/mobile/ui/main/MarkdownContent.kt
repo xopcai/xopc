@@ -320,7 +320,7 @@ private fun MarkdownDocument(
     }
   } else {
     Column(modifier = modifier.testTag("markdown-content"),
-      verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      verticalArrangement = Arrangement.spacedBy(12.dp)) {
       val imageRenderer = LocalMarkdownImageRenderer.current
       val visible = if (imageRenderer == null) document else document.filterIndexed { index, block ->
         index + 1 >= document.size || !redundantMarkdownImageLink(block.node, document[index + 1].node)
@@ -408,10 +408,10 @@ private fun MarkdownBlock(
     is Paragraph -> MarkdownParagraph(node, linkColor, semanticColors, onOpenLink)
     is Heading -> {
       val headingStyle = when (node.level) {
-        1 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 24.sp, lineHeight = 32.sp)
-        2 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 28.sp)
-        3 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 26.sp)
-        else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp)
+        1 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 24.sp, lineHeight = 33.sp)
+        2 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 29.sp)
+        3 -> MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 27.sp)
+        else -> MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
       }
       if (onToggleHeadingCollapse != null) {
         Row(
@@ -539,7 +539,7 @@ private fun MarkdownBlockQuoteOrCallout(
                 firstInline,
                 LocalStreamingMarkdown.current,
                 Modifier.fillMaxWidth(),
-                MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+                MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
                 null,
               )
             }
@@ -596,7 +596,7 @@ private fun MarkdownParagraph(
         val text = buildAnnotatedString { group.forEach { appendInline(it, linkColor, semanticColors, onOpenLink) } }
         if (text.text.isNotBlank()) MarkdownSelection {
           StreamingMarkdownText(text, LocalStreamingMarkdown.current, Modifier.fillMaxWidth(),
-            MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp), null)
+            MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), null)
         }
       }
     }
@@ -610,7 +610,7 @@ private fun MarkdownInlineText(
   semanticColors: NoteSemanticColors,
   onOpenLink: ((String) -> Unit)?,
   modifier: Modifier = Modifier,
-  style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
+  style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
   bold: Boolean = false,
   prefix: String = "",
   taskMarker: String? = null,
@@ -692,7 +692,7 @@ private fun MarkdownList(
   val taskIndices = LocalMarkdownTaskIndices.current
   // Only nesting adds a gutter; continuation lines align after the native marker width.
   val indentation = (depth.coerceAtMost(3) * 14).dp
-  Column(verticalArrangement = Arrangement.spacedBy(4.dp),
+  Column(verticalArrangement = Arrangement.spacedBy(5.dp),
     modifier = Modifier.fillMaxWidth().testTag("markdown-list")) {
     node.children().filterIsInstance<ListItem>().forEachIndexed { index, item ->
       val marker = if (node is OrderedList) "${start + index}. " else "• "
@@ -731,7 +731,7 @@ private fun MarkdownList(
                   }
                 }
                 val taskStyle = MaterialTheme.typography.bodyLarge.copy(
-                  lineHeight = 24.sp,
+                  lineHeight = 26.sp,
                   color = if (checked) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                   textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
                 )
