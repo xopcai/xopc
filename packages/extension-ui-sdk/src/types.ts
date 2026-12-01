@@ -122,7 +122,7 @@ export interface ExtensionClient {
   records: {
     list(
       collection: string,
-      options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number },
+      options?: { sinceMs?: number; includeDeleted?: boolean; limit?: number; offset?: number },
     ): Promise<SpaceRecordsListResponse & { offline?: boolean }>;
     upsert(
       collection: string,

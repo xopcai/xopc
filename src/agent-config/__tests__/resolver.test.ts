@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { AgentDefaultsSchema, RuntimePolicySchema, type AgentDefaults, type AgentEntry } from '../schema.js';
+import { AgentDefaultsSchema, AgentModelsOverrideSchema, RuntimePolicySchema, type AgentDefaults, type AgentEntry } from '../schema.js';
+import { ConfigSchema } from '../../config/schema.js';
 import { resolveEffectiveAgentConfig } from '../resolver.js';
 
 const defaults: AgentDefaults = {
@@ -154,5 +155,24 @@ describe('resolveEffectiveAgentConfig', () => {
       defaults,
       agent: agent({ skills: { mode: 'merge', add: ['coding'], remove: ['coding'] } }),
     })).toThrow('cannot be both added and removed');
+  });
+
+  it('ignores retired phone and phoneUse keys from existing local state', () => {
+    const parsedDefaults = AgentDefaultsSchema.parse({
+      models: {
+        chat: { primary: 'openai/gpt-4o', fallbacks: [] },
+        phoneUse: { primary: 'zhipu-cn/autoglm-phone', fallbacks: [] },
+      },
+    });
+    expect(parsedDefaults.models).not.toHaveProperty('phoneUse');
+    const parsedOverride = AgentModelsOverrideSchema.parse({
+      chat: { primary: 'openai/gpt-4o', fallbacks: [] },
+      phoneUse: { primary: 'xopc-cloud/phone', fallbacks: [] },
+    });
+    expect(parsedOverride).not.toHaveProperty('phoneUse');
+    const parsedConfig = ConfigSchema.parse({
+      phone: { enabled: true, adbPath: '/usr/local/bin/adb' },
+    });
+    expect(parsedConfig).not.toHaveProperty('phone');
   });
 });

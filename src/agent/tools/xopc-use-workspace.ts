@@ -96,6 +96,33 @@ export async function handleDirectWorkspaceCommand(
     return okText({ ...details, result: await runtime.call(args.capabilityId, call) });
   }
 
+  if (mode === 'local_app' && (command === 'layout_get' || command === 'layout_patch')) {
+    const caller: CapabilityContext = {
+      principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
+      surface: 'agent',
+      scopes: ['gateway.admin'],
+      authorize: deps.authorizeCapability ?? (() => true),
+      signal,
+    };
+    if (command === 'layout_get') {
+      const result = await capabilities.call('xopc.local_apps.layout_get', {}, caller);
+      return okText({ ...details, result });
+    }
+    const { idempotencyKey, ...patchInput } = args;
+    if (idempotencyKey !== undefined && typeof idempotencyKey !== 'string') {
+      return errorText('idempotencyKey must be a string', details);
+    }
+    if (dryRun) {
+      return okText({ ...details, result: { ok: true, dryRun: true, patch: patchInput } });
+    }
+    const operation = 'xopc.local_apps.layout_patch';
+    const result = await capabilities.call(operation, patchInput, caller, {
+      ...capabilities.describe(operation, caller),
+      idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : toolCallId,
+    });
+    return okText({ ...details, result });
+  }
+
   if (mode === 'local_app' && (command === 'records_list' || command === 'records_upsert' || command === 'records_delete')) {
     const caller: CapabilityContext = {
       principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,

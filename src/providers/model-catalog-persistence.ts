@@ -53,7 +53,13 @@ const searchSchema = z.object({
   }).strict(),
 }).strict();
 
-const catalogModelSchema = z.object({
+function stripRetiredCatalogModelFields(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('phoneUse' in value)) return value;
+  const { phoneUse: _retired, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
+const catalogModelSchema = z.preprocess(stripRetiredCatalogModelFields, z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   displayNames: z.object({ 'zh-CN': z.string().min(1).optional(), en: z.string().min(1).optional() }).strict().optional(),
@@ -82,7 +88,7 @@ const catalogModelSchema = z.object({
   imageGeneration: imageGenerationSchema.optional(),
   stt: sttSchema.optional(),
   tts: ttsSchema.optional(),
-}).strict();
+}).strict());
 
 const persistedCatalogSchema = z.object({
   schemaVersion: z.literal(2),

@@ -457,6 +457,7 @@ export class LocalAppStore {
       if (deleteRecords) {
         db.prepare('DELETE FROM local_app_records WHERE extension_id = ?').run(extensionId);
         db.prepare('DELETE FROM local_app_record_mutations WHERE extension_id = ?').run(extensionId);
+        db.prepare("DELETE FROM durable_state WHERE namespace = 'extension-ui' AND scope = '' AND key = ?").run(extensionId);
       }
       db.prepare('DELETE FROM local_app_presentation WHERE extension_id = ?').run(extensionId);
       db.prepare('DELETE FROM local_apps WHERE app_id = ?').run(appId);
