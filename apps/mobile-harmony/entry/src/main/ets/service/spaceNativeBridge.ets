@@ -382,7 +382,7 @@ export class XopcSpaceNativeBridge {
           id: id || ('apr_' + Date.now().toString()),
           kind,
           title: String(params['title'] ?? '权限确认'),
-          summary: String(params['summary'] ?? '该空间请求执行敏感操作'),
+          summary: String(params['summary'] ?? '该应用请求执行敏感操作'),
           details,
           extensionId: this.space.extensionId,
         };

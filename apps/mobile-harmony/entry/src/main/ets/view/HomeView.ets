@@ -1114,7 +1114,7 @@ export struct XopcHomeView {
           })
         } else {
           Column() {
-            Text('未找到该空间').fontSize(14).fontColor(this.colors.secondary)
+            Text('未找到该应用').fontSize(14).fontColor(this.colors.secondary)
           }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(this.colors.surface)
         }
       }.hideTitleBar(true).backgroundColor(this.colors.surface)

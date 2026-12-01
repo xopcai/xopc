@@ -13,7 +13,7 @@ struct SpaceRefineBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("让 Ada 修改这个空间", systemImage: "sparkles")
+                Label("让 Ada 修改这个应用", systemImage: "sparkles")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(mobileTheme.action)
                 Spacer()

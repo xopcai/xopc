@@ -240,6 +240,6 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(home).toContain('XopcSpaceContainerView');
     expect(home).toContain('XopcSpacesHubView');
     expect(tabBar).toContain('pinnedSpaceTab(');
-    expect(sidebar).toContain('我的空间');
+    expect(sidebar).toContain('我的应用');
   });
 });

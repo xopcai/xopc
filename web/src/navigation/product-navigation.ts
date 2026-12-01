@@ -41,7 +41,7 @@ export function capabilityPath(section: CapabilitySection): string {
 }
 
 const appSections = [
-  { id: 'apps-library', domain: 'apps', path: '/spaces' },
+  { id: 'apps-library', domain: 'apps', path: '/local-apps' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
 const meSections = [
@@ -52,7 +52,7 @@ export const PRODUCT_DOMAINS = [
   { id: 'work', path: '/', sections: workSections },
   { id: 'space', path: spaceSections[0].path, sections: spaceSections },
   { id: 'capabilities', path: capabilityPath(CAPABILITY_SECTIONS[0]), sections: capabilitySections },
-  { id: 'apps', path: '/spaces', sections: appSections },
+  { id: 'apps', path: '/local-apps', sections: appSections },
   { id: 'me', path: '/user-model', sections: meSections },
 ] as const satisfies readonly ProductDomainDefinition[];
 

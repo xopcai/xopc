@@ -100,7 +100,7 @@ export struct XopcSpacesHubView {
       this.onRefresh();
       this.onOpenSpace(created);
     } catch (err) {
-      this.statusMessage = '创建空间失败：' + (err instanceof Error ? err.message : String(err));
+      this.statusMessage = '创建应用失败：' + (err instanceof Error ? err.message : String(err));
     }
     this.busy = false;
   }
@@ -120,7 +120,7 @@ export struct XopcSpacesHubView {
           .clickEffect(xopcClickEffect())
           .onClick((): void => { this.onBack(); })
 
-          Text('我的空间')
+          Text('我的应用')
             .fontSize(18)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.colors.foreground)
@@ -163,7 +163,7 @@ export struct XopcSpacesHubView {
 
         if (this.spaces.length === 0) {
           Column({ space: 12 }) {
-            Text('还没有自定义空间')
+            Text('还没有自定义应用')
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.foreground)
@@ -172,7 +172,7 @@ export struct XopcSpacesHubView {
               .fontColor(this.colors.secondary)
               .textAlign(TextAlign.Center)
               .padding({ left: 28, right: 28 })
-            Button('创建第一个空间')
+            Button('创建第一个应用')
               .backgroundColor(this.colors.accent)
               .fontColor(this.colors.onAccent)
               .onClick((): void => { this.showCreate = true; })
@@ -234,7 +234,7 @@ export struct XopcSpacesHubView {
       if (this.showCreate) {
         Column() {
           Column({ space: 12 }) {
-            Text('新建自定义空间')
+            Text('新建自定义应用')
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.colors.foreground)
@@ -255,7 +255,7 @@ export struct XopcSpacesHubView {
             }
             .width('100%')
 
-            TextInput({ placeholder: '空间名称，例如：晨间简报', text: this.createName })
+            TextInput({ placeholder: '应用名称，例如：晨间简报', text: this.createName })
               .height(42)
               .fontSize(14)
               .fontColor(this.colors.foreground)
@@ -263,7 +263,7 @@ export struct XopcSpacesHubView {
               .borderRadius(12)
               .onChange((val: string): void => { this.createName = val; })
 
-            TextInput({ placeholder: '想在这个空间里看什么、做什么？', text: this.createIdea })
+            TextInput({ placeholder: '想在这个应用里看什么、做什么？', text: this.createIdea })
               .height(72)
               .fontSize(14)
               .fontColor(this.colors.foreground)
