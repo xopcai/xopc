@@ -18,14 +18,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Base64
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.ByteArrayOutputStream
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -186,7 +183,7 @@ internal fun SpaceContainerScreen(
         } else {
           notification.title
         }
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        xopcShowToast(context, text)
       },
       onPickImage = { _, callback ->
         pendingImagePick?.invoke(null)
@@ -798,8 +795,7 @@ internal fun SpacesHubScreen(
               var cardWindowOrigin by remember(space.id) { mutableStateOf(Offset.Zero) }
               Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = scheme.surface,
-                border = if (isBeingDragged) BorderStroke(1.5.dp, scheme.primary) else null,
+                color = if (isBeingDragged) scheme.primaryContainer else scheme.surface,
                 modifier = Modifier
                   .weight(1f)
                   .scale(if (isBeingDragged) 0.96f else 1f)
@@ -1097,9 +1093,7 @@ internal fun SpacesHubScreen(
     } else if (undoToastText != null && undoPreviousLayout != null) {
       Surface(
         shape = RoundedCornerShape(14.dp),
-        color = scheme.surface,
-        shadowElevation = 8.dp,
-        border = BorderStroke(0.75.dp, scheme.outlineVariant),
+        color = scheme.surfaceContainerHigh,
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .fillMaxWidth()
