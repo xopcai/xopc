@@ -269,60 +269,78 @@ export class LocalAppService {
   private async recoverReleases(): Promise<void> {
     if (!existsSync(this.recoveryRoot())) return;
     for (const id of readdirSync(this.recoveryRoot())) {
-      const marker = this.recoveryMarker(id);
-      const app = this.store.get(id);
-      if (!app) throw new Error(`Pending local app recovery has no database record: ${id}`);
-      if (!/^local-[\p{L}\p{N}-]+$/u.test(app.extensionId)) throw new Error('Invalid local app extension id');
-      const extensionsDir = resolveExtensionsDir();
-      mkdirSync(extensionsDir, { recursive: true });
-      const target = join(extensionsDir, app.extensionId);
-      if (app.installationState === 'installed') {
-        const release = app.activeReleaseId ? this.store.getRelease(id, app.activeReleaseId) : null;
-        if (!release || resolve(release.artifactPath) !== resolve(this.releaseRoot(id), `v${release.version}`)) {
-          throw new Error(`Local app recovery release is unavailable: ${id}`);
-        }
-        validateLocalAppPackage(release.artifactPath, app.extensionId);
-        if (hashLocalAppDirectory(release.artifactPath) !== release.sourceHash) throw new Error(`Local app recovery integrity check failed: ${id}`);
-        const staging = mkdtempSync(join(extensionsDir, '.local-app-recover-'));
-        try {
-          const replacement = join(staging, app.extensionId);
-          cpSync(release.artifactPath, replacement, { recursive: true, filter: shouldCopyLocalAppPath });
-          rmSync(target, { recursive: true, force: true });
-          renameSync(replacement, target);
-        } finally {
-          cleanupReleaseStaging(staging);
-        }
-      } else {
-        rmSync(target, { recursive: true, force: true });
-      }
-      const config = this.options.getConfig();
-      const saved = await this.options.saveConfig(app.installationState === 'installed'
-        ? setExtensionActivation(config, app.extensionId, app.enabled)
-        : removeExtensionActivation(config, app.extensionId));
-      if (!saved.saved) throw new Error(saved.error ?? `Local app recovery config save failed: ${id}`);
-      const orphan = join(this.releaseRoot(id), `v${app.draftVersion}`);
-      const recorded = this.store.listReleases(id).some((release) => resolve(release.artifactPath) === resolve(orphan));
-      if (!recorded && existsSync(orphan)) {
-        const retained = mkdtempSync(join(this.releaseRoot(id), '.interrupted-'));
-        renameSync(orphan, join(retained, 'package'));
-      }
-      this.refreshExtensions('local-app-recovery');
-      rmSync(marker);
-      log.info({ appId: id, releaseId: app.activeReleaseId }, 'Interrupted local app release recovered');
+      await this.recoverRelease(id);
     }
+  }
+
+  private async recoverRelease(id: string): Promise<void> {
+    const marker = this.recoveryMarker(id);
+    const app = this.store.get(id);
+    if (!app) {
+      // Legacy markers only identify the app row, so retain the marker for inspection.
+      const orphanRoot = join(resolveStateDir(), 'local-apps', 'orphaned-releases');
+      mkdirSync(orphanRoot, { recursive: true });
+      const retained = mkdtempSync(join(orphanRoot, `${id}-`));
+      const retainedMarker = join(retained, 'marker');
+      renameSync(marker, retainedMarker);
+      log.warn({ appId: id, path: retainedMarker }, 'Moved local app recovery marker with no database record');
+      return;
+    }
+    if (!/^local-[\p{L}\p{N}-]+$/u.test(app.extensionId)) throw new Error('Invalid local app extension id');
+    const extensionsDir = resolveExtensionsDir();
+    mkdirSync(extensionsDir, { recursive: true });
+    const target = join(extensionsDir, app.extensionId);
+    if (app.installationState === 'installed') {
+      const release = app.activeReleaseId ? this.store.getRelease(id, app.activeReleaseId) : null;
+      if (!release || resolve(release.artifactPath) !== resolve(this.releaseRoot(id), `v${release.version}`)) {
+        throw new Error(`Local app recovery release is unavailable: ${id}`);
+      }
+      validateLocalAppPackage(release.artifactPath, app.extensionId);
+      if (hashLocalAppDirectory(release.artifactPath) !== release.sourceHash) throw new Error(`Local app recovery integrity check failed: ${id}`);
+      const staging = mkdtempSync(join(extensionsDir, '.local-app-recover-'));
+      try {
+        const replacement = join(staging, app.extensionId);
+        cpSync(release.artifactPath, replacement, { recursive: true, filter: shouldCopyLocalAppPath });
+        rmSync(target, { recursive: true, force: true });
+        renameSync(replacement, target);
+      } finally {
+        cleanupReleaseStaging(staging);
+      }
+    } else {
+      rmSync(target, { recursive: true, force: true });
+    }
+    const config = this.options.getConfig();
+    const saved = await this.options.saveConfig(app.installationState === 'installed'
+      ? setExtensionActivation(config, app.extensionId, app.enabled)
+      : removeExtensionActivation(config, app.extensionId));
+    if (!saved.saved) throw new Error(saved.error ?? `Local app recovery config save failed: ${id}`);
+    const orphan = join(this.releaseRoot(id), `v${app.draftVersion}`);
+    const recorded = this.store.listReleases(id).some((release) => resolve(release.artifactPath) === resolve(orphan));
+    if (!recorded && existsSync(orphan)) {
+      const retained = mkdtempSync(join(this.releaseRoot(id), '.interrupted-'));
+      renameSync(orphan, join(retained, 'package'));
+    }
+    this.refreshExtensions('local-app-recovery');
+    rmSync(marker);
+    log.info({ appId: id, releaseId: app.activeReleaseId }, 'Interrupted local app release recovered');
   }
 
   private async mutateRelease(id: string, action: () => Promise<LocalAppDetail>): Promise<LocalAppDetail> {
     return withLocalAppReleaseLock(resolveExtensionsDir(), async () => {
       await this.recoverReleases();
-      if (!this.store.get(id)) throw new Error('Local app not found');
-      const marker = this.recoveryMarker(id);
-      mkdirSync(this.recoveryRoot(), { recursive: true });
-      writeFileSync(marker, '', { flag: 'wx', mode: 0o600, flush: true });
-      const result = await action();
-      rmSync(marker);
-      return result;
+      return this.runReleaseMutation(id, action);
     });
+  }
+
+  /** Run a mutation after recovery while holding the release lock. */
+  private async runReleaseMutation(id: string, action: () => Promise<LocalAppDetail>): Promise<LocalAppDetail> {
+    if (!this.store.get(id)) throw new Error('Local app not found');
+    const marker = this.recoveryMarker(id);
+    mkdirSync(this.recoveryRoot(), { recursive: true });
+    writeFileSync(marker, '', { flag: 'wx', mode: 0o600, flush: true });
+    const result = await action();
+    rmSync(marker);
+    return result;
   }
 
   list(): LocalApp[] {
@@ -1181,14 +1199,18 @@ export class LocalAppService {
       return { app: this.get(app.id)!, alreadyInstalled: false };
     } catch (error) {
       if (createdAppId) {
+        const appId = createdAppId;
         try {
-          const existingApp = this.store.get(createdAppId);
-          if (existingApp?.installationState === 'installed') {
-            await this.uninstall(createdAppId);
-          }
-          this.store.deleteApp(createdAppId, extensionId, { deleteRecords: true });
-        } catch {
-          // Best-effort cleanup after failed store install.
+          await withLocalAppReleaseLock(resolveExtensionsDir(), async () => {
+            if (existsSync(this.recoveryMarker(appId))) await this.recoverRelease(appId);
+            if (this.store.get(appId)?.installationState === 'installed') {
+              await this.runReleaseMutation(appId, () => this.uninstallRelease(appId));
+            }
+            this.store.deleteApp(appId, extensionId, { deleteRecords: true });
+          });
+        } catch (err) {
+          log.warn({ err, appId, extensionId }, 'Failed store app install cleanup could not complete');
+          throw error;
         }
       }
       if (createdProjectId) {
