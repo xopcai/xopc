@@ -5,7 +5,10 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 
 private final class SQLiteHandleBox: @unchecked Sendable {
     let pointer: OpaquePointer
-    init(_ pointer: OpaquePointer) { self.pointer = pointer }
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
     deinit { sqlite3_close(pointer) }
 }
 
@@ -28,13 +31,17 @@ actor SpaceOfflineRecordsStore {
     }
 
     func listRecords(scope: String, extensionID: String, collection: String, includeDeleted: Bool = false) -> [SpaceRecordDTO] {
-        guard let db = database(for: scope) else { return [] }
-        let sql = includeDeleted
-            ? "SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms FROM cached_records WHERE extension_id = ? AND collection = ? ORDER BY updated_at_ms DESC, record_id ASC"
-            : "SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms FROM cached_records WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL ORDER BY updated_at_ms DESC, record_id ASC"
+        guard let databaseHandle = database(for: scope) else { return [] }
+        let deletedFilter = includeDeleted ? "" : "AND deleted_at_ms IS NULL"
+        let sql = """
+        SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
+        FROM cached_records
+        WHERE extension_id = ? AND collection = ? \(deletedFilter)
+        ORDER BY updated_at_ms DESC, record_id ASC
+        """
 
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        guard sqlite3_prepare_v2(databaseHandle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: extensionID)
         bindText(stmt, index: 2, value: collection)
@@ -47,9 +54,9 @@ actor SpaceOfflineRecordsStore {
     }
 
     func saveServerRecords(scope: String, records: [SpaceRecordDTO]) {
-        guard !records.isEmpty, let db = database(for: scope) else { return }
-        exec(db, "BEGIN IMMEDIATE")
-        defer { exec(db, "COMMIT") }
+        guard !records.isEmpty, let databaseHandle = database(for: scope) else { return }
+        exec(databaseHandle, "BEGIN IMMEDIATE")
+        defer { exec(databaseHandle, "COMMIT") }
         let sql = """
         INSERT INTO cached_records (extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -62,7 +69,7 @@ actor SpaceOfflineRecordsStore {
         """
         for record in records {
             var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { continue }
+            guard sqlite3_prepare_v2(databaseHandle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { continue }
             bindText(stmt, index: 1, value: record.extensionId)
             bindText(stmt, index: 2, value: record.collection)
             bindText(stmt, index: 3, value: record.recordId)
@@ -109,7 +116,7 @@ actor SpaceOfflineRecordsStore {
             extensionID: extensionID,
             mutation: SpaceRecordMutationItem(
                 clientMutationId: clientMutationID,
-                op: "upsert",
+                operation: "upsert",
                 collection: collection,
                 recordId: effectiveID,
                 dataJSON: dataJSON,
@@ -147,7 +154,7 @@ actor SpaceOfflineRecordsStore {
             extensionID: extensionID,
             mutation: SpaceRecordMutationItem(
                 clientMutationId: clientMutationID,
-                op: "delete",
+                operation: "delete",
                 collection: collection,
                 recordId: recordID,
                 dataJSON: nil,
@@ -159,16 +166,16 @@ actor SpaceOfflineRecordsStore {
     }
 
     func pendingMutations(scope: String, extensionID: String) -> [SpaceRecordMutationItem] {
-        guard let db = database(for: scope) else { return [] }
+        guard let databaseHandle = database(for: scope) else { return [] }
         let sql = "SELECT client_mutation_id, op, collection, record_id, data_json, expected_version, created_at_ms FROM pending_mutations WHERE extension_id = ? ORDER BY created_at_ms ASC, rowid ASC"
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        guard sqlite3_prepare_v2(databaseHandle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: extensionID)
         var items: [SpaceRecordMutationItem] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             let clientMutationId = readText(stmt, index: 0)
-            let op = readText(stmt, index: 1)
+            let operation = readText(stmt, index: 1)
             let collection = readText(stmt, index: 2)
             let recordId = readText(stmt, index: 3)
             let dataJSON = sqlite3_column_type(stmt, 4) == SQLITE_NULL ? nil : readText(stmt, index: 4)
@@ -176,7 +183,7 @@ actor SpaceOfflineRecordsStore {
             let createdAtMs = sqlite3_column_int64(stmt, 6)
             items.append(SpaceRecordMutationItem(
                 clientMutationId: clientMutationId,
-                op: op,
+                operation: operation,
                 collection: collection,
                 recordId: recordId,
                 dataJSON: dataJSON,
@@ -190,19 +197,21 @@ actor SpaceOfflineRecordsStore {
     func pendingMutationCount(scope: String, extensionID: String) -> Int {
         pendingMutations(scope: scope, extensionID: extensionID).count
     }
+}
 
+extension SpaceOfflineRecordsStore {
     func applySyncResponse(scope: String, extensionID: String, response: SpaceRecordsSyncResponseDTO) {
-        guard let db = database(for: scope) else { return }
+        guard let databaseHandle = database(for: scope) else { return }
         let appliedRecords = response.applied.map(\.record)
         let conflictServerRecords = response.conflicts.map(\.serverRecord)
         saveServerRecords(scope: scope, records: appliedRecords + conflictServerRecords)
 
         let settledIDs = Set(response.applied.map(\.clientMutationId) + response.conflicts.map(\.clientMutationId))
-        exec(db, "BEGIN IMMEDIATE")
-        defer { exec(db, "COMMIT") }
+        exec(databaseHandle, "BEGIN IMMEDIATE")
+        defer { exec(databaseHandle, "COMMIT") }
         for id in settledIDs {
             var delStmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, "DELETE FROM pending_mutations WHERE extension_id = ? AND client_mutation_id = ?", -1, &delStmt, nil) == SQLITE_OK, let delStmt {
+            if sqlite3_prepare_v2(databaseHandle, "DELETE FROM pending_mutations WHERE extension_id = ? AND client_mutation_id = ?", -1, &delStmt, nil) == SQLITE_OK, let delStmt {
                 bindText(delStmt, index: 1, value: extensionID)
                 bindText(delStmt, index: 2, value: id)
                 sqlite3_step(delStmt)
@@ -220,7 +229,7 @@ actor SpaceOfflineRecordsStore {
             INSERT OR REPLACE INTO sync_conflicts (extension_id, client_mutation_id, collection, record_id, server_record_json, client_data_json, client_op)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """
-            if sqlite3_prepare_v2(db, sql, -1, &ins, nil) == SQLITE_OK, let ins {
+            if sqlite3_prepare_v2(databaseHandle, sql, -1, &ins, nil) == SQLITE_OK, let ins {
                 bindText(ins, index: 1, value: extensionID)
                 bindText(ins, index: 2, value: conflict.clientMutationId)
                 bindText(ins, index: 3, value: conflict.collection)
@@ -239,10 +248,10 @@ actor SpaceOfflineRecordsStore {
     }
 
     func conflicts(scope: String, extensionID: String) -> [SpaceRecordConflictItem] {
-        guard let db = database(for: scope) else { return [] }
+        guard let databaseHandle = database(for: scope) else { return [] }
         let sql = "SELECT client_mutation_id, collection, record_id, server_record_json, client_data_json, client_op FROM sync_conflicts WHERE extension_id = ?"
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
+        guard sqlite3_prepare_v2(databaseHandle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return [] }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: extensionID)
         var out: [SpaceRecordConflictItem] = []
@@ -270,9 +279,9 @@ actor SpaceOfflineRecordsStore {
     }
 
     func resolveConflictKeepServer(scope: String, extensionID: String, clientMutationID: String) {
-        guard let db = database(for: scope) else { return }
+        guard let databaseHandle = database(for: scope) else { return }
         var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM sync_conflicts WHERE extension_id = ? AND client_mutation_id = ?", -1, &stmt, nil) == SQLITE_OK, let stmt {
+        if sqlite3_prepare_v2(databaseHandle, "DELETE FROM sync_conflicts WHERE extension_id = ? AND client_mutation_id = ?", -1, &stmt, nil) == SQLITE_OK, let stmt {
             bindText(stmt, index: 1, value: extensionID)
             bindText(stmt, index: 2, value: clientMutationID)
             sqlite3_step(stmt)
@@ -301,10 +310,10 @@ actor SpaceOfflineRecordsStore {
     }
 
     private func getRecord(scope: String, extensionID: String, collection: String, recordID: String) -> SpaceRecordDTO? {
-        guard let db = database(for: scope) else { return nil }
+        guard let databaseHandle = database(for: scope) else { return nil }
         let sql = "SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms FROM cached_records WHERE extension_id = ? AND collection = ? AND record_id = ?"
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        guard sqlite3_prepare_v2(databaseHandle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: extensionID)
         bindText(stmt, index: 2, value: collection)
@@ -313,17 +322,17 @@ actor SpaceOfflineRecordsStore {
     }
 
     private func insertPendingMutation(scope: String, extensionID: String, mutation: SpaceRecordMutationItem) {
-        guard let db = database(for: scope) else { return }
+        guard let databaseHandle = database(for: scope) else { return }
         let sql = """
         INSERT OR IGNORE INTO pending_mutations (extension_id, client_mutation_id, op, collection, record_id, data_json, expected_version, created_at_ms)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
+        guard sqlite3_prepare_v2(databaseHandle, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return }
         defer { sqlite3_finalize(stmt) }
         bindText(stmt, index: 1, value: extensionID)
         bindText(stmt, index: 2, value: mutation.clientMutationId)
-        bindText(stmt, index: 3, value: mutation.op)
+        bindText(stmt, index: 3, value: mutation.operation)
         bindText(stmt, index: 4, value: mutation.collection)
         bindText(stmt, index: 5, value: mutation.recordId)
         if let json = mutation.dataJSON {
@@ -339,10 +348,14 @@ actor SpaceOfflineRecordsStore {
         sqlite3_bind_int64(stmt, 8, mutation.createdAtMs)
         sqlite3_step(stmt)
     }
+}
 
+extension SpaceOfflineRecordsStore {
     private func database(for scope: String) -> OpaquePointer? {
         let key = safeScope(scope)
-        if let existing = openHandles[key] { return existing.pointer }
+        if let existing = openHandles[key] {
+            return existing.pointer
+        }
         try? FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
         let dbURL = baseDirectory.appendingPathComponent("\(key).sqlite")
         var handle: OpaquePointer?
@@ -386,8 +399,8 @@ actor SpaceOfflineRecordsStore {
         return handle
     }
 
-    private func exec(_ db: OpaquePointer, _ sql: String) {
-        sqlite3_exec(db, sql, nil, nil, nil)
+    private func exec(_ databaseHandle: OpaquePointer, _ sql: String) {
+        sqlite3_exec(databaseHandle, sql, nil, nil, nil)
     }
 
     private func bindText(_ stmt: OpaquePointer, index: Int32, value: String) {

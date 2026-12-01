@@ -4,17 +4,17 @@ import XCTest
 @testable import XopcMobile
 
 final class SpacesRuntimeTests: XCTestCase {
-    func testScheduleResolverCapsBottomTabsAtFiveAndRelocatesReplacedCoreTabs() {
+    func testScheduleResolverCapsBottomTabsAtFiveAndRelocatesReplacedCoreTabs() throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         // Monday 10:00 UTC (weekday 1 in 0=Sun..6=Sat)
-        let mondayMorning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 10, minute: 0))!
+        let mondayMorning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 10, minute: 0)))
 
         let layout = SpacesLayout(
             desktopPins: ["local-work", "local-trip"],
             mobilePins: [
                 SpaceMobilePinEntry(slot: 0, extensionId: "local-work", mode: "fixed"),
-                SpaceMobilePinEntry(slot: 1, extensionId: "local-trip", mode: "scheduled"),
+                SpaceMobilePinEntry(slot: 1, extensionId: "local-trip", mode: "scheduled")
             ],
             replacedMobileTabs: [.library, .notes],
             dynamicSlotIndex: 1,
@@ -28,7 +28,7 @@ final class SpacesRuntimeTests: XCTestCase {
                         endMinute: 1080,
                         timezone: "UTC",
                         priorityOnAttention: true
-                    ),
+                    )
                 ],
                 "local-fitness": [
                     SpaceVisibilitySchedule(
@@ -39,8 +39,8 @@ final class SpacesRuntimeTests: XCTestCase {
                         endMinute: 720,
                         timezone: "UTC",
                         priorityOnAttention: true
-                    ),
-                ],
+                    )
+                ]
             ],
             updatedAtMs: 1
         )
@@ -84,7 +84,7 @@ final class SpacesRuntimeTests: XCTestCase {
                     size: html.utf8.count,
                     encoding: "utf8",
                     content: html
-                ),
+                )
             ]
         )
 
@@ -94,7 +94,16 @@ final class SpacesRuntimeTests: XCTestCase {
         let traversal = await cache.readAsset(scope: "gw-1", extensionID: "local-water", releaseID: "rel-1", relativePath: "../etc/passwd")
         XCTAssertNil(traversal)
 
-        let tampered = SpaceBundleManifest(
+        do {
+            try await cache.store(bundle: tamperedBundle(), scope: "gw-1")
+            XCTFail("Expected checksum mismatch error")
+        } catch SpaceBundleCacheError.checksumMismatch {
+            // Expected
+        }
+    }
+
+    private func tamperedBundle() -> SpaceBundleManifest {
+        SpaceBundleManifest(
             appId: "app-1",
             extensionId: "local-water",
             releaseId: "rel-2",
@@ -111,15 +120,9 @@ final class SpacesRuntimeTests: XCTestCase {
                     size: 5,
                     encoding: "utf8",
                     content: "hello"
-                ),
+                )
             ]
         )
-        do {
-            try await cache.store(bundle: tampered, scope: "gw-1")
-            XCTFail("Expected checksum mismatch error")
-        } catch SpaceBundleCacheError.checksumMismatch {
-            // Expected
-        }
     }
 
     func testOfflineRecordsStoreQueuesMutationsAndTracksVersionConflicts() async {
@@ -140,31 +143,7 @@ final class SpacesRuntimeTests: XCTestCase {
         XCTAssertEqual(pendingBefore.count, 1)
 
         // Simulate server conflict on mut-1 (server is already v2).
-        let serverV2 = SpaceRecordDTO(
-            extensionId: "local-water",
-            collection: "logs",
-            recordId: "r1",
-            dataJSON: "{\"ml\":500}",
-            version: 2,
-            updatedAtMs: 999,
-            updatedBy: "agent",
-            deletedAtMs: nil
-        )
-        let syncResponse = SpaceRecordsSyncResponseDTO(
-            applied: [],
-            conflicts: [
-                SpaceRecordsSyncResponseDTO.ConflictPayload(
-                    clientMutationId: "mut-1",
-                    collection: "logs",
-                    recordId: "r1",
-                    reason: "version_conflict",
-                    serverRecord: serverV2,
-                    clientData: AnyCodableJSON(foundationObject: ["ml": 250]),
-                    clientOp: "upsert"
-                ),
-            ],
-            cursorMs: 999
-        )
+        let syncResponse = offlineRecordConflict()
         await store.applySyncResponse(scope: "gw-1", extensionID: "local-water", response: syncResponse)
 
         let pendingAfter = await store.pendingMutationCount(scope: "gw-1", extensionID: "local-water")
@@ -180,6 +159,34 @@ final class SpacesRuntimeTests: XCTestCase {
         let reQueued = await store.pendingMutations(scope: "gw-1", extensionID: "local-water")
         XCTAssertEqual(reQueued.count, 1)
         XCTAssertEqual(reQueued.first?.expectedVersion, 2)
+    }
+
+    private func offlineRecordConflict() -> SpaceRecordsSyncResponseDTO {
+        let serverV2 = SpaceRecordDTO(
+            extensionId: "local-water",
+            collection: "logs",
+            recordId: "r1",
+            dataJSON: "{\"ml\":500}",
+            version: 2,
+            updatedAtMs: 999,
+            updatedBy: "agent",
+            deletedAtMs: nil
+        )
+        return SpaceRecordsSyncResponseDTO(
+            applied: [],
+            conflicts: [
+                SpaceRecordsSyncResponseDTO.ConflictPayload(
+                    clientMutationId: "mut-1",
+                    collection: "logs",
+                    recordId: "r1",
+                    reason: "version_conflict",
+                    serverRecord: serverV2,
+                    clientData: AnyCodableJSON(foundationObject: ["ml": 250]),
+                    clientOp: "upsert"
+                )
+            ],
+            cursorMs: 999
+        )
     }
 
     @MainActor
@@ -215,7 +222,7 @@ final class SpacesRuntimeTests: XCTestCase {
                 installationState: "installed",
                 enabled: true,
                 updatedAt: 90
-            ),
+            )
         ]
         state.spacesLayout = SpacesLayout(
             desktopPins: [],

@@ -60,10 +60,10 @@ struct SpaceContainerView: View {
         }
         .sheet(item: $pendingApproval) { approval in
             SpaceApprovalSheet(approval: approval) { decision in
-                let cb = approvalCallback
+                let callback = approvalCallback
                 approvalCallback = nil
                 pendingApproval = nil
-                cb?(decision)
+                callback?(decision)
             }
         }
         .sheet(isPresented: $showConflictSheet) {
@@ -94,7 +94,11 @@ struct SpaceContainerView: View {
         }
         .sheet(isPresented: Binding(
             get: { shareText != nil },
-            set: { if !$0 { shareText = nil } }
+            set: {
+                if !$0 {
+                    shareText = nil
+                }
+            }
         )) {
             if let shareText {
                 ShareLink(item: shareText) {
@@ -234,7 +238,9 @@ struct SpaceContainerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
 
+extension SpaceContainerView {
     private func prepareSpaceRuntime() async {
         loading = true
         loadError = nil
@@ -242,28 +248,7 @@ struct SpaceContainerView: View {
         let cache = SpaceBundleCache.shared
         let hasCached = await cache.hasBundle(scope: accountScope, extensionID: space.extensionId, releaseID: releaseID)
 
-        let activeBridge = SpaceNativeBridge(
-            space: space,
-            configuration: configuration,
-            accountScope: accountScope,
-            surface: isPinnedTabRoot ? "tab" : "fullscreen",
-            tabBarInset: isPinnedTabRoot ? tabBarInset : 0,
-            safeAreaTop: 0,
-            safeAreaBottom: 0,
-            isDarkMode: colorScheme == .dark,
-            isOffline: false
-        )
-        activeBridge.onConnectivityChanged = { offline, pending in
-            self.isOffline = offline
-            self.pendingMutations = pending
-        }
-        activeBridge.onRequestApproval = { approval, callback in
-            self.pendingApproval = approval
-            self.approvalCallback = callback
-        }
-        activeBridge.onSharePayload = { text in
-            self.shareText = text
-        }
+        let activeBridge = makeNativeBridge()
         bridge = activeBridge
 
         if hasCached {
@@ -297,6 +282,32 @@ struct SpaceContainerView: View {
             loadError = "电脑离线或应用资源暂不可用：\(error.localizedDescription)"
         }
         loading = false
+    }
+
+    private func makeNativeBridge() -> SpaceNativeBridge {
+        let activeBridge = SpaceNativeBridge(
+            space: space,
+            configuration: configuration,
+            accountScope: accountScope,
+            surface: isPinnedTabRoot ? "tab" : "fullscreen",
+            tabBarInset: isPinnedTabRoot ? tabBarInset : 0,
+            safeAreaTop: 0,
+            safeAreaBottom: 0,
+            isDarkMode: colorScheme == .dark,
+            isOffline: false
+        )
+        activeBridge.onConnectivityChanged = { offline, pending in
+            isOffline = offline
+            pendingMutations = pending
+        }
+        activeBridge.onRequestApproval = { approval, callback in
+            pendingApproval = approval
+            approvalCallback = callback
+        }
+        activeBridge.onSharePayload = { text in
+            shareText = text
+        }
+        return activeBridge
     }
 
     private func submitRefine() async {
