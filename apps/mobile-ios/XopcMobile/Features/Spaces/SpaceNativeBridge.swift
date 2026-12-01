@@ -236,9 +236,9 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
             case "ui.reviewPermissions":
                 let approved = await requestNativeApproval(
                     kind: .permission,
-                    title: "空间权限确认",
+                    title: "应用权限确认",
                     summary: "「\(space.name)」请求复核其数据与设备访问权限。",
-                    details: ["应用标识：\(space.extensionId)", "本地数据：仅读写当前空间记录与配置"]
+                    details: ["应用标识：\(space.extensionId)", "本地数据：仅读写当前应用记录与配置"]
                 )
                 sendSuccess(requestId: requestId, result: ["approved": approved])
 
@@ -246,7 +246,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
                 let proposalId = params["proposalId"] as? String ?? ""
                 let approved = await requestNativeApproval(
                     kind: .automationProposal,
-                    title: "审批空间自动化提案",
+                    title: "审批应用自动化提案",
                     summary: "「\(space.name)」提议创建或更新一条定时自动化任务。",
                     details: ["提案编号：\(proposalId)", "仅在你批准后才会启用，并受主机预算上限约束。"]
                 )

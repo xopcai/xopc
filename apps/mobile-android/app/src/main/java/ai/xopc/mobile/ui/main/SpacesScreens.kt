@@ -146,7 +146,7 @@ internal fun SpaceContainerScreen(
     }
     val activeReleaseId = space.activeReleaseId
     if (activeReleaseId == null) {
-      loadError = "请先在 Space Studio 发布稳定版本后再在手机打开。"
+      loadError = "请先在应用工坊发布稳定版本后再在手机打开。"
       loading = false
       return@LaunchedEffect
     }
@@ -161,7 +161,7 @@ internal fun SpaceContainerScreen(
       }
     } catch (error: Throwable) {
       isOffline = true
-      loadError = "电脑离线或空间资源不可用：${error.message.orEmpty()}"
+      loadError = "电脑离线或应用资源不可用：${error.message.orEmpty()}"
     }
     loading = false
   }
@@ -215,10 +215,10 @@ internal fun SpaceContainerScreen(
         }
 
         XopcHeaderIconButton(onClick = { showRefineBar = !showRefineBar }, accent = true) {
-          Icon(painterResource(R.drawable.action_capabilities), "微调空间", Modifier.size(18.dp), tint = scheme.primary)
+          Icon(painterResource(R.drawable.action_capabilities), "微调应用", Modifier.size(18.dp), tint = scheme.primary)
         }
         XopcHeaderIconButton(onClick = onOpenHub) {
-          Icon(painterResource(R.drawable.action_folder), "管理空间", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+          Icon(painterResource(R.drawable.action_folder), "管理应用", Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
         }
       }
 
@@ -261,7 +261,7 @@ internal fun SpaceContainerScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Text(
-              text = loadError ?: "空间暂不可用",
+              text = loadError ?: "应用暂不可用",
               style = MaterialTheme.typography.bodyMedium,
               color = scheme.onSurfaceVariant,
             )
@@ -284,7 +284,7 @@ internal fun SpaceContainerScreen(
       ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("让 Ada 修改这个空间", style = MaterialTheme.typography.labelMedium, color = scheme.primary, modifier = Modifier.weight(1f))
+            Text("让 Ada 修改这个应用", style = MaterialTheme.typography.labelMedium, color = scheme.primary, modifier = Modifier.weight(1f))
             TextButton(onClick = { showRefineBar = false }) { Text("收起") }
           }
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,9 +424,9 @@ internal fun SpacesHubScreen(
   var errorText by remember { mutableStateOf<String?>(null) }
 
   val templates = listOf(
-    "每日饮水与运动" to "做一个简洁的每日饮水与运动打卡空间，记录每次喝水毫升数与运动分钟数，展示今日进度和 7 天趋势。",
-    "旅行规划看板" to "做一个旅行行程与预算追踪空间，按日期分组展示行程项、预订状态和总预算。",
-    "订阅与账单管家" to "做一个个人订阅与月度账单追踪空间，记录续费日期、金额和分类，高亮即将续费项。",
+    "每日饮水与运动" to "做一个简洁的每日饮水与运动打卡小应用，记录每次喝水毫升数与运动分钟数，展示今日进度和 7 天趋势。",
+    "旅行规划看板" to "做一个旅行行程与预算追踪小应用，按日期分组展示行程项、预订状态和总预算。",
+    "订阅与账单管家" to "做一个个人订阅与月度账单追踪小应用，记录续费日期、金额和分类，高亮即将续费项。",
   )
 
   Column(
@@ -442,7 +442,7 @@ internal fun SpacesHubScreen(
       XopcHeaderIconButton(onClick = onBack) {
         Icon(painterResource(R.drawable.action_back), "返回", Modifier.size(20.dp), tint = scheme.onSurface)
       }
-      Text("空间", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 8.dp))
+      Text("我的应用", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 8.dp))
       Button(onClick = { newName = ""; newIdea = ""; showCreate = true }) { Text("新建") }
     }
 
@@ -459,7 +459,7 @@ internal fun SpacesHubScreen(
         item {
           Surface(shape = RoundedCornerShape(16.dp), color = scheme.surface) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text("还没有专属空间", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+              Text("还没有自定义应用", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
               Text("用一句话告诉 Ada，生成一个可在手机离线使用的个人看板或追踪器。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
           }
@@ -532,10 +532,10 @@ internal fun SpacesHubScreen(
   if (showCreate) {
     AlertDialog(
       onDismissRequest = { showCreate = false },
-      title = { Text("新建空间") },
+      title = { Text("新建应用") },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("空间名称") }, singleLine = true)
+          OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("应用名称") }, singleLine = true)
           OutlinedTextField(value = newIdea, onValueChange = { newIdea = it }, label = { Text("告诉 Ada 你想要什么") }, minLines = 3)
         }
       },

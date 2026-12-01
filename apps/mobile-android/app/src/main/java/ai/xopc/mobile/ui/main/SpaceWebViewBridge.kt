@@ -252,9 +252,9 @@ internal class SpaceNativeBridge(
         "ui.reviewPermissions" -> {
           val approved = requestApproval(
             SpaceApprovalKind.Permission,
-            "空间权限确认",
+            "应用权限确认",
             "「${space.name}」请求复核数据与设备访问权限。",
-            listOf("应用标识：${space.extensionId}", "本地数据：仅读写当前空间记录与配置"),
+            listOf("应用标识：${space.extensionId}", "本地数据：仅读写当前应用记录与配置"),
           )
           sendSuccess(requestId, JSONObject().put("approved", approved))
         }
@@ -262,7 +262,7 @@ internal class SpaceNativeBridge(
           val proposalId = params.optString("proposalId")
           val approved = requestApproval(
             SpaceApprovalKind.AutomationProposal,
-            "审批空间自动化提案",
+            "审批应用自动化提案",
             "「${space.name}」提议创建或更新一条定时自动化任务。",
             listOf("提案编号：$proposalId", "仅在你批准后启用，并受主机费用上限保护。"),
           )

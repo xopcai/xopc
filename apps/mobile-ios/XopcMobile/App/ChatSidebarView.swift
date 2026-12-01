@@ -38,7 +38,7 @@ struct ChatSidebarView: View {
                         }
                     }
 
-                    sidebarSection("我的空间") {
+                    sidebarSection("我的应用") {
                         ForEach(sortedSpaces.prefix(5)) { space in
                             Button {
                                 if let onOpenSpace {
@@ -68,7 +68,7 @@ struct ChatSidebarView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("chat-sidebar-space-\(space.extensionId)")
                         }
-                        row("全部空间与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
+                        row("全部应用与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
                             .accessibilityIdentifier("chat-sidebar-spaces-hub")
                     }
 

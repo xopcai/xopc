@@ -137,7 +137,7 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
             <span>Ada</span>
             <span>{language === 'zh' ? '对话' : 'Chat'}</span>
             <span>{language === 'zh' ? '工作台' : 'Work'}</span>
-            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-accent-fg">{language === 'zh' ? '当前空间' : 'Space'}</span>
+            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-accent-fg">{language === 'zh' ? '当前应用' : 'App'}</span>
           </div>
         </div>
       </div>

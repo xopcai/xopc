@@ -152,14 +152,14 @@ struct SpaceContainerView: View {
                     .frame(width: 38, height: 38)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("微调这个空间")
+            .accessibilityLabel("微调这个应用")
 
             Menu {
-                Button("刷新空间", systemImage: "arrow.clockwise") {
+                Button("刷新应用", systemImage: "arrow.clockwise") {
                     reloadToken += 1
                     Task { _ = await bridge?.flushPendingMutations() }
                 }
-                Button("管理全部空间", systemImage: "square.stack") {
+                Button("管理全部应用", systemImage: "square.stack") {
                     onOpenHub()
                 }
             } label: {
@@ -201,7 +201,7 @@ struct SpaceContainerView: View {
         if loading {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("正在载入空间…")
+                Text("正在载入应用…")
                     .font(.footnote)
                     .foregroundStyle(mobileTheme.secondary)
             }
@@ -221,7 +221,7 @@ struct SpaceContainerView: View {
                 Image(systemName: "square.stack.3d.up.slash")
                     .font(.largeTitle)
                     .foregroundStyle(mobileTheme.secondary)
-                Text(loadError ?? "该空间尚未发布可用版本")
+                Text(loadError ?? "该应用尚未发布可用版本")
                     .font(.subheadline)
                     .foregroundStyle(mobileTheme.secondary)
                     .multilineTextAlignment(.center)
@@ -277,7 +277,7 @@ struct SpaceContainerView: View {
         }
 
         guard let activeReleaseID = space.activeReleaseId else {
-            loadError = "请先在 Space Studio 发布一个稳定版本后再在手机打开。"
+            loadError = "请先在应用工坊发布一个稳定版本后再在手机打开。"
             loading = false
             return
         }
@@ -294,7 +294,7 @@ struct SpaceContainerView: View {
             conflicts = await SpaceOfflineRecordsStore.shared.conflicts(scope: accountScope, extensionID: space.extensionId)
         } catch {
             isOffline = true
-            loadError = "电脑离线或空间资源暂不可用：\(error.localizedDescription)"
+            loadError = "电脑离线或应用资源暂不可用：\(error.localizedDescription)"
         }
         loading = false
     }

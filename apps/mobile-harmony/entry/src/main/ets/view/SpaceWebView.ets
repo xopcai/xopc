@@ -47,7 +47,7 @@ export struct XopcSpaceWebView {
   build() {
     if (this.failed) {
       Column({ space: 10 }) {
-        Text('空间视图渲染异常，请点击刷新重试。')
+        Text('应用视图渲染异常，请点击刷新重试。')
           .fontSize(14)
           .fontColor(this.colors.secondary)
       }
