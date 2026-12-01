@@ -516,7 +516,7 @@ export struct XopcHomeView {
     registerMobileAppToolHooks({
       readUIState: (): MobileAppUIStateSnapshot => ({
         activeTab: this.selectedTab,
-        visibleTabs: this.visibleTabs.slice(),
+        visibleTabs: this.visibleBottomTabs.slice(),
         appearance: appSettings.theme,
         colorPreset: appSettings.colorScheme,
         language: appSettings.effectiveLanguage(),
