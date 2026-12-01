@@ -81,9 +81,11 @@ export function ChatPage({
   beforeSend,
   prepareSendContext,
   onRunSettled,
+  onRunningChange,
   composerPlaceholder,
   embeddedAttachmentHandoffId,
   draftSeed,
+  autoSendSeed,
   sourceNoteInView = false,
   embedded = false,
   conversationId,
@@ -102,9 +104,11 @@ export function ChatPage({
   beforeSend?: () => Promise<boolean>;
   prepareSendContext?: () => Promise<ComposerContextRef | null>;
   onRunSettled?: () => void;
+  onRunningChange?: (running: boolean) => void;
   composerPlaceholder?: string;
   embeddedAttachmentHandoffId?: string;
   draftSeed?: { id: number; text: string } | null;
+  autoSendSeed?: { id: number; text: string } | null;
   sourceNoteInView?: boolean;
   automationWorkspace?: boolean;
   automationExecution?: boolean;
@@ -570,6 +574,41 @@ export function ChatPage({
     routeComposerSeedMarkerRef,
     onSend: handleComposerSend,
   });
+
+  useEffect(() => {
+    onRunningChange?.(running);
+  }, [onRunningChange, running]);
+
+  const handledAutoSendSeedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!autoSendSeed || !autoSendSeed.text.trim()) return;
+    if (handledAutoSendSeedRef.current === autoSendSeed.id) return;
+    if (
+      !auth.hasToken
+      || session.showSessionLoading
+      || session.sessionRoutePending
+      || !session.conversationId
+      || !session.modelConfigReady
+      || session.modelConfigSaving
+      || stream.sending
+      || stream.streaming
+    ) {
+      return;
+    }
+    handledAutoSendSeedRef.current = autoSendSeed.id;
+    void handleComposerSend(autoSendSeed.text, []);
+  }, [
+    autoSendSeed,
+    auth.hasToken,
+    session.showSessionLoading,
+    session.sessionRoutePending,
+    session.conversationId,
+    session.modelConfigReady,
+    session.modelConfigSaving,
+    stream.sending,
+    stream.streaming,
+    handleComposerSend,
+  ]);
 
   const headerContext = useMemo(() => ({
     project: scopedProject,

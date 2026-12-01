@@ -518,12 +518,23 @@ export class LocalAppService {
     });
   }
 
+  private deriveNameFromIdea(idea: string): string {
+    const cleaned = idea
+      .replace(/^(?:(?:请|帮我|帮忙|我想|我要|想要|做一个|做个|创建一个|新建一个|设计一个|build me a|create a|make a|build a|i want a|i need a)\s*)+/i, '')
+      .replace(/[\r\n]+/g, ' ')
+      .split(/[，。,.；;！？!?\n]/)[0]
+      ?.trim() ?? '';
+    if (!cleaned) return 'My App';
+    return cleaned.length > 24 ? cleaned.slice(0, 24).trim() : cleaned;
+  }
+
   private createInternal(
     input: CreateLocalAppInput,
     uiSource?: { markup: string; styles: string; script: string },
   ): LocalAppDetail {
-    const name = requireText(input.name, 'App name');
     const idea = requireText(input.idea, 'App idea');
+    const providedName = typeof input.name === 'string' ? input.name.trim() : '';
+    const name = providedName || this.deriveNameFromIdea(idea);
     const suffix = randomBytes(4).toString('hex');
     const slug = slugifyProjectName(name).slice(0, 48);
     const extensionId = `local-${slug}-${suffix}`;

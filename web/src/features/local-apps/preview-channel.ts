@@ -8,7 +8,12 @@ export const LOCAL_APP_PREVIEW_CONNECT_MESSAGE = Object.freeze({
 export function attachLocalAppPreviewChannel(
   iframe: HTMLIFrameElement,
   onMessage: (value: unknown) => void,
-  options?: { runId: string; beforeRun: () => Promise<void>; onError: (error: unknown) => void },
+  options?: {
+    runId: string;
+    beforeRun: () => Promise<void>;
+    onError: (error: unknown) => void;
+    onPortReady?: (post: (message: unknown) => void) => void;
+  },
 ): () => void {
   let port: MessagePort | null = null;
   let generation = 0;
@@ -36,6 +41,9 @@ export function attachLocalAppPreviewChannel(
     };
     port.start();
     iframe.contentWindow?.postMessage(LOCAL_APP_PREVIEW_CONNECT_MESSAGE, '*', [channel.port2]);
+    options?.onPortReady?.((msg) => {
+      if (current === generation) port?.postMessage(msg);
+    });
   };
   iframe.addEventListener('load', connect);
   connect();
