@@ -1,17 +1,219 @@
 import Foundation
 
+struct PersonalAmbientStatus: Equatable, Sendable {
+    let emoji: String
+    let labelKey: String
+}
+
+struct LiveToolActivity: Equatable, Identifiable, Sendable {
+    let id: String
+    let toolName: String
+    let category: String?
+    let action: String?
+    var status: String
+}
+
+enum AssistantLiveActivityClassifier {
+    static func normalizedToolID(_ name: String) -> String {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+        let afterDoubleUnderscore = lower.components(separatedBy: "__").last ?? lower
+        return afterDoubleUnderscore.components(separatedBy: ".").last ?? afterDoubleUnderscore
+    }
+
+    private static func isInternalDiscoveryTool(_ id: String) -> Bool {
+        ["tool_search", "tool_manual", "skill_view"].contains(id)
+    }
+
+    /// Muse Layer-1 calm, non-technical ambient cue for Personal (Ada) chat while a tool is actively running.
+    static func personalAmbientStatus(for tool: LiveToolActivity?) -> PersonalAmbientStatus? {
+        guard let tool else { return nil }
+        let id = normalizedToolID(tool.toolName)
+        if isInternalDiscoveryTool(id) { return nil }
+        switch id {
+        case "computer_use": return .init(emoji: "💻", labelKey: "正在操作电脑…")
+        case "phone_use": return .init(emoji: "📱", labelKey: "正在操作手机…")
+        case "browser_use": return .init(emoji: "🌐", labelKey: "正在浏览网页…")
+        case "image_generate", "image_generation": return .init(emoji: "🎨", labelKey: "正在绘制图片…")
+        case "music_generation": return .init(emoji: "🎵", labelKey: "正在创作音乐…")
+        case "video_draft", "video_generation": return .init(emoji: "🎬", labelKey: "正在制作视频…")
+        case "delegate_task", "personal_task", "personal_request": return .init(emoji: "📋", labelKey: "正在安排任务…")
+        default: break
+        }
+        let category = tool.category?.lowercased() ?? ""
+        let action = tool.action?.lowercased() ?? ""
+        if category == "memory" || id.contains("memory") || id.contains("recall") {
+            return .init(emoji: "💭", labelKey: "正在回忆相关背景…")
+        }
+        if (category == "web" && action == "search") || id.contains("web_search") || id == "search_web" {
+            return .init(emoji: "🔍", labelKey: "正在查资料…")
+        }
+        if category == "web" || category == "navigation" || ["web_fetch", "web_extract", "open_url"].contains(id) {
+            return .init(emoji: "🌐", labelKey: "正在看网页…")
+        }
+        if (category == "file" && (action == "read" || action == "list")) || category == "code"
+            || ["read_file", "read_media", "list_dir", "grep", "find", "glob"].contains(id) || id.contains("search")
+        {
+            return .init(emoji: "📄", labelKey: "正在查看资料…")
+        }
+        if category == "file" || ["write_file", "edit_file", "apply_patch"].contains(id) {
+            return .init(emoji: "✏️", labelKey: "正在整理内容…")
+        }
+        if category == "command" || ["exec_command", "run_command", "bash", "shell"].contains(id) {
+            return .init(emoji: "⚙️", labelKey: "正在处理中…")
+        }
+        return nil
+    }
+
+    /// Muse Layer-2 compact live status verb for ordinary (work) agents.
+    static func agentStatusKey(phase: String, runningTool: LiveToolActivity?) -> String {
+        if let tool = runningTool {
+            let id = normalizedToolID(tool.toolName)
+            if isInternalDiscoveryTool(id) {
+                return "正在准备工具…"
+            }
+            switch id {
+            case "computer_use": return "正在操作电脑…"
+            case "phone_use": return "正在操作手机…"
+            case "browser_use": return "正在浏览网页…"
+            case "image_generate", "image_generation": return "正在生成图片…"
+            case "music_generation": return "正在生成音乐…"
+            case "video_draft", "video_generation": return "正在生成视频…"
+            case "delegate_task", "personal_task", "personal_request": return "正在委派任务…"
+            default: break
+            }
+            let category = tool.category?.lowercased() ?? ""
+            let action = tool.action?.lowercased() ?? ""
+            if category == "memory" || id.contains("memory") || id.contains("recall") {
+                return "正在检索记忆…"
+            }
+            if (category == "web" && action == "search") || id.contains("web_search") || id == "search_web" {
+                return "正在搜索资料…"
+            }
+            if category == "web" || category == "navigation" || ["web_fetch", "web_extract", "open_url"].contains(id) {
+                return "正在查看网页…"
+            }
+            if category == "code" {
+                return "正在搜索代码…"
+            }
+            if (category == "file" && (action == "read" || action == "list"))
+                || ["read_file", "read_media", "list_dir"].contains(id)
+            {
+                return "正在读取文件…"
+            }
+            if category == "file" || ["write_file", "edit_file", "apply_patch"].contains(id) {
+                return "正在修改文件…"
+            }
+            if category == "command" || ["exec_command", "run_command", "bash", "shell"].contains(id) {
+                return "正在运行命令…"
+            }
+            if category == "planning" || id == "update_plan" {
+                return "正在更新计划…"
+            }
+            if id.contains("search") {
+                return "正在搜索资料…"
+            }
+            return "正在使用工具…"
+        }
+        switch phase {
+        case "responding": return "正在整理回复…"
+        case "retrying": return "正在重试模型…"
+        default: return "正在思考…"
+        }
+    }
+}
+
 struct AssistantRunProgress: Equatable {
     var runID: String?
     var stages: [ExecutionActivityItem] = []
+    var activeTools: [LiveToolActivity] = []
+    var phase: String = "thinking"
+    var textSurface: String?
     var status: String?
 
     var terminalStatus: String? {
         status.flatMap { ["error", "cancelled", "suspended"].contains($0) ? $0 : nil }
     }
 
+    var runningTool: LiveToolActivity? {
+        activeTools.last { $0.status == "running" }
+    }
+
+    var completedToolCount: Int {
+        activeTools.filter { $0.status != "running" }.count
+    }
+
+    var personalAmbientStatus: PersonalAmbientStatus? {
+        AssistantLiveActivityClassifier.personalAmbientStatus(for: runningTool)
+    }
+
+    var agentStatusKey: String {
+        AssistantLiveActivityClassifier.agentStatusKey(phase: phase, runningTool: runningTool)
+    }
+
     mutating func begin(_ id: String) {
         if runID != id {
             self = Self(runID: id)
+        }
+    }
+
+    mutating func apply(_ event: RunStreamEvent) {
+        if let surface = event.textSurface, !surface.isEmpty {
+            textSurface = surface
+        }
+        switch event.name {
+        case "run_start":
+            if runningTool == nil {
+                phase = "thinking"
+            }
+        case "thinking_delta":
+            if runningTool == nil {
+                phase = "thinking"
+            }
+        case "tool_start":
+            let callID = event.toolCallId ?? (event.toolName != nil ? "event:\(event.sequence)" : nil)
+            if let callID, let toolName = event.toolName, !toolName.isEmpty {
+                if let index = activeTools.firstIndex(where: { $0.id == callID }) {
+                    activeTools[index].status = "running"
+                } else {
+                    activeTools.append(.init(
+                        id: callID,
+                        toolName: toolName,
+                        category: event.toolActivity?.category,
+                        action: event.toolActivity?.action,
+                        status: "running"
+                    ))
+                    if activeTools.count > 100 {
+                        activeTools.removeFirst(activeTools.count - 100)
+                    }
+                }
+                phase = "tool"
+            }
+        case "tool_end":
+            let nextStatus = event.status == "error" ? "error" : "done"
+            if let callID = event.toolCallId,
+               let index = activeTools.firstIndex(where: { $0.id == callID })
+            {
+                activeTools[index].status = nextStatus
+            } else if let index = activeTools.lastIndex(where: { $0.status == "running" }) {
+                activeTools[index].status = nextStatus
+            }
+            phase = runningTool != nil ? "tool" : "thinking"
+        case "progress":
+            if event.stage == "model_retry" || event.stage == "model_fallback" {
+                phase = "retrying"
+            }
+        case "assistant_delta":
+            if let delta = event.delta, !delta.isEmpty, runningTool == nil {
+                phase = "responding"
+            }
+        case "run_end", "error":
+            for index in activeTools.indices where activeTools[index].status == "running" {
+                activeTools[index].status = event.name == "error" ? "error" : "done"
+            }
+        default:
+            break
         }
     }
 

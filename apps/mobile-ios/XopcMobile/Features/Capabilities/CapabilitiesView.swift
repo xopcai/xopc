@@ -5,7 +5,6 @@ import SwiftUI
 import UIKit
 
 private let capabilityQrContext = CIContext()
-private let capabilityCompactDetent = PresentationDetent.height(420)
 private let capabilityExpandedDetent = PresentationDetent.fraction(0.82)
 
 struct CapabilityCardLabel<Leading: View, Trailing: View>: View {
@@ -739,7 +738,7 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
     @State private var openedURL: URL?
     @State private var pollingNow = false
     @State private var showQr = false
-    @State private var drawerDetent = capabilityCompactDetent
+    @State private var drawerDetent = capabilityExpandedDetent
     @State private var savingQr = false
     @State private var qrFeedback: String?
     @State private var confirmation: CapabilityPanelPayload.Action?
@@ -883,16 +882,13 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
 
     private var panelPresentation: some View {
         panelNavigation
-            .presentationDetents([capabilityCompactDetent, capabilityExpandedDetent, .large], selection: $drawerDetent)
+            .presentationDetents([capabilityExpandedDetent, .large], selection: $drawerDetent)
             .presentationContentInteraction(.scrolls)
             .presentationDragIndicator(.visible)
             .presentationBackground(theme.canvas)
             .onChange(of: panel?.qrUrl) { qrFeedback = nil }
             .onChange(of: panel?.copyable?.content) { copiedBlock = false }
             .onChange(of: verifiedURL) { showQr = false }
-            .onChange(of: needsExpandedDrawer, initial: true) {
-                drawerDetent = needsExpandedDrawer ? capabilityExpandedDetent : capabilityCompactDetent
-            }
     }
 
     private var pollIdentity: String {
@@ -1025,10 +1021,17 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
         mainActions.first { $0.id == "pair-cancel" }
     }
 
+    private var distinctHeadline: String? {
+        guard let headline = panel?.headline?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !headline.isEmpty,
+              headline != name.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return headline
+    }
+
     @ViewBuilder private var panelStatus: some View {
-        if panel?.headline != nil || panel?.subtitle != nil {
+        if distinctHeadline != nil || panel?.subtitle != nil {
             VStack(alignment: .leading, spacing: 4) {
-                if let headline = panel?.headline {
+                if let headline = distinctHeadline {
                     Text(verbatim: headline)
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(theme.foreground)
@@ -1230,20 +1233,6 @@ private struct CapabilitySettingsPanel<Icon: View>: View {
 
     private var extraFields: [CapabilityPanelPayload.Field] {
         visibleFields.filter { $0.advanced == true }
-    }
-
-    private var needsExpandedDrawer: Bool {
-        let shownFields = advanced ? visibleFields : mainFields
-        return (panel?.qrUrl != nil && (verifiedURL == nil || showQr))
-            || panel?.reviewText != nil
-            || !(panel?.steps?.isEmpty ?? true)
-            || visibleCopyable != nil
-            || !visibleLinks.isEmpty
-            || (advanced && (!extraFields.isEmpty || !extraActions.isEmpty))
-            || (detailsOpen && panel?.details?.isEmpty == false)
-            || shownFields.count >= 3
-            || shownFields.contains { ["list", "headers"].contains($0.type) || ($0.type == "multiline" && $0.id != "target") }
-            || (panel?.results?.count ?? 0) >= 3
     }
 
     private var mainActions: [CapabilityPanelPayload.Action] {

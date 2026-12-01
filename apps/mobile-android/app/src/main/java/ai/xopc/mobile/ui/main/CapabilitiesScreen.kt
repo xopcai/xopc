@@ -650,7 +650,6 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
   val qrValue = panel?.value("qrUrl")
   var showQr by remember(authUrl) { mutableStateOf(false) }
   val qrOnly = if (authUrl == null) qrValue else null
-  val visibleFields = allFields.filter { advanced || !it.optBoolean("advanced") }
   val results = panel?.objects("results").orEmpty()
   val steps = panel?.strings("steps").orEmpty()
   val visibleLinks = panel?.objects("links").orEmpty().filter { link ->
@@ -667,16 +666,7 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
         values[id].orEmpty() != initial
       }
   }
-  val expanded = (qrValue != null && (qrOnly != null || showQr)) ||
-    panel?.value("reviewText") != null ||
-    steps.isNotEmpty() || visibleLinks.isNotEmpty() || visibleCopyable != null ||
-    (hasAdvanced && advanced) || (detailsOpen && panel?.value("details") != null) ||
-    visibleFields.size >= 3 || visibleFields.any {
-      val type = it.value("type")
-      type in setOf("list", "headers") || (type == "multiline" && it.value("id") != "target")
-    } || results.size >= 3
-  val drawerHeight = if (expanded) Modifier.fillMaxHeight(.82f)
-    else Modifier.heightIn(max = if (isMcpSetup) 460.dp else 420.dp).fillMaxHeight()
+  val drawerHeight = Modifier.fillMaxHeight(.82f)
   val expiresAt = panel?.optLong("expiresAt") ?: 0L
   val primary = mainActions.firstOrNull()?.takeIf { readyPrompt == null && authUrl == null && qrOnly == null && pollAction == null }
   val cancel = mainActions.find { it.value("id") == "pair-cancel" }
@@ -699,8 +689,8 @@ private fun CapabilitySettingsPanel(name: String, summary: String, origin: Strin
     }
     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
       .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp)) {
-      val headline = panel?.value("headline")
+      verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      val headline = panel?.value("headline")?.takeIf { it.trim() != name.trim() }
       val subtitle = panel?.value("subtitle")
       if (headline != null || subtitle != null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {

@@ -22,11 +22,11 @@ import { XopcChatRow, XopcChatAttachment, XopcChatBlock, XopcContextRef, XopcRef
   XopcSecretRequestView, XopcSecretSubmission, XopcSessionItem } from '../model/chat';
 import { XopcChatMessageContent } from './ChatMessageContent';
 import { XopcChatStepsView } from './ChatStepsView';
-import { chatStageStatus } from '../common/chatLiveActivity';
+import { chatHasRunningTool, chatStageStatus } from '../common/chatLiveActivity';
 import { CHAT_ACTION_PANEL_CLOSE_MS, CHAT_ACTION_PANEL_OPEN_MS, XopcChatActionPanel } from './ChatActionPanel';
 import { XopcChatExecutionDetailView } from './ChatExecutionDetailView';
 import { XopcChatRepository } from '../repository/chatRepository';
-import { chatAnswerText, chatAnswerStarted, chatAttachments } from '../common/chatRichContent';
+import { chatAnswerText, chatAnswerStarted, chatAttachments, chatCompletedStepCount } from '../common/chatRichContent';
 import { extractMarkdownCodeBlocks } from '../common/chatDisplay';
 import { XopcChatMediaView } from './ChatMediaView';
 import { XopcGeneratedMediaRow, XopcGeneratedVideoDrawer } from './GeneratedMediaView';
@@ -1885,8 +1885,23 @@ export struct XopcChatView {
               }.width('100%').justifyContent(FlexAlign.End)
             }.width('100%').alignItems(HorizontalAlign.End)
           } else if (item.item.role === 'assistant') {
-            Column({ space: 2 }) {
-              if (this.personalConversation && item.item.live && !chatAnswerStarted(item.item) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
+            Column({ space: 4 }) {
+              if (!this.personalConversation && !item.item.live && chatCompletedStepCount(item.item) > 0 && chatAnswerStarted(item.item)) {
+                Button({ type: ButtonType.Normal }) {
+                  Row({ space: 6 }) {
+                    Circle().width(6).height(6).fill(this.colors.accent).opacity(0.8).accessibilityLevel('no')
+                    Text($r('app.string.agent_completed_steps_summary', chatCompletedStepCount(item.item)))
+                      .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary).maxLines(1)
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(11).fontColor([this.colors.secondary]).opacity(0.7)
+                  }.alignItems(VerticalAlign.Center)
+                }.id('chat-execution-summary-' + item.item.id)
+                  .constraintSize({ minHeight: 34 })
+                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                  .borderRadius(this.colors.corner(17)).backgroundColor(this.colors.input)
+                  .onClick((): void => { this.openExecutionDetail(item.item); })
+              }
+              if (this.personalConversation && item.item.live && (!chatAnswerStarted(item.item) || chatHasRunningTool(item.item)) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
                 XopcChatStepsView({ row: item.item,
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
                     && this.layout.foreground && !this.layout.reduceMotion })
@@ -1933,7 +1948,8 @@ export struct XopcChatView {
               if (!this.personalConversation && (item.item.live || !!chatStageStatus(item.item))) {
                 XopcChatStepsView({ row: item.item, staged: true, paused: !!item.item.live && (!!this.prompt.prompt || !!this.chat.activeSecretRequest),
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
-                    && this.layout.foreground && !this.layout.reduceMotion })
+                    && this.layout.foreground && !this.layout.reduceMotion,
+                  onShowDetail: (row: XopcChatRow): void => { this.openExecutionDetail(row); } })
               }
               this.generatedMediaRows({ replyId: item.item.id })
             }.width('100%').alignItems(HorizontalAlign.Start)

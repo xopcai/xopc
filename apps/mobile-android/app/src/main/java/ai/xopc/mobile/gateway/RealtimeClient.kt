@@ -47,25 +47,39 @@ data class RunStreamEvent(
   val offset: Int?,
   val presentation: String? = null,
   val status: String? = null,
+  val toolCallId: String? = null,
+  val toolName: String? = null,
+  val toolCategory: String? = null,
+  val toolAction: String? = null,
+  val stage: String? = null,
+  val textSurface: String? = null,
 ) {
   companion object {
     fun parse(topic: String, event: String, data: JSONObject): RunStreamEvent? {
       val runId = topic.removePrefix("run:")
       if (!topic.startsWith("run:") || data.optString("runId") != runId) return null
       val conversationId = data.optString("conversationId").takeIf(String::isNotBlank) ?: return null
-      if (event !in setOf("assistant_delta", "assistant_message_end", "clarify_request", "run_end", "error", "tool_end")) return null
-      val payload = data.optJSONObject("payload") ?: return null
-      if (event == "tool_end" &&
-        (payload.optString("toolName") != "music_generation" || payload.optString("status") != "success")) return null
+      if (event !in setOf(
+          "run_start", "tool_start", "tool_end", "progress",
+          "assistant_delta", "assistant_message_end", "clarify_request", "run_end", "error"
+        )) return null
+      val payload = data.optJSONObject("payload") ?: if (event == "run_start") JSONObject() else return null
+      val activity = payload.optJSONObject("activity")
       return RunStreamEvent(
-        runId,
-        conversationId,
-        event,
-        (payload.opt("messageId") as? String)?.takeIf(String::isNotBlank),
-        (payload.opt("delta") as? String)?.takeIf(String::isNotEmpty),
-        (payload.opt("offset") as? Number)?.toInt()?.takeIf { it >= 0 },
-        payload.optString("presentation").takeIf(String::isNotBlank),
-        payload.optString("status").takeIf { it in setOf("success", "error", "cancelled", "suspended") },
+        runId = runId,
+        conversationId = conversationId,
+        type = event,
+        messageId = (payload.opt("messageId") as? String)?.takeIf(String::isNotBlank),
+        delta = (payload.opt("delta") as? String)?.takeIf(String::isNotEmpty),
+        offset = (payload.opt("offset") as? Number)?.toInt()?.takeIf { it >= 0 },
+        presentation = payload.optString("presentation").takeIf(String::isNotBlank),
+        status = payload.optString("status").takeIf { it in setOf("success", "error", "cancelled", "suspended") },
+        toolCallId = (payload.opt("toolCallId") as? String)?.takeIf(String::isNotBlank),
+        toolName = (payload.opt("toolName") as? String)?.takeIf(String::isNotBlank),
+        toolCategory = activity?.optString("category")?.takeIf(String::isNotBlank),
+        toolAction = activity?.optString("action")?.takeIf(String::isNotBlank),
+        stage = (payload.opt("stage") as? String)?.takeIf(String::isNotBlank),
+        textSurface = (payload.opt("textSurface") as? String)?.takeIf(String::isNotBlank),
       )
     }
   }

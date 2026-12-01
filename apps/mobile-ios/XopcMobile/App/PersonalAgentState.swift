@@ -7,15 +7,6 @@ struct PersonalReadTarget: Hashable {
     let lastSeq: Int
 }
 
-struct InAppMessageBannerItem: Equatable, Identifiable, Sendable {
-    let id: String
-    let conversationID: String
-    let domain: String
-    let title: String
-    let previewText: String
-    let unreadCount: Int
-}
-
 @MainActor
 @Observable
 final class PersonalAgentState {

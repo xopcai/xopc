@@ -296,14 +296,15 @@ class MobileTabNavigationTest {
       listOf(MobileRoute.TaskDetail("t-9"), MobileRoute.TaskChat("t-9")),
       taskChat.activeStack,
     )
-    // Back chain: TaskChat -> TaskDetail -> WorkbenchRoot -> AdaRoot
+    // Back chain: TaskChat -> TaskDetail -> WorkbenchRoot -> SystemBack
     val s1 = taskChat.handleBack(false).state
     assertEquals(listOf(MobileRoute.TaskDetail("t-9")), s1.activeStack)
     val s2 = s1.handleBack(false).state
     assertTrue(s2.activeStack.isEmpty())
     assertEquals(MobileTab.Workbench, s2.selectedTab)
-    val s3 = s2.handleBack(false).state
-    assertEquals(MobileTab.Ada, s3.selectedTab)
+    val s3 = s2.handleBack(false)
+    assertEquals(BackAction.SystemBack, s3.action)
+    assertEquals(MobileTab.Workbench, s3.state.selectedTab)
 
     val autoRun = MobileNavSnapshot().openPushTarget(PushNavTarget.AutomationRun("run-7"))
     assertEquals(MobileTab.Workbench, autoRun.selectedTab)
@@ -322,7 +323,7 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun backHandlingFollowsStrictFiveLevelPriorityOrder() {
+  fun backHandlingFollowsStrictFourLevelPriorityOrder() {
     var nav = MobileNavSnapshot()
       .selectTab(MobileTab.Notes)
       .push(MobileRoute.NoteDetail("n-1"))
@@ -346,14 +347,16 @@ class MobileTabNavigationTest {
     assertTrue(r3.state.activeStack.isEmpty())
     assertEquals(MobileTab.Notes, r3.state.selectedTab)
 
-    // 4. Non-Ada root switches to Ada
+    // 4. Every bottom tab root yields SystemBack directly without switching back to Ada
     val r4 = r3.state.handleBack(hasTransientUi = false)
-    assertEquals(BackAction.SwitchedToAda, r4.action)
-    assertEquals(MobileTab.Ada, r4.state.selectedTab)
+    assertEquals(BackAction.SystemBack, r4.action)
+    assertEquals(MobileTab.Notes, r4.state.selectedTab)
 
-    // 5. Ada root yields SystemBack
-    val r5 = r4.state.handleBack(hasTransientUi = false)
-    assertEquals(BackAction.SystemBack, r5.action)
+    for (tab in MobileTab.coreTabs) {
+      val rootBack = MobileNavSnapshot().selectTab(tab).handleBack(hasTransientUi = false)
+      assertEquals(BackAction.SystemBack, rootBack.action)
+      assertEquals(tab, rootBack.state.selectedTab)
+    }
   }
 
   @Test

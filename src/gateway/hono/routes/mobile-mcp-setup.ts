@@ -288,39 +288,27 @@ function entry(t: Translator, options: {
   return {
     message: options.message,
     fields: [
-      { id: 'target', label: t('服务链接或 JSON 配置', 'Server URL or JSON'), type: 'multiline', format: 'url',
+      { id: 'target', label: t('服务地址或 JSON', 'Server URL or JSON'), type: 'multiline', format: 'url',
         required: true, retain: true, pasteable: true,
         value: typeof server?.url === 'string' ? server.url : '',
         hint: 'https://example.com/mcp',
-        description: t('粘贴远程 MCP 地址或 JSON 配置片段，协议和认证方式会自动识别。',
-          'Paste a remote MCP URL or JSON snippet. Transport and authentication are detected automatically.') },
+        description: t('支持远程 MCP 地址或 JSON 配置', 'Remote MCP URL or JSON snippet') },
       { id: 'id', label: t('名称（选填）', 'Name (optional)'), type: 'text', value: options.candidate?.name ?? '',
-        hint: t('默认使用服务域名', 'Defaults to the server domain'), advanced: true },
+        hint: t('默认使用域名', 'Defaults to domain'), advanced: true },
       { id: 'authMethod', label: t('认证方式', 'Authentication'), type: 'select', value: options.method ?? 'auto',
-        advanced: true, options: authOptions(t),
-        description: t(
-          '支持自动探测、OAuth、Bearer Token、API Key 或自定义请求头（如 Authorization 及扩展头）。',
-          'Supports auto-detection, OAuth, Bearer Token, API Key, or custom request headers (such as Authorization and extra headers).',
-        ) },
-      { id: 'token', label: 'Access Token / Bearer Token', type: 'secret', pasteable: true, advanced: true,
-        hint: t('粘贴服务商提供的令牌', 'Paste the token from your provider'),
-        description: t(
-          '将作为 Authorization: Bearer <token> 请求头发送。如需同时配置其他请求头，请切换为「自定义请求头」。',
-          'Sent as Authorization: Bearer <token>. Switch to Custom request headers to send additional headers too.',
-        ),
+        advanced: true, options: authOptions(t) },
+      { id: 'token', label: 'Bearer Token', type: 'secret', pasteable: true, advanced: true,
+        hint: t('粘贴令牌', 'Paste token'),
         visibleWhen: { field: 'authMethod', value: 'bearer' } },
       { id: 'apiKeyHeader', label: t('请求头名称', 'Header name'), type: 'text', advanced: true,
         value: 'X-API-Key', hint: 'X-API-Key',
         visibleWhen: { field: 'authMethod', value: 'apiKey' } },
       { id: 'apiKey', label: 'API Key', type: 'secret', pasteable: true, advanced: true,
+        hint: t('粘贴密钥', 'Paste key'),
         visibleWhen: { field: 'authMethod', value: 'apiKey' } },
       { id: 'requestHeaders', label: t('请求头', 'Request headers'), type: 'headers', advanced: true,
-        keyLabel: t('请求头名称', 'Header name'), valueLabel: t('请求头值', 'Header value'),
+        keyLabel: t('名称', 'Name'), valueLabel: t('值', 'Value'),
         keyPlaceholder: 'Authorization', addLabel: t('添加请求头', 'Add header'), maxItems: 16,
-        description: t(
-          '可填写 Authorization（如 Bearer <token>）及其他自定义请求头，值会加密保存在 Gateway。',
-          'Enter Authorization (e.g. Bearer <token>) and any custom headers. Values are stored encrypted on the Gateway.',
-        ),
         visibleWhen: { field: 'authMethod', value: 'headers' } },
       { id: 'transport', label: t('传输协议', 'Transport'), type: 'select', value: server?.type === 'sse' ? 'sse' : 'http',
         advanced: true, options: [
@@ -444,39 +432,29 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
     };
   }
 
-  function needsAuth(flow: Flow, t: Translator, message?: string): Panel {
+  function needsAuth(flow: Flow, t: Translator, message?: string | null): Panel {
     flow.phase = 'auth';
     const initial = flow.method && flow.method !== 'auto' && flow.method !== 'oauth'
       ? flow.method : flow.rejectedHeaders ? 'headers' : 'bearer';
     const apiKey = { field: 'method', value: 'apiKey' };
     const previousKeyHeader = flow.method === 'apiKey' ? Object.keys(flow.candidate?.server.headers ?? {})[0] : undefined;
+    const resolvedMessage = message === null ? undefined : (message ?? t('请输入认证信息', 'Enter credentials to connect'));
     return {
       flow: flow.id,
       ...connectionSummary(flow, t),
-      message: message ?? t('输入访问密钥即可完成连接。', 'Enter your access key to finish connecting.'),
+      ...(resolvedMessage ? { message: resolvedMessage } : {}),
       fields: [
-        { id: 'method', label: t('认证方式', 'Authentication'), type: 'select', required: true, value: initial, options: authOptions(t),
-          description: t(
-            '支持 Bearer Token、API Key、自定义请求头（如 Authorization 及扩展头）或 OAuth。',
-            'Supports Bearer Token, API Key, custom headers (such as Authorization and extra headers), or OAuth.',
-          ) },
-        { id: 'token', label: 'Access Token / Bearer Token', type: 'secret', required: true, pasteable: true,
-          hint: t('粘贴服务商提供的令牌', 'Paste the token from your provider'),
-          description: t(
-            '将作为 Authorization: Bearer <token> 请求头发送。如需同时配置其他请求头，请切换为「自定义请求头」。',
-            'Sent as Authorization: Bearer <token>. Switch to Custom request headers to send additional headers too.',
-          ),
+        { id: 'method', label: t('认证方式', 'Authentication'), type: 'select', required: true, value: initial, options: authOptions(t) },
+        { id: 'token', label: 'Bearer Token', type: 'secret', required: true, pasteable: true,
+          hint: t('粘贴令牌', 'Paste token'),
           visibleWhen: { field: 'method', value: 'bearer' } },
         { id: 'apiKeyHeader', label: t('请求头名称', 'Header name'), type: 'text', required: true,
           value: previousKeyHeader ?? 'X-API-Key', hint: 'X-API-Key', visibleWhen: apiKey },
-        { id: 'apiKey', label: 'API Key', type: 'secret', required: true, pasteable: true, visibleWhen: apiKey },
+        { id: 'apiKey', label: 'API Key', type: 'secret', required: true, pasteable: true,
+          hint: t('粘贴密钥', 'Paste key'), visibleWhen: apiKey },
         { id: 'requestHeaders', label: t('请求头', 'Request headers'), type: 'headers',
-          keyLabel: t('请求头名称', 'Header name'), valueLabel: t('请求头值', 'Header value'),
+          keyLabel: t('名称', 'Name'), valueLabel: t('值', 'Value'),
           keyPlaceholder: 'Authorization', addLabel: t('添加请求头', 'Add header'), maxItems: 16,
-          description: t(
-            '可填写 Authorization（如 Bearer <token>）及其他自定义请求头，值会加密保存在 Gateway。',
-            'Enter Authorization (e.g. Bearer <token>) and any custom headers. Values are stored encrypted on the Gateway.',
-          ),
           visibleWhen: { field: 'method', value: 'headers' } },
       ],
       actions: [
@@ -755,14 +733,7 @@ export function createMobileMcpSetup(drafts: McpConnectionDrafts, readHost: () =
         server: { ...installed.server, displayName: installed.name } };
       flow.method = detectInstalledAuthMethod(installed.server);
       return {
-        ...needsAuth(
-          flow,
-          t,
-          t(
-            '选择认证方式并填写 Authorization 或自定义请求头，验证通过后将自动保存。',
-            'Choose an authentication method and enter Authorization or custom headers. Verified settings are saved automatically.',
-          ),
-        ),
+        ...needsAuth(flow, t, null),
         revision: flow.revision,
       };
     }

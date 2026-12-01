@@ -69,15 +69,6 @@ export interface XopcSessionUnreadEventData {
   reason?: string;
 }
 
-export interface XopcInAppMessageBannerItem {
-  id: string;
-  conversationId: string;
-  domain: string;
-  title: string;
-  previewText: string;
-  unreadCount: number;
-}
-
 export interface XopcReadAllConversationsRequest {
   scope: string;
 }

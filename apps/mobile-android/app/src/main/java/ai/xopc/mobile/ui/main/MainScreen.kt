@@ -438,10 +438,9 @@ internal fun MainScreen(
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
   onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
-  onUpdateUnreadViewingContext: (String?, String?, String?, String?, Boolean) -> Unit = { _, _, _, _, _ -> },
+  onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
   onMarkAllConversationsRead: () -> Unit = {},
-  onDismissInAppMessageBanner: () -> Unit = {},
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
@@ -817,7 +816,6 @@ internal fun MainScreen(
     onUpdateUnreadViewingContext = onUpdateUnreadViewingContext,
     onMarkConversationRead = onMarkConversationRead,
     onMarkAllConversationsRead = onMarkAllConversationsRead,
-    onDismissInAppMessageBanner = onDismissInAppMessageBanner,
     onLoadMoreRecentConversations = onLoadMoreRecentConversations,
     onLoadCapabilities = onLoadCapabilities, onCapabilityPanel = onCapabilityPanel,
     onCapabilitySetupChat = onCapabilitySetupChat,
@@ -1033,10 +1031,9 @@ internal fun MainContent(
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
   onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
-  onUpdateUnreadViewingContext: (String?, String?, String?, String?, Boolean) -> Unit = { _, _, _, _, _ -> },
+  onUpdateUnreadViewingContext: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
   onMarkConversationRead: (String, String?, Long?) -> Unit = { _, _, _ -> },
   onMarkAllConversationsRead: () -> Unit = {},
-  onDismissInAppMessageBanner: () -> Unit = {},
   onLoadMoreRecentConversations: () -> Unit = {},
   onLoadCapabilities: suspend (String) -> CapabilityPage = { CapabilityPage(emptyList()) },
   onCapabilitySetupChat: (String, Boolean) -> Unit = { _, _ -> },
@@ -1816,14 +1813,12 @@ internal fun MainContent(
     canMarkOrdinaryRead && !activeChatConnection.historyLoading && !activeChatConnection.chatError
   }
   val ordinaryLastSeq = if (ordinaryTranscript != null) activeChatConnection.historyLastSeq else null
-  val suppressBanner = fullScreenOverlayActive || voiceExpanded || musicPlayerOpen
-  LaunchedEffect(personalTranscript, ordinaryTranscript, conversationId, suppressBanner, sidebar.open) {
+  LaunchedEffect(personalTranscript, ordinaryTranscript, conversationId, sidebar.open) {
     updateUnreadViewingContext(
       conversationId.takeIf { personalTranscript != null },
       personalTranscript,
       conversationId.takeIf { ordinaryTranscript != null },
       ordinaryTranscript,
-      suppressBanner,
     )
   }
   LaunchedEffect(connection.profile?.deviceId, gatewayId, sidebar.open, personalTranscript, personalLastSeq,
@@ -1935,19 +1930,17 @@ internal fun MainContent(
     (connection.activeRunId != null || connection.sending)) ||
     (connection.personalChatSnapshot?.activeRunId != null)
 
-  // Single unified BackHandler following strict 5-level priority:
+  // Single unified BackHandler following strict 4-level priority:
   // 1. IME (handled by Android) / composer action panel / L2 overlays
   // 2. Sidebar drawer
   // 3. Active tab stack non-empty -> pop()
-  // 4. Non-Ada root -> switch to Ada
-  // 5. Ada root -> disabled (system backgrounds app)
+  // 4. Any tab root -> disabled (system exits/backgrounds app)
   val hasTransientUi = assistantActionsOpen || messageSearchOpen || musicPlayerOpen ||
     linkedMcp != null || phonePage
   val canHandleBack = (isPaired && (
     hasTransientUi ||
     sidebar.open ||
-    navState.activeStack.isNotEmpty() ||
-    activeTab != MobileTab.Ada
+    navState.activeStack.isNotEmpty()
   )) || (!isPaired && topRoute != null)
   BackHandler(enabled = canHandleBack) {
     if (hasTransientUi) {
@@ -1967,7 +1960,6 @@ internal fun MainContent(
     when (val action = navState.handleBack(hasTransientUi = false)) {
       BackAction.ClosedSidebar -> sidebar.open = false
       is BackAction.PoppedRoute -> onRoutePopped(action.route)
-      BackAction.SwitchedToAda -> if (selectedTab != null) onSelectTab(HomeTab.Assistant)
       BackAction.DismissTransientUi, BackAction.SystemBack -> Unit
     }
   }
@@ -3294,30 +3286,6 @@ internal fun MainContent(
       }
     }
   }
-  connection.inAppMessageBanner?.let { banner ->
-    Popup(
-      alignment = Alignment.TopCenter,
-      properties = PopupProperties(focusable = false),
-    ) {
-      InAppMessageBanner(
-        banner = banner,
-        personalAvatar = connection.personal.agentAvatar,
-        personalAppearance = connection.personal.agent?.appearance ?: "loopi",
-        onClick = {
-          onDismissInAppMessageBanner()
-          sidebar.open = false
-          if (banner.domain == "ada") {
-            navState.selectTab(MobileTab.Ada)
-            navState.popToRoot(MobileTab.Ada)
-            onOpenPersonalAgent()
-          } else {
-            openConversationRoute(banner.conversationId)
-          }
-        },
-        onDismiss = onDismissInAppMessageBanner,
-      )
-    }
-  }
 }
 
 @Composable
@@ -4158,7 +4126,8 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   }
   val showPersonalWaiting = isPersonalChat && (connection.sending || connection.activeRunId != null) && !connection.runError &&
     connection.clarification == null && connection.activeSecretRequest == null &&
-    !connection.liveMessages.any { it.answerConfirmed && it.text.isNotBlank() }
+    (connection.runProgress.runningTool != null ||
+      !connection.liveMessages.any { it.isVisibleInTimeline() && it.text.isNotBlank() })
   val hasUnanchoredMedia = generatedCards.containsKey("")
   val leadingRows = if (connection.historyBefore != null) 1 else 0
   val latestRowIndex = leadingRows + displayMessages.size + (if (hasUnanchoredMedia) 1 else 0) +
@@ -4671,7 +4640,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             }, onOpenLink = openLink, onCopy = onCopyMessageText,
             previewEligible = message.id != latestMessageId && connection.messages.any { it.id == message.id },
             onViewMore = { messageDetailId = message.id },
-            revealAnswer = connection.liveMessages.any { it.answerConfirmed && it.id in message.sourceIds },
+            revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },
+            showExecutionSummary = !isPersonalChat,
+            onOpenExecution = { onOpenExecution(message.id) },
             loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) })
             generatedCards[message.renderId]?.let { cards ->
               GeneratedMediaRows(cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
@@ -4687,13 +4658,18 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         }
         if (showStagedProgress) {
           item(key = "assistant-waiting") {
+            val executionRunId = connection.runProgress.runId ?: connection.activeRunId
             AssistantStagesView(progress = connection.runProgress, answerStarted = answerStarted,
               connected = connection.realtimeStatus == "connected",
-              paused = connection.clarification != null || connection.activeSecretRequest != null)
+              paused = connection.clarification != null || connection.activeSecretRequest != null,
+              onOpenExecution = executionRunId?.let { id -> { onOpenExecution(id) } })
           }
         } else if (showPersonalWaiting) {
           item(key = "assistant-waiting") {
-            AssistantWaitingBubble(connected = connection.realtimeStatus == "connected")
+            AssistantWaitingBubble(
+              connected = connection.realtimeStatus == "connected",
+              ambientStatus = connection.runProgress.personalAmbientStatus,
+            )
           }
         }
         items(answeredSecrets, key = { "secret-request-${it.requestId}" }) { secretRequest ->
