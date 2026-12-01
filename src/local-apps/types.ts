@@ -49,7 +49,7 @@ export interface LocalAppUiGrant {
 }
 
 export interface CreateLocalAppInput {
-  name: string;
+  name?: string;
   idea: string;
   description?: string;
 }

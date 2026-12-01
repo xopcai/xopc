@@ -58,7 +58,7 @@ change, preserve working behaviour, and leave the draft previewable after every 
 - Native form submission is blocked by the sandbox. Use `type="button"` actions and explicit keyboard
   handlers for Enter. Do not rely on a submit button or form `submit` listener to run app actions.
 - Ask before expanding permissions. A permission change must be visible in the install review.
-- Mark scenario targets with stable `data-xopc-test-id` values. Never encode CSS selectors or
-  executable JavaScript in acceptance scenarios.
+- Mark interactive UI sections and scenario targets with stable `data-xopc-test-id` values so both automated acceptance and App Studio visual annotation mode (`点选修改`) can pinpoint components reliably. Never encode executable JavaScript in acceptance scenarios.
+- On the first build turn, briefly present a concise 3-part plan (UI modules, structured `records` collections, and required capabilities/automations) before writing files, then implement and validate so the user immediately sees the live preview in App Studio.
 
-For the exact Phase 1 file contract and completion checklist, read `references/app-contract.md`.
+For the exact file contract and completion checklist, read `references/app-contract.md`.
