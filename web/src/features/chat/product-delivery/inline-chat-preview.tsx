@@ -104,7 +104,7 @@ export function InlineChatPreview({
     setActionError(null);
     try {
       const app = await promoteChatPreview(reference.id, sourceHash);
-      navigate(chatProductHref(`${location.pathname}${location.search}`, `/local-apps/${encodeURIComponent(app.id)}`));
+      navigate(chatProductHref(`${location.pathname}${location.search}`, `/apps/${encodeURIComponent(app.id)}`));
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     } finally {

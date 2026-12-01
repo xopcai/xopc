@@ -5,6 +5,7 @@ import {
 
 const INTERNAL_ROUTE_ROOTS = new Set([
   'agents',
+  'apps',
   'capabilities',
   'personal',
   'user-model',

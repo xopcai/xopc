@@ -16,7 +16,7 @@ export function resolveProductPreviewTarget(href: string): ProductPreviewTarget 
   let match: RegExpExecArray | null;
   if ((match = /^\/projects\/([^/]+)$/.exec(url.pathname))) { kind = 'project'; rawId = match[1]; }
   else if (url.pathname === '/automations' && url.searchParams.get('automation')) { kind = 'automation'; rawId = encodeURIComponent(url.searchParams.get('automation')!); }
-  else if ((match = /^\/local-apps\/([^/]+)$/.exec(url.pathname))) { kind = 'local_app'; rawId = match[1]; }
+  else if ((match = /^\/(?:apps|local-apps)\/([^/]+)$/.exec(url.pathname)) && match[1] !== 'new') { kind = 'local_app'; rawId = match[1]; }
   else if (url.pathname === '/open' && url.searchParams.get('kind') === 'local_app' && url.searchParams.get('id')) { kind = 'local_app'; rawId = encodeURIComponent(url.searchParams.get('id')!); }
   else return null;
   let id: string;
@@ -30,7 +30,7 @@ export function resolveProductPreviewTarget(href: string): ProductPreviewTarget 
   if (kind !== 'automation') params.delete('run');
   if (ownerAgentId) params.set('agentId', ownerAgentId);
   let path = kind === 'project' ? `/projects/${encodeURIComponent(id)}`
-    : kind === 'automation' ? '/automations' : `/local-apps/${encodeURIComponent(id)}`;
+    : kind === 'automation' ? '/automations' : `/apps/${encodeURIComponent(id)}`;
   if (kind === 'automation') params.set('automation', id);
   if (kind === 'local_app') { params.delete('kind'); params.delete('id'); }
   path += params.size ? `?${params.toString()}` : '';

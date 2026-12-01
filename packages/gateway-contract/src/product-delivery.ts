@@ -172,7 +172,7 @@ export function productReferenceRoute(reference: ProductReference & Pick<Product
     case 'personal_follow_up':
       return `/personal?followUp=${id}`;
     case 'local_app':
-      return `/local-apps/${id}`;
+      return `/apps/${id}`;
     case 'chat_preview':
       return null;
     case 'session':

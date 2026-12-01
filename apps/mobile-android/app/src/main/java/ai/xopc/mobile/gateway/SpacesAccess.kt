@@ -16,11 +16,12 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
 
   suspend fun createSpace(
     profile: GatewayProfile,
-    name: String,
+    name: String? = null,
     idea: String,
     description: String? = null,
   ): SpaceSummary = scoped(profile) {
-    val body = JSONObject().put("name", name).put("idea", idea)
+    val body = JSONObject().put("idea", idea)
+    if (!name.isNullOrBlank()) body.put("name", name.trim())
     if (!description.isNullOrBlank()) body.put("description", description)
     val root = JSONObject(gateway.request("/api/local-apps", "POST", body.toString()))
     parseSpaceSummary(root.getJSONObject("app"))

@@ -1408,7 +1408,13 @@ internal fun MainContent(
       if (fetchedLayout != null) spacesLayout = fetchedLayout
     }
   }
-  LaunchedEffect(gatewayScope, connection.profile?.gatewayId, connection.profile?.deviceId, spacesAccess) {
+  LaunchedEffect(
+    gatewayScope,
+    connection.profile?.gatewayId,
+    connection.profile?.deviceId,
+    connection.spacesSyncRevision,
+    spacesAccess,
+  ) {
     refreshSpaces()
   }
   val resolvedSpaceLayout = remember(spaces, spacesLayout) {

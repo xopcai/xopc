@@ -61,7 +61,7 @@ function OpenError({ message, zh }: { message: string; zh: boolean }) {
   return (
     <div className="m-6 rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger" role="alert">
       <p>{message}</p>
-      <Link className="mt-3 inline-flex font-medium text-accent hover:underline" to="/local-apps">
+      <Link className="mt-3 inline-flex font-medium text-accent hover:underline" to="/apps">
         {zh ? '查看应用' : 'View apps'}
       </Link>
     </div>

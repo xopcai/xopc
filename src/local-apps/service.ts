@@ -998,4 +998,75 @@ export class LocalAppService {
     if (!release) throw new CapabilityError('NOT_FOUND', 'Space release not found');
     return buildLocalAppBundleManifest(app, release);
   }
+
+  updateMetadata(id: string, patch: { name?: string; description?: string }): LocalAppDetail {
+    const existing = this.store.get(id);
+    if (!existing) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+    const nextName = patch.name !== undefined ? requireText(patch.name, 'App name') : undefined;
+    const nextDescription = patch.description !== undefined ? (patch.description.trim() || null) : undefined;
+    const updated = this.store.updateMetadata(id, {
+      ...(nextName !== undefined ? { name: nextName } : {}),
+      ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+    });
+    const manifestPath = join(existing.workspaceRoot, 'xopc.extension.json');
+    if (existsSync(manifestPath)) {
+      try {
+        const raw = JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+        if (nextName !== undefined) {
+          raw.name = nextName;
+          if (raw.ui && typeof raw.ui === 'object' && !Array.isArray(raw.ui)) {
+            (raw.ui as Record<string, unknown>).title = nextName;
+          }
+        }
+        if (nextDescription !== undefined) raw.description = nextDescription ?? '';
+        writeFileSync(manifestPath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8');
+      } catch {
+        // Keep DB metadata authoritative even if draft manifest is currently mid-edit.
+      }
+    }
+    this.options.emit('local_app.updated', {
+      appId: updated.id,
+      extensionId: updated.extensionId,
+      name: updated.name,
+    });
+    return this.get(id)!;
+  }
+
+  deleteDraft(id: string): { deleted: true; appId: string; extensionId: string } {
+    const existing = this.store.get(id);
+    if (!existing) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+    if (existing.installationState === 'installed') {
+      throw new CapabilityError('REVISION_CONFLICT', 'Uninstall the app before deleting its draft');
+    }
+    const currentLayout = this.layout.getLayout();
+    const nextDesktopPins = currentLayout.desktopPins.filter((ext) => ext !== existing.extensionId);
+    const nextMobilePins = currentLayout.mobilePins
+      .filter((entry) => entry.extensionId !== existing.extensionId)
+      .slice(0, 2)
+      .map((entry, idx) => ({ ...entry, slot: (idx === 0 ? 0 : 1) as 0 | 1 }));
+    const hasSchedule = Boolean(currentLayout.schedules[existing.extensionId]?.length);
+    if (
+      nextDesktopPins.length !== currentLayout.desktopPins.length
+      || nextMobilePins.length !== currentLayout.mobilePins.length
+      || hasSchedule
+    ) {
+      const nextSchedules = { ...currentLayout.schedules };
+      delete nextSchedules[existing.extensionId];
+      const patchedLayout = this.layout.patchLayout({
+        desktopPins: nextDesktopPins,
+        mobilePins: nextMobilePins,
+        schedules: nextSchedules,
+      });
+      this.options.emit('spaces.layout.updated', patchedLayout);
+    }
+    this.store.deleteApp(existing.id, existing.extensionId);
+    if (existsSync(existing.workspaceRoot)) {
+      rmSync(existing.workspaceRoot, { recursive: true, force: true });
+    }
+    this.options.emit('local_app.deleted', {
+      appId: existing.id,
+      extensionId: existing.extensionId,
+    });
+    return { deleted: true, appId: existing.id, extensionId: existing.extensionId };
+  }
 }

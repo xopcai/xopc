@@ -166,7 +166,7 @@ interface SyncRequestPayload {
 }
 
 interface CreateSpacePayload {
-  name: string;
+  name?: string;
   idea: string;
   description?: string;
 }
@@ -202,7 +202,10 @@ export class XopcSpacesRepository {
   }
 
   async createSpace(name: string, idea: string, description?: string): Promise<XopcSpaceSummary> {
-    const payload: CreateSpacePayload = { name, idea };
+    const payload: CreateSpacePayload = { idea };
+    if (name.trim().length > 0) {
+      payload.name = name.trim();
+    }
     if (description && description.trim().length > 0) {
       payload.description = description.trim();
     }

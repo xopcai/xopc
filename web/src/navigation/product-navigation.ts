@@ -41,7 +41,7 @@ export function capabilityPath(section: CapabilitySection): string {
 }
 
 const appSections = [
-  { id: 'apps-library', domain: 'apps', path: '/local-apps' },
+  { id: 'apps-library', domain: 'apps', path: '/apps' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
 const meSections = [
@@ -52,7 +52,7 @@ export const PRODUCT_DOMAINS = [
   { id: 'work', path: '/', sections: workSections },
   { id: 'space', path: spaceSections[0].path, sections: spaceSections },
   { id: 'capabilities', path: capabilityPath(CAPABILITY_SECTIONS[0]), sections: capabilitySections },
-  { id: 'apps', path: '/local-apps', sections: appSections },
+  { id: 'apps', path: '/apps', sections: appSections },
   { id: 'me', path: '/user-model', sections: meSections },
 ] as const satisfies readonly ProductDomainDefinition[];
 
@@ -73,7 +73,7 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
   if (isPath(pathname, '/capabilities')) {
     return 'capabilities';
   }
-  if (isPath(pathname, '/spaces') || isPath(pathname, '/local-apps') || isPath(pathname, '/open')) {
+  if (isPath(pathname, '/apps') || isPath(pathname, '/spaces') || isPath(pathname, '/local-apps') || isPath(pathname, '/open')) {
     return 'apps';
   }
   if (isPath(pathname, '/user-model')) {
@@ -90,7 +90,7 @@ export function productSectionAtLocation(pathname: string, _search = ''): Produc
 
   const spaceSection = spaceSections.find(({ path }) => isPath(pathname, path));
   if (spaceSection) return spaceSection.id;
-  if (isPath(pathname, '/spaces') || isPath(pathname, '/local-apps') || isPath(pathname, '/open')) return 'apps-library';
+  if (isPath(pathname, '/apps') || isPath(pathname, '/spaces') || isPath(pathname, '/local-apps') || isPath(pathname, '/open')) return 'apps-library';
   if (isPath(pathname, '/user-model')) return 'me-overview';
   if (isPath(pathname, '/capabilities')) {
     const section = pathname.split('/')[2];

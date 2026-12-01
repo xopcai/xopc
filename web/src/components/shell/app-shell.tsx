@@ -55,7 +55,7 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsNavigationOrigin } from '@/features/settings/use-settings-navigation-origin';
 
-const WORKBENCH_CANVAS_PATHS = new Set(['/', '/projects', '/tasks', '/space', '/notes', '/local-apps', '/automations']);
+const WORKBENCH_CANVAS_PATHS = new Set(['/', '/projects', '/tasks', '/space', '/notes', '/apps', '/local-apps', '/automations']);
 
 const WorkDiscoveryOverlay = lazy(() =>
   loadWorkDiscoveryOverlay().then((module) => ({ default: module.WorkDiscoveryOverlay })),

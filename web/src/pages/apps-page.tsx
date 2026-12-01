@@ -161,7 +161,7 @@ export function ExtensionsPage({ embedded = false, onHeaderActionChange }: { emb
             </DropdownMenu.Item>
             <DropdownMenu.Item asChild>
               <Link
-                to="/local-apps"
+                to="/apps"
                 className={cn('touch-target flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-fg outline-none data-[highlighted]:bg-surface-hover', interaction.transition)}
               >
                 <Box className="size-4 text-fg-muted" aria-hidden />
@@ -174,7 +174,7 @@ export function ExtensionsPage({ embedded = false, onHeaderActionChange }: { emb
     ),
     primary: (
       <Button asChild variant="primary" className="h-9 shrink-0">
-        <Link to="/local-apps/new" aria-label={m.extensionsPage.createLocalApp}>
+        <Link to="/apps/new" aria-label={m.extensionsPage.createLocalApp}>
           <Plus className="size-4" aria-hidden />
           <span className="hidden sm:inline">{m.extensionsPage.createLocalApp}</span>
         </Link>
