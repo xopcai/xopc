@@ -4,7 +4,7 @@ import ai.xopc.mobile.R
 import ai.xopc.mobile.gateway.ReplaceableMobileTab
 import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.gateway.SpacesLayout
-import androidx.compose.foundation.BorderStroke
+import ai.xopc.mobile.theme.LocalAttentionColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +63,7 @@ internal fun SpaceDragDropDock(
     ReplaceableMobileTab.Library -> "资料库"
   }
 
+  val attention = LocalAttentionColors.current
   val (calloutText, calloutBg, calloutFg) = when {
     hoveringUnpinZone && isDraggedPinned -> Triple(
       "松手取消「${draggedSpace.name}」的底栏固定",
@@ -80,7 +81,7 @@ internal fun SpaceDragDropDock(
       is BottomTabDropOutcome.PinReplacingNative -> Triple("松手固定 ·「${nativeLabel(outcome.nativeTab)}」将移至侧栏顶部", scheme.primaryContainer, scheme.primary)
       is BottomTabDropOutcome.ReplacePinned -> Triple("松手替换「${spaceLabels[outcome.existingExtensionId] ?: outcome.existingExtensionId}」", scheme.primaryContainer, scheme.primary)
       BottomTabDropOutcome.SwapPinned -> Triple("松手互换两个应用的位置", scheme.primaryContainer, scheme.primary)
-      BottomTabDropOutcome.SlotsFull -> Triple("已满 2 个应用，请拖到已有应用槽位替换", Color(0xFFFEF3C7), Color(0xFFB45309))
+      BottomTabDropOutcome.SlotsFull -> Triple("已满 2 个应用，请拖到已有应用槽位替换", attention.fill, attention.foreground)
       BottomTabDropOutcome.Unpin -> Triple("松手取消底栏固定", scheme.errorContainer, scheme.error)
     }
   }
@@ -99,7 +100,6 @@ internal fun SpaceDragDropDock(
       Surface(
         shape = CircleShape,
         color = if (hoveringUnpinZone) scheme.error else scheme.errorContainer,
-        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.45f)),
         modifier = Modifier
           .scale(if (hoveringUnpinZone) 1.05f else 1f)
           .onGloballyPositioned { onUnpinZonePositioned(it.boundsInWindow()) },
@@ -117,8 +117,6 @@ internal fun SpaceDragDropDock(
     Surface(
       shape = CircleShape,
       color = calloutBg,
-      shadowElevation = 6.dp,
-      border = BorderStroke(0.5.dp, scheme.outlineVariant),
     ) {
       Text(
         text = calloutText,
@@ -131,9 +129,7 @@ internal fun SpaceDragDropDock(
 
     Surface(
       shape = CircleShape,
-      color = scheme.surface,
-      shadowElevation = 10.dp,
-      border = BorderStroke(1.25.dp, scheme.primary.copy(alpha = 0.5f)),
+      color = scheme.surfaceContainerHigh,
       modifier = Modifier.fillMaxWidth().widthIn(max = 440.dp),
     ) {
       Row(
@@ -195,9 +191,7 @@ internal fun SpaceDragPreviewPill(space: SpaceSummary, modifier: Modifier = Modi
   val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(space.extensionId, scheme)
   Surface(
     shape = CircleShape,
-    color = scheme.surface,
-    shadowElevation = 10.dp,
-    border = BorderStroke(1.5.dp, scheme.primary),
+    color = scheme.surfaceContainerHigh,
     modifier = modifier,
   ) {
     Row(
