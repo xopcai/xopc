@@ -14,82 +14,6 @@ final class AppState {
     var spacesLayout: SpacesLayout = .empty
     var spacesAttentionIDs: Set<String> = []
 
-    var resolvedMobileTabLayout: ResolvedMobileTabLayout {
-        SpaceScheduleResolver.resolveMobileTabLayout(
-            layout: spacesLayout,
-            installedExtensionIDs: Set(spaces.filter { $0.enabled && $0.installationState == "installed" }.map(\.extensionId)),
-            attentionSpaceIDs: spacesAttentionIDs
-        )
-    }
-
-    var visibleBottomTabs: [MobileTab] {
-        resolvedMobileTabLayout.visibleBottomTabs
-    }
-
-    var relocatedCoreTabs: [ReplaceableMobileTab] {
-        resolvedMobileTabLayout.relocatedCoreTabs
-    }
-
-    var pinnedSpaceTabs: [MobileTab] {
-        visibleBottomTabs.filter {
-            if case .pinnedSpace = $0 { return true }
-            return false
-        }
-    }
-
-    var spaceLabels: [String: String] {
-        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
-    }
-
-    func space(forExtensionID extensionID: String) -> SpaceSummary? {
-        spaces.first { $0.extensionId == extensionID || $0.id == extensionID }
-    }
-
-    func loadCachedSpaces() {
-        let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
-        if let data = UserDefaults.standard.data(forKey: "xopc.spaces.cache.\(scope)"),
-           let decoded = try? JSONDecoder().decode([SpaceSummary].self, from: data)
-        {
-            spaces = decoded
-        } else {
-            spaces = []
-        }
-        if let data = UserDefaults.standard.data(forKey: "xopc.spaces.layout.\(scope)"),
-           let decoded = try? JSONDecoder().decode(SpacesLayout.self, from: data)
-        {
-            spacesLayout = decoded
-        } else {
-            spacesLayout = .empty
-        }
-    }
-
-    func saveCachedSpaces() {
-        let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
-        if let encoded = try? JSONEncoder().encode(spaces) {
-            UserDefaults.standard.set(encoded, forKey: "xopc.spaces.cache.\(scope)")
-        }
-        if let encoded = try? JSONEncoder().encode(spacesLayout) {
-            UserDefaults.standard.set(encoded, forKey: "xopc.spaces.layout.\(scope)")
-        }
-    }
-
-    func refreshSpaces() async {
-        loadCachedSpaces()
-        let config = gatewayConfiguration
-        guard !config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let client = GatewayClient(configuration: config)
-        async let fetchedSpaces = try? client.fetchSpaces()
-        async let fetchedLayout = try? client.fetchSpacesLayout()
-        let (nextSpaces, nextLayout) = await (fetchedSpaces, fetchedLayout)
-        guard config == gatewayConfiguration else { return }
-        if let nextSpaces { spaces = nextSpaces }
-        if let nextLayout { spacesLayout = nextLayout }
-        saveCachedSpaces()
-        if !visibleBottomTabs.contains(selectedTab) {
-            selectedTab = .ada
-        }
-    }
-
     var externalIntake: ExternalIntakeBatch?
     private(set) var externalIntakeRevision = 0
     private(set) var listCacheRevision = 0
@@ -324,6 +248,90 @@ final class AppState {
             gatewayProfiles = configurationStore.loadProfiles()
             connectionStorageError = nil
         } catch { connectionStorageError = error.localizedDescription }
+    }
+}
+
+extension AppState {
+    var resolvedMobileTabLayout: ResolvedMobileTabLayout {
+        SpaceScheduleResolver.resolveMobileTabLayout(
+            layout: spacesLayout,
+            installedExtensionIDs: Set(spaces.filter { $0.enabled && $0.installationState == "installed" }.map(\.extensionId)),
+            attentionSpaceIDs: spacesAttentionIDs
+        )
+    }
+
+    var visibleBottomTabs: [MobileTab] {
+        resolvedMobileTabLayout.visibleBottomTabs
+    }
+
+    var relocatedCoreTabs: [ReplaceableMobileTab] {
+        resolvedMobileTabLayout.relocatedCoreTabs
+    }
+
+    var pinnedSpaceTabs: [MobileTab] {
+        visibleBottomTabs.filter {
+            if case .pinnedSpace = $0 {
+                return true
+            }
+            return false
+        }
+    }
+
+    var spaceLabels: [String: String] {
+        Dictionary(uniqueKeysWithValues: spaces.map { ($0.extensionId, $0.name) })
+    }
+
+    func space(forExtensionID extensionID: String) -> SpaceSummary? {
+        spaces.first { $0.extensionId == extensionID || $0.id == extensionID }
+    }
+
+    func loadCachedSpaces() {
+        let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
+        if let data = UserDefaults.standard.data(forKey: "xopc.spaces.cache.\(scope)"),
+           let decoded = try? JSONDecoder().decode([SpaceSummary].self, from: data)
+        {
+            spaces = decoded
+        } else {
+            spaces = []
+        }
+        if let data = UserDefaults.standard.data(forKey: "xopc.spaces.layout.\(scope)"),
+           let decoded = try? JSONDecoder().decode(SpacesLayout.self, from: data)
+        {
+            spacesLayout = decoded
+        } else {
+            spacesLayout = .empty
+        }
+    }
+
+    func saveCachedSpaces() {
+        let scope = ComposerDraftStore.accountScope(gatewayConfiguration)
+        if let encoded = try? JSONEncoder().encode(spaces) {
+            UserDefaults.standard.set(encoded, forKey: "xopc.spaces.cache.\(scope)")
+        }
+        if let encoded = try? JSONEncoder().encode(spacesLayout) {
+            UserDefaults.standard.set(encoded, forKey: "xopc.spaces.layout.\(scope)")
+        }
+    }
+
+    func refreshSpaces() async {
+        loadCachedSpaces()
+        let config = gatewayConfiguration
+        guard !config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let client = GatewayClient(configuration: config)
+        async let fetchedSpaces = try? client.fetchSpaces()
+        async let fetchedLayout = try? client.fetchSpacesLayout()
+        let (nextSpaces, nextLayout) = await (fetchedSpaces, fetchedLayout)
+        guard config == gatewayConfiguration else { return }
+        if let nextSpaces {
+            spaces = nextSpaces
+        }
+        if let nextLayout {
+            spacesLayout = nextLayout
+        }
+        saveCachedSpaces()
+        if !visibleBottomTabs.contains(selectedTab) {
+            selectedTab = .ada
+        }
     }
 }
 

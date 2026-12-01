@@ -15,7 +15,7 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
         self.cache = cache
     }
 
-    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+    func webView(_: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url,
               url.scheme == Self.scheme,
               let extensionID = url.host,
@@ -33,8 +33,8 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
         let releaseID = segments[0]
         let relativePath = segments.dropFirst().joined(separator: "/")
         let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        let scope = self.scope
-        let cache = self.cache
+        let scope = scope
+        let cache = cache
 
         // Store cancellation handle; WKURLSchemeTask callbacks run on the main thread.
         nonisolated(unsafe) let schemeTask = urlSchemeTask
@@ -52,23 +52,7 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
                     schemeTask.didFailWithError(URLError(.fileDoesNotExist))
                     return
                 }
-                let response = HTTPURLResponse(
-                    url: url,
-                    statusCode: 200,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: [
-                        "Content-Type": asset.mimeType,
-                        "Content-Length": String(asset.data.count),
-                        "Cache-Control": "no-store",
-                        "X-Content-Type-Options": "nosniff",
-                    ]
-                ) ?? URLResponse(
-                    url: url,
-                    mimeType: asset.mimeType,
-                    expectedContentLength: asset.data.count,
-                    textEncodingName: "utf-8"
-                )
-                schemeTask.didReceive(response)
+                schemeTask.didReceive(Self.response(for: asset, url: url))
                 schemeTask.didReceive(asset.data)
                 schemeTask.didFinish()
             }
@@ -76,7 +60,26 @@ final class SpaceURLSchemeHandler: NSObject, WKURLSchemeHandler {
         activeTasks[taskID] = task
     }
 
-    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+    private static func response(for asset: SpaceCachedAsset, url: URL) -> URLResponse {
+        HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": asset.mimeType,
+                "Content-Length": String(asset.data.count),
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff"
+            ]
+        ) ?? URLResponse(
+            url: url,
+            mimeType: asset.mimeType,
+            expectedContentLength: asset.data.count,
+            textEncodingName: "utf-8"
+        )
+    }
+
+    func webView(_: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
         activeTasks.removeValue(forKey: taskID)?.cancel()
     }

@@ -119,7 +119,7 @@ struct TaskConversationView: View {
                     }
                     Spacer()
                 }.padding(.horizontal, 20).padding(.top, 24).redacted(reason: .placeholder)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(mobileTheme.canvas.ignoresSafeArea())
