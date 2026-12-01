@@ -297,6 +297,9 @@ await import('./gateway.js');
   }
 
   copySqliteAssets(join(root, 'src/storage/sqlite'), join(root, serverDir));
+  const catalogDir = join(root, serverDir, 'catalog/apps');
+  rmSync(catalogDir, { recursive: true, force: true });
+  cpSync(join(root, 'catalog/apps'), catalogDir, { recursive: true });
 
   // workspace-seed.ts resolves bundled templates beside the Gateway modules.
   const tplCandidates = [

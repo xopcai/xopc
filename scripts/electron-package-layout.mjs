@@ -12,6 +12,7 @@ export const DESKTOP_PACKAGE_PATHS = [
   'out/server/index.js', 'out/server/gateway.js', 'out/server/result-extraction.js', 'out/server/codemode-worker.js',
   'out/server/runtime-files.json',
   'out/server/schema.sql', 'out/server/workspace-templates/AGENTS.md',
+  'out/server/catalog/apps/morning-brief/xopc.extension.json',
   'dist/gateway/static/root/index.html',
 ];
 

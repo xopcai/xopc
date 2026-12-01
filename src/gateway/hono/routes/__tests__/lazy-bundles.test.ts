@@ -46,6 +46,26 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/retry/extra')?.id).not.toBe('task-retry');
   });
 
+  it('routes app store endpoints without capturing spaces or installed app details', () => {
+    for (const path of [
+      '/api/local-apps/store',
+      '/api/local-apps/store/install',
+      '/api/local-apps/store/morning-brief',
+      '/api/local-apps/app-1/upgrade',
+      '/api/local-apps/app-1/store',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('local-app-store');
+    }
+    for (const path of [
+      '/api/local-apps/store/morning-brief/extra',
+      '/api/local-apps/app-1',
+      '/api/local-apps/app-1/bundle/rel-1',
+      '/api/local-apps/app-1/development-conversation',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('local-app-store');
+    }
+  });
+
   it('loads custom spaces bundle, records, layout, and mobile-refine routes without overlapping space library or local-app development routes', () => {
     for (const path of [
       '/api/spaces/layout',
