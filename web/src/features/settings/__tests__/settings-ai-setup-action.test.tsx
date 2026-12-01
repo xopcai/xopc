@@ -14,8 +14,8 @@ beforeEach(() => { container = document.createElement('div'); document.body.appe
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
 it.each([
-  ['phone', 'configure-phone', 'zh', 'Phone Use'],
   ['browser', 'configure-xopc', 'en', 'Browser Use'],
+  ['browser', 'configure-xopc', 'zh', 'Browser Use'],
 ] as const)('routes the %s header action into its supported configuration conversation', async (target, scene, language, subject) => {
   useLocaleStore.setState({ language });
   await act(async () => root.render(<MemoryRouter><SettingsPageHeader title="Settings" aiSetup={target} actions={<span>Saved</span>} /></MemoryRouter>));

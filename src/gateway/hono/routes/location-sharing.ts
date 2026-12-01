@@ -5,8 +5,6 @@ import { z } from 'zod';
 
 import { LocationSharingError } from '../../../endpoint-tools/location-sharing.js';
 import { endpointClaimBelongsToPrincipal } from '../../../endpoint-tools/turn-context.js';
-import { getPhoneRuntime } from '../../../phone/runtime.js';
-import { PhoneError } from '../../../phone/contracts.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -16,19 +14,11 @@ const originBody = z.strictObject({ origin: endpointTurnClaimSchema });
 export function registerLocationSharingRoutes(parent: Hono, deps: AuthenticatedRouteDeps) {
   const app = new Hono();
   app.onError((error, c) => {
-    if (error instanceof LocationSharingError || error instanceof PhoneError) return c.json({ ok: false,
+    if (error instanceof LocationSharingError) return c.json({ ok: false,
       error: { code: error.code, message: error.message } }, 409);
     return c.json({ ok: false, error: { code: 'LOCATION_UNAVAILABLE', message: 'Location sharing is unavailable' } }, 503);
   });
   const runtime = deps.service.endpointTools;
-  runtime.locations?.setConsumer({
-    apply: (input, signal) => getPhoneRuntime().environment.apply(input, signal),
-    clear: (id, phoneId) => getPhoneRuntime().environment.clear(id, phoneId),
-    state: (id, phoneId) => {
-      const state = getPhoneRuntime().environment.status(phoneId);
-      return state.status === 'clean' || state.shareId !== id ? 'clean' : state.status === 'applied' ? 'applied' : state.status === 'pending' ? 'pending' : 'cleanup_pending';
-    },
-  });
   const authorize = (c: Context, origin: z.infer<typeof endpointTurnClaimSchema>) =>
     endpointClaimBelongsToPrincipal(runtime.registry, origin.endpointId, getGatewayPrincipal(c))
       && runtime.registry.verifyTurnClaim(origin.endpointId, origin.token);
@@ -44,11 +34,6 @@ export function registerLocationSharingRoutes(parent: Hono, deps: AuthenticatedR
     const actor = getGatewayPrincipal(c);
     if (!hasGatewayScope(actor.scopes, 'agents.run') || !await deps.service.sessions.getSession(parsed.data.request.conversationId)) {
       return c.json({ ok: false, error: { code: 'FORBIDDEN', message: 'Conversation is not accessible' } }, 403);
-    }
-    if (parsed.data.request.phoneId) {
-      if (!deps.service.currentConfig.phone.enabled) return c.json({ ok: false, error: { code: 'PHONE_DISABLED', message: 'Enable Phone Use before sharing location' } }, 409);
-      const phone = getPhoneRuntime().repository.get(parsed.data.request.phoneId);
-      if (!phone.enabled || phone.connection?.kind !== 'aliyun-adb') return c.json({ ok: false, error: { code: 'PHONE_ENV_UNSUPPORTED', message: 'Choose an enabled Alibaba cloud phone' } }, 409);
     }
     return c.json({ ok: true, payload: runtime.locations.create(parsed.data.origin.endpointId, parsed.data.request) }, 201);
   });

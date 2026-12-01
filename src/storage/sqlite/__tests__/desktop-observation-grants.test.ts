@@ -30,8 +30,8 @@ it('rolls back the scope when persisting its grant version fails', () => {
   expect(getDevice(device.id)?.scopes).toEqual(['device.self']); expect(getDesktopStateObservation(device.id)?.revision).toBe(0);
 });
 it('cannot assign a desktop observation grant to a mobile device', () => {
-  const device = createDevice({ displayName: 'Synthetic phone', platform: 'ios', publicKeyJwk, scopes: ['device.self', 'phone.view'] });
-  expect(setDesktopStateObservation(device.id, true, 0)).toBeUndefined(); expect(getDevice(device.id)?.scopes).toEqual(['device.self', 'phone.view']);
+  const device = createDevice({ displayName: 'Synthetic phone', platform: 'ios', publicKeyJwk, scopes: ['device.self'] });
+  expect(setDesktopStateObservation(device.id, true, 0)).toBeUndefined(); expect(getDevice(device.id)?.scopes).toEqual(['device.self']);
 });
 it('keeps screen and state permissions separate while revocation invalidates an earlier confirmation for either', () => {
   const device = createDevice({ displayName: 'Synthetic desktop', platform: 'desktop', publicKeyJwk, scopes: ['device.self'] });

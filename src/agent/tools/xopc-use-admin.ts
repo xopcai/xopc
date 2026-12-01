@@ -114,40 +114,6 @@ export async function executeMcpSetupCommand(
   }
 }
 
-async function executePhoneSetupCommand(
-  command: string,
-  args: Record<string, unknown>,
-  dryRun: boolean,
-  deps: XopcUseToolDeps,
-  details: XopcUseDetails,
-  missingMessage: string,
-): Promise<AgentToolResult<XopcUseDetails>> {
-  const service = deps.getPhoneSetupService?.();
-  const conversationId = deps.getCurrentConversationId?.();
-  const agentId = deps.getCurrentAgentId?.();
-  if (!service || !conversationId || !agentId) return errorText(missingMessage, details);
-  if (deps.authorizeCapability && !(await deps.authorizeCapability(`xopc.phone_setup.${command}`, args))) {
-    return errorText('Phone setup access denied', details);
-  }
-  try {
-    const result = await service.command(
-      command,
-      args,
-      {
-        conversationId,
-        agentId,
-        canConfigure: deps.canConfigureFromConversation?.() === true,
-        isAuthorized: deps.canConfigureFromConversation,
-        runId: getEmbeddedExecutionRunId(),
-      },
-      dryRun,
-    );
-    return okText({ ...details, result });
-  } catch (error) {
-    return errorText(error instanceof Error ? error.message : String(error), details);
-  }
-}
-
 async function executeBrowserSetupCommand(
   command: string,
   args: Record<string, unknown>,
@@ -190,17 +156,6 @@ export async function handleDirectAdminCommand(
     return executeMcpSetupCommand(command, args, dryRun, deps, toolCallId, signal, details, true);
   }
 
-  if (mode === 'phone_setup') {
-    return executePhoneSetupCommand(
-      command,
-      args,
-      dryRun,
-      deps,
-      details,
-      'Phone setup requires a Gateway conversation. Open Settings → Phone Use.',
-    );
-  }
-
   if (mode === 'browser_setup') {
     return executeBrowserSetupCommand(
       command,
@@ -225,18 +180,15 @@ export async function handleDirectAdminCommand(
 
   if (mode === 'setup') {
     const sceneRaw = trimString(args.scene);
-    if (!sceneRaw) return errorText('args.scene is required (models | web_search | voice | channels | computer | browser | phone | mcp).', details);
+    if (!sceneRaw) return errorText('args.scene is required (models | web_search | voice | channels | computer | browser | mcp).', details);
     if (sceneRaw === 'browser') {
       return executeBrowserSetupCommand(command, args, dryRun, deps, details, 'Browser setup requires a Gateway conversation.');
-    }
-    if (sceneRaw === 'phone') {
-      return executePhoneSetupCommand(command, args, dryRun, deps, details, 'Phone setup requires a Gateway conversation.');
     }
     if (sceneRaw === 'mcp') {
       return executeMcpSetupCommand(command, args, dryRun, deps, toolCallId, signal, details, false);
     }
     if (!isManagedSetupScene(sceneRaw)) {
-      return errorText(`Unsupported setup scene "${sceneRaw}". Supported scenes: models, web_search, voice, channels, computer, browser, phone, mcp.`, details);
+      return errorText(`Unsupported setup scene "${sceneRaw}". Supported scenes: models, web_search, voice, channels, computer, browser, mcp.`, details);
     }
     const setupScenes = deps.getSetupSceneService?.();
     const conversationId = deps.getCurrentConversationId?.();

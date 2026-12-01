@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import { ComputerConfigSchema } from '../computer/config.js';
 import { TracingConfigSchema } from '../observability/config.js';
-import { PhoneConfigSchema } from '../phone/contracts.js';
 import { PlatformConfigSchema } from '../platform/contracts.js';
 import { UserContextConfigSchema } from '../user-context/config.js';
 
@@ -59,7 +58,6 @@ export const ConfigSchema = z.object({
   gateway: GatewayConfigSchema,
   browser: BrowserConfigSchema,
   computer: ComputerConfigSchema.prefault({}),
-  phone: PhoneConfigSchema.prefault({}),
   tunnel: TunnelConfigSchema.optional(),
   workspace: WorkspaceConfigSchema,
   tools: ToolsConfigSchema,

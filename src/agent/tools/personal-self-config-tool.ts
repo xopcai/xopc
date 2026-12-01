@@ -31,7 +31,6 @@ const PersonalSelfConfigSchema = Type.Object({
     Type.Literal('web_search'),
     Type.Literal('channels'),
     Type.Literal('browser'),
-    Type.Literal('phone'),
     Type.Literal('computer'),
     Type.Literal('profile'),
     Type.Literal('appearance'),

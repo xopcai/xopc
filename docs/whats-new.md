@@ -30,6 +30,6 @@ The current source adds global Notes, draft recovery and conversation actions on
 
 ## Upgrading from October
 
-Browser workflow recording, saved workflows and replay were removed on November 3. Browser control remains available. Computer Use remains a desktop preview on macOS and Windows x64. Android phones can also use the separate Phone Use preview, including LAN pairing on Android 11 or later. [Browser extension](./browser-extension.md) · [Computer Use](./computer-use.md) · [Phone Use](./phone-use.md)
+Browser workflow recording, saved workflows and replay were removed on November 3. Browser control remains available. Computer Use remains a desktop preview on macOS and Windows x64. [Browser extension](./browser-extension.md) · [Computer Use](./computer-use.md)
 
 Check the release notes, update the Gateway and clients you use, and verify a model call and any important connections afterward. [GitHub Releases](https://github.com/xopcai/xopc/releases) · [Upgrade and recovery](./update.md)

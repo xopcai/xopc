@@ -1,5 +1,4 @@
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
-import { phoneResumeForRun } from '../../phone/assistance.js';
 /**
  * Shared building blocks for the two direct-turn entry points (streaming
  * webchat realtime and one-shot CLI). Both flows do the same hydrate → maybe-slash
@@ -184,7 +183,7 @@ export async function runDirectAgentTurn(
   const isConnectionResume = Boolean(getConnectionResumeInput(input.conversationId, turnId));
   const isClarificationResume = Boolean(getClarificationResumeInput(input.conversationId, turnId));
   const isSecretResume = Boolean(getSecretResumeInput(input.conversationId, turnId));
-  const isResume = Boolean(phoneResumeForRun(input.conversationId, turnId)) || isConnectionResume || isClarificationResume || isSecretResume || Boolean(getTaskContinuation(input.conversationId, turnId))
+  const isResume = isConnectionResume || isClarificationResume || isSecretResume || Boolean(getTaskContinuation(input.conversationId, turnId))
     || Boolean(getMcpSetupResumeInput(input.conversationId, turnId));
   const modelRef = deps.modelManager.getModelForSession(input.conversationId);
   // Media hydration does not depend on memory retrieval. Settle both before
@@ -240,7 +239,7 @@ export async function runDirectAgentTurn(
     onEvent: input.onEvent,
   });
 
-  if (!isResume && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required' && result.stopReason !== 'secret_request_required' && result.stopReason !== 'phone_assistance_required' && result.stopReason !== 'browser_assistance_required') {
+  if (!isResume && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required' && result.stopReason !== 'secret_request_required' && result.stopReason !== 'browser_assistance_required') {
     deps.agentManager.scheduleBackgroundReviewAfterUserTurn(input.conversationId);
   }
 
