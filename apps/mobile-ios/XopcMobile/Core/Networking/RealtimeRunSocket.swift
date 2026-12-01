@@ -255,7 +255,8 @@ struct RealtimeServerFrame: Decodable {
             name: name, sequence: sequence, messageId: body?.messageId, delta: body?.delta,
             offset: body?.offset, status: body?.status ?? payload.data?.status, errorMessage: body?.message,
             toolName: body?.toolName, stage: body?.stage, presentation: body?.presentation,
-            conversationId: payload.data?.conversationId, sessionUnread: sessionUnread
+            conversationId: payload.data?.conversationId, sessionUnread: sessionUnread,
+            toolCallId: body?.toolCallId, toolActivity: body?.activity, textSurface: body?.textSurface
         )
     }
 }
@@ -292,6 +293,9 @@ struct RealtimeRunPayload: Decodable {
     let toolName: String?
     let stage: String?
     let presentation: String?
+    let toolCallId: String?
+    let activity: RunToolActivity?
+    let textSurface: String?
 }
 
 extension GatewayClient {

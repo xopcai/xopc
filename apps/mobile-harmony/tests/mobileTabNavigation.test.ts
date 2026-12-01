@@ -245,7 +245,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     ]);
   });
 
-  it('enforces the 5-tier system back press priority and atomic gateway switch reset', () => {
+  it('enforces the 4-tier system back press priority and atomic gateway switch reset', () => {
     const nav = new XopcMobileTabNavState();
     nav.selectTab('notes');
     nav.pushOnActiveTab({ page: 'notes', itemId: 'n-1' });
@@ -260,11 +260,14 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     // 3. Pop active stack third
     expect(nav.resolveBackPress(false)).toBe('pop');
     expect(nav.stackDepth('notes')).toBe(0);
-    // 4. Switch to ada root fourth
-    expect(nav.resolveBackPress(false)).toBe('switch-ada');
-    expect(nav.selectedTab).toBe('ada');
-    // 5. Return to OS fifth
+    // 4. Every bottom tab root yields directly to OS without switching back to ada
     expect(nav.resolveBackPress(false)).toBe('system');
+    expect(nav.selectedTab).toBe('notes');
+    for (const tab of CORE_MOBILE_TABS) {
+      nav.selectTab(tab);
+      expect(nav.resolveBackPress(false)).toBe('system');
+      expect(nav.selectedTab).toBe(tab);
+    }
 
     // Gateway switch clears every stack, closes sidebar, and resets to ada
     nav.selectTab('library');

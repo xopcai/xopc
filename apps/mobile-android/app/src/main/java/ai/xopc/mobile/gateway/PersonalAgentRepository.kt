@@ -28,15 +28,6 @@ data class ConversationUnreadSummary(
   val byConversation: Map<String, ConversationUnreadItem>,
 )
 
-data class InAppMessageBannerItem(
-  val id: String,
-  val conversationId: String,
-  val domain: String,
-  val title: String,
-  val previewText: String,
-  val unreadCount: Int,
-)
-
 data class PersonalVoiceChoices(val provider: String, val model: String,
   val voices: List<PersonalVoiceOption>)
 

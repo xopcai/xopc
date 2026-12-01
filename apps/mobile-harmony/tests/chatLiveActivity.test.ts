@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { reduceChatStream } from '../entry/src/main/ets/common/chatStream.ets';
-import { chatLiveCompletedCount, chatLiveStages, chatStageStatus, reduceChatSnapshotActivity } from '../entry/src/main/ets/common/chatLiveActivity.ets';
+import {
+  chatAgentLiveStatusKey,
+  chatLiveCompletedCount,
+  chatLiveStages,
+  chatPersonalAmbientStatus,
+  chatStageStatus,
+  reduceChatSnapshotActivity,
+} from '../entry/src/main/ets/common/chatLiveActivity.ets';
+import { chatAnswerStarted, chatAnswerText, chatCompletedStepCount } from '../entry/src/main/ets/common/chatRichContent.ets';
 import { chatPresentationRows } from '../entry/src/main/ets/common/chatPresentation.ets';
 
 describe('live chat activity', () => {
@@ -121,5 +129,36 @@ describe('live chat activity', () => {
     const merged = chatPresentationRows([history], live, 'run')[0];
     expect(chatLiveStages(merged).map(stage => stage.text)).toEqual(['正在确认范围', '正在检查消息顺序', '正在验证执行状态']);
     expect(merged.blocks).toHaveLength(5);
+  });
+
+  it('classifies Ada ambient status and normal agent live status separately', () => {
+    let row = reduceChatStream(undefined, 'run_start', { textSurface: 'conversation' }, 'run');
+    expect(chatPersonalAmbientStatus(row)).toBeUndefined();
+    expect(chatAgentLiveStatusKey(row)).toBe('agent_live_thinking');
+
+    row = reduceChatStream(row, 'tool_start', {
+      toolCallId: 't1', toolName: 'web_search', activity: { category: 'web', action: 'search' },
+    }, 'run');
+    expect(chatPersonalAmbientStatus(row)).toEqual({ emoji: '🔍', key: 'personal_ambient_search' });
+    expect(chatAgentLiveStatusKey(row)).toBe('agent_live_search');
+
+    row = reduceChatStream(row, 'tool_end', { toolCallId: 't1', toolName: 'web_search', status: 'success' }, 'run');
+    expect(chatPersonalAmbientStatus(row)).toBeUndefined();
+    expect(chatAgentLiveStatusKey(row)).toBe('agent_live_thinking');
+    expect(chatCompletedStepCount(row)).toBe(1);
+
+    row = reduceChatStream(row, 'tool_start', { toolCallId: 't2', toolName: 'tool_search' }, 'run');
+    expect(chatPersonalAmbientStatus(row)).toBeUndefined();
+    expect(chatAgentLiveStatusKey(row)).toBe('agent_live_preparing_tools');
+
+    row = reduceChatStream(row, 'tool_end', { toolCallId: 't2', toolName: 'tool_search', status: 'success' }, 'run');
+    row = reduceChatStream(row, 'assistant_delta', { messageId: 'm1', delta: 'NO_', offset: 0 }, 'run');
+    expect(chatAnswerStarted(row)).toBe(false);
+    expect(chatAnswerText(row)).toBe('');
+
+    row = reduceChatStream(row, 'assistant_delta', { messageId: 'm2', delta: '先给你看结论。', offset: 0 }, 'run');
+    expect(chatAnswerStarted(row)).toBe(true);
+    expect(chatAnswerText(row)).toBe('先给你看结论。');
+    expect(chatAgentLiveStatusKey(row)).toBe('agent_live_responding');
   });
 });

@@ -1133,7 +1133,7 @@ struct AssistantView<Dock: View>: View {
         }
         personalConnectionCard
         handoffIncomingBanner
-        let visibleMessages = state.messages.filter { $0.role != "assistant" || $0.answerConfirmed }
+        let visibleMessages = state.messages.filter(\.isVisibleInTimeline)
         let separatorLabels = ChatTimestamp.separatorLabels(
             timestamps: visibleMessages.map(\.timestampMs),
             now: timestampReferenceDate,
@@ -1153,18 +1153,35 @@ struct AssistantView<Dock: View>: View {
             generatedMediaRows(unanchored, maximumWidth: maximumMessageWidth, viewportHeight: viewportHeight)
         }
         if showsStagedProgress {
+            let executionRunID = state.runProgress.runID ?? state.runID
+            let openExecution: (() -> Void)? = if conversation?.isDraft == false, let executionRunID {
+                {
+                    executionPresentation = ExecutionActivityPresentation(
+                        conversationID: conversation?.id,
+                        runID: executionRunID,
+                        items: state.executionActivity
+                    )
+                }
+            } else {
+                nil
+            }
             AssistantStagesView(progress: state.runProgress,
                                 answerStarted: state.messages.contains {
                                     $0.role == "assistant" && $0.turnId == state.runProgress.runID && $0.answerConfirmed && !$0.text.isEmpty
                                 }, paused: state.clarification != nil || state.activePendingSecretRequest != nil,
-                                connected: canSendOnChatConnection)
+                                connected: canSendOnChatConnection,
+                                onOpenExecution: openExecution)
                 .id(state.runProgress.runID ?? "sending")
         } else if isPersonalConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
-                  !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.answerConfirmed && !$0.text.isEmpty })
+                  state.runProgress.runningTool != nil
+                      || !state.messages.contains(where: { $0.role == "assistant" && $0.turnId == state.runID && $0.isVisibleInTimeline && !$0.text.isEmpty })
         {
-            AssistantActivityView(connected: canSendOnChatConnection)
-                .id(state.runID ?? "sending")
+            AssistantActivityView(
+                connected: canSendOnChatConnection,
+                ambientStatus: state.runProgress.personalAmbientStatus
+            )
+            .id(state.runID ?? "sending")
         }
         ForEach(state.answeredSecretRequests) { secretRequest in
             SecretRequestAnsweredRow(request: secretRequest)
@@ -1223,6 +1240,7 @@ struct AssistantView<Dock: View>: View {
                     onReuseUserText: { draft = $0 },
                     maximumWidth: layout.messageWidth,
                     animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
+                    showExecutionSummary: !isPersonalConversation,
                     onReading: {
                         followingBottom = false
                         showJumpBottom = false

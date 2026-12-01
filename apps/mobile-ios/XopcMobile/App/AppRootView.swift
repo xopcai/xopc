@@ -7,7 +7,6 @@ import UIKit
 struct AppRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appState = AppState()
     @State private var push = MobilePush.shared
     @State private var realtimeVoiceCall = RealtimeVoiceCall()
@@ -267,35 +266,6 @@ struct AppRootView: View {
         .modifier(ChatSidebarPresentation(isOpen: sidebarPresented && !linkedProjectChat, canOpenBySwipe: canDragSidebar,
                                           onSetOpen: setSidebar) { sidebar })
         .background(mobileTheme.canvas.ignoresSafeArea())
-        .overlay(alignment: .top) {
-            if let banner = unreadState.activeBanner {
-                InAppMessageBannerView(
-                    configuration: appState.gatewayConfiguration,
-                    banner: banner,
-                    personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
-                    onTap: {
-                        unreadState.dismissBanner()
-                        setSidebar(false)
-                        if banner.domain == "ada" {
-                            appState.switchTab(.ada)
-                            appState.popToRoot(in: .ada)
-                        } else {
-                            appState.openConversation(
-                                id: banner.conversationID,
-                                title: banner.title,
-                                agentId: defaultAgentID
-                            )
-                        }
-                    },
-                    onDismiss: {
-                        unreadState.dismissBanner()
-                    }
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .zIndex(30)
-            }
-        }
-        .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: unreadState.activeBanner?.id)
         .task(id: unreadRealtimeKey) {
             guard scenePhase == .active else { return }
             let configuration = appState.gatewayConfiguration
@@ -318,18 +288,10 @@ struct AppRootView: View {
                             )
                             continue
                         }
-                        let suppressBanner = phoneVisible || music.expanded
-                            || (realtimeVoiceCall.phase != .idle && realtimeVoiceCall.expanded)
-                            || settingsPresented
                         unreadState.applyRealtimeEvent(
                             event,
                             using: configuration,
-                            context: ConversationUnreadEventContext(
-                                adaConversationID: personalAgent.record(using: configuration)?.conversationId,
-                                viewedAda: personalUnreadLoad.viewed,
-                                viewedSession: activeSessionReadTarget,
-                                suppressBanner: suppressBanner
-                            )
+                            adaConversationID: personalAgent.record(using: configuration)?.conversationId
                         )
                         await unreadState.acknowledgeIfViewed(
                             using: configuration,

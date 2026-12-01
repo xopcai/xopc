@@ -127,19 +127,10 @@ struct PersonalAgentTests {
         state.applyRealtimeEvent(
             event,
             using: config,
-            context: ConversationUnreadEventContext(
-                adaConversationID: "ada-1",
-                viewedAda: nil,
-                viewedSession: nil,
-                suppressBanner: false
-            )
+            adaConversationID: "ada-1"
         )
         #expect(state.conversationsTotal(using: config) == 4)
         #expect(state.itemsByConversation(using: config)["c-9"]?.unreadCount == 1)
-        #expect(state.activeBanner?.conversationID == "c-9")
-        #expect(state.activeBanner?.previewText == "Build succeeded")
-        state.dismissBanner()
-        #expect(state.activeBanner == nil)
     }
 
     @Test func filtersWorkingTasksAndAdvancesCarouselSlides() throws {

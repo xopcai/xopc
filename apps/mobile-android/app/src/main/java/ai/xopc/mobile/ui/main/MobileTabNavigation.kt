@@ -196,13 +196,12 @@ internal sealed interface PushNavTarget {
 }
 
 /**
- * Outcome of unified Back consumption following strict 5-level priority.
+ * Outcome of unified Back consumption following strict 4-level priority.
  */
 internal sealed interface BackAction {
   data object DismissTransientUi : BackAction
   data object ClosedSidebar : BackAction
   data class PoppedRoute(val route: MobileRoute) : BackAction
-  data object SwitchedToAda : BackAction
   data object SystemBack : BackAction
 }
 
@@ -569,12 +568,11 @@ internal data class MobileNavSnapshot(
   }
 
   /**
-   * Strict 5-level Back consumption priority:
+   * Strict 4-level Back consumption priority:
    * 1. Transient UI (IME / composer action panel / L2 sheet or dialog)
    * 2. Sidebar drawer
    * 3. Active tab stack non-empty -> pop()
-   * 4. Active tab stack empty & selectedTab != Ada -> switch to Ada
-   * 5. Ada root -> allow system back (background app)
+   * 4. Any tab root (active stack empty) -> allow system back (exit/background app)
    */
   fun handleBack(hasTransientUi: Boolean): BackResult {
     if (hasTransientUi) {
@@ -589,12 +587,6 @@ internal data class MobileNavSnapshot(
       return BackResult(
         state = copy(stacks = stacks + (selectedTab to current.dropLast(1))),
         action = BackAction.PoppedRoute(popped),
-      )
-    }
-    if (selectedTab != MobileTab.Ada) {
-      return BackResult(
-        state = copy(selectedTab = MobileTab.Ada),
-        action = BackAction.SwitchedToAda,
       )
     }
     return BackResult(this, BackAction.SystemBack)

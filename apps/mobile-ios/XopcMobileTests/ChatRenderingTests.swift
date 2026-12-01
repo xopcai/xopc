@@ -262,6 +262,74 @@ struct ChatRenderingTests {
         #expect(ChatMessageLink.resolve("https://example.com/xopc/workspace/file?path=docs/a.md") == nil)
     }
 
+    @MainActor @Test func conversationSurfaceStreamsImmediatelyAndHidesSilentReplyPrefix() {
+        let state = AssistantState()
+        state.apply(.init(name: "run_start", sequence: 1, messageId: nil, delta: nil, offset: nil,
+                          status: nil, errorMessage: nil, toolName: nil, stage: nil,
+                          textSurface: "conversation"), runID: "r")
+        state.apply(.init(name: "assistant_delta", sequence: 2, messageId: "m1", delta: "NO_", offset: 0,
+                          status: nil, errorMessage: nil, toolName: nil, stage: nil,
+                          textSurface: "conversation"), runID: "r")
+        #expect(state.messages.first?.isVisibleInTimeline == false)
+        state.apply(.init(name: "assistant_delta", sequence: 3, messageId: "m2", delta: "先给你看结论。", offset: 0,
+                          status: nil, errorMessage: nil, toolName: nil, stage: nil,
+                          textSurface: "conversation"), runID: "r")
+        #expect(state.messages.map(\.id) == ["m2"])
+        #expect(state.messages.first?.isVisibleInTimeline == true)
+        #expect(state.messages.first?.answerConfirmed == false)
+        state.apply(.init(name: "assistant_message_end", sequence: 4, messageId: "m2", delta: nil, offset: nil,
+                          status: nil, errorMessage: nil, toolName: nil, stage: nil,
+                          presentation: "answer"), runID: "r")
+        #expect(state.messages.first?.answerConfirmed == true)
+        #expect(state.messages.first?.revealAnswer == false)
+    }
+
+    @Test func liveActivityClassifiesAdaAmbientStatusAndAgentStagesSeparately() {
+        var progress = AssistantRunProgress(runID: "r")
+        #expect(progress.personalAmbientStatus == nil)
+        #expect(progress.agentStatusKey == "正在思考…")
+
+        progress.apply(.init(name: "tool_start", sequence: 1, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: "web_search", stage: nil,
+                             toolCallId: "t1", toolActivity: .init(id: "web_search", category: "web", action: "search", status: "running")))
+        #expect(progress.personalAmbientStatus == .init(emoji: "🔍", labelKey: "正在查资料…"))
+        #expect(progress.agentStatusKey == "正在搜索资料…")
+
+        progress.apply(.init(name: "tool_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
+                             status: "success", errorMessage: nil, toolName: "web_search", stage: nil,
+                             toolCallId: "t1"))
+        #expect(progress.personalAmbientStatus == nil)
+        #expect(progress.completedToolCount == 1)
+        #expect(progress.agentStatusKey == "正在思考…")
+
+        progress.apply(.init(name: "tool_start", sequence: 3, messageId: nil, delta: nil, offset: nil,
+                             status: nil, errorMessage: nil, toolName: "tool_search", stage: nil,
+                             toolCallId: "t2"))
+        #expect(progress.personalAmbientStatus == nil)
+        #expect(progress.agentStatusKey == "正在准备工具…")
+
+        progress.apply(.init(name: "tool_end", sequence: 4, messageId: nil, delta: nil, offset: nil,
+                             status: "success", errorMessage: nil, toolName: "tool_search", stage: nil,
+                             toolCallId: "t2"))
+        progress.apply(.init(name: "assistant_delta", sequence: 5, messageId: "m1", delta: "结果如下", offset: 0,
+                             status: nil, errorMessage: nil, toolName: nil, stage: nil))
+        #expect(progress.agentStatusKey == "正在整理回复…")
+        #expect(progress.completedToolCount == 2)
+    }
+
+    @Test func historyAggregatesCompletedToolStepCountsPerTurn() throws {
+        let messages = try JSONDecoder().decode([WireMessage].self, from: Data(#"""
+        [{"id":"step","turnId":"turn-1","role":"assistant","content":"","rawContent":[
+            {"type":"tool_use","id":"t1","name":"web_search","status":"done"},
+            {"type":"tool_use","id":"t2","name":"read_file","status":"done"}]},
+         {"id":"final","turnId":"turn-1","role":"assistant","content":"完成","rawContent":[
+            {"type":"text","text":"完成","presentation":"answer"}]}]
+        """#.utf8))
+        let rows = AssistantState.timeline(from: messages)
+        #expect(rows.count == 1)
+        #expect(rows.first?.executionStepCount == 2)
+    }
+
     private func delta(_ text: String, offset: Int) -> RunStreamEvent {
         .init(name: "assistant_delta", sequence: 1, messageId: "answer", delta: text, offset: offset,
               status: nil, errorMessage: nil, toolName: nil, stage: nil)

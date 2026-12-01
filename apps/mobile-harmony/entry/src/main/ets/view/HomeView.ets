@@ -25,7 +25,7 @@ import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
 import { XopcChatSidebar } from './ChatSidebar';
-import { XopcFloatingTabBar, XopcInAppMessageBanner } from './FloatingTabBar';
+import { XopcFloatingTabBar } from './FloatingTabBar';
 import { XopcEvent } from '../model/realtime';
 import { realtimeClient } from '../service/realtimeClient';
 import {
@@ -343,7 +343,6 @@ export struct XopcHomeView {
         event,
         (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedPersonal,
         (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
-        this.fullScreenOverlayActive || !this.layout.foreground,
         (): void => { void this.chatRepository.refreshRecent().catch((): void => {}); },
       );
     });
@@ -365,7 +364,6 @@ export struct XopcHomeView {
     this.disposed = true;
     this.stopSessionUnreadListener?.();
     this.stopSessionUnreadListener = undefined;
-    this.personalAgent.dispose();
     layoutState.dismissSidebar = undefined;
     layoutState.handleBackPress = undefined;
     layoutState.bottomChromeInset = 0;
@@ -461,10 +459,6 @@ export struct XopcHomeView {
     }
     if (action === 'pop') {
       this.activeStack().pop();
-      return true;
-    }
-    if (action === 'switch-ada') {
-      this.selectedTab = 'ada';
       return true;
     }
     return false;
@@ -1345,25 +1339,6 @@ export struct XopcHomeView {
         }
       }.width('100%').height('100%').backgroundColor(this.colors.surface)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-
-      if (this.personalAgent.activeBanner) {
-        Column() {
-          XopcInAppMessageBanner({
-            banner: this.personalAgent.activeBanner,
-            personalAgent: this.personalAgent.record,
-            topInset: this.getUIContext().px2vp(this.layout.systemTopInsetPx),
-            onTap: (): void => {
-              const target = this.personalAgent.activeBanner;
-              this.personalAgent.dismissBanner();
-              this.closeSidebar();
-              if (!target) return;
-              if (target.domain === 'ada') this.switchToAdaRoot();
-              else this.openSessionChat(target.conversationId);
-            },
-            onDismiss: (): void => { this.personalAgent.dismissBanner(); },
-          })
-        }.width('100%').zIndex(60).hitTestBehavior(HitTestMode.Transparent)
-      }
 
       if (this.sidebarMounted) {
         Stack() {

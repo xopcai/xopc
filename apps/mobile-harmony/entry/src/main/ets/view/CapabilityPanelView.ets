@@ -40,8 +40,8 @@ interface CapabilityPanelPayload {
 interface CapabilityPanelEnvelope { ok: boolean; payload?: CapabilityPanelPayload; error?: string; }
 interface CapabilityPanelCommand { action: string; values: Record<string, string>; flow?: string; revision?: number; }
 
-export function capabilityDrawerHeight(expanded: boolean): number | string {
-  return expanded ? '82%' : 420;
+export function capabilityDrawerHeight(_expanded: boolean): number | string {
+  return '82%';
 }
 
 @ComponentV2
@@ -778,14 +778,19 @@ export struct XopcCapabilityPanelView {
     }
   }
 
+  private distinctHeadline(): string {
+    const headline = this.panel?.headline?.trim() ?? '';
+    return headline && headline !== this.itemName.trim() ? headline : '';
+  }
+
   @Builder
   panelBody() {
     Scroll() {
-      Column({ space: 14 }) {
-        if (this.panel?.headline || this.panel?.subtitle) {
+      Column({ space: 12 }) {
+        if (this.distinctHeadline() || this.panel?.subtitle) {
           Column({ space: 4 }) {
-            if (this.panel?.headline) {
-              Text(this.panel.headline).fontSize(20).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
+            if (this.distinctHeadline()) {
+              Text(this.distinctHeadline()).fontSize(18).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
             }
             if (this.panel?.subtitle) {
               Text(this.panel.subtitle).fontSize(13).fontColor(this.colors.secondary).width('100%')

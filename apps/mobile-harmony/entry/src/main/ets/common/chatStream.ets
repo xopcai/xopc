@@ -10,31 +10,46 @@ export function reduceChatStream(previous: XopcChatRow | undefined, event: strin
     progress: previous.progress, sourceIds: previous.sourceIds, deliveries: previous.deliveries, generatedMediaIds: previous.generatedMediaIds, runStatus: previous.runStatus,
     activity: previous.activity, activityUpdatedAtMs: previous.activityUpdatedAtMs,
     executionActivity: previous.executionActivity,
+    textSurface: payload.textSurface || previous.textSurface,
     activityTools: event === 'tool_start' || event === 'tool_end'
-      ? previous.activityTools?.map((item: XopcLiveActivityTool): XopcLiveActivityTool => ({ id: item.id, kind: item.kind, status: item.status })) : previous.activityTools,
+      ? previous.activityTools?.map((item: XopcLiveActivityTool): XopcLiveActivityTool => ({
+        id: item.id, kind: item.kind, status: item.status,
+        toolName: item.toolName, category: item.category, action: item.action })) : previous.activityTools,
     media: event === 'tts_audio' ? previous.media?.slice() : previous.media,
     blocks: previous.blocks?.map((block: XopcChatBlock): XopcChatBlock =>
       event === 'assistant_delta' && block.segmentId !== (payload.messageId || runId) ? block : ({
       id: block.id, kind: block.kind, text: block.text, segmentId: block.segmentId, presentation: block.presentation,
+      conversationSurface: block.conversationSurface,
       review: block.review })) }
-    : { id: 'live:' + runId, role: 'assistant', turnId: runId, text: '', blocks: [], live: true, executionActivity: true, timestampMs: Date.now() };
+    : { id: 'live:' + runId, role: 'assistant', turnId: runId, text: '', blocks: [], live: true, executionActivity: true,
+      textSurface: payload.textSurface, timestampMs: Date.now() };
   row.executionActivity = true;
-  const blocks = row.blocks || [];
+  let blocks = row.blocks || [];
   reduceChatLiveActivity(row, event, payload);
   if (event === 'assistant_delta') {
     const segment = payload.messageId || runId;
+    const isConversation = payload.textSurface === 'conversation' || row.textSurface === 'conversation';
+    if (isConversation) {
+      blocks = blocks.filter((block: XopcChatBlock): boolean =>
+        !(block.kind === 'text' && block.conversationSurface && block.presentation !== 'answer' && block.segmentId !== segment));
+    }
     let target = blocks.find((block: XopcChatBlock): boolean => block.kind === 'text' && block.segmentId === segment);
     if (payload.offset !== undefined && payload.offset !== (target?.text.length || 0)) return row;
     if (!target) {
-      target = { id: segment + ':text', kind: 'text', text: '', segmentId: segment, presentation: 'pending' };
+      target = { id: segment + ':text', kind: 'text', text: '', segmentId: segment, presentation: 'pending',
+        conversationSurface: isConversation || undefined };
       blocks.push(target);
+    } else if (isConversation) {
+      target.conversationSurface = true;
     }
     target.text += payload.delta || '';
   } else if (event === 'assistant_message_end' && (payload.presentation === 'answer' || payload.presentation === 'narration')) {
     blocks.forEach((block: XopcChatBlock): void => {
       if (block.kind === 'text' && (!payload.messageId || block.segmentId === payload.messageId)) {
         block.presentation = payload.presentation === 'narration' ? 'narration' : 'answer';
-        if (block.presentation === 'narration') block.text = block.text.replace(/\s+/g, ' ').trim().slice(0, 160);
+        if (block.presentation === 'narration' && !block.conversationSurface) {
+          block.text = block.text.replace(/\s+/g, ' ').trim().slice(0, 160);
+        }
       }
     });
   } else if (event === 'tool_end' && payload.deliveries?.length) {

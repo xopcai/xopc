@@ -27,6 +27,7 @@ struct MessageBubble: View {
     let onReuseUserText: (String) -> Void
     var maximumWidth: CGFloat?
     var animateStreaming = false
+    var showExecutionSummary = false
     var onReading: () -> Void = {}
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
@@ -53,7 +54,12 @@ struct MessageBubble: View {
     }
 
     private var messageContent: some View {
-        VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 2) {
+        VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 4) {
+            if showExecutionSummary, message.role == "assistant", !message.isPending,
+               message.executionStepCount > 0, conversationID != nil
+            {
+                completedExecutionSummaryButton
+            }
             VStack(alignment: .leading, spacing: 8) {
                 messageText
                 references
@@ -184,6 +190,40 @@ struct MessageBubble: View {
             line.reduce(0.0) { $0 + ($1.isASCII ? 8.8 : 16) }
         }.max() ?? 0
         return min(maximumWidth, max(44, ceil(longest) + 2 * ChatAppearance.bubbleHorizontalPadding + 2))
+    }
+
+    private var completedExecutionSummaryButton: some View {
+        let label = String(
+            format: AppLocalization.string("已完成 %lld 个步骤", locale: locale),
+            locale: locale,
+            Int64(message.executionStepCount)
+        )
+        return Button {
+            isExecutionPresented = true
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.green.opacity(0.8))
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text(verbatim: label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 34)
+            .background(Color.secondary.opacity(0.08), in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityHint(AppLocalization.string("查看执行过程", locale: locale))
+        .accessibilityIdentifier("chat-execution-summary-\(message.id)")
     }
 
     private var hasMessageActions: Bool {
@@ -333,8 +373,18 @@ struct MessageBubble: View {
                         .frame(minHeight: 44)
                 }
             } else if message.role == "assistant" {
-                ConfirmedAnswerView(message: message, configuration: configuration, conversationID: conversationID,
-                                    animate: animateStreaming)
+                if message.isPending, message.conversationSurface {
+                    MarkdownBodyView(
+                        parts: [],
+                        configuration: configuration,
+                        conversationID: conversationID,
+                        markdown: message.text,
+                        streaming: true
+                    )
+                } else {
+                    ConfirmedAnswerView(message: message, configuration: configuration, conversationID: conversationID,
+                                        animate: animateStreaming)
+                }
             } else if message.role == "user" {
                 MarkdownBodyView(
                     parts: message.markdownParts,

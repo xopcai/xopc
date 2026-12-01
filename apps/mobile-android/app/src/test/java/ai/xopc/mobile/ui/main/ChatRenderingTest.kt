@@ -178,4 +178,68 @@ class ChatRenderingTest {
     assertTrue(buffer.append("m", "r", emptyList(), text, 0))
     assertEquals(text, buffer.drain(emptyList()).single().text)
   }
+
+  @Test fun conversationSurfaceStreamsImmediatelyAndSuppressesSilentReplyPrefix() {
+    val buffer = ChatStreamBuffer()
+    assertTrue(buffer.append("silent", "r", emptyList(), "NO_", 0, conversationSurface = true))
+    val silentDraft = buffer.drain(emptyList())
+    assertTrue(chatPresentationMessages(emptyList(), silentDraft).isEmpty())
+
+    assertTrue(buffer.append("m1", "r", emptyList(), "先给你看结论。", 0, conversationSurface = true))
+    val live = buffer.drain(emptyList())
+    assertEquals(listOf("先给你看结论。"), chatPresentationMessages(emptyList(), live).map { it.text })
+  }
+
+  @Test fun liveActivitySeparatesPersonalAmbientStatusAndAgentProgress() {
+    var progress = AssistantRunProgress("r")
+    assertNull(progress.personalAmbientStatus)
+    assertEquals(R.string.agent_live_thinking, progress.agentStatusResId)
+
+    progress = progress.apply(
+      ai.xopc.mobile.gateway.RunStreamEvent(
+        runId = "r", conversationId = "c", type = "tool_start",
+        messageId = null, delta = null, offset = null,
+        toolCallId = "t1", toolName = "web_search", toolCategory = "web", toolAction = "search",
+      )
+    )
+    assertEquals(PersonalAmbientStatus("🔍", R.string.personal_ambient_search), progress.personalAmbientStatus)
+    assertEquals(R.string.agent_live_search, progress.agentStatusResId)
+
+    progress = progress.apply(
+      ai.xopc.mobile.gateway.RunStreamEvent(
+        runId = "r", conversationId = "c", type = "tool_end",
+        messageId = null, delta = null, offset = null,
+        status = "success", toolCallId = "t1", toolName = "web_search",
+      )
+    )
+    assertNull(progress.personalAmbientStatus)
+    assertEquals(1, progress.completedToolCount)
+    assertEquals(R.string.agent_live_thinking, progress.agentStatusResId)
+
+    progress = progress.apply(
+      ai.xopc.mobile.gateway.RunStreamEvent(
+        runId = "r", conversationId = "c", type = "tool_start",
+        messageId = null, delta = null, offset = null,
+        toolCallId = "t2", toolName = "tool_search",
+      )
+    )
+    assertNull(progress.personalAmbientStatus)
+    assertEquals(R.string.agent_live_preparing_tools, progress.agentStatusResId)
+
+    progress = progress.apply(
+      ai.xopc.mobile.gateway.RunStreamEvent(
+        runId = "r", conversationId = "c", type = "tool_end",
+        messageId = null, delta = null, offset = null,
+        status = "success", toolCallId = "t2", toolName = "tool_search",
+      )
+    )
+    progress = progress.apply(
+      ai.xopc.mobile.gateway.RunStreamEvent(
+        runId = "r", conversationId = "c", type = "assistant_delta",
+        messageId = "m1", delta = "结果如下", offset = 0,
+      )
+    )
+    assertEquals(R.string.agent_live_responding, progress.agentStatusResId)
+    assertEquals(2, progress.completedToolCount)
+  }
 }

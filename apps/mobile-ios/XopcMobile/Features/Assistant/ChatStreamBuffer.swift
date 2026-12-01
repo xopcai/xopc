@@ -30,18 +30,24 @@ import Foundation
         narrations.insert(id); liveIDs.remove(id)
     }
 
-    func append(_ event: RunStreamEvent, runID: String, visible: [TimelineMessage]) -> String {
+    func append(_ event: RunStreamEvent, runID: String, visible: [TimelineMessage], conversationSurface: Bool = false) -> String {
         guard let delta = event.delta, !delta.isEmpty else { return "replay" }
         let id = event.messageId ?? runID
         if narrations.contains(id) || visible.contains(where: { !$0.isPending && $0.id == id }) {
             return "replay"
         }
+        let isConversation = conversationSurface || event.textSurface == "conversation"
         let retained = pending[id]
         let displayed = retained == nil ? visible.first { $0.id == id } : nil
         let timestampMs = max(Int64(Date().timeIntervalSince1970 * 1000), visible.compactMap(\.timestampMs).max() ?? 0)
-        let next = retained ?? Pending(displayed ?? TimelineMessage(
-            id: id, role: "assistant", text: "", isPending: true, answerConfirmed: false, turnId: runID, timestampMs: timestampMs
-        ))
+        var base = displayed ?? TimelineMessage(
+            id: id, role: "assistant", text: "", isPending: true, answerConfirmed: false,
+            conversationSurface: isConversation, turnId: runID, timestampMs: timestampMs
+        )
+        if isConversation {
+            base.conversationSurface = true
+        }
+        let next = retained ?? Pending(base)
         let offset = event.offset ?? next.text.length
         guard offset >= 0, offset <= next.text.length else { liveIDs.insert(id); return "gap" }
         let overlap = min(next.text.length - offset, delta.utf16.count)
@@ -66,6 +72,9 @@ import Foundation
             guard let next = pending[id] else { continue }
             if let index = rows.firstIndex(where: { $0.id == id }) {
                 rows[index].text = next.text as String
+                if next.base.conversationSurface {
+                    rows[index].conversationSurface = true
+                }
             } else {
                 var row = next.base; row.text = next.text as String; rows.append(row)
             }

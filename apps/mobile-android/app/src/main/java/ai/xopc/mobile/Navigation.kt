@@ -53,7 +53,6 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             onUpdateUnreadViewingContext = gateway::updateUnreadViewingContext,
             onMarkConversationRead = gateway::markConversationRead,
             onMarkAllConversationsRead = gateway::markAllOrdinaryConversationsRead,
-            onDismissInAppMessageBanner = gateway::dismissInAppMessageBanner,
             onLoadMoreRecentConversations = gateway::loadMoreRecentConversations,
             onLoadCapabilities = { gateway.loadCapabilities(it, catalogLocale) },
             onLoadCapabilityDevices = gateway::loadCapabilityDevices,

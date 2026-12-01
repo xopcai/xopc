@@ -23,22 +23,23 @@ describe('Harmony chat tool concise mode', () => {
     const stepsView = source('entry/src/main/ets/view/ChatStepsView.ets');
     const richContent = source('entry/src/main/ets/common/chatRichContent.ets');
 
-    expect(contentView).toContain('chatIsAnswerBlock(block)');
+    expect(contentView).toContain('chatIsAnswerBlock(block, !!this.row.live)');
     expect(richContent).toContain("block.presentation === 'pending' || block.presentation === 'narration'");
-    expect(stepsView).not.toContain('this.onShowDetail(this.row)');
+    expect(stepsView).toContain('this.onShowDetail(this.row)');
     expect(stepsView).not.toContain("this.reasoning === 'stream' && !!this.row.live");
     expect(stepsView).not.toContain("Text('●')");
     expect(contentView).toContain('onShowDetail: this.onShowExecution');
   });
 
-  it('shows a compact waiting bubble only until an answer starts', () => {
+  it('shows a compact waiting bubble for Ada and a tappable live status capsule for normal agents', () => {
     const contentView = source('entry/src/main/ets/view/ChatMessageContent.ets');
     const stepsView = source('entry/src/main/ets/view/ChatStepsView.ets');
 
     expect(stepsView).toContain("chat-waiting-dots-");
+    expect(stepsView).toContain('chatPersonalAmbientStatus');
+    expect(stepsView).toContain('chatAgentLiveStatusKey');
     expect(stepsView).not.toContain('chatLiveNarration');
     expect(contentView).toContain("this.row.live && this.showWaiting && !chatAnswerStarted(this.row)");
-    expect(stepsView).not.toContain('this.onShowDetail(this.row)');
     expect(stepsView).not.toContain('this.row.live ? this.steps.slice(-2)');
     expect(contentView).toContain("block.kind === 'thinking'");
     expect(contentView).toContain("block.kind === 'tool'");

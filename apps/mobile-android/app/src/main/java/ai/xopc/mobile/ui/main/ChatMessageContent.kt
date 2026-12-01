@@ -121,6 +121,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   onOpenLink: (String) -> Unit, onCopy: (String) -> Unit, actionsEnabled: Boolean = true, textSelectable: Boolean = false,
   previewEligible: Boolean = false, onViewMore: () -> Unit = onMore,
   revealAnswer: Boolean = false,
+  showExecutionSummary: Boolean = false,
+  onOpenExecution: (() -> Unit)? = null,
   loadMedia: (suspend (ConversationMedia) -> ByteArray)? = null, streaming: Boolean = false,
   onReading: () -> Unit = {}, selectingText: Boolean = false, onEndSelection: () -> Unit = {},
   onDismissMenu: () -> Unit = {}, menuContent: (@Composable ColumnScope.() -> Unit)? = null) {
@@ -180,7 +182,39 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     }.coerceAtMost(maxBubbleWidth)
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment =
       if (isUser) Alignment.End else Alignment.Start,
-      verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (showExecutionSummary && !isUser && !streaming && message.executionStepCount > 0 && onOpenExecution != null) {
+      val summaryLabel = stringResource(R.string.agent_completed_steps_summary, message.executionStepCount)
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .testTag("chat-execution-summary-${message.id}")
+          .heightIn(min = 34.dp)
+          .clip(CircleShape)
+          .background(MaterialTheme.colorScheme.surfaceContainer, CircleShape)
+          .clickable(onClick = onOpenExecution)
+          .padding(horizontal = 10.dp, vertical = 6.dp),
+      ) {
+        Box(
+          Modifier
+            .size(6.dp)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f), CircleShape)
+        )
+        Text(
+          summaryLabel,
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          "›",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+      }
+    }
     var pressPosition by remember(message.id) { mutableStateOf(Offset.Zero) }
     var bubbleCoordinates by remember(message.id) { mutableStateOf<LayoutCoordinates?>(null) }
     Box(Modifier.width(bubbleWidth).onGloballyPositioned { bubbleCoordinates = it }

@@ -12,14 +12,32 @@ export function chatReview(raw?: XopcContentBlock): XopcContentBlock | undefined
     overallExplanation: typeof raw.overallExplanation === 'string' ? raw.overallExplanation : '' };
 }
 
+export function chatIsSilentReplyFragment(text: string, streaming: boolean): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (trimmed === 'NO_REPLY') return true;
+  return streaming && 'NO_REPLY'.startsWith(trimmed);
+}
+
 export function chatAnswerText(row: XopcChatRow): string {
   if (!row.blocks) return row.text;
-  return row.blocks.filter(chatIsAnswerBlock)
+  return row.blocks.filter((block: XopcChatBlock): boolean => chatIsAnswerBlock(block, !!row.live))
     .map((block: XopcChatBlock): string => block.text).join('\n').trim();
 }
 
-export function chatIsAnswerBlock(block: XopcChatBlock): boolean {
-  return block.kind === 'text' && (block.presentation === undefined || block.presentation === 'answer');
+export function chatIsAnswerBlock(block: XopcChatBlock, live: boolean = false): boolean {
+  if (block.kind !== 'text') return false;
+  if (block.presentation === undefined || block.presentation === 'answer') return true;
+  if (block.conversationSurface) {
+    return !chatIsSilentReplyFragment(block.text, live && block.presentation === 'pending');
+  }
+  return false;
+}
+
+export function chatCompletedStepCount(row: XopcChatRow): number {
+  const fromCalls = (row.toolCalls || []).length;
+  const fromLive = (row.activityTools || []).filter((item): boolean => item.status !== 'running').length;
+  return Math.max(fromCalls, fromLive);
 }
 
 export function chatProductCapability(reference: XopcProductReference | undefined, capability: string): boolean {
@@ -247,7 +265,7 @@ export function chatActivities(row: XopcChatRow, reasoning: string): XopcChatBlo
 
 export function chatAnswerStarted(row: XopcChatRow): boolean {
   if (!row.blocks) return !!row.text.trim();
-  return row.blocks.some((block: XopcChatBlock): boolean => chatIsAnswerBlock(block) && !!block.text.trim());
+  return row.blocks.some((block: XopcChatBlock): boolean => chatIsAnswerBlock(block, !!row.live) && !!block.text.trim());
 }
 
 export function chatToolKey(name: string): string { return name.split('__').pop() || name; }
