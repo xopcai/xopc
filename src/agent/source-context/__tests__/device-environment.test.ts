@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 
 import { deviceEnvironmentText } from '../device-environment.js';
-import { unsupportedPhoneEnvironmentAdapter } from '../../../phone/environment-adapter.js';
 
 it('rechecks queued context freshness at injection and does not inject unapproved fields', () => {
   const text = JSON.stringify({ environment: { capturedAt: 0, timezone: 'UTC' }, taskContext: {
@@ -19,12 +18,6 @@ it('rechecks queued context freshness at injection and does not inject unapprove
   const expired = JSON.parse(deviceEnvironmentText({ kind: 'device_context', sourceId: 'phone', version: 'v1', text }, 400_000));
   expect(expired.environment).toBeUndefined();
   expect(expired.taskContext.fields['environment.timezone']).not.toHaveProperty('value');
-});
-
-it('reserves the phone adapter without performing environment writes', async () => {
-  expect(unsupportedPhoneEnvironmentAdapter.supportedFields).toEqual([]);
-  expect(await unsupportedPhoneEnvironmentAdapter.apply({ phoneRef: 'phone', purpose: 'phone_task', bindings: [] }, new AbortController().signal))
-    .toEqual({ status: 'unsupported' });
 });
 
 it('injects only source-matched location metadata and drops expired references', () => {

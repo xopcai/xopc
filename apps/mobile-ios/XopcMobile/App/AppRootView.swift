@@ -22,7 +22,6 @@ struct AppRootView: View {
     @State private var composerFocused = false
     @State private var keyboardVisible = false
     @State private var bottomSafeAreaInset: CGFloat = 0
-    @State private var phoneVisible = false
     @State private var actionPanelVisible = false
     @State private var homeRetry = 0
     @State private var pendingAttention = 0
@@ -205,7 +204,6 @@ struct AppRootView: View {
         appState.activeStack.isEmpty
             && !composerFocused
             && !keyboardVisible
-            && !phoneVisible
             && !actionPanelVisible
             && !fullScreenOverlayActive
             && projectChat.conversationID == nil
@@ -213,7 +211,7 @@ struct AppRootView: View {
 
     private var showsShellMusicDock: Bool {
         guard projectChat.conversationID == nil else { return false }
-        let showingInlineChatDock = !phoneVisible && (appState.isShowingAdaRoot || appState.activeSessionRoute != nil)
+        let showingInlineChatDock = appState.isShowingAdaRoot || appState.activeSessionRoute != nil
         return !showingInlineChatDock
     }
 
@@ -464,7 +462,6 @@ struct AppRootView: View {
             sidebarOpen: sidebarOpen,
             homeChatError: personalAgent.errorMessage,
             onRetryHomeChat: { homeRetry += 1 },
-            onPhoneVisibilityChanged: { phoneVisible = $0 },
             onActionPanelVisibilityChanged: { shown in
                 if isAdaRootActive || !shown {
                     actionPanelVisible = shown
@@ -579,7 +576,7 @@ struct AppRootView: View {
     }
 
     private var activeSessionReadTarget: PersonalReadTarget? {
-        let canRead = scenePhase == .active && !sidebarOpen && !settingsPresented && !phoneVisible &&
+        let canRead = scenePhase == .active && !sidebarOpen && !settingsPresented &&
             messageLinks.destination == nil && (realtimeVoiceCall.phase == .idle || !realtimeVoiceCall.expanded) && !music.expanded
         return canRead ? sessionReadTarget : nil
     }
@@ -590,7 +587,7 @@ struct AppRootView: View {
     }
 
     private var personalUnreadLoad: PersonalUnreadLoad {
-        let canRead = appState.isShowingAdaRoot && !sidebarOpen && !settingsPresented && !phoneVisible &&
+        let canRead = appState.isShowingAdaRoot && !sidebarOpen && !settingsPresented &&
             messageLinks.destination == nil && (realtimeVoiceCall.phase == .idle || !realtimeVoiceCall.expanded) && !music.expanded &&
             personalReadTarget?.conversationID == appState.personalConversation?.id
         return PersonalUnreadLoad(configuration: appState.gatewayConfiguration, foreground: scenePhase == .active,
@@ -672,6 +669,9 @@ struct AppRootView: View {
                 onRefresh: { await appState.refreshSpaces() },
                 onOpenSpace: { space in
                     appState.openSpace(extensionID: space.extensionId)
+                },
+                onCreateViaChat: { prompt in
+                    appState.startCapabilityChat(agentId: defaultAgentID, prompt: prompt, agentSetupLanguage: nil)
                 },
                 onUpdateLayout: { nextLayout in
                     appState.spacesLayout = nextLayout
@@ -818,7 +818,6 @@ struct AppRootView: View {
             },
             sessionUnread: conversation.flatMap { unreadState.unreadSnapshot(for: $0.id, using: configuration) },
             sidebarOpen: sidebarOpen,
-            onPhoneVisibilityChanged: { phoneVisible = $0 },
             externalIntake: appState.externalIntake,
             onExternalIntakeFinished: appState.externalIntakeFinished
         ) { composer in composer }
@@ -945,7 +944,6 @@ struct AppRootView: View {
             && !sidebarOpen
             && !composerFocused
             && !keyboardVisible
-            && !phoneVisible
             && !actionPanelVisible
             && !fullScreenOverlayActive
     }

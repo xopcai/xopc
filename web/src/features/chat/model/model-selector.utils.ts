@@ -9,9 +9,8 @@ export function buildPickerModels(
   const dedicatedComputer = (model: ConfiguredModel) => model.computerUse?.profile !== undefined
     && model.computerUse.dedicated !== false
     && model.computerUse.profile !== 'openai-responses-computer-v1';
-  const dedicatedPhone = (model: ConfiguredModel) => Boolean(model.phoneUse && model.phoneUse.dedicated !== false);
-  if (capabilitiesFilter !== 'vision') return models.filter(m => (!dedicatedComputer(m) && !dedicatedPhone(m)) || m.id === valueTrimmed);
-  const visionOk = models.filter((m) => m.vision === true && !dedicatedComputer(m) && !dedicatedPhone(m));
+  if (capabilitiesFilter !== 'vision') return models.filter(m => !dedicatedComputer(m) || m.id === valueTrimmed);
+  const visionOk = models.filter((m) => m.vision === true && !dedicatedComputer(m));
   if (!valueTrimmed) return visionOk;
   if (visionOk.some((m) => m.id === valueTrimmed)) return visionOk;
   const current = models.find((m) => m.id === valueTrimmed);

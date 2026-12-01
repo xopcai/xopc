@@ -15,7 +15,6 @@ import type { ExtensionLoader } from '../../extensions/index.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 import type { LocalAppService } from '../../local-apps/index.js';
 import { buildNoteAgentContext, type NotesService } from '../../notes/index.js';
-import type { PhoneSetupService } from '../../phone/setup/service.js';
 import type { MatterInvestigatorService, ProactiveHubService } from '../../proactive-hub/index.js';
 import type { ProjectService } from '../../projects/index.js';
 import type { BrowserPreviewRuntime, BrowserPreviewTarget } from '../../realtime/browser-preview.js';
@@ -56,7 +55,6 @@ export interface GatewayAgentServiceFactoryDeps {
   getMcpSetup: () => McpConversationSetup;
   getSelfConfig: () => SelfConfigService;
   getSetupScenes: () => UnifiedSetupSceneService;
-  getPhoneSetup: () => PhoneSetupService;
   getRunningChannelIds: () => string[];
   dispatchTaskEvents: () => void;
   dispatchTaskRuns: () => void;
@@ -107,7 +105,6 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
       channelSnapshot: deps.getExtensionLoader()?.getManifestSnapshot() ?? undefined,
       runningChannels: new Set(deps.getRunningChannelIds()),
     }),
-    getPhoneSetupService: () => deps.getPhoneSetup(),
     canConfigureEndpoint: (endpointId) => deps.realtime.canConfigureEndpoint(endpointId),
     deliverOutbound: (msg) => deps.channelManager.send(msg, { skipPersist: true, requireDelivery: true }),
     emitBrowserEvent: (type, payload) => {

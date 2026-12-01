@@ -52,7 +52,7 @@ it('reads folders authorized to the Gateway and preserves restricted legacy acce
   const app = createHonoApp({ service: {
     currentConfig: ConfigSchema.parse({ gateway: { auth } }), endpointTools, realtime,
     getResolvedAuth: () => auth, getAuthToken: () => token, isGatewayReady: () => true, getExtensionLoader: () => null,
-    voiceRealtime: { disconnectPrincipal: vi.fn() }, phoneStreams: { disconnectPrincipal: vi.fn() },
+    voiceRealtime: { disconnectPrincipal: vi.fn() },
   } as unknown as GatewayService });
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   server.on('upgrade', (request, socket, head) => { if (!realtime.handleUpgrade(request, socket, head)) socket.destroy(); });

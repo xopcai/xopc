@@ -110,24 +110,6 @@ requested change once with the new revision and a new intent key. After an uncer
 inspect first and retain the original idempotency key. A permission denial is not a conflict:
 do not switch identity, target or tools to bypass it. Inspect returned product ok and saved
 fields before reporting success. A saved model reference does not prove it can be called.`,
-  phone_setup: `# Phone setup
-Use configure-xopc and references/phone/overview.md. Use plain conversation, no full settings page embedded in chat. Human-only steps use the returned interactionPath
-for a small secure product modal; saving rechecks scope and returns to the original conversation. mode phone_setup inspect/preview/start inspect or resume; models lists
-compatible models. get/recheck/verification_report/cancel/release take {setupId}.
-Automate source {setupId,source:local|aliyun|harmonyos,expectedRevision}, configure {setupId,enabled:true,
-expectedRevision}, install_dependency {setupId,kind:adb|scrcpy|hdc|java|hoscrcpy|harmonyos,repair?:true,expectedRevision},
-set_model {setupId,modelRef:<listed compatible ref>,expectedRevision,replaceExisting?:true},
-register_local {setupId,serial:<discovered online serial>,name?,expectedRevision}, and
-begin_verification {setupId,deviceId,expectedRevision}. Writes require a host-authorized
-interactive turn and preserve current policy. dryRun never writes. Do not silently select a
-phone, change the chat model, widen app access, use shell installs or submit keys in chat.
-Use set_model for the dedicated Phone model only; it cannot change the chat model; credentials use the host interactionPath.
-Explain the Settings-only goal, screenshot sharing and model costs before testing. Get provides
-attempt.goal/completion/maxActions. Use phone_use open, observe, run, close, then verification_report.
-For HarmonyOS, kind:harmonyos installs missing HDC, JDK and compatible HOScrcpy together; reuse ready dependencies.
-Explain distribution and download size from readiness before installation. No DevEco Studio is needed.
-User-only work is physical USB/RSA, login/OAuth, private-key entry/upload and cloud purchase.
-After interruption recheck, release the old test, resolve the cause and continue here.`,
   browser_setup: `# Browser setup
 Use configure-xopc and its Browser references. Plain conversation for routine steps. Human-only steps use the returned interactionPath
 for a small secure product modal; never collect credentials in chat. mode browser_setup inspect/preview/start inspect or resume. get/recheck/
@@ -143,7 +125,7 @@ No API Key is needed. Preserve policy refusals and existing pairing; only manual
 an ordinary link to interactionPath (settingsPath is the fallback). dryRun never writes; opening a page is not proof of success.`,
   settings: `# xopc settings, self-configuration and capability checks
 settings inspect {domain?} returns a strictly redacted readiness snapshot across models, voice,
-web_search, channels, browser, phone, computer, profile, appearance, and compaction.
+web_search, channels, browser, computer, profile, appearance, and compaction.
 Use settings inspect first when diagnosing missing capabilities or answering "what is configured".
 For avatars: settings set_avatar {target:"user"|"agent"|"personal_agent", agentId?, source?, preset?}
 supports media:// chat uploads, generated image paths under workspace/state, or presets;
@@ -155,7 +137,7 @@ For typed self-configuration: settings patch {target, patch, confirm?} enforces 
   defaults.models, web_search, browser, computer, channels.telegram, channels.weixin.
 - Tier 3 (secrets, API keys, tokens, OAuth, gateway.auth): never accepted in chat.
   Start guided setup via xopc_use({mode:"setup", command:"start", args:{scene, resumeObjective?}})
-  for scenes models, web_search, voice, channels, computer (or browser/phone/mcp) and return
+  for scenes models, web_search, voice, channels, computer (or browser/mcp) and return
   the exact interactionPath link for the secure modal.
 Every successful Tier 1/2 mutation returns a changeId; undo with settings rollback {changeId}
 or list recent changes with settings changes {limit?}.

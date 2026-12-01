@@ -23,8 +23,6 @@ export function registerEndpointCompatibilityRoutes(authenticated: Hono): void {
       endpointEnvironmentV1: true,
       ...(isXopcDatabaseOpen() ? { gatewayId: getOrCreateGatewayIdentity().id } : {}),
       locationSharingV1: true,
-      mobilePhoneWorkspaceV1: true,
-      phoneMediaProtocolVersion: 1,
       deviceStateToolsV1: true,
       hardwareBridgeV1: true,
       deviceProvidersV1: true,

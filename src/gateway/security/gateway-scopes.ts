@@ -55,11 +55,6 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path.startsWith('/api/devices/me/push')) return 'notifications.self';
   if (method === 'POST' && /^\/api\/notifications\/[^/]+\/ack$/.test(path)) return 'notifications.self';
   if (method === 'POST' && path === '/api/endpoint-tools/devices/revoke') return 'gateway.admin';
-  if (/^\/api\/phone\/conversations\/[^/]+\/summary$/.test(path) && method === 'GET') return 'sessions.read';
-  if (/^\/api\/phone\/conversations\/[^/]+$/.test(path) && method === 'GET') return 'phone.view';
-  if (/^\/api\/phone\/conversations\/[^/]+\/[^/]+\/frame$/.test(path) && method === 'GET') return 'phone.view';
-  if (/^\/api\/phone\/conversations\/[^/]+\/[^/]+\/video-ticket$/.test(path) && method === 'POST') return 'phone.view';
-  if (/^\/api\/phone\/conversations\/[^/]+\/[^/]+\/control$/.test(path) && method === 'POST') return 'phone.control';
   if (path === '/api/endpoint-tools/hosts/enrollment' || path === '/api/endpoint-tools/providers/admission' || path.startsWith('/api/endpoint-tools/provider-operations/')) return 'gateway.admin';
   if (path.startsWith('/api/endpoint-tools')) return 'device.self';
   if (path === '/api/user-context/avatar') return methodScope(method, 'sessions.read', 'sessions.write');

@@ -16,8 +16,6 @@ export const GATEWAY_SCOPES = [
   'desktop.observe.state',
   'desktop.observe.screen',
   'desktop.execute',
-  'phone.view',
-  'phone.control',
   'gateway.admin',
 ] as const;
 
@@ -40,8 +38,6 @@ export const DEFAULT_MOBILE_SCOPES = [
   'automations.write',
   'notifications.self',
   'device.self',
-  'phone.view',
-  'phone.control',
 ] as const satisfies readonly GatewayScope[];
 
 export const DEFAULT_BROWSER_EXTENSION_SCOPES = [
