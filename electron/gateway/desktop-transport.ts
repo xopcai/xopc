@@ -14,6 +14,75 @@ export type DesktopGatewayTarget = { origin: string; token: string; scope: strin
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+type SandboxedUiAssetScope = {
+  kind: 'local-app-preview' | 'extension-asset';
+  basePrefix: string;
+};
+
+/**
+ * Public sandboxed iframe document/asset routes whose subresources are fetched
+ * from an opaque (`Origin: null`, `Sec-Fetch-Site: cross-site`) sandbox without
+ * SameSite=Strict cookies. Must match `isExtensionGatewayUiAssetPath` in Gateway.
+ */
+function sandboxedUiAssetScope(path: string): SandboxedUiAssetScope | null {
+  if (path.includes('..') || /%2e/i.test(path)) return null;
+  const preview = /^(\/api\/local-apps\/preview\/[^/]+\/(?:draft|snapshots\/[a-f0-9]{64})\/)/.exec(path);
+  if (preview) return { kind: 'local-app-preview', basePrefix: preview[1]! };
+  const ext = /^(\/api\/extensions\/[^/]+\/assets\/)/.exec(path);
+  if (ext) return { kind: 'extension-asset', basePrefix: ext[1]! };
+  return null;
+}
+
+function buildSandboxedUiAssetCsp(
+  origin: string,
+  scope: SandboxedUiAssetScope,
+  upstreamCspHeader: string | string[] | undefined,
+): string {
+  const assetBase = `${origin}${scope.basePrefix}`;
+  const upstreamCsp = Array.isArray(upstreamCspHeader) ? upstreamCspHeader.join(', ') : (upstreamCspHeader ?? '');
+  const scriptSrcDirective = /(?:^|;)\s*script-src\s+([^;]+)/i.exec(upstreamCsp)?.[1] ?? '';
+
+  if (scope.kind === 'local-app-preview') {
+    const bridgeHashes = Array.from(scriptSrcDirective.matchAll(/'sha256-[A-Za-z0-9+/=]{43,44}'/g), (m) => m[0]);
+    const scriptSrc = [assetBase, ...bridgeHashes].join(' ');
+    return [
+      "default-src 'none'",
+      `script-src ${scriptSrc}`,
+      `style-src ${assetBase} 'unsafe-inline'`,
+      `img-src ${assetBase} data: blob:`,
+      `font-src ${assetBase} data:`,
+      "connect-src 'none'",
+      "frame-ancestors 'self'",
+      "frame-src 'none'",
+      "base-uri 'none'",
+      "object-src 'none'",
+      "form-action 'none'",
+      'sandbox allow-scripts',
+    ].join('; ');
+  }
+
+  // Extension UI assets: managed local apps omit 'unsafe-inline' and lock to `sandbox allow-scripts`;
+  // general extensions may allow inline scripts + forms/popups, but NEVER allow-same-origin.
+  const allowInlineScript = /(?:^|\s)'unsafe-inline'(?:\s|$)/.test(scriptSrcDirective);
+  const sandboxDirective = allowInlineScript
+    ? 'sandbox allow-scripts allow-forms allow-popups'
+    : 'sandbox allow-scripts';
+  return [
+    "default-src 'none'",
+    `script-src ${assetBase}${allowInlineScript ? " 'unsafe-inline'" : ''}`,
+    `style-src ${assetBase} 'unsafe-inline'`,
+    `img-src ${assetBase} data: blob:`,
+    `font-src ${assetBase} data:`,
+    "connect-src 'none'",
+    "frame-ancestors 'self'",
+    "frame-src 'none'",
+    "base-uri 'none'",
+    "object-src 'none'",
+    "form-action 'none'",
+    sandboxDirective,
+  ].join('; ');
+}
+
 /** One local renderer and transport for every Gateway; upstream content never supplies application code. */
 export class DesktopGatewayTransport {
   readonly credential = randomBytes(32).toString('base64url');
@@ -58,9 +127,16 @@ export class DesktopGatewayTransport {
     this.cookie = randomBytes(32).toString('base64url');
     this.target = Object.freeze({ ...target });
   }
-  private allowed(req: IncomingMessage): boolean {
-    return req.headers.host === new URL(this.origin).host && (!req.headers.origin || req.headers.origin === this.origin)
-      && req.headers['sec-fetch-site'] !== 'cross-site';
+  private allowed(req: IncomingMessage, uiAssetScope: SandboxedUiAssetScope | null = null): boolean {
+    if (req.headers.host !== new URL(this.origin).host) return false;
+    const origin = req.headers.origin;
+    if (uiAssetScope) {
+      if (origin && origin !== this.origin && origin !== 'null') return false;
+      const dest = req.headers['sec-fetch-dest'];
+      if ((dest === 'iframe' || dest === 'document') && req.headers['sec-fetch-site'] === 'cross-site') return false;
+      return true;
+    }
+    return (!origin || origin === this.origin) && req.headers['sec-fetch-site'] !== 'cross-site';
   }
   private authenticated(req: IncomingMessage): boolean {
     return (req.headers.cookie ?? '').split(';').some(value => equal(value.trim(), `${this.cookieName}=${this.cookie}`));
@@ -68,15 +144,16 @@ export class DesktopGatewayTransport {
   private async handle(req: IncomingMessage, res: ServerResponse) {
     const fail = (status: number, message: string) => { if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ error: message })); else res.destroy(); };
     try {
-      if (!this.allowed(req)) { fail(403, 'Desktop origin required'); return; }
       const path = new URL(req.url ?? '/', this.origin).pathname;
+      const uiAssetScope = (req.method === 'GET' || req.method === 'HEAD') ? sandboxedUiAssetScope(path) : null;
+      if (!this.allowed(req, uiAssetScope)) { fail(403, 'Desktop origin required'); return; }
       // The preview shell is renderer code and must come from the desktop bundle.
       if (path === HTML_PREVIEW_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
         res.writeHead(200, HTML_PREVIEW_HEADERS).end(req.method === 'HEAD' ? undefined : HTML_PREVIEW_SHELL);
         return;
       }
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('X-Frame-Options', uiAssetScope ? 'SAMEORIGIN' : 'DENY');
       if (req.method === 'GET' && (path === '/' || path === '/index.html' || path.startsWith('/assets/') || /^\/(?:favicon\.[a-z]+|manifest\.webmanifest|icons\/[^.][^?]*)$/.test(path))) {
         const root = await realpath(this.assets);
         const file = await realpath(resolve(root, '.' + decodeURIComponent(path === '/' ? '/index.html' : path)));
@@ -87,9 +164,10 @@ export class DesktopGatewayTransport {
       const target = this.target;
       if (!target) { fail(503, 'Gateway not connected'); return; }
       const browserSession = path === '/api/browser-session';
+      const isAuthenticated = this.authenticated(req);
       if (browserSession && req.method === 'POST') {
         if (!equal(req.headers.authorization ?? '', `Bearer ${this.credential}`)) { fail(401, 'Desktop credential required'); return; }
-      } else if (!this.authenticated(req)) { fail(401, 'Desktop session required'); return; }
+      } else if (!uiAssetScope && !isAuthenticated) { fail(401, 'Desktop session required'); return; }
       if (browserSession && req.method === 'DELETE') {
         this.cookie = randomBytes(32).toString('base64url');
         res.setHeader('Set-Cookie', `${this.cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
@@ -100,7 +178,11 @@ export class DesktopGatewayTransport {
       const abort = () => { if (!res.writableFinished) controller.abort(); };
       req.once('aborted', abort); res.once('close', abort);
       try {
-        const headers: Record<string, string> = { Authorization: `Bearer ${target.token}`, Origin: target.origin, 'Accept-Encoding': 'identity' };
+        const headers: Record<string, string> = {
+          ...(isAuthenticated || !uiAssetScope ? { Authorization: `Bearer ${target.token}` } : {}),
+          Origin: uiAssetScope && req.headers.origin === 'null' ? 'null' : target.origin,
+          'Accept-Encoding': 'identity',
+        };
         for (const name of [
           'content-type',
           'content-length',
@@ -132,7 +214,14 @@ export class DesktopGatewayTransport {
         for (const name of ['content-type', 'content-disposition', 'content-length', 'content-range', 'accept-ranges', 'etag', 'retry-after', 'cache-control']) {
           const value = response.headers[name]; if (value) res.setHeader(name, value);
         }
-        if (String(response.headers['content-type']).startsWith('text/html')) res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-downloads');
+        if (uiAssetScope) {
+          const reqOrigin = req.headers.origin;
+          res.setHeader('Access-Control-Allow-Origin', reqOrigin === 'null' ? 'null' : (reqOrigin === this.origin ? this.origin : '*'));
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Content-Security-Policy', buildSandboxedUiAssetCsp(this.origin, uiAssetScope, response.headers['content-security-policy']));
+        } else if (String(response.headers['content-type']).startsWith('text/html')) {
+          res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-downloads');
+        }
         if (browserSession && status === 200 && req.method === 'POST') res.setHeader('Set-Cookie', `${this.cookieName}=${this.cookie}; HttpOnly; SameSite=Strict; Path=/`);
         await pipeline(response, res, { signal: controller.signal });
       } finally { controller.abort(); this.requests.delete(controller); }
