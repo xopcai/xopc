@@ -11,9 +11,19 @@ import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
 import { attachLocalAppPreviewChannel } from './preview-channel';
 
-export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, scenarioId, runKey, title, hidden = false, viewport = 'desktop', simulateOffline = false, onMessage }: {
+export interface LocalAppPickedElement {
+  selector: string;
+  tag: string;
+  testId?: string;
+  textPreview: string;
+  rect: { top: number; left: number; width: number; height: number };
+}
+
+export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, scenarioId, runKey, title, hidden = false, viewport = 'desktop', simulateOffline = false, annotateMode = false, onElementPicked, onMessage }: {
   appId: string; sourceHash: string; mode: LocalAppPreviewMode; resourceScopes?: LocalAppResourceScopes;
-  scenarioId?: string; runKey: number; title: string; hidden?: boolean; viewport?: 'desktop' | 'mobile'; simulateOffline?: boolean; onMessage: (message: unknown) => void;
+  scenarioId?: string; runKey: number; title: string; hidden?: boolean; viewport?: 'desktop' | 'mobile'; simulateOffline?: boolean;
+  annotateMode?: boolean; onElementPicked?: (element: LocalAppPickedElement) => void;
+  onMessage: (message: unknown) => void;
 }) {
   const gatewayUrl = useGatewayStore(state => state.baseUrl);
   const namespace = useGatewayStore(state => state.conversationId);
@@ -25,6 +35,9 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
   const [error, setError] = useState('');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const callback = useRef(onMessage); callback.current = onMessage;
+  const elementPickedRef = useRef(onElementPicked); elementPickedRef.current = onElementPicked;
+  const annotateModeRef = useRef(annotateMode); annotateModeRef.current = annotateMode;
+  const channelPostRef = useRef<((message: unknown) => void) | null>(null);
   const routerRef = useRef<ExtensionMessageRouter | null>(null);
   const language = useLocaleStore(state => state.language);
   const theme = useThemeStore(state => state.resolved);
@@ -81,6 +94,10 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
     const detach = attachLocalAppPreviewChannel(iframe, value => {
       if (!value || typeof value !== 'object') return;
       if ('runId' in value && value.runId !== session.id) return;
+      if ('type' in value && value.type === 'element_picked' && 'detail' in value && value.detail && typeof value.detail === 'object') {
+        elementPickedRef.current?.(value.detail as LocalAppPickedElement);
+        return;
+      }
       callback.current({ ...value, sourceHash: session.sourceHash });
     }, { runId: session.id,
       beforeRun: async () => {
@@ -88,9 +105,17 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
         await router.whenIdle(session.extensionId);
       },
       onError: cause => failure.current(cause),
+      onPortReady: post => {
+        channelPostRef.current = post;
+        if (annotateModeRef.current) post({ type: 'inspect_mode', enabled: true });
+      },
     });
-    return () => { detach(); router.dispose(); routerRef.current = null; };
+    return () => { detach(); channelPostRef.current = null; router.dispose(); routerRef.current = null; };
   }, [session]);
+
+  useEffect(() => {
+    channelPostRef.current?.({ type: 'inspect_mode', enabled: annotateMode });
+  }, [annotateMode, session]);
 
   const buildEnv = () => ({
     platform: viewport === 'mobile' ? ('ios' as const) : ('web' as const),

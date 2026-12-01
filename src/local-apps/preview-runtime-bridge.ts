@@ -14,6 +14,62 @@ export const LOCAL_APP_RUNTIME_BRIDGE_SCRIPT = `(() => {
     latest.set(type, message);
     hostPort?.postMessage(message);
   };
+  let inspectActive = false;
+  let inspectOverlay = null;
+  const ensureInspectOverlay = () => {
+    if (inspectOverlay || !document.body) return inspectOverlay;
+    const el = document.createElement('div');
+    el.setAttribute('data-xopc-inspect-overlay', '1');
+    el.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #2563eb;background:rgba(37,99,235,0.12);border-radius:6px;display:none;transition:all 60ms ease;';
+    document.body.appendChild(el);
+    inspectOverlay = el;
+    return el;
+  };
+  const hideInspectOverlay = () => { if (inspectOverlay) inspectOverlay.style.display = 'none'; };
+  const describeElement = (el) => {
+    const testId = el.getAttribute('data-xopc-test-id') || '';
+    const parts = [];
+    let cur = el;
+    for (let depth = 0; cur && cur instanceof Element && cur !== document.body && depth < 3; depth++) {
+      let seg = cur.tagName.toLowerCase();
+      if (cur.id) { seg += '#' + cur.id; parts.unshift(seg); break; }
+      const tid = cur.getAttribute('data-xopc-test-id');
+      if (tid) { seg += '[data-xopc-test-id="' + tid + '"]'; parts.unshift(seg); break; }
+      const cls = typeof cur.className === 'string' ? cur.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2) : [];
+      if (cls.length) seg += '.' + cls.join('.');
+      parts.unshift(seg);
+      cur = cur.parentElement;
+    }
+    const rect = el.getBoundingClientRect();
+    return {
+      selector: parts.join(' > ') || el.tagName.toLowerCase(),
+      tag: el.tagName.toLowerCase(),
+      testId: testId || undefined,
+      textPreview: text(el.textContent || el.getAttribute('aria-label') || el.getAttribute('placeholder') || '').trim().replace(/\\s+/g, ' ').slice(0, 80),
+      rect: { top: Math.round(rect.top), left: Math.round(rect.left), width: Math.round(rect.width), height: Math.round(rect.height) },
+    };
+  };
+  addEventListener('pointermove', (event) => {
+    if (!inspectActive) return;
+    const node = event.target instanceof Element ? event.target : null;
+    if (!node || node === inspectOverlay || node === document.documentElement || node === document.body) { hideInspectOverlay(); return; }
+    const box = ensureInspectOverlay();
+    if (!box) return;
+    const rect = node.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.top = rect.top + 'px';
+    box.style.left = rect.left + 'px';
+    box.style.width = rect.width + 'px';
+    box.style.height = rect.height + 'px';
+  }, true);
+  addEventListener('click', (event) => {
+    if (!inspectActive) return;
+    const node = event.target instanceof Element ? event.target : null;
+    if (!node || node === inspectOverlay) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    send('element_picked', describeElement(node));
+  }, true);
   const connect = (event) => {
     const message = event.data;
     if (event.source !== parent || message?.source !== 'xopc-local-app-host' || message?.version !== 1 || message?.type !== 'connect' || !event.ports[0]) return;
@@ -22,6 +78,10 @@ export const LOCAL_APP_RUNTIME_BRIDGE_SCRIPT = `(() => {
     hostPort = event.ports[0];
     hostPort.onmessage = (event) => {
       if (event.data?.type === 'tick') checkWaiters();
+      if (event.data?.type === 'inspect_mode') {
+        inspectActive = Boolean(event.data.enabled);
+        if (!inspectActive) hideInspectOverlay();
+      }
       if (event.data?.type === 'run' && typeof event.data.runId === 'string' && !started) {
         started = true; runId = event.data.runId;
         void runCriteria().then(runAcceptance);

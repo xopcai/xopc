@@ -80,7 +80,7 @@ export async function recordLocalAppAcceptance(
   )).acceptance;
 }
 
-export async function createLocalApp(input: { name: string; idea: string; description?: string }): Promise<LocalAppDetail> {
+export async function createLocalApp(input: { name?: string; idea: string; description?: string }): Promise<LocalAppDetail> {
   return (await fetchJson<{ app: LocalAppDetail }>(apiUrl('/api/local-apps'), {
     method: 'POST',
     body: JSON.stringify(input),
