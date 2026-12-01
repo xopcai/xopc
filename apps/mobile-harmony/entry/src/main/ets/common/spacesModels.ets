@@ -15,7 +15,7 @@ export interface XopcSpaceVisibilitySchedule {
 export interface XopcSpaceMobilePinEntry {
   slot: number;
   extensionId: string;
-  mode: 'pinned' | 'scheduled' | string;
+  mode: 'fixed' | 'scheduled' | string;
 }
 
 export interface XopcSpacesLayout {

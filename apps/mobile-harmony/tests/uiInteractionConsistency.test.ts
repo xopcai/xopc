@@ -205,7 +205,9 @@ describe('HarmonyOS UI & interaction unification guard', () => {
     expect(components).not.toContain('return this.colors.light ? this.colors.panel : Color.Transparent;');
 
     const chat = readFileSync(join(etsRoot, 'view', 'ChatView.ets'), 'utf8');
-    expect(chat).toContain(".id('chat-floating-header').width('100%')\n      .backgroundColor(this.colors.chat.canvas)");
+    expect(chat).toContain(".id('chat-floating-header').width('100%')");
+    expect(chat).not.toContain(".id('chat-floating-header').width('100%')\n      .backgroundColor(this.colors.chat.canvas)");
+    expect(chat).toContain('.backgroundColor(Color.Transparent)\n      .hitTestBehavior(HitTestMode.None)');
     expect(chat).toContain(".id('chat-context-collar')");
 
     const taskHeader = readFileSync(join(etsRoot, 'view', 'TaskChatHeader.ets'), 'utf8');

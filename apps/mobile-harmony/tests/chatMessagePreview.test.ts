@@ -10,8 +10,8 @@ describe('chat message previews', () => {
     expect(chatMessageNeedsPreview({ id: 'screenshot', role: 'assistant', text })).toBe(false);
     const blocks = markdownBlocks(text);
     expect(markdownBlockGap(blocks[0])).toBe(0);
-    expect(markdownBlockGap(blocks[1], blocks[0])).toBe(8);
-    expect(markdownBlockGap(blocks[3], blocks[2])).toBe(3);
+    expect(markdownBlockGap(blocks[1], blocks[0])).toBe(12);
+    expect(markdownBlockGap(blocks[3], blocks[2])).toBe(5);
   });
 
   it('preserves markdown structure while sharing a bounded preview line budget', () => {

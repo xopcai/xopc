@@ -47,6 +47,7 @@ struct MarkdownPartView: View {
             } else {
                 inline(text)
                     .mobileTextStyle(.body)
+                    .lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
             }
@@ -65,6 +66,7 @@ struct MarkdownPartView: View {
                 }
                 inline(text, fontSize: headingStyle(level).size)
                     .mobileTextStyle(headingStyle(level))
+                    .lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
             }
@@ -108,6 +110,7 @@ struct MarkdownPartView: View {
                     .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
             }
             .mobileTextStyle(.body)
+            .lineSpacing(4)
             .padding(.leading, CGFloat(min(max(level, 0), 3)) * 14)
             .fixedSize(horizontal: false, vertical: true)
         case let .numbered(number, level, text):
@@ -120,6 +123,7 @@ struct MarkdownPartView: View {
                     .modifier(OptionalBlockTapModifier(index: entry.blockIndex, onBlockTap: onBlockTap))
             }
             .mobileTextStyle(.body)
+            .lineSpacing(4)
             .padding(.leading, CGFloat(min(max(level, 0), 3)) * 14)
             .fixedSize(horizontal: false, vertical: true)
         case let .quote(text):
@@ -128,6 +132,8 @@ struct MarkdownPartView: View {
                     .fill(mobileTheme.action.opacity(0.45))
                     .frame(width: 3)
                 inline(text)
+                    .mobileTextStyle(.body)
+                    .lineSpacing(4)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -189,6 +195,7 @@ struct MarkdownPartView: View {
             if !callout.body.isEmpty {
                 inline(callout.body)
                     .mobileTextStyle(.body)
+                    .lineSpacing(4)
                     .foregroundStyle(mobileTheme.foreground)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

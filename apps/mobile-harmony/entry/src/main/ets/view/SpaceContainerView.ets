@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
+import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
 import { xopcClickEffect } from '../common/motionTokens';
 import { sanitizeSpaceAssetPath, XopcSpaceCachedAsset } from '../common/spaceBundleCacheCore';
 import {
@@ -10,7 +11,6 @@ import {
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
 import { gatewaySession } from '../service/gatewaySession';
-import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
 import { XopcSpaceNativeBridge } from '../service/spaceNativeBridge';
 import { XopcSpaceWebView } from './SpaceWebView';
@@ -39,7 +39,6 @@ export struct XopcSpaceContainerView {
   @Event onOpenHub: () => void = (): void => {};
 
   @Local colors: XopcThemeColors = appThemeColors;
-  @Local layout: XopcLayoutState = layoutState;
   @Local loading: boolean = true;
   @Local loadError: string = '';
   @Local entryUrl: string = '';
@@ -206,22 +205,22 @@ export struct XopcSpaceContainerView {
         Row({ space: 8 }) {
           if (this.isPinnedTabRoot) {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(19).fontColor([this.colors.foreground])
+              SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(22).fontColor([this.colors.foreground])
             }
             .id('space-open-sidebar')
-            .width(40)
-            .height(40)
+            .width(44)
+            .height(44)
             .padding(0)
             .backgroundColor(this.colors.panel)
             .clickEffect(xopcClickEffect())
             .onClick((): void => { this.onOpenSidebar(); })
           } else {
             Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(19).fontColor([this.colors.foreground])
+              SymbolGlyph(xopcBackIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
             }
             .id('space-back')
-            .width(40)
-            .height(40)
+            .width(44)
+            .height(44)
             .padding(0)
             .backgroundColor(this.colors.panel)
             .clickEffect(xopcClickEffect())
@@ -269,33 +268,33 @@ export struct XopcSpaceContainerView {
           .alignItems(HorizontalAlign.Start)
 
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(18).fontColor([this.colors.accent])
+            SymbolGlyph($r('sys.symbol.wand_and_stars')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.accent])
           }
           .id('space-toggle-refine')
-          .width(38)
-          .height(38)
+          .width(44)
+          .height(44)
           .padding(0)
           .backgroundColor(this.showRefineBar ? this.colors.accentSoft : this.colors.panel)
           .clickEffect(xopcClickEffect())
           .onClick((): void => { this.showRefineBar = !this.showRefineBar; })
 
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(18).fontColor([this.colors.foreground])
+            SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
           }
           .id('space-reload')
-          .width(38)
-          .height(38)
+          .width(44)
+          .height(44)
           .padding(0)
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
           .onClick((): void => { void this.prepareSpaceRuntime(); })
 
           Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(18).fontColor([this.colors.foreground])
+            SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
           }
           .id('space-open-hub')
-          .width(38)
-          .height(38)
+          .width(44)
+          .height(44)
           .padding(0)
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
@@ -303,9 +302,9 @@ export struct XopcSpaceContainerView {
         }
         .width('100%')
         .padding({
-          left: 12,
-          right: 12,
-          top: this.getUIContext().px2vp(this.layout.systemTopInsetPx) + 6,
+          left: XOPC_PAGE_PADDING_X,
+          right: XOPC_PAGE_PADDING_X,
+          top: 8,
           bottom: 8,
         })
         .alignItems(VerticalAlign.Center)

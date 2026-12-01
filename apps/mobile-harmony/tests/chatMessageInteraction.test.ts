@@ -68,7 +68,7 @@ describe('chat message interactions', () => {
     expect(markdown).toContain('@Param compactReading: boolean = false;');
     expect(markdown).toContain('markdownBlockGap(this.blocks[index], this.blocks[index - 1])');
     expect(content).toContain('previewLineLimit: this.previewLines');
-    expect(markdown).toContain('if (!this.headingLevel) return this.compactReading ? 23 : 25;');
+    expect(markdown).toContain('if (!this.headingLevel) return 26;');
   });
 
   it('compresses AI markdown headings into a calm three-level mobile hierarchy', () => {

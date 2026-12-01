@@ -21,7 +21,8 @@ describe('chat message layout parity', () => {
     expect(userLayout).toContain(".alignItems(HorizontalAlign.End)");
     expect(userLayout).toContain('.backgroundColor(this.colors.chat.bubble)');
     expect(userLayout).toContain('.borderRadius(this.colors.corner(18))');
-    expect(userLayout).toContain('top: 10, bottom: 10');
+    expect(userLayout).toContain('top: 11, bottom: 11');
+    expect(userLayout).toContain('.padding({ top: this.reactionFor(item.item) ? 14 : 0 })');
     expect(userLayout).toContain(".id('chat-agent-reaction-' + item.item.id)");
     expect(userLayout).toContain('.width(26).height(26)');
     expect(userLayout).toContain('.position({ x: -16, y: -16 }).hitTestBehavior(HitTestMode.None)');
@@ -63,8 +64,8 @@ describe('chat message layout parity', () => {
     expect(chat).toContain('Repeat<XopcChatRow>(this.presentationRows)');
     expect(chat).not.toContain(".id('chat-assistant-live-card')");
     expect(chat).not.toContain(".id('chat-assistant-running-card')");
-    expect(chat).toContain("List({ space: 20, scroller: this.messagesScroller })");
-    expect(chat).toContain(".padding({ left: 20, right: 20 }).cachedCount(3)");
+    expect(chat).toContain("List({ space: 16, scroller: this.messagesScroller })");
+    expect(chat).toContain(".padding({ left: 16, right: 16 }).cachedCount(3)");
   });
 
   it('aligns compact deliveries to the leading edge and limits their width', () => {

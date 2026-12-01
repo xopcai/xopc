@@ -87,7 +87,8 @@ struct ChatSelectableText: UIViewRepresentable {
             ?? AttributedString(text)
         let result = NSMutableAttributedString()
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = size + 7
+        paragraph.minimumLineHeight = size + 10
+        paragraph.paragraphSpacing = 12
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             let code = monospaced || intent.contains(.code)

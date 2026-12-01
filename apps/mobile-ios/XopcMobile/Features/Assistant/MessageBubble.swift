@@ -5,12 +5,13 @@ import SwiftUI
 
 enum ChatAppearance {
     static let messageWidthRatio: CGFloat = 0.84
-    static let timelineHorizontalPadding: CGFloat = 10
-    static let bubbleHorizontalPadding: CGFloat = 10
+    static let timelineHorizontalPadding: CGFloat = 16
+    static let bubbleHorizontalPadding: CGFloat = 14
+    static let messageSpacing: CGFloat = 16
+    static let reactionTopClearance: CGFloat = 14
 
     static func maximumMessageWidth(in viewportWidth: CGFloat) -> CGFloat {
-        // HarmonyOS bases its message widths on a list with 20-point side insets.
-        max(0, min(viewportWidth, 720) - 40) * messageWidthRatio
+        max(0, min(viewportWidth, 720) - timelineHorizontalPadding * 2) * messageWidthRatio
     }
 }
 
@@ -32,8 +33,8 @@ struct MessageBubble: View {
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var parentOpenURL
-    @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 160
-    @ScaledMetric(relativeTo: .body) private var userPreviewHeight: CGFloat = 92
+    @ScaledMetric(relativeTo: .body) private var previewHeight: CGFloat = 184
+    @ScaledMetric(relativeTo: .body) private var userPreviewHeight: CGFloat = 104
     @State private var copyHapticCount = 0
     @ScaledMetric(relativeTo: .body) private var previewFadeHeight: CGFloat = 48
     @ScaledMetric(relativeTo: .body) private var assistantTextSize = MobileTextStyle.body.size
@@ -84,7 +85,7 @@ struct MessageBubble: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, isUserAudioBubble ? 4 : ChatAppearance.bubbleHorizontalPadding)
-            .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 10 : 12)
+            .padding(.vertical, isUserAudioBubble ? 0 : message.role == "user" ? 11 : 13)
             .frame(width: bubbleWidth, alignment: .leading)
             .foregroundStyle(mobileTheme.foreground)
             .background(message.role == "user" ? mobileTheme.bubble : mobileTheme.assistantBubble)
@@ -113,6 +114,7 @@ struct MessageBubble: View {
                 messageMenuActions
             })
         }
+        .padding(.top, showsReaction ? ChatAppearance.reactionTopClearance : 0)
         // Keep accessibility bounds on the bubble before expanding its alignment frame.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-message-\(message.role)-\(message.id)")
@@ -287,6 +289,10 @@ struct MessageBubble: View {
             canOpen: receipt.canOpen
         )
         .accessibilityIdentifier("chat-task-receipt-\(receipt.id)")
+    }
+
+    private var showsReaction: Bool {
+        message.role == "user" && message.agentReaction != nil && !message.isPending
     }
 
     private var isUserAudioBubble: Bool {
