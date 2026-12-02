@@ -1,12 +1,20 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { once } from 'node:events';
 
 import { serve } from '@hono/node-server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfigSchema } from '../../../../config/schema.js';
+import { MobileAppBuildCoordinator } from '../../../../local-apps/mobile-build-coordinator.js';
+import type { LocalAppService } from '../../../../local-apps/service.js';
 import { closeXopcDatabase, openXopcDatabase } from '../../../../storage/sqlite/connection.js';
+import { createConversation } from '../../../../storage/sqlite/conversation-repository.js';
+import { getSessionInputState } from '../../../../storage/sqlite/session-input-repository.js';
 import { buckets } from '../../../rate-limit/index.js';
 import type { GatewayService } from '../../../service.js';
+import { SessionInputCoordinator } from '../../../service/session-input-coordinator.js';
 import { createHonoApp } from '../../app.js';
 
 afterEach(() => {
@@ -163,6 +171,102 @@ describe('local-app-spaces mobile creation routes (authenticated running Gateway
       expect(((await cancelRes.json()) as { cancelled: boolean }).cancelled).toBe(true);
     } finally {
       await new Promise<void>((done, reject) => server.close((error) => (error ? reject(error) : done())));
+    }
+  });
+
+  it('queues POST /api/local-apps/:appId/mobile-refine through real SessionInputCoordinator and SQLite without 500', async () => {
+    openXopcDatabase({ path: ':memory:' });
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'xopc-mobile-refine-it-'));
+    const auth = { mode: 'token' as const, token: 'local-app-mobile-refine-token' };
+    const conversation = createConversation({ agentId: 'coder', sourceChannel: 'webchat', name: '出行打包清单' }, workspaceRoot);
+
+    const sampleApp = {
+      id: 'app-1',
+      extensionId: 'local-packing-1234abcd',
+      projectId: 'proj-1',
+      name: '出行打包清单',
+      description: '出行打包清单',
+      idea: '出行打包清单',
+      status: 'installed',
+      workspaceRoot,
+      draftVersion: 1,
+      activeVersion: 1,
+      activeReleaseId: 'rel-1',
+      installationState: 'installed',
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const localApps = {
+      get: vi.fn((id: string) => (id === 'app-1' ? sampleApp : null)),
+      findByExtensionId: vi.fn((extId: string) => (extId === sampleApp.extensionId ? sampleApp : null)),
+      markCustomizedIfStore: vi.fn(),
+      resolveDevelopmentConversation: vi.fn(() => conversation.key),
+    } as unknown as LocalAppService;
+
+    const executeStarted = vi.fn(async () => ({ status: 'success', summary: 'ok' }));
+    const inputs = new SessionInputCoordinator({
+      sessionExists: async (id) => id === conversation.key,
+      execute: executeStarted,
+      prepareAttachments: async (_id, attachments) => attachments,
+      prepareContexts: async () => [],
+      steer: async () => false,
+      emit: vi.fn(),
+    });
+
+    const emit = vi.fn();
+    const mobileAppBuilds = new MobileAppBuildCoordinator({
+      localApps,
+      submitSessionInput: (input) => inputs.submit(input),
+      emit,
+    });
+
+    const service = {
+      currentConfig: ConfigSchema.parse({ gateway: { auth } }),
+      getResolvedAuth: () => auth,
+      getEffectiveListenPort: () => 18790,
+      emit,
+      localApps,
+      mobileAppBuilds,
+      submitSessionInput: (input: Parameters<SessionInputCoordinator['submit']>[0]) => inputs.submit(input),
+    } as unknown as GatewayService;
+
+    const app = createHonoApp({ service });
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+    if (!server.listening) await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing Gateway address');
+    const base = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const refineRes = await fetch(`${base}/api/local-apps/app-1/mobile-refine`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${auth.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ instruction: '精简卡片布局' }),
+      });
+
+      expect(refineRes.status).toBe(202);
+      const body = (await refineRes.json()) as { appId: string; conversationId: string; jobId: string; accepted: boolean };
+      expect(body.appId).toBe('app-1');
+      expect(body.conversationId).toBe(conversation.key);
+      expect(body.jobId).toBeTruthy();
+      expect(body.accepted).toBe(true);
+
+      // Verify persisted session_inputs row passes strict TurnOrigin schema readback.
+      const state = getSessionInputState(conversation.key);
+      expect(state.conversationId).toBe(conversation.key);
+      expect(executeStarted).toHaveBeenCalledTimes(1);
+      expect(executeStarted.mock.calls[0]?.[0]).toMatchObject({
+        conversationId: conversation.key,
+        origin: { type: 'system', source: 'internal' },
+      });
+    } finally {
+      await new Promise<void>((done, reject) => server.close((error) => (error ? reject(error) : done())));
+      rmSync(workspaceRoot, { recursive: true, force: true });
     }
   });
 });

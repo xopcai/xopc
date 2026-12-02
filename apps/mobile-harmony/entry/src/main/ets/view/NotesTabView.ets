@@ -194,7 +194,7 @@ export struct XopcNotesTabView {
         .onClick((): void => {
           this.getUIContext().getFocusController().clearFocus();
           this.onStartVoice();
-        })
+        }, SEGMENTED_PAGE_TAP_SLOP_VP)
       if (!this.model.selecting) {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 6 }) {
@@ -206,7 +206,7 @@ export struct XopcNotesTabView {
           .onClick((): void => {
             this.getUIContext().getFocusController().clearFocus();
             this.onNavigate({ page: 'note-create', itemId: '' });
-          })
+          }, SEGMENTED_PAGE_TAP_SLOP_VP)
       }
     }.id('notes-capture-actions').padding(5).margin({ bottom: 12 + this.stackBottomInset() })
       .borderRadius(30).backgroundColor(this.colors.panel)
@@ -265,7 +265,7 @@ export struct XopcNotesTabView {
     }.id('notes-recovery-toggle').width('100%').constraintSize({ minHeight: 52 })
       .padding({ left: 12, right: 14, top: 6, bottom: 6 })
       .borderRadius(this.colors.corner(14)).backgroundColor(this.colors.panel)
-      .onClick((): void => { this.recoveriesOpen = !this.recoveriesOpen; })
+      .onClick((): void => { this.recoveriesOpen = !this.recoveriesOpen; }, SEGMENTED_PAGE_TAP_SLOP_VP)
   }
 
   @Builder
@@ -283,7 +283,7 @@ export struct XopcNotesTabView {
           .id('notes-recovery-restore-' + recording.id).constraintSize({ minHeight: 44 }).fontSize(13)
           .fontWeight(FontWeight.Medium).fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
           .padding({ left: 14, right: 14 }).borderRadius(this.colors.corner(10)).enabled(!this.capture.recoveryBusy)
-          .onClick((): void => { void this.restoreRecording(recording.id); })
+          .onClick((): void => { void this.restoreRecording(recording.id); }, SEGMENTED_PAGE_TAP_SLOP_VP)
         Blank().layoutWeight(1)
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph(xopcMoreIcon()).fontSize(20).fontColor([this.colors.secondary])

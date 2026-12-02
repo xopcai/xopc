@@ -66,7 +66,7 @@ change, preserve working behaviour, and leave the draft previewable after every 
 - Ask before expanding permissions. A permission change must be visible in the install review.
 - Mark interactive UI sections and scenario targets with stable `data-xopc-test-id` values so both automated acceptance and App Studio visual annotation mode (`点选修改`) can pinpoint components reliably. Never encode executable JavaScript in acceptance scenarios.
 - On the first build turn, briefly present a concise 3-part plan (UI modules, structured `records` collections, and required capabilities/automations) before writing files, then implement and validate so the user immediately sees the live preview in App Studio.
-- For mobile-initiated builds (`source: space-mobile-create` or `space-mobile-refine`), bias to action with safe local-only defaults instead of multi-turn text interviews. Also emit:
+- For mobile-initiated builds (`[Space Mobile Create …]` or `[Space Mobile Refine …]` prompts), bias to action with safe local-only defaults instead of multi-turn text interviews. Also emit:
   - `.xopc/seed-records.json`: a JSON object mapping declared collection names to 2–3 realistic starter records in the user's locale so first launch is never an empty screen;
   - `.xopc/suggestions.json`: `{ "suggestedRefinements": ["...", "...", "..."] }` with 3 short (<= 8 CJK chars or <= 4 words) context-aware refinement chips tailored to what this app can add next.
 

@@ -44,6 +44,7 @@ import { usePersonalSendTransition } from '@/features/chat/messages/use-personal
 import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scope';
 import { useChatScrollViewport } from '@/features/chat/scroll/use-chat-scroll-viewport';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
+import { useSessionUnreadAck } from '@/features/chat/session/use-session-unread-ack';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { useChatSession } from '@/features/chat/session/use-chat-session';
 import { useChatSessionMetadata } from '@/features/chat/session/use-chat-session-metadata';
@@ -260,6 +261,7 @@ export function ChatPage({
   const isCreatingSession = session.conversationPhase === 'creating-session';
   const isLoadingHistory = session.conversationPhase === 'loading-history';
   usePersonalUnread(personal && !isLoadingHistory ? chatConversationId : null, personal);
+  useSessionUnreadAck(!personal && !isLoadingHistory && !isCreatingSession ? chatConversationId : null, !personal);
   const isSessionTransitioning = isCreatingSession || isLoadingHistory;
 
   const {

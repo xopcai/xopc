@@ -129,6 +129,7 @@ struct SpacesHubView: View {
                 SpaceDragDropDock(
                     draggedSpace: draggedSpace,
                     visibleTabs: resolvedTabLayout.visibleBottomTabs,
+                    spaces: spaces,
                     spaceLabels: spaceLabels,
                     layout: layout,
                     installedExtensionIDs: installedExtensionIDs,

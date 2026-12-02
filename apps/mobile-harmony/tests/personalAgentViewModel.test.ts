@@ -6,7 +6,11 @@ const mocks = vi.hoisted(() => {
 });
 vi.mock('../entry/src/main/ets/service/gatewaySession.ets', () => ({ gatewaySession: mocks }));
 
-import { XopcPersonalAgentViewModel } from '../entry/src/main/ets/viewmodel/personalAgentViewModel.ets';
+import {
+  resolveSessionRowActiveRun,
+  resolveSessionRowUnreadCount,
+  XopcPersonalAgentViewModel,
+} from '../entry/src/main/ets/viewmodel/personalAgentViewModel.ets';
 
 const record = { agentId: 'personal-1', conversationId: 'conversation-1', state: 'ready', displayName: 'Ada',
   appearance: 'loopi', errorMessage: null };
@@ -101,5 +105,56 @@ describe('Personal AI on HarmonyOS', () => {
     );
     expect(model.conversationsTotalUnread).toBe(4);
     expect(model.unreadItemFor('conv-42')?.unreadCount).toBe(2);
+  });
+
+  it('clears row unread counts immediately after markAllOrdinaryConversationsRead without list refresh', async () => {
+    const model = new XopcPersonalAgentViewModel();
+    expect(model.unreadSummaryLoaded).toBe(false);
+    expect(resolveSessionRowUnreadCount(undefined, 5, model.unreadSummaryLoaded)).toBe(5);
+    expect(resolveSessionRowActiveRun(undefined, true, model.unreadSummaryLoaded)).toBe(true);
+
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: {
+        ada: null,
+        conversations: {
+          totalUnreadCount: 5,
+          unreadConversationCount: 2,
+          activeRunCount: 1,
+          byConversation: [
+            { conversationId: 'conv-1', transcriptId: 'tr-1', lastSeq: 8, unreadCount: 3, hasActiveRun: false },
+            { conversationId: 'conv-2', transcriptId: 'tr-2', lastSeq: 4, unreadCount: 2, hasActiveRun: true },
+          ],
+        },
+      },
+    }));
+    await model.refreshUnread(() => undefined);
+    expect(model.unreadSummaryLoaded).toBe(true);
+    expect(resolveSessionRowUnreadCount(model.unreadItemFor('conv-1'), 3, model.unreadSummaryLoaded)).toBe(3);
+
+    mocks.request.mockResolvedValueOnce(JSON.stringify({
+      ok: true,
+      payload: {
+        ada: null,
+        conversations: {
+          totalUnreadCount: 0,
+          unreadConversationCount: 0,
+          activeRunCount: 1,
+          byConversation: [
+            { conversationId: 'conv-2', transcriptId: 'tr-2', lastSeq: 4, unreadCount: 0, hasActiveRun: true },
+          ],
+        },
+      },
+    }));
+    await model.markAllOrdinaryConversationsRead();
+    expect(model.conversationsTotalUnread).toBe(0);
+    expect(model.unreadSummaryLoaded).toBe(true);
+    // conv-1 is absent from the sparse map, yet must resolve to 0 instead of stale list fallback 3.
+    expect(model.unreadItemFor('conv-1')).toBeUndefined();
+    expect(resolveSessionRowUnreadCount(model.unreadItemFor('conv-1'), 3, model.unreadSummaryLoaded)).toBe(0);
+    expect(resolveSessionRowActiveRun(model.unreadItemFor('conv-1'), true, model.unreadSummaryLoaded)).toBe(false);
+    // conv-2 remains in the map with active run preserved and unread count cleared.
+    expect(resolveSessionRowUnreadCount(model.unreadItemFor('conv-2'), 2, model.unreadSummaryLoaded)).toBe(0);
+    expect(resolveSessionRowActiveRun(model.unreadItemFor('conv-2'), false, model.unreadSummaryLoaded)).toBe(true);
   });
 });

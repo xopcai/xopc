@@ -293,22 +293,29 @@ extension BottomTabEditorSheet {
         HStack(spacing: 8) {
             switch source {
             case let .space(space, label):
-                let badge = BottomTabLayoutEditor.badgeColors(for: space.extensionId, theme: mobileTheme)
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(badge.fill)
-                    .frame(width: 24, height: 24)
-                    .overlay(Text(String((label.isEmpty ? "A" : label).prefix(1))).font(.caption2.weight(.bold)).foregroundStyle(badge.foreground))
+                SpaceAppIconView(
+                    iconUrl: space.iconUrl,
+                    icon: space.icon,
+                    title: label,
+                    seed: space.extensionId,
+                    size: 24,
+                    cornerRadius: 7
+                )
             case let .relocatedNative(tab, _):
                 Image(systemName: nativeSymbol(tab))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.action)
             case let .barTab(tab, _, label):
                 if case let .pinnedSpace(extID) = tab {
-                    let badge = BottomTabLayoutEditor.badgeColors(for: extID, theme: mobileTheme)
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(badge.fill)
-                        .frame(width: 24, height: 24)
-                        .overlay(Text(String((label.isEmpty ? "A" : label).prefix(1))).font(.caption2.weight(.bold)).foregroundStyle(badge.foreground))
+                    let space = space(forExtensionID: extID)
+                    SpaceAppIconView(
+                        iconUrl: space?.iconUrl,
+                        icon: space?.icon,
+                        title: label,
+                        seed: extID,
+                        size: 24,
+                        cornerRadius: 7
+                    )
                 } else if let native = BottomTabLayoutEditor.replaceableTab(for: tab) {
                     Image(systemName: nativeSymbol(native))
                         .font(.caption.weight(.semibold))
@@ -319,6 +326,8 @@ extension BottomTabEditorSheet {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(hoverRemoveZone ? mobileTheme.danger : mobileTheme.foreground)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 180, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -450,6 +459,15 @@ extension BottomTabEditorSheet {
         }
     }
 
+    func space(forExtensionID extensionID: String) -> SpaceSummary? {
+        spaces.first { $0.extensionId == extensionID || $0.id == extensionID }
+    }
+
+    func space(for tab: MobileTab) -> SpaceSummary? {
+        guard case let .pinnedSpace(spaceID) = tab else { return nil }
+        return space(forExtensionID: spaceID)
+    }
+
     func tabTitle(for tab: MobileTab) -> String {
         let agentName = personalAgent?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return switch tab {
@@ -458,7 +476,8 @@ extension BottomTabEditorSheet {
         case .workbench: nativeLabel(.workbench)
         case .notes: nativeLabel(.notes)
         case .library: nativeLabel(.library)
-        case let .pinnedSpace(spaceID): spaceLabels[spaceID] ?? spaceID
+        case let .pinnedSpace(spaceID):
+            BottomTabLayoutEditor.tabDisplayLabel(space(forExtensionID: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }
     }
 

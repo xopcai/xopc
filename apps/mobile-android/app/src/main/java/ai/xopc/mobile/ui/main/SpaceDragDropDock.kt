@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,8 +54,10 @@ internal fun SpaceDragDropDock(
   onSlotPositioned: (MobileTab, Rect) -> Unit,
   onUnpinZonePositioned: (Rect) -> Unit,
   modifier: Modifier = Modifier,
+  spaces: List<SpaceSummary> = emptyList(),
 ) {
   val scheme = MaterialTheme.colorScheme
+  val spacesById = remember(spaces) { spaces.associateBy { it.extensionId } }
 
   fun nativeLabel(tab: ReplaceableMobileTab): String = when (tab) {
     ReplaceableMobileTab.Conversations -> "对话"
@@ -144,13 +147,19 @@ internal fun SpaceDragDropDock(
             outcome is BottomTabDropOutcome.ReplacePinned ||
             outcome is BottomTabDropOutcome.SwapPinned
           val highlight = isHovered && acceptsDrop
+          val slotSpace = (tab as? MobileTab.PinnedSpace)?.let {
+            spacesById[it.spaceId] ?: spaces.firstOrNull { s -> s.id == it.spaceId }
+          }
           val title = when (tab) {
             MobileTab.Ada -> "Ada"
             MobileTab.Conversations -> "对话"
             MobileTab.Workbench -> "工作台"
             MobileTab.Notes -> "笔记"
             MobileTab.Library -> "资料库"
-            is MobileTab.PinnedSpace -> spaceLabels[tab.spaceId] ?: tab.spaceId
+            is MobileTab.PinnedSpace -> BottomTabLayoutEditor.tabDisplayLabel(
+              slotSpace?.name ?: spaceLabels[tab.spaceId],
+              fallback = tab.spaceId,
+            )
           }
 
           Box(
@@ -163,19 +172,28 @@ internal fun SpaceDragDropDock(
               .background(if (highlight) scheme.primaryContainer else if (isHovered) scheme.surfaceVariant else Color.Transparent)
               .then(if (highlight) Modifier.border(1.5.dp, scheme.primary, CircleShape) else Modifier)
               .onGloballyPositioned { onSlotPositioned(tab, it.boundsInWindow()) }
-              .padding(horizontal = 2.dp, vertical = 4.dp),
+              .padding(horizontal = 6.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center,
           ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              DockSlotIcon(tab, title, highlight)
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              DockSlotIcon(tab, title, highlight, slotSpace)
               Text(
                 text = title,
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
                 fontWeight = if (isHovered) FontWeight.Bold else FontWeight.Medium,
                 color = if (tab == MobileTab.Ada) scheme.onSurfaceVariant else if (highlight) scheme.primary else scheme.onSurface,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .widthIn(max = 80.dp),
               )
             }
           }
@@ -188,7 +206,7 @@ internal fun SpaceDragDropDock(
 @Composable
 internal fun SpaceDragPreviewPill(space: SpaceSummary, modifier: Modifier = Modifier) {
   val scheme = MaterialTheme.colorScheme
-  val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(space.extensionId, scheme)
+  val displayName = BottomTabLayoutEditor.tabDisplayLabel(space.name, fallback = space.extensionId)
   Surface(
     shape = CircleShape,
     color = scheme.surfaceContainerHigh,
@@ -199,19 +217,29 @@ internal fun SpaceDragPreviewPill(space: SpaceSummary, modifier: Modifier = Modi
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Box(
-        modifier = Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(bg),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(space.name.take(1).ifBlank { "A" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
-      }
-      Text(space.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+      SpaceAppIcon(
+        iconUrl = space.iconUrl,
+        icon = space.icon,
+        label = displayName,
+        seed = space.extensionId.ifBlank { space.id },
+        size = 26.dp,
+        cornerRadius = 8.dp,
+      )
+      Text(
+        text = displayName,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 180.dp),
+      )
     }
   }
 }
 
 @Composable
-private fun DockSlotIcon(tab: MobileTab, label: String, highlight: Boolean) {
+private fun DockSlotIcon(tab: MobileTab, label: String, highlight: Boolean, space: SpaceSummary? = null) {
   val scheme = MaterialTheme.colorScheme
   val tint = if (highlight) scheme.primary else scheme.onSurfaceVariant
   when (tab) {
@@ -221,21 +249,14 @@ private fun DockSlotIcon(tab: MobileTab, label: String, highlight: Boolean) {
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(17.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(17.dp), tint = tint)
     is MobileTab.PinnedSpace -> {
-      val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(tab.spaceId, scheme)
-      Box(
-        modifier = Modifier
-          .size(19.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(if (highlight) scheme.primary else bg),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          label.take(1).ifBlank { "A" },
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          color = if (highlight) scheme.onPrimary else fg,
-        )
-      }
+      SpaceAppIcon(
+        iconUrl = space?.iconUrl,
+        icon = space?.icon,
+        label = label,
+        seed = tab.spaceId,
+        size = 20.dp,
+        cornerRadius = 6.dp,
+      )
     }
   }
 }

@@ -458,9 +458,9 @@ class MobileTabNavigationTest {
 
     val tabBar = File(uiMainDir, "FloatingTabBar.kt").readText()
     assertTrue("FloatingTabBar must sit flush at bottom navigation inset", tabBar.contains("FLOATING_TAB_BAR_BOTTOM_MARGIN: Dp = 0.dp"))
-    assertTrue("FloatingTabBar host must paint opaque background to prevent scroll bleed-through", tabBar.contains(".background(scheme.background)"))
-    assertFalse("FloatingTabBar must not apply a bottom edge fade gradient", tabBar.contains("floatingTabBottomEdgeFade"))
-    assertFalse("FloatingTabBar must not draw a vertical gradient fade", tabBar.contains("Brush.verticalGradient"))
+    assertFalse("FloatingTabBar host must not paint a full-height opaque background box above the pill", tabBar.contains(".background(scheme.background)"))
+    assertTrue("FloatingTabBar must draw a top fade and opaque lower shield in drawBehind", tabBar.contains(".drawBehind {") && tabBar.contains("Brush.verticalGradient(") && tabBar.contains("color = scheme.background"))
+    assertFalse("FloatingTabBar must not apply per-screen bottom edge fade modifiers", tabBar.contains("floatingTabBottomEdgeFade"))
     assertFalse("MainScreen must mount non-chat FloatingTabBar in Scaffold bottomBar rather than overlays", mainScreen.contains("if (showBottomTabBar && !showBottomChrome)"))
     for (tabTag in listOf(
       "floating-tab-ada",
@@ -499,5 +499,46 @@ class MobileTabNavigationTest {
     )) {
       assertTrue("Flattened sidebar must contain $keptTag", sidebar.contains(keptTag))
     }
+
+    assertTrue("MainScreen must provide HorizontalSwipeExclusionRegistry", mainScreen.contains("LocalHorizontalSwipeExclusions provides"))
+    assertTrue("Sidebar gesture must respect child horizontal swipe exclusions", mainScreen.contains("respectExclusions = true"))
+  }
+
+  @Test
+  fun horizontalSwipeArbitratesDirectionDiagonalTapSuppressionAndExclusions() {
+    val slop = 24f
+    // Clear rightward drag begins sidebar swipe
+    assertEquals(
+      HorizontalSwipeMoveDecision.StartDrag,
+      classifyHorizontalSwipeMove(offsetX = 48f, offsetY = 12f, touchSlop = slop, allowLeft = false, allowRight = true),
+    )
+    // Vertical scroll yields immediately
+    assertEquals(
+      HorizontalSwipeMoveDecision.Yield,
+      classifyHorizontalSwipeMove(offsetX = 10f, offsetY = 40f, touchSlop = slop, allowLeft = false, allowRight = true),
+    )
+    // Leftward drag yields when only right swipe is allowed
+    assertEquals(
+      HorizontalSwipeMoveDecision.Yield,
+      classifyHorizontalSwipeMove(offsetX = -48f, offsetY = 4f, touchSlop = slop, allowLeft = false, allowRight = true),
+    )
+    // Diagonal rightward drag past touchSlop suppresses accidental card click without starting drag prematurely
+    assertEquals(
+      HorizontalSwipeMoveDecision.SuppressTapAndContinue,
+      classifyHorizontalSwipeMove(offsetX = 28f, offsetY = 23f, touchSlop = slop, allowLeft = false, allowRight = true),
+    )
+    // Small tap jitter stays Continue so taps fire normally
+    assertEquals(
+      HorizontalSwipeMoveDecision.Continue,
+      classifyHorizontalSwipeMove(offsetX = 6f, offsetY = 4f, touchSlop = slop, allowLeft = false, allowRight = true),
+    )
+
+    val registry = HorizontalSwipeExclusionRegistry()
+    val token = Any()
+    registry.update(token, androidx.compose.ui.geometry.Rect(10f, 20f, 300f, 80f))
+    assertTrue(registry.contains(androidx.compose.ui.geometry.Offset(100f, 50f)))
+    assertFalse(registry.contains(androidx.compose.ui.geometry.Offset(100f, 150f)))
+    registry.remove(token)
+    assertFalse(registry.contains(androidx.compose.ui.geometry.Offset(100f, 50f)))
   }
 }

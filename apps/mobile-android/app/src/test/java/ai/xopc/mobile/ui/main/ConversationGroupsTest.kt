@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.ConversationSummary
+import ai.xopc.mobile.gateway.ConversationUnreadItem
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -81,6 +82,18 @@ class ConversationGroupsTest {
     assertEquals("Mon", ConversationGroups.formatTimestamp("2026-11-30T14:00:00Z", en, "this_week", ref, zone))
     assertEquals("Nov 29", ConversationGroups.formatTimestamp("2026-11-29T14:00:00Z", en, "last_week", ref, zone))
     assertEquals("", ConversationGroups.formatTimestamp("bad", zh, "today", ref, zone))
+  }
+
+  @Test fun rowUnreadClearsImmediatelyWhenSummaryIsLoaded() {
+    assertEquals(5, resolveConversationRowUnreadCount(null, fallback = 5, summaryLoaded = false))
+    assertEquals(true, resolveConversationRowActiveRun(null, fallback = true, summaryLoaded = false))
+
+    assertEquals(0, resolveConversationRowUnreadCount(null, fallback = 5, summaryLoaded = true))
+    assertEquals(false, resolveConversationRowActiveRun(null, fallback = true, summaryLoaded = true))
+
+    val live = ConversationUnreadItem("c-1", "tr-1", 10L, unreadCount = 0, hasActiveRun = true)
+    assertEquals(0, resolveConversationRowUnreadCount(live, fallback = 5, summaryLoaded = true))
+    assertEquals(true, resolveConversationRowActiveRun(live, fallback = false, summaryLoaded = true))
   }
 
 }
