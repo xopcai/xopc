@@ -115,7 +115,7 @@ describe('color-based visual hierarchy', () => {
     expect(ability).toContain('navigationBarContentColor: barContentColor');
     expect(index.match(/\.backgroundColor\(this\.colors\.surface\)\s*\n\s*\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/g)).toHaveLength(3);
     expect(home).toMatch(/\.backgroundColor\(this\.colors\.surface\)\s*\n\s*\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/);
-    expect(home).toContain(".width('100%').layoutWeight(1).clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)");
+    expect(home).toContain('Stack({ alignContent: Alignment.Bottom })');
     expect(notes).toContain('backgroundColor: this.colors.surface,');
   });
 });

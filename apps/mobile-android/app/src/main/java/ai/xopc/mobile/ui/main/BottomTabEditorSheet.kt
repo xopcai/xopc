@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,6 +101,7 @@ internal fun BottomTabEditorSheet(
     SpaceScheduleResolver.resolveMobileTabLayout(layout = layout, installedExtensionIds = installedIds)
   }
   val spaceLabels = remember(spaces) { spaces.associate { it.extensionId to it.name } }
+  val spacesById = remember(spaces) { spaces.associateBy { it.extensionId } }
   val activePinnedEntries = remember(layout, installedIds) {
     layout.mobilePins.sortedBy { it.slot }.filter { it.extensionId in installedIds }
   }
@@ -154,7 +156,10 @@ internal fun BottomTabEditorSheet(
     MobileTab.Workbench -> "工作台"
     MobileTab.Notes -> "笔记"
     MobileTab.Library -> "资料库"
-    is MobileTab.PinnedSpace -> spaceLabels[tab.spaceId] ?: tab.spaceId
+    is MobileTab.PinnedSpace -> BottomTabLayoutEditor.tabDisplayLabel(
+      spacesById[tab.spaceId]?.name ?: spaceLabels[tab.spaceId],
+      fallback = tab.spaceId,
+    )
   }
 
   fun isSpacePinned(extensionId: String): Boolean = latestActivePins.any { it.extensionId == extensionId }
@@ -605,11 +610,18 @@ internal fun BottomTabEditorSheet(
                           selectedTab = if (selectedTab == tab) null else tab
                         }
                       }
-                      .padding(horizontal = 2.dp, vertical = 4.dp),
+                      .padding(horizontal = 6.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center,
                   ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                      EditorSlotIcon(tab, label, isSelected || acceptsExternal, personalAvatar, personalAppearance)
+                    val slotSpace = (tab as? MobileTab.PinnedSpace)?.let {
+                      spacesById[it.spaceId] ?: spaces.firstOrNull { s -> s.id == it.spaceId }
+                    }
+                    Column(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                      EditorSlotIcon(tab, label, isSelected || acceptsExternal, personalAvatar, personalAppearance, slotSpace)
                       Text(
                         label,
                         fontSize = 10.sp,
@@ -620,8 +632,13 @@ internal fun BottomTabEditorSheet(
                           isSelected || acceptsExternal -> scheme.primary
                           else -> scheme.onSurface
                         },
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .widthIn(max = 80.dp),
                       )
                     }
                   }
@@ -1161,6 +1178,7 @@ internal fun BottomTabEditorSheet(
         EditorFloatingDragPill(
           source = activeDrag,
           hoverRemove = hoverRemoveZone,
+          spacesById = spacesById,
           modifier = Modifier.offset { IntOffset(localX, localY) },
         )
       }
@@ -1191,6 +1209,7 @@ private fun DragGripHandle(tint: Color, modifier: Modifier = Modifier) {
 private fun EditorFloatingDragPill(
   source: EditorDragSource,
   hoverRemove: Boolean,
+  spacesById: Map<String, SpaceSummary>,
   modifier: Modifier = Modifier,
 ) {
   val scheme = MaterialTheme.colorScheme
@@ -1206,13 +1225,14 @@ private fun EditorFloatingDragPill(
     ) {
       when (source) {
         is EditorDragSource.SpaceItem -> {
-          val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(source.space.extensionId, scheme)
-          Box(
-            modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(bg),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(source.label.take(1).ifBlank { "A" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg)
-          }
+          SpaceAppIcon(
+            iconUrl = source.space.iconUrl,
+            icon = source.space.icon,
+            label = source.label,
+            seed = source.space.extensionId,
+            size = 24.dp,
+            cornerRadius = 7.dp,
+          )
         }
         is EditorDragSource.RelocatedNative -> {
           NativeTabIcon(source.nativeTab, if (hoverRemove) scheme.error else scheme.primary)
@@ -1220,13 +1240,15 @@ private fun EditorFloatingDragPill(
         is EditorDragSource.BarTab -> {
           when (val tab = source.tab) {
             is MobileTab.PinnedSpace -> {
-              val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(tab.spaceId, scheme)
-              Box(
-                modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(bg),
-                contentAlignment = Alignment.Center,
-              ) {
-                Text(source.label.take(1).ifBlank { "A" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg)
-              }
+              val space = spacesById[tab.spaceId]
+              SpaceAppIcon(
+                iconUrl = space?.iconUrl,
+                icon = space?.icon,
+                label = source.label,
+                seed = tab.spaceId,
+                size = 24.dp,
+                cornerRadius = 7.dp,
+              )
             }
             else -> {
               val native = BottomTabLayoutEditor.replaceableTab(tab)
@@ -1241,6 +1263,9 @@ private fun EditorFloatingDragPill(
         fontWeight = FontWeight.SemiBold,
         color = if (hoverRemove) scheme.error else scheme.onSurface,
         maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 180.dp),
       )
     }
   }
@@ -1253,6 +1278,7 @@ private fun EditorSlotIcon(
   selected: Boolean,
   personalAvatar: Bitmap?,
   personalAppearance: String,
+  space: SpaceSummary? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   val tint = if (selected) scheme.primary else scheme.onSurfaceVariant
@@ -1268,21 +1294,14 @@ private fun EditorSlotIcon(
     MobileTab.Notes -> Icon(painterResource(R.drawable.tab_notes), null, Modifier.size(18.dp), tint = tint)
     MobileTab.Library -> Icon(painterResource(R.drawable.action_folder), null, Modifier.size(18.dp), tint = tint)
     is MobileTab.PinnedSpace -> {
-      val (bg, fg) = BottomTabLayoutEditor.spaceBadgeColors(tab.spaceId, scheme)
-      Box(
-        modifier = Modifier
-          .size(19.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(if (selected) scheme.primary else bg),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          label.take(1).ifBlank { "A" },
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          color = if (selected) scheme.onPrimary else fg,
-        )
-      }
+      SpaceAppIcon(
+        iconUrl = space?.iconUrl,
+        icon = space?.icon,
+        label = label,
+        seed = tab.spaceId,
+        size = 20.dp,
+        cornerRadius = 6.dp,
+      )
     }
   }
 }

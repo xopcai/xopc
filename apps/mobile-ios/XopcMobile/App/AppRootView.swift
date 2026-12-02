@@ -242,43 +242,41 @@ struct AppRootView: View {
     }
 
     private var homeShell: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                tabStack(for: .ada) { adaRootContainer }
-                tabStack(for: .conversations) { conversationsRoot }
-                tabStack(for: .workbench) { workbenchRoot }
-                tabStack(for: .notes) { notesRoot }
-                tabStack(for: .library) { libraryRoot }
-                ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
-                    if case let .pinnedSpace(extensionID) = spaceTab,
-                       let space = appState.space(forExtensionID: extensionID)
-                    {
-                        tabStack(for: spaceTab) {
-                            SpaceContainerView(
-                                space: space,
-                                configuration: appState.gatewayConfiguration,
-                                buildTracker: appState.spaceBuildTracker,
-                                onRefreshSpaces: { await appState.refreshSpaces() },
-                                isPinnedTabRoot: true,
-                                tabBarInset: showBottomTabBar ? 76 + tabBarBottomPadding : 0,
-                                onOpenSidebar: { setSidebar(true) },
-                                onBack: nil,
-                                onOpenHub: { appState.push(.spacesHub, in: spaceTab) },
-                                isPinnedToBottomBar: true,
-                                onToggleBottomPin: {
-                                    toggleSpaceBottomPin(space)
-                                },
-                                onEditBottomTabs: {
-                                    tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: spaceTab)
-                                }
-                            )
-                        }
+        ZStack {
+            tabStack(for: .ada) { adaRootContainer }
+            tabStack(for: .conversations) { conversationsRoot }
+            tabStack(for: .workbench) { workbenchRoot }
+            tabStack(for: .notes) { notesRoot }
+            tabStack(for: .library) { libraryRoot }
+            ForEach(appState.pinnedSpaceTabs, id: \.self) { spaceTab in
+                if case let .pinnedSpace(extensionID) = spaceTab,
+                   let space = appState.space(forExtensionID: extensionID)
+                {
+                    tabStack(for: spaceTab) {
+                        SpaceContainerView(
+                            space: space,
+                            configuration: appState.gatewayConfiguration,
+                            buildTracker: appState.spaceBuildTracker,
+                            onRefreshSpaces: { await appState.refreshSpaces() },
+                            isPinnedTabRoot: true,
+                            tabBarInset: showBottomTabBar ? 76 + tabBarBottomPadding : 0,
+                            onOpenSidebar: { setSidebar(true) },
+                            onBack: nil,
+                            onOpenHub: { appState.push(.spacesHub, in: spaceTab) },
+                            isPinnedToBottomBar: true,
+                            onToggleBottomPin: {
+                                toggleSpaceBottomPin(space)
+                            },
+                            onEditBottomTabs: {
+                                tabEditorRequest = BottomTabEditorRequest(initialSelectedTab: spaceTab)
+                            }
+                        )
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsShellMusicDock || showBottomTabBar {
                 VStack(spacing: 0) {
                     if showsShellMusicDock {
@@ -288,6 +286,7 @@ struct AppRootView: View {
                         FloatingTabBar(
                             configuration: appState.gatewayConfiguration,
                             tabs: appState.visibleBottomTabs,
+                            spaces: appState.spaces,
                             spaceLabels: appState.spaceLabels,
                             selectedTab: appState.selectedTab,
                             personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
@@ -574,6 +573,7 @@ struct AppRootView: View {
             retapToken: appState.retapRevision(for: .conversations),
             refreshToken: appState.sessionPromotionRevision + appState.listCacheRevision + unreadState.listRevision,
             unreadByConversation: unreadState.itemsByConversation(using: configuration),
+            hasUnreadSummary: unreadState.hasSummary(using: configuration),
             totalUnreadCount: unreadState.conversationsTotal(using: configuration),
             onMarkRead: { conversation, item in
                 let transcriptID = item?.transcriptId ?? conversation.transcriptId ?? ""
@@ -698,7 +698,28 @@ struct AppRootView: View {
                 onOpenTaskChat: { taskID in
                     appState.openTaskChat(taskID: taskID, in: tab)
                 },
-                refreshToken: appState.sessionPromotionRevision + appState.listCacheRevision,
+                refreshToken: appState.sessionPromotionRevision + appState.listCacheRevision + unreadState.listRevision,
+                unreadByConversation: unreadState.itemsByConversation(using: configuration),
+                hasUnreadSummary: unreadState.hasSummary(using: configuration),
+                totalUnreadCount: unreadState.conversationsTotal(using: configuration),
+                onMarkRead: { conversation, item in
+                    let transcriptID = item?.transcriptId ?? conversation.transcriptId ?? ""
+                    let lastSeq = item?.lastSeq ?? conversation.lastSeq ?? 0
+                    guard !transcriptID.isEmpty else { return }
+                    Task {
+                        await unreadState.markSessionRead(
+                            using: configuration,
+                            conversationID: conversation.key,
+                            transcriptID: transcriptID,
+                            lastSeq: lastSeq
+                        )
+                    }
+                },
+                onMarkAllRead: {
+                    Task {
+                        await unreadState.markAllOrdinaryRead(using: configuration)
+                    }
+                },
                 onDelete: handleConversationDeleted
             )
         case .progress:

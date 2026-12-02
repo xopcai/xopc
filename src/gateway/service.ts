@@ -396,7 +396,7 @@ export class GatewayService {
         delivery: input.delivery,
         content: input.content,
         attachments: input.attachments,
-        origin: input.origin as never,
+        origin: input.origin,
       }),
       emit: (type, payload) => this.emit(type, payload),
     });

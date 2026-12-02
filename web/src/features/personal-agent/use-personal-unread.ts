@@ -27,14 +27,20 @@ export function usePersonalUnread(viewedConversationId?: string | null, enabled 
       setVisible(focused);
       if (focused) refresh();
     };
+    const onSessionUnread = (event: Event) => {
+      const detail = (event as CustomEvent<{ domain?: string }>).detail;
+      if (!detail?.domain || detail.domain === 'ada') refresh();
+    };
     const events = ['session-transcript-updated', 'session-task-result', 'agent-run-ended',
       'personal-unread-updated', 'gateway-realtime-connected', 'realtime-gap'];
     events.forEach(name => window.addEventListener(name, refresh));
+    window.addEventListener('session-unread-updated', onSessionUnread);
     window.addEventListener('focus', visibility);
     window.addEventListener('blur', visibility);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       events.forEach(name => window.removeEventListener(name, refresh));
+      window.removeEventListener('session-unread-updated', onSessionUnread);
       window.removeEventListener('focus', visibility);
       window.removeEventListener('blur', visibility);
       document.removeEventListener('visibilitychange', visibility);

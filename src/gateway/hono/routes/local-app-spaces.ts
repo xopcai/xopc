@@ -13,6 +13,7 @@ import {
 } from '@xopcai/gateway-contract';
 
 import { capabilityHttpError } from '../../../capabilities/adapters/http.js';
+import { CapabilityError } from '../../../capabilities/runtime/errors.js';
 import {
   readCollectionsFromWorkspace,
   SpaceRecordQuotaExceededError,
@@ -407,11 +408,23 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
         clientMessageId: `space-refine-${randomUUID()}`,
         delivery: 'next',
         content: contextLines.join('\n'),
-        origin: { type: 'system', source: 'space-mobile-refine' } as never,
+        origin: { type: 'system', source: 'internal' },
       });
+      if (submitted && typeof submitted === 'object' && 'ok' in submitted && submitted.ok === false) {
+        const code = 'code' in submitted && typeof submitted.code === 'string' ? submitted.code : 'BAD_REQUEST';
+        throw new CapabilityError(
+          code === 'QUEUE_FULL' || code === 'SESSION_CHANGED' ? 'REVISION_CONFLICT' : 'INVALID_INPUT',
+          `Mobile refine input rejected (${code})`,
+        );
+      }
 
-      const runId = submitted && typeof submitted === 'object' && 'runId' in submitted && typeof submitted.runId === 'string'
-        ? submitted.runId
+      const runId = submitted && typeof submitted === 'object'
+        ? ('runId' in submitted && typeof submitted.runId === 'string'
+          ? submitted.runId
+          : ('state' in submitted && submitted.state && typeof submitted.state === 'object'
+            && 'activeRunId' in submitted.state && typeof submitted.state.activeRunId === 'string'
+            ? submitted.state.activeRunId
+            : undefined))
         : undefined;
       deps.service.emit('local_app.refine.started', {
         appId: target.id,

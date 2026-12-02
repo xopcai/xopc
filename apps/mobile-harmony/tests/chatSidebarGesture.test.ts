@@ -1,5 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { canStartChatSidebarPan, chatSidebarDragProgress, shouldOpenChatSidebar } from '../entry/src/main/ets/common/chatSidebarGesture.ets';
+import {
+  canStartChatSidebarPan,
+  CHAT_MESSAGE_TAP_SLOP_VP,
+  CHAT_SIDEBAR_PAN_DISTANCE_VP,
+  chatSidebarDragProgress,
+  isSidebarGestureSuppressed,
+  SEGMENTED_PAGE_RIGHT_PAN_TAG,
+  shouldOpenChatSidebar,
+  shouldYieldSidebarPanToTag,
+} from '../entry/src/main/ets/common/chatSidebarGesture.ets';
 
 describe('chat sidebar swipe', () => {
   it('reserves both system back edges and requires a horizontal rightward movement', () => {
@@ -24,5 +34,36 @@ describe('chat sidebar swipe', () => {
     expect(shouldOpenChatSidebar(18, 600, 300)).toBe(false);
     expect(shouldOpenChatSidebar(65, 200, 300)).toBe(false);
     expect(shouldOpenChatSidebar(0, -800, 300)).toBe(false);
+  });
+
+  it('yields sidebar pan to right-swipeable segmented tabs and suppresses clicks during drag settle', () => {
+    expect(CHAT_MESSAGE_TAP_SLOP_VP).toBeLessThan(CHAT_SIDEBAR_PAN_DISTANCE_VP);
+    expect(shouldYieldSidebarPanToTag(SEGMENTED_PAGE_RIGHT_PAN_TAG)).toBe(true);
+    expect(shouldYieldSidebarPanToTag('other-gesture')).toBe(false);
+
+    expect(isSidebarGestureSuppressed(true, 0, 1000)).toBe(true);
+    expect(isSidebarGestureSuppressed(false, 1180, 1100)).toBe(true);
+    expect(isSidebarGestureSuppressed(false, 1180, 1180)).toBe(false);
+  });
+
+  it('guards Workbench, Library, Notes, and Sessions rows against parallel sidebar swipe clicks', () => {
+    const components = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
+    const hubs = readFileSync(new URL('../entry/src/main/ets/view/HomeHubs.ets', import.meta.url), 'utf8');
+    const sessions = readFileSync(new URL('../entry/src/main/ets/view/SessionsView.ets', import.meta.url), 'utf8');
+    const notes = readFileSync(new URL('../entry/src/main/ets/view/NotesTabView.ets', import.meta.url), 'utf8');
+    const library = readFileSync(new URL('../entry/src/main/ets/view/SpaceLibraryView.ets', import.meta.url), 'utf8');
+    const segmented = readFileSync(new URL('../entry/src/main/ets/view/SegmentedTabs.ets', import.meta.url), 'utf8');
+    const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
+
+    expect(components).toContain('.onClick((): void => { if (this.navigable) this.onOpen(); }, CHAT_MESSAGE_TAP_SLOP_VP)');
+    expect(hubs).toContain('.onClick((): void => { if (item.openAction) this.runAction(item.openAction); }, CHAT_MESSAGE_TAP_SLOP_VP)');
+    expect(hubs).toContain('}, CHAT_MESSAGE_TAP_SLOP_VP)');
+    expect(sessions).toContain('if (this.entry.task) this.onOpenTask(this.entry.task.taskId);\n        }, SEGMENTED_PAGE_TAP_SLOP_VP)');
+    expect(sessions).toContain('.onClick((): void => { this.chooseGroup(group); }, SEGMENTED_PAGE_TAP_SLOP_VP)');
+    expect(notes).toContain('.onClick((): void => { this.recoveriesOpen = !this.recoveriesOpen; }, SEGMENTED_PAGE_TAP_SLOP_VP)');
+    expect(library).toContain('.onClick((): void => { void this.open(item.id, item); }, SEGMENTED_PAGE_TAP_SLOP_VP)');
+    expect(segmented).toContain('handler.tag(SEGMENTED_PAGE_RIGHT_PAN_TAG)');
+    expect(home).toContain('shouldYieldSidebarPanToTag(recognizer.getTag())');
+    expect(home).toContain('isRootTabClickSuppressed()');
   });
 });

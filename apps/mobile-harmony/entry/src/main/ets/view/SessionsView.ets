@@ -29,6 +29,7 @@ import { XopcConversationShare } from './ConversationShare';
 import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
 import { XopcSessionRenameForm } from './SessionRenameForm';
 import { XopcConversationUnreadItem, XopcPersonalAgentRecord } from '../model/personalAgent';
+import { resolveSessionRowActiveRun, resolveSessionRowUnreadCount } from '../viewmodel/personalAgentViewModel';
 
 import { XopcChatRepository } from '../repository/chatRepository';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
@@ -158,7 +159,7 @@ struct XopcSessionManagerRow {
         .enabled(!this.locked)
         .onClick((): void => {
           if (this.entry.task) this.onOpenTask(this.entry.task.taskId);
-        })
+        }, SEGMENTED_PAGE_TAP_SLOP_VP)
     } else if (this.entry.session) {
       Column() {
         Row({ space: 10 }) {
@@ -240,7 +241,7 @@ struct XopcSessionManagerRow {
                   }.height(22).padding({ left: 8, right: 6 }).borderRadius(11)
                     .backgroundColor(this.colors.grouped)
                     .accessibilityText(this.entry.expanded ? $r('app.string.sessions_collapse_tasks') : $r('app.string.sessions_expand_tasks'))
-                    .onClick((): void => { if (this.entry.session) this.onToggle(this.entry.session.key); })
+                    .onClick((): void => { if (this.entry.session) this.onToggle(this.entry.session.key); }, SEGMENTED_PAGE_TAP_SLOP_VP)
                 }
 
                 if (this.unreadCount > 0) {
@@ -291,6 +292,7 @@ export struct XopcSessionsView {
   @Param currentId: string = '';
   @Param personalAgent: XopcPersonalAgentRecord | null = null;
   @Param unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
+  @Param unreadSummaryLoaded: boolean = false;
   @Param unreadVersion: number = 0;
   @Param totalUnreadCount: number = 0;
   @Event onExit: () => void = (): void => {};
@@ -503,7 +505,7 @@ export struct XopcSessionsView {
                 }.width('100%').constraintSize({ minHeight: 60 }).padding(0)
                   .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
                   .clickEffect(xopcClickEffect())
-                  .onClick((): void => { this.chooseGroup(group); })
+                  .onClick((): void => { this.chooseGroup(group); }, SEGMENTED_PAGE_TAP_SLOP_VP)
               } else {
                 XopcHubRow({ heading: group.name, symbol: $r('sys.symbol.folder'),
                   onOpen: (): void => { this.chooseGroup(group); } })
@@ -632,15 +634,13 @@ export struct XopcSessionsView {
     if (!item) return 0;
     const _v = this.unreadVersion;
     const live = this.unreadByConversation.get(item.key);
-    if (live !== undefined) return live.unreadCount;
-    return item.unreadCount ?? 0;
+    return resolveSessionRowUnreadCount(live, item.unreadCount, this.unreadSummaryLoaded);
   }
   private rowActiveRun(item?: XopcSessionItem): boolean {
     if (!item) return false;
     const _v = this.unreadVersion;
     const live = this.unreadByConversation.get(item.key);
-    if (live !== undefined) return live.hasActiveRun;
-    return item.hasActiveRun ?? false;
+    return resolveSessionRowActiveRun(live, item.hasActiveRun, this.unreadSummaryLoaded);
   }
   private menuActions(): string[] {
     const actions: string[] = [];
@@ -743,7 +743,7 @@ export struct XopcSessionsView {
           this.expertPickerQuery = '';
           this.expertPickerOpen = true;
           if (!this.agentsCatalog.length && !this.agentsLoading) void this.loadAgentsCatalog();
-        })
+        }, SEGMENTED_PAGE_TAP_SLOP_VP)
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.square_and_pencil')).fontSize(18).fontColor([this.colors.accent])
@@ -757,7 +757,7 @@ export struct XopcSessionsView {
         .onClick((): void => {
           this.getUIContext().getFocusController().clearFocus();
           void this.createConversation();
-        })
+        }, SEGMENTED_PAGE_TAP_SLOP_VP)
     }.id('sessions-capture-actions').padding(5).margin({ bottom: 12 + this.bottomChromeInset })
       .borderRadius(30).backgroundColor(this.colors.panel)
   }
