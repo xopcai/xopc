@@ -15,7 +15,13 @@ import type { ProjectService } from '../../projects/index.js';
 import type { RealtimeRuntime } from '../../realtime/runtime.js';
 import type { SessionIndex } from '../../session/index.js';
 import { getSessionConfig } from '../../storage/sqlite/config-repository.js';
-import { EphemeralSideChatManager, SideChatPromotionService, SideChatRunService } from '../side-chat/index.js';
+import {
+  EphemeralSideChatManager,
+  SideChatPromotionService,
+  SideChatRunService,
+  resolveSideChatDefaultModelRef,
+  resolveSideChatDefaultThinkingLevel,
+} from '../side-chat/index.js';
 import type { GatewayAgentRunner } from './agent-runner.js';
 
 export interface DiscussionSuiteDeps {
@@ -124,8 +130,10 @@ export function createGatewaySideChatSuite(deps: SideChatSuiteDeps): {
     getParentMetadata: (conversationId) => deps.sessionIndex.getSessionMetadata(conversationId),
     getParentConfig: async (conversationId) => getSessionConfig(conversationId),
     loadParentMessages: (conversationId) => deps.sessionIndex.getStore().load(conversationId),
-    getDefaultModelRef: (conversationId) => deps.getAgentService().getModelForSession(conversationId),
-    getDefaultThinkingLevel: (conversationId) => deps.getAgentService().getThinkingLevelForSession(conversationId),
+    getDefaultModelRef: (conversationId) =>
+      resolveSideChatDefaultModelRef(conversationId, (id) => deps.getAgentService().getModelForSession(id)),
+    getDefaultThinkingLevel: (conversationId) =>
+      resolveSideChatDefaultThinkingLevel(conversationId, (id) => deps.getAgentService().getThinkingLevelForSession(id)),
     getWorkspacePath: (metadata) => metadata.cwd || deps.getWorkspacePath(),
     onBeforeDispose: async (sideChatId, clientInstanceId, messages) => {
       await sideChatRuns?.cancelRun(sideChatId, clientInstanceId);

@@ -113,6 +113,19 @@ export function agentRuntimeModelsSwrKey(agentId: string): readonly [string, str
   return ['gateway-agent-runtime-models', agentId] as const;
 }
 
+export function hasCachedExternalRuntimeCommand(
+  agentId: string | null | undefined,
+  commandName: string,
+): boolean {
+  const id = agentId?.trim();
+  const target = commandName.trim().replace(/^\/+/, '').toLowerCase();
+  if (!id || !target) return false;
+  const cached = _externalModelsCache.get(id);
+  const commands = cached?.payload.commands;
+  if (!commands?.length) return false;
+  return commands.some((cmd) => cmd.name.trim().replace(/^\/+/, '').toLowerCase() === target);
+}
+
 export async function invalidateAgentRuntimeModelsCache(agentId?: string): Promise<void> {
   _externalModelsCacheGen += 1;
   const { mutate } = await import('swr');

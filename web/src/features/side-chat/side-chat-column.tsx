@@ -19,6 +19,8 @@ import { useComposerEditor } from '@/features/chat/composer/use-composer-editor'
 import { ComposerModelConfigControl } from '@/features/chat/model/composer-model-config-control';
 import { MAX_CHAT_ATTACHMENTS, type Attachment } from '@/features/chat/attachments/attachment-utils';
 import { MessageList } from '@/features/chat/messages/message-list';
+import { AgentRunErrorBanner } from '@/features/chat/messages/agent-run-error-banner';
+import { parseAgentRunError, parseStructuredAgentRunError } from '@/features/chat/messages/agent-run-error-parser';
 import { useChatReadAloud } from '@/features/chat/messages/chat-read-aloud';
 import { normalizeAgentMessages } from '@/features/chat/messages/agent-messages';
 import type { Message } from '@/features/chat/messages/messages.types';
@@ -933,7 +935,17 @@ export function SideChatConversation({
           />
         </div>
       ) : null}
-      {connectionError || error ? <p role="alert" className="border-t border-edge px-4 py-2 text-xs text-red-600 dark:text-red-400">{connectionError ?? error}</p> : null}
+      {connectionError ? (
+        <p role="alert" className="border-t border-edge px-4 py-2 text-xs text-red-600 dark:text-red-400">{connectionError}</p>
+      ) : error ? (
+        parseStructuredAgentRunError(error) || (parseAgentRunError(error)?.kind ?? 'unknown') !== 'unknown' ? (
+          <div className="shrink-0 border-t border-edge px-3 pt-3">
+            <AgentRunErrorBanner errorText={error} />
+          </div>
+        ) : (
+          <p role="alert" className="border-t border-edge px-4 py-2 text-xs text-red-600 dark:text-red-400">{error}</p>
+        )
+      ) : null}
       {ended === 'promoted' && promotedConversationId ? (
         <div className="shrink-0 border-t border-edge p-3">
           <div className="rounded-xl border border-edge bg-surface-panel p-4">

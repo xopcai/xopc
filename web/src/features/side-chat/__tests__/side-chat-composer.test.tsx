@@ -827,4 +827,34 @@ describe('SideChatConversation composer', () => {
     expect(useRightWorkspaceStore.getState().notices.parent).toBeFalsy();
   });
 
+  it('renders an actionable provider setup banner when a side chat run fails due to missing provider credentials', async () => {
+    useLocaleStore.setState({ language: 'zh' });
+    await renderConversation();
+    const textarea = await typeDraft('hello');
+    await act(async () => {
+      textarea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await act(async () => {
+      realtime.onEvent?.({
+        event: 'error',
+        data: {
+          payload: {
+            message: JSON.stringify({
+              kind: 'provider_setup_required',
+              code: 'provider_setup_required',
+              provider: 'github-copilot',
+              deepLink: '/settings/capabilities/models',
+              message: 'No API key found for github-copilot. Use /login See: /Applications/xopc.app/docs/providers.md',
+            }),
+          },
+        },
+      });
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain('github-copilot');
+    expect(alert?.textContent).not.toContain('provider_setup_required');
+  });
+
 });

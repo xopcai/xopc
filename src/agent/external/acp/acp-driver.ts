@@ -23,6 +23,7 @@ import {
   unwrapShellCommand,
 } from '../presentation.js';
 import { projectMcpServersForAcp } from '../mcp-bridge.js';
+import { isExternalLeadingSlashCommand } from '../slash-commands.js';
 import {
   checkinPooledExternalSession,
   checkoutPooledExternalSession,
@@ -1117,12 +1118,13 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
         });
         signal.throwIfAborted();
 
+        const isSlashCommand = isExternalLeadingSlashCommand(content);
         const basePrompt =
-          !existingBinding && instructions && !sessionMetaApplied
+          !existingBinding && instructions && !sessionMetaApplied && !isSlashCommand
             ? `${instructions}\n\n${content}`
             : content;
         const promptText =
-          sessionPolicy.mode === 'plan' && !nativePlanModeApplied
+          sessionPolicy.mode === 'plan' && !nativePlanModeApplied && !isSlashCommand
             ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${basePrompt}`
             : basePrompt;
         const promptCaps = asRecord(asRecord(initializeResult.agentCapabilities)?.promptCapabilities);

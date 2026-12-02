@@ -24,6 +24,7 @@ export type AgentRunErrorPayload = {
 };
 
 const PLAIN_TEXT_API_KEY_RE = /^No API key found for (\S+)/i;
+const PLAIN_TEXT_NO_DEFAULT_MODEL_RE = /^No default model configured\b/i;
 
 /** Keep credentials out of user-visible diagnostics and copied reports. */
 export function safeErrorDetail(message: string): string {
@@ -82,6 +83,15 @@ export function parseAgentRunError(text: string): AgentRunErrorPayload | null {
       kind: 'provider_setup_required',
       code: 'provider_setup_required',
       provider,
+      deepLink: '/settings/capabilities/models',
+      message: trimmed,
+    };
+  }
+
+  if (PLAIN_TEXT_NO_DEFAULT_MODEL_RE.test(trimmed)) {
+    return {
+      kind: 'provider_setup_required',
+      code: 'provider_setup_required',
       deepLink: '/settings/capabilities/models',
       message: trimmed,
     };

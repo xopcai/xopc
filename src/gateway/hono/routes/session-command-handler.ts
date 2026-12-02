@@ -6,7 +6,12 @@ import { endpointTurnClaimSchema } from '@xopcai/endpoint-tools-protocol';
 import { deviceTurnSourceContext, endpointClaimBelongsToPrincipal } from '../../../endpoint-tools/turn-context.js';
 import { browserPageContextToAgentContext } from '../../../agent/source-context/browser-page.js';
 import { validateWebchatAttachments, validateWebchatContent } from '../../chat-limits.js';
-import { getExternalAgent, getExternalAgentDriver, getExternalConversationAgent } from '../../../agent/external/index.js';
+import {
+  getExternalAgent,
+  getExternalAgentDriver,
+  getExternalConversationAgent,
+  resolveExternalSlashCommandDisposition,
+} from '../../../agent/external/index.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { externalAgentAccessError } from '../../security/external-agent-access.js';
 import { hasGatewayScope } from '../../security/gateway-scopes.js';
@@ -70,7 +75,10 @@ export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteD
     if (document && !userTurnDocumentRefIds(document).every(ref => refs.has(ref))) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Input contains an unknown context reference' } }, 400);
     }
-    if (commandRegistry.parseRegisteredSlashCommand(command.input.content)
+    const hostSlashBlocksAttachments = externalAgent
+      ? resolveExternalSlashCommandDisposition(externalAgent.execution, command.input.content).owner === 'host'
+      : Boolean(commandRegistry.parseRegisteredSlashCommand(command.input.content));
+    if (hostSlashBlocksAttachments
       && command.input.attachments?.some(attachment => !isVoiceLikeAttachment(attachment))) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Slash commands do not accept file or image attachments.' } }, 400);
     }

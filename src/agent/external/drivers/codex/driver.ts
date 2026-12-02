@@ -20,6 +20,7 @@ import {
   waitWithAbort,
 } from '../../core/driver-primitives.js';
 import { projectMcpServersForCodex } from '../../mcp-bridge.js';
+import { isExternalLeadingSlashCommand } from '../../slash-commands.js';
 import {
   buildNormalizedApplyPatchResult,
   buildNormalizedExecCommandResult,
@@ -967,7 +968,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
       const requestedEffort = resolveCodexEffort(thinkingLevel, models?.find(model => model.id === effectiveModel));
       const rawServiceTier = context.serviceTierOverride?.trim() || codexConfig?.serviceTier?.trim();
       const requestedServiceTier = rawServiceTier && rawServiceTier !== 'default' ? rawServiceTier : undefined;
-      const effectivePrompt = sessionPolicy.mode === 'plan'
+      const effectivePrompt = sessionPolicy.mode === 'plan' && !isExternalLeadingSlashCommand(content)
         ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${content}`
         : content;
       startingTurn = true;

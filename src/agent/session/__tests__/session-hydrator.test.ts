@@ -12,6 +12,7 @@ import {
   openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
 } from '../../../storage/sqlite/index.js';
+import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { SessionHydrator } from '../session-hydrator.js';
 
 const CONVERSATION_ID = 'agent:main:webchat:default:direct:missing-environment';
@@ -69,5 +70,38 @@ describe('SessionHydrator execution environment safety', () => {
     await expect(hydrator.workspace(CONVERSATION_ID)).rejects.toThrow(/root is unavailable/);
     expect(setSessionWorkspaceOverride).not.toHaveBeenCalled();
     expect(existsSync(rootPath)).toBe(false);
+  });
+
+  it('does not leak external agent bare model overrides into ModelManager', async () => {
+    seedTestAgentCatalog({
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'agy-1', enabled: true, execution: { kind: 'agy' } },
+      ],
+    });
+    const externalConv = createConversation({ agentId: 'agy-1' }, stateDir!);
+    const builtInConv = createConversation({ agentId: 'main' }, stateDir!);
+
+    const restoreSessionModel = vi.fn();
+    const clearSessionModelOverride = vi.fn();
+    const hydrator = new SessionHydrator({
+      sessionConfigStore: {
+        get: vi.fn(async (id: string) =>
+          id === externalConv.key
+            ? { modelOverride: 'gemini-4-neon', fixedModel: true }
+            : { modelOverride: 'openai/gpt-6-sol', fixedModel: true },
+        ),
+      } as never,
+      agentManager: {} as never,
+      modelManager: { restoreSessionModel, clearSessionModelOverride } as never,
+      getConfig: () => config,
+    });
+
+    await hydrator.model(externalConv.key);
+    expect(restoreSessionModel).not.toHaveBeenCalled();
+    expect(clearSessionModelOverride).toHaveBeenCalledWith(externalConv.key);
+
+    await hydrator.model(builtInConv.key);
+    expect(restoreSessionModel).toHaveBeenCalledWith(builtInConv.key, 'openai/gpt-6-sol', true);
   });
 });
