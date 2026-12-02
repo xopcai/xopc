@@ -13,6 +13,7 @@ import { AgentDefaultsToolsPanel } from '@/features/settings/agent-defaults/agen
 import { SettingsPageFrame, SettingsPageHeader } from '@/features/settings/settings-page-layout';
 import { fetchGlobalDefaults, updateGlobalDefaults } from '@/features/settings/global-defaults-api';
 import type { AgentDefaults, BuiltinToolSummary } from '@/features/settings/types/agent-gateway';
+import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useAutosave } from '@/lib/use-autosave';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -72,16 +73,21 @@ function AgentDefaultsEditor({
   return (
     <SettingsPageFrame gap="gap-5" onBlurCapture={autosave.onBlurCapture}>
       <SettingsPageHeader
-        title={zh ? '智能体设置' : 'Agent settings'}
+        title={messages(zh ? 'zh' : 'en').settingsSections['agent-defaults']}
+        subtitle={
+          zh
+            ? '所有智能体默认继承以下技能、工具权限与运行限制，也可在单个智能体中单独覆盖。'
+            : 'Inherited by every agent for skills, tool permissions, and runtime limits unless overridden per agent.'
+        }
         actions={(
           <AutosaveStatus status={autosave.status} error={autosave.error} />
         )}
       />
 
       {autosave.error ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
           <span>{autosave.error}</span>
-          <Button type="button" variant="ghost" className="h-8 text-red-600" onClick={autosave.retry}>
+          <Button type="button" variant="ghost" className="h-8 text-danger-fg" onClick={autosave.retry}>
             {zh ? '重试' : 'Retry'}
           </Button>
         </div>
@@ -110,7 +116,7 @@ export function AgentDefaultsSettingsPanel() {
   const { data, error, isLoading, mutate } = useSWR(token ? 'settings-agent-defaults' : null, fetchGlobalDefaults);
 
   if (!token) return <SettingsPageFrame><p className="text-sm text-fg-muted">{zh ? '需要本机服务令牌。' : 'Local service token required.'}</p></SettingsPageFrame>;
-  if (error && !data) return <SettingsPageFrame><p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-600">{String(error)}</p><Button onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></SettingsPageFrame>;
+  if (error && !data) return <SettingsPageFrame><p className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{String(error)}</p><Button variant="secondary" onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></SettingsPageFrame>;
   if (isLoading || !data) return <DefaultsSkeleton />;
 
   return <AgentDefaultsEditor initial={data.defaults} builtinTools={data.builtinTools} zh={zh} />;

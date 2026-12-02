@@ -14,6 +14,7 @@ import type {
   SpaceRecordUpsertInput,
   SpacesLayout,
   SpacesLayoutPatch,
+  StoreAppCatalogItem,
   StoreAppCatalogResponse,
   StoreAppDetail,
   StoreAppInstallRequest,
@@ -210,6 +211,13 @@ export async function listStoreApps(params?: {
   if (params?.pageSize !== undefined) sp.set('pageSize', String(params.pageSize));
   const query = sp.toString();
   return fetchJson<StoreAppCatalogResponse>(apiUrl(`/api/local-apps/store${query ? `?${query}` : ''}`));
+}
+
+export async function listStoreAppDirectory(): Promise<StoreAppCatalogItem[]> {
+  const first = await listStoreApps({ pageSize: 100 });
+  const pages = await Promise.all(Array.from({ length: first.meta.totalPages - 1 }, (_, index) =>
+    listStoreApps({ page: index + 2, pageSize: first.meta.pageSize })));
+  return [...new Map([first, ...pages].flatMap(({ items }) => items.map((item) => [item.name, item] as const))).values()];
 }
 
 export async function getStoreAppDetail(packageName: string): Promise<StoreAppDetail> {

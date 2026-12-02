@@ -5,12 +5,11 @@ import { useGatewayStore } from '@/stores/gateway-store';
 import { AGENT_STREAM_EVENT } from '@/features/gateway/agent-run-stream-event-bridge';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
-import { useThemeStore } from '@/stores/theme-store';
 
 import { ExtensionMessageRouter, registerBuiltinMethods } from './extension-message-router';
 import { extensionExposesGatewayShellUi } from './extension-ui-guards';
 import type { ExtensionApiRow, ExtensionsListResponse } from './types';
-import { buildThemeInfo } from './theme-bridge';
+import { observeExtensionTheme } from './theme-bridge';
 
 type Ctx = {
   router: ExtensionMessageRouter;
@@ -37,7 +36,6 @@ export function ExtensionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const extensions = data?.extensions ?? [];
-  const resolved = useThemeStore((s) => s.resolved);
 
   useEffect(() => {
     const refetch = () => {
@@ -80,10 +78,9 @@ export function ExtensionProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
-    const theme = buildThemeInfo(resolved);
+  useEffect(() => observeExtensionTheme((theme) => {
     router.broadcastEvent('theme.changed', theme);
-  }, [resolved, router]);
+  }), [router]);
 
   const routerForCleanupRef = useRef(router);
   routerForCleanupRef.current = router;

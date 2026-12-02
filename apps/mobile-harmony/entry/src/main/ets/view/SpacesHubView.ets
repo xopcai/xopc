@@ -377,23 +377,34 @@ export struct XopcSpacesHubView {
   private categoryLabel(category: string): string {
     const key = category.toLowerCase();
     if (key === 'all') return '全部';
-    if (key === 'daily') return '日常';
-    if (key === 'productivity' || key === 'efficiency') return '效率';
-    if (key === 'finance') return '财务';
-    if (key === 'life' || key === 'lifestyle') return '生活';
-    if (key === 'health') return '健康';
-    if (key === 'reading') return '阅读';
-    if (key === 'travel') return '旅行';
-    if (key === 'tools' || key === 'utility') return '工具';
+    if (key === 'efficiency') return '效率与创作';
+    if (key === 'lifestyle') return '日常生活';
+    if (key === 'reading') return '阅读与学习';
+    if (key === 'tools') return '实用工具';
+    if (key === 'daily') return '每日安排';
+    if (key === 'life') return '日常生活';
+    if (key === 'home') return '家庭事务';
+    if (key === 'food') return '饮食与备餐';
+    if (key === 'shopping') return '采购与购物';
+    if (key === 'health') return '健康与运动';
+    if (key === 'finance') return '财务与账单';
+    if (key === 'travel') return '旅行与出行';
+    if (key === 'learning') return '阅读与学习';
+    if (key === 'leisure') return '兴趣与休闲';
+    if (key === 'relationships') return '亲友与社交';
+    if (key === 'productivity') return '效率与创作';
+    if (key === 'business') return '商务与交付';
+    if (key === 'utility') return '实用工具';
     return category;
   }
 
   private availableCategories(): string[] {
     const result: string[] = ['all'];
     for (const item of this.storeApps) {
-      const cat = (item.category ?? '').trim();
-      if (cat.length > 0 && !result.includes(cat)) {
-        result.push(cat);
+      const categories = [item.category ?? '', ...(item.categories ?? [])];
+      for (const raw of categories) {
+        const category = raw.trim();
+        if (category.length > 0 && !result.includes(category)) result.push(category);
       }
     }
     return result;
@@ -402,7 +413,8 @@ export struct XopcSpacesHubView {
   private filteredStoreApps(): XopcStoreAppItem[] {
     if (this.selectedCategory === 'all') return this.storeApps;
     return this.storeApps.filter(
-      (item: XopcStoreAppItem): boolean => (item.category ?? '') === this.selectedCategory,
+      (item: XopcStoreAppItem): boolean => item.category === this.selectedCategory
+        || (item.categories ?? []).includes(this.selectedCategory),
     );
   }
 
@@ -1038,7 +1050,7 @@ export struct XopcSpacesHubView {
                 }
                 .width('100%')
 
-                if (this.availableCategories().length > 2) {
+                if (this.availableCategories().length > 1) {
                   Scroll() {
                     Row({ space: 8 }) {
                       ForEach(this.availableCategories(), (cat: string): void => {

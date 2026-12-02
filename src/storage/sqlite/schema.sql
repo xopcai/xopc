@@ -4198,6 +4198,7 @@ CREATE TABLE local_app_presentation (
 CREATE TABLE space_layout_settings (
   scope TEXT PRIMARY KEY,
   replaced_mobile_tabs_json TEXT NOT NULL DEFAULT '[]',
+  mobile_tab_order_json TEXT NOT NULL DEFAULT '[]',
   dynamic_slot_index INTEGER CHECK (dynamic_slot_index IS NULL OR dynamic_slot_index IN (0, 1)),
   updated_at_ms INTEGER NOT NULL
 );

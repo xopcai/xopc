@@ -123,7 +123,15 @@ export async function handleDirectWorkspaceCommand(
     return okText({ ...details, result });
   }
 
-  if (mode === 'local_app' && (command === 'records_list' || command === 'records_upsert' || command === 'records_delete')) {
+  if (
+    mode === 'local_app'
+    && (
+      command === 'records_collections'
+      || command === 'records_list'
+      || command === 'records_upsert'
+      || command === 'records_delete'
+    )
+  ) {
     const caller: CapabilityContext = {
       principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
       surface: 'agent',
@@ -131,7 +139,28 @@ export async function handleDirectWorkspaceCommand(
       authorize: deps.authorizeCapability ?? (() => true),
       signal,
     };
-    const result = await capabilities.call(`xopc.local_apps.${command}`, args, caller);
+    const { idempotencyKey, localAppId, id, ...rest } = args;
+    const recordInput: Record<string, unknown> = { ...rest };
+    if (recordInput.appId === undefined && recordInput.extensionId === undefined) {
+      const aliasAppId = localAppId ?? id;
+      if (aliasAppId !== undefined) recordInput.appId = aliasAppId;
+    }
+    const operation = `xopc.local_apps.${command}`;
+    if (command === 'records_collections' || command === 'records_list') {
+      const result = await capabilities.call(operation, recordInput, caller);
+      return okText({ ...details, result });
+    }
+    if (idempotencyKey !== undefined && typeof idempotencyKey !== 'string') {
+      return errorText('idempotencyKey must be a string', details);
+    }
+    if (dryRun) {
+      await capabilities.validateInput(operation, recordInput, caller);
+      return okText({ ...details, result: { ok: true, dryRun: true, input: recordInput } });
+    }
+    const result = await capabilities.call(operation, recordInput, caller, {
+      ...capabilities.describe(operation, caller),
+      idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : toolCallId,
+    });
     return okText({ ...details, result });
   }
 

@@ -627,6 +627,7 @@ export class AgentToolsFactory {
       toolAllowlist: options?.toolAllowlist,
       hookRunner: this.deps.hookRunner,
       toolExecutorConfig: this.executorConfigFor(options?.conversationId),
+      requestClarification: this.deps.gatewayClarify?.requestClarification,
     });
     const webMediaConversation = () => {
       const id = currentConversationId();

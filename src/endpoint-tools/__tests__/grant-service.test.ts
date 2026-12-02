@@ -36,4 +36,26 @@ describe('single-call device grants', () => {
     expect(() => grants.reserve(old.id, input.arguments)).toThrow('expired');
     const current = grants.issue(input); advance(); expect(() => grants.reserve(current.id, input.arguments)).toThrow('expired'); grants.close();
   });
+  it('supports actor-bound one-time grants for resumed clarification turns without an endpoint origin', () => {
+    const { registry, grants, input } = fixture();
+    const ownerActor = { kind: 'owner' as const, principalId: 'local-owner', scopes: ['gateway.admin'] };
+    const otherOwner = { kind: 'owner' as const, principalId: 'other-owner', scopes: ['gateway.admin'] };
+    const resolver = new DeviceTargetResolver(registry, new EndpointTaskTargetService(registry), grants, ownerActor);
+    const otherResolver = new DeviceTargetResolver(registry, new EndpointTaskTargetService(registry), grants, otherOwner);
+    const grant = grants.issue(
+      { ...input, requestorPrincipalId: 'local-owner' },
+      { allowBackground: true, actorOnly: true, ttlMs: 120_000 },
+    );
+    const resumeOrigin = { type: 'system' as const, source: 'internal' as const };
+    expect(grants.find('chat', resumeOrigin, 'target', input.toolName, 'local-owner')?.id).toBe(grant.id);
+    expect(grants.find('chat', resumeOrigin, 'target', input.toolName, 'other-owner')).toBeUndefined();
+    expect(grants.find('chat', resumeOrigin, 'target', input.toolName)).toBeUndefined();
+    expect(resolver.resolve('chat', resumeOrigin, 'target', input.toolName)?.principalId).toBe('target');
+    expect(otherResolver.resolve('chat', resumeOrigin, 'target', input.toolName)?.principalId).toBe('target');
+    expect(() => grants.reserve(grant.id, { ...input.arguments, precision: 'precise' })).toThrow('scope');
+    const lease = grants.reserve(grant.id, input.arguments);
+    lease.complete();
+    expect(grants.find('chat', resumeOrigin, 'target', input.toolName, 'local-owner')).toBeUndefined();
+    grants.close();
+  });
 });

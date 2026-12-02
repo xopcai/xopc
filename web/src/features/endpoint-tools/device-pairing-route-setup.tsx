@@ -127,7 +127,7 @@ export function DevicePairingRouteSetup() {
       <details open={showConsent} className="text-sm text-fg-muted"><summary className="cursor-pointer py-2">{f.details}</summary>
         <p className="mt-2">{t.consentIntro}</p><ul className="mt-3 list-disc space-y-2 pl-5">{[t.consentBullet1,t.consentBullet2,t.consentBullet3].map(line => <li key={line}>{line}</li>)}</ul>
       </details>
-      <label className="flex items-start gap-3 text-sm text-fg"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-1 size-4 accent-accent" />{t.consentCheckbox}</label>
+      <label className="flex cursor-pointer items-start gap-3 text-sm text-fg"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="ui-checkbox mt-1" />{t.consentCheckbox}</label>
     </div> : null}
     {failed && error === 'key-limit' ? <div role="alert" className="mt-4 rounded-lg border border-warning/30 bg-warning/5 p-4">
       <p className="text-sm font-medium text-fg">{f.routeKeyLimitTitle}</p>
@@ -139,7 +139,7 @@ export function DevicePairingRouteSetup() {
       <p>{statusError && !data ? f.readinessFailed : registrationRejected ? f.routeAuthorizationRequired : recoveryRejected ? f.routeRecoveryRequired : f.routeSetupFailed}</p>
       {failureDetail ? <details className="mt-2 text-xs text-fg-muted"><summary className="cursor-pointer py-2">{f.details}</summary><p className="break-words whitespace-pre-wrap">{failureDetail}</p></details> : null}
     </div> : null}
-    <label className="my-5 flex items-center gap-3 text-sm text-fg-muted"><input type="checkbox" checked={autoStart} disabled={phase !== 'idle'} onChange={e => setAutoStart(e.target.checked)} className="size-4 accent-accent" />{f.autoStart}</label>
+    <label className="my-5 flex cursor-pointer items-center gap-3 text-sm text-fg-muted"><input type="checkbox" checked={autoStart} disabled={phase !== 'idle'} onChange={e => setAutoStart(e.target.checked)} className="ui-checkbox" />{f.autoStart}</label>
     {statusError && !data ? <Button className="w-full" variant="primary" onClick={() => void mutate().catch(() => {})}>{f.retry}</Button> :
       <Button className="w-full" variant="primary" disabled={!data || phase !== 'idle' || preparing || (showConsent && !consent)} onClick={() => void enable()}>
         {phase === 'authorizing' ? f.authorizing : preparing ? f.preparing : registrationRejected ? f.authorize : recoveryRejected ? f.recoverRoute : failed ? f.retry : f.enable}

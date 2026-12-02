@@ -31,10 +31,13 @@ export const SpaceWidgetProjectionSchema = z.strictObject({
   maxItems: z.number().int().min(1).max(5).default(3),
 });
 
+export const MobileTabOrderEntrySchema = z.string().trim().min(1).max(160);
+
 export const SpacesLayoutSchema = z.strictObject({
   desktopPins: z.array(z.string().min(1)).max(50),
   mobilePins: z.array(SpaceMobilePinEntrySchema).max(2),
-  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(2),
+  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(4),
+  mobileTabOrder: z.array(MobileTabOrderEntrySchema).max(4).default([]),
   dynamicSlotIndex: z.union([z.literal(0), z.literal(1)]).nullable().default(null),
   schedules: z.record(z.string(), z.array(SpaceVisibilityScheduleSchema).max(10)),
   updatedAtMs: z.number().int().nonnegative(),
@@ -43,7 +46,8 @@ export const SpacesLayoutSchema = z.strictObject({
 export const SpacesLayoutPatchSchema = z.strictObject({
   desktopPins: z.array(z.string().min(1)).max(50).optional(),
   mobilePins: z.array(SpaceMobilePinEntrySchema).max(2).optional(),
-  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(2).optional(),
+  replacedMobileTabs: z.array(ReplaceableMobileTabSchema).max(4).optional(),
+  mobileTabOrder: z.array(MobileTabOrderEntrySchema).max(4).optional(),
   dynamicSlotIndex: z.union([z.literal(0), z.literal(1)]).nullable().optional(),
   schedules: z.record(z.string(), z.array(SpaceVisibilityScheduleSchema).max(10)).optional(),
 });

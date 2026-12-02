@@ -15,6 +15,8 @@ const TAB_TO_SETTINGS_SECTION: Record<
   | 'settingsKeyboardShortcuts'
   | 'settingsAgentDefaults'
   | 'settingsGateway'
+  | 'settingsMcpServer'
+  | 'settingsUpdates'
   | 'settingsRuntimes'
   | 'settingsDevices'
   | 'settingsTunnel'
@@ -31,6 +33,8 @@ const TAB_TO_SETTINGS_SECTION: Record<
   settingsDesktopApp: 'desktop-app',
   settingsAgentDefaults: 'agent-defaults',
   settingsGateway: 'gateway',
+  settingsMcpServer: 'mcp-server',
+  settingsUpdates: 'updates',
   settingsRuntimes: 'runtimes',
   settingsDevices: 'devices',
   settingsTunnel: 'remote-access',
@@ -56,9 +60,9 @@ export const ELECTRON_ONLY_SETTINGS_TABS = new Set<Tab>([
 
 /** Group by user intent; platform and advanced-mode visibility are applied by the rail. */
 export const SETTINGS_SHELL_NAV_GROUPS: readonly SettingsShellNavGroup[] = [
-  { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsDesktopPet'] },
+  { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet'] },
   { id: 'capabilities', tabs: ['settingsPersonal', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },
-  { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel'] },
+  { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel', 'settingsMcpServer'] },
   { id: 'data', tabs: ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp'] },
   { id: 'diagnostics', tabs: ['settingsRuntimes', 'tracing', 'logs'] },
 ] as const;

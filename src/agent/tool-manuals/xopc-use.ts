@@ -442,8 +442,12 @@ do not include a full HTML document or remote dependencies. Revision requires th
 Use \`local_app\` only when the user explicitly asks for a durable, installable app or chooses
 “Save as app” on a chat preview. Do not create a Local App merely to render a UI draft.
 
-Local app commands are \`list\`, \`get\`, \`create\`, and \`validate\`. Installation,
-activation, rollback, and uninstall remain product runtime operations.
+Local app commands:
+
+- Manage apps: \`list\`, \`get\`, \`create\`, \`validate\`, \`record_acceptance\`. Activation, rollback, and uninstall remain product runtime operations.
+- Store catalog (remote store + local \`catalog/apps\`): \`store_search\` (\`{ query?, category? }\`) and \`store_install\` (\`{ packageName, version?, remix? }\`).
+- Structured Space records: call \`records_collections\` (\`{ appId | extensionId }\`) first to discover declared collection schemas and stored collection names, then use \`records_list\` (\`{ appId | extensionId, collection, sinceMs?, includeDeleted?, limit?, offset? }\`), \`records_upsert\` (\`{ appId | extensionId, collection, recordId?, data, expectedVersion?, idempotencyKey? }\`), or \`records_delete\` (\`{ appId | extensionId, collection, recordId, expectedVersion?, idempotencyKey? }\`).
+- Layout: \`layout_get\` and \`layout_patch\`.
 
 Settings supports only \`open\` and returns an exact product jump target without changing config.
 
