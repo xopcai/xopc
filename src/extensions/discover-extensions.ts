@@ -101,6 +101,7 @@ function discoverInDirectory(
   dir: string,
   source: ExtensionSourceOrigin,
   discovered: Map<string, DiscoveredExtension>,
+  options: { preserveBundled?: boolean } = {},
 ): void {
   if (!existsSync(dir)) {
     return;
@@ -129,6 +130,13 @@ function discoverInDirectory(
 
     const existing = discovered.get(extensionId);
     if (existing) {
+      if (options.preserveBundled && existing.source === 'bundled') {
+        log.debug(
+          { extensionId, from: source, existing: existing.source },
+          'Preserving packaged bundled extension over non-bundled override',
+        );
+        continue;
+      }
       const priority = { workspace: 3, global: 2, bundled: 1, config: 0 };
       if (priority[source] <= priority[existing.source]) {
         log.debug(
@@ -186,15 +194,17 @@ export function discoverExtensionsFromDisk(
     discoverInDirectory(paths.bundledDir, 'bundled', discovered);
   }
 
-  // Electron ships self-contained extension bundles. Do not let stale user/global source
-  // extensions override those packaged manifests.
-  if (process.env.XOPC_BUNDLED_EXTENSIONS_ROOT || paths.bundledDir?.includes(`${join('dist', 'electron', 'extensions')}`)) {
-    return Array.from(discovered.values());
-  }
+  // Electron ships self-contained extension bundles. Still discover user/global and
+  // workspace extensions (such as installed local apps), while preventing stale
+  // non-bundled copies from overriding packaged bundled manifests.
+  const preserveBundled = Boolean(
+    process.env.XOPC_BUNDLED_EXTENSIONS_ROOT ||
+    paths.bundledDir?.includes(join('dist', 'electron', 'extensions')),
+  );
 
-  discoverInDirectory(paths.globalDir, 'global', discovered);
+  discoverInDirectory(paths.globalDir, 'global', discovered, { preserveBundled });
   if (paths.workspaceExtensionsDir) {
-    discoverInDirectory(paths.workspaceExtensionsDir, 'workspace', discovered);
+    discoverInDirectory(paths.workspaceExtensionsDir, 'workspace', discovered, { preserveBundled });
   }
 
   return Array.from(discovered.values());

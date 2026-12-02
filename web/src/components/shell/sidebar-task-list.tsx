@@ -1,11 +1,10 @@
 import { resolveSessionIdentity } from '@xopcai/gateway-contract';
-import { Clock3, Folder, UsersRound } from 'lucide-react';
+import { Clock3, Folder } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type UIEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { SidebarCreateSectionHeader, sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
-import { SidebarExpertList } from '@/components/shell/sidebar-expert-list';
 import { Button } from '@/components/ui/button';
 import { SlidingSegmented } from '@/components/ui/sliding-segmented';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
@@ -79,7 +78,7 @@ function SidebarTaskListContent({
   const token = useGatewayStore((s) => s.conversationId);
   const openTokenDialog = useGatewayStore((s) => s.openTokenDialog);
 
-  const { data: chatAgents, error: chatAgentsError, mutate: mutateChatAgents } = useSWR(
+  const { data: chatAgents, mutate: mutateChatAgents } = useSWR(
     token ? (['gateway-chat-agents', token] as const) : null,
     fetchChatAgents,
     { revalidateOnFocus: false },
@@ -357,14 +356,11 @@ function SidebarTaskListContent({
   const viewOptions = {
     recent: { label: sb.sessionViewRecent, icon: Clock3 },
     projects: { label: sb.sessionViewProjects, icon: Folder },
-    experts: { label: sb.sessionViewExperts, icon: UsersRound },
   };
 
   const changeView = (next: SessionView) => {
     if (next === view) return;
-    if (view !== 'experts') {
-      resetPaginatedWindowOnLeave(view);
-    }
+    resetPaginatedWindowOnLeave(view);
     if (view === 'recent') setShowAllLoadedOlder(false);
     if (view === 'projects') releaseSessionLists();
     if (scrollRegionRef.current) scrollRegionRef.current.scrollTop = 0;
@@ -459,36 +455,16 @@ function SidebarTaskListContent({
                 options={viewOrder.map((value) => ({ value, ...viewOptions[value] }))}
               />
             </div>
-            {view !== 'experts' ? (
-              <div className="px-2">
-                <SidebarPinnedSection
-                  sessions={pinnedSessions}
-                  projectNames={view === 'recent' ? projectNames : undefined}
-                  activeConversationId={activeConversationId}
-                  {...sessionRowProps}
-                  onReorder={reorderSidebar}
-                />
-              </div>
-            ) : null}
-            {view === 'experts' ? (
-              <div className="px-2">
-                {chatAgentsError && !chatAgents ? (
-                  <div role="alert" className="space-y-2 p-2 text-xs text-fg-muted">
-                    <p>{sb.expertsLoadError}</p>
-                    <Button variant="secondary" onClick={() => void mutateChatAgents()}>{sb.sessionFilters.retry}</Button>
-                  </div>
-                ) : chatAgents ? (
-                  <SidebarExpertList
-                    agents={chatAgents.items}
-                    defaultAgentId={defaultAgentId}
-                    activeConversationId={activeConversationId}
-                    onNavigate={onNavigate}
-                  />
-                ) : (
-                  <SidebarTaskListSkeleton />
-                )}
-              </div>
-            ) : view === 'recent' ? (
+            <div className="px-2">
+              <SidebarPinnedSection
+                sessions={pinnedSessions}
+                projectNames={view === 'recent' ? projectNames : undefined}
+                activeConversationId={activeConversationId}
+                {...sessionRowProps}
+                onReorder={reorderSidebar}
+              />
+            </div>
+            {view === 'recent' ? (
               <div className="flex flex-col gap-2 px-2">
                 {!recentPages && !recentError ? <SidebarTaskListSkeleton /> : null}
                 {!pendingRecentPage ? recentLoadError : null}

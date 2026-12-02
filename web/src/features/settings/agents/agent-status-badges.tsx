@@ -1,17 +1,20 @@
 import { ExternalRuntimePill } from '@/components/brand/external-runtime-badge';
 import { isPersonalAgentId } from '@/features/settings/agents/agent-display-names';
-import type { ExternalAgentExecution } from '@/features/settings/types/agent-gateway';
+import { ExternalRuntimeStatusDot } from '@/features/settings/agents/external-runtime-config';
+import type { ExternalAgentExecution, ExternalRuntimeStatus } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
 
 export function AgentStatusBadges({
   agent,
   tuiDefaultAgentId,
+  runtimeStatus,
   messages,
   showCustom = true,
   className = '',
 }: {
   agent: { id: string; isDefault: boolean; override?: { execution?: ExternalAgentExecution } };
   tuiDefaultAgentId?: string;
+  runtimeStatus?: ExternalRuntimeStatus;
   messages: AgentsSettingsMessages;
   showCustom?: boolean;
   className?: string;
@@ -23,12 +26,20 @@ export function AgentStatusBadges({
   if (isCustom && !showCustom) return null;
 
   return (
-    <div className={`flex flex-wrap gap-1 ${className}`}>
+    <div className={`flex flex-wrap items-center gap-1 ${className}`}>
       {executionKind ? (
-        <ExternalRuntimePill kind={executionKind} variant="full" tone="accent" />
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+          {runtimeStatus ? <ExternalRuntimeStatusDot status={runtimeStatus} className="size-1.5" /> : null}
+          <ExternalRuntimePill kind={executionKind} variant="full" tone="neutral" className="bg-transparent p-0 text-[11px] text-inherit" />
+        </span>
+      ) : null}
+      {executionKind && runtimeStatus === 'unauthenticated' ? (
+        <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-medium text-warning-fg">
+          {messages.listExternalSignInAction}
+        </span>
       ) : null}
       {agent.isDefault ? (
-        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent-fg">
           {messages.listDefaultBadge}
         </span>
       ) : null}
