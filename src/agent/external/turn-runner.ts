@@ -49,6 +49,8 @@ import {
   disposeAllPooledExternalSessions,
   disposePooledExternalSession,
 } from './session-pool.js';
+import { compactExternalSession } from './control.js';
+import { isExternalLeadingSlashCommand } from './slash-commands.js';
 import { ensureExternalSessionWorkspaceCwd } from './workspace.js';
 import type {
   ExternalRuntimeEvent,
@@ -728,7 +730,7 @@ export async function* runExternalProjectTurn(
         let attemptFailure: string | undefined;
 
         try {
-          const promptForAttempt = !existingBinding && initialHandoffPrompt
+          const promptForAttempt = !existingBinding && initialHandoffPrompt && !isExternalLeadingSlashCommand(activeContent)
             ? `${initialHandoffPrompt}\n\n<current_user_request>\n${activeContent}\n</current_user_request>`
             : activeContent;
           await driver.runTurn({
@@ -874,4 +876,58 @@ export async function* runExternalProjectTurn(
     await runPromise.catch(() => {});
     activeRuns.delete(conversationId);
   }
+}
+
+/**
+ * Execute host-owned `/compact` on an external runtime that implements `compactSession`
+ * (e.g. Codex `thread/compact/start`) when the runtime does not expose a native `/compact` command.
+ */
+export async function* runExternalHostCompactTurn(input: {
+  conversationId: string;
+  transcriptId: string;
+  agentId: string;
+  runtimeKind: RunExternalProjectTurnInput['execution']['kind'];
+  content: string;
+  runId: string;
+  signal: AbortSignal;
+}): AsyncGenerator<ExternalTurnEvent> {
+  const { conversationId, transcriptId, agentId, runtimeKind, content, runId, signal } = input;
+  const driver = getExternalAgentDriver(runtimeKind);
+  const cwd = await ensureExternalSessionWorkspaceCwd({ conversationId, agentId });
+  const identity = { conversationId, transcriptId, runtimeKind, agentId, cwd };
+  const userRow = {
+    role: 'user' as const,
+    content: content.trim(),
+    timestamp: Date.now(),
+    turnId: runId,
+  };
+  appendExternalTranscriptEntry(identity, `${runtimeKind}:${runId}:user`, userRow);
+  yield { type: 'user_message', runId, ...userRow };
+
+  const result = await compactExternalSession(conversationId, signal);
+  const receiptText = result.compacted
+    ? (result.summary?.trim() || `${driver.label} context compacted.`)
+    : (result.summary?.trim() || `Nothing to compact yet for ${driver.label}.`);
+  const assistantRow: AssistantMessage & { turnId: string } = {
+    role: 'assistant',
+    content: [{ type: 'text', text: receiptText }],
+    api: driver.transcriptApi,
+    provider: driver.transcriptProvider,
+    model: driver.defaultModelName,
+    stopReason: 'stop',
+    timestamp: Date.now(),
+    turnId: runId,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  };
+  appendExternalTranscriptEntry(identity, `${runtimeKind}:${runId}:message:compact`, assistantRow);
+  yield { type: 'message_start', runId, message: assistantRow };
+  yield { type: 'assistant_snapshot', runId, message: assistantRow };
+  yield { type: 'message_end', runId, message: assistantRow };
 }

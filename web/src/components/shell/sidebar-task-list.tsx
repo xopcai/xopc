@@ -294,6 +294,10 @@ function SidebarTaskListContent({
     if (inboxHasMore) void loadSessionList('inbox');
   }, [inboxHasMore, loadSessionList]);
 
+  const createRecentChat = useCallback(() => {
+    navigateToNewChat(navigate, '/chat/new', { state: { forceNewChat: true } }, onNavigate);
+  }, [navigate, onNavigate]);
+
   const createProjectChat = useCallback((project: Project) => {
     navigateToNewChat(navigate, newChatHrefForProject(project.id), {
       state: { forceNewChat: true, agentId: project.defaultAgentId ?? defaultAgentId },
@@ -465,37 +469,44 @@ function SidebarTaskListContent({
               />
             </div>
             {view === 'recent' ? (
-              <div className="flex flex-col gap-2 px-2">
-                {!recentPages && !recentError ? <SidebarTaskListSkeleton /> : null}
-                {!pendingRecentPage ? recentLoadError : null}
-                {recentPages && !recentError && !recentItems.length && !pinnedSessions.length && !recentHasMore
-                  ? <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.taskListEmpty}</p>
-                  : null}
-                {renderRecentPeriod(sb.timelineToday, recentGroups.today)}
-                {renderRecentPeriod(sb.timelineYesterday, recentGroups.yesterday)}
-                {renderRecentPeriod(
-                  sb.timelineOlder,
-                  visibleOlder,
-                  pendingRecentPage || hasMoreOlder ? (
-                    <>
-                      {pendingRecentPage ? (recentLoadError ?? <SidebarSessionSkeletonRow />) : null}
-                      {hasMoreOlder ? (
-                        <button
-                          type="button"
-                          className="min-h-8 w-full rounded-lg px-2 text-left text-[0.8125rem] text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-                          data-sidebar-load-more=""
-                          disabled={!hasHiddenOlder && !canLoadRecentPage}
-                          onClick={() => {
-                            setShowAllLoadedOlder(true);
-                            if (!hasHiddenOlder && canLoadRecentPage) setViewPageCount('recent', recentSize + 1);
-                          }}
-                        >
-                          {sb.timelineViewMore}
-                        </button>
-                      ) : null}
-                    </>
-                  ) : null,
-                )}
+              <div>
+                <SidebarCreateSectionHeader
+                  label={sb.sessionViewRecent}
+                  createLabel={sb.newTask}
+                  onCreate={createRecentChat}
+                />
+                <div className="flex flex-col gap-2 px-2">
+                  {!recentPages && !recentError ? <SidebarTaskListSkeleton /> : null}
+                  {!pendingRecentPage ? recentLoadError : null}
+                  {recentPages && !recentError && !recentItems.length && !pinnedSessions.length && !recentHasMore
+                    ? <p className="px-2 py-3 text-[0.8125rem] text-fg-muted">{sb.taskListEmpty}</p>
+                    : null}
+                  {renderRecentPeriod(sb.timelineToday, recentGroups.today)}
+                  {renderRecentPeriod(sb.timelineYesterday, recentGroups.yesterday)}
+                  {renderRecentPeriod(
+                    sb.timelineOlder,
+                    visibleOlder,
+                    pendingRecentPage || hasMoreOlder ? (
+                      <>
+                        {pendingRecentPage ? (recentLoadError ?? <SidebarSessionSkeletonRow />) : null}
+                        {hasMoreOlder ? (
+                          <button
+                            type="button"
+                            className="min-h-8 w-full rounded-lg px-2 text-left text-[0.8125rem] text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+                            data-sidebar-load-more=""
+                            disabled={!hasHiddenOlder && !canLoadRecentPage}
+                            onClick={() => {
+                              setShowAllLoadedOlder(true);
+                              if (!hasHiddenOlder && canLoadRecentPage) setViewPageCount('recent', recentSize + 1);
+                            }}
+                          >
+                            {sb.timelineViewMore}
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null,
+                  )}
+                </div>
               </div>
             ) : (
               <div>

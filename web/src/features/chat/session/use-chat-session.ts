@@ -297,6 +297,7 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
     useChatSessionStreaming({
       conversationId: focusedConversationId,
       taskId: options?.taskId,
+      externalAgentId: currentExternal ? displayAgentId : null,
       thinkingLevel,
       modelSupportsThinking,
       conversationIdRef: focusedConversationIdRef,

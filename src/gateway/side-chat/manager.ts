@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
+import { chooseModelThinking } from '@xopcai/gateway-contract';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 
 import type { InMemoryTranscriptRuntime } from '../../agent/embedded/transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../../agent/embedded/session-runner.js';
+import { resolveModel } from '../../providers/index.js';
+import { getModelThinking } from '../../providers/model-thinking.js';
 import type { SessionAgentConfig } from '../../session/config-types.js';
 import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
 import type { SessionMetadata } from '../../session/types.js';
@@ -52,8 +55,8 @@ export interface EphemeralSideChatManagerOptions {
   getParentMetadata: (conversationId: string) => Promise<SessionMetadata | null>;
   getParentConfig?: (conversationId: string) => Promise<SessionAgentConfig | null>;
   loadParentMessages: (conversationId: string) => Promise<AgentMessage[]>;
-  getDefaultModelRef: (conversationId: string) => string;
-  getDefaultThinkingLevel?: (conversationId: string) => ThinkingLevel;
+  getDefaultModelRef: (conversationId: string) => string | Promise<string>;
+  getDefaultThinkingLevel?: (conversationId: string) => ThinkingLevel | Promise<ThinkingLevel>;
   getWorkspacePath: (metadata: SessionMetadata) => string;
   idleTtlMs?: number;
   maxPerClient?: number;
@@ -147,11 +150,26 @@ export class EphemeralSideChatManager {
       );
     }
     runtime.captureBaseline();
+    const modelRef = normalizeOptionalString(input.config?.modelRef)
+      || normalizeOptionalString(await this.options.getDefaultModelRef(parentConversationId))
+      || '';
+    const requestedThinking = input.config?.thinkingLevel
+      ?? await this.options.getDefaultThinkingLevel?.(parentConversationId)
+      ?? 'medium';
+    let thinkingLevel: ThinkingLevel = requestedThinking;
+    if (modelRef) {
+      try {
+        thinkingLevel = chooseModelThinking(
+          getModelThinking(resolveModel(modelRef)),
+          requestedThinking,
+        ) as ThinkingLevel;
+      } catch {
+        // Preserve requested thinking level when modelRef is unresolvable (e.g. test fixtures).
+      }
+    }
     const config: SideChatConfig = {
-      modelRef: normalizeOptionalString(input.config?.modelRef) || this.options.getDefaultModelRef(parentConversationId),
-      thinkingLevel: input.config?.thinkingLevel
-        ?? this.options.getDefaultThinkingLevel?.(parentConversationId)
-        ?? 'medium',
+      modelRef,
+      thinkingLevel,
     };
     const entry: SideChatEntry = {
       id,
