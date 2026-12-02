@@ -8,7 +8,12 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 import java.util.UUID
 
-class GatewayHttpException(val status: Int, val code: String? = null, val detail: String? = null) :
+class GatewayHttpException(
+  val status: Int,
+  val code: String? = null,
+  val detail: String? = null,
+  val body: String? = null,
+) :
   Exception("Gateway HTTP $status${code?.let { ":$it" } ?: ""}${detail?.let { ": $it" } ?: ""}")
 
 interface GatewayHttp {
@@ -110,12 +115,13 @@ class GatewayTransport : GatewayHttp {
       }
       val status = connection.responseCode
       if (status !in 200..299) {
-        val error = connection.errorStream?.use { input ->
-          runCatching { JSONObject(readBounded(input).toString(Charsets.UTF_8)).optJSONObject("error") }.getOrNull()
+        val rawBody = connection.errorStream?.use { input ->
+          runCatching { readBounded(input).toString(Charsets.UTF_8) }.getOrNull()
         }
+        val error = rawBody?.let { runCatching { JSONObject(it).optJSONObject("error") }.getOrNull() }
         val code = error?.optString("code")?.takeIf { it.matches(Regex("[A-Z_]{1,80}")) }
         val detail = error?.optString("message")?.takeIf { it.isNotBlank() }?.take(240)
-        throw GatewayHttpException(status, code, detail)
+        throw GatewayHttpException(status, code, detail, rawBody)
       }
       return connection.inputStream.use { input -> readBounded(input).toString(Charsets.UTF_8) }
     } finally {

@@ -1,6 +1,7 @@
 import {
   NotificationTargetSchema,
   type AgentRunEndedEvent,
+  type ChatScheduleUpdatedEvent,
   type ProductNotification,
   type ProductNotificationType,
 } from '@xopcai/gateway-contract';
@@ -225,9 +226,126 @@ function homeOpportunityPlan(payload: unknown): NotificationPlan | null {
   };
 }
 
+function chatSchedulePlan(payload: unknown): NotificationPlan | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const event = payload as Partial<ChatScheduleUpdatedEvent>;
+  const conversationId = typeof event.conversationId === 'string' ? event.conversationId.trim() : '';
+  const schedule = event.schedule;
+  const latestRun = event.latestRun ?? null;
+  if (!conversationId || !schedule || typeof schedule.id !== 'string') return null;
+  if (schedule.status === 'draft' || schedule.status === 'cancelled') return null;
+
+  const target = { kind: 'chat' as const, conversationId };
+
+  if (
+    latestRun?.decision === 'stop'
+    || (latestRun?.stoppedSchedule === true && schedule.status === 'completed')
+  ) {
+    const detail = markdownNotificationPreview(
+      latestRun?.stopReason || schedule.stoppedReason || latestRun?.watcherSummary || '',
+      180,
+    );
+    return {
+      dedupeKey: `chat_schedule.stopped:${latestRun?.id ?? `${schedule.id}:${schedule.stoppedAtMs ?? schedule.updatedAtMs}`}`,
+      notification: {
+        type: 'chat.completed',
+        target,
+        priority: 'normal',
+        title: { en: 'Watch completed', zh: '定时监听已自动停止' },
+        body: detail
+          ? { en: detail, zh: detail }
+          : { en: 'The stop condition was satisfied.', zh: '已满足停止条件，监听自动结束。' },
+        payload: {
+          scheduleId: schedule.id,
+          ...(latestRun?.id ? { runId: latestRun.id } : {}),
+          scheduleOutcome: 'stopped',
+        },
+      },
+    };
+  }
+
+  if (
+    latestRun?.status === 'failed'
+    || (schedule.status === 'paused' && schedule.stoppedBy === 'consecutive_failures')
+  ) {
+    const pausedByFailures = schedule.status === 'paused' && schedule.stoppedBy === 'consecutive_failures';
+    const detail = markdownNotificationPreview(
+      latestRun?.error || schedule.stoppedReason || '',
+      180,
+    );
+    return {
+      dedupeKey: `chat_schedule.failed:${latestRun?.id ?? `${schedule.id}:${schedule.updatedAtMs}`}`,
+      notification: {
+        type: 'chat.failed',
+        target,
+        priority: 'high',
+        title: pausedByFailures
+          ? { en: 'Watch paused after failures', zh: '定时监听异常暂停' }
+          : { en: 'Watch check failed', zh: '定时监听检查失败' },
+        body: detail
+          ? { en: detail, zh: detail }
+          : { en: 'Open the conversation to inspect the watch log.', zh: '打开对话查看检查记录与错误原因。' },
+        payload: {
+          scheduleId: schedule.id,
+          ...(latestRun?.id ? { runId: latestRun.id } : {}),
+          scheduleOutcome: 'failed',
+        },
+      },
+    };
+  }
+
+  if (schedule.status === 'expired' && schedule.stoppedBy === 'expired') {
+    const detail = markdownNotificationPreview(schedule.stoppedReason || '', 180);
+    return {
+      dedupeKey: `chat_schedule.expired:${schedule.id}:${schedule.stoppedAtMs ?? schedule.updatedAtMs}`,
+      notification: {
+        type: 'chat.completed',
+        target,
+        priority: 'normal',
+        title: { en: 'Watch expired', zh: '定时监听已到期结束' },
+        body: detail
+          ? { en: detail, zh: detail }
+          : { en: 'Reached configured expiration window.', zh: '已到达设定的有效期，监听自动结束。' },
+        payload: {
+          scheduleId: schedule.id,
+          scheduleOutcome: 'expired',
+        },
+      },
+    };
+  }
+
+  if (
+    schedule.mode === 'watch'
+    && latestRun?.decision === 'dispatch'
+    && (latestRun.status === 'running' || latestRun.status === 'succeeded')
+  ) {
+    const detail = markdownNotificationPreview(latestRun.watcherSummary || latestRun.summary || '', 180);
+    return {
+      dedupeKey: `chat_schedule.dispatched:${latestRun.id}`,
+      notification: {
+        type: 'chat.completed',
+        target,
+        priority: 'normal',
+        title: { en: 'Watch detected changes', zh: '定时监听发现新变化' },
+        body: detail
+          ? { en: detail, zh: detail }
+          : { en: 'Sent a follow-up update to the conversation.', zh: '已派发最新变化到当前对话处理。' },
+        payload: {
+          scheduleId: schedule.id,
+          runId: latestRun.id,
+          scheduleOutcome: 'dispatched',
+        },
+      },
+    };
+  }
+
+  return null;
+}
+
 export function notificationPlanFromGatewayEvent(type: string, payload: unknown): NotificationPlan | null {
   if (type === 'personal.reply.delivered') return personalReplyPlan(payload);
   if (type === 'agent.run.ended') return chatPlan(payload);
+  if (type === 'session.schedule.updated') return chatSchedulePlan(payload);
   if (type === 'task.attention_required.v2' || type === 'task.phase_changed.v2') return taskPlan(payload);
   if (type === 'automation.run.completed') return automationPlan(payload);
   if (type === 'work-discovery.completed' || type === 'work-discovery.failed') {
