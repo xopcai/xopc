@@ -106,6 +106,12 @@ describe('llm-turn-retry', () => {
       'Codex error: Your input exceeds the context window of this model. Please adjust your input and try again.',
     )).toBe('context_overflow');
     expect(classifyLlmFailure('AbortError')).toBe('aborted');
+    expect(classifyLlmFailure('Request was aborted')).toBe('aborted');
+    expect(classifyLlmFailure('Request was aborted.')).toBe('aborted');
+    expect(classifyLlmFailure('Request aborted')).toBe('aborted');
+    expect(classifyLlmFailure('APIUserAbortError: Request was aborted.')).toBe('aborted');
+    expect(classifyLlmFailure('The operation was aborted.')).toBe('aborted');
+    expect(classifyLlmFailure('Stream was aborted')).toBe('aborted');
     expect(classifyLlmFailure('Invalid API key')).toBe('permanent');
   });
 
@@ -259,6 +265,72 @@ describe('llm-turn-retry', () => {
       signal: scenario === 'missing_signal' ? undefined : controller.signal,
       budget: { continues: scenario === 'budget_exhausted' ? 2 : 0 } });
     expect(agent.continue).not.toHaveBeenCalled();
+  });
+
+  it('recovers provider aborts after read-only failures, acknowledged earlier failures, and unexecuted partial tool calls', async () => {
+    const controller = new AbortController();
+    const user = { role: 'user', content: 'Fix tests', timestamp: 1 };
+    const earlierExecCall = { role: 'assistant', stopReason: 'toolUse', content: [
+      { type: 'toolCall', id: 'exec-1', name: 'exec_command', arguments: { command: 'pnpm test' } },
+    ] };
+    const earlierExecFail = { role: 'toolResult', toolCallId: 'exec-1', toolName: 'exec_command', isError: true, content: [{ type: 'text', text: '1 failed' }] };
+    const readCall = { role: 'assistant', stopReason: 'toolUse', content: [
+      { type: 'toolCall', id: 'read-1', name: 'read_file', arguments: { path: 'missing.ts' } },
+    ] };
+    const readFail = { role: 'toolResult', toolCallId: 'read-1', toolName: 'read_file', isError: true, content: [{ type: 'text', text: 'ENOENT' }] };
+    const partialAborted = { role: 'assistant', stopReason: 'aborted', errorMessage: 'Request was aborted.', content: [
+      { type: 'toolCall', id: 'partial-write', name: 'write_file', arguments: { path: 'a.ts' } },
+    ] };
+    const recovered = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Fixed' }] };
+    const executed = new Set(['exec-1', 'read-1']);
+    const agent = {
+      state: { messages: [user, earlierExecCall, earlierExecFail, readCall, readFail, partialAborted] },
+      continue: vi.fn(async () => { agent.state.messages.push(recovered); }),
+      waitForIdle: vi.fn(),
+    } as any;
+    await maybeRetryTurnAfterTransientLlmFailure(agent, {
+      conversationId: 'test',
+      log: { warn: vi.fn() },
+      signal: controller.signal,
+      baseDelayMs: 0,
+      allowFailedReadTools: new Set(['read_file']),
+      allowAcknowledgedFailedTools: true,
+      allowSupersededAbortedTurns: true,
+      wasToolExecuted: (id) => executed.has(id),
+    });
+    expect(agent.continue).toHaveBeenCalledTimes(1);
+    expect(agent.state.messages.at(-1)).toEqual(recovered);
+  });
+
+  it('still blocks retry when a side-effecting tool failed in the latest unacknowledged batch', async () => {
+    const controller = new AbortController();
+    const user = { role: 'user', content: 'Run script', timestamp: 1 };
+    const execCall = { role: 'assistant', stopReason: 'toolUse', content: [
+      { type: 'toolCall', id: 'exec-latest', name: 'exec_command', arguments: { command: 'deploy.sh' } },
+    ] };
+    const execFail = { role: 'toolResult', toolCallId: 'exec-latest', toolName: 'exec_command', isError: true, content: [{ type: 'text', text: 'Timed out' }] };
+    const aborted = { role: 'assistant', stopReason: 'aborted', errorMessage: 'Request was aborted', content: [] };
+    const agent = {
+      state: { messages: [user, execCall, execFail, aborted] },
+      continue: vi.fn(),
+      waitForIdle: vi.fn(),
+    } as any;
+    const log = { warn: vi.fn() };
+    await maybeRetryTurnAfterTransientLlmFailure(agent, {
+      conversationId: 'test',
+      log,
+      signal: controller.signal,
+      baseDelayMs: 0,
+      allowFailedReadTools: new Set(['read_file']),
+      allowAcknowledgedFailedTools: true,
+      wasToolExecuted: () => false,
+    });
+    expect(agent.continue).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({
+      recoveryBlockedReason: 'unconfirmed_tool_outcome',
+      unconfirmedCause: 'failed_tool',
+      unconfirmedToolName: 'exec_command',
+    }), expect.any(String));
   });
 
   it('isAssistantTurnFailed reflects last assistant stopReason', () => {

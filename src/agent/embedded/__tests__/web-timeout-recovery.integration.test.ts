@@ -104,11 +104,11 @@ it.each(['stop', 'aborted', 'error', 'deadline', 'user_cancelled', 'exhausted'])
     } else if (modelStop === 'user_cancelled') {
       expect(result).toMatchObject({ ok: false, terminationReason: 'user_cancelled', errorMessage: 'aborted' });
     } else if (modelStop === 'exhausted') {
-      expect(result).toMatchObject({ ok: false, terminationReason: 'provider_error' });
+      expect(result).toMatchObject({ ok: false, retryable: true, terminationReason: 'provider_error' });
       expect(result.errorMessage).toContain('Model request was interrupted');
     } else expect(result).toMatchObject({ ok: true, lastAssistantText: 'Research completed using the alternative source.' });
     expect(peak).toBe(4);
-    expect(round).toBe(modelStop === 'exhausted' ? 5 : ['stop', 'deadline', 'user_cancelled'].includes(modelStop) ? 3 : 4);
+    expect(round).toBe(modelStop === 'exhausted' ? 6 : ['stop', 'deadline', 'user_cancelled'].includes(modelStop) ? 3 : 4);
     expect(parent.signal.aborted).toBe(modelStop === 'user_cancelled');
   } finally {
     deadlineSpy?.mockRestore();

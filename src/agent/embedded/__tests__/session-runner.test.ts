@@ -10,6 +10,7 @@ import {
   acquireEmbeddedSessionRunner,
   buildEmbeddedRunnerFingerprint,
   drainEmbeddedSessionRunnerShutdowns,
+  evictAllEmbeddedSessionRunners,
   evictEmbeddedSessionRunner,
   getEmbeddedSessionRunnerStats,
   isEmbeddedSessionRunnerEnabled,
@@ -133,6 +134,40 @@ describe('EmbeddedSessionRunner fingerprint', () => {
       expect(payloads[0]!.input).toEqual(payloads[1]!.input);
       expect(payloads[2]).not.toHaveProperty('prompt_cache_key');
       expect(payloads[2]).toMatchObject({ prompt_cache_options: { mode: 'explicit' } });
+    } finally {
+      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId);
+      await drainEmbeddedSessionRunnerShutdowns();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      vi.unstubAllEnvs();
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('defers non-destructive runner eviction while an active turn lease is held', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'xopc-runner-defer-'));
+    vi.stubEnv('XOPC_STATE_DIR', cwd);
+    const transcriptRuntime = new InMemoryTranscriptRuntime({ runtimeId: 'defer-runner', cwd });
+    const model = getModel('openai', 'gpt-6.2-sol');
+    const params = { runtimeId: transcriptRuntime.runtimeId, transcriptId: transcriptRuntime.transcriptId,
+      workspaceDir: cwd, model, modelRef: 'openai/gpt-6.2-sol', systemPrompt: 'stable', tools: [],
+      thinkingLevel: 'off' as const, transcriptRuntime };
+    try {
+      openXopcDatabase({ path: join(cwd, 'xopc.db') });
+      seedTestAgentCatalog({ agents: [{ id: 'main', enabled: true, workspace: cwd }] });
+      const runner = await acquireEmbeddedSessionRunner(params);
+      const abortSpy = vi.spyOn(runner.session, 'abort');
+      const disposeSpy = vi.spyOn(runner.session, 'dispose');
+
+      evictAllEmbeddedSessionRunners('mcp_config_reload');
+      expect(abortSpy).not.toHaveBeenCalled();
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(getEmbeddedSessionRunnerStats().pooled).toBe(1);
+
+      runner.release();
+      await drainEmbeddedSessionRunnerShutdowns();
+      expect(disposeSpy).toHaveBeenCalledTimes(1);
+      expect(getEmbeddedSessionRunnerStats().pooled).toBe(0);
     } finally {
       evictEmbeddedSessionRunner(transcriptRuntime.runtimeId);
       await drainEmbeddedSessionRunnerShutdowns();

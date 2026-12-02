@@ -4,6 +4,7 @@ export interface XopcSessionItem {
   key: string; name?: string; title?: string; displayName?: string; messageCount: number;
   updatedAt: string; status?: string; projectId?: string; agentId?: string;
   transcriptId?: string; unreadCount?: number; lastSeq?: number; hasActiveRun?: boolean;
+  lastMessagePreview?: string;
   customData?: XopcSessionCustomData;
 }
 export interface XopcSessionHandoffFromMeta {

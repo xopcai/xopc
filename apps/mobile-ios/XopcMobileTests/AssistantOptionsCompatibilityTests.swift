@@ -23,6 +23,61 @@ struct AssistantOptionsCompatibilityTests {
         ) == nil)
     }
 
+    @Test func conversationRowFormatsSemanticTimestamps() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let iso = ISO8601DateFormatter()
+        let now = try #require(iso.date(from: "2026-12-02T11:00:00Z"))
+        let zhLocale = Locale(identifier: "zh-Hans")
+        let enLocale = Locale(identifier: "en_US")
+
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-12-02T10:59:40Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "today"
+        ) == "刚刚")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-12-02T10:50:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "today"
+        ) == "10分钟前")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-12-02T08:05:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "today"
+        ) == "08:05")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-12-01T19:30:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "1764547200"
+        ) == "19:30")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-12-01T19:30:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "pinned"
+        ) == "昨天 19:30")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-11-30T14:00:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "week"
+        ) == "周一")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-11-29T14:00:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "last-week"
+        ) == "11/29")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2025-05-03T09:00:00Z")),
+            now: now, calendar: calendar, locale: zhLocale, sectionID: "older"
+        ) == "2025/5/3")
+
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-12-02T10:50:00Z")),
+            now: now, calendar: calendar, locale: enLocale, sectionID: "today"
+        ) == "10m")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-11-30T14:00:00Z")),
+            now: now, calendar: calendar, locale: enLocale, sectionID: "week"
+        ) == "Mon")
+        #expect(ConversationRowPresentation.formatTimestamp(
+            try #require(iso.date(from: "2026-11-29T14:00:00Z")),
+            now: now, calendar: calendar, locale: enLocale, sectionID: "last-week"
+        ) == "Nov 29")
+    }
+
     @Test func sessionOptionFallsBackToCatalogDefaultWhenAgentConfigIsBlankOrFails() async {
         let conversation = ConversationSelection.existing(id: "session", title: "Options", agentId: "main")
         let options = AssistantOptionsState()

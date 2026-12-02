@@ -9,7 +9,7 @@ import type { Agent, AgentMessage } from '@earendil-works/pi-agent-core';
 
 import { isTransientProviderErrorMessage } from '../../providers/model-response.js';
 import { isContextOverflowError } from './context-overflow.js';
-import { canResumeAfterModelFailure } from './turn-recovery.js';
+import { findUnconfirmedToolEffect } from './turn-recovery.js';
 
 export function isTransientLlmErrorMessage(message: string): boolean {
   return isTransientProviderErrorMessage(message);
@@ -17,9 +17,16 @@ export function isTransientLlmErrorMessage(message: string): boolean {
 
 export type LlmFailureKind = 'transient_network' | 'context_overflow' | 'aborted' | 'permanent';
 
+const ABORTED_ERROR_PATTERNS = [
+  /^(?:apiuser)?aborterror\b/i,
+  /\baborterror\b/i,
+  /\b(?:err_aborted|abort_err)\b/i,
+  /(?:^|:\s*)(?:aborted|request(?: was)? aborted|the operation was aborted|operation was aborted|stream(?: was)? aborted|response(?: was)? aborted)[.!\s]*$/i,
+];
+
 export function classifyLlmFailure(message: string): LlmFailureKind {
-  const normalized = message.trim().toLowerCase();
-  if (normalized === 'aborted' || normalized.includes('aborterror') || normalized === 'request was aborted' || normalized === 'the operation was aborted') return 'aborted';
+  const normalized = message.trim();
+  if (ABORTED_ERROR_PATTERNS.some((pattern) => pattern.test(normalized))) return 'aborted';
   if (isContextOverflowError(message)) return 'context_overflow';
   if (isTransientLlmErrorMessage(message)) return 'transient_network';
   return 'permanent';
@@ -98,6 +105,11 @@ export interface RetryTransientTurnOptions {
   retryRequest?: () => Promise<void>;
   shouldRetry?: () => boolean;
   budget?: { continues: number };
+  allowFailedReadTools?: ReadonlySet<string>;
+  allowAcknowledgedFailedTools?: boolean;
+  allowSupersededAbortedTurns?: boolean;
+  /** Confirm whether a toolCall id inside a trailing failed/aborted assistant message actually started executing. */
+  wasToolExecuted?: (toolCallId: string) => boolean;
   log: {
     warn: (obj: Record<string, unknown>, msg: string) => void;
   };
@@ -164,11 +176,30 @@ export async function maybeRetryTurnAfterTransientLlmFailure(
     const trimmed = stripTrailingErrorAssistantMessages(agent.state.messages);
     const failedMessages = agent.state.messages.slice(trimmed.length);
     const hasUnconfirmedCalls = failedMessages.some(message => message.role === 'assistant'
-      && Array.isArray(message.content) && message.content.some(block => block.type === 'toolCall'));
-    if (hasUnconfirmedCalls || !canResumeAfterModelFailure(trimmed)) {
-      options.log.warn({ conversationId: options.conversationId, errorMessage: errMsg, failureKind,
-        phase: 'model_request_recovery', recoveryBlockedReason: 'unconfirmed_tool_outcome',
-        continueAttempts: budget.continues }, 'Model recovery stopped because a tool outcome is unconfirmed');
+      && Array.isArray(message.content) && message.content.some(block => {
+        if (block.type !== 'toolCall') return false;
+        if (!options.wasToolExecuted) return true;
+        const id = (block as { id?: unknown }).id;
+        return typeof id !== 'string' || !id || options.wasToolExecuted(id);
+      }));
+    const unconfirmedEffect = findUnconfirmedToolEffect(trimmed, {
+      allowFailedReadTools: options.allowFailedReadTools,
+      allowAcknowledgedFailedTools: options.allowAcknowledgedFailedTools,
+      allowSupersededAbortedTurns: options.allowSupersededAbortedTurns,
+    });
+    if (hasUnconfirmedCalls || unconfirmedEffect) {
+      options.log.warn({
+        conversationId: options.conversationId,
+        errorMessage: errMsg,
+        failureKind,
+        phase: 'model_request_recovery',
+        recoveryBlockedReason: 'unconfirmed_tool_outcome',
+        ...(hasUnconfirmedCalls ? { unconfirmedCause: 'partial_tool_call' } : {
+          unconfirmedCause: unconfirmedEffect?.cause,
+          ...(unconfirmedEffect?.toolName ? { unconfirmedToolName: unconfirmedEffect.toolName } : {}),
+        }),
+        continueAttempts: budget.continues,
+      }, 'Model recovery stopped because a tool outcome is unconfirmed');
       if (thrownError !== undefined) throw thrownError;
       return;
     }
