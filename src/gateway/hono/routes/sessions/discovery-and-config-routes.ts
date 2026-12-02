@@ -4,7 +4,10 @@ import { SessionDiscoveryQuerySchema } from '@xopcai/gateway-contract';
 import type { AuthenticatedRouteDeps } from '../deps.js';
 import { patchChatModelConfig } from '../chat-model-config.js';
 import { summarizeAiUsageByConversations } from '../../../../storage/sqlite/ai-usage-repository.js';
-import { readConversationUnreadMap } from '../../../../storage/sqlite/conversation-unread-repository.js';
+import {
+  readConversationLastMessagePreviewMap,
+  readConversationUnreadMap,
+} from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { listSidebarTaskGroups } from '../../../../tasks/task-sidebar-hierarchy.js';
 import { ensureGatewayReadyForSessions, isSessionType } from './shared.js';
 
@@ -50,20 +53,24 @@ export function registerSessionDiscoveryAndConfigRoutes(authenticated: Hono, dep
       limit: query.limit ? parseInt(query.limit) : undefined,
       offset: query.offset ? parseInt(query.offset) : undefined,
     });
-    const usageByConversation = summarizeAiUsageByConversations(result.items.map((item) => item.key));
-    const unreadByConversation = readConversationUnreadMap(result.items.map((item) => item.key));
+    const conversationIds = result.items.map((item) => item.key);
+    const usageByConversation = summarizeAiUsageByConversations(conversationIds);
+    const unreadByConversation = readConversationUnreadMap(conversationIds);
+    const previewByConversation = readConversationLastMessagePreviewMap(conversationIds);
     const activeRunIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
     return c.json({
       ...result,
       ...(query.rootConversationsOnly === 'true'
-        ? { childrenByConversationId: listSidebarTaskGroups(result.items.map((item) => item.key)) }
+        ? { childrenByConversationId: listSidebarTaskGroups(conversationIds) }
         : {}),
       items: result.items.map((item) => {
         const unread = unreadByConversation.get(item.key);
+        const lastMessagePreview = previewByConversation.get(item.key);
         return {
           ...item,
           unreadCount: unread?.unreadCount ?? 0,
           ...(unread ? { lastSeq: unread.lastSeq } : {}),
+          ...(lastMessagePreview ? { lastMessagePreview } : {}),
           hasActiveRun: activeRunIds.has(item.key),
           usage: usageByConversation.get(item.key) ?? {
             calls: 0,

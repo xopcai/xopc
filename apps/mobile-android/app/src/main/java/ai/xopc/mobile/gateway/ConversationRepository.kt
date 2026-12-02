@@ -34,6 +34,7 @@ data class ConversationSummary(
   val unreadCount: Int = 0,
   val lastSeq: Long = 0L,
   val hasActiveRun: Boolean = false,
+  val lastMessagePreview: String? = null,
 ) {
   internal val isRecentSidebarCandidate: Boolean get() = !isLocalDraft && status != "archived" && messageCount > 0
 }
@@ -1504,7 +1505,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
           transcriptId = item.optString("transcriptId").takeIf(String::isNotBlank),
           unreadCount = item.optInt("unreadCount", 0).coerceAtLeast(0),
           lastSeq = item.optLong("lastSeq", 0L).coerceAtLeast(0L),
-          hasActiveRun = item.optBoolean("hasActiveRun", false))
+          hasActiveRun = item.optBoolean("hasActiveRun", false),
+          lastMessagePreview = item.optString("lastMessagePreview").takeIf(String::isNotBlank))
       }
       val groups = root.optJSONObject("childrenByConversationId")
       require(!root.has("childrenByConversationId") || groups != null) { "INVALID_SESSION_LIST" }

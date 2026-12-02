@@ -78,6 +78,17 @@ private val LocalCornerScale = staticCompositionLocalOf { 1f }
 internal fun themedCorners(radius: Int, scale: Float = 1f): RoundedCornerShape =
   RoundedCornerShape(radius.dp * LocalCornerScale.current * scale)
 
+@Composable
+internal fun themedGroupItemCorners(radius: Int, isFirst: Boolean, isLast: Boolean): RoundedCornerShape {
+  val r = radius.dp * LocalCornerScale.current
+  return RoundedCornerShape(
+    topStart = if (isFirst) r else 0.dp,
+    topEnd = if (isFirst) r else 0.dp,
+    bottomStart = if (isLast) r else 0.dp,
+    bottomEnd = if (isLast) r else 0.dp,
+  )
+}
+
 internal const val CHAT_MESSAGE_WIDTH = 0.84f
 
 internal data class ChatColors(

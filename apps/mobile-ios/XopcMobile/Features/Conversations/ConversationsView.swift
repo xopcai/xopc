@@ -244,18 +244,16 @@ struct ConversationsView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 if state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ForEach(ConversationDateSection.group(visibleConversations, locale: locale)) { section in
-                        Section {
-                            ForEach(section.conversations) { conversation in
-                                conversationListRow(conversation, page: page)
-                            }
-                        } header: {
-                            Text(section.title)
-                        }
-                    }
+                    conversationDateSections(page)
                 } else {
-                    ForEach(visibleConversations) { conversation in
-                        conversationListRow(conversation, page: page)
+                    ForEach(Array(visibleConversations.enumerated()), id: \.element.id) { itemIndex, conversation in
+                        conversationListRow(
+                            conversation,
+                            page: page,
+                            sectionID: "search",
+                            isFirst: itemIndex == 0,
+                            isLastInSection: itemIndex == visibleConversations.count - 1
+                        )
                     }
                 }
                 conversationListFooter
@@ -273,6 +271,33 @@ struct ConversationsView: View {
                 MobileMotion.perform(MobileMotion.standardDuration, reduceMotion: reduceMotion) {
                     scroller.scrollTo("conversations-list-top", anchor: .top)
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func conversationDateSections(_ page: ConversationHistoryMode) -> some View {
+        let sections = ConversationDateSection.group(visibleConversations, locale: locale)
+        ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
+            Section {
+                ForEach(Array(section.conversations.enumerated()), id: \.element.id) { itemIndex, conversation in
+                    conversationListRow(
+                        conversation,
+                        page: page,
+                        sectionID: section.id,
+                        isFirst: itemIndex == 0,
+                        isLastInSection: itemIndex == section.conversations.count - 1
+                    )
+                }
+            } header: {
+                Text(section.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                    .textCase(nil)
+                    .padding(.top, sectionIndex == 0 ? 6 : 16)
+                    .padding(.bottom, 6)
+                    .padding(.leading, 4)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
             }
         }
     }
@@ -441,7 +466,10 @@ struct ConversationsView: View {
         }
     }
 
-    private func conversationButton(for conversation: ConversationSummary) -> some View {
+    private func conversationButton(
+        for conversation: ConversationSummary,
+        sectionID: String
+    ) -> some View {
         let resolvedAgent = agentsByID[conversation.agentId]
             ?? AgentSummary(id: conversation.agentId, name: nil, description: nil, language: nil, avatar: nil, isDefault: nil)
         let secondaryAgentName = ConversationRowPresentation.secondaryAgentName(
@@ -461,17 +489,14 @@ struct ConversationsView: View {
                 conversation: conversation,
                 agent: resolvedAgent,
                 secondaryAgentName: secondaryAgentName,
+                sectionID: sectionID,
                 unreadCount: rowUnreadCount,
                 hasActiveRun: rowActiveRun
             )
-            .frame(maxWidth: .infinity, minHeight: 64)
-            .contentShape(.hoverEffect, .rect(cornerRadius: mobileTheme.corner(16)))
-            .hoverEffect(.highlight, isEnabled: state.operatingConversationID == nil)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
         .disabled(state.operatingConversationID != nil)
         .contextMenu {
             if rowUnreadCount > 0, let onMarkRead {
@@ -502,69 +527,137 @@ struct ConversationsView: View {
         Button("删除", systemImage: "trash", role: .destructive) { deleteTarget = conversation }
     }
 
-    private func conversationListRow(_ conversation: ConversationSummary, page: ConversationHistoryMode) -> some View {
-        Group {
-            HStack(spacing: 0) {
-                if let group = state.childrenByConversationID[conversation.id], !group.items.isEmpty {
-                    Button {
-                        if !expandedConversations.insert(conversation.id).inserted {
-                            expandedConversations.remove(conversation.id)
-                        }
-                    } label: {
-                        Image(systemName: expandedConversations.contains(conversation.id) ? "chevron.down" : "chevron.right")
-                            .font(.callout.weight(.medium))
-                            .frame(width: 32, height: 44)
-                            .contentShape(.rect)
+    private func groupRowShape(isFirst: Bool, isLast: Bool) -> UnevenRoundedRectangle {
+        let radius = mobileTheme.corner(16)
+        return UnevenRoundedRectangle(
+            topLeadingRadius: isFirst ? radius : 0,
+            bottomLeadingRadius: isLast ? radius : 0,
+            bottomTrailingRadius: isLast ? radius : 0,
+            topTrailingRadius: isFirst ? radius : 0
+        )
+    }
+
+    private func conversationListRow(
+        _ conversation: ConversationSummary,
+        page: ConversationHistoryMode,
+        sectionID: String,
+        isFirst: Bool,
+        isLastInSection: Bool
+    ) -> some View {
+        let taskGroup = state.childrenByConversationID[conversation.id]
+        let hasTasks = taskGroup.map { !$0.items.isEmpty } ?? false
+        let isExpanded = hasTasks && expandedConversations.contains(conversation.id)
+        let rowIsLast = isLastInSection && !isExpanded
+        return Group {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    conversationButton(for: conversation, sectionID: sectionID)
+                    if hasTasks, let taskGroup {
+                        taskTogglePill(for: conversation.id, total: taskGroup.total, isExpanded: isExpanded)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(AppLocalization.string(expandedConversations.contains(conversation.id) ? "收起子对话" : "展开子对话", locale: locale))
-                    .accessibilityIdentifier("conversation-expand-\(conversation.id)")
                 }
-                conversationButton(for: conversation)
+                .padding(.horizontal, 16)
+                if !rowIsLast {
+                    Rectangle()
+                        .fill(mobileTheme.border.opacity(0.6))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 16)
+                }
             }
-            .padding(.horizontal, 16)
-            .background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(16)))
-            if expandedConversations.contains(conversation.id), let group = state.childrenByConversationID[conversation.id] {
-                ForEach(group.items) { child in
-                    if let onOpenTaskChat {
-                        Button {
-                            onOpenTaskChat(child.taskId)
-                        } label: {
-                            childTaskRowLabel(child)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("conversation-child-\(child.id)")
-                    } else {
-                        NavigationLink {
-                            TaskConversationView(configuration: configuration, taskID: child.taskId)
-                        } label: {
-                            childTaskRowLabel(child)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("conversation-child-\(child.id)")
-                    }
-                }
+            .background(mobileTheme.panel, in: groupRowShape(isFirst: isFirst, isLast: rowIsLast))
+            .contentShape(.hoverEffect, groupRowShape(isFirst: isFirst, isLast: rowIsLast))
+            .hoverEffect(.highlight, isEnabled: state.operatingConversationID == nil)
+
+            if isExpanded, let group = taskGroup {
+                expandedChildTaskRows(group.items, isLastInSection: isLastInSection)
             }
         }
-        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
         .onAppear {
             guard page == mode, conversation.id == visibleConversations.last?.id else { return }
             Task { await state.loadMore(using: GatewayClient(configuration: configuration)) }
         }
     }
 
-    private func childTaskRowLabel(_ child: SidebarTask) -> some View {
-        HStack(spacing: 10) {
-            Circle().stroke(.secondary, lineWidth: 1.2).frame(width: 10, height: 10)
-            Text(child.title).mobileTextStyle(.secondary).lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(AppLocalization.string(child.phase == "closed" ? "已完成" : child.runStatus == "running" ? "进行中" : "待处理", locale: locale))
-                .mobileTextStyle(.caption).foregroundStyle(.secondary)
+    private func taskTogglePill(for conversationID: String, total: Int, isExpanded: Bool) -> some View {
+        let isZh = locale.language.languageCode?.identifier.hasPrefix("zh") ?? false
+        return Button {
+            if !expandedConversations.insert(conversationID).inserted {
+                expandedConversations.remove(conversationID)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(verbatim: isZh ? "\(total) 任务" : "\(total) tasks")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(mobileTheme.secondary)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 6)
+            .frame(minHeight: 24)
+            .background(mobileTheme.grouped, in: Capsule())
+            .contentShape(.rect)
         }
-        .padding(.horizontal, 24).frame(minHeight: 52)
-        .background(mobileTheme.grouped, in: .rect(cornerRadius: mobileTheme.corner(16)))
-        .contentShape(.hoverEffect, .rect(cornerRadius: mobileTheme.corner(16)))
+        .buttonStyle(.plain)
+        .accessibilityLabel(AppLocalization.string(isExpanded ? "收起子对话" : "展开子对话", locale: locale))
+        .accessibilityIdentifier("conversation-expand-\(conversationID)")
+    }
+
+    @ViewBuilder
+    private func expandedChildTaskRows(_ items: [SidebarTask], isLastInSection: Bool) -> some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { childIndex, child in
+            let childIsLast = isLastInSection && childIndex == items.count - 1
+            if let onOpenTaskChat {
+                Button {
+                    onOpenTaskChat(child.taskId)
+                } label: {
+                    childTaskRowLabel(child, isLast: childIsLast)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("conversation-child-\(child.id)")
+            } else {
+                NavigationLink {
+                    TaskConversationView(configuration: configuration, taskID: child.taskId)
+                } label: {
+                    childTaskRowLabel(child, isLast: childIsLast)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("conversation-child-\(child.id)")
+            }
+        }
+    }
+
+    private func childTaskRowLabel(_ child: SidebarTask, isLast: Bool) -> some View {
+        let shape = groupRowShape(isFirst: false, isLast: isLast)
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Circle().fill(mobileTheme.action).frame(width: 6, height: 6)
+                Text(child.title)
+                    .font(.footnote)
+                    .foregroundStyle(mobileTheme.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(AppLocalization.string(child.phase == "closed" ? "已完成" : child.runStatus == "running" ? "进行中" : "待处理", locale: locale))
+                    .mobileTextStyle(.caption)
+                    .foregroundStyle(mobileTheme.tertiary)
+            }
+            .padding(.leading, 28)
+            .padding(.trailing, 16)
+            .frame(minHeight: 44)
+            if !isLast {
+                Rectangle()
+                    .fill(mobileTheme.border.opacity(0.6))
+                    .frame(height: 0.5)
+                    .padding(.leading, 28)
+                    .padding(.trailing, 16)
+            }
+        }
+        .background(mobileTheme.grouped, in: shape)
+        .contentShape(.hoverEffect, shape)
         .hoverEffect(.highlight)
     }
 }
@@ -690,6 +783,10 @@ struct ConversationDateSection: Identifiable {
 }
 
 enum ConversationRowPresentation {
+    private static let zhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+    private static let enWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    private static let enMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
     static func secondaryAgentName(
         agentID: String?,
         defaultAgentID: String?,
@@ -703,6 +800,54 @@ enum ConversationRowPresentation {
         guard normalizedAgent != normalizedDefault, normalizedAgent != "main" else { return nil }
         let label = agent?.localizedName(locale).trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return label.isEmpty ? nil : label
+    }
+
+    static func formatTimestamp(
+        _ date: Date,
+        now: Date = .now,
+        calendar: Calendar = .current,
+        locale: Locale = .current,
+        sectionID: String = ""
+    ) -> String {
+        let isZh = locale.language.languageCode?.identifier.hasPrefix("zh") ?? false
+        let startOfToday = calendar.startOfDay(for: now)
+        let startOfDate = calendar.startOfDay(for: date)
+        let hour = calendar.component(.hour, from: date)
+        let minute = calendar.component(.minute, from: date)
+        let clock = String(format: "%02d:%02d", hour, minute)
+
+        if startOfDate >= startOfToday {
+            let diffMinutes = Int(now.timeIntervalSince(date) / 60)
+            if diffMinutes < 1 {
+                return isZh ? "刚刚" : "Now"
+            }
+            if diffMinutes < 60 {
+                return isZh ? "\(diffMinutes)分钟前" : "\(diffMinutes)m"
+            }
+            return clock
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday), startOfDate == yesterday {
+            if sectionID != "pinned", sectionID != "search", !sectionID.isEmpty {
+                return clock
+            }
+            return isZh ? "昨天 \(clock)" : "Yesterday"
+        }
+        let weekday = calendar.component(.weekday, from: now) // 1 = Sun, 2 = Mon, ...
+        let daysSinceMonday = (weekday + 5) % 7
+        if let weekStart = calendar.date(byAdding: .day, value: -daysSinceMonday, to: startOfToday),
+           startOfDate >= weekStart
+        {
+            let index = max(0, min(6, calendar.component(.weekday, from: date) - 1))
+            return isZh ? zhWeekdays[index] : enWeekdays[index]
+        }
+        let nowYear = calendar.component(.year, from: now)
+        let year = calendar.component(.year, from: date)
+        let month = calendar.component(.month, from: date)
+        let day = calendar.component(.day, from: date)
+        if year == nowYear {
+            return isZh ? "\(month)/\(day)" : "\(enMonths[max(0, min(11, month - 1))]) \(day)"
+        }
+        return "\(year)/\(month)/\(day)"
     }
 }
 
@@ -733,6 +878,8 @@ private struct ConversationsCreateActions: View {
         .font(.subheadline.weight(.semibold))
         .padding(5)
         .background(mobileTheme.panel, in: .capsule)
+        .overlay(Capsule().strokeBorder(mobileTheme.border.opacity(0.7), lineWidth: 0.75))
+        .shadow(color: Color.black.opacity(0.10), radius: 14, x: 0, y: 6)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
@@ -743,70 +890,119 @@ private struct ConversationsCreateActions: View {
 
 private struct ConversationRow: View {
     @Environment(\.mobileTheme) private var mobileTheme
+    @Environment(\.locale) private var locale
     let configuration: GatewayConfiguration
     let conversation: ConversationSummary
     let agent: AgentSummary?
     let secondaryAgentName: String?
+    var sectionID = ""
     var unreadCount = 0
     var hasActiveRun = false
 
+    private var previewText: String {
+        conversation.lastMessagePreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private var isUntitledPlaceholder: Bool {
+        let raw = conversation.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return raw.isEmpty || raw == "新对话" || raw.caseInsensitiveCompare("New chat") == .orderedSame
+    }
+
+    private var hasSecondLine: Bool {
+        hasActiveRun || !previewText.isEmpty || secondaryAgentName != nil || conversation.status == "archived" || unreadCount > 0
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            ConfiguredAgentAvatar(
-                configuration: configuration,
-                agent: agent,
-                size: 36,
-                active: false,
-                resolveUnconfigured: false
-            )
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if conversation.status == "pinned" {
-                        Image(systemName: "pin.fill")
-                            .font(.caption)
-                            .foregroundStyle(mobileTheme.action)
-                            .accessibilityHidden(true)
-                    }
-                    Text(conversation.displayName)
-                        .font(unreadCount > 0 ? .body.weight(.semibold) : .body)
-                        .foregroundStyle(mobileTheme.foreground)
-                        .lineLimit(1)
-                }
-                if hasActiveRun {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(mobileTheme.action)
-                            .frame(width: 6, height: 6)
-                        Text("回复中…")
-                            .mobileTextStyle(.caption)
-                            .foregroundStyle(mobileTheme.action)
-                    }
-                } else if let secondaryAgentName {
-                    Text(verbatim: secondaryAgentName)
-                        .mobileTextStyle(.caption)
-                        .foregroundStyle(mobileTheme.secondary)
-                        .lineLimit(1)
-                }
+        HStack(spacing: 10) {
+            if secondaryAgentName != nil {
+                ConfiguredAgentAvatar(
+                    configuration: configuration,
+                    agent: agent,
+                    size: 28,
+                    active: false,
+                    resolveUnconfigured: false
+                )
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(conversation.updatedAtDate, style: .relative)
-                    .mobileTextStyle(.caption)
-                    .foregroundStyle(unreadCount > 0 ? mobileTheme.action : mobileTheme.secondary)
-                    .lineLimit(1)
-                if unreadCount > 0 {
-                    Text(verbatim: unreadCount > 99 ? "99+" : String(unreadCount))
-                        .font(.caption2.weight(.bold))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        if conversation.status == "pinned" {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(mobileTheme.action)
+                                .accessibilityHidden(true)
+                        }
+                        Text(conversation.displayName)
+                            .font(.system(size: 15.5, weight: unreadCount > 0 ? .semibold : .medium))
+                            .foregroundStyle((conversation.status == "archived" || isUntitledPlaceholder)
+                                ? mobileTheme.secondary : mobileTheme.foreground)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(verbatim: ConversationRowPresentation.formatTimestamp(
+                        conversation.updatedAtDate,
+                        locale: locale,
+                        sectionID: sectionID
+                    ))
+                        .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(mobileTheme.onAction)
-                        .padding(.horizontal, unreadCount > 9 ? 6 : 5)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(mobileTheme.action, in: Capsule())
-                        .accessibilityLabel("\(unreadCount) 条未读消息")
+                        .foregroundStyle(unreadCount > 0 ? mobileTheme.action : mobileTheme.tertiary)
+                        .lineLimit(1)
+                }
+                if hasSecondLine {
+                    HStack(spacing: 8) {
+                        if hasActiveRun {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(mobileTheme.action)
+                                    .frame(width: 6, height: 6)
+                                Text("回复中…")
+                                    .font(.footnote)
+                                    .foregroundStyle(mobileTheme.action)
+                                    .lineLimit(1)
+                            }
+                        } else {
+                            HStack(spacing: 5) {
+                                if let secondaryAgentName {
+                                    Text(verbatim: secondaryAgentName)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(mobileTheme.secondary)
+                                        .lineLimit(1)
+                                }
+                                if secondaryAgentName != nil, !previewText.isEmpty || conversation.status == "archived" {
+                                    Text(verbatim: "·")
+                                        .font(.caption)
+                                        .foregroundStyle(mobileTheme.tertiary)
+                                }
+                                if !previewText.isEmpty {
+                                    Text(verbatim: previewText)
+                                        .font(.footnote)
+                                        .foregroundStyle(mobileTheme.secondary)
+                                        .lineLimit(1)
+                                } else if conversation.status == "archived" {
+                                    Text("已归档")
+                                        .font(.caption)
+                                        .foregroundStyle(mobileTheme.tertiary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if unreadCount > 0 {
+                            Text(verbatim: unreadCount > 99 ? "99+" : String(unreadCount))
+                                .font(.caption2.weight(.bold))
+                                .monospacedDigit()
+                                .foregroundStyle(mobileTheme.onAction)
+                                .padding(.horizontal, unreadCount > 9 ? 6 : 5)
+                                .frame(minWidth: 18, minHeight: 18)
+                                .background(mobileTheme.action, in: Capsule())
+                                .accessibilityLabel("\(unreadCount) 条未读消息")
+                        }
+                    }
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityHint("打开对话")
