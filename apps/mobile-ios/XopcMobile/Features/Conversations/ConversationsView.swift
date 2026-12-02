@@ -593,7 +593,7 @@ struct ConversationsView: View {
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(mobileTheme.secondary)
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(mobileTheme.tertiary)
             }
             .padding(.leading, 8)
@@ -877,8 +877,6 @@ private struct ConversationsCreateActions: View {
         .font(.subheadline.weight(.semibold))
         .padding(5)
         .background(mobileTheme.panel, in: .capsule)
-        .overlay(Capsule().strokeBorder(mobileTheme.border.opacity(0.7), lineWidth: 0.75))
-        .shadow(color: Color.black.opacity(0.10), radius: 14, x: 0, y: 6)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
@@ -932,7 +930,7 @@ private struct ConversationRow: View {
                                 .accessibilityHidden(true)
                         }
                         Text(conversation.displayName)
-                            .font(.system(size: 15.5, weight: unreadCount > 0 ? .semibold : .medium))
+                            .font(.callout.weight(unreadCount > 0 ? .semibold : .medium))
                             .foregroundStyle((conversation.status == "archived" || isUntitledPlaceholder)
                                 ? mobileTheme.secondary : mobileTheme.foreground)
                             .lineLimit(1)
