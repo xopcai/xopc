@@ -607,7 +607,6 @@ struct ConversationsView: View {
         .accessibilityIdentifier("conversation-expand-\(conversationID)")
     }
 
-    @ViewBuilder
     private func expandedChildTaskRows(_ items: [SidebarTask], isLastInSection: Bool) -> some View {
         ForEach(Array(items.enumerated()), id: \.element.id) { childIndex, child in
             let childIsLast = isLastInSection && childIndex == items.count - 1
@@ -944,10 +943,10 @@ private struct ConversationRow: View {
                         locale: locale,
                         sectionID: sectionID
                     ))
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(unreadCount > 0 ? mobileTheme.action : mobileTheme.tertiary)
-                        .lineLimit(1)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(unreadCount > 0 ? mobileTheme.action : mobileTheme.tertiary)
+                    .lineLimit(1)
                 }
                 if hasSecondLine {
                     HStack(spacing: 8) {
