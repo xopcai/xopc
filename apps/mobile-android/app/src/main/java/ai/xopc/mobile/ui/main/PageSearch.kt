@@ -49,9 +49,12 @@ internal fun <T> Modifier.swipePageSelection(pages: List<T>, selected: T, enable
   val flickVelocity = with(LocalDensity.current) { 550.dp.toPx() }
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val index = pages.indexOf(selected)
-  horizontalSwipe(enabled = enabled && index >= 0,
-    allowLeft = if (rtl) index > 0 else index < pages.lastIndex,
-    allowRight = if (rtl) index < pages.lastIndex else index > 0,
+  val canSwipeLeft = if (rtl) index > 0 else index < pages.lastIndex
+  val canSwipeRight = if (rtl) index < pages.lastIndex else index > 0
+  claimSidebarRightSwipe(active = enabled && index >= 0 && canSwipeRight).horizontalSwipe(
+    enabled = enabled && index >= 0,
+    allowLeft = canSwipeLeft,
+    allowRight = canSwipeRight,
     onRelease = { distance, velocity ->
       if (abs(distance) >= distanceThreshold ||
         (abs(distance) >= flickDistance && abs(velocity) >= flickVelocity && distance * velocity > 0)) {

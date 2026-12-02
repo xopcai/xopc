@@ -149,6 +149,7 @@ extension SpaceContainerView {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container, edges: isPinnedTabRoot ? .bottom : [])
         } else {
             VStack(spacing: 12) {
                 Image(systemName: "square.stack.3d.up.slash")

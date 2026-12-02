@@ -46,6 +46,36 @@ struct MobilePageTitleMenu<Value: Hashable>: View {
     }
 }
 
+enum HorizontalSwipeDecision {
+    static func shouldBegin(
+        offset: CGPoint,
+        leftOnly: Bool,
+        rightOnly: Bool,
+        canScrollLeft: Bool,
+        canScrollRight: Bool
+    ) -> Bool {
+        abs(offset.x) > abs(offset.y) * 1.25
+            && (!leftOnly || offset.x < 0)
+            && (!rightOnly || offset.x > 0)
+            && !(offset.x > 0 ? canScrollLeft : canScrollRight)
+    }
+
+    static func horizontalScrollCanConsumeSwipe(
+        leftOnly: Bool,
+        rightOnly: Bool,
+        canScrollLeft: Bool,
+        canScrollRight: Bool
+    ) -> Bool {
+        if rightOnly {
+            return canScrollLeft
+        }
+        if leftOnly {
+            return canScrollRight
+        }
+        return canScrollLeft || canScrollRight
+    }
+}
+
 struct HorizontalSwipeCapture: UIViewRepresentable {
     var leftOnly = false
     var rightOnly = false
@@ -71,6 +101,7 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
 
     func updateUIView(_ uiView: SwipeRegion, context: Context) {
         context.coordinator.capture = self
+        context.coordinator.syncConfiguration()
         context.coordinator.attach(to: uiView)
     }
 
@@ -89,6 +120,9 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private static let prioritizedPanName = "xopc.horizontalSwipe.prioritized"
+        private static let sidebarPanName = "xopc.horizontalSwipe.sidebar"
+
         var capture: HorizontalSwipeCapture
         private weak var region: UIView?
         private let pan = UIPanGestureRecognizer()
@@ -102,6 +136,11 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
             pan.maximumNumberOfTouches = 1
             pan.cancelsTouchesInView = true
             pan.addTarget(self, action: #selector(onPan))
+            syncConfiguration()
+        }
+
+        func syncConfiguration() {
+            pan.name = capture.prioritizeSelection ? Self.prioritizedPanName : Self.sidebarPanName
         }
 
         func attach(to region: UIView?) {
@@ -119,6 +158,10 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
             guard !capture.reserveBackEdge || touchX >= 24,
                   !capture.reserveTrailingEdge || touchX <= window.bounds.width - 24
             else { return false }
+
+            if isExcludedInteractiveControl(touch.view, stoppingAt: window) {
+                return false
+            }
 
             canScrollLeft = false
             canScrollRight = false
@@ -148,24 +191,50 @@ struct HorizontalSwipeCapture: UIViewRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_: UIGestureRecognizer) -> Bool {
-            let offset = pan.translation(in: nil)
-            return abs(offset.x) > abs(offset.y) * 1.25
-                && (!capture.leftOnly || offset.x < 0)
-                && (!capture.rightOnly || offset.x > 0)
-                && !(offset.x > 0 ? canScrollLeft : canScrollRight)
+            HorizontalSwipeDecision.shouldBegin(
+                offset: pan.translation(in: nil),
+                leftOnly: capture.leftOnly,
+                rightOnly: capture.rightOnly,
+                canScrollLeft: canScrollLeft,
+                canScrollRight: canScrollRight
+            )
         }
 
         func gestureRecognizer(_: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool
+                               shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer) -> Bool
         {
-            guard !capture.prioritizeSelection, let scroll = other.view as? UIScrollView else { return false }
-            return !capturesHorizontalScrollPan(other, in: scroll)
+            false
+        }
+
+        func gestureRecognizer(_: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+            !capture.prioritizeSelection && other.name == Self.prioritizedPanName
         }
 
         func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             guard let scroll = other.view as? UIScrollView else { return false }
-            return capturesHorizontalScrollPan(other, in: scroll)
-                || (capture.prioritizeSelection && other === scroll.panGestureRecognizer)
+            if other === scroll.panGestureRecognizer {
+                if capturesHorizontalScrollPan(other, in: scroll) {
+                    return !HorizontalSwipeDecision.horizontalScrollCanConsumeSwipe(
+                        leftOnly: capture.leftOnly,
+                        rightOnly: capture.rightOnly,
+                        canScrollLeft: canScrollLeft,
+                        canScrollRight: canScrollRight
+                    )
+                }
+                return true
+            }
+            return other is UIPanGestureRecognizer
+        }
+
+        private func isExcludedInteractiveControl(_ startView: UIView?, stoppingAt window: UIWindow) -> Bool {
+            var target = startView
+            while let view = target, view !== window {
+                if view is UISlider || view is UISwitch {
+                    return true
+                }
+                target = view.superview
+            }
+            return false
         }
 
         private func capturesHorizontalScrollPan(_ recognizer: UIGestureRecognizer, in scroll: UIScrollView) -> Bool {

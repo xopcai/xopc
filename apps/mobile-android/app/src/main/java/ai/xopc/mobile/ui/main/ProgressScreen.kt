@@ -509,19 +509,20 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
   LaunchedEffect(page, state.automations.rerunNavigationId) {
     if (page == "automation-run") state.automations.rerunNavigationId?.let(::openRun)
   }
+  val workbenchBottomPadding = if (isWorkbenchRoot) bottomChromeInset + 20.dp else 20.dp
   @Composable
   fun WorkPageContent(target: String) {
     when (target) {
-      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target)
+      "projects" -> ProgressProjects(state, onLoadProjects, ::openProject, projectSearchOpen, page == target, workbenchBottomPadding)
       "tasks" -> ProgressTaskList(state, taskFilter, { taskFilter = it }, onRefreshTasks,
         onLoadMore, onSearchChange, onSubmitSearch, taskSearchOpen, page == target,
-        onCreateTaskWithChat) { task -> onOpenTaskChat(task.id) }
+        onCreateTaskWithChat, workbenchBottomPadding) { task -> onOpenTaskChat(task.id) }
       "overview" -> ProgressOverview(state, onRefreshHome, onOpenChat, ::openAutomationsFromOverview,
         ::openAutomation, onOpenTaskChat,
         { action ->
           val taskId = action.reviewTaskId
           if (taskId != null) onOpenTaskChat(taskId) else pendingHomeAction = action
-        }, ::openRun, onOpenLibrary)
+        }, ::openRun, onOpenLibrary, workbenchBottomPadding)
     }
   }
   val motionAllowed = rememberMotionAllowed()
@@ -587,8 +588,7 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
     },
   ) { headerTopPadding ->
     Column(modifier = Modifier.fillMaxSize()
-      .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX,
-        bottom = if (isWorkbenchRoot) bottomChromeInset else 0.dp)) {
+      .padding(start = XopcDesignTokens.PagePaddingX, end = XopcDesignTokens.PagePaddingX)) {
     if (state.createTaskChatError && page == "tasks") Text(
       stringResource(R.string.progress_create_chat_error), color = MaterialTheme.colorScheme.error,
       modifier = Modifier.padding(top = headerTopPadding).testTag("progress-create-task-error"))
@@ -795,7 +795,8 @@ internal fun ProgressScreen(state: ProgressUiState, insets: PaddingValues,
 
 @Composable
 private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
-  onOpenProject: (String) -> Unit, searchOpen: Boolean, active: Boolean) {
+  onOpenProject: (String) -> Unit, searchOpen: Boolean, active: Boolean,
+  bottomContentPadding: Dp = 20.dp) {
   var search by rememberSaveable(state.gatewayId, searchOpen) { mutableStateOf("") }
   var filter by rememberSaveable(state.gatewayId) { mutableStateOf("all") }
   val query = search.trim()
@@ -837,7 +838,11 @@ private fun ProgressProjects(state: ProgressUiState, onRefresh: () -> Unit,
         SegmentOption("archived", stringResource(R.string.progress_project_filter_archived), "progress-project-filter-archived", count = matching.count { it.status == "archived" }),
       ), filter, { filter = it }, swipeToSelect = true,
     )
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      contentPadding = PaddingValues(bottom = bottomContentPadding),
+    ) {
       if (state.projectsLoading && state.projects.isEmpty()) item {
         XopcListSkeleton(modifier = Modifier.testTag("progress-projects-loading"), rows = 4)
       }
@@ -1033,6 +1038,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
   onRefresh: () -> Unit,
   onLoadMore: () -> Unit, onSearchChange: (String) -> Unit, onSubmitSearch: () -> Unit,
   searchOpen: Boolean, active: Boolean, onCreateTaskWithChat: () -> Unit,
+  bottomContentPadding: Dp = 20.dp,
   onOpenTask: (ProgressTask) -> Unit) {
   val shown = remember(state.tasks, filter) { state.tasks.filter { task -> when (filter) {
     "open" -> task.phase != "closed"
@@ -1066,7 +1072,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
       ), filter, onFilterChange, modifier = Modifier.testTag("progress-task-filter-strip"), swipeToSelect = true,
     )
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp),
-    contentPadding = PaddingValues(bottom = 20.dp)) {
+    contentPadding = PaddingValues(bottom = bottomContentPadding)) {
     item {
       Row(
         modifier = Modifier.fillMaxWidth(),

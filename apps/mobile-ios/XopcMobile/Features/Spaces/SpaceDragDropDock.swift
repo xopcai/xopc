@@ -25,6 +25,7 @@ struct SpaceDragDropDock: View {
 
     let draggedSpace: SpaceSummary
     let visibleTabs: [MobileTab]
+    var spaces: [SpaceSummary] = []
     let spaceLabels: [String: String]
     let layout: SpacesLayout
     let installedExtensionIDs: Set<String>
@@ -188,11 +189,13 @@ struct SpaceDragDropDock: View {
             Text(verbatim: title)
                 .font(.system(size: 10, weight: isHovered ? .bold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 80)
         }
         .foregroundStyle(tab == .ada ? mobileTheme.tertiary : (highlight ? mobileTheme.action : mobileTheme.foreground))
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .padding(.horizontal, 3)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 48)
+        .padding(.horizontal, 6)
         .background(Capsule().fill(highlight ? mobileTheme.accentSoft : (isHovered ? mobileTheme.grouped : Color.clear)))
         .overlay(Capsule().stroke(highlight ? mobileTheme.action : Color.clear, lineWidth: 1.5))
         .scaleEffect(highlight ? 1.08 : 1.0)
@@ -235,17 +238,21 @@ struct SpaceDragDropDock: View {
             Image(systemName: "doc.on.doc")
                 .font(.caption.weight(.semibold))
         case let .pinnedSpace(spaceID):
-            let badge = BottomTabLayoutEditor.badgeColors(for: spaceID, theme: mobileTheme)
-            let name = spaceLabels[spaceID] ?? spaceID
-            RoundedRectangle(cornerRadius: 6)
-                .fill(badge.fill)
-                .frame(width: 20, height: 20)
-                .overlay(
-                    Text(String((name.isEmpty ? "A" : name).prefix(1)))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(badge.foreground)
-                )
+            let space = space(for: spaceID)
+            let name = tabLabel(for: .pinnedSpace(spaceID))
+            SpaceAppIconView(
+                iconUrl: space?.iconUrl,
+                icon: space?.icon,
+                title: name,
+                seed: spaceID,
+                size: 20,
+                cornerRadius: 6
+            )
         }
+    }
+
+    private func space(for spaceID: String) -> SpaceSummary? {
+        spaces.first { $0.extensionId == spaceID || $0.id == spaceID }
     }
 
     private func tabLabel(for tab: MobileTab) -> String {
@@ -255,7 +262,8 @@ struct SpaceDragDropDock: View {
         case .workbench: nativeLabel(.workbench)
         case .notes: nativeLabel(.notes)
         case .library: nativeLabel(.library)
-        case let .pinnedSpace(spaceID): spaceLabels[spaceID] ?? spaceID
+        case let .pinnedSpace(spaceID):
+            BottomTabLayoutEditor.tabDisplayLabel(space(for: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }
     }
 
@@ -274,20 +282,22 @@ struct SpaceDragPreviewPill: View {
     let space: SpaceSummary
 
     var body: some View {
-        let badge = BottomTabLayoutEditor.badgeColors(for: space.extensionId, theme: mobileTheme)
+        let displayName = BottomTabLayoutEditor.tabDisplayLabel(space.name, fallback: space.extensionId)
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(badge.fill)
-                .frame(width: 28, height: 28)
-                .overlay(
-                    Text(String((space.name.isEmpty ? "A" : space.name).prefix(1)))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(badge.foreground)
-                )
-            Text(space.name)
+            SpaceAppIconView(
+                iconUrl: space.iconUrl,
+                icon: space.icon,
+                title: displayName,
+                seed: space.extensionId,
+                size: 28,
+                cornerRadius: 8
+            )
+            Text(displayName)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(mobileTheme.foreground)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 180, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

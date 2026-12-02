@@ -1103,6 +1103,7 @@ internal fun SpacesHubScreen(
         onSlotPositioned = { tab, rect -> slotRects[tab] = rect },
         onUnpinZonePositioned = { rect -> unpinZoneRect = rect },
         modifier = Modifier.align(Alignment.BottomCenter),
+        spaces = spaces,
       )
 
       val localX = (dragWindowOffset.x - rootWindowOrigin.x).roundToInt() - 120

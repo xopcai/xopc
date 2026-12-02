@@ -13,6 +13,7 @@ import {
   markChatRunFailed,
   markChatRunRunning,
   markChatRunWaiting,
+  useChatRunPresenceStore,
 } from '@/features/chat/session/chat-run-presence-store';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { apiFetch } from '@/lib/fetch';
@@ -183,12 +184,30 @@ export function startChatRunStateBridge(): () => void {
     terminalRuns.set(runKey(run), Date.now());
     recordInactive(run, false);
   };
+  const onUnreadUpdated = (event: Event) => {
+    const detail = (event as CustomEvent<{
+      conversationId?: string;
+      domain?: string;
+      unreadCount?: number;
+      reason?: string;
+    }>).detail;
+    if (!detail || detail.domain !== 'conversations') return;
+    const cid = typeof detail.conversationId === 'string' ? detail.conversationId.trim() : '';
+    if (!cid && detail.reason === 'marked_read') {
+      useChatRunPresenceStore.getState().markAllViewed();
+      return;
+    }
+    if (cid && detail.unreadCount === 0) {
+      useChatRunPresenceStore.getState().markViewed(cid);
+    }
+  };
   const onConnected = () => void reconcile();
 
   window.addEventListener('session-input-interrupt', onInterrupted);
   window.addEventListener('run-started', onStarted);
   window.addEventListener('run-completed', onCompleted);
   window.addEventListener('agent-run-ended', onCompleted);
+  window.addEventListener('session-unread-updated', onUnreadUpdated);
   window.addEventListener('gateway-realtime-connected', onConnected);
   void reconcile();
 
@@ -199,6 +218,7 @@ export function startChatRunStateBridge(): () => void {
     window.removeEventListener('run-started', onStarted);
     window.removeEventListener('run-completed', onCompleted);
     window.removeEventListener('agent-run-ended', onCompleted);
+    window.removeEventListener('session-unread-updated', onUnreadUpdated);
     window.removeEventListener('gateway-realtime-connected', onConnected);
   };
 }

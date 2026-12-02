@@ -1,6 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.SpaceSummary
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.theme.LocalChatColors
 import android.graphics.Bitmap
@@ -8,7 +9,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +32,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -44,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -75,6 +80,7 @@ internal fun FloatingTabBar(
   workbenchAttention: Int,
   notesPendingRecording: Boolean,
   tabs: List<MobileTab> = MobileTab.coreTabs,
+  spaces: List<SpaceSummary> = emptyList(),
   spaceLabels: Map<String, String> = emptyMap(),
   onLongPressTab: ((MobileTab) -> Unit)? = null,
   modifier: Modifier = Modifier,
@@ -83,6 +89,7 @@ internal fun FloatingTabBar(
   val chatColors = LocalChatColors.current
   val attentionColors = LocalAttentionColors.current
   val haptics = LocalHapticFeedback.current
+  val spacesById = remember(spaces) { spaces.associateBy { it.extensionId } }
   val barLabel = stringResource(R.string.tab_bar_description)
   val adaLabel = personalName?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.tab_ada_fallback)
   val conversationsLabel = stringResource(R.string.tab_conversations)
@@ -97,7 +104,32 @@ internal fun FloatingTabBar(
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .background(scheme.background)
+      .drawBehind {
+        val shieldTopY = (FLOATING_TAB_BAR_TOP_PADDING + FLOATING_TAB_BAR_HEIGHT / 2)
+          .toPx()
+          .coerceIn(0f, size.height)
+        if (shieldTopY > 0f) {
+          drawRect(
+            brush = Brush.verticalGradient(
+              0f to scheme.background.copy(alpha = 0f),
+              0.35f to scheme.background.copy(alpha = 0.24f),
+              0.72f to scheme.background.copy(alpha = 0.76f),
+              1f to scheme.background,
+              startY = 0f,
+              endY = shieldTopY,
+            ),
+            topLeft = Offset.Zero,
+            size = Size(size.width, shieldTopY),
+          )
+        }
+        if (size.height > shieldTopY) {
+          drawRect(
+            color = scheme.background,
+            topLeft = Offset(0f, shieldTopY),
+            size = Size(size.width, size.height - shieldTopY),
+          )
+        }
+      }
       .navigationBarsPadding()
       .padding(horizontal = 12.dp)
       .padding(top = FLOATING_TAB_BAR_TOP_PADDING, bottom = FLOATING_TAB_BAR_BOTTOM_MARGIN),
@@ -299,8 +331,11 @@ internal fun FloatingTabBar(
             }
 
             is MobileTab.PinnedSpace -> {
-              val spaceTitle = spaceLabels[tab.spaceId] ?: tab.spaceId
-              val (badgeBg, badgeFg) = BottomTabLayoutEditor.spaceBadgeColors(tab.spaceId, scheme)
+              val space = spacesById[tab.spaceId] ?: spaces.firstOrNull { it.id == tab.spaceId }
+              val spaceTitle = BottomTabLayoutEditor.tabDisplayLabel(
+                space?.name ?: spaceLabels[tab.spaceId],
+                fallback = tab.spaceId,
+              )
               FloatingTabSlot(
                 label = spaceTitle,
                 isSelected = selectedTab == tab,
@@ -325,21 +360,15 @@ internal fun FloatingTabBar(
                   }
                 },
                 modifier = Modifier.weight(1f),
-              ) { selected ->
-                Box(
-                  modifier = Modifier
-                    .size(19.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) scheme.primary else badgeBg),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text(
-                    text = spaceTitle.take(1).ifBlank { "A" },
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) scheme.onPrimary else badgeFg,
-                  )
-                }
+              ) { _ ->
+                SpaceAppIcon(
+                  iconUrl = space?.iconUrl,
+                  icon = space?.icon,
+                  label = spaceTitle,
+                  seed = tab.spaceId,
+                  size = 20.dp,
+                  cornerRadius = 6.dp,
+                )
               }
             }
           }
@@ -398,7 +427,9 @@ private fun FloatingTabSlot(
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(1.dp),
-      modifier = Modifier.padding(horizontal = 2.dp, vertical = 3.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
       Box(contentAlignment = Alignment.TopEnd) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
@@ -438,9 +469,13 @@ private fun FloatingTabSlot(
         fontSize = 10.sp,
         lineHeight = 12.sp,
         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+        textAlign = TextAlign.Center,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 80.dp),
       )
     }
   }

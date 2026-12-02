@@ -351,6 +351,7 @@ data class ConnectionUiState(
   val conversations: List<ConversationSummary> = emptyList(),
   val conversationUnreadTotal: Int = 0,
   val conversationUnreadById: Map<String, ConversationUnreadItem> = emptyMap(),
+  val conversationUnreadSummaryLoaded: Boolean = false,
   val conversationsActiveRunCount: Int = 0,
   val spacesSyncRevision: Int = 0,
   val adaActiveRun: Boolean = false,
@@ -886,9 +887,10 @@ class GatewayViewModel internal constructor(application: Application, private va
     val resolvedSeq = lastSeq ?: existing?.lastSeq ?: 0L
     val prevMap = mutableState.value.conversationUnreadById
     val prevTotal = mutableState.value.conversationUnreadTotal
+    val prevLoaded = mutableState.value.conversationUnreadSummaryLoaded
     if (existing != null && existing.unreadCount > 0 && resolvedSeq >= existing.lastSeq) {
       val nextMap = prevMap.toMutableMap().apply {
-        if (existing.hasActiveRun) put(conversationId, existing.copy(unreadCount = 0))
+        if (existing.hasActiveRun || !prevLoaded) put(conversationId, existing.copy(unreadCount = 0))
         else remove(conversationId)
       }
       mutableState.update {
@@ -909,7 +911,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             val currentItem = state.conversationUnreadById[conversationId]
             val activeRun = currentItem?.hasActiveRun == true
             val nextMap = state.conversationUnreadById.toMutableMap()
-            if (result.unreadCount > 0 || activeRun) {
+            if (result.unreadCount > 0 || activeRun || !state.conversationUnreadSummaryLoaded) {
               nextMap[conversationId] = ConversationUnreadItem(
                 conversationId = result.conversationId,
                 transcriptId = result.transcriptId,
@@ -941,11 +943,13 @@ class GatewayViewModel internal constructor(application: Application, private va
     val gatewayId = profile.gatewayId
     val prevMap = mutableState.value.conversationUnreadById
     val prevTotal = mutableState.value.conversationUnreadTotal
+    val prevLoaded = mutableState.value.conversationUnreadSummaryLoaded
     val optimisticMap = prevMap.mapNotNull { (k, v) -> if (v.hasActiveRun) k to v.copy(unreadCount = 0) else null }.toMap()
     mutableState.update {
       it.copy(
         conversationUnreadById = optimisticMap,
         conversationUnreadTotal = 0,
+        conversationUnreadSummaryLoaded = true,
       )
     }
     viewModelScope.launch {
@@ -957,7 +961,13 @@ class GatewayViewModel internal constructor(application: Application, private va
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile == profile) {
-          mutableState.update { it.copy(conversationUnreadById = prevMap, conversationUnreadTotal = prevTotal) }
+          mutableState.update {
+            it.copy(
+              conversationUnreadById = prevMap,
+              conversationUnreadTotal = prevTotal,
+              conversationUnreadSummaryLoaded = prevLoaded,
+            )
+          }
         }
       }
     }
@@ -970,6 +980,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         adaActiveRun = summary.ada?.hasActiveRun ?: false,
         conversationUnreadTotal = summary.totalUnreadCount,
         conversationUnreadById = summary.byConversation,
+        conversationUnreadSummaryLoaded = true,
         conversationsActiveRunCount = summary.activeRunCount,
       )
     }
@@ -1016,7 +1027,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           val nextMap = state.conversationUnreadById.toMutableMap()
           val existing = nextMap[cid] ?: ConversationUnreadItem(cid, "", 0L, 0, active)
           val updated = existing.copy(hasActiveRun = active)
-          if (updated.unreadCount > 0 || updated.hasActiveRun) nextMap[cid] = updated else nextMap.remove(cid)
+          if (updated.unreadCount > 0 || updated.hasActiveRun || !state.conversationUnreadSummaryLoaded) nextMap[cid] = updated else nextMap.remove(cid)
           state.copy(
             conversationUnreadById = nextMap,
             conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
@@ -1052,6 +1063,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           state.copy(
             conversationUnreadById = nextMap,
             conversationUnreadTotal = 0,
+            conversationUnreadSummaryLoaded = true,
             conversationsActiveRunCount = nextMap.values.count { it.hasActiveRun },
           )
         }
@@ -1062,7 +1074,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         val activeRun = nextMap[cid]?.hasActiveRun == true
         if (reason == "deleted" || reason == "archived") {
           nextMap.remove(cid)
-        } else if (unreadCount > 0 || activeRun) {
+        } else if (unreadCount > 0 || activeRun || !state.conversationUnreadSummaryLoaded) {
           nextMap[cid] = ConversationUnreadItem(cid, transcriptId, lastSeq, unreadCount, activeRun)
         } else {
           nextMap.remove(cid)
