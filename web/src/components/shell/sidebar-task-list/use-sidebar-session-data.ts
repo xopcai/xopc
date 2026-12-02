@@ -19,7 +19,6 @@ import {
   OLDER_SESSION_PREVIEW_LIMIT,
   orderSidebarItems,
   PAGE_SIZE,
-  type PaginatedSessionView,
   PROJECT_LIMIT,
   PROJECT_PREVIEW_LIMIT,
   type ProjectSidebarGroup,
@@ -61,7 +60,7 @@ export function useSidebarSessionData({
   const reorderBusyRef = useRef(new Set<string>());
 
   const fetchSidebarPage = useCallback(async <T,>(
-    targetView: PaginatedSessionView,
+    targetView: SessionView,
     pageIndex: number,
     fetchPage: () => Promise<T>,
   ): Promise<T> => {
@@ -246,12 +245,12 @@ export function useSidebarSessionData({
   const hasMorePages = lastPage?.projects.hasMore ?? false;
   const loadingFirst = Boolean(token && !data && isValidating);
 
-  const setViewPageCount = useCallback((targetView: PaginatedSessionView, pageCount: number) => {
+  const setViewPageCount = useCallback((targetView: SessionView, pageCount: number) => {
     pageWindows.current[targetView].size = pageCount;
     void (targetView === 'recent' ? setRecentSize : setSize)(pageCount);
   }, [setRecentSize, setSize]);
 
-  const resetPaginatedWindowOnLeave = useCallback((leavingView: PaginatedSessionView) => {
+  const resetPaginatedWindowOnLeave = useCallback((leavingView: SessionView) => {
     pageWindows.current[leavingView] = { size: 1 };
     setViewPageCount(leavingView, 1);
     const pageKey = leavingView === 'recent' ? 'sidebar-recent-sessions' : 'sidebar-chat-list';
