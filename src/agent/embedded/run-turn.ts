@@ -1051,7 +1051,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
 
     const executedToolCallIds = new Set<string>();
     const retryRecoveryOptions = {
-      maxContinues: 3,
       allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
       allowAcknowledgedFailedTools: true,
       allowSupersededAbortedTurns: true,
