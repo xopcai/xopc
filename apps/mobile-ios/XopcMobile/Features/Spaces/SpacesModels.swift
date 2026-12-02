@@ -125,6 +125,7 @@ struct SpaceSummary: Codable, Hashable, Sendable, Identifiable {
     let enabled: Bool
     let updatedAt: Int64
     var icon: String?
+    var iconUrl: String?
     var accentPreset: String?
     var seedRecordCount: Int?
     var suggestedRefinements: [String]?

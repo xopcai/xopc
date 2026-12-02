@@ -118,8 +118,14 @@ internal fun ChatSidebar(
   onNew: () -> Unit,
   onSettings: () -> Unit,
   spaces: List<SpaceSummary> = emptyList(),
+  pinnedSpaceIds: Set<String> = emptySet(),
   activeScheduledSpaceIds: Set<String> = emptySet(),
   relocatedCoreTabs: List<ReplaceableMobileTab> = emptyList(),
+  selectedTab: MobileTab = MobileTab.Ada,
+  conversationsUnread: Int = 0,
+  conversationsActive: Boolean = false,
+  workbenchAttention: Int = 0,
+  notesPendingRecording: Boolean = false,
   onOpenRelocatedTab: (ReplaceableMobileTab) -> Unit = {},
   onOpenSpace: (SpaceSummary) -> Unit = {},
   onOpenSpacesHub: () -> Unit = {},
@@ -262,7 +268,14 @@ internal fun ChatSidebar(
           )
         }
 
-        if (relocatedCoreTabs.isNotEmpty()) {
+        val canonicalRelocated = listOf(
+          ReplaceableMobileTab.Conversations,
+          ReplaceableMobileTab.Workbench,
+          ReplaceableMobileTab.Notes,
+          ReplaceableMobileTab.Library,
+        ).filter { it in relocatedCoreTabs }
+
+        if (canonicalRelocated.isNotEmpty()) {
           item("section-relocated") {
             Row(
               modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
@@ -289,7 +302,7 @@ internal fun ChatSidebar(
               }
             }
           }
-          relocatedCoreTabs.forEach { relocated ->
+          canonicalRelocated.forEach { relocated ->
             item("relocated-${relocated.wireKey}") {
               val (labelRes, iconRes) = when (relocated) {
                 ReplaceableMobileTab.Conversations -> R.string.tab_conversations to R.drawable.tab_conversations
@@ -297,29 +310,101 @@ internal fun ChatSidebar(
                 ReplaceableMobileTab.Notes -> R.string.tab_notes to R.drawable.tab_notes
                 ReplaceableMobileTab.Library -> R.string.library_title to R.drawable.action_folder
               }
-              SidebarRow(
-                label = labelRes,
-                icon = iconRes,
-                tag = "chat-sidebar-relocated-${relocated.wireKey}",
-                onClick = { onOpenRelocatedTab(relocated) },
-              )
+              val isSelected = selectedTab == relocated.toMobileTab()
+              val badgeCount = when (relocated) {
+                ReplaceableMobileTab.Conversations -> conversationsUnread
+                ReplaceableMobileTab.Workbench -> workbenchAttention
+                else -> 0
+              }
+              val isAttentionBadge = relocated == ReplaceableMobileTab.Workbench
+              val showActiveDot = when (relocated) {
+                ReplaceableMobileTab.Conversations -> conversationsActive && badgeCount == 0
+                ReplaceableMobileTab.Notes -> notesPendingRecording
+                else -> false
+              }
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 44.dp)
+                  .clip(MaterialTheme.shapes.medium)
+                  .background(if (isSelected) scheme.primaryContainer else Color.Transparent)
+                  .clickable { onOpenRelocatedTab(relocated) }
+                  .padding(horizontal = 12.dp, vertical = 10.dp)
+                  .testTag("chat-sidebar-relocated-${relocated.wireKey}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Icon(
+                  painterResource(iconRes),
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                  tint = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                )
+                Text(
+                  stringResource(labelRes),
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                  color = if (isSelected) scheme.primary else scheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                if (badgeCount > 0) {
+                  Box(
+                    modifier = Modifier
+                      .clip(CircleShape)
+                      .background(if (isAttentionBadge) scheme.errorContainer else scheme.primary)
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (isAttentionBadge) scheme.error else scheme.onPrimary,
+                    )
+                  }
+                } else if (showActiveDot) {
+                  Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
+                }
+              }
             }
           }
         }
 
         item("section-spaces") {
-          Text(
-            "我的应用",
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp),
-          )
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              "我的应用",
+              style = MaterialTheme.typography.labelMedium,
+              color = scheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f),
+            )
+            if (canonicalRelocated.isEmpty() && onManageBottomTabs != null) {
+              Text(
+                "编辑底栏",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = scheme.primary,
+                modifier = Modifier
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(onClick = onManageBottomTabs)
+                  .padding(horizontal = 6.dp, vertical = 2.dp)
+                  .testTag("chat-sidebar-manage-bottom-tabs"),
+              )
+            }
+          }
         }
         val sortedSpaces = spaces.sortedWith(
-          compareByDescending<SpaceSummary> { it.extensionId in activeScheduledSpaceIds }.thenByDescending { it.updatedAt },
-        ).take(5)
+          compareByDescending<SpaceSummary> { it.enabled && it.installationState == "installed" && it.extensionId !in pinnedSpaceIds }
+            .thenByDescending { it.extensionId in activeScheduledSpaceIds }
+            .thenByDescending { it.updatedAt },
+        )
         sortedSpaces.forEach { space ->
           item("space-${space.extensionId}") {
+            val isPinned = space.extensionId in pinnedSpaceIds
             Row(
               modifier = Modifier
                 .fillMaxWidth()
@@ -331,9 +416,26 @@ internal fun ChatSidebar(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              Icon(painterResource(R.drawable.action_capabilities), null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+              SpaceAppIcon(
+                iconUrl = space.iconUrl,
+                icon = space.icon,
+                label = space.name.ifBlank { space.extensionId },
+                seed = space.extensionId.ifBlank { space.id },
+                size = 24.dp,
+                cornerRadius = 6.dp,
+              )
               Text(space.name, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-              if (space.extensionId in activeScheduledSpaceIds) {
+              if (isPinned) {
+                Text(
+                  "底栏",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = scheme.primary,
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(scheme.primaryContainer)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              } else if (space.extensionId in activeScheduledSpaceIds) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
               }
             }

@@ -67,6 +67,8 @@ data class SpaceSummary(
   val installationState: String,
   val enabled: Boolean,
   val updatedAt: Long,
+  val icon: String? = null,
+  val iconUrl: String? = null,
 )
 
 data class StoreAppItem(

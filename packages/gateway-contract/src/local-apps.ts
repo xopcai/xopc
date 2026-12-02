@@ -83,6 +83,7 @@ export const LocalAppRecordSchema = z.strictObject({
   storeSourceHash: LocalAppSourceHashSchema.optional(),
   customized: z.boolean().optional(),
   icon: z.string().trim().min(1).max(16).optional(),
+  iconUrl: z.string().optional(),
   accentPreset: z.enum(['default', 'emerald', 'clay', 'slate']).optional(),
   seedRecordCount: z.number().int().nonnegative().optional(),
   suggestedRefinements: z.array(z.string().trim().min(1).max(40)).max(6).optional(),

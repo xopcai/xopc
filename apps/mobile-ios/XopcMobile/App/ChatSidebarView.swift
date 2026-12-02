@@ -6,8 +6,14 @@ struct ChatSidebarView: View {
     let onNavigate: (HomeDestination) -> Void
     let onNew: () -> Void
     var spaces: [SpaceSummary] = []
+    var pinnedSpaceIDs: Set<String> = []
     var activeScheduledSpaceIDs: Set<String> = []
     var relocatedCoreTabs: [ReplaceableMobileTab] = []
+    var selectedTab: MobileTab = .ada
+    var conversationsUnread: Int = 0
+    var conversationsWorking: Bool = false
+    var pendingAttention: Int = 0
+    var hasPendingRecording: Bool = false
     var onOpenSpace: ((SpaceSummary) -> Void)?
     var onManageBottomTabs: (() -> Void)?
 
@@ -28,7 +34,7 @@ struct ChatSidebarView: View {
                         .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(20)))
                         .accessibilityIdentifier("chat-sidebar-search")
 
-                    if !relocatedCoreTabs.isEmpty {
+                    if !canonicalRelocatedCoreTabs.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text("快捷入口")
@@ -50,48 +56,77 @@ struct ChatSidebarView: View {
                             .padding(.bottom, 4)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                ForEach(relocatedCoreTabs, id: \.self) { relocated in
-                                    row(relocatedLabel(for: relocated), symbol: relocatedSymbol(for: relocated)) {
-                                        onNavigate(relocated.destination)
-                                    }
-                                    .accessibilityIdentifier("chat-sidebar-relocated-\(relocated.rawValue)")
+                                ForEach(canonicalRelocatedCoreTabs, id: \.self) { relocated in
+                                    relocatedRow(for: relocated)
                                 }
                             }
                         }
                     }
 
-                    sidebarSection("我的应用") {
-                        ForEach(sortedSpaces.prefix(5)) { space in
-                            Button {
-                                if let onOpenSpace {
-                                    onOpenSpace(space)
-                                } else {
-                                    onNavigate(.spaceDetail(space.extensionId))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text("我的应用")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(mobileTheme.secondary)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            if canonicalRelocatedCoreTabs.isEmpty, let onManageBottomTabs {
+                                Button("编辑底栏") {
+                                    onManageBottomTabs()
                                 }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "square.stack")
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(mobileTheme.secondary)
-                                        .frame(width: 24, height: 24)
-                                    Text(space.name)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if activeScheduledSpaceIDs.contains(space.extensionId) {
-                                        Circle()
-                                            .fill(mobileTheme.action)
-                                            .frame(width: 7, height: 7)
-                                    }
-                                }
-                                .frame(minHeight: 44)
-                                .padding(.horizontal, 10)
-                                .contentShape(.rect)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(mobileTheme.action)
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("chat-sidebar-manage-bottom-tabs")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("chat-sidebar-space-\(space.extensionId)")
                         }
-                        row("全部应用与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
-                            .accessibilityIdentifier("chat-sidebar-spaces-hub")
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 4)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(sortedSpaces) { space in
+                                Button {
+                                    if let onOpenSpace {
+                                        onOpenSpace(space)
+                                    } else {
+                                        onNavigate(.spaceDetail(space.extensionId))
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        SpaceAppIconView(
+                                            iconUrl: space.iconUrl,
+                                            icon: space.icon,
+                                            title: space.name,
+                                            seed: space.extensionId,
+                                            size: 24,
+                                            cornerRadius: 6
+                                        )
+                                        Text(space.name)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if pinnedSpaceIDs.contains(space.extensionId) {
+                                            Text("底栏")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(mobileTheme.action)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(mobileTheme.accentSoft, in: Capsule())
+                                        } else if activeScheduledSpaceIDs.contains(space.extensionId) {
+                                            Circle()
+                                                .fill(mobileTheme.action)
+                                                .frame(width: 7, height: 7)
+                                        }
+                                    }
+                                    .frame(minHeight: 44)
+                                    .padding(.horizontal, 10)
+                                    .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("chat-sidebar-space-\(space.extensionId)")
+                            }
+                            row("全部应用与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
+                                .accessibilityIdentifier("chat-sidebar-spaces-hub")
+                        }
                     }
 
                     sidebarSection("capability_title") {
@@ -144,8 +179,67 @@ struct ChatSidebarView: View {
         .accessibilityAction(.escape, onClose)
     }
 
+    private var canonicalRelocatedCoreTabs: [ReplaceableMobileTab] {
+        let order: [ReplaceableMobileTab] = [.conversations, .workbench, .notes, .library]
+        return order.filter { relocatedCoreTabs.contains($0) }
+    }
+
+    private func relocatedRow(for relocated: ReplaceableMobileTab) -> some View {
+        let isSelected = selectedTab == relocated.mobileTab
+        let badgeCount: Int = switch relocated {
+        case .conversations: conversationsUnread
+        case .workbench: pendingAttention
+        default: 0
+        }
+        let isAttention = relocated == .workbench
+        let showDot: Bool = switch relocated {
+        case .conversations: conversationsWorking && badgeCount == 0
+        case .notes: hasPendingRecording
+        default: false
+        }
+        return Button {
+            onNavigate(relocated.destination)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: relocatedSymbol(for: relocated))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(isSelected ? mobileTheme.action : mobileTheme.secondary)
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+                Text(relocatedLabel(for: relocated))
+                    .fontWeight(isSelected ? .semibold : .regular)
+                    .foregroundStyle(isSelected ? mobileTheme.action : mobileTheme.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if badgeCount > 0 {
+                    Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isAttention ? mobileTheme.danger : mobileTheme.onAction)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(isAttention ? mobileTheme.dangerSoft : mobileTheme.action, in: Capsule())
+                } else if showDot {
+                    Circle()
+                        .fill(mobileTheme.action)
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 10)
+            .background(isSelected ? mobileTheme.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: mobileTheme.corner(12)))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-sidebar-relocated-\(relocated.rawValue)")
+    }
+
     private var sortedSpaces: [SpaceSummary] {
         spaces.sorted { lhs, rhs in
+            let lUnpinnedInstalled = lhs.enabled && lhs.installationState == "installed" && !pinnedSpaceIDs.contains(lhs.extensionId)
+            let rUnpinnedInstalled = rhs.enabled && rhs.installationState == "installed" && !pinnedSpaceIDs.contains(rhs.extensionId)
+            if lUnpinnedInstalled != rUnpinnedInstalled {
+                return lUnpinnedInstalled
+            }
             let lSched = activeScheduledSpaceIDs.contains(lhs.extensionId)
             let rSched = activeScheduledSpaceIDs.contains(rhs.extensionId)
             if lSched != rSched {

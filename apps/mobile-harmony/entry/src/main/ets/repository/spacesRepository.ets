@@ -66,6 +66,8 @@ interface RawSpaceItem {
   storePackageName?: string;
   storeVersion?: string;
   customized?: boolean;
+  icon?: string;
+  iconUrl?: string;
 }
 
 interface RawStoreAppItem {
@@ -179,6 +181,8 @@ function parseSpaceSummary(raw: RawSpaceItem): XopcSpaceSummary {
     storePackageName: raw.storePackageName,
     storeVersion: raw.storeVersion,
     customized: raw.customized,
+    icon: raw.icon,
+    iconUrl: raw.iconUrl,
   };
 }
 
