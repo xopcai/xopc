@@ -599,7 +599,11 @@ export function replaceTranscriptRows(
 }
 
 /** Keep entry identities and failed-attempt evidence while excluding failed responses from model replay. */
-export function archiveFailedModelAttempts(conversationId: string, afterIndex: number): void {
+export function archiveFailedModelAttempts(
+  conversationId: string,
+  afterIndex: number,
+  options?: { includeAborted?: boolean },
+): void {
   runSqliteWriteTransaction(db => {
     const transcriptId = readCurrentTranscriptId(db, conversationId);
     if (!transcriptId) throw new Error(`Session not found: ${conversationId}`);
@@ -607,7 +611,9 @@ export function archiveFailedModelAttempts(conversationId: string, afterIndex: n
       WHERE transcript_id = ? ORDER BY seq`).all(transcriptId) as Array<{ entry_id: string; payload_json: string }>;
     for (const row of rows.slice(afterIndex)) {
       const message = JSON.parse(row.payload_json) as { role?: string; stopReason?: string; timestamp?: number };
-      if (message.role !== 'assistant' || message.stopReason !== 'error') continue;
+      const isFailedStopReason = message.stopReason === 'error'
+        || (options?.includeAborted === true && message.stopReason === 'aborted');
+      if (message.role !== 'assistant' || !isFailedStopReason) continue;
       const archived = { type: 'custom', customType: 'model_attempt_error', data: message,
         timestamp: new Date(message.timestamp ?? Date.now()).toISOString() };
       db.prepare(`UPDATE transcript_entries SET role = NULL, entry_kind = 'custom', payload_json = ?

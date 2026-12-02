@@ -41,6 +41,29 @@ const log = createLogger('EmbeddedSessionRunner');
 
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 
+/**
+ * Eviction reasons that must abort and dispose a runner immediately even while a
+ * turn holds an active lease (process shutdown, explicit turn replacement/reset,
+ * or post-abort/timeout quarantine). Non-destructive invalidations (config/MCP
+ * reload, plugin refresh, provider disconnect, idle cleanup) mark the runner
+ * invalidated instead so active model streams are not aborted mid-turn.
+ */
+const IMMEDIATE_EVICTION_REASONS = new Set([
+  'gateway_stop',
+  'agent_manager_dispose',
+  'test_reset',
+  'unsettled_after_timeout',
+  'aborted_turn_quarantine',
+  'execution_identity_changed',
+  'external_tool_catalog_changed',
+  'agent_tool_configuration_changed',
+  'personal_conversation_reset',
+  'gateway_user_turn_replaced',
+  'gateway_user_round_deleted',
+  'leaf_worker_complete',
+  'side_chat_dispose',
+]);
+
 export type EmbeddedRunnerFingerprintInput = {
   transcriptId: string;
   workspaceDir: string;
@@ -90,6 +113,7 @@ type PooledRunner = {
   releaseInvalidations: Array<() => void>;
   activeLeases: number;
   invalidated: boolean;
+  invalidationReason?: string;
 };
 
 export type AcquireEmbeddedSessionRunnerParams = {
@@ -184,6 +208,13 @@ export class EmbeddedSessionRunnerPool {
     if (!entry) {
       return;
     }
+    if (entry.activeLeases > 0 && !IMMEDIATE_EVICTION_REASONS.has(reason)) {
+      entry.invalidated = true;
+      entry.invalidationReason = reason;
+      log.info({ runtimeId, reason, activeLeases: entry.activeLeases },
+        'Deferring embedded session runner eviction until active turn finishes');
+      return;
+    }
     this.disposePooledRunner(runtimeId, entry, reason);
   }
 
@@ -256,7 +287,7 @@ export class EmbeddedSessionRunnerPool {
         if (entry.activeLeases > 0) return;
         entry.session.agent.streamFunction = entry.baseStreamFn;
         if (entry.invalidated) {
-          this.disposePooledRunner(params.runtimeId, entry, 'external_tool_connection_changed');
+          this.disposePooledRunner(params.runtimeId, entry, entry.invalidationReason ?? 'external_tool_connection_changed');
           return;
         }
         if (!this.isEnabledFn()) {
@@ -486,6 +517,7 @@ export class EmbeddedSessionRunnerPool {
           // A transport change must not cancel an unrelated assistant response.
           if (reason === 'catalog' || reason === 'connection' && current.activeLeases > 0) {
             current.invalidated = true;
+            current.invalidationReason = 'external_tool_connection_changed';
             log.info({ runtimeId }, 'Device connection changed; runner will refresh after the active turn');
             return;
           }

@@ -3,6 +3,8 @@ package ai.xopc.mobile.ui.main
 import org.json.JSONObject
 
 import ai.xopc.mobile.theme.themedCorners
+import ai.xopc.mobile.theme.themedGroupItemCorners
+import androidx.compose.foundation.BorderStroke
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalAttentionColors
@@ -6558,22 +6560,32 @@ private fun ConversationsScreen(
         modifier = Modifier.fillMaxSize().testTag("conversations-refresh-gesture"),
       ) {
       LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("conversations-list"),
-        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 80.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
-          .filterNot { it.id == connection.pendingDeleteId || it.id == connection.personal.agent?.conversationId }).forEach { group ->
+        contentPadding = PaddingValues(top = if (hasTopNotice) 0.dp else headerTopPadding, bottom = bottomChromeInset + 80.dp)) {
+        val visibleGroups = ConversationGroups.group(ConversationGroups.visibleHistory(connection.conversations)
+          .filterNot { it.id == connection.pendingDeleteId || it.id == connection.personal.agent?.conversationId })
+        visibleGroups.forEachIndexed { groupIndex, group ->
           item(key = "section-${group.id}") {
-            Text(conversationGroupLabel(group.id), style = MaterialTheme.typography.labelSmall, fontSize = 12.sp,
+            Text(conversationGroupLabel(group.id),
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+              fontSize = 12.sp,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
+              modifier = Modifier.padding(
+                top = if (groupIndex == 0) 6.dp else 18.dp,
+                bottom = 8.dp,
+                start = 4.dp,
+              ))
           }
-          group.items.forEach { conversation ->
+          group.items.forEachIndexed { itemIndex, conversation ->
             val taskGroup = connection.conversationTaskGroups[conversation.id]
               ?.takeIf { it.total > 0 && connection.conversationSearch.isBlank() }
             val taskExpanded = taskGroup != null && conversation.id !in collapsedTaskParents &&
               (conversation.id in expandedTaskParents || taskGroup.items.any {
                 it.activeConversationId == connection.selectedConversationId
               })
+            val showExpandedTasks = taskGroup != null && taskExpanded && !selecting &&
+              connection.conversationSearch.isBlank() && taskGroup.items.isNotEmpty()
+            val isFirstInGroup = itemIndex == 0
+            val isLastSessionInGroup = itemIndex == group.items.lastIndex
             val rowAgentId = conversation.agentId?.takeIf { it.isNotBlank() } ?: connection.defaultAgentId
             val rowAgent = agentsById[rowAgentId]
             item(key = conversation.id) {
@@ -6587,6 +6599,9 @@ private fun ConversationsScreen(
               val rowUnreadCount = unreadItem?.unreadCount ?: conversation.unreadCount
               val rowActiveRun = unreadItem?.hasActiveRun ?: conversation.hasActiveRun
               ConversationCard(conversation, showTime = true,
+                groupId = group.id,
+                isFirst = isFirstInGroup,
+                isLast = isLastSessionInGroup && !showExpandedTasks,
                 agentAvatar = connection.agentAvatars[rowAgentId],
                 agentAvatarRef = rowAgent?.avatar.orEmpty(),
                 agentId = rowAgentId,
@@ -6615,9 +6630,12 @@ private fun ConversationsScreen(
                   else onSelectConversation(conversation.id)
                 })
             }
-            if (taskGroup != null && taskExpanded && !selecting && connection.conversationSearch.isBlank()) {
-              items(taskGroup.items, key = { "task-${conversation.id}-${it.taskId}" }) { child ->
-                ConversationTaskRow(child, onOpen = { id -> onSelectTaskChild(child.taskId, id) })
+            if (showExpandedTasks) {
+              taskGroup.items.forEachIndexed { taskIndex, child ->
+                val isLastTask = isLastSessionInGroup && taskIndex == taskGroup.items.lastIndex
+                item(key = "task-${conversation.id}-${child.taskId}") {
+                  ConversationTaskRow(child, isLast = isLastTask, onOpen = { id -> onSelectTaskChild(child.taskId, id) })
+                }
               }
             }
           }
@@ -6625,14 +6643,15 @@ private fun ConversationsScreen(
         if (connection.conversationsHasMore) item {
           OutlinedButton(onClick = onLoadMore,
             enabled = !connection.conversationsLoading && !connection.conversationsLoadingMore,
-            modifier = Modifier.fillMaxWidth().testTag("conversations-load-more")) {
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("conversations-load-more")) {
             if (connection.conversationsLoadingMore) BrandLoadingIndicator(extent = 20.dp)
             Text(stringResource(if (connection.conversationsLoadingMore) R.string.conversations_loading_more
               else R.string.conversations_load_more))
           }
         }
         if (connection.conversationsMoreError) item {
-          Text(stringResource(R.string.conversations_more_error), color = MaterialTheme.colorScheme.error)
+          Text(stringResource(R.string.conversations_more_error), color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 8.dp))
         }
       }
       }
@@ -6647,6 +6666,8 @@ private fun ConversationsScreen(
           .testTag("conversations-capture-actions"),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 6.dp,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
       ) {
         Row(
           Modifier.padding(5.dp),
@@ -6694,6 +6715,7 @@ private fun ConversationsScreen(
 
 @Composable
 private fun ConversationCard(conversation: ConversationSummary, showTime: Boolean = false,
+  groupId: String = "", isFirst: Boolean = true, isLast: Boolean = true,
   agentAvatar: Bitmap? = null, agentAvatarRef: String = "", agentId: String = "main",
   agentFallbackName: String = agentId, secondaryAgentName: String? = null,
   unreadCount: Int = 0, hasActiveRun: Boolean = false,
@@ -6703,11 +6725,22 @@ private fun ConversationCard(conversation: ConversationSummary, showTime: Boolea
   onToggleTasks: (() -> Unit)? = null,
   discardEnabled: Boolean = true, onClick: () -> Unit, modifier: Modifier = Modifier) {
   val haptics = LocalHapticFeedback.current
+  val locale = LocalConfiguration.current.locales[0]
   val contextMenuLabel = stringResource(R.string.conversations_more_actions)
   val taskExpandLabel = stringResource(R.string.conversations_expand_tasks)
   val taskCollapseLabel = stringResource(R.string.conversations_collapse_tasks)
-  val shape = themedCorners(16)
-  Card(modifier = modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).testTag("conversation-row-${conversation.id}")
+  val shape = themedGroupItemCorners(16, isFirst, isLast)
+  val displayTitle = if (conversation.isLocalDraft) stringResource(R.string.assistant_new_conversation) else conversation.title
+  val trimmedTitle = displayTitle.trim()
+  val isUntitledPlaceholder = trimmedTitle.isEmpty() || trimmedTitle == "新对话" ||
+    trimmedTitle.equals("New chat", ignoreCase = true)
+  val preview = conversation.lastMessagePreview?.trim().orEmpty()
+  val showTaskPill = taskGroup != null && onToggleTasks != null && !selectionMode
+  val hasSecondLine = hasActiveRun || preview.isNotEmpty() || secondaryAgentName != null ||
+    conversation.status == "archived" || showTaskPill || unreadCount > 0
+  val isZh = locale.language.equals("zh", ignoreCase = true)
+
+  Surface(modifier = modifier.fillMaxWidth().clip(shape).testTag("conversation-row-${conversation.id}")
     .semantics {
       if (selectionMode) this.selected = selectionSelected
       if (onMenu != null) customActions = listOf(CustomAccessibilityAction(contextMenuLabel) {
@@ -6717,95 +6750,149 @@ private fun ConversationCard(conversation: ConversationSummary, showTime: Boolea
     onLongClick = onMenu?.let { action -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); action() } },
     onLongClickLabel = if (onMenu != null) stringResource(R.string.conversations_more_actions) else null),
     shape = shape,
-    colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-      else MaterialTheme.colorScheme.surfaceContainer)) {
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (selectionMode) Text(if (selectionSelected) "☑" else "□",
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.primary)
-        if (taskGroup != null && onToggleTasks != null && !selectionMode) {
-          Box(modifier = Modifier.width(32.dp).height(40.dp), contentAlignment = Alignment.Center) {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-              IconButton(onClick = onToggleTasks,
-                modifier = Modifier.fillMaxSize().testTag("conversation-tasks-${conversation.id}").semantics {
-                  contentDescription = if (taskExpanded) taskCollapseLabel else taskExpandLabel
-                }) {
-                Icon(painterResource(if (taskExpanded) R.drawable.action_chevron_down else R.drawable.action_chevron_right),
-                  contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.size(16.dp).testTag("conversation-task-chevron-${conversation.id}"))
+    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+      else MaterialTheme.colorScheme.surfaceContainer) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Column(modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+          if (selectionMode) Text(if (selectionSelected) "☑" else "□",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary)
+          if (secondaryAgentName != null) {
+            AgentAvatar(
+              avatar = agentAvatar,
+              reference = agentAvatarRef,
+              agentId = agentId,
+              extent = 28.dp,
+              active = false,
+              fallbackName = agentFallbackName,
+            )
+          }
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (conversation.status == "pinned") {
+                  ActionIcon(R.drawable.action_pin, size = 13.dp, color = MaterialTheme.colorScheme.primary)
+                }
+                Text(displayTitle,
+                  style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.5.sp,
+                    fontWeight = if (unreadCount > 0) FontWeight.SemiBold else FontWeight.Medium,
+                  ),
+                  color = if (conversation.status == "archived" || isUntitledPlaceholder)
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  else MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1, overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f))
+              }
+              if (showTime) Text(conversationAgeLabel(conversation.updatedAt, groupId),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                color = if (unreadCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1)
+            }
+            if (hasSecondLine) {
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (hasActiveRun) {
+                  Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                    Text(stringResource(R.string.conversations_replying),
+                      style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                      color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                  }
+                } else {
+                  Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (secondaryAgentName != null) {
+                      Text(secondaryAgentName,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (secondaryAgentName != null && (preview.isNotEmpty() || conversation.status == "archived")) {
+                      Text("·", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (preview.isNotEmpty()) {
+                      Text(preview,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false))
+                    } else if (conversation.status == "archived") {
+                      Text(stringResource(R.string.conversations_archived),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                  }
+                }
+                if (showTaskPill) {
+                  Surface(
+                    onClick = onToggleTasks,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.testTag("conversation-tasks-${conversation.id}").semantics {
+                      contentDescription = if (taskExpanded) taskCollapseLabel else taskExpandLabel
+                    },
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                      horizontalArrangement = Arrangement.spacedBy(3.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text(
+                        if (isZh) "${taskGroup.total} 任务" else "${taskGroup.total} tasks",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                      )
+                      Icon(painterResource(if (taskExpanded) R.drawable.action_chevron_down else R.drawable.action_chevron_right),
+                        contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp).testTag("conversation-task-chevron-${conversation.id}"))
+                    }
+                  }
+                }
+                if (unreadCount > 0) {
+                  Text(
+                    text = if (unreadCount > 99) "99+" else unreadCount.toString(),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                      .background(MaterialTheme.colorScheme.primary, CircleShape)
+                      .padding(horizontal = 6.dp, vertical = 2.dp)
+                      .testTag("conversation-unread-${conversation.id}"),
+                  )
+                }
               }
             }
           }
         }
-        AgentAvatar(
-          avatar = agentAvatar,
-          reference = agentAvatarRef,
-          agentId = agentId,
-          extent = 36.dp,
-          active = false,
-          fallbackName = agentFallbackName,
-        )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (conversation.status == "pinned") {
-              ActionIcon(R.drawable.action_pin, size = 14.dp, color = MaterialTheme.colorScheme.primary)
-            }
-            Text(if (conversation.isLocalDraft) stringResource(R.string.assistant_new_conversation) else conversation.title,
-              style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = if (unreadCount > 0) FontWeight.SemiBold else MaterialTheme.typography.titleMedium.fontWeight,
-              ), maxLines = 1, overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f))
-          }
-          if (hasActiveRun) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-              Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-              Text(stringResource(R.string.conversations_replying), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary, maxLines = 1)
-            }
-          } else {
-            val meta = listOfNotNull(
-              secondaryAgentName,
-              if (conversation.status == "archived") stringResource(R.string.conversations_archived) else null,
-            ).joinToString(" · ")
-            if (meta.isNotEmpty()) {
-              Text(meta, style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-          }
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          if (showTime) Text(conversationAgeLabel(conversation.updatedAt), style = MaterialTheme.typography.bodySmall,
-            color = if (unreadCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1)
-          if (unreadCount > 0) {
-            Text(
-              text = if (unreadCount > 99) "99+" else unreadCount.toString(),
-              color = MaterialTheme.colorScheme.onPrimary,
-              fontSize = 10.sp,
-              lineHeight = 12.sp,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-              modifier = Modifier
-                .background(MaterialTheme.colorScheme.primary, CircleShape)
-                .padding(horizontal = 5.dp, vertical = 1.dp)
-                .testTag("conversation-unread-${conversation.id}"),
-            )
-          }
+        if (!showTime) Text(stringResource(R.string.conversations_message_count, conversation.messageCount),
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (onDiscard != null) TextButton(onClick = onDiscard, enabled = discardEnabled,
+          modifier = Modifier.testTag("discard-draft-${conversation.id}")) {
+          Text(stringResource(R.string.conversations_discard))
         }
       }
-      if (!showTime) Text(stringResource(R.string.conversations_message_count, conversation.messageCount),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (onDiscard != null) TextButton(onClick = onDiscard, enabled = discardEnabled,
-        modifier = Modifier.testTag("discard-draft-${conversation.id}")) {
-        Text(stringResource(R.string.conversations_discard))
+      if (!isLast) {
+        HorizontalDivider(
+          modifier = Modifier.padding(horizontal = 16.dp),
+          thickness = 0.5.dp,
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        )
       }
     }
   }
 }
 
 @Composable
-private fun ConversationTaskRow(child: ConversationTaskChild, onOpen: (String) -> Unit) {
+private fun ConversationTaskRow(child: ConversationTaskChild, isLast: Boolean = true, onOpen: (String) -> Unit) {
   val status = child.runStatus ?: child.phase
   val label = when (status) {
     "running", "active", "verifying" -> stringResource(R.string.conversations_task_running)
@@ -6814,18 +6901,29 @@ private fun ConversationTaskRow(child: ConversationTaskChild, onOpen: (String) -
     "backlog", "ready", "queued", "waiting" -> stringResource(R.string.conversations_task_waiting)
     else -> status
   }
-  Row(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-    .clip(themedCorners(12)).background(MaterialTheme.colorScheme.surfaceContainerLow)
-    .clickable(enabled = child.activeConversationId != null) {
-      child.activeConversationId?.let(onOpen)
-    }.testTag("conversation-task-${child.taskId}")
-    .padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(modifier = Modifier.size(10.dp).border(1.dp, MaterialTheme.colorScheme.primary, CircleShape))
-    Text(child.title, modifier = Modifier.weight(1f).testTag("conversation-task-title-${child.taskId}"), maxLines = 1, overflow = TextOverflow.Ellipsis,
-      style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(label, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant)
+  val shape = themedGroupItemCorners(16, isFirst = false, isLast = isLast)
+  Surface(modifier = Modifier.fillMaxWidth().clip(shape), shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+        .clickable(enabled = child.activeConversationId != null) {
+          child.activeConversationId?.let(onOpen)
+        }.testTag("conversation-task-${child.taskId}")
+        .padding(start = 28.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+        Text(child.title, modifier = Modifier.weight(1f).testTag("conversation-task-title-${child.taskId}"), maxLines = 1, overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, maxLines = 1, style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      if (!isLast) {
+        HorizontalDivider(
+          modifier = Modifier.padding(start = 28.dp, end = 16.dp),
+          thickness = 0.5.dp,
+          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        )
+      }
+    }
   }
 }
 
@@ -6847,18 +6945,9 @@ private fun conversationGroupLabel(id: String): String {
 }
 
 @Composable
-private fun conversationAgeLabel(updatedAt: String): String {
-  val age = ConversationGroups.age(updatedAt)
+private fun conversationAgeLabel(updatedAt: String, groupId: String = ""): String {
   val locale = LocalConfiguration.current.locales[0]
-  return when (age.unit) {
-    "now" -> stringResource(R.string.conversations_now)
-    "minute" -> stringResource(R.string.conversations_minutes_ago, age.count)
-    "hour" -> stringResource(R.string.conversations_hours_ago, age.count)
-    "day" -> stringResource(R.string.conversations_days_ago, age.count)
-    "week" -> stringResource(R.string.conversations_weeks_ago, age.count)
-    "date" -> age.date?.format(DateTimeFormatter.ofPattern("MMM d", locale)).orEmpty()
-    else -> ""
-  }
+  return ConversationGroups.formatTimestamp(updatedAt, locale, groupId)
 }
 
 @Composable

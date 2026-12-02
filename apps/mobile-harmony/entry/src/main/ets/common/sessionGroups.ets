@@ -45,3 +45,52 @@ export function secondarySessionAgentName(agentId: string | undefined, defaultAg
   if (normalizedAgent === normalizedDefault || normalizedAgent === 'main') return '';
   return displayName.trim();
 }
+
+function padTwo(value: number): string {
+  return value < 10 ? '0' + value.toString() : value.toString();
+}
+
+function formatClock(date: Date): string {
+  return padTwo(date.getHours()) + ':' + padTwo(date.getMinutes());
+}
+
+const ZH_WEEKDAYS: string[] = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const EN_WEEKDAYS: string[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const EN_MONTHS: string[] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function formatSessionTimestamp(
+  updatedAt: string,
+  language: string,
+  groupId: string = '',
+  now: Date = new Date(),
+): string {
+  const stamp = Date.parse(updatedAt);
+  if (!Number.isFinite(stamp)) return '';
+  const date = new Date(stamp);
+  const isZh = language === 'zh';
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const weekStart = new Date(today);
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
+
+  if (stamp >= today.getTime()) {
+    const diffMinutes = Math.floor((now.getTime() - stamp) / 60000);
+    if (diffMinutes < 1) return isZh ? '刚刚' : 'Now';
+    if (diffMinutes < 60) return isZh ? diffMinutes.toString() + '分钟前' : diffMinutes.toString() + 'm';
+    return formatClock(date);
+  }
+  if (stamp >= yesterday.getTime()) {
+    if (groupId === 'yesterday') return formatClock(date);
+    return isZh ? '昨天 ' + formatClock(date) : 'Yesterday';
+  }
+  if (stamp >= weekStart.getTime()) {
+    return isZh ? ZH_WEEKDAYS[date.getDay()] : EN_WEEKDAYS[date.getDay()];
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return isZh
+      ? (date.getMonth() + 1).toString() + '/' + date.getDate().toString()
+      : EN_MONTHS[date.getMonth()] + ' ' + date.getDate().toString();
+  }
+  return date.getFullYear().toString() + '/' + (date.getMonth() + 1).toString() + '/' + date.getDate().toString();
+}

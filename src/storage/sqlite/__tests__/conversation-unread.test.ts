@@ -16,6 +16,7 @@ import { createConversation } from '../conversation-repository.js';
 import {
   buildConversationUnreadEventPayload,
   markAllOrdinaryConversationsRead,
+  readConversationLastMessagePreviewMap,
   readConversationUnreadMap,
   readConversationUnreadSnapshot,
   readConversationUnreadSummary,
@@ -241,7 +242,12 @@ describe('Unified conversation unread tracking', () => {
       expect(summaryRes.payload.conversations.activeRunCount).toBe(1);
 
       const listRes = await (await fetch(`${base}`, { headers })).json();
-      expect(listRes.items[0]).toMatchObject({ key: conv, unreadCount: 1, hasActiveRun: true });
+      expect(listRes.items[0]).toMatchObject({
+        key: conv,
+        unreadCount: 1,
+        hasActiveRun: true,
+        lastMessagePreview: 'Design draft ready',
+      });
 
       const item = summaryRes.payload.conversations.byConversation[0];
       const readRes = await (await fetch(`${base}/${conv}/read`, {
@@ -267,5 +273,24 @@ describe('Unified conversation unread tracking', () => {
     } finally {
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
     }
+  });
+
+  it('extracts clean lastMessagePreview from the latest visible user or assistant message', () => {
+    const convWithReply = createConversation({ agentId: 'main', name: 'MCP' }, directory).key;
+    const convWithUserOnly = createConversation({ agentId: 'main', name: 'Draft' }, directory).key;
+    const convEmpty = createConversation({ agentId: 'main', name: 'Empty' }, directory).key;
+
+    appendUser(convWithReply, 'How to test MCP?');
+    appendAssistant(convWithReply, '### Steps\n- Run **`pnpm test`** and check [docs](https://example.com)');
+    appendAssistant(convWithReply, 'Hidden internal note', { hidden: true });
+    appendAssistant(convWithReply, 'Tool call stub', { stopReason: 'toolUse' });
+    appendAssistant(convWithReply, 'NO_REPLY');
+
+    appendUser(convWithUserOnly, 'First user prompt');
+
+    const previews = readConversationLastMessagePreviewMap([convWithReply, convWithUserOnly, convEmpty]);
+    expect(previews.get(convWithReply)).toBe('Steps Run pnpm test and check docs');
+    expect(previews.get(convWithUserOnly)).toBe('First user prompt');
+    expect(previews.has(convEmpty)).toBe(false);
   });
 });

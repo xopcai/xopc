@@ -198,6 +198,21 @@ describe('SessionStore', () => {
       await expect(store.prepareModelFallback(key, before)).resolves.toBe('unsafe');
     });
 
+    it('archives provider-aborted assistant rows for fallback when allowProviderAborted is set', async () => {
+      const key = crypto.randomUUID();
+      await store.saveMessages(key, [], { metadata: { agentId: 'main' } });
+      const before = await store.loadTranscriptRows(key);
+      await store.appendTranscriptMessage(key, { role: 'user', content: 'Analyze report', timestamp: 1 });
+      await store.appendTranscriptMessage(key, { role: 'assistant', content: [{ type: 'toolCall', id: 'read', name: 'read_file', arguments: {} }], stopReason: 'toolUse', timestamp: 2 } as any);
+      await store.appendTranscriptMessage(key, { role: 'toolResult', toolCallId: 'read', toolName: 'read_file', content: [{ type: 'text', text: 'data' }], timestamp: 3 } as any);
+      await store.appendTranscriptMessage(key, { role: 'assistant', content: [], stopReason: 'aborted', errorMessage: 'Request was aborted', timestamp: 4 } as any);
+      await expect(store.prepareModelFallback(key, before)).resolves.toBe('unsafe');
+      await expect(store.prepareModelFallback(key, before, { allowProviderAborted: true })).resolves.toBe('resume');
+      const rows = await store.loadTranscriptRows(key);
+      expect(rows.some(row => 'type' in row && row.type === 'custom' && row.customType === 'model_attempt_error')).toBe(true);
+      expect(JSON.stringify(await store.loadMessages(key))).not.toContain('Request was aborted');
+    });
+
     it('resumes persisted completed tools when a continuation fails before adding another user message', async () => {
       const key = crypto.randomUUID();
       await store.saveMessages(key, [], { metadata: { agentId: 'main' } });

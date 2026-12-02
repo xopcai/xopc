@@ -63,7 +63,7 @@ import {
 } from './capabilities/index.js';
 import { getEmbeddedExecutionRunId, getEmbeddedExecutionSession } from './embedded/execution-context.js';
 import { evictAllEmbeddedSessionRunners, evictEmbeddedSessionRunner } from './embedded/session-runner.js';
-import { abortEmbeddedRun } from './embedded/runs.js';
+import { abortEmbeddedRun, isEmbeddedRunActive } from './embedded/runs.js';
 import type { GatewayClarifyRequestFn } from './tools/clarify-tool.js';
 import type { GatewaySecretRequestFn } from './tools/request-secret-tool.js';
 import { consumeClarificationApproval } from '../storage/sqlite/clarification-wait-repository.js';
@@ -1103,7 +1103,7 @@ export class AgentManager implements AgentInstanceGateway {
     const toolAvailabilityVersion = JSON.stringify([this.config.config?.browser.enabled, this.config.config?.computer.enabled]);
     if (existing) {
       const currentConfig = resolveEffectiveAgentProfileForSession(conversationId).config;
-      if (!existing.agent.state.isStreaming && (
+      if (!existing.agent.state.isStreaming && !isEmbeddedRunActive(conversationId) && (
         existing.toolAvailabilityVersion !== toolAvailabilityVersion
         || existing.executionToolPolicyVersion !== executionToolPolicyVersion
         || existing.pluginRuntimeAccessVersion !== pluginRuntimeAccessVersion
@@ -1203,7 +1203,7 @@ export class AgentManager implements AgentInstanceGateway {
     const now = Date.now();
     const candidates: Array<{ conversationId: string; lastUsedAt: number }> = [];
     for (const [id, inst] of this.agents.entries()) {
-      if (id === excludeConversationId || inst.agent.state.isStreaming || this.runtimeListeners.has(id)) {
+      if (id === excludeConversationId || inst.agent.state.isStreaming || isEmbeddedRunActive(id) || this.runtimeListeners.has(id)) {
         continue;
       }
       if (now - inst.lastUsedAt > AgentManager.IDLE_AGENT_TTL_MS) {
