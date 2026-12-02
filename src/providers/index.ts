@@ -91,9 +91,11 @@ export function resolveModel(ref: string): Model<Api> {
 	const requestedProvider = splitProviderModelRef(trimmedRef)?.provider;
 	if (requestedProvider) assertCurrentModelProvider(requestedProvider);
 
+	const isConfigured = (provider: string): boolean => !isRetiredModelProvider(provider) && isProviderConfiguredSync(provider);
+
 	// First try ModelRegistry (includes custom models)
 	const registry = getModelRegistry();
-	const customModel = registry.resolve(trimmedRef);
+	const customModel = registry.resolve(trimmedRef, isConfigured);
 	if (customModel) {
 		return normalizeProviderModel(customModel);
 	}
@@ -116,16 +118,20 @@ export function resolveModel(ref: string): Model<Api> {
 		throw new Error(`Model not found: ${trimmedRef}`);
 	}
 
+	let fallbackPiAiModel: Model<Api> | undefined;
 	for (const provider of getPiAiProviders()) {
 		if (isRetiredModelProvider(provider)) continue;
 		try {
 			const models = getPiAiModels(provider);
 			const found = models.find(m => m.id === trimmedRef);
-			if (found) return normalizeProviderModel(found as Model<Api>);
+			if (!found) continue;
+			if (isConfigured(provider)) return normalizeProviderModel(found as Model<Api>);
+			fallbackPiAiModel ??= found as Model<Api>;
 		} catch {
 			continue;
 		}
 	}
+	if (fallbackPiAiModel) return normalizeProviderModel(fallbackPiAiModel);
 
 	const supplementalModel = getSupplementalModels().find(m => m.id === trimmedRef);
 	if (supplementalModel) return normalizeProviderModel(supplementalModel);

@@ -28,6 +28,7 @@ export type AgentRunErrorPayload = {
 };
 
 const API_KEY_MISSING_RE = /^No API key found for (\S+)/i;
+const NO_DEFAULT_MODEL_RE = /^No default model configured\b/i;
 const XOPC_QUOTA_RE = /model_quota_exhausted|model quota exhausted/i;
 const XOPC_PLATFORM_LIMIT_RE = /platform_token_limit_exceeded|platform (?:hourly|daily) token limit reached/i;
 
@@ -116,6 +117,15 @@ export function formatAgentRunErrorForClient(
       kind: 'provider_setup_required',
       code: 'provider_setup_required',
       provider,
+      deepLink: '/settings/capabilities/models',
+      message: trimmed,
+    } satisfies AgentRunErrorPayload);
+  }
+
+  if (NO_DEFAULT_MODEL_RE.test(trimmed)) {
+    return JSON.stringify({
+      kind: 'provider_setup_required',
+      code: 'provider_setup_required',
       deepLink: '/settings/capabilities/models',
       message: trimmed,
     } satisfies AgentRunErrorPayload);

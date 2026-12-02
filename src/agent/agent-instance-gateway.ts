@@ -46,7 +46,7 @@ export interface AgentInstanceGateway {
   buildVoiceSystemPrompt?(conversationId: string, modelRef: string, thinkingLevel?: string): string | undefined;
 
   // ── Agent instance lifecycle ───────────────────────────────────────────
-  getOrCreateAgent(conversationId: string): Agent;
+  getOrCreateAgent(conversationId: string, options?: { fallbackModelRef?: string }): Agent;
   getAgent(conversationId: string): Agent | undefined;
   /** Returns true when an agent instance existed for `conversationId` and was removed. */
   removeAgent(conversationId: string): boolean;

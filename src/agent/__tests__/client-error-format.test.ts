@@ -29,6 +29,13 @@ describe('formatAgentRunErrorForClient', () => {
     expect(out.provider).toBe('dashscope');
   });
 
+  it('maps missing default model to provider_setup_required', () => {
+    const raw = 'No default model configured. Choose a model in onboarding or update global Agent defaults.';
+    const out = JSON.parse(formatAgentRunErrorForClient(raw)) as { kind: string; deepLink: string };
+    expect(out.kind).toBe('provider_setup_required');
+    expect(out.deepLink).toBe('/settings/capabilities/models');
+  });
+
   it('maps 401 invalid api key to provider_auth_invalid', () => {
     const raw = '401 Authentication Fails, Your api key: ****0000 is invalid';
     const out = JSON.parse(
