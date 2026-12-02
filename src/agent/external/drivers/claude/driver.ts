@@ -823,19 +823,14 @@ export const claudeExternalDriver: ExternalAgentDriver = {
       };
     }
 
-    let version: string | undefined;
-    try {
-      const { stdout } = await runProcessChecked({
-        program: executablePath,
-        args: ['--version'],
-        timeoutMs: 3_000,
-        env: buildClaudeEnv(claudeConfig?.configDir),
-      });
-      const parsed = stdout.trim().match(/\d+\.\d+\.\d+[\w.-]*/)?.[0] || stdout.trim().split('\n')[0]?.trim();
-      if (parsed) version = parsed;
-    } catch {
-      // Version detection is best-effort.
-    }
+    const versionPromise = runProcessChecked({
+      program: executablePath,
+      args: ['--version'],
+      timeoutMs: 3_000,
+      env: buildClaudeEnv(claudeConfig?.configDir),
+    })
+      .then(({ stdout }) => stdout.trim().match(/\d+\.\d+\.\d+[\w.-]*/)?.[0] || stdout.trim().split('\n')[0]?.trim() || undefined)
+      .catch(() => undefined);
 
     const abortController = new AbortController();
     const timer = setTimeout(() => abortController.abort(new Error('Claude Code health check timed out.')), PROBE_TIMEOUT_MS);
@@ -855,6 +850,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
       const signedIn = Boolean(email || subType || (tokenSource && tokenSource !== 'none') || hasApiKeyEnv);
 
       if (!signedIn) {
+        const version = await versionPromise;
         return {
           kind: 'claude',
           label: 'Claude Code',
@@ -871,17 +867,16 @@ export const claudeExternalDriver: ExternalAgentDriver = {
 
       const models = parseClaudeModels(initRes);
       const commands = parseClaudeCommands(initRes);
-      let rateLimits: ExternalRuntimeRateLimits | undefined;
-      try {
-        const usageRes = await client.requestControl(
+      const [rateLimits, version] = await Promise.all([
+        client.requestControl(
           'get_usage',
           {},
           AbortSignal.any([abortController.signal, AbortSignal.timeout(2_500)]),
-        );
-        rateLimits = parseClaudeRateLimits(usageRes);
-      } catch {
-        // Usage limits are optional across Claude Code CLI versions.
-      }
+        )
+          .then((usageRes) => parseClaudeRateLimits(usageRes))
+          .catch(() => undefined),
+        versionPromise,
+      ]);
 
       return {
         kind: 'claude',
@@ -900,6 +895,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         checkedAt: Date.now(),
       };
     } catch (error) {
+      const version = await versionPromise;
       const message = error instanceof Error ? error.message : String(error);
       const unauthenticated = /auth|login|sign.?in|unauthorized|401|api.?key|credentials/i.test(message);
       return {

@@ -15,6 +15,7 @@ import { registerConfigCommand } from './builtins/config.js';
 import { registerContextCommands } from './builtins/context.js';
 import { registerReviewCommand } from './builtins/review.js';
 import { registerSkillCommand } from './builtins/skill.js';
+import { registerWatchCommand } from './builtins/watch.js';
 import { registerUnderstandingCommands } from './builtins/understanding.js';
 import { registerAgentEditCommand } from './agent-edit.js';
 
@@ -72,6 +73,7 @@ export { registerConfigCommand } from './builtins/config.js';
 export { registerContextCommands } from './builtins/context.js';
 export { registerReviewCommand } from './builtins/review.js';
 export { registerSkillCommand } from './builtins/skill.js';
+export { registerWatchCommand } from './builtins/watch.js';
 export { registerUnderstandingCommands } from './builtins/understanding.js';
 export { registerAgentEditCommand } from './agent-edit.js';
 
@@ -88,6 +90,7 @@ export function initializeCommands(): void {
   registerThinkingCommands();
   registerReviewCommand();
   registerSkillCommand();
+  registerWatchCommand();
   registerUnderstandingCommands();
   registerAgentEditCommand();
 }

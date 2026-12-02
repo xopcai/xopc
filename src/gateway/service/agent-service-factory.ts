@@ -42,6 +42,7 @@ export interface GatewayAgentServiceFactoryDeps {
   managedBrowserLive: ManagedBrowserLiveRuntime;
   managedBrowserRuntimes: Map<string, BrowserRuntime>;
   automationService: AutomationService;
+  chatSchedules?: import('../../chat-schedules/index.js').ChatScheduleService;
   notesService: NotesService;
   projects: ProjectService;
   discussions: DiscussionService;
@@ -87,6 +88,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     extensionRegistry: deps.getExtensionLoader()?.getRegistry(),
     endpointTools: deps.endpointTools,
     getAutomationService: () => deps.automationService,
+    getChatScheduleService: () => deps.chatSchedules,
     getProactiveHubService: () => deps.getProactiveHub(),
     getMatterInvestigator: () => deps.getMatterInvestigator(),
     onMatterMutated: (info) => {

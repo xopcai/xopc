@@ -7,6 +7,7 @@ import {
 } from '@/features/settings/types/agent-gateway';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { useGatewayStore } from '@/stores/gateway-store';
 
 function parseContextAccess(raw: unknown): ExternalContextAccess | undefined {
   return typeof raw === 'string' && (EXTERNAL_CONTEXT_ACCESS_MODES as readonly string[]).includes(raw)
@@ -32,14 +33,38 @@ export type ChatAgentsPayload = {
   items: ChatAgentOption[];
 };
 
-let _chatAgentsInflight: Promise<ChatAgentsPayload> | null = null;
+const CHAT_AGENTS_CACHE_TTL_MS = 30_000;
 
-export async function fetchChatAgents(): Promise<ChatAgentsPayload> {
-  if (_chatAgentsInflight) return _chatAgentsInflight;
-  _chatAgentsInflight = fetchChatAgentsUncached().finally(() => {
-    _chatAgentsInflight = null;
-  });
-  return _chatAgentsInflight;
+let _chatAgentsInflight: Promise<ChatAgentsPayload> | null = null;
+let _chatAgentsCache: { scope: string; payload: ChatAgentsPayload; expiresAt: number } | null = null;
+
+function currentGatewayScope(): string {
+  const state = useGatewayStore.getState();
+  return `${state.baseUrl ?? ''}\0${state.conversationId ?? ''}`;
+}
+
+export async function fetchChatAgents(options?: unknown): Promise<ChatAgentsPayload> {
+  const forceRefresh = Boolean(
+    options && typeof options === 'object' && !Array.isArray(options)
+    && (options as { forceRefresh?: boolean }).forceRefresh === true,
+  );
+  const scope = currentGatewayScope();
+  if (!forceRefresh && _chatAgentsCache && _chatAgentsCache.scope === scope && Date.now() < _chatAgentsCache.expiresAt) {
+    return _chatAgentsCache.payload;
+  }
+  if (!forceRefresh && _chatAgentsInflight) return _chatAgentsInflight;
+  const pending = fetchChatAgentsUncached()
+    .then((payload) => {
+      if (currentGatewayScope() === scope) {
+        _chatAgentsCache = { scope, payload, expiresAt: Date.now() + CHAT_AGENTS_CACHE_TTL_MS };
+      }
+      return payload;
+    })
+    .finally(() => {
+      if (_chatAgentsInflight === pending) _chatAgentsInflight = null;
+    });
+  _chatAgentsInflight = pending;
+  return pending;
 }
 
 async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {

@@ -10,8 +10,9 @@ const LEADING_SLASH_COMMAND_RE = /^\/([^/\s@]+)(?:@[^/\s]+)?(?:\s+([\s\S]*))?$/;
 
 const HOST_RESET_NAMES = new Set(['new', 'reset', 'restart']);
 const HOST_ABORT_NAMES = new Set(['abort', 'stop', 'cancel']);
+const HOST_WATCH_NAMES = new Set(['watch', 'schedule']);
 
-export type ExternalHostSlashAction = 'reset' | 'abort' | 'compact';
+export type ExternalHostSlashAction = 'reset' | 'abort' | 'compact' | 'watch';
 
 export type ExternalSlashCommandDisposition =
   | { owner: 'none' }
@@ -104,6 +105,15 @@ export function resolveExternalSlashCommandDispositionFromCommands(
     return {
       owner: 'host',
       action: 'compact',
+      commandName: parsed.name,
+      args: parsed.args,
+    };
+  }
+
+  if (HOST_WATCH_NAMES.has(parsed.name)) {
+    return {
+      owner: 'host',
+      action: 'watch',
       commandName: parsed.name,
       args: parsed.args,
     };

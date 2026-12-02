@@ -334,7 +334,8 @@ export async function *runGatewayAgent(
         const externalSlash = externalAgent && webchatTranscriptId
           ? resolveExternalSlashCommandDisposition(externalAgent.execution, message)
           : undefined;
-        const eventStream = externalAgent && webchatTranscriptId
+        const isExternalHostWatchCommand = externalSlash?.owner === 'host' && externalSlash.action === 'watch';
+        const eventStream = externalAgent && webchatTranscriptId && !isExternalHostWatchCommand
           ? externalSlash?.owner === 'host' && externalSlash.action === 'compact'
             ? runExternalHostCompactTurn({
                 conversationId,
@@ -358,7 +359,7 @@ export async function *runGatewayAgent(
                 content: message,
                 attachments: cappedAttachments,
                 sourceContexts: runOptions?.sourceContexts,
-                hasAttachmentsOrContext: Boolean(runOptions?.sourceContexts?.some(context => context.kind !== 'device_context')),
+                hasAttachmentsOrContext: Boolean(runOptions?.sourceContexts?.some(context => context.kind !== 'device_context' && context.kind !== 'chat_schedule')),
                 runId,
                 clientMessageId: runOptions?.inputIdentity?.clientMessageId,
                 signal: mergedSignal,

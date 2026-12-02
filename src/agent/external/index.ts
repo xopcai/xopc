@@ -119,6 +119,7 @@ export {
   probeExternalAgentRuntimeCached,
   resolveExternalContextWindow,
   resolveExternalRuntimeModelsPayload,
+  warmConfiguredExternalAgentRuntimes,
   type ExternalRuntimeCatalogModel,
   type ExternalRuntimeModelsPayload,
 } from './registry.js';

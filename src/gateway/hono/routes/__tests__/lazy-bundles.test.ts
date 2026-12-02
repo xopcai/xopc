@@ -40,6 +40,21 @@ describe('lazy route bundles', () => {
     }
   });
 
+  it('loads chat-schedules endpoints without capturing neighboring session routes', () => {
+    for (const path of [
+      '/api/sessions/session-1/schedules',
+      '/api/sessions/session-1/schedules/cs_1',
+      '/api/sessions/session-1/schedules/cs_1/activate',
+      '/api/sessions/session-1/schedules/cs_1/cancel-draft',
+      '/api/sessions/session-1/schedules/cs_1/trigger',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('chat-schedules');
+    }
+    for (const path of ['/api/sessions/session-1', '/api/sessions/session-1/inputs', '/api/sessions/session-1/schedule']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('chat-schedules');
+    }
+  });
+
   it('loads the task retry endpoint without capturing neighboring task routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/retry')?.id).toBe('task-retry');
     expect(findAuthenticatedLazyRouteBundle('/api/tasks/task-id/commands')?.id).not.toBe('task-retry');

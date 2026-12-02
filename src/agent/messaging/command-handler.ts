@@ -78,6 +78,8 @@ export interface CommandHandlerConfig {
     conversationId: string,
     mode: 'list' | 'detail' | 'json',
   ) => Promise<string>;
+
+  getChatScheduleService?: () => import('../../chat-schedules/index.js').ChatScheduleService | undefined;
 }
 
 export class CommandHandler {
@@ -95,6 +97,7 @@ export class CommandHandler {
   private compactSession?: CommandHandlerConfig['compactSession'];
   private btwQuery?: CommandHandlerConfig['btwQuery'];
   private getSessionContextReport?: CommandHandlerConfig['getSessionContextReport'];
+  private getChatScheduleService?: CommandHandlerConfig['getChatScheduleService'];
   private resetSession?: CommandHandlerConfig['resetSession'];
 
   constructor(handlerConfig: CommandHandlerConfig) {
@@ -112,6 +115,7 @@ export class CommandHandler {
     this.compactSession = handlerConfig.compactSession;
     this.btwQuery = handlerConfig.btwQuery;
     this.getSessionContextReport = handlerConfig.getSessionContextReport;
+    this.getChatScheduleService = handlerConfig.getChatScheduleService;
     this.resetSession = handlerConfig.resetSession;
   }
 
@@ -239,6 +243,7 @@ export class CommandHandler {
       btwQuery: this.btwQuery,
       emitEvent,
       getSessionContextReport: this.getSessionContextReport,
+      getChatScheduleService: this.getChatScheduleService,
     });
     commandContext.sourceContexts = context.sourceContexts;
     return commandContext;

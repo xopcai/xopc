@@ -45,11 +45,13 @@ import { chatProductHref } from '@/features/chat/product-preview/product-preview
 import { withDetailReturnTo } from '@/lib/navigation-return';
 import {
   productDeliveryConfigChanges,
+  productDeliveryScheduleProposals,
   productDeliveryReferences,
   workspacePathFromFileResourceId,
   type ProductDeliveryEntry,
 } from './product-delivery-model';
 import { ConfigChangeCard } from './config-change-card';
+import { ChatScheduleProposalCard } from '@/features/chat/schedules/chat-schedule-proposal-card';
 import { TaskDeliveryGroup } from './task-delivery-group';
 
 const KIND_ICON = {
@@ -353,18 +355,22 @@ export function ProductDeliveryRows({
   projectId?: string | null;
 }) {
   const configChanges = productDeliveryConfigChanges(deliveries);
+  const scheduleProposals = productDeliveryScheduleProposals(deliveries);
   const references = productDeliveryReferences(deliveries, excludedReferenceKeys);
   const fileReferences = references.filter(({ reference }) => reference.kind === 'file');
   const firstFileIndex = references.findIndex(({ reference }) => reference.kind === 'file');
   const taskReferences = references.filter(({ reference }) => reference.kind === 'task');
   const firstTaskIndex = references.findIndex(({ reference }) => reference.kind === 'task');
 
-  if (references.length === 0 && configChanges.length === 0) return null;
+  if (references.length === 0 && configChanges.length === 0 && scheduleProposals.length === 0) return null;
 
   return (
     <>
       {configChanges.map(({ key, presentation }) => (
         <ConfigChangeCard key={`cfg-${key}-${presentation.changeId}`} presentation={presentation} language={language} />
+      ))}
+      {scheduleProposals.map(({ key, presentation }) => (
+        <ChatScheduleProposalCard key={`sched-${key}-${presentation.scheduleId}`} presentation={presentation} language={language} />
       ))}
       {references.map(({ key, delivery, reference }, index) => {
         if (reference.kind === 'task' && taskReferences.length > 3) {

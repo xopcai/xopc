@@ -202,6 +202,7 @@ export interface AgentManagerConfig {
   };
   /** Gateway: exposes AutomationService for the `automation` tool. */
   getAutomationService?: () => AutomationService | undefined;
+  getChatScheduleService?: () => import('../chat-schedules/index.js').ChatScheduleService | undefined;
   getProactiveHubService?: () => import('../proactive-hub/triage-service.js').ProactiveHubService | undefined;
   getMatterInvestigator?: () => import('../proactive-hub/matter-investigator.js').MatterInvestigatorService | undefined;
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
@@ -514,6 +515,7 @@ export class AgentManager implements AgentInstanceGateway {
       gatewayClarify: this.config.gatewayClarify,
       gatewaySecretRequest: this.config.gatewaySecretRequest,
       getAutomationService: this.config.getAutomationService,
+      getChatScheduleService: this.config.getChatScheduleService,
       getProactiveHubService: this.config.getProactiveHubService,
       getMatterInvestigator: this.config.getMatterInvestigator,
       onMatterMutated: this.config.onMatterMutated,
@@ -601,6 +603,24 @@ export class AgentManager implements AgentInstanceGateway {
     const inst = conversationId ? this.agents.get(conversationId) : undefined;
     return this.getWorkspaceRuntimeForSession(conversationId).skillManager.expandCommand(text, {
       skillAllowlist: inst?.effectiveProfile.skillsAllowlist,
+      registeredToolNames: inst?.registeredToolNames,
+    });
+  }
+
+  /**
+   * Expand a leading `/skill:name` token for an isolated background prompt (e.g. sidecar watcher)
+   * without mutating the main session's active capabilities.
+   */
+  expandSkillTextForSession(conversationId: string, text: string, agentId?: string): string {
+    const trimmed = text.trimStart();
+    if (!trimmed.startsWith('/skill:')) return text;
+    const rt = this.getWorkspaceRuntimeForSession(conversationId);
+    const inst = this.agents.get(conversationId);
+    const skillAllowlist = agentId
+      ? resolveEffectiveAgentProfile(agentId).skillsAllowlist
+      : inst?.effectiveProfile.skillsAllowlist;
+    return rt.skillManager.expandCommand(trimmed, {
+      skillAllowlist,
       registeredToolNames: inst?.registeredToolNames,
     });
   }

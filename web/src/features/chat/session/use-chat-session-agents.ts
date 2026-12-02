@@ -11,6 +11,7 @@ import type { NavigateFunction } from 'react-router-dom';
 import useSWR from 'swr';
 
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import { prefetchAgentRuntimeModels } from '@/features/chat/api/registry-api';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
 import {
   readNewSessionPreferences,
@@ -59,11 +60,21 @@ export function useChatSessionAgents(opts: {
   useEffect(() => {
     const onConfigReload = (event: Event) => {
       if (isSkillsOnlyConfigReload((event as CustomEvent<unknown>).detail)) return;
-      void mutateChatAgents();
+      void mutateChatAgents(() => fetchChatAgents({ forceRefresh: true }));
     };
     window.addEventListener('config-reload', onConfigReload);
     return () => window.removeEventListener('config-reload', onConfigReload);
   }, [mutateChatAgents]);
+
+  useEffect(() => {
+    if (!token || selectableAgents.length === 0) return;
+    const externalAgentIds = selectableAgents
+      .filter((agent) => Boolean(agent.execution))
+      .map((agent) => agent.id);
+    if (externalAgentIds.length > 0) {
+      prefetchAgentRuntimeModels(externalAgentIds);
+    }
+  }, [token, selectableAgents]);
 
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(
     () => readNewSessionPreferences().selectedAgentId ?? null,
