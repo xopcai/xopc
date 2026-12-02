@@ -666,8 +666,9 @@ private fun MarkdownCodeBlock(code: String, info: String, onCopyCode: ((String) 
           Text(stringResource(R.string.assistant_copy_code))
         }
       }
+      val codeScroll = rememberScrollState()
       MarkdownSelection {
-        Text(if (expanded) raw else preview, modifier = Modifier.horizontalScroll(rememberScrollState())
+        Text(if (expanded) raw else preview, modifier = Modifier.claimSidebarRightSwipe(codeScroll.value > 0).horizontalScroll(codeScroll)
           .testTag("markdown-code-text"), fontFamily = FontFamily.Monospace,
           style = MaterialTheme.typography.bodySmall, softWrap = false)
       }
@@ -829,8 +830,9 @@ private fun MarkdownTable(
         with(density) { width.toDp() }
       }
     }
+    val tableScroll = rememberScrollState()
     Column {
-      Column(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("markdown-table")) {
+      Column(modifier = Modifier.fillMaxWidth().claimSidebarRightSwipe(tableScroll.value > 0).horizontalScroll(tableScroll).testTag("markdown-table")) {
         visibleRows.forEach { row ->
           Row {
             row.forEachIndexed { column, cell ->

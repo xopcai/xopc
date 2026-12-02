@@ -338,15 +338,15 @@ extension MobileTabNavigationTests {
         let sidebar = try String(contentsOf: root.appendingPathComponent("ChatSidebarView.swift"), encoding: .utf8)
         #expect(!appRoot.contains("reopenSidebar"))
         #expect(appRoot.contains("FloatingTabBar("))
-        #expect(appRoot.contains(".clipped()"))
-        #expect(!appRoot.contains(".safeAreaInset(edge: .bottom"))
+        #expect(appRoot.contains(".safeAreaInset(edge: .bottom, spacing: 0)"))
         #expect(appRoot.contains("tabStack(for: .conversations)"))
         #expect(appRoot.contains("ShareCenterView("))
         #expect(appRoot.contains("initialCategory: initialCategory"))
         #expect(tabBar.contains(".background(mobileTheme.panel, in: Capsule())"))
-        #expect(!tabBar.contains(".background(mobileTheme.canvas"))
+        #expect(tabBar.contains("floatingBackdrop"))
+        #expect(tabBar.contains("LinearGradient("))
+        #expect(tabBar.contains(".ignoresSafeArea(edges: .bottom)"))
         #expect(!tabBar.contains("mobileBottomEdgeFade"))
-        #expect(!tabBar.contains("LinearGradient"))
         #expect(composer.contains(".background(mobileTheme.panel, in: .rect(cornerRadius: mobileTheme.corner(24)))"))
         #expect(!tabBar.contains(".regularMaterial"))
         #expect(!composer.contains(".regularMaterial"))
@@ -357,5 +357,26 @@ extension MobileTabNavigationTests {
         #expect(sidebar.contains(".personalGoals"))
         #expect(sidebar.contains(".aboutYou"))
         #expect(!sidebar.contains("chat-sidebar-session-"))
+    }
+
+    @Test func horizontalSwipeCaptureArbitratesCleanlyWithoutSimultaneousScrollOrTapLeaks() throws {
+        // Right-only sidebar swipe requires predominantly horizontal rightward drag and respects horizontal scroll.
+        #expect(HorizontalSwipeDecision.shouldBegin(offset: CGPoint(x: 40, y: 12), leftOnly: false, rightOnly: true, canScrollLeft: false, canScrollRight: false))
+        #expect(!HorizontalSwipeDecision.shouldBegin(offset: CGPoint(x: -40, y: 0), leftOnly: false, rightOnly: true, canScrollLeft: false, canScrollRight: false))
+        #expect(!HorizontalSwipeDecision.shouldBegin(offset: CGPoint(x: 20, y: 24), leftOnly: false, rightOnly: true, canScrollLeft: false, canScrollRight: false))
+        #expect(!HorizontalSwipeDecision.shouldBegin(offset: CGPoint(x: 40, y: 0), leftOnly: false, rightOnly: true, canScrollLeft: true, canScrollRight: false))
+
+        // Horizontal scroll yields to right-only sidebar swipe once scrolled to left edge.
+        #expect(HorizontalSwipeDecision.horizontalScrollCanConsumeSwipe(leftOnly: false, rightOnly: true, canScrollLeft: true, canScrollRight: false))
+        #expect(!HorizontalSwipeDecision.horizontalScrollCanConsumeSwipe(leftOnly: false, rightOnly: true, canScrollLeft: false, canScrollRight: true))
+
+        let coreViews = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("XopcMobile/Core/Views", isDirectory: true)
+        let segmented = try String(contentsOf: coreViews.appendingPathComponent("SegmentedTabs.swift"), encoding: .utf8)
+        #expect(segmented.contains("shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer"))
+        #expect(segmented.contains("shouldRequireFailureOf other: UIGestureRecognizer"))
+        #expect(segmented.contains("isExcludedInteractiveControl"))
     }
 }

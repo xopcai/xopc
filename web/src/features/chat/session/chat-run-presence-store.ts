@@ -15,6 +15,7 @@ type ChatRunPresenceState = {
   markCompleted: (conversationId: string, unread: boolean) => void;
   markFailed: (conversationId: string, unread: boolean) => void;
   markViewed: (conversationId: string) => void;
+  markAllViewed: () => void;
   clear: (conversationId: string) => void;
 };
 
@@ -93,6 +94,21 @@ export const useChatRunPresenceStore = create<ChatRunPresenceState>((set) => ({
           [key]: { ...current, unread: false },
         },
       };
+    });
+  },
+  markAllViewed: () => {
+    set((state) => {
+      let changed = false;
+      const next: Record<string, ChatRunPresence> = {};
+      for (const [key, entry] of Object.entries(state.runs)) {
+        if (entry.unread) {
+          changed = true;
+          next[key] = { ...entry, unread: false };
+        } else {
+          next[key] = entry;
+        }
+      }
+      return changed ? { runs: next } : state;
     });
   },
   clear: (conversationId) => {

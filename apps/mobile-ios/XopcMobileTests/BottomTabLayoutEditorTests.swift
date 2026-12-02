@@ -193,4 +193,10 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         )
         XCTAssertTrue(shrunk.mobilePins.isEmpty)
     }
+
+    func testTabDisplayLabelNormalizesWhitespaceAndFallback() {
+        XCTAssertEqual(BottomTabLayoutEditor.tabDisplayLabel("  晨间\n  简报  ", fallback: "brief"), "晨间 简报")
+        XCTAssertEqual(BottomTabLayoutEditor.tabDisplayLabel("   ", fallback: "  my-app  "), "my-app")
+        XCTAssertEqual(BottomTabLayoutEditor.tabDisplayLabel(nil, fallback: "  "), "App")
+    }
 }

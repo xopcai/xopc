@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { SEGMENTED_PAGE_RIGHT_PAN_TAG } from '../common/chatSidebarGesture';
 import {
   XOPC_MOTION_EMPHASIS_MS,
   XOPC_MOTION_MICRO_MS,
@@ -51,12 +52,16 @@ export class XopcPageSwipe implements GestureModifier {
     if (!this.enabled || index < 0 || this.keys.length < 2) return;
     const direction = index === 0 ? PanDirection.Left
       : index === this.keys.length - 1 ? PanDirection.Right : PanDirection.Horizontal;
-    event.addGesture(new PanGestureHandler({ direction, distance: SEGMENTED_PAGE_TAP_SLOP_VP })
+    const handler = new PanGestureHandler({ direction, distance: SEGMENTED_PAGE_TAP_SLOP_VP })
       .onActionEnd((swipe: GestureEvent): void => {
         if (Math.abs(swipe.offsetX) < 56) return;
         const target = index + (swipe.offsetX < 0 ? 1 : -1);
         if (target >= 0 && target < this.keys.length) this.onSelect(this.keys[target]);
-      }));
+      });
+    if (direction !== PanDirection.Left) {
+      handler.tag(SEGMENTED_PAGE_RIGHT_PAN_TAG);
+    }
+    event.addGesture(handler);
   }
 }
 

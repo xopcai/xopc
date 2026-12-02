@@ -31,6 +31,7 @@ struct ConversationsView: View {
     var retapToken = 0
     var refreshToken = 0
     var unreadByConversation: [String: ConversationUnreadItem] = [:]
+    var hasUnreadSummary = false
     var totalUnreadCount = 0
     var onMarkRead: ((ConversationSummary, ConversationUnreadItem?) -> Void)?
     var onMarkAllRead: (() -> Void)?
@@ -479,8 +480,16 @@ struct ConversationsView: View {
             locale: locale
         )
         let unreadItem = unreadByConversation[conversation.key]
-        let rowUnreadCount = unreadItem?.unreadCount ?? (conversation.unreadCount ?? 0)
-        let rowActiveRun = unreadItem?.hasActiveRun ?? (conversation.hasActiveRun ?? false)
+        let rowUnreadCount = ConversationRowPresentation.resolvedUnreadCount(
+            live: unreadItem,
+            fallback: conversation.unreadCount,
+            hasUnreadSummary: hasUnreadSummary
+        )
+        let rowActiveRun = ConversationRowPresentation.resolvedHasActiveRun(
+            live: unreadItem,
+            fallback: conversation.hasActiveRun,
+            hasUnreadSummary: hasUnreadSummary
+        )
         return Button {
             onSelect(conversation)
         } label: {
@@ -785,6 +794,28 @@ enum ConversationRowPresentation {
     private static let zhWeekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
     private static let enWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     private static let enMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    static func resolvedUnreadCount(
+        live: ConversationUnreadItem?,
+        fallback: Int?,
+        hasUnreadSummary: Bool
+    ) -> Int {
+        if let live {
+            return max(0, live.unreadCount)
+        }
+        return hasUnreadSummary ? 0 : max(0, fallback ?? 0)
+    }
+
+    static func resolvedHasActiveRun(
+        live: ConversationUnreadItem?,
+        fallback: Bool?,
+        hasUnreadSummary: Bool
+    ) -> Bool {
+        if let live {
+            return live.hasActiveRun
+        }
+        return hasUnreadSummary ? false : (fallback ?? false)
+    }
 
     static func secondaryAgentName(
         agentID: String?,

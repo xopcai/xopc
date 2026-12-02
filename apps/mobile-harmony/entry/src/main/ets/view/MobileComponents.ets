@@ -1,3 +1,4 @@
+import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
 import { XOPC_ICON_HEADER, XOPC_PAGE_PADDING_X, xopcBackIcon } from '../common/designTokens';
 import {
   XOPC_MOTION_SKELETON_MS,
@@ -28,7 +29,8 @@ export struct XopcPaginationFooter {
           .accessibilityText($r('app.string.loading'))
       } else if (this.failedPage) {
         Button($r('app.string.retry')).height(44).backgroundColor(Color.Transparent)
-          .fontColor(this.colors.accent).clickEffect(xopcClickEffect()).onClick(this.onLoad)
+          .fontColor(this.colors.accent).clickEffect(xopcClickEffect())
+          .onClick((): void => { this.onLoad(); }, CHAT_MESSAGE_TAP_SLOP_VP)
       } else {
         Blank().width('100%').height(32).accessibilityLevel('no')
           .onVisibleAreaChange([0.25], (visible: boolean, ratio: number): void => {
@@ -319,7 +321,7 @@ export struct XopcHubRow {
       .margin({ bottom: 8 })
       .hoverEffect(this.navigable ? HoverEffect.Auto : HoverEffect.None)
       .clickEffect(this.navigable ? xopcClickEffect() : null)
-      .onClick((): void => { if (this.navigable) this.onOpen(); })
+      .onClick((): void => { if (this.navigable) this.onOpen(); }, CHAT_MESSAGE_TAP_SLOP_VP)
   }
 }
 
@@ -356,7 +358,7 @@ export struct XopcEmptyHint {
           .fontColor(this.colors.accent).backgroundColor(this.colors.accentSoft)
           .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
           .clickEffect(xopcClickEffect()).margin({ top: 4 })
-          .onClick((): void => { this.onAction(); })
+          .onClick((): void => { this.onAction(); }, CHAT_MESSAGE_TAP_SLOP_VP)
       }
     }
       .width('100%')
@@ -384,7 +386,7 @@ export struct XopcErrorState {
         .textAlign(TextAlign.Center).constraintSize({ maxWidth: 320 })
       Button(this.actionLabel).height(44).fontSize(14).fontColor(this.colors.foreground)
         .backgroundColor(this.colors.input).clickEffect(xopcClickEffect()).margin({ top: 2 })
-        .onClick((): void => { this.onAction(); })
+        .onClick((): void => { this.onAction(); }, CHAT_MESSAGE_TAP_SLOP_VP)
     }.width('100%').constraintSize({ minHeight: this.compact ? 120 : 220 })
       .justifyContent(FlexAlign.Center).padding(this.compact ? 12 : 24)
       .accessibilityGroup(true)

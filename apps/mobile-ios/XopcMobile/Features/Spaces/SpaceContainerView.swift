@@ -96,19 +96,19 @@ struct SpaceContainerView: View {
                         }
                     }
                 )
-                .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 12)
+                .padding(.bottom, 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if let undoMsg = undoRollbackMessage, let prevRelease = undoRollbackReleaseID {
                 MobileUndoBar(message: undoMsg, undoLabel: "撤销回上一版") {
                     Task { await performUndoRollback(to: prevRelease) }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 16)
+                .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if showFirstPinPrompt, !isPinnedToBottomBar, onToggleBottomPin != nil {
                 firstPinPromptBanner
                     .padding(.horizontal, 16)
-                    .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 16)
+                    .padding(.bottom, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 

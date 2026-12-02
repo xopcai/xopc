@@ -449,13 +449,12 @@ export struct XopcSpaceContainerView {
             }
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 + (this.isPinnedTabRoot ? this.bottomChromeInset : 0) })
           .backgroundColor(this.colors.panel)
         }
       }
       .width('100%')
       .height('100%')
-      .padding({ bottom: this.isPinnedTabRoot ? this.bottomChromeInset : 0 })
       .backgroundColor(this.colors.surface)
 
       if (this.pendingApproval) {

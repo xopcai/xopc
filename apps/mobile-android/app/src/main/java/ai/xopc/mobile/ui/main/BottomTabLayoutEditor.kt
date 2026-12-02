@@ -558,6 +558,15 @@ internal object BottomTabLayoutEditor {
       null
   }
 
+  private val whitespaceRun = Regex("\\s+")
+
+  fun tabDisplayLabel(raw: String?, fallback: String = "App"): String {
+    val normalized = raw?.trim()?.replace(whitespaceRun, " ").orEmpty()
+    if (normalized.isNotEmpty()) return normalized
+    val fallbackNormalized = fallback.trim().replace(whitespaceRun, " ")
+    return fallbackNormalized.ifEmpty { "App" }
+  }
+
   @Composable
   fun spaceBadgeColors(seed: String, scheme: ColorScheme): Pair<Color, Color> {
     val status = LocalStatusColors.current

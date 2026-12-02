@@ -16,6 +16,7 @@ import {
   resetBottomTabsLayout,
   restoreRelocatedNativeTabInLayout,
   swapPinnedSpacesInLayout,
+  tabDisplayLabel,
   toneForSpaceSeed,
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
@@ -36,6 +37,7 @@ import {
   XopcSpaceSummary,
 } from '../common/spacesModels';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
+import { XopcSpaceAppIcon } from './CapabilityLogo';
 import { XopcRectBox } from './SpaceDragDropDock';
 
 type DragItemKind = '' | 'bar-tab' | 'relocated-native' | 'space';
@@ -151,9 +153,13 @@ export struct XopcBottomTabEditorSheet {
     return resolveMobileTabLayout(this.spacesLayout, this.installedIds()).relocatedCoreTabs;
   }
 
+  private spaceByExtensionId(extId: string): XopcSpaceSummary | undefined {
+    return this.spaces.find((s: XopcSpaceSummary): boolean => s.extensionId === extId || s.id === extId);
+  }
+
   private spaceName(extId: string): string {
-    const found = this.spaces.find((s: XopcSpaceSummary): boolean => s.extensionId === extId);
-    return found && found.name ? found.name : extId;
+    const found = this.spaceByExtensionId(extId);
+    return tabDisplayLabel(found?.name, extId);
   }
 
   private tabLabel(tab: XopcMobileTab): string {
@@ -564,19 +570,14 @@ export struct XopcBottomTabEditorSheet {
             .fontSize(16)
             .fontColor([this.colors.tertiary])
         } else if (isPinnedSpaceTab(tab)) {
-          Text((this.tabLabel(tab).slice(0, 1) || 'A').toUpperCase())
-            .fontSize(10)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.selectedTab === tab || this.isExternalSlotHighlighted(tab)
-              ? this.colors.onAccent
-              : this.colors.highlightFg(toneForSpaceSeed(pinnedSpaceIdFromTab(tab))))
-            .textAlign(TextAlign.Center)
-            .width(19)
-            .height(19)
-            .borderRadius(6)
-            .backgroundColor(this.selectedTab === tab || this.isExternalSlotHighlighted(tab)
-              ? this.colors.accent
-              : this.colors.highlightBg(toneForSpaceSeed(pinnedSpaceIdFromTab(tab))))
+          XopcSpaceAppIcon({
+            iconUrl: this.spaceByExtensionId(pinnedSpaceIdFromTab(tab))?.iconUrl ?? '',
+            icon: this.spaceByExtensionId(pinnedSpaceIdFromTab(tab))?.icon ?? '',
+            label: this.tabLabel(tab),
+            seed: pinnedSpaceIdFromTab(tab),
+            extent: 20,
+            radius: 6,
+          })
         } else {
           SymbolGlyph(this.nativeSymbol(tab as XopcReplaceableMobileTab))
             .fontSize(16)
@@ -592,6 +593,9 @@ export struct XopcBottomTabEditorSheet {
             : (this.selectedTab === tab || this.isExternalSlotHighlighted(tab)
               ? this.colors.accent
               : this.colors.foreground))
+          .width('100%')
+          .constraintSize({ maxWidth: 80 })
+          .textAlign(TextAlign.Center)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -599,7 +603,7 @@ export struct XopcBottomTabEditorSheet {
       .height(48)
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
-      .padding({ left: 2, right: 2 })
+      .padding({ left: 6, right: 6 })
       .borderRadius(24)
       .backgroundColor(
         this.dragKind === 'bar-tab' && this.dragBarTab === tab
@@ -717,15 +721,14 @@ export struct XopcBottomTabEditorSheet {
   private floatingDragPill() {
     Row({ space: 8 }) {
       if (this.dragKind === 'space' || (this.dragKind === 'bar-tab' && this.dragBarTab && isPinnedSpaceTab(this.dragBarTab as XopcMobileTab))) {
-        Text((this.dragLabel.slice(0, 1) || 'A').toUpperCase())
-          .fontSize(11)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.colors.highlightFg(toneForSpaceSeed(this.dragSpaceId)))
-          .textAlign(TextAlign.Center)
-          .width(24)
-          .height(24)
-          .borderRadius(7)
-          .backgroundColor(this.colors.highlightBg(toneForSpaceSeed(this.dragSpaceId)))
+        XopcSpaceAppIcon({
+          iconUrl: this.spaceByExtensionId(this.dragSpaceId)?.iconUrl ?? '',
+          icon: this.spaceByExtensionId(this.dragSpaceId)?.icon ?? '',
+          label: this.dragLabel,
+          seed: this.dragSpaceId,
+          extent: 24,
+          radius: 7,
+        })
       } else if (this.dragKind === 'relocated-native' && this.dragNativeTab) {
         SymbolGlyph(this.nativeSymbol(this.dragNativeTab as XopcReplaceableMobileTab))
           .fontSize(15)
@@ -739,7 +742,9 @@ export struct XopcBottomTabEditorSheet {
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.hoverRemoveZone ? this.colors.danger : this.colors.foreground)
+        .constraintSize({ maxWidth: 180 })
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .padding({ left: 10, right: 14, top: 8, bottom: 8 })
     .borderRadius(22)

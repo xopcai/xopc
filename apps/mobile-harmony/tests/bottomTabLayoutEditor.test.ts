@@ -12,6 +12,7 @@ import {
   reorderVisibleTabInLayout,
   resetBottomTabsLayout,
   restoreRelocatedNativeTabInLayout,
+  tabDisplayLabel,
   unpinSpaceFromLayout,
 } from '../entry/src/main/ets/common/bottomTabLayoutEditor.ets';
 import { pinnedSpaceTabId } from '../entry/src/main/ets/common/mobileTabNavigation.ets';
@@ -189,5 +190,11 @@ describe('HarmonyOS bottom tab layout editor', () => {
     ]);
     expect(shrunkAfterUnpin!.mobilePins).toEqual([]);
     expect(resolveMobileTabLayout(shrunkAfterUnpin!, installed).relocatedCoreTabs).toEqual(['library']);
+  });
+
+  it('normalizes whitespace and fallbacks for bottom tab display labels', () => {
+    expect(tabDisplayLabel('  晨间\n  简报  ', 'brief')).toBe('晨间 简报');
+    expect(tabDisplayLabel('   ', '  my-app  ')).toBe('my-app');
+    expect(tabDisplayLabel(undefined, '   ')).toBe('App');
   });
 });

@@ -257,18 +257,24 @@ extension BottomTabEditorSheet {
     private func previewSlotLabel(tab: MobileTab, title: String, selected: Bool, activeFill: Color, isBeingDraggedFromBar: Bool) -> some View {
         VStack(spacing: 3) {
             BottomTabEditorSlotIcon(
-                tab: tab, selected: selected, label: title,
-                configuration: configuration, personalAgent: personalAgent
+                tab: tab,
+                selected: selected,
+                label: title,
+                space: space(for: tab),
+                configuration: configuration,
+                personalAgent: personalAgent
             )
             .frame(width: 22, height: 20)
             Text(verbatim: title)
                 .font(.system(size: 10, weight: selected ? .semibold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 80)
         }
         .foregroundStyle(tab == .ada ? mobileTheme.tertiary : (selected ? mobileTheme.action : mobileTheme.foreground))
-        .frame(maxWidth: .infinity, minHeight: 48)
-        .padding(.horizontal, 3)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 48)
+        .padding(.horizontal, 6)
         .background(Capsule().fill(activeFill))
         .overlay(
             Capsule().stroke(

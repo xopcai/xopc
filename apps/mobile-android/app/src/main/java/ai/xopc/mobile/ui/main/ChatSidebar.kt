@@ -23,12 +23,17 @@ import androidx.compose.ui.BiasAbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -44,21 +49,95 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+internal enum class HorizontalSwipeMoveDecision {
+  StartDrag,
+  Yield,
+  SuppressTapAndContinue,
+  Continue,
+}
+
+internal fun classifyHorizontalSwipeMove(
+  offsetX: Float,
+  offsetY: Float,
+  touchSlop: Float,
+  allowLeft: Boolean,
+  allowRight: Boolean,
+): HorizontalSwipeMoveDecision {
+  val absX = abs(offsetX)
+  val absY = abs(offsetY)
+  if (absY > touchSlop && absY >= absX) return HorizontalSwipeMoveDecision.Yield
+  if (absX >= touchSlop && absX >= absY * 1.25f) {
+    if (offsetX < 0f && !allowLeft || offsetX > 0f && !allowRight) {
+      return HorizontalSwipeMoveDecision.Yield
+    }
+    return HorizontalSwipeMoveDecision.StartDrag
+  }
+  val inAllowedDirection = (offsetX > 0f && allowRight) || (offsetX < 0f && allowLeft)
+  if (absX > touchSlop && absX > absY && inAllowedDirection) {
+    return HorizontalSwipeMoveDecision.SuppressTapAndContinue
+  }
+  return HorizontalSwipeMoveDecision.Continue
+}
+
+internal class HorizontalSwipeExclusionRegistry {
+  private val regions = LinkedHashMap<Any, Rect>()
+
+  fun update(token: Any, rect: Rect) {
+    regions[token] = rect
+  }
+
+  fun remove(token: Any) {
+    regions.remove(token)
+  }
+
+  fun contains(rootPoint: Offset): Boolean = regions.values.any { it.contains(rootPoint) }
+}
+
+internal val LocalHorizontalSwipeExclusions = staticCompositionLocalOf<HorizontalSwipeExclusionRegistry?> { null }
+
+internal fun Modifier.claimSidebarRightSwipe(active: Boolean): Modifier = composed {
+  val registry = LocalHorizontalSwipeExclusions.current ?: return@composed this
+  val token = remember { Any() }
+  val latestActive by rememberUpdatedState(active)
+  var lastBounds by remember { mutableStateOf<Rect?>(null) }
+  DisposableEffect(registry, token) {
+    onDispose { registry.remove(token) }
+  }
+  LaunchedEffect(registry, token, active, lastBounds) {
+    val bounds = lastBounds
+    if (active && bounds != null) registry.update(token, bounds)
+    else registry.remove(token)
+  }
+  onGloballyPositioned { coords ->
+    val bounds = if (coords.isAttached) coords.boundsInRoot() else null
+    lastBounds = bounds
+    if (latestActive && bounds != null) registry.update(token, bounds)
+    else registry.remove(token)
+  }
+}
+
 internal fun Modifier.horizontalSwipe(
   enabled: Boolean = true, leftGestureEdge: Int = 0, rightGestureEdge: Int = 0,
   allowLeft: Boolean = true, allowRight: Boolean = true,
+  respectExclusions: Boolean = false,
   onDrag: (Float) -> Unit = {}, onRelease: (Float, Float) -> Unit, onCancel: () -> Unit = {},
 ): Modifier = if (!enabled) this else composed {
   val currentDrag by rememberUpdatedState(onDrag)
   val currentRelease by rememberUpdatedState(onRelease)
   val currentCancel by rememberUpdatedState(onCancel)
-  pointerInput(leftGestureEdge, rightGestureEdge, allowLeft, allowRight) {
+  val exclusions = if (respectExclusions) LocalHorizontalSwipeExclusions.current else null
+  var hostRootOffset by remember { mutableStateOf(Offset.Zero) }
+  onGloballyPositioned { coords ->
+    if (coords.isAttached) hostRootOffset = coords.positionInRoot()
+  }.pointerInput(leftGestureEdge, rightGestureEdge, allowLeft, allowRight, exclusions) {
     awaitEachGesture {
       val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
       if (down.position.x < leftGestureEdge || down.position.x > size.width - rightGestureEdge) return@awaitEachGesture
+      if (exclusions != null && exclusions.contains(hostRootOffset + down.position)) return@awaitEachGesture
       val tracker = VelocityTracker()
       tracker.addPosition(down.uptimeMillis, down.position)
       var dragging = false
+      var suppressedTap = false
       try {
         while (true) {
           val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -71,14 +150,23 @@ internal fun Modifier.horizontalSwipe(
               dragging = false
               change.consume()
               currentRelease(offset.x, tracker.calculateVelocity().x)
+            } else if (suppressedTap) {
+              change.consume()
             }
             break
           }
           if (!dragging) {
-            if (abs(offset.y) > viewConfiguration.touchSlop && abs(offset.y) >= abs(offset.x)) break
-            if (abs(offset.x) < viewConfiguration.touchSlop || abs(offset.x) < abs(offset.y) * 1.25f) continue
-            if (offset.x < 0f && !allowLeft || offset.x > 0f && !allowRight) break
-            dragging = true
+            when (classifyHorizontalSwipeMove(offset.x, offset.y, viewConfiguration.touchSlop, allowLeft, allowRight)) {
+              HorizontalSwipeMoveDecision.Yield -> break
+              HorizontalSwipeMoveDecision.Continue -> continue
+              HorizontalSwipeMoveDecision.SuppressTapAndContinue -> {
+                suppressedTap = true
+                continue
+              }
+              HorizontalSwipeMoveDecision.StartDrag -> {
+                dragging = true
+              }
+            }
           }
           change.consume()
           currentDrag(offset.x)

@@ -1,11 +1,10 @@
 import SwiftUI
 
 struct BottomTabEditorSlotIcon: View {
-    @Environment(\.mobileTheme) private var mobileTheme
-
     let tab: MobileTab
     let selected: Bool
     let label: String
+    var space: SpaceSummary?
     let configuration: GatewayConfiguration
     let personalAgent: PersonalAgentRecord?
 
@@ -22,9 +21,14 @@ struct BottomTabEditorSlotIcon: View {
         case .library:
             Image(systemName: selected ? "doc.on.doc.fill" : "doc.on.doc").font(.caption.weight(.semibold))
         case let .pinnedSpace(spaceID):
-            let badge = BottomTabLayoutEditor.badgeColors(for: spaceID, theme: mobileTheme)
-            RoundedRectangle(cornerRadius: 6).fill(badge.fill).frame(width: 20, height: 20)
-                .overlay(Text(String((label.isEmpty ? "A" : label).prefix(1))).font(.system(size: 10, weight: .bold)).foregroundStyle(badge.foreground))
+            SpaceAppIconView(
+                iconUrl: space?.iconUrl,
+                icon: space?.icon,
+                title: label,
+                seed: spaceID,
+                size: 20,
+                cornerRadius: 6
+            )
         }
     }
 }
