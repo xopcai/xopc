@@ -65,3 +65,13 @@ export function buildThemeInfo(mode: 'light' | 'dark'): ThemeInfo {
     fontFamilyMono: computedStyle.getPropertyValue('--font-mono').trim(),
   };
 }
+
+/** Read tokens after the theme store has applied a preset or mode to the DOM. */
+export function observeExtensionTheme(onChange: (theme: ThemeInfo) => void): () => void {
+  const root = document.documentElement;
+  const observer = new MutationObserver(() => {
+    onChange(buildThemeInfo(root.dataset.theme === 'dark' ? 'dark' : 'light'));
+  });
+  observer.observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-color-scheme'] });
+  return () => observer.disconnect();
+}

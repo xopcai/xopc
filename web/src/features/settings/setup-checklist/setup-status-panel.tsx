@@ -35,9 +35,9 @@ import type {
 import { useSetupChecklist } from './use-setup-checklist';
 
 function statusClass(status: 'pass' | 'warn' | 'fail' | 'skip'): string {
-  if (status === 'pass') return 'bg-success-soft text-success';
-  if (status === 'warn') return 'bg-amber-500/10 text-amber-700 dark:text-amber-300';
-  if (status === 'fail') return 'bg-red-500/10 text-red-700 dark:text-red-300';
+  if (status === 'pass') return 'bg-success-soft text-success-fg';
+  if (status === 'warn') return 'bg-warning-soft text-warning-fg';
+  if (status === 'fail') return 'bg-danger-soft text-danger-fg';
   return 'bg-surface-hover text-fg-muted';
 }
 
@@ -52,7 +52,7 @@ function healthMeta(tier: SetupHealthTier, s: ReturnType<typeof messages>['setup
   if (tier === 'blocked') {
     return {
       icon: XCircle,
-      className: 'bg-red-500/10 text-red-950 dark:text-red-100',
+      className: 'bg-danger-soft text-danger-fg',
       title: s.health.blockedTitle,
       body: s.health.blockedBody,
       action: s.health.viewIssues,
@@ -62,7 +62,7 @@ function healthMeta(tier: SetupHealthTier, s: ReturnType<typeof messages>['setup
   if (tier === 'attention') {
     return {
       icon: AlertTriangle,
-      className: 'bg-amber-500/10 text-amber-950 dark:text-amber-100',
+      className: 'bg-warning-soft text-warning-fg',
       title: s.health.attentionTitle,
       body: s.health.attentionBody,
       action: s.health.viewIssues,
@@ -81,7 +81,7 @@ function healthMeta(tier: SetupHealthTier, s: ReturnType<typeof messages>['setup
   }
   return {
     icon: CheckCircle2,
-    className: 'bg-success-soft text-success',
+    className: 'bg-success-soft text-success-fg',
     title: s.health.readyTitle,
     body: s.health.readyBody,
     action: s.health.startChat,
@@ -301,7 +301,7 @@ export function SetupStatusPanel() {
       <SettingsPageHeader title={s.title} />
 
       {error ? (
-        <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300">
+        <p className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger-fg" role="alert">
           {s.loadError}
         </p>
       ) : null}

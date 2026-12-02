@@ -47,6 +47,7 @@ export type ClarifyRequestPayload = ClarificationPresentation & {
   /** Stable hash of the exact operation guarded by an approval. */
   approvalKey?: string;
   deviceInteraction?: import('@xopcai/gateway-contract').DeviceInteractionCheckpoint;
+  deviceGrantRequest?: import('@xopcai/gateway-contract').DeviceGrantRequestCheckpoint;
 };
 
 export type ClarifyRequestResult =

@@ -43,9 +43,9 @@ const ACTIVITY_PAGE_SIZE = 20;
 type ManagementTab = 'devices' | 'activity';
 
 function statusClass(status: 'online' | 'wakeable' | 'offline' | 'revoked' | 'running' | 'succeeded' | 'failed') {
-  if (status === 'online' || status === 'succeeded') return 'bg-success-soft text-success';
+  if (status === 'online' || status === 'succeeded') return 'bg-success-soft text-success-fg';
   if (status === 'running' || status === 'wakeable') return 'bg-accent-soft text-accent-fg';
-  if (status === 'failed' || status === 'revoked') return 'bg-danger-soft text-danger';
+  if (status === 'failed' || status === 'revoked') return 'bg-danger-soft text-danger-fg';
   return 'bg-surface-hover text-fg-muted';
 }
 
@@ -282,7 +282,7 @@ export function EndpointToolsManagementSettings() {
                   aria-label={copy.selectPage}
                   checked={allPageSelected}
                   disabled={selectablePageIds.length === 0}
-                  className="size-4 accent-accent"
+                  className="ui-checkbox"
                   onChange={(event) => {
                     setSelectedIds((current) => {
                       const next = new Set(current);
@@ -309,7 +309,7 @@ export function EndpointToolsManagementSettings() {
                       checked={selectedIds.has(device.id)}
                       disabled={status === 'revoked'}
                       aria-label={copy.selectDevice.replace('{{name}}', device.displayName)}
-                      className="size-4 accent-accent"
+                      className="ui-checkbox"
                       onChange={(event) => {
                         setSelectedIds((current) => {
                           const next = new Set(current);

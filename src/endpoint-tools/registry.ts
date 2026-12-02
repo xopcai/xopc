@@ -87,10 +87,16 @@ function snapshot(connection: EndpointConnection): EndpointConnectionSnapshot {
 export class EndpointRegistry {
   private readonly connectionByEndpointId = new Map<string, EndpointConnection>();
   private readonly changeListeners = new Set<(endpointId: string, reason?: 'connection' | 'authorization' | 'catalog') => void>();
+  private readonly availabilityListeners = new Set<(endpointId: string, availability: EndpointAvailability) => void>();
 
   onChange(listener: (endpointId: string, reason?: 'connection' | 'authorization' | 'catalog') => void): () => void {
     this.changeListeners.add(listener);
     return () => { this.changeListeners.delete(listener); };
+  }
+
+  onAvailabilityChange(listener: (endpointId: string, availability: EndpointAvailability) => void): () => void {
+    this.availabilityListeners.add(listener);
+    return () => { this.availabilityListeners.delete(listener); };
   }
 
   private readonly principalRevocationListeners = new Map<string, Set<() => void>>();
@@ -168,6 +174,7 @@ export class EndpointRegistry {
     };
     this.connectionByEndpointId.set(connection.endpointId, connection);
     for (const listener of this.changeListeners) listener(connection.endpointId);
+    for (const listener of this.availabilityListeners) listener(connection.endpointId, connection.availability);
     return { connection: snapshot(connection), turnToken: connection.turnToken };
   }
 
@@ -186,8 +193,12 @@ export class EndpointRegistry {
     now = Date.now(),
   ): void {
     const connection = this.requireConnection(endpointId, connectionId);
+    const previous = connection.availability;
     connection.availability = availability;
     connection.lastHeartbeatAt = now;
+    if (previous !== availability) {
+      for (const listener of this.availabilityListeners) listener(endpointId, availability);
+    }
   }
 
   updateWorkspaceSummary(

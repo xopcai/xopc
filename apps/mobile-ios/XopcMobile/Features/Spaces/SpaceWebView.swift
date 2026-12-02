@@ -6,6 +6,8 @@ struct SpaceWebView: UIViewRepresentable {
     let accountScope: String
     let bridge: SpaceNativeBridge
     let tabBarInset: CGFloat
+    let safeAreaTop: CGFloat
+    let safeAreaBottom: CGFloat
     let isDarkMode: Bool
     let reloadToken: Int
 
@@ -44,8 +46,13 @@ struct SpaceWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         bridge.webView = webView
-        let envChanged = bridge.tabBarInset != tabBarInset || bridge.isDarkMode != isDarkMode
+        let envChanged = bridge.tabBarInset != tabBarInset
+            || bridge.safeAreaTop != safeAreaTop
+            || bridge.safeAreaBottom != safeAreaBottom
+            || bridge.isDarkMode != isDarkMode
         bridge.tabBarInset = tabBarInset
+        bridge.safeAreaTop = safeAreaTop
+        bridge.safeAreaBottom = safeAreaBottom
         bridge.isDarkMode = isDarkMode
         if envChanged {
             bridge.pushEnvironmentUpdate()

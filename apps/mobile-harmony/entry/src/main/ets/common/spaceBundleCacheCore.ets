@@ -13,8 +13,10 @@ export interface XopcSpaceBundleStorage {
     releaseId: string,
     files: Map<string, Uint8Array>,
     mimeIndex: Record<string, string>,
+    entrypoint?: string,
   ): Promise<void>;
   hasRelease(scope: string, extensionId: string, releaseId: string): Promise<boolean>;
+  readEntrypoint?(scope: string, extensionId: string, releaseId: string): Promise<string | undefined>;
   readFile(
     scope: string,
     extensionId: string,
@@ -140,11 +142,18 @@ export class XopcSpaceBundleCacheCore {
       mimeIndex[cleanPath] = file.mimeType || spaceMimeTypeForPath(cleanPath);
     }
 
-    await this.storage.commitRelease(scope, bundle.extensionId, bundle.releaseId, verifiedFiles, mimeIndex);
+    const cleanEntrypoint = sanitizeSpaceAssetPath(bundle.entrypoint) ?? 'ui/index.html';
+    await this.storage.commitRelease(scope, bundle.extensionId, bundle.releaseId, verifiedFiles, mimeIndex, cleanEntrypoint);
   }
 
   async hasBundle(scope: string, extensionId: string, releaseId: string): Promise<boolean> {
     return this.storage.hasRelease(scope, extensionId, releaseId);
+  }
+
+  async readEntrypoint(scope: string, extensionId: string, releaseId: string): Promise<string> {
+    if (!this.storage.readEntrypoint) return 'ui/index.html';
+    const raw = await this.storage.readEntrypoint(scope, extensionId, releaseId);
+    return (raw ? sanitizeSpaceAssetPath(raw) : undefined) ?? 'ui/index.html';
   }
 
   async readAsset(
@@ -188,6 +197,7 @@ export class XopcSpaceBundleCacheCore {
 
 export class XopcInMemorySpaceBundleStorage implements XopcSpaceBundleStorage {
   private readonly releases: Map<string, Map<string, XopcSpaceCachedAsset>> = new Map();
+  private readonly entrypoints: Map<string, string> = new Map();
   private readonly hasher: (bytes: Uint8Array) => Promise<string>;
 
   constructor(hasher: (bytes: Uint8Array) => Promise<string>) {
@@ -208,6 +218,7 @@ export class XopcInMemorySpaceBundleStorage implements XopcSpaceBundleStorage {
     releaseId: string,
     files: Map<string, Uint8Array>,
     mimeIndex: Record<string, string>,
+    entrypoint?: string,
   ): Promise<void> {
     const bucket = new Map<string, XopcSpaceCachedAsset>();
     files.forEach((bytes: Uint8Array, path: string): void => {
@@ -216,11 +227,17 @@ export class XopcInMemorySpaceBundleStorage implements XopcSpaceBundleStorage {
         mimeType: mimeIndex[path] || spaceMimeTypeForPath(path),
       });
     });
-    this.releases.set(this.releaseKey(scope, extensionId, releaseId), bucket);
+    const key = this.releaseKey(scope, extensionId, releaseId);
+    this.releases.set(key, bucket);
+    this.entrypoints.set(key, entrypoint ?? 'ui/index.html');
   }
 
   async hasRelease(scope: string, extensionId: string, releaseId: string): Promise<boolean> {
     return this.releases.has(this.releaseKey(scope, extensionId, releaseId));
+  }
+
+  async readEntrypoint(scope: string, extensionId: string, releaseId: string): Promise<string | undefined> {
+    return this.entrypoints.get(this.releaseKey(scope, extensionId, releaseId));
   }
 
   async readFile(

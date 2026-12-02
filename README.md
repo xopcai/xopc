@@ -176,6 +176,7 @@ See [User understanding and privacy](./docs/user-understanding.md), [channel sec
 ## Contributing
 
 ```bash
+git submodule update --init catalog
 pnpm install && pnpm run dev    # CLI via tsx
 pnpm run dev:gateway            # dev gateway uses ~/.xopc-dev + info logs
 pnpm run build && pnpm run test:all && pnpm run lint

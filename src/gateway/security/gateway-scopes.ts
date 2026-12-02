@@ -170,8 +170,17 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (method === 'GET' && /^\/api\/local-apps\/[^/]+\/bundle\/[^/]+$/.test(path)) {
     return 'workspace.read';
   }
+  if (path === '/api/local-apps/mobile-jobs') {
+    return method === 'GET' ? 'workspace.read' : 'gateway.admin';
+  }
+  if (path === '/api/local-apps/mobile-create') {
+    return method === 'POST' ? 'workspace.write' : 'gateway.admin';
+  }
   if (/^\/api\/local-apps\/[^/]+\/records\/sync$/.test(path)) {
     return method === 'POST' ? 'workspace.write' : 'gateway.admin';
+  }
+  if (/^\/api\/local-apps\/[^/]+\/records\/seed$/.test(path)) {
+    return method === 'DELETE' ? 'workspace.write' : 'gateway.admin';
   }
   if (/^\/api\/local-apps\/[^/]+\/records\/[^/]+$/.test(path)) {
     if (method === 'GET') return 'workspace.read';
@@ -183,6 +192,21 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
     return 'gateway.admin';
   }
   if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/mobile-refine$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/blueprint\/confirm$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/mobile-publish$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (method === 'DELETE' && /^\/api\/local-apps\/[^/]+\/mobile-job$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (method === 'PATCH' && /^\/api\/local-apps\/[^/]+\/quick-settings$/.test(path)) {
+    return 'workspace.write';
+  }
+  if (method === 'POST' && /^\/api\/local-apps\/[^/]+\/rollback$/.test(path)) {
     return 'workspace.write';
   }
   if (

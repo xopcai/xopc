@@ -40,7 +40,7 @@ function Field({
     <div className="flex flex-col gap-1.5">
       <div className="text-sm font-medium text-fg">{label}</div>
       {children}
-      <p className="text-xs leading-relaxed text-fg-subtle">{description}</p>
+      {description ? <p className="text-xs leading-relaxed text-fg-subtle">{description}</p> : null}
     </div>
   );
 }
@@ -158,7 +158,11 @@ export function WebSearchSettingsPanel() {
 
   return (
     <div className="flex flex-col gap-5" onBlurCapture={autosave.onBlurCapture}>
-      {autosave.error ? <p className="text-sm text-red-600 dark:text-red-400">{autosave.error}</p> : null}
+      {autosave.error ? (
+        <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
+          {autosave.error}
+        </p>
+      ) : null}
 
       <SettingsFormSection>
         <SettingsFormSectionHeader
@@ -250,15 +254,22 @@ export function WebSearchSettingsPanel() {
         </div>
       </SettingsFormSection>
 
-      <details className="rounded-xl bg-surface-hover/20 p-4"><summary className="cursor-pointer text-sm font-medium text-fg">{w.sectionBlocklist} · {form.blocklistEnabled ? form.blocklistDomains.length : 0}</summary>
-        <SettingsFormSection>
-          <SettingsFormSectionHeader
-            icon={ShieldCheck}
-            title={w.sectionBlocklist}
-            subtitle={w.sectionBlocklistHint}
-          />
-          <div className="flex max-w-2xl flex-col gap-4">
-            <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
+      <SettingsFormSection>
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ShieldCheck className="size-4 shrink-0 text-fg-muted" aria-hidden />
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-fg">{w.sectionBlocklist}</div>
+                <p className="mt-0.5 text-xs text-fg-muted">{w.sectionBlocklistHint}</p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-full bg-surface-hover px-2 py-0.5 text-xs tabular-nums text-fg-muted">
+              {form.blocklistEnabled ? form.blocklistDomains.length : 0}
+            </span>
+          </summary>
+          <div className="mt-4 flex max-w-2xl flex-col gap-4 border-t border-edge-subtle pt-4">
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
               <input
                 type="checkbox"
                 className="ui-checkbox mt-0.5"
@@ -287,8 +298,8 @@ export function WebSearchSettingsPanel() {
               </Field>
             ) : null}
           </div>
-        </SettingsFormSection>
-      </details>
+        </details>
+      </SettingsFormSection>
 
     </div>
   );

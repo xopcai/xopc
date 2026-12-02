@@ -47,7 +47,14 @@ export function createProductDispatcher(getNotes?: () => NotesService | undefine
   if (localApps) {
     registerLocalAppReadCapabilities(dispatcher, localApps);
     registerLocalAppWriteCapabilities(dispatcher, localApps);
-    registerLocalAppRecordCapabilities(dispatcher, () => localApps);
+    registerLocalAppRecordCapabilities(dispatcher, () => localApps, (event) => {
+      localApps.emitRecordDelta?.({
+        appId: event.appId,
+        extensionId: event.extensionId,
+        collection: event.collection,
+        records: [event.record],
+      });
+    });
     registerLocalAppLayoutCapabilities(dispatcher, () => localApps);
   }
   registerNoteReadCapabilities(dispatcher, () => {

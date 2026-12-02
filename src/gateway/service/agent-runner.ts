@@ -33,6 +33,7 @@ import {
   createClarificationWait,
   getClarification,
   getClarificationSnapshot,
+  listOpenForegroundDeviceWaits,
   reopenDeviceInteraction,
   resolveClarification,
   supersedeActiveClarification,
@@ -83,6 +84,11 @@ const log = createLogger('Gateway:AgentRunner');
 export interface GatewayAgentRunnerOptions {
   secretRequests?: SecretRequests;
   canResumeDeviceInteraction?: (conversationId: string, checkpoint: import('@xopcai/gateway-contract').DeviceInteractionCheckpoint) => boolean;
+  issueDeviceGrantForApproval?: (
+    conversationId: string,
+    request: import('@xopcai/gateway-contract').DeviceGrantRequestCheckpoint,
+  ) => { status: 'issued' } | { status: 'needs_foreground'; displayName: string } | { status: 'unavailable' };
+  isDeviceForeground?: (endpointId: string) => boolean;
   afterConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput, status: string) => Promise<void>;
   validateConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput) => Promise<boolean>;
   continueConnection?: (wait: import('@xopcai/gateway-contract').ConnectionWait, idempotencyKey: string) => Promise<void>;
@@ -481,12 +487,75 @@ export class GatewayAgentRunner {
       && !this.opts.canResumeDeviceInteraction?.(wait.conversationId, wait.deviceInteraction)) {
       return { ok: false as const, code: 'CONFLICT' as const, clarification: wait };
     }
+    if (wait?.deviceGrantRequest && wait.status === 'open' && input.action === 'answer' && input.responseActor) {
+      const isOwner = input.responseActor.kind === 'owner' && input.responseActor.scopes.includes('gateway.admin');
+      const actorMatches = isOwner && deviceExecutionPrincipalId(input.responseActor) === wait.deviceGrantRequest.actorPrincipalId;
+      if (actorMatches) {
+        if (wait.kind === 'approval' && input.decision === 'approve') {
+          const grantResult = this.opts.issueDeviceGrantForApproval?.(wait.conversationId, wait.deviceGrantRequest);
+          if (grantResult?.status === 'unavailable') {
+            return { ok: false as const, code: 'CONFLICT' as const, clarification: wait };
+          }
+          if (grantResult?.status === 'needs_foreground') {
+            const approved = resolveClarification({ ...input, skipResume: true });
+            if (!approved.ok) return approved;
+            this.opts.emit('clarification.updated', approved.clarification);
+            const fgWait = createClarificationWait({
+              conversationId: wait.conversationId,
+              runId: wait.originRunId,
+              toolCallId: `${wait.originToolCallId}:foreground`,
+              kind: 'input',
+              question: `Open xopc on ${grantResult.displayName} to continue automatically.`,
+              choiceDetails: [{ id: 'device_ready', label: 'Opened xopc, continue' }],
+              deviceGrantRequest: {
+                ...wait.deviceGrantRequest,
+                waitForForeground: true,
+                preApproved: true,
+              },
+            });
+            this.opts.emit('clarification.created', fgWait);
+            return { ok: true as const, clarification: fgWait, idempotent: false, queued: false };
+          }
+        } else if (wait.deviceGrantRequest.waitForForeground) {
+          if (this.opts.isDeviceForeground && !this.opts.isDeviceForeground(wait.deviceGrantRequest.targetEndpointId)) {
+            return { ok: false as const, code: 'CONFLICT' as const, clarification: wait };
+          }
+          if (wait.deviceGrantRequest.preApproved) {
+            const grantResult = this.opts.issueDeviceGrantForApproval?.(wait.conversationId, wait.deviceGrantRequest);
+            if (grantResult && grantResult.status !== 'issued') {
+              return { ok: false as const, code: 'CONFLICT' as const, clarification: wait };
+            }
+          }
+        }
+      }
+    }
     const result = resolveClarification(input);
     if (result.ok) {
       this.opts.emit('clarification.updated', result.clarification);
       if (result.queued) void this.inputs.drain(result.clarification.conversationId);
     }
     return result;
+  }
+
+  handleEndpointAvailabilityChange(endpointId: string, availability: 'foreground' | 'background'): void {
+    if (availability !== 'foreground') return;
+    const waits = listOpenForegroundDeviceWaits(endpointId);
+    for (const wait of waits) {
+      const request = wait.deviceGrantRequest;
+      if (!request) continue;
+      this.resolveClarificationResponse({
+        id: wait.id,
+        expectedVersion: wait.version,
+        idempotencyKey: `auto-foreground:${wait.id}:${wait.version}`,
+        action: 'answer',
+        response: { choiceId: 'device_ready' },
+        responseActor: {
+          kind: 'owner',
+          principalId: request.actorPrincipalId,
+          scopes: ['gateway.admin'],
+        },
+      });
+    }
   }
 
   getClarificationById(id: string) {
@@ -705,7 +774,7 @@ export class GatewayAgentRunner {
     publishStreamFor: (runId: string) => (event: ClarificationStreamEvent) => void;
   }): Promise<ClarifyRequestResult> {
     const { conversationId, request, publishStreamFor } = opts;
-    const ordinaryInput = request.kind !== 'approval' && !request.deviceInteraction;
+    const ordinaryInput = request.kind !== 'approval' && !request.deviceInteraction && !request.deviceGrantRequest;
     const taskSession = ordinaryInput || request.schemaVersion === 2
       ? new TaskConversationRepository().resolveActiveExecutionSession(conversationId) : undefined;
     const input = taskSession || request.schemaVersion === 2 ? findSessionInputByRunId(conversationId, opts.runId) : undefined;
@@ -759,7 +828,7 @@ export class GatewayAgentRunner {
           }
         : undefined;
     const persistedSession = getClarificationSnapshot(conversationId);
-    if (!persistedSession && !request.deviceInteraction && this.externalStreamBySession.has(conversationId)) {
+    if (!persistedSession && !request.deviceInteraction && !request.deviceGrantRequest && this.externalStreamBySession.has(conversationId)) {
       return this.ephemeralClarifications.start({
         beforeResponse: this.externalClarificationResponses.get(conversationId),
         runId,
@@ -783,6 +852,7 @@ export class GatewayAgentRunner {
 
       approvalKey: request.approvalKey,
       deviceInteraction: request.deviceInteraction,
+      deviceGrantRequest: request.deviceGrantRequest,
     });
     this.opts.emit('clarification.created', wait);
     const event: ClarificationStreamEvent = {

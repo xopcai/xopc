@@ -19,7 +19,7 @@ export function RemoteAccessLanTab() {
         <div className="mt-4 space-y-3">
           <p className="text-sm text-fg-muted">{lan.body}</p>
           <Link
-            to="/settings/gateway"
+            to="/settings/gateway?tab=network"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
           >
             {lan.link}
