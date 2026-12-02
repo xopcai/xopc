@@ -1217,15 +1217,32 @@ export struct XopcBottomTabEditorSheet {
             }),
         )
 
-        Text((space.name || space.extensionId).slice(0, 1).toUpperCase())
-          .fontSize(12)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.colors.highlightFg(toneForSpaceSeed(space.extensionId)))
-          .textAlign(TextAlign.Center)
+        if (space.iconUrl && space.iconUrl.length > 0) {
+          Image(space.iconUrl)
+            .width(30)
+            .height(30)
+            .borderRadius(9)
+            .objectFit(ImageFit.Cover)
+        } else if (space.icon && space.icon.trim().length > 0) {
+          Stack({ alignContent: Alignment.Center }) {
+            Text(space.icon.trim())
+              .fontSize(16)
+          }
           .width(30)
           .height(30)
           .borderRadius(9)
           .backgroundColor(this.colors.highlightBg(toneForSpaceSeed(space.extensionId)))
+        } else {
+          Text((space.name || space.extensionId).slice(0, 1).toUpperCase())
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors.highlightFg(toneForSpaceSeed(space.extensionId)))
+            .textAlign(TextAlign.Center)
+            .width(30)
+            .height(30)
+            .borderRadius(9)
+            .backgroundColor(this.colors.highlightBg(toneForSpaceSeed(space.extensionId)))
+        }
 
         Column({ space: 2 }) {
           Text(space.name || space.extensionId)

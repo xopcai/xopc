@@ -805,7 +805,6 @@ internal fun SpacesHubScreen(
               val pinEntry = layout.mobilePins.firstOrNull { it.extensionId == space.extensionId }
               val canDragToPin = space.enabled && space.installationState == "installed"
               val isBeingDragged = draggedSpace?.extensionId == space.extensionId
-              val (badgeBg, badgeFg) = BottomTabLayoutEditor.spaceBadgeColors(space.extensionId, scheme)
               var cardWindowOrigin by remember(space.id) { mutableStateOf(Offset.Zero) }
               Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -850,12 +849,16 @@ internal fun SpacesHubScreen(
               ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                      modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(badgeBg),
-                      contentAlignment = Alignment.Center,
-                    ) {
-                      Text(space.name.take(1).ifBlank { "A" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = badgeFg)
-                    }
+                    SpaceAppIcon(
+                      iconUrl = space.iconUrl ?: storeApps.firstOrNull {
+                        (it.installedAppId != null && it.installedAppId == space.id) || it.displayName == space.name
+                      }?.iconUrl,
+                      icon = space.icon,
+                      label = space.name.ifBlank { space.extensionId },
+                      seed = space.extensionId.ifBlank { space.id },
+                      size = 40.dp,
+                      cornerRadius = 12.dp,
+                    )
                     Spacer(Modifier.weight(1f))
                     if (canDragToPin) {
                       Surface(
@@ -934,12 +937,14 @@ internal fun SpacesHubScreen(
                       Text(item.description, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                      Box(
-                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(scheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                      ) {
-                        Text(item.displayName.take(1), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = scheme.onPrimaryContainer)
-                      }
+                      SpaceAppIcon(
+                        iconUrl = item.iconUrl,
+                        icon = null,
+                        label = item.displayName,
+                        seed = item.name,
+                        size = 38.dp,
+                        cornerRadius = 10.dp,
+                      )
                       Column(Modifier.weight(1f)) {
                         Text(item.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("官方认证 · 离线可用", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
@@ -1006,12 +1011,14 @@ internal fun SpacesHubScreen(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-              Box(
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-              ) {
-                Text(item.displayName.take(1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = scheme.onPrimaryContainer)
-              }
+              SpaceAppIcon(
+                iconUrl = item.iconUrl,
+                icon = null,
+                label = item.displayName,
+                seed = item.name,
+                size = 48.dp,
+                cornerRadius = 13.dp,
+              )
               Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                   if (item.verified) "${item.displayName} · 官方" else item.displayName,
