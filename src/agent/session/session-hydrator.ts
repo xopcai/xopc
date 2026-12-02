@@ -27,6 +27,7 @@ import {
 import { getProjectForSession } from '../../projects/workspace.js';
 import { getExecutionEnvironmentForSession } from '../../execution-environments/subject.js';
 import type { AgentInstanceGateway } from '../agent-instance-gateway.js';
+import { getExternalConversationAgent } from '../external/index.js';
 import type { ModelManager } from '../models/index.js';
 import { createLogger } from '../../utils/logger.js';
 
@@ -86,8 +87,12 @@ export class SessionHydrator {
     if (!environment) await mkdir(effective, { recursive: true });
   }
 
-  /** Apply persisted `modelOverride` to ModelManager (no-op when none stored). */
+  /** Apply persisted `modelOverride` to ModelManager (no-op when none stored or external runtime). */
   async model(conversationId: string): Promise<void> {
+    if (getExternalConversationAgent(conversationId)) {
+      this.opts.modelManager.clearSessionModelOverride(conversationId);
+      return;
+    }
     const cfg = await this.opts.sessionConfigStore.get(conversationId);
     if (cfg?.modelOverride) {
       this.opts.modelManager.restoreSessionModel(conversationId, cfg.modelOverride, cfg.fixedModel === true);

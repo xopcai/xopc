@@ -234,9 +234,10 @@ export class ModelRegistry {
 	}
 
 	/**
-	 * Resolve a model reference (provider/modelId or just modelId)
+	 * Resolve a model reference (provider/modelId or just modelId).
+	 * For unqualified model IDs, prefers providers with configured credentials.
 	 */
-	resolve(ref: string): Model<Api> | undefined {
+	resolve(ref: string, isProviderConfiguredFn?: (provider: string) => boolean): Model<Api> | undefined {
 		this.ensureLoaded();
 		// Handle provider/modelId format
 		const qualifiedRef = splitProviderModelRef(ref);
@@ -245,14 +246,18 @@ export class ModelRegistry {
 			return this.find(provider, modelId);
 		}
 
-		// Try to find by model ID only (search all providers)
+		// Try to find by model ID only (search all providers), preferring configured providers
+		const isConfigured = isProviderConfiguredFn ?? ((provider: string) => this.hasAuth(provider));
+		let fallback: Model<Api> | undefined;
 		for (const model of this.models) {
-			if (model.id === ref) {
+			if (model.id !== ref) continue;
+			if (isConfigured(model.provider)) {
 				return model;
 			}
+			fallback ??= model;
 		}
 
-		return undefined;
+		return fallback;
 	}
 
 	/**

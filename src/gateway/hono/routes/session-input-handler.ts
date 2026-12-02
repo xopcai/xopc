@@ -16,7 +16,11 @@ import { resolveModel } from '../../../providers/index.js';
 import { validateWebchatAttachments, validateWebchatContent } from '../../chat-limits.js';
 import type { UserTurnAttachment } from '../../user-turn-input.js';
 import { parseTurnContextRefs } from '../../../agent/source-context/types.js';
-import { getExternalAgentDriver, getExternalConversationAgent } from '../../../agent/external/index.js';
+import {
+  getExternalAgentDriver,
+  getExternalConversationAgent,
+  resolveExternalSlashCommandDisposition,
+} from '../../../agent/external/index.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { browserPageContextToAgentContext } from '../../../agent/source-context/browser-page.js';
 import { isTaskDestructiveCommand } from '../../../session/reset-triggers.js';
@@ -80,8 +84,11 @@ export async function submitSessionInput(
       error: { code: 'BAD_REQUEST', message: 'A task has one continuous conversation.' },
     }, 400);
   }
+  const hostSlashBlocksAttachments = externalAgent
+    ? resolveExternalSlashCommandDisposition(externalAgent.execution, content).owner === 'host'
+    : Boolean(commandRegistry.parseRegisteredSlashCommand(content));
   if (
-    commandRegistry.parseRegisteredSlashCommand(content)
+    hostSlashBlocksAttachments
     && attachments?.some((attachment) => !isVoiceLikeAttachment(attachment as UserTurnAttachment))
   ) {
     return c.json({

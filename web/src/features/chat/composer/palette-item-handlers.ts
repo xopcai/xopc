@@ -17,8 +17,13 @@ import type {
  */
 export const ABORT_CLASS_NAMES: ReadonlySet<string> = new Set(['abort', 'stop', 'cancel']);
 
+function isExternalRuntimeCommandItem(item: PaletteItem): boolean {
+  return item.kind === 'command' && item.id.startsWith('ext-cmd:');
+}
+
 function isAbortClassCommand(item: PaletteItem): boolean {
   if (item.kind !== 'command') return false;
+  if (isExternalRuntimeCommandItem(item)) return false;
   if (ABORT_CLASS_NAMES.has(item.name.toLowerCase())) return true;
   for (const alias of item.aliases ?? []) {
     if (ABORT_CLASS_NAMES.has(alias.toLowerCase())) return true;
@@ -90,6 +95,7 @@ const applyCommandItem = (
 
   if (
     item.name.toLowerCase() === 'review' &&
+    !isExternalRuntimeCommandItem(item) &&
     ctx.callbacks.onReviewLauncher &&
     !ctx.runBusy &&
     ctx.pendingFollowUpsCount === 0
