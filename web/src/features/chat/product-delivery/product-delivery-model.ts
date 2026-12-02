@@ -31,12 +31,21 @@ export function isProductDeliveryVisibleResult(delivery: ProductDeliveryEnvelope
     || delivery.presentation?.kind === 'diff'
     || delivery.presentation?.kind === 'inline_app'
     || delivery.presentation?.kind === 'inline_preview'
-    || delivery.presentation?.kind === 'config_change';
+    || delivery.presentation?.kind === 'config_change'
+    || delivery.presentation?.kind === 'chat_schedule_proposal';
 }
 
 export function productDeliveryConfigChanges(deliveries: ProductDeliveryEntry[]) {
   return deliveries.flatMap(({ key, delivery }) => (
     delivery.presentation?.kind === 'config_change'
+      ? [{ key, presentation: delivery.presentation }]
+      : []
+  ));
+}
+
+export function productDeliveryScheduleProposals(deliveries: ProductDeliveryEntry[]) {
+  return deliveries.flatMap(({ key, delivery }) => (
+    delivery.presentation?.kind === 'chat_schedule_proposal'
       ? [{ key, presentation: delivery.presentation }]
       : []
   ));

@@ -1,9 +1,16 @@
-import type { ComponentProps, RefObject } from 'react';
+import { useEffect, useState, type ComponentProps, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ChatComposer } from '@/features/chat/composer/chat-composer';
 import { ClarifyPrompt } from '@/features/chat/composer/clarify-prompt';
 import { ConversationPlanDock } from '@/features/chat/messages/conversation-plan-dock';
+import {
+  OPEN_CHAT_SCHEDULE_DIALOG_EVENT,
+  type OpenChatScheduleDialogDetail,
+} from '@/features/chat/schedules/chat-schedule-api';
+import { ChatScheduleDialog } from '@/features/chat/schedules/chat-schedule-dialog';
+import { ChatScheduleDock } from '@/features/chat/schedules/chat-schedule-dock';
+import { useChatSchedule } from '@/features/chat/schedules/use-chat-schedule';
 import { ScrollToBottomDock } from '@/features/chat/scroll/scroll-to-bottom-button';
 import { SecretRequestCard } from '@/features/chat/secrets/secret-request-card';
 import type { useChatSession } from '@/features/chat/session/use-chat-session';
@@ -12,6 +19,7 @@ import { DeviceInteractionPanel } from '@/features/endpoint-tools/device-interac
 import { ReadAloudDock } from '@/features/voice/read-aloud-dock';
 import type { MessageBundle } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { useLocaleStore } from '@/stores/locale-store';
 
 type ChatSessionSlices = ReturnType<typeof useChatSession>;
 
@@ -69,6 +77,28 @@ export function ChatComposerDock({
   m: MessageBundle;
   composerProps: ComponentProps<typeof ChatComposer>;
 }) {
+  const language = useLocaleStore((s) => s.language);
+  const scheduleEnabled = Boolean(!readOnly && !personal && !automationWorkspace && conversationId);
+  const { data: scheduleState, mutate: mutateSchedule } = useChatSchedule(conversationId, scheduleEnabled);
+  const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [scheduleDialogTab, setScheduleDialogTab] = useState<'config' | 'runs'>('config');
+  const [scheduleDialogPrefill, setScheduleDialogPrefill] = useState<OpenChatScheduleDialogDetail['prefill']>(undefined);
+
+  useEffect(() => {
+    if (!scheduleEnabled || !conversationId || typeof window === 'undefined') return;
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<OpenChatScheduleDialogDetail>).detail;
+      if (!detail || detail.conversationId !== conversationId) return;
+      setScheduleDialogTab(detail.initialTab ?? 'config');
+      setScheduleDialogPrefill(detail.prefill);
+      setScheduleDialogOpen(true);
+    };
+    window.addEventListener(OPEN_CHAT_SCHEDULE_DIALOG_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_CHAT_SCHEDULE_DIALOG_EVENT, onOpen);
+  }, [conversationId, scheduleEnabled]);
+
+  const scheduleActive = scheduleState?.schedule?.status === 'active';
+
   return (
     <div
       ref={composerDockRef}
@@ -149,14 +179,46 @@ export function ChatComposerDock({
           ) : null}
           <ReadAloudDock />
           <DeviceInteractionPanel conversationId={conversationId} active={running} />
+          {scheduleEnabled && conversationId && (scheduleState?.schedule || scheduleState?.draft) ? (
+            <ChatScheduleDock
+              conversationId={conversationId}
+              currentAgentId={composerProps.currentAgentId}
+              schedule={scheduleState?.schedule ?? null}
+              draft={scheduleState?.draft ?? null}
+              latestRun={scheduleState?.runs[0] ?? null}
+              language={language}
+              onStateMutated={() => void mutateSchedule()}
+            />
+          ) : null}
           <div
             className={cn(
               (clarify.clarifyPrompt || (!readOnly && secretRequests.pending.length > 0))
                 && 'opacity-55 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100',
             )}
           >
-            <ChatComposer {...composerProps} />
+            <ChatComposer
+              {...composerProps}
+              scheduleAvailable={scheduleEnabled}
+              scheduleActive={scheduleActive}
+            />
           </div>
+          {scheduleEnabled && conversationId ? (
+            <ChatScheduleDialog
+              open={scheduleDialogOpen}
+              onOpenChange={(nextOpen) => {
+                setScheduleDialogOpen(nextOpen);
+                if (!nextOpen) setScheduleDialogPrefill(undefined);
+              }}
+              conversationId={conversationId}
+              currentAgentId={composerProps.currentAgentId}
+              schedule={scheduleState?.schedule ?? null}
+              runs={scheduleState?.runs ?? []}
+              initialTab={scheduleDialogTab}
+              prefill={scheduleDialogPrefill}
+              language={language}
+              onStateMutated={() => void mutateSchedule()}
+            />
+          ) : null}
         </div>
       </div>
     </div>

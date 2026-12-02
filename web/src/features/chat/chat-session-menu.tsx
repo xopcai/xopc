@@ -1,9 +1,10 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MoreHorizontal, Pencil, Pin, PinOff, Search, Share2 } from 'lucide-react';
+import { Clock, MoreHorizontal, Pencil, Pin, PinOff, Search, Share2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
+import { dispatchOpenChatScheduleDialog } from '@/features/chat/schedules/chat-schedule-api';
 import { pinSession, unpinSession } from '@/features/sessions/session-api';
 import { SessionRenameDialog } from '@/features/sessions/session-rename-dialog';
 import { SessionShareButton } from '@/features/shares/session-share-button';
@@ -97,6 +98,15 @@ export function ChatSessionMenu({ title, conversationId, pinned, hasMessages, on
             <DropdownMenu.Item disabled={!hasMessages} onSelect={() => { afterMenuClose.current = () => setShareOpen(true); }} className={menuItemClass}>
               <Share2 className="size-4 text-fg-muted" aria-hidden />
               {language === 'zh' ? '分享对话' : 'Share conversation'}
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              onSelect={() => {
+                afterMenuClose.current = () => dispatchOpenChatScheduleDialog({ conversationId });
+              }}
+              className={menuItemClass}
+            >
+              <Clock className="size-4 text-fg-muted" aria-hidden />
+              {language === 'zh' ? '定时跟进' : 'Scheduled follow-up'}
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

@@ -1,4 +1,4 @@
-import { AudioLines, Plus, Send, Square } from 'lucide-react';
+import { AudioLines, Clock, Plus, Send, Square } from 'lucide-react';
 import { memo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
@@ -47,6 +47,10 @@ export interface ComposerToolbarProps {
   externalAgentId?: string;
   serviceTier?: string;
   onServiceTierChange?: (tier: string) => void | Promise<void>;
+  scheduleAvailable?: boolean;
+  scheduleActive?: boolean;
+  scheduleLabel?: string;
+  onOpenSchedule?: () => void;
 }
 
 export function ComposerAttachButton({
@@ -191,19 +195,50 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   externalAgentId,
   serviceTier,
   onServiceTierChange,
+  scheduleAvailable = false,
+  scheduleActive = false,
+  scheduleLabel,
+  onOpenSchedule,
 }: ComposerToolbarProps) {
   if (voiceActive) return null;
   return (
     <ComposerToolbarRow>
-      <ComposerAttachButton
-        disabled={disabled}
-        runBusy={runBusy}
-        attachmentCount={attachmentCount}
-        maxAttachments={maxAttachments}
-        chat={m}
-        onPickFiles={onPickFiles}
-        addActions={addActions}
-      />
+      <div className="flex shrink-0 items-center gap-1">
+        <ComposerAttachButton
+          disabled={disabled}
+          runBusy={runBusy}
+          attachmentCount={attachmentCount}
+          maxAttachments={maxAttachments}
+          chat={m}
+          onPickFiles={onPickFiles}
+          addActions={addActions}
+        />
+        {scheduleAvailable && onOpenSchedule ? (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onOpenSchedule}
+            title={scheduleLabel}
+            aria-label={scheduleLabel}
+            className={cn(
+              'relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-surface-hover',
+              scheduleActive ? 'text-accent-fg' : 'text-fg-muted hover:text-fg',
+              interaction.transition,
+              interaction.press,
+              interaction.focusRingPanel,
+              'disabled:cursor-not-allowed disabled:opacity-50',
+            )}
+          >
+            <Clock className="size-4" aria-hidden />
+            {scheduleActive ? (
+              <span
+                className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-emerald-500"
+                aria-hidden
+              />
+            ) : null}
+          </button>
+        ) : null}
+      </div>
 
       <div className="ml-auto flex min-w-0 items-center gap-1.5">
         {agentSelector}

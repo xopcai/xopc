@@ -628,6 +628,14 @@ export const MessageBubble = memo(function MessageBubble({
                 />
               ) : null}
 
+              {isUser && message.scheduledFollowUp ? (
+                <p className="mt-1 text-xs text-fg-subtle">
+                  {language === 'zh'
+                    ? `⏱ 定时跟进${message.scheduledFollowUp.roundNumber ? ` · 第 ${message.scheduledFollowUp.roundNumber} 轮` : ''}`
+                    : `⏱ Scheduled follow-up${message.scheduledFollowUp.roundNumber ? ` · Round #${message.scheduledFollowUp.roundNumber}` : ''}`}
+                </p>
+              ) : null}
+
               {isUser && message.sourceDevice ? (
                 <p className="mt-1 text-xs text-fg-subtle">
                   {language === 'zh' ? '来自 ' : 'From '}

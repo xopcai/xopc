@@ -90,6 +90,8 @@ export interface CommandContextDeps {
     conversationId: string,
     mode: 'list' | 'detail' | 'json',
   ) => Promise<string>;
+
+  getChatScheduleService?: () => import('../chat-schedules/index.js').ChatScheduleService | undefined;
 }
 
 export class CommandContextImpl implements CommandContext {
@@ -360,6 +362,10 @@ export class CommandContextImpl implements CommandContext {
    */
   getSessionConfigStore(): SessionConfigStore | undefined {
     return this.deps.sessionConfigStore;
+  }
+
+  getChatScheduleService() {
+    return this.deps.getChatScheduleService?.();
   }
 
   /**

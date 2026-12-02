@@ -51,6 +51,8 @@ export interface GatewaySessionsApiOptions {
   listActiveWebchatRuns: () => Array<{ conversationId: string; runId: string }>;
   /** Rich in-flight execution snapshot used for shutdown impact policy. */
   listActiveExecutions: () => ActiveExecution[];
+  /** Invoked after a conversation transcript is reset in place. */
+  onSessionReset?: (conversationId: string) => void;
 }
 
 export class GatewaySessionsApi {
@@ -313,13 +315,17 @@ export class GatewaySessionsApi {
   }
 
   /** Reset transcript in place (archive + new session id); preserves session key and overrides. */
-  reset(key: string): Promise<SessionResetResult> {
-    if (isPersonalConversation(key)) return Promise.resolve({ ok: false, error: 'Personal AI conversation cannot be reset' });
-    return performSessionReset(key, {
+  async reset(key: string): Promise<SessionResetResult> {
+    if (isPersonalConversation(key)) return { ok: false, error: 'Personal AI conversation cannot be reset' };
+    const result = await performSessionReset(key, {
       sessionIndex: this.opts.sessionIndex,
       getAgentService: this.opts.getAgentService,
       cancelConfigurationSetups: conversationId => this.opts.getAgentService().cancelConfigurationSetups(conversationId),
     });
+    if (result.ok) {
+      this.opts.onSessionReset?.(key);
+    }
+    return result;
   }
 
   async deleteMany(keys: string[]): Promise<{ success: string[]; failed: string[] }> {
