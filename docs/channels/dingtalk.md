@@ -1,11 +1,45 @@
-# DingTalk
+# DingTalk Channel
 
-In **Settings → Channels → DingTalk**, choose **Set up by QR**. Scan with the DingTalk mobile app and approve creation of a bot. If your organization requires administrator approval, finish it in DingTalk.
+xopc connects to DingTalk using the DingTalk Stream WebSocket protocol and Open Platform v1.0 / OAPI endpoints. It supports QR onboarding, multi-account bots, rich media inbound/outbound, optional AI Card streaming, ambient group Realtime events, and native Agent Tools.
 
-For an existing bot, enable **Stream** message reception in the DingTalk developer console, grant the bot permission to send direct and group messages, and publish it. Choose **Enter credentials** in xopc and enter its Client ID and Client Secret. The gateway opens an outbound WebSocket, so it can run behind NAT.
+## Setup
 
-Send the bot a direct message and approve the pairing request in xopc. To use the bot in a group, add it to the group, add the permitted member's DingTalk sender ID to **Allowed group senders**, then mention the bot. The channel supports text in direct chats and group mentions.
+Use **Set up by QR** in the xopc Console, or configure `clientId` and `clientSecret` manually in `~/.xopc/xopc.json` (or `DINGTALK_CLIENT_ID` / `DINGTALK_CLIENT_SECRET`):
 
-The gateway reconnects after a connection drop and reopens the connection after restart. Keep the gateway running while the channel is enabled.
+```json
+{
+  "channels": {
+    "dingtalk": {
+      "enabled": true,
+      "clientId": "<APP_KEY>",
+      "clientSecret": "<APP_SECRET>",
+      "dmPolicy": "pairing",
+      "groupPolicy": "allowlist",
+      "groupAllowFrom": ["<STAFF_USER_ID>"],
+      "streaming": {
+        "enabled": true,
+        "cardTemplateId": "<OPTIONAL_AI_CARD_TEMPLATE_ID>",
+        "contentKey": "content",
+        "throttleMs": 700
+      }
+    }
+  }
+}
+```
 
-[Official DingTalk OpenClaw plugin](https://github.com/DingTalk-Real-AI/dingtalk-openclaw-connector/tree/88df00ee594072e9941ef3f71da90a37f3291ad3) · [DingTalk Stream SDK](https://github.com/open-dingtalk/dingtalk-stream-sdk-nodejs)
+## Capabilities
+
+- **Rich Inbound**: Parses `text`, `richText` (text + inline images), `picture`, `file`, `audio` (voice recognition transcript + audio download), and `video` messages, downloading files via `/v1.0/robot/messageFiles/download`.
+- **Outbound & AI Card Streaming**: Formatted Markdown chunks (`sampleMarkdown`), image/file uploads (`sampleImageMsg` / `sampleFile`), interactive ActionCards, message recall, and incremental AI Card streaming (`/v1.0/card/instances/createAndDeliver` + `PUT /v1.0/card/streaming`) when `cardTemplateId` is configured.
+- **Realtime Events & Policies**: Emits `dingtalk.event` to Gateway Realtime, supports per-group `groups.<conversationId>` rules (`requireMention`, `users`, `ambient`, `systemPrompt`), multi-account `accounts.<id>`, and hot-reload.
+
+## Agent Tools
+
+Registered automatically (gated by `channels.dingtalk.actions.*`):
+
+- `dingtalk_send_message` (Markdown, ActionCard, or media)
+- `dingtalk_recall_message`
+- `dingtalk_read_observed_messages`
+- `dingtalk_download_file`
+- `dingtalk_get_user`
+- `dingtalk_list_departments`

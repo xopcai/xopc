@@ -25,6 +25,7 @@ import {
   dispatchSlackWebhookViaBridge,
   setSlackRealtimeEventPublisher,
 } from '../../../channels/slack-runtime-bridge.js';
+import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
 import type { GatewayService } from '../../service.js';
 import { serveStaticFile } from '../lib/static-ui.js';
 
@@ -53,6 +54,9 @@ function secretsEqual(actual: string, expected: string): boolean {
 export function registerPublicGatewayRoutes(app: Hono, service: GatewayService): void {
   setSlackRealtimeEventPublisher((event) => {
     service.emit('slack.event', event);
+  });
+  setChannelRealtimeEventPublisher((eventName, event) => {
+    service.emit(eventName, event);
   });
 
   // Public Slack HTTP Request URLs ingress (Events API, Interactivity, Slash Commands).

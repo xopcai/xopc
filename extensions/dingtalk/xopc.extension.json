@@ -1,8 +1,8 @@
 {
   "id": "dingtalk",
   "name": "DingTalk",
-  "description": "DingTalk bot messaging over WebSocket",
-  "version": "0.1.0",
+  "description": "Full-featured DingTalk Stream bot, multimodal media, AI Card streaming, and workspace tools",
+  "version": "0.2.0",
   "kind": "channel",
   "main": "src/index.js",
   "channels": [
@@ -15,7 +15,7 @@
   "channelContributions": {
     "dingtalk": {
       "label": "DingTalk",
-      "description": "DingTalk bot messaging over WebSocket",
+      "description": "Full-featured DingTalk Stream channel",
       "order": 40,
       "configPath": "channels.dingtalk",
       "docsPath": "/channels/dingtalk",
@@ -25,110 +25,37 @@
       },
       "configSchema": {
         "type": "object",
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
-          "enabled": {
-            "type": "boolean",
-            "default": false
-          },
-          "clientId": {
-            "type": "string",
-            "title": "Client ID",
-            "minLength": 1,
-            "pattern": "\\S"
-          },
-          "clientSecret": {
-            "type": "string",
-            "title": "Client Secret",
-            "format": "password",
-            "minLength": 1,
-            "pattern": "\\S"
-          },
-          "dmPolicy": {
-            "type": "string",
-            "enum": [
-              "pairing",
-              "allowlist",
-              "open",
-              "disabled"
-            ],
-            "default": "pairing"
-          },
-          "allowFrom": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "groupPolicy": {
-            "type": "string",
-            "enum": [
-              "allowlist",
-              "open",
-              "disabled"
-            ],
-            "default": "allowlist"
-          },
-          "groupAllowFrom": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "if": {
-          "properties": { "enabled": { "const": false } },
-          "required": ["enabled"]
-        },
-        "else": {
-          "required": [
-            "clientId",
-            "clientSecret"
-          ]
+          "enabled": { "type": "boolean", "default": false },
+          "clientId": { "type": "string", "title": "Client ID", "minLength": 1, "pattern": "\\S" },
+          "clientSecret": { "type": "string", "title": "Client Secret", "format": "password", "minLength": 1, "pattern": "\\S" },
+          "dmPolicy": { "type": "string", "enum": ["pairing", "allowlist", "open", "disabled"], "default": "pairing" },
+          "allowFrom": { "type": "array", "items": { "type": "string" } },
+          "groupPolicy": { "type": "string", "enum": ["allowlist", "open", "disabled"], "default": "allowlist" },
+          "groupAllowFrom": { "type": "array", "items": { "type": "string" } }
         }
       },
       "uiHints": {
-        "clientSecret": {
-          "sensitive": true
-        },
-        "groupAllowFrom": {
-          "label": "Allowed group senders"
-        }
+        "clientSecret": { "sensitive": true },
+        "groupAllowFrom": { "label": "Allowed group senders" }
       },
       "actions": {
-        "setup.start": {
-          "label": "Set up by QR",
-          "result": "qr"
-        },
-        "setup.status": {
-          "label": "Setup status",
-          "result": "poll"
-        },
-        "setup.manual": {
-          "label": "Enter credentials",
-          "result": "form"
-        },
-        "setup.cancel": {
-          "label": "Cancel setup",
-          "result": "ok"
-        }
+        "setup.start": { "label": "Set up by QR", "result": "qr" },
+        "setup.status": { "label": "Setup status", "result": "poll" },
+        "setup.manual": { "label": "Enter credentials", "result": "form" },
+        "setup.cancel": { "label": "Cancel setup", "result": "ok" }
       },
       "i18n": {
         "zh": {
           "label": "钉钉",
-          "description": "钉钉机器人消息通道",
+          "description": "全功能钉钉机器人通道（Stream 长连接、多模态附件/语音、AI 卡片流式、消息撤回与通讯录工具）",
           "uiHints": {
-            "groupAllowFrom": {
-              "label": "允许在群聊中触发的成员"
-            }
+            "groupAllowFrom": { "label": "允许在群聊中触发的成员" }
           },
           "actions": {
-            "setup.start": {
-              "label": "扫码连接"
-            },
-            "setup.manual": {
-              "label": "手动填写凭据"
-            }
+            "setup.start": { "label": "扫码连接" },
+            "setup.manual": { "label": "手动填写凭据" }
           }
         }
       }

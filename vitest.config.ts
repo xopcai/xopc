@@ -119,7 +119,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'extensions',
-          include: ['extensions/{telegram,feishu,weixin,slack}/src/**/*.{test,spec}.{ts,tsx}'],
+          include: ['extensions/{telegram,feishu,weixin,slack,discord,dingtalk,wecom}/src/**/*.{test,spec}.{ts,tsx}'],
           setupFiles: [setupFile],
           maxWorkers: '30%',
           sequence: { groupOrder: 3 },

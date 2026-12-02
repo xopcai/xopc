@@ -1,8 +1,8 @@
 {
   "id": "wecom",
   "name": "WeCom",
-  "description": "WeCom bot messaging over WebSocket",
-  "version": "0.1.0",
+  "description": "Full-featured WeCom AI Bot over WebSocket with native streaming, rich media, and agent tools",
+  "version": "0.2.0",
   "kind": "channel",
   "main": "src/index.js",
   "channels": [
@@ -15,7 +15,7 @@
   "channelContributions": {
     "wecom": {
       "label": "WeCom",
-      "description": "WeCom bot messaging over WebSocket",
+      "description": "Full-featured WeCom AI Bot over WebSocket with native streaming, rich media, and agent tools",
       "order": 50,
       "configPath": "channels.wecom",
       "docsPath": "/channels/wecom",
@@ -25,7 +25,7 @@
       },
       "configSchema": {
         "type": "object",
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "enabled": {
             "type": "boolean",
@@ -74,6 +74,21 @@
             "items": {
               "type": "string"
             }
+          },
+          "groups": {
+            "type": "object"
+          },
+          "streaming": {
+            "type": "object"
+          },
+          "actions": {
+            "type": "object"
+          },
+          "events": {
+            "type": "object"
+          },
+          "accounts": {
+            "type": "object"
           }
         },
         "if": {
@@ -81,9 +96,9 @@
           "required": ["enabled"]
         },
         "else": {
-          "required": [
-            "botId",
-            "secret"
+          "anyOf": [
+            { "required": ["botId", "secret"] },
+            { "required": ["accounts"] }
           ]
         }
       },
@@ -116,7 +131,7 @@
       "i18n": {
         "zh": {
           "label": "企业微信",
-          "description": "企业微信机器人消息通道",
+          "description": "企业微信 AI 机器人全功能通道（原生流式输出、富媒体收发、工具集与多账号）",
           "uiHints": {
             "groupAllowFrom": {
               "label": "允许在群聊中触发的成员"
