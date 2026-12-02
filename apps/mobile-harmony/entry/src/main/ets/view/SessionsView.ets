@@ -149,9 +149,6 @@ struct XopcSessionManagerRow {
         }.width('100%').constraintSize({ minHeight: 44 })
           .padding({ left: 28, right: 16, top: 8, bottom: 8 })
           .alignItems(VerticalAlign.Center)
-        if (!this.entry.last) {
-          Divider().strokeWidth(0.5).color(this.colors.border).opacity(0.6).margin({ left: 28, right: 16 })
-        }
       }.width('100%')
         .backgroundColor(this.colors.grouped)
         .borderRadius(this.rowCornerRadius())
@@ -263,9 +260,6 @@ struct XopcSessionManagerRow {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
           .alignItems(VerticalAlign.Center)
-        if (!this.entry.last) {
-          Divider().strokeWidth(0.5).color(this.colors.border).opacity(0.6).margin({ left: 16, right: 16 })
-        }
       }.width('100%')
         .backgroundColor(this.selected || this.current ? this.colors.active : this.colors.panel)
         .borderRadius(this.rowCornerRadius())
@@ -766,8 +760,6 @@ export struct XopcSessionsView {
         })
     }.id('sessions-capture-actions').padding(5).margin({ bottom: 12 + this.bottomChromeInset })
       .borderRadius(30).backgroundColor(this.colors.panel)
-      .border({ width: 0.75, color: this.colors.border })
-      .shadow({ radius: 16, color: this.colors.cardShadow, offsetX: 0, offsetY: 6 })
   }
 
   private filteredPickerAgents(): XopcChatAgent[] {
