@@ -4,7 +4,6 @@ import org.json.JSONObject
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.theme.themedGroupItemCorners
-import androidx.compose.foundation.BorderStroke
 import ai.xopc.mobile.theme.CHAT_MESSAGE_WIDTH
 import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalAttentionColors
@@ -6666,8 +6665,6 @@ private fun ConversationsScreen(
           .testTag("conversations-capture-actions"),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 6.dp,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
       ) {
         Row(
           Modifier.padding(5.dp),
