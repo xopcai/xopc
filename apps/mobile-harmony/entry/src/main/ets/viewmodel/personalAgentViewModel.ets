@@ -14,6 +14,24 @@ import {
 import { XopcEvent } from '../model/realtime';
 import { gatewaySession } from '../service/gatewaySession';
 
+export function resolveSessionRowUnreadCount(
+  live: XopcConversationUnreadItem | undefined,
+  fallback: number | undefined,
+  summaryLoaded: boolean,
+): number {
+  if (live !== undefined) return Math.max(0, live.unreadCount);
+  return summaryLoaded ? 0 : Math.max(0, fallback ?? 0);
+}
+
+export function resolveSessionRowActiveRun(
+  live: XopcConversationUnreadItem | undefined,
+  fallback: boolean | undefined,
+  summaryLoaded: boolean,
+): boolean {
+  if (live !== undefined) return live.hasActiveRun;
+  return summaryLoaded ? false : (fallback ?? false);
+}
+
 @ObservedV2
 export class XopcPersonalAgentViewModel {
   @Trace record: XopcPersonalAgentRecord | null = null;
@@ -25,7 +43,8 @@ export class XopcPersonalAgentViewModel {
   @Trace conversationsTotalUnread: number = 0;
   @Trace conversationsActiveRunCount: number = 0;
   @Trace unreadVersion: number = 0;
-  unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
+  @Trace unreadSummaryLoaded: boolean = false;
+  @Trace unreadByConversation: Map<string, XopcConversationUnreadItem> = new Map<string, XopcConversationUnreadItem>();
   private requestRevision: number = 0;
   private unreadConnection: number = -1;
   private unreadRevision: number = 0;
@@ -112,17 +131,19 @@ export class XopcPersonalAgentViewModel {
     const prevTotal = this.conversationsTotalUnread;
     const existing = this.unreadByConversation.get(conversationId);
     if (existing && existing.unreadCount > 0 && lastSeq >= existing.lastSeq) {
-      if (existing.hasActiveRun) {
-        this.unreadByConversation.set(conversationId, {
+      const nextMap = new Map<string, XopcConversationUnreadItem>(this.unreadByConversation);
+      if (existing.hasActiveRun || !this.unreadSummaryLoaded) {
+        nextMap.set(conversationId, {
           conversationId: existing.conversationId,
           transcriptId: existing.transcriptId,
           lastSeq: existing.lastSeq,
           unreadCount: 0,
-          hasActiveRun: true,
+          hasActiveRun: existing.hasActiveRun,
         });
       } else {
-        this.unreadByConversation.delete(conversationId);
+        nextMap.delete(conversationId);
       }
+      this.unreadByConversation = nextMap;
       this.recomputeConversationTotals();
     }
     try {
@@ -134,8 +155,9 @@ export class XopcPersonalAgentViewModel {
       gatewaySession.assertConnection(connection);
       if (confirmed.ok && confirmed.payload) {
         const activeRun = this.unreadByConversation.get(conversationId)?.hasActiveRun ?? false;
-        if (confirmed.payload.unreadCount > 0 || activeRun) {
-          this.unreadByConversation.set(conversationId, {
+        const nextMap = new Map<string, XopcConversationUnreadItem>(this.unreadByConversation);
+        if (confirmed.payload.unreadCount > 0 || activeRun || !this.unreadSummaryLoaded) {
+          nextMap.set(conversationId, {
             conversationId: confirmed.payload.conversationId,
             transcriptId: confirmed.payload.transcriptId,
             lastSeq: confirmed.payload.lastSeq,
@@ -143,8 +165,9 @@ export class XopcPersonalAgentViewModel {
             hasActiveRun: activeRun,
           });
         } else {
-          this.unreadByConversation.delete(conversationId);
+          nextMap.delete(conversationId);
         }
+        this.unreadByConversation = nextMap;
         this.recomputeConversationTotals();
       }
     } catch (_) {
@@ -160,6 +183,7 @@ export class XopcPersonalAgentViewModel {
     const connection = gatewaySession.connectionRevision();
     const prevMap = new Map<string, XopcConversationUnreadItem>(this.unreadByConversation);
     const prevTotal = this.conversationsTotalUnread;
+    const prevLoaded = this.unreadSummaryLoaded;
     const nextMap = new Map<string, XopcConversationUnreadItem>();
     this.unreadByConversation.forEach((item: XopcConversationUnreadItem, key: string): void => {
       if (item.hasActiveRun) {
@@ -174,6 +198,7 @@ export class XopcPersonalAgentViewModel {
     });
     this.unreadByConversation = nextMap;
     this.conversationsTotalUnread = 0;
+    this.unreadSummaryLoaded = true;
     this.unreadVersion++;
     try {
       const body: XopcReadAllConversationsRequest = { scope: 'conversations' };
@@ -186,6 +211,7 @@ export class XopcPersonalAgentViewModel {
       if (gatewaySession.connectionRevision() === connection) {
         this.unreadByConversation = prevMap;
         this.conversationsTotalUnread = prevTotal;
+        this.unreadSummaryLoaded = prevLoaded;
         this.unreadVersion++;
       }
     }
@@ -210,10 +236,11 @@ export class XopcPersonalAgentViewModel {
       if (cid === this.record?.conversationId || cid === this.unreadSnapshot?.conversationId) {
         this.adaActiveRun = active;
       } else {
-        const existing = this.unreadByConversation.get(cid);
+        const nextMap = new Map<string, XopcConversationUnreadItem>(this.unreadByConversation);
+        const existing = nextMap.get(cid);
         const unreadCount = existing?.unreadCount ?? 0;
-        if (unreadCount > 0 || active) {
-          this.unreadByConversation.set(cid, {
+        if (unreadCount > 0 || active || !this.unreadSummaryLoaded) {
+          nextMap.set(cid, {
             conversationId: cid,
             transcriptId: existing?.transcriptId ?? '',
             lastSeq: existing?.lastSeq ?? 0,
@@ -221,8 +248,9 @@ export class XopcPersonalAgentViewModel {
             hasActiveRun: active,
           });
         } else {
-          this.unreadByConversation.delete(cid);
+          nextMap.delete(cid);
         }
+        this.unreadByConversation = nextMap;
         this.recomputeConversationTotals();
       }
       return;
@@ -261,14 +289,16 @@ export class XopcPersonalAgentViewModel {
         });
         this.unreadByConversation = nextMap;
         this.conversationsTotalUnread = 0;
+        this.unreadSummaryLoaded = true;
         this.unreadVersion++;
         return;
       }
-      const activeRun = this.unreadByConversation.get(cid)?.hasActiveRun ?? false;
+      const nextMap = new Map<string, XopcConversationUnreadItem>(this.unreadByConversation);
+      const activeRun = nextMap.get(cid)?.hasActiveRun ?? false;
       if (reason === 'deleted' || reason === 'archived') {
-        this.unreadByConversation.delete(cid);
-      } else if (unreadCount > 0 || activeRun) {
-        this.unreadByConversation.set(cid, {
+        nextMap.delete(cid);
+      } else if (unreadCount > 0 || activeRun || !this.unreadSummaryLoaded) {
+        nextMap.set(cid, {
           conversationId: cid,
           transcriptId,
           lastSeq,
@@ -276,8 +306,9 @@ export class XopcPersonalAgentViewModel {
           hasActiveRun: activeRun,
         });
       } else {
-        this.unreadByConversation.delete(cid);
+        nextMap.delete(cid);
       }
+      this.unreadByConversation = nextMap;
       this.conversationsTotalUnread = totalDomainUnread;
       let runCount = 0;
       this.unreadByConversation.forEach((item: XopcConversationUnreadItem): void => {
@@ -354,6 +385,7 @@ export class XopcPersonalAgentViewModel {
     this.unreadByConversation = nextMap;
     this.conversationsTotalUnread = summary.conversations.totalUnreadCount;
     this.conversationsActiveRunCount = summary.conversations.activeRunCount;
+    this.unreadSummaryLoaded = true;
     this.unreadVersion++;
   }
 
@@ -375,6 +407,7 @@ export class XopcPersonalAgentViewModel {
     this.conversationsTotalUnread = 0;
     this.conversationsActiveRunCount = 0;
     this.unreadByConversation = new Map<string, XopcConversationUnreadItem>();
+    this.unreadSummaryLoaded = false;
     this.unreadVersion++;
   }
 

@@ -291,6 +291,21 @@ enum BottomTabLayoutEditor {
 }
 
 extension BottomTabLayoutEditor {
+    static func tabDisplayLabel(_ raw: String?, fallback: String = "App") -> String {
+        let collapsed = (raw ?? "")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if !collapsed.isEmpty {
+            return collapsed
+        }
+        let fallbackCollapsed = fallback
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return fallbackCollapsed.isEmpty ? "App" : fallbackCollapsed
+    }
+
     static func restoreRelocatedNativeTab(
         layout: SpacesLayout,
         nativeTab: ReplaceableMobileTab,

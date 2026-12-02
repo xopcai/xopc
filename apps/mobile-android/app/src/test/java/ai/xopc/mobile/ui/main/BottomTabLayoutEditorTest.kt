@@ -191,4 +191,11 @@ class BottomTabLayoutEditorTest {
     )
     assertTrue(shrunk.mobilePins.isEmpty())
   }
+
+  @Test
+  fun tabDisplayLabelNormalizesWhitespaceAndFallback() {
+    assertEquals("晨间 简报", BottomTabLayoutEditor.tabDisplayLabel("  晨间\n  简报  ", fallback = "brief"))
+    assertEquals("my-app", BottomTabLayoutEditor.tabDisplayLabel("   ", fallback = "  my-app  "))
+    assertEquals("App", BottomTabLayoutEditor.tabDisplayLabel(null, fallback = "  "))
+  }
 }

@@ -133,6 +133,101 @@ struct PersonalAgentTests {
         #expect(state.itemsByConversation(using: config)["c-9"]?.unreadCount == 1)
     }
 
+    @Test func clearsRowUnreadImmediatelyAfterBulkMarkAllReadEvent() throws {
+        let state = ConversationUnreadState()
+        let config = GatewayConfiguration.local
+        #expect(state.hasSummary(using: config) == false)
+        #expect(ConversationRowPresentation.resolvedUnreadCount(live: nil, fallback: 5, hasUnreadSummary: false) == 5)
+        #expect(ConversationRowPresentation.resolvedHasActiveRun(live: nil, fallback: true, hasUnreadSummary: false) == true)
+
+        let incomingData = Data(#"""
+        {
+          "kind": "realtime.event",
+          "payload": {
+            "topic": "sessions",
+            "seq": 6,
+            "event": "session.unread.updated",
+            "data": {
+              "conversationId": "c-10",
+              "domain": "conversations",
+              "transcriptId": "tr-10",
+              "lastSeq": 7,
+              "unreadCount": 3,
+              "totalDomainUnread": 3,
+              "unreadConversationCount": 1,
+              "reason": "assistant_reply"
+            }
+          }
+        }
+        """#.utf8)
+        let incomingEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: incomingData).runEvent)
+        state.applyRealtimeEvent(incomingEvent, using: config, adaConversationID: nil)
+        #expect(state.conversationsTotal(using: config) == 3)
+
+        let bulkReadData = Data(#"""
+        {
+          "kind": "realtime.event",
+          "payload": {
+            "topic": "sessions",
+            "seq": 7,
+            "event": "session.unread.updated",
+            "data": {
+              "conversationId": "",
+              "domain": "conversations",
+              "transcriptId": "",
+              "lastSeq": 0,
+              "unreadCount": 0,
+              "totalDomainUnread": 0,
+              "unreadConversationCount": 0,
+              "reason": "marked_read"
+            }
+          }
+        }
+        """#.utf8)
+        let bulkReadEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: bulkReadData).runEvent)
+        state.applyRealtimeEvent(bulkReadEvent, using: config, adaConversationID: nil)
+
+        #expect(state.conversationsTotal(using: config) == 0)
+        #expect(state.hasSummary(using: config) == true)
+        #expect(state.itemsByConversation(using: config)["c-10"] == nil)
+        #expect(ConversationRowPresentation.resolvedUnreadCount(
+            live: state.itemsByConversation(using: config)["c-10"],
+            fallback: 3,
+            hasUnreadSummary: state.hasSummary(using: config)
+        ) == 0)
+        #expect(ConversationRowPresentation.resolvedHasActiveRun(
+            live: state.itemsByConversation(using: config)["c-10"],
+            fallback: true,
+            hasUnreadSummary: state.hasSummary(using: config)
+        ) == false)
+
+        // Single-conversation cross-device marked_read clears the row immediately without bumping listRevision.
+        let revisionBeforeRead = state.listRevision
+        let singleReadData = Data(#"""
+        {
+          "kind": "realtime.event",
+          "payload": {
+            "topic": "sessions",
+            "seq": 8,
+            "event": "session.unread.updated",
+            "data": {
+              "conversationId": "c-10",
+              "domain": "conversations",
+              "transcriptId": "tr-10",
+              "lastSeq": 7,
+              "unreadCount": 0,
+              "totalDomainUnread": 0,
+              "unreadConversationCount": 0,
+              "reason": "marked_read"
+            }
+          }
+        }
+        """#.utf8)
+        let singleReadEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: singleReadData).runEvent)
+        state.applyRealtimeEvent(singleReadEvent, using: config, adaConversationID: nil)
+        #expect(state.listRevision == revisionBeforeRead)
+    }
+
     @Test func filtersWorkingTasksAndAdvancesCarouselSlides() throws {
         let items = try JSONDecoder().decode([PersonalOverviewWork].self, from: Data(#"""
         [

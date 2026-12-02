@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { turnOriginSchema } from '@xopcai/endpoint-tools-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { MobileAppBuildCoordinator } from '../mobile-build-coordinator.js';
+import { MobileAppBuildCoordinator, type MobileBuildSubmitInput } from '../mobile-build-coordinator.js';
 import type { LocalAppService } from '../service.js';
 
 function createTempWorkspace(): string {
@@ -307,5 +308,41 @@ describe('MobileAppBuildCoordinator', () => {
     const cancelled = coordinator.cancelJob('app-1');
     expect(cancelled).toEqual({ cancelled: true, deletedDraft: true });
     expect(localApps.deleteDraft).toHaveBeenCalledWith('app-1');
+  });
+
+  it('submits schema-valid TurnOrigin for create, refine, and auto-repair flows and rejects failed submissions', async () => {
+    const ws = createTempWorkspace();
+    tempDirs.push(ws);
+    const { coordinator, submitted, setValidation, localApps } = makeMockHarness(ws);
+
+    await coordinator.startMobileCreate({
+      idea: '每天喝咖啡记杯数',
+      skipStoreMatch: true,
+      autoPublish: true,
+    });
+    setValidation(false);
+    await coordinator.handleAgentRunEnded({
+      conversationId: 'conv-dev-1',
+      runId: 'run-1',
+      status: 'success',
+    });
+    await coordinator.startMobileRefine('app-1', {
+      instruction: '精简卡片布局',
+      viewport: 'mobile',
+    });
+
+    expect(submitted).toHaveLength(3);
+    for (const item of submitted as MobileBuildSubmitInput[]) {
+      expect(turnOriginSchema.parse(item.origin)).toEqual({ type: 'system', source: 'internal' });
+    }
+
+    const rejectingCoordinator = new MobileAppBuildCoordinator({
+      localApps,
+      submitSessionInput: async () => ({ ok: false, code: 'QUEUE_FULL' }),
+      emit: vi.fn(),
+    });
+    await expect(
+      rejectingCoordinator.startMobileRefine('app-1', { instruction: '精简卡片布局', viewport: 'mobile' }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
   });
 });

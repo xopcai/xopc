@@ -121,7 +121,7 @@ internal fun <T> SegmentedTabs(
     val fits = trackWidth <= viewport
     val swipe = if (swipeToSelect && enabled && fits && selected != null)
       Modifier.swipePageSelection(options.map { it.value }, selected, onSelect = onSelect) else Modifier
-    Box(Modifier.fillMaxWidth().then(swipe).horizontalScroll(scroll, enabled = !fits)) {
+    Box(Modifier.fillMaxWidth().claimSidebarRightSwipe(!fits && scroll.value > 0).then(swipe).horizontalScroll(scroll, enabled = !fits)) {
       Box(Modifier.clip(shape).background(scheme.surfaceContainer)) {
         if (selection >= 0) {
           val indicator = if (pager == null) {

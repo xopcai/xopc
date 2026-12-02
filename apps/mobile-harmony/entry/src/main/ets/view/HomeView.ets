@@ -54,7 +54,11 @@ import {
   canStartChatSidebarPan,
   CHAT_SIDEBAR_PAN_DISTANCE_VP,
   chatSidebarDragProgress,
+  isSidebarGestureSuppressed,
+  ROOT_TAB_SIDEBAR_PAN_TAG,
   shouldOpenChatSidebar,
+  shouldYieldSidebarPanToTag,
+  SIDEBAR_GESTURE_SUPPRESS_MS,
 } from '../common/chatSidebarGesture';
 import { XopcWorkspaceView } from './WorkspaceView';
 import { XopcProjectSpaceView } from './ProjectSpaceView';
@@ -131,6 +135,7 @@ export struct XopcHomeView {
   @Local sidebarProgress: number = 0;
   @Computed get sidebarWidth(): number { return Math.min(this.recordingViewportWidth * 0.84, 350); }
   private sidebarDragging: boolean = false;
+  private sidebarGestureSuppressedUntilMs: number = 0;
   private sidebarTransition: number = 0;
 
   // Multi-stack tab navigation state
@@ -245,6 +250,10 @@ export struct XopcHomeView {
 
   @Computed get bottomChromeInset(): number {
     return bottomChromeInsetFor(this.showBottomTabBar);
+  }
+
+  @Computed get tabContentBottomInset(): number {
+    return this.bottomChromeInset + (this.showGlobalMusicMiniPlayer ? 64 : 0);
   }
 
   @Computed get allowSidebarEdgeSwipe(): boolean {
@@ -1089,8 +1098,19 @@ export struct XopcHomeView {
 
   private finishSidebarDrag(offsetX: number, velocityX: number): void {
     if (!this.sidebarDragging) return;
+    this.sidebarGestureSuppressedUntilMs = Date.now() + SIDEBAR_GESTURE_SUPPRESS_MS;
     if (shouldOpenChatSidebar(offsetX, velocityX, this.sidebarWidth)) this.openSidebar();
     else this.closeSidebar();
+  }
+
+  private cancelSidebarDrag(): void {
+    if (!this.sidebarDragging) return;
+    this.sidebarGestureSuppressedUntilMs = Date.now() + SIDEBAR_GESTURE_SUPPRESS_MS;
+    this.closeSidebar();
+  }
+
+  private isRootTabClickSuppressed(): boolean {
+    return isSidebarGestureSuppressed(this.sidebarDragging, this.sidebarGestureSuppressedUntilMs, Date.now());
   }
 
   // AdaRoot (L0) is permanently anchored to personalAgent.conversationId.
@@ -1266,10 +1286,20 @@ export struct XopcHomeView {
     } else if (page === 'sessions' || page === 'sessions-search') {
       XopcSessionsView({ startSearching: page === 'sessions-search', currentId: this.visibleConversationId,
         personalAgent: this.personalAgent.record,
+        unreadByConversation: this.personalAgent.unreadByConversation,
+        unreadSummaryLoaded: this.personalAgent.unreadSummaryLoaded,
+        unreadVersion: this.personalAgent.unreadVersion,
+        totalUnreadCount: this.personalAgent.conversationsTotalUnread,
         onExit: (): void => { this.popActiveStack(); },
         onOpen: (id: string): void => { this.openConversationFromSearch(id); },
         onTask: (id: string): void => { this.navigate({ page: 'task-chat', itemId: id }); },
         onNew: (id: string): void => { this.openSessionChat(id, '', true); },
+        onMarkRead: (cid: string, tid: string, seq: number): void => {
+          void this.personalAgent.markConversationRead(cid, tid, seq);
+        },
+        onMarkAllRead: (): void => {
+          void this.personalAgent.markAllOrdinaryConversationsRead();
+        },
         onDelete: (id: string): void => { this.onSessionChatUnavailable(id); } })
     } else if (page === 'capability-mcp-setup') {
       NavDestination() {
@@ -1495,7 +1525,7 @@ export struct XopcHomeView {
     }
   }
 
-  private judgeRootEdgeSwipe(event: PanGestureEvent): GestureJudgeResult {
+  private judgeRootEdgeSwipe(event: PanGestureEvent, recognizers: GestureRecognizer[]): GestureJudgeResult {
     const finger = event.fingerInfos?.[0] ?? event.fingerList[0];
     if (!finger || event.source !== SourceType.TouchScreen || !this.allowSidebarEdgeSwipe || this.selectedTab === 'ada') {
       return GestureJudgeResult.REJECT;
@@ -1503,6 +1533,11 @@ export struct XopcHomeView {
     const startX = finger.globalX - event.offsetX;
     if (!canStartChatSidebarPan(startX, this.recordingViewportWidth, event.offsetX, event.offsetY)) {
       return GestureJudgeResult.REJECT;
+    }
+    for (const recognizer of recognizers) {
+      if (recognizer.isValid() && shouldYieldSidebarPanToTag(recognizer.getTag())) {
+        return GestureJudgeResult.REJECT;
+      }
     }
     return GestureJudgeResult.CONTINUE;
   }
@@ -1522,7 +1557,7 @@ export struct XopcHomeView {
               intakeRevision: this.intake.chatRevision,
               intakeText: this.adaRequestedDraft,
               activePage: this.selectedTab === 'ada' && this.adaDepth === 0,
-              bottomChromeInset: 0,
+              bottomChromeInset: this.bottomChromeInset,
               scrollToLatestRevision: this.adaScrollRevision,
               sidebarSwipeWidth: this.recordingViewportWidth,
               sidebarSwipeEnabled: this.allowSidebarEdgeSwipe && this.adaChatReady,
@@ -1530,7 +1565,7 @@ export struct XopcHomeView {
               onSidebarDragStart: (offsetX: number): void => { this.startSidebarDrag(offsetX); },
               onSidebarDragUpdate: (offsetX: number): void => { this.updateSidebarDrag(offsetX); },
               onSidebarDragEnd: (offsetX: number, velocityX: number): void => { this.finishSidebarDrag(offsetX, velocityX); },
-              onSidebarDragCancel: (): void => { if (this.sidebarDragging) this.closeSidebar(); },
+              onSidebarDragCancel: (): void => { this.cancelSidebarDrag(); },
               onNewOrdinaryChat: (): void => { void this.openOrdinaryChat(); },
               onOpenPersonalAgent: (): void => { this.switchToAdaRoot(); },
               onOverlayActiveChange: (active: boolean): void => { this.chatOverlayActive = active; },
@@ -1580,15 +1615,16 @@ export struct XopcHomeView {
         currentId: this.visibleConversationId,
         personalAgent: this.personalAgent.record,
         unreadByConversation: this.personalAgent.unreadByConversation,
+        unreadSummaryLoaded: this.personalAgent.unreadSummaryLoaded,
         unreadVersion: this.personalAgent.unreadVersion,
         totalUnreadCount: this.personalAgent.conversationsTotalUnread,
-        bottomChromeInset: 0,
+        bottomChromeInset: this.tabContentBottomInset,
         scrollTopRevision: this.conversationsScrollRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
         onBackHandler: (handler?: () => boolean): void => { this.conversationsBackHandler = handler; },
-        onOpen: (id: string): void => { this.openSessionChat(id); },
-        onTask: (id: string): void => { this.navigate({ page: 'task-chat', itemId: id }); },
-        onNew: (id: string): void => { this.openSessionChat(id, '', true); },
+        onOpen: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.openSessionChat(id); },
+        onTask: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.navigate({ page: 'task-chat', itemId: id }); },
+        onNew: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.openSessionChat(id, '', true); },
         onMarkRead: (cid: string, tid: string, seq: number): void => {
           void this.personalAgent.markConversationRead(cid, tid, seq);
         },
@@ -1611,11 +1647,11 @@ export struct XopcHomeView {
       XopcWorkbenchView({
         progress: this.attention,
         activePage: this.selectedTab === 'workbench' && this.workbenchDepth === 0 && this.layout.foreground,
-        bottomChromeInset: 0,
+        bottomChromeInset: this.tabContentBottomInset,
         resetRevision: this.workbenchResetRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
         onBackHandler: (handler?: () => boolean): void => { this.workbenchBackHandler = handler; },
-        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+        onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
       })
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
       .width('100%').height('100%').backgroundColor(this.colors.surface)
@@ -1631,13 +1667,13 @@ export struct XopcHomeView {
       XopcNotesTabView({
         activePage: this.selectedTab === 'notes' && this.notesDepth === 0 && this.layout.foreground,
         rootTab: true,
-        bottomChromeInset: 0,
+        bottomChromeInset: this.bottomChromeInset,
         scrollTopRevision: this.notesScrollRevision,
         recordingAvailable: this.recordingAvailable,
         onOpenSidebar: (): void => { this.openSidebar(); },
         onBackHandler: (handler?: () => boolean): void => { this.notesBackHandler = handler; },
-        onStartVoice: (): void => { void this.startNoteCapture(); },
-        onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
+        onStartVoice: (): void => { if (!this.isRootTabClickSuppressed()) void this.startNoteCapture(); },
+        onNavigate: (route: XopcMobileRoute): void => { if (!this.isRootTabClickSuppressed()) this.navigate(route); },
       })
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
       .width('100%').height('100%').backgroundColor(this.colors.surface)
@@ -1653,7 +1689,7 @@ export struct XopcHomeView {
       XopcSpaceLibraryView({
         rootTab: true,
         activePage: this.selectedTab === 'library' && this.libraryDepth === 0 && this.layout.foreground,
-        bottomChromeInset: 0,
+        bottomChromeInset: this.tabContentBottomInset,
         scrollTopRevision: this.libraryScrollRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
         onDetailOpenChange: (open: boolean): void => { this.libraryDetailOpen = open; },
@@ -1681,7 +1717,7 @@ export struct XopcHomeView {
           XopcSpaceContainerView({
             space: pinnedSpace,
             isPinnedTabRoot: true,
-            bottomChromeInset: 0,
+            bottomChromeInset: this.bottomChromeInset,
             isPinnedToBottomBar: true,
             canPinToBottomBar: true,
             onOpenSidebar: (): void => { this.openSidebar(); },
@@ -1723,7 +1759,7 @@ export struct XopcHomeView {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Column() {
+      Stack({ alignContent: Alignment.Bottom }) {
         Stack({ alignContent: Alignment.TopStart }) {
           this.adaTabStack()
           this.conversationsTabStack()
@@ -1731,43 +1767,52 @@ export struct XopcHomeView {
           this.notesTabStack()
           this.libraryTabStack()
           this.pinnedSpaceTabStack()
-        }.width('100%').layoutWeight(1).clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)
+        }.width('100%').height('100%')
           .parallelGesture(PanGesture({ fingers: 1, direction: PanDirection.Right, distance: CHAT_SIDEBAR_PAN_DISTANCE_VP })
-            .tag('root-tab-sidebar-open')
+            .tag(ROOT_TAB_SIDEBAR_PAN_TAG)
             .onActionStart((event: GestureEvent): void => { this.startSidebarDrag(event.offsetX); })
             .onActionUpdate((event: GestureEvent): void => { this.updateSidebarDrag(event.offsetX); })
             .onActionEnd((event: GestureEvent): void => { this.finishSidebarDrag(event.offsetX, event.velocityX); })
-            .onActionCancel((): void => { if (this.sidebarDragging) this.closeSidebar(); }))
-          .onGestureRecognizerJudgeBegin((event: BaseGestureEvent, current: GestureRecognizer): GestureJudgeResult => {
-            if (current.getTag() !== 'root-tab-sidebar-open') return GestureJudgeResult.CONTINUE;
-            return this.judgeRootEdgeSwipe(event as PanGestureEvent);
+            .onActionCancel((): void => { this.cancelSidebarDrag(); }))
+          .onGestureRecognizerJudgeBegin((event: BaseGestureEvent, current: GestureRecognizer,
+            others: GestureRecognizer[]): GestureJudgeResult => {
+            if (current.getTag() !== ROOT_TAB_SIDEBAR_PAN_TAG) return GestureJudgeResult.CONTINUE;
+            return this.judgeRootEdgeSwipe(event as PanGestureEvent, others);
           })
 
-        if (this.showGlobalMusicMiniPlayer) {
-          Column() { XopcMusicMiniPlayer() }
-            .width('100%')
-            .padding({ top: 4, bottom: 4 })
-            .backgroundColor(Color.Transparent)
-        }
+        if (this.showGlobalMusicMiniPlayer || this.showBottomTabBar) {
+          Column() {
+            if (this.showGlobalMusicMiniPlayer) {
+              Column() { XopcMusicMiniPlayer() }
+                .width('100%')
+                .padding({ top: 4, bottom: 4 })
+                .backgroundColor(Color.Transparent)
+                .hitTestBehavior(HitTestMode.Default)
+            }
 
-        if (this.showBottomTabBar) {
-          XopcFloatingTabBar({
-            selectedTab: this.selectedTab,
-            personalAgent: this.personalAgent.record,
-            personalUnread: this.personalAgent.unreadSnapshot?.unreadCount ?? 0,
-            personalActive: this.personalAgent.adaActiveRun,
-            conversationsUnread: this.personalAgent.conversationsTotalUnread,
-            conversationsActive: this.personalAgent.conversationsActiveRunCount > 0,
-            pendingAttention: this.pendingAttention,
-            recordingAvailable: this.recordingAvailable,
-            recordingActive: this.capture.phase === 'recording',
-            visibleTabs: this.visibleBottomTabs,
-            spaceLabels: this.spaceLabels,
-            onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
-            onLongPressTab: (tab: XopcMobileTab): void => {
-              this.openBottomTabEditor(tab === 'ada' ? undefined : tab);
-            },
-          })
+            if (this.showBottomTabBar) {
+              XopcFloatingTabBar({
+                selectedTab: this.selectedTab,
+                personalAgent: this.personalAgent.record,
+                personalUnread: this.personalAgent.unreadSnapshot?.unreadCount ?? 0,
+                personalActive: this.personalAgent.adaActiveRun,
+                conversationsUnread: this.personalAgent.conversationsTotalUnread,
+                conversationsActive: this.personalAgent.conversationsActiveRunCount > 0,
+                pendingAttention: this.pendingAttention,
+                recordingAvailable: this.recordingAvailable,
+                recordingActive: this.capture.phase === 'recording',
+                visibleTabs: this.visibleBottomTabs,
+                spaces: this.spaces,
+                spaceLabels: this.spaceLabels,
+                onSelectTab: (tab: XopcMobileTab): void => { this.selectTab(tab); },
+                onLongPressTab: (tab: XopcMobileTab): void => {
+                  this.openBottomTabEditor(tab === 'ada' ? undefined : tab);
+                },
+              })
+            }
+          }
+          .width('100%')
+          .hitTestBehavior(HitTestMode.None)
         }
       }.width('100%').height('100%').backgroundColor(this.colors.surface)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])

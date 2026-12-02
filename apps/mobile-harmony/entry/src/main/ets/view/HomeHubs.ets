@@ -1,3 +1,4 @@
+import { CHAT_MESSAGE_TAP_SLOP_VP } from '../common/chatSidebarGesture';
 import { xopcConfirmDialog } from '../common/dialogActions';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { userErrorMessage } from '../common/userError';
@@ -93,7 +94,7 @@ export struct XopcProgressView {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.width('100%').padding(0).backgroundColor(Color.Transparent)
         .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
-        .onClick((): void => { if (item.openAction) this.runAction(item.openAction); })
+        .onClick((): void => { if (item.openAction) this.runAction(item.openAction); }, CHAT_MESSAGE_TAP_SLOP_VP)
       if ((item.primaryAction && item.primaryAction.type !== 'open') || item.secondaryActions.length > 0) {
         if (item.recommendation && !item.summary.includes('provider_setup_required')) {
           Text(item.recommendation).width('100%').fontSize(12).lineHeight(18)
@@ -104,12 +105,12 @@ export struct XopcProgressView {
             Button(item.primaryAction.label).constraintSize({ minHeight: 44 })
               .padding({ left: 18, right: 18 }).fontSize(14)
               .backgroundColor(this.colors.grouped).fontColor(this.colors.foreground).enabled(!this.model.pending && !this.actionInFlight)
-              .onClick((): void => { if (item.primaryAction) this.runAction(item.primaryAction); })
+              .onClick((): void => { if (item.primaryAction) this.runAction(item.primaryAction); }, CHAT_MESSAGE_TAP_SLOP_VP)
           }
           ForEach(item.secondaryActions, (action: XopcHomeAction) => {
             Button(action.label).constraintSize({ minHeight: 44 }).backgroundColor(Color.Transparent).fontSize(14)
               .fontColor(this.colors.accent).enabled(!this.model.pending && !this.actionInFlight)
-              .onClick((): void => { this.runAction(action); })
+              .onClick((): void => { this.runAction(action); }, CHAT_MESSAGE_TAP_SLOP_VP)
           }, (action: XopcHomeAction): string => action.type + ':' + action.label)
         }.width('100%')
       }
@@ -127,7 +128,7 @@ export struct XopcProgressView {
           .onClick((): void => {
             if (page === 'tasks' || page === 'projects') this.onSelectWorkPage(page);
             else this.openPage(page);
-          })
+          }, CHAT_MESSAGE_TAP_SLOP_VP)
       } else if (trailing !== '') {
         Text(trailing).fontSize(13).fontColor(this.colors.secondary)
       }

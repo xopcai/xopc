@@ -327,13 +327,18 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(home).toContain('this.conversationsTabStack()');
     expect(home).toContain('initialCategory: (param as XopcMobileRoute).itemId');
     expect(home).toContain('XopcFloatingTabBar({');
-    expect(home).toContain(".width('100%').layoutWeight(1).clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)");
+    expect(home).toContain('Stack({ alignContent: Alignment.Bottom })');
+    expect(home).not.toContain('.clip(this.showBottomTabBar || this.showGlobalMusicMiniPlayer)');
+    expect(home).toContain('bottomChromeInset: this.bottomChromeInset');
+    expect(home).toContain('bottomChromeInset: this.tabContentBottomInset');
     expect(home).not.toContain('XopcBottomEdgeFade');
     expect(sessions).not.toContain('XopcBottomEdgeFade');
     expect(notes).not.toContain('XopcBottomEdgeFade');
     expect(library).not.toContain('XopcBottomEdgeFade');
+    expect(tabBar).toContain(".id('floating-tab-bar-fade')");
+    expect(tabBar).toContain(".id('floating-tab-bar-bottom-shield')");
+    expect(tabBar).toContain('.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])');
     expect(tabBar).toContain('.backgroundColor(Color.Transparent)');
-    expect(tabBar).not.toContain('.backgroundColor(this.colors.surface)');
     expect(tabBar).not.toContain('HitTestMode.Transparent');
 
     // SessionsView supports L0 root tab mode with drawer button, bottom chrome inset, and scroll-to-top

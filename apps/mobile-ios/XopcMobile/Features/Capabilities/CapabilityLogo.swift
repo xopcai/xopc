@@ -153,9 +153,10 @@ struct SpaceAppIconView: View {
 
     var body: some View {
         let source = CapabilityLogoLoader.source(iconUrl, origin: nil)
+        let resolvedArtwork = artwork ?? source.flatMap { Self.cache.object(forKey: $0 as NSString) }
         Group {
-            if let artwork {
-                SwiftUI.Image(uiImage: artwork)
+            if let resolvedArtwork {
+                SwiftUI.Image(uiImage: resolvedArtwork)
                     .resizable()
                     .scaledToFill()
                     .frame(width: size, height: size)

@@ -41,4 +41,13 @@ describe('chat run presence store', () => {
 
     expect(useChatRunPresenceStore.getState().runs['agent:main:web:one']).toBeUndefined();
   });
+
+  it('clears all unread flags on markAllViewed', () => {
+    markChatRunCompleted('conv-a', true);
+    markChatRunFailed('conv-b', true);
+    useChatRunPresenceStore.getState().markAllViewed();
+
+    expect(useChatRunPresenceStore.getState().runs['conv-a']?.unread).toBe(false);
+    expect(useChatRunPresenceStore.getState().runs['conv-b']?.unread).toBe(false);
+  });
 });

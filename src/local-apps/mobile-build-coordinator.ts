@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import {
   MobileAppBuildJobSchema,
   type MobileAppBlueprint,
@@ -41,7 +42,7 @@ export interface MobileBuildSubmitInput {
   delivery: 'next';
   content: string;
   attachments?: MobileBuildSubmitAttachment[];
-  origin: { type: 'system'; source: string };
+  origin: TurnOrigin;
 }
 
 export interface MobileAppBuildCoordinatorOptions {
@@ -153,9 +154,29 @@ function stageProgress(stage: MobileAppBuildStage): number {
   }
 }
 
+function assertSubmissionAccepted(submitted: unknown): void {
+  if (submitted && typeof submitted === 'object' && 'ok' in submitted && submitted.ok === false) {
+    const code = 'code' in submitted && typeof submitted.code === 'string' ? submitted.code : 'BAD_REQUEST';
+    if (code === 'QUEUE_FULL' || code === 'SESSION_CHANGED') {
+      throw new CapabilityError('REVISION_CONFLICT', `Unable to queue mobile build input (${code})`);
+    }
+    throw new CapabilityError('INVALID_INPUT', `Mobile build input rejected (${code})`);
+  }
+}
+
 function extractRunId(submitted: unknown): string | undefined {
-  if (submitted && typeof submitted === 'object' && 'runId' in submitted && typeof submitted.runId === 'string') {
+  if (!submitted || typeof submitted !== 'object') return undefined;
+  if ('runId' in submitted && typeof submitted.runId === 'string') {
     return submitted.runId;
+  }
+  if (
+    'state' in submitted
+    && submitted.state
+    && typeof submitted.state === 'object'
+    && 'activeRunId' in submitted.state
+    && typeof submitted.state.activeRunId === 'string'
+  ) {
+    return submitted.state.activeRunId;
   }
   return undefined;
 }
@@ -566,8 +587,9 @@ export class MobileAppBuildCoordinator {
         input.annotatedImage ? { ...input.annotatedImage, fileName: 'annotated-screen.jpg' } : undefined,
         'annotated-screen.jpg',
       ),
-      origin: { type: 'system', source: 'space-mobile-refine' },
+      origin: { type: 'system', source: 'internal' },
     });
+    assertSubmissionAccepted(submitted);
 
     const runId = extractRunId(submitted);
     const now = Date.now();
@@ -682,8 +704,9 @@ export class MobileAppBuildCoordinator {
             clientMessageId: `space-autorepair-${randomUUID()}`,
             delivery: 'next',
             content: `[Automatic Mobile Self-Check Repair #${nextAttempt}]\n${guidance.prompt}`,
-            origin: { type: 'system', source: 'space-mobile-autorepair' },
+            origin: { type: 'system', source: 'internal' },
           });
+          assertSubmissionAccepted(submitted);
           const nextRunId = extractRunId(submitted);
           if (nextRunId) {
             state.job.runId = nextRunId;
@@ -849,8 +872,9 @@ export class MobileAppBuildCoordinator {
       delivery: 'next',
       content: opts.prompt,
       attachments: toSubmitAttachment(opts.referenceImage, 'reference.jpg'),
-      origin: { type: 'system', source: 'space-mobile-create' },
+      origin: { type: 'system', source: 'internal' },
     });
+    assertSubmissionAccepted(submitted);
 
     const runId = extractRunId(submitted);
     const now = Date.now();
