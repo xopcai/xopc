@@ -9,7 +9,11 @@ import { AgentHandoffDialog } from '@/features/chat/agent-selection/agent-handof
 import { ChatAgentSelector } from '@/features/chat/agent-selection/chat-agent-selector';
 import { ChatRealtimeStatus } from '@/features/chat/agent-selection/chat-realtime-status';
 import { SessionHandoffOutgoingStrip } from '@/features/chat/agent-selection/session-handoff-banner';
-import { agentRuntimeModelsSwrKey, fetchAgentRuntimeModelsCached } from '@/features/chat/api/registry-api';
+import {
+  agentRuntimeModelsSwrKey,
+  fetchAgentRuntimeModelsCached,
+  getCachedAgentRuntimeModelsSync,
+} from '@/features/chat/api/registry-api';
 import { ChatComposerDock } from '@/features/chat/chat-composer-dock';
 import { ChatPageHeaderRegistration } from '@/features/chat/chat-page-header-registration';
 import {
@@ -491,7 +495,11 @@ export function ChatPage({
   const { data: externalRuntimeMeta } = useSWR(
     welcomeAgent.execution ? agentRuntimeModelsSwrKey(agents.displayAgentId) : null,
     ([, id]) => fetchAgentRuntimeModelsCached(id),
-    { revalidateOnFocus: false, shouldRetryOnError: false },
+    {
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+      fallbackData: welcomeAgent.execution ? getCachedAgentRuntimeModelsSync(agents.displayAgentId) : undefined,
+    },
   );
   const canEditExternalTurns = !welcomeAgent.execution || externalRuntimeMeta?.supportsRollback === true;
   const canForkExternalTurns = !welcomeAgent.execution || externalRuntimeMeta?.supportsFork !== false;
