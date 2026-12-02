@@ -49,6 +49,8 @@ const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
  * invalidated instead so active model streams are not aborted mid-turn.
  */
 const IMMEDIATE_EVICTION_REASONS = new Set([
+  'explicit',
+  'dispose_all',
   'gateway_stop',
   'agent_manager_dispose',
   'test_reset',
