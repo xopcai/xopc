@@ -162,9 +162,9 @@ function issuePath(id: string): string | undefined {
   if (id === 'state-integrity' || id === 'workspace-status') return '/capabilities/agents';
   if (id === 'database-schema' || id === 'session-integrity') return '/settings/sessions';
   if (id === 'channel-config' || id === 'channel-pairing-pending' || id.startsWith('channel:')) return '/capabilities/channels';
-  if (id === 'security-audit') return '/settings/gateway';
+  if (id === 'security-audit') return '/settings/gateway?tab=security';
   if (id === 'gateway-service' || id === 'gateway-health') return '/settings/gateway';
-  if (id === 'version-check') return '/settings/desktop-app';
+  if (id === 'version-check') return '/settings/updates';
   return undefined;
 }
 

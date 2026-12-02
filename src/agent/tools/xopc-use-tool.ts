@@ -39,7 +39,7 @@ const XopcUseToolSchema = Type.Object({
       'task (list|get|create|update_dependencies|add_context|remove_context|command|delete), ' +
       'task_run (list|get|cancel|feedback), ' +
       'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge), ' +
-      'local_app (list|get|create|validate|record_acceptance|layout_get|layout_patch|records_list|records_upsert|records_delete), ' +
+      'local_app (list|get|create|validate|record_acceptance|layout_get|layout_patch|records_collections|records_list|records_upsert|records_delete|store_search|store_install), ' +
       'chat_preview (create|revise|get), ' +
       'settings (open|inspect|patch|set_avatar|delete_avatar|rollback|changes), ' +
       'setup (inspect|start|get|recheck|verify|cancel), ' +

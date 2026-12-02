@@ -75,7 +75,7 @@ export function registerLocalAppLayoutCapabilities(
       const service = getLocalApps();
       const { resetMobile, ...patch } = input;
       const effectivePatch = resetMobile
-        ? { ...patch, mobilePins: [], replacedMobileTabs: [] }
+        ? { ...patch, mobilePins: [], replacedMobileTabs: [], mobileTabOrder: [] }
         : patch;
       const layout = service.patchSpacesLayout(effectivePatch);
       return { layout };

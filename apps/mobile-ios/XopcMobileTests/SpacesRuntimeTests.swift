@@ -89,10 +89,38 @@ final class SpacesRuntimeTests: XCTestCase {
         )
 
         try await cache.store(bundle: manifest, scope: "gw-1")
+        let cachedEntrypoint = await cache.readEntrypoint(scope: "gw-1", extensionID: "local-water", releaseID: "rel-1")
+        XCTAssertEqual(cachedEntrypoint, "ui/index.html")
         let cached = await cache.readAsset(scope: "gw-1", extensionID: "local-water", releaseID: "rel-1", relativePath: "ui/index.html")
         XCTAssertEqual(String(data: cached?.data ?? Data(), encoding: .utf8), html)
         let traversal = await cache.readAsset(scope: "gw-1", extensionID: "local-water", releaseID: "rel-1", relativePath: "../etc/passwd")
         XCTAssertNil(traversal)
+
+        // Verify custom entrypoint persistence across cache reload.
+        let customManifest = SpaceBundleManifest(
+            appId: "app-2",
+            extensionId: "local-custom",
+            releaseId: "rel-custom",
+            version: 1,
+            sourceHash: String(repeating: "c", count: 64),
+            entrypoint: "ui/app/main.html",
+            permissions: ["theme"],
+            etag: "\"sha256:custom\"",
+            files: [
+                SpaceBundleFile(
+                    path: "ui/app/main.html",
+                    mimeType: "text/html; charset=utf-8",
+                    sha256: validHash,
+                    size: html.utf8.count,
+                    encoding: "utf8",
+                    content: html
+                )
+            ]
+        )
+        try await cache.store(bundle: customManifest, scope: "gw-1")
+        let freshCache = SpaceBundleCache(rootDirectory: tempDir)
+        let persistedEntry = await freshCache.readEntrypoint(scope: "gw-1", extensionID: "local-custom", releaseID: "rel-custom")
+        XCTAssertEqual(persistedEntry, "ui/app/main.html")
 
         do {
             try await cache.store(bundle: tamperedBundle(), scope: "gw-1")

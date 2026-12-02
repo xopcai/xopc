@@ -17,6 +17,7 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
 import { useDevViewStore } from '@/stores/dev-view-store';
+import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { type ColorScheme, useThemeStore } from '@/stores/theme-store';
 
@@ -195,13 +196,16 @@ function ColorSchemeSelector() {
 function ActivityDetailDefaultSection() {
   const language = useLocaleStore((s) => s.language);
   const a = messages(language).appearanceSettings;
-  const { data, isLoading } = useGatewayConfigSwr(true);
+  const hasToken = Boolean(useGatewayStore((s) => s.conversationId));
+  const { data, isLoading } = useGatewayConfigSwr(hasToken);
   const configured = normalizeActivityDetailDefault(data?.payload?.config);
   const [level, setLevel] = useState<ReasoningLevel>(configured);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
 
   useEffect(() => setLevel(configured), [configured]);
+
+  if (!hasToken) return null;
 
   const changeLevel = (next: ReasoningLevel) => {
     const previous = level;
@@ -236,7 +240,7 @@ function ActivityDetailDefaultSection() {
         )}
       </div>
       {error || saving ? (
-        <p className={cn('text-xs', error ? 'text-red-600 dark:text-red-400' : 'text-fg-subtle')}>
+        <p className={cn('text-xs', error ? 'text-danger-fg' : 'text-fg-subtle')} role={error ? 'alert' : 'status'}>
           {error ? a.activityDetailSaveError : a.activityDetailSaving}
         </p>
       ) : null}

@@ -12,11 +12,17 @@ struct SpaceCachedAsset: Sendable {
     let mimeType: String
 }
 
+private struct SpaceBundleMeta: Codable, Sendable {
+    let entrypoint: String
+}
+
 /// Stores and SHA-256 verifies immutable Space static bundles isolated by gateway account scope.
 actor SpaceBundleCache {
     static let shared = SpaceBundleCache()
 
     private let rootDirectory: URL
+    private var mimeIndexCache: [String: [String: String]] = [:]
+    private var entrypointCache: [String: String] = [:]
 
     init(rootDirectory: URL? = nil) {
         if let rootDirectory {
@@ -58,14 +64,20 @@ actor SpaceBundleCache {
             mimeIndex[cleanRel] = file.mimeType
         }
 
+        let cleanEntrypoint = (try? sanitizeRelativePath(bundle.entrypoint)) ?? "ui/index.html"
         let metaURL = stagingDir.appendingPathComponent("_mime.json")
         try JSONEncoder().encode(mimeIndex).write(to: metaURL, options: .atomic)
+        let bundleMetaURL = stagingDir.appendingPathComponent("_meta.json")
+        try JSONEncoder().encode(SpaceBundleMeta(entrypoint: cleanEntrypoint)).write(to: bundleMetaURL, options: .atomic)
 
         try FileManager.default.createDirectory(at: releaseDir.deletingLastPathComponent(), withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: releaseDir.path) {
             try FileManager.default.removeItem(at: releaseDir)
         }
         try FileManager.default.moveItem(at: stagingDir, to: releaseDir)
+        let key = cacheKey(scope: scope, extensionID: bundle.extensionId, releaseID: bundle.releaseId)
+        mimeIndexCache[key] = mimeIndex
+        entrypointCache[key] = cleanEntrypoint
     }
 
     func hasBundle(scope: String, extensionID: String, releaseID: String) -> Bool {
@@ -73,18 +85,46 @@ actor SpaceBundleCache {
         return FileManager.default.fileExists(atPath: dir.appendingPathComponent("_mime.json").path)
     }
 
+    func readEntrypoint(scope: String, extensionID: String, releaseID: String) -> String {
+        let key = cacheKey(scope: scope, extensionID: extensionID, releaseID: releaseID)
+        if let cached = entrypointCache[key] {
+            return cached
+        }
+        let dir = releaseDirectory(scope: scope, extensionID: extensionID, releaseID: releaseID)
+        let metaURL = dir.appendingPathComponent("_meta.json")
+        if let data = try? Data(contentsOf: metaURL),
+           let meta = try? JSONDecoder().decode(SpaceBundleMeta.self, from: data),
+           let clean = try? sanitizeRelativePath(meta.entrypoint)
+        {
+            entrypointCache[key] = clean
+            return clean
+        }
+        return "ui/index.html"
+    }
+
     func readAsset(scope: String, extensionID: String, releaseID: String, relativePath: String) -> SpaceCachedAsset? {
         guard let cleanRel = try? sanitizeRelativePath(relativePath) else { return nil }
         let dir = releaseDirectory(scope: scope, extensionID: extensionID, releaseID: releaseID)
         let fileURL = dir.appendingPathComponent(cleanRel)
         guard let data = try? Data(contentsOf: fileURL) else { return nil }
-        let mimeMap = (try? Data(contentsOf: dir.appendingPathComponent("_mime.json")))
-            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        let key = cacheKey(scope: scope, extensionID: extensionID, releaseID: releaseID)
+        let mimeMap: [String: String]
+        if let cached = mimeIndexCache[key] {
+            mimeMap = cached
+        } else {
+            let loaded = (try? Data(contentsOf: dir.appendingPathComponent("_mime.json")))
+                .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+            mimeIndexCache[key] = loaded
+            mimeMap = loaded
+        }
         let mimeType = mimeMap[cleanRel] ?? Self.fallbackMimeType(for: cleanRel)
         return SpaceCachedAsset(data: data, mimeType: mimeType)
     }
 
     func removeExtension(scope: String, extensionID: String) {
+        let prefix = "\(safeSegment(scope))|\(safeSegment(extensionID))|"
+        mimeIndexCache = mimeIndexCache.filter { !$0.key.hasPrefix(prefix) }
+        entrypointCache = entrypointCache.filter { !$0.key.hasPrefix(prefix) }
         let extDir = rootDirectory
             .appendingPathComponent(safeSegment(scope), isDirectory: true)
             .appendingPathComponent(safeSegment(extensionID), isDirectory: true)
@@ -92,8 +132,15 @@ actor SpaceBundleCache {
     }
 
     func removeAll(scope: String) {
+        let prefix = "\(safeSegment(scope))|"
+        mimeIndexCache = mimeIndexCache.filter { !$0.key.hasPrefix(prefix) }
+        entrypointCache = entrypointCache.filter { !$0.key.hasPrefix(prefix) }
         let scopeDir = rootDirectory.appendingPathComponent(safeSegment(scope), isDirectory: true)
         try? FileManager.default.removeItem(at: scopeDir)
+    }
+
+    private func cacheKey(scope: String, extensionID: String, releaseID: String) -> String {
+        "\(safeSegment(scope))|\(safeSegment(extensionID))|\(safeSegment(releaseID))"
     }
 
     private func releaseDirectory(scope: String, extensionID: String, releaseID: String) -> URL {

@@ -12,7 +12,11 @@ import {
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { spacesRepository } from '../repository/spacesRepository';
 import { gatewaySession } from '../service/gatewaySession';
-import { createHarmonySpaceBundleCache, XopcPersistentSpaceRecordsStore } from '../service/spaceBundleCache';
+import {
+  createHarmonySpaceBundleCache,
+  readHarmonySpaceAssetSync,
+  XopcPersistentSpaceRecordsStore,
+} from '../service/spaceBundleCache';
 import { XopcSpaceNativeBridge, XopcSpaceNotificationPayload } from '../service/spaceNativeBridge';
 import { XopcSpaceWebView } from './SpaceWebView';
 
@@ -48,7 +52,6 @@ export struct XopcSpaceContainerView {
   @Local loadError: string = '';
   @Local entryUrl: string = '';
   @Local releaseId: string = '';
-  @Local assets: Map<string, XopcSpaceCachedAsset> = new Map<string, XopcSpaceCachedAsset>();
   @Local isOffline: boolean = false;
   @Local pendingCount: number = 0;
   @Local conflicts: XopcSpaceRecordConflictItem[] = [];
@@ -65,6 +68,9 @@ export struct XopcSpaceContainerView {
   private webController?: webview.WebviewController;
   private recordsHolder?: XopcPersistentSpaceRecordsStore;
   private bridge?: XopcSpaceNativeBridge;
+  private activeScope: string = 'default';
+  private activeContext?: common.UIAbilityContext;
+  private lastLoadedKey: string = '';
 
   private accountScope(): string {
     const profile = gatewaySession.currentProfile();
@@ -73,20 +79,30 @@ export struct XopcSpaceContainerView {
   }
 
   aboutToAppear(): void {
-    void this.prepareSpaceRuntime();
+    void this.prepareSpaceRuntime(false);
   }
 
   @Monitor('space')
   private onSpaceChanged(): void {
-    void this.prepareSpaceRuntime();
+    const nextKey = this.space.id + '|' + (this.space.activeReleaseId ?? '') + '|' + this.accountScope();
+    if (nextKey === this.lastLoadedKey) return;
+    void this.prepareSpaceRuntime(false);
   }
 
-  private async prepareSpaceRuntime(): Promise<void> {
+  private resolveSpaceAssetSync = (relativePath: string): XopcSpaceCachedAsset | undefined => {
+    const ctx = this.activeContext;
+    if (!ctx || !this.releaseId || !this.space.extensionId) return undefined;
+    return readHarmonySpaceAssetSync(ctx, this.activeScope, this.space.extensionId, this.releaseId, relativePath);
+  };
+
+  private async prepareSpaceRuntime(forceRefresh: boolean = false): Promise<void> {
     if (!this.space.id) return;
     this.loading = true;
     this.loadError = '';
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const scope = this.accountScope();
+    this.activeContext = context;
+    this.activeScope = scope;
     const cache = createHarmonySpaceBundleCache(context);
     const recordsHolder = new XopcPersistentSpaceRecordsStore(context, scope);
     await recordsHolder.ensureLoaded();
@@ -134,18 +150,26 @@ export struct XopcSpaceContainerView {
       return;
     }
 
+    this.lastLoadedKey = this.space.id + '|' + targetRelease + '|' + scope;
+
+    // Immutable releaseId bundles are served cache-first for instant startup and offline reliability.
+    const hasCached = !forceRefresh && await cache.hasBundle(scope, this.space.extensionId, targetRelease);
+    if (hasCached) {
+      const entry = await cache.readEntrypoint(scope, this.space.extensionId, targetRelease);
+      this.releaseId = targetRelease;
+      this.entryUrl = 'https://' + this.space.extensionId + '.space.xopc.invalid/' + targetRelease + '/' + entry;
+      this.loading = false;
+      this.reloadToken++;
+      void bridge.flushPendingMutations();
+      this.pendingCount = recordsHolder.store.pendingMutationCount(scope, this.space.extensionId);
+      this.conflicts = recordsHolder.store.conflicts(scope, this.space.extensionId);
+      return;
+    }
+
     try {
       const manifest = await spacesRepository.fetchBundle(this.space.id, targetRelease);
       await cache.store(manifest, scope);
-      const assetMap = new Map<string, XopcSpaceCachedAsset>();
-      for (const file of manifest.files) {
-        const cleanPath = sanitizeSpaceAssetPath(file.path);
-        if (!cleanPath) continue;
-        const asset = await cache.readAsset(scope, manifest.extensionId, manifest.releaseId, cleanPath);
-        if (asset) assetMap.set(cleanPath, asset);
-      }
       const entry = sanitizeSpaceAssetPath(manifest.entrypoint) ?? 'ui/index.html';
-      this.assets = assetMap;
       this.releaseId = manifest.releaseId;
       this.entryUrl = 'https://' + manifest.extensionId + '.space.xopc.invalid/' + manifest.releaseId + '/' + entry;
       this.isOffline = false;
@@ -153,16 +177,11 @@ export struct XopcSpaceContainerView {
       this.reloadToken++;
       void bridge.flushPendingMutations();
     } catch (err) {
-      const cachedAssets = await cache.readAllAssets(scope, this.space.extensionId, targetRelease);
-      const cachedEntry = cachedAssets.get('ui/index.html')
-        ?? await cache.readAsset(scope, this.space.extensionId, targetRelease, 'ui/index.html');
-      if (cachedEntry) {
-        if (!cachedAssets.has('ui/index.html')) {
-          cachedAssets.set('ui/index.html', cachedEntry);
-        }
-        this.assets = cachedAssets;
+      const fallbackHasCached = await cache.hasBundle(scope, this.space.extensionId, targetRelease);
+      if (fallbackHasCached) {
+        const entry = await cache.readEntrypoint(scope, this.space.extensionId, targetRelease);
         this.releaseId = targetRelease;
-        this.entryUrl = 'https://' + this.space.extensionId + '.space.xopc.invalid/' + targetRelease + '/ui/index.html';
+        this.entryUrl = 'https://' + this.space.extensionId + '.space.xopc.invalid/' + targetRelease + '/' + entry;
         this.isOffline = true;
         this.loading = false;
         this.reloadToken++;
@@ -225,7 +244,7 @@ export struct XopcSpaceContainerView {
       MenuItem({ content: '编辑底部导航' })
         .onClick((): void => { this.onEditBottomTabs(); })
       MenuItem({ content: '刷新应用' })
-        .onClick((): void => { void this.prepareSpaceRuntime(); })
+        .onClick((): void => { void this.prepareSpaceRuntime(true); })
       MenuItem({ content: '管理全部应用' })
         .onClick((): void => { this.onOpenHub(); })
     }
@@ -320,7 +339,7 @@ export struct XopcSpaceContainerView {
           .padding(0)
           .backgroundColor(this.colors.panel)
           .clickEffect(xopcClickEffect())
-          .onClick((): void => { void this.prepareSpaceRuntime(); })
+          .onClick((): void => { void this.prepareSpaceRuntime(true); })
 
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph(xopcMoreIcon()).fontSize(XOPC_ICON_HEADER).fontColor([this.colors.foreground])
@@ -374,7 +393,7 @@ export struct XopcSpaceContainerView {
               surface: this.isPinnedTabRoot ? 'tab' : 'fullscreen',
               tabBarInsetVp: this.isPinnedTabRoot ? this.bottomChromeInset : 0,
               isDarkMode: this.isDarkMode,
-              assets: this.assets,
+              readAsset: this.resolveSpaceAssetSync,
               jsProxy: this.bridge.jsProxy,
               reloadToken: this.reloadToken,
               onControllerReady: (ctrl: webview.WebviewController): void => {

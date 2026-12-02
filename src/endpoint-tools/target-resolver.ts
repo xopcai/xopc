@@ -63,7 +63,7 @@ export class DeviceTargetResolver {
     const defaultEndpoint = defaultEndpointId ? this.getEndpointOrWakeable(defaultEndpointId) : undefined;
     const execution = binding ? this.snapshot(conversationId).resolved : (source ?? defaultEndpoint);
     if (binding?.capabilityTool) return execution ? [execution] : [];
-    const authorized = (this.grants?.candidates(conversationId, origin) ?? []).map(grant => this.getEndpointOrWakeable(grant.targetEndpointId));
+    const authorized = (this.grants?.candidates(conversationId, origin, this.actor?.principalId) ?? []).map(grant => this.getEndpointOrWakeable(grant.targetEndpointId));
     const isAdmin = Boolean(this.actor && this.actor.kind !== 'device' && this.actor.scopes.includes('gateway.admin'));
     const discoverable = isAdmin
       ? [
@@ -81,10 +81,17 @@ export class DeviceTargetResolver {
     const binding = this.snapshot(conversationId).target;
     const requested = this.getEndpointOrWakeable(endpointId);
     const originEndpoint = origin.type === 'endpoint' ? this.getEndpointOrWakeable(origin.endpointId) : undefined;
-    const grant = binding?.capabilityTool ? undefined : this.grants?.find(conversationId, origin, endpointId, toolName);
+    const isOwner = Boolean(this.actor?.kind === 'owner' && this.actor.scopes.includes('gateway.admin'));
+    const isLocationTool = /^(mobile|web|desktop)\.device\.get_location$/.test(toolName);
+    const grant = binding?.capabilityTool ? undefined : this.grants?.find(conversationId, origin, endpointId, toolName, this.actor?.principalId);
+    const crossDeviceOwnerLocation = Boolean(
+      isOwner && !binding?.capabilityTool && requested && isLocationTool
+      && originEndpoint?.principalId !== requested.principalId,
+    );
     if (requested && isManagedDeviceCapability(requested, toolName)
       && (binding?.capabilityTool || originEndpoint?.principalId !== requested.principalId)
       && !(requested.kind === 'mobile' && grant)
+      && !crossDeviceOwnerLocation
       && !deviceCapabilityAllowed(requested, toolName)) return undefined;
     if (binding?.capabilityTool) {
       const endpoint = this.snapshot(conversationId).resolved;
@@ -104,6 +111,7 @@ export class DeviceTargetResolver {
         && deviceFoldersFor(endpoint, this.actor, origin, this.registry).length ? endpoint : undefined;
     }
     if (grant) return this.getEndpointOrWakeable(grant.targetEndpointId);
+    if (crossDeviceOwnerLocation) return requested;
     if (deviceCapabilityTarget(toolName) !== 'turn_origin' && binding) {
       const selected = binding.endpointId === endpointId ? this.snapshot(conversationId).resolved : undefined;
       if (this.actor && this.actor.kind !== 'device' && this.actor.scopes.includes('gateway.admin')) {

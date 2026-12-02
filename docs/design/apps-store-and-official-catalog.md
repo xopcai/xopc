@@ -17,7 +17,7 @@
 本方案将应用生态升级为 **「商店一键安装（开箱即用） + 按需微调（Remix） + 一句话自建」** 三位一体：
 
 - **`xopc-store` 新增一等公民包类型 `type=app`**，复用既有公开目录、版本管理、不可变 ZIP 与 SHA-256 校验链路；
-- **首批 6 个官方精品应用源码直接维护在当前仓库 `catalog/apps/<slug>/`**（独立于 `pnpm-workspace.yaml` 的 `apps/*` 原生移动工程，避免 workspace 干扰），经本地校验与双视口验收后打包发布至 `xopc-store`；
+- **官方应用维护在公开仓库 [xopc-apps](https://github.com/xopcai/xopc-apps)**。xopc 通过固定版本的 `catalog` 子模块使用 `catalog/apps/<slug>/` 作为开发和离线打包目录。
 - **安装后直接落入 `LocalAppService` 已发布态（`installed` + 有效 `activeReleaseId`）**：Web 与三端移动端安装完成即可直接打开、离线读写 `client.records`、一键固定到底栏，并可随时通过 `✨ 微调` 转入个性化改版。
 
 ---
@@ -102,7 +102,7 @@ flowchart TB
 ## 4. 官方应用目录规范（当前仓库 `catalog/apps/`）
 
 ### 4.1 存放位置与构建规范
-源码统一存放在仓库根目录 **`catalog/apps/<slug>/`**（不在 `pnpm-workspace.yaml` 的 `apps/*` 匹配范围内，避免与原生移动工程 `apps/mobile-{ios,android,harmony}` 混淆，且与根级 `skills/` 目录风格一致）：
+源码统一存放在 xopc-apps 的 **`apps/<slug>/`**。xopc 开发环境可运行 `git submodule update --init catalog` 来初始化目录。独立检出时，可通过 `XOPC_APP_STORE_LOCAL_DIR` 指向该仓库的 `apps/`。
 
 ```text
 catalog/

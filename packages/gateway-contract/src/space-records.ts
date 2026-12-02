@@ -120,12 +120,19 @@ export const SpaceMobileRefineRequestSchema = z.strictObject({
   viewport: z.enum(['mobile', 'desktop']).default('mobile'),
   activePath: z.string().max(500).optional(),
   recentError: z.string().max(1000).optional(),
+  annotatedImage: z.strictObject({
+    mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+    base64: z.string().min(16).max(6_000_000),
+  }).optional(),
+  selectionHint: z.string().trim().max(400).optional(),
+  autoPublishIfSamePermissions: z.boolean().optional(),
 });
 
 export const SpaceMobileRefineResponseSchema = z.strictObject({
   appId: z.string().min(1),
   conversationId: z.string().min(1),
   runId: z.string().min(1).optional(),
+  jobId: z.string().min(1).optional(),
   accepted: z.literal(true),
 });
 

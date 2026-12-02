@@ -27,9 +27,36 @@ type PresentationRow = {
 type SettingsRow = {
   scope: string;
   replaced_mobile_tabs_json: string;
+  mobile_tab_order_json?: string;
   dynamic_slot_index: number | null;
   updated_at_ms: number;
 };
+
+function normalizeMobileTabOrder(items: readonly unknown[]): string[] {
+  const unique: string[] = [];
+  for (const item of items) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed === 'ada') continue;
+    const isNative = ReplaceableMobileTabSchema.safeParse(trimmed).success;
+    const isPinned = trimmed.startsWith('pinnedSpace:') && trimmed.length > 'pinnedSpace:'.length;
+    if (!isNative && !isPinned) continue;
+    if (!unique.includes(trimmed)) unique.push(trimmed);
+    if (unique.length >= 4) break;
+  }
+  return unique;
+}
+
+function parseMobileTabOrder(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return normalizeMobileTabOrder(parsed);
+  } catch {
+    return [];
+  }
+}
 
 function parseSchedules(raw: string): SpaceVisibilitySchedule[] {
   try {
@@ -55,7 +82,7 @@ function parseReplacedTabs(raw: string): ReplaceableMobileTab[] {
       const checked = ReplaceableMobileTabSchema.safeParse(item);
       if (checked.success && !unique.includes(checked.data)) unique.push(checked.data);
     }
-    return unique.slice(0, 2);
+    return unique.slice(0, 4);
   } catch {
     return [];
   }
@@ -71,7 +98,7 @@ export class SpacesLayoutStore {
     `).all() as PresentationRow[];
 
     const settings = db.prepare(`
-      SELECT scope, replaced_mobile_tabs_json, dynamic_slot_index, updated_at_ms
+      SELECT scope, replaced_mobile_tabs_json, mobile_tab_order_json, dynamic_slot_index, updated_at_ms
       FROM space_layout_settings
       WHERE scope = ?
     `).get(DEFAULT_SCOPE) as SettingsRow | undefined;
@@ -99,6 +126,7 @@ export class SpacesLayoutStore {
     }
 
     const replacedMobileTabs = settings ? parseReplacedTabs(settings.replaced_mobile_tabs_json) : [];
+    const mobileTabOrder = settings ? parseMobileTabOrder(settings.mobile_tab_order_json) : [];
     const dynamicSlotIndex =
       settings?.dynamic_slot_index === 0 || settings?.dynamic_slot_index === 1
         ? (settings.dynamic_slot_index as 0 | 1)
@@ -108,6 +136,7 @@ export class SpacesLayoutStore {
       desktopPins,
       mobilePins,
       replacedMobileTabs,
+      mobileTabOrder,
       dynamicSlotIndex,
       schedules,
       updatedAtMs,
@@ -142,22 +171,36 @@ export class SpacesLayoutStore {
 
     let nextReplacedTabs =
       patch.replacedMobileTabs !== undefined
-        ? [...new Set(patch.replacedMobileTabs)].slice(0, 2)
+        ? [...new Set(patch.replacedMobileTabs)].slice(0, 4)
         : [...current.replacedMobileTabs];
 
-    // Ensure enough low-frequency native tabs are designated when mobile Space pins are active.
-    const requiredReplacedCount = nextMobilePins.length;
-    if (nextReplacedTabs.length < requiredReplacedCount) {
+    // Keep total visible bottom tabs within [2..5]:
+    // visible = 1 (Ada) + (4 - replaced) + pins => pins <= replaced <= min(4, 3 + pins).
+    const minReplacedCount = nextMobilePins.length;
+    const maxReplacedCount = Math.min(4, 3 + nextMobilePins.length);
+    if (nextReplacedTabs.length < minReplacedCount) {
       for (const candidate of DEFAULT_REPLACEMENT_ORDER) {
-        if (nextReplacedTabs.length >= requiredReplacedCount) break;
+        if (nextReplacedTabs.length >= minReplacedCount) break;
         if (!nextReplacedTabs.includes(candidate)) nextReplacedTabs.push(candidate);
       }
-    } else if (nextReplacedTabs.length > requiredReplacedCount) {
-      nextReplacedTabs = nextReplacedTabs.slice(0, requiredReplacedCount);
+    } else if (nextReplacedTabs.length > maxReplacedCount) {
+      nextReplacedTabs = nextReplacedTabs.slice(0, maxReplacedCount);
     }
 
     const nextDynamicSlot =
       patch.dynamicSlotIndex !== undefined ? patch.dynamicSlotIndex : current.dynamicSlotIndex;
+
+    const pinnedExtSet = new Set(nextMobilePins.map((item) => item.extensionId));
+    const replacedSet = new Set<string>(nextReplacedTabs);
+    const rawOrder = patch.mobileTabOrder !== undefined
+      ? normalizeMobileTabOrder(patch.mobileTabOrder)
+      : [...current.mobileTabOrder];
+    const nextMobileTabOrder = rawOrder.filter((entry) => {
+      if (entry.startsWith('pinnedSpace:')) {
+        return pinnedExtSet.has(entry.slice('pinnedSpace:'.length));
+      }
+      return !replacedSet.has(entry);
+    });
 
     runSqliteWriteTransaction(() => {
       const db = getSqliteDatabase();
@@ -208,13 +251,14 @@ export class SpacesLayoutStore {
 
       db.prepare(`
         INSERT INTO space_layout_settings (
-          scope, replaced_mobile_tabs_json, dynamic_slot_index, updated_at_ms
-        ) VALUES (?, ?, ?, ?)
+          scope, replaced_mobile_tabs_json, mobile_tab_order_json, dynamic_slot_index, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(scope) DO UPDATE SET
           replaced_mobile_tabs_json = excluded.replaced_mobile_tabs_json,
+          mobile_tab_order_json = excluded.mobile_tab_order_json,
           dynamic_slot_index = excluded.dynamic_slot_index,
           updated_at_ms = excluded.updated_at_ms
-      `).run(DEFAULT_SCOPE, JSON.stringify(nextReplacedTabs), nextDynamicSlot, now);
+      `).run(DEFAULT_SCOPE, JSON.stringify(nextReplacedTabs), JSON.stringify(nextMobileTabOrder), nextDynamicSlot, now);
     });
 
     return this.getLayout();
@@ -228,9 +272,13 @@ export class SpacesLayoutStore {
       .map((entry, idx) => ({ ...entry, slot: (idx === 0 ? 0 : 1) as 0 | 1 }));
     const nextSchedules = { ...current.schedules };
     delete nextSchedules[extensionId];
+    const nextMobileTabOrder = current.mobileTabOrder.filter(
+      (entry) => entry !== `pinnedSpace:${extensionId}`,
+    );
     return this.patchLayout({
       desktopPins: nextDesktopPins,
       mobilePins: nextMobilePins,
+      mobileTabOrder: nextMobileTabOrder,
       schedules: nextSchedules,
     });
   }

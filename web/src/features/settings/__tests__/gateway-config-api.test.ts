@@ -7,6 +7,7 @@ import {
   isNonLoopbackGatewayBind,
   normalizeGatewayFromConfig,
   validateGatewaySettings,
+  validateGatewaySettingsCode,
 } from '../gateway-config-api';
 import {
   DEFAULT_AUTH_RATE_LIMIT,
@@ -54,6 +55,7 @@ describe('normalizeGatewayFromConfig', () => {
             maxAttempts: 3,
             windowMs: 600_000,
             blockDurationMs: 120_000,
+            burstCoalesceMs: 2500,
           },
           trustedProxy: {
             userHeader: 'X-Forwarded-User',
@@ -63,7 +65,6 @@ describe('normalizeGatewayFromConfig', () => {
           },
         },
       },
-      update: { channel: 'beta' },
     });
     expect(state.bind).toBe('lan');
     expect(state.port).toBe(18800);
@@ -81,23 +82,7 @@ describe('normalizeGatewayFromConfig', () => {
     });
     expect(state.auth.rateLimit.enabled).toBe(false);
     expect(state.auth.rateLimit.maxAttempts).toBe(3);
-    expect(state.updateChannel).toBe('beta');
-    expect(state.updateCheckOnStart).toBe(true);
-    expect(state.updateAutoEnabled).toBe(false);
-  });
-
-  it('maps update auto fields from config', () => {
-    const state = normalizeGatewayFromConfig({
-      update: {
-        checkOnStart: false,
-        auto: { enabled: true, stableDelayHours: 10, stableJitterHours: 4, betaCheckIntervalHours: 3 },
-      },
-    });
-    expect(state.updateCheckOnStart).toBe(false);
-    expect(state.updateAutoEnabled).toBe(true);
-    expect(state.updateAutoStableDelayHours).toBe(10);
-    expect(state.updateAutoStableJitterHours).toBe(4);
-    expect(state.updateAutoBetaCheckIntervalHours).toBe(3);
+    expect(state.auth.rateLimit.burstCoalesceMs).toBe(2500);
   });
 
   it('maps gateway auth, listen, cors, and rate limit fields', () => {
@@ -117,7 +102,6 @@ describe('normalizeGatewayFromConfig', () => {
           },
         },
       },
-      update: { channel: 'beta' },
     });
     expect(state.bind).toBe('lan');
     expect(state.auth.mode).toBe('password');
@@ -174,7 +158,23 @@ describe('validateGatewaySettings', () => {
         },
       },
     });
+    expect(validateGatewaySettingsCode(state)).toBe('trustedProxies');
     expect(validateGatewaySettings(state)).toMatch(/trusted-proxy/i);
+  });
+
+  it('returns localized validation message when provided', () => {
+    const state = normalizeGatewayFromConfig({
+      gateway: { bind: 'lan', auth: { mode: 'none' } },
+    });
+    const localized = {
+      outboundProxyInvalid: '代理无效',
+      validationErrorNetworkAuth: '网络可访问的网关必须启用鉴权。',
+      validationErrorTrustedProxies: '需要受信任代理',
+      validationErrorUserHeader: '需要用户头',
+      validationErrorCorsWildcard: '不允许通配符',
+      validationErrorCustomBind: '需要绑定地址',
+    };
+    expect(validateGatewaySettings(state, localized)).toBe('网络可访问的网关必须启用鉴权。');
   });
 
   it('passes valid lan token configuration', () => {
@@ -222,6 +222,14 @@ describe('gatewaySettingsRequireRestart', () => {
     expect(gatewaySettingsRequireRestart(from, to)).toBe(true);
   });
 
+  it('detects security strict and channel connect defer changes', () => {
+    const base = normalizeGatewayFromConfig({ gateway: {} });
+    const strictChanged = normalizeGatewayFromConfig({ gateway: { security: { strict: true } } });
+    const deferChanged = normalizeGatewayFromConfig({ gateway: { channelConnectDeferMode: 'off' } });
+    expect(gatewaySettingsRequireRestart(base, strictChanged)).toBe(true);
+    expect(gatewaySettingsRequireRestart(base, deferChanged)).toBe(true);
+  });
+
   it('applies cors origin changes without a restart', () => {
     const from = normalizeGatewayFromConfig({ gateway: { corsOrigins: ['http://localhost:5173'] } });
     const to = normalizeGatewayFromConfig({ gateway: { corsOrigins: ['http://127.0.0.1:5173'] } });
@@ -231,12 +239,6 @@ describe('gatewaySettingsRequireRestart', () => {
   it('ignores masked secrets when auth mode is unchanged', () => {
     const from = normalizeGatewayFromConfig({ gateway: { auth: { mode: 'token', token: '***' } } });
     const to = normalizeGatewayFromConfig({ gateway: { auth: { mode: 'token', token: '••••••••••••' } } });
-    expect(gatewaySettingsRequireRestart(from, to)).toBe(false);
-  });
-
-  it('ignores update channel changes', () => {
-    const from = normalizeGatewayFromConfig({ update: { channel: 'stable' } });
-    const to = normalizeGatewayFromConfig({ update: { channel: 'beta' } });
     expect(gatewaySettingsRequireRestart(from, to)).toBe(false);
   });
 });

@@ -43,6 +43,7 @@ data class SpacesLayout(
   val desktopPins: List<String> = emptyList(),
   val mobilePins: List<SpaceMobilePinEntry> = emptyList(),
   val replacedMobileTabs: List<ReplaceableMobileTab> = emptyList(),
+  val mobileTabOrder: List<String> = emptyList(),
   val dynamicSlotIndex: Int? = null,
   val schedules: Map<String, List<SpaceVisibilitySchedule>> = emptyMap(),
   val updatedAtMs: Long = 0L,
@@ -73,6 +74,7 @@ data class StoreAppItem(
   val displayName: String,
   val description: String,
   val category: String? = null,
+  val categories: List<String> = emptyList(),
   val iconUrl: String? = null,
   val latestVersion: String = "1.0.0",
   val verified: Boolean = false,
@@ -251,6 +253,7 @@ object SpaceScheduleResolver {
     val scheduledSet = scheduledNow.toSet()
 
     val resolvedPinIds = mutableListOf<String>()
+    val pinOriginMap = mutableMapOf<String, String>()
     for (pin in layout.mobilePins.sortedBy { it.slot }) {
       if (resolvedPinIds.size >= 2) break
       var candidateId = pin.extensionId
@@ -265,34 +268,54 @@ object SpaceScheduleResolver {
       }
       if (candidateId in installedExtensionIds && candidateId !in resolvedPinIds) {
         resolvedPinIds += candidateId
+        pinOriginMap[pin.extensionId] = candidateId
       }
     }
 
-    if (resolvedPinIds.isEmpty()) {
-      return ResolvedMobileTabLayout(
-        visibleBottomTabs = MobileTab.coreTabs,
-        relocatedCoreTabs = emptyList(),
-        activeScheduledSpaceIds = scheduledSet,
-      )
-    }
-
     val replaced = mutableListOf<ReplaceableMobileTab>()
+    val minReplaced = resolvedPinIds.size
+    val maxReplaced = minOf(4, 3 + resolvedPinIds.size)
     for (tab in layout.replacedMobileTabs) {
-      if (replaced.size >= resolvedPinIds.size) break
+      if (replaced.size >= maxReplaced) break
       if (tab !in replaced) replaced += tab
     }
     for (tab in fallbackReplacementOrder) {
-      if (replaced.size >= resolvedPinIds.size) break
+      if (replaced.size >= minReplaced) break
       if (tab !in replaced) replaced += tab
     }
 
     val replacedSet = replaced.map { it.toMobileTab() }.toSet()
-    val visible = mutableListOf<MobileTab>(MobileTab.Ada)
-    for (tab in MobileTab.coreTabs) {
-      if (tab != MobileTab.Ada && tab !in replacedSet) visible += tab
+    val allowedCoreTabs = MobileTab.coreTabs.filter { it != MobileTab.Ada && it !in replacedSet }
+    val defaultNonAda = buildList<MobileTab> {
+      addAll(allowedCoreTabs)
+      resolvedPinIds.forEach { add(MobileTab.PinnedSpace(it)) }
     }
-    for (spaceId in resolvedPinIds) {
-      if (visible.size < 5) visible += MobileTab.PinnedSpace(spaceId)
+
+    val orderedNonAda = mutableListOf<MobileTab>()
+    if (layout.mobileTabOrder.isNotEmpty()) {
+      for (token in layout.mobileTabOrder) {
+        if (orderedNonAda.size >= 4) break
+        val resolvedTab: MobileTab? = when {
+          token.startsWith("pinnedSpace:") -> {
+            val rawId = token.removePrefix("pinnedSpace:")
+            val mappedId = pinOriginMap[rawId] ?: rawId
+            if (mappedId in resolvedPinIds) MobileTab.PinnedSpace(mappedId) else null
+          }
+          else -> ReplaceableMobileTab.fromWireKey(token)?.toMobileTab()?.takeIf { it in allowedCoreTabs }
+        }
+        if (resolvedTab != null && resolvedTab !in orderedNonAda) {
+          orderedNonAda += resolvedTab
+        }
+      }
+    }
+    for (fallbackTab in defaultNonAda) {
+      if (orderedNonAda.size >= 4) break
+      if (fallbackTab !in orderedNonAda) orderedNonAda += fallbackTab
+    }
+
+    val visible = buildList<MobileTab> {
+      add(MobileTab.Ada)
+      addAll(orderedNonAda.take(4))
     }
 
     return ResolvedMobileTabLayout(

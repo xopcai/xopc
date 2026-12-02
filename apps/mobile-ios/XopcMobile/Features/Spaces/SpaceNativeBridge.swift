@@ -35,6 +35,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
     var safeAreaBottom: CGFloat
     var isDarkMode: Bool
     var isOffline: Bool
+    var accentPreset: String?
 
     weak var webView: WKWebView?
     var onConnectivityChanged: ((Bool, Int) -> Void)?
@@ -43,6 +44,7 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
     var onShowNotification: ((SpaceToastNotification) -> Void)?
     var onPickImage: ((String, @escaping @MainActor (SpacePickedImage?) -> Void) -> Void)?
     var onRuntimeError: ((String) -> Void)?
+    var onUserRecordInteraction: (() -> Void)?
 
     let recordsStore: SpaceOfflineRecordsStore
     private var cachedGrant: SpaceUiGrantDTO?
@@ -69,6 +71,27 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
         self.isDarkMode = isDarkMode
         self.isOffline = isOffline
         self.recordsStore = recordsStore
+        super.init()
+        self.cachedGrant = Self.loadPersistedGrant(accountScope: accountScope, extensionID: space.extensionId)
+    }
+
+    private static func grantCacheKey(accountScope: String, extensionID: String) -> String {
+        "xopc.space.grant.\(accountScope).\(extensionID)"
+    }
+
+    private static func loadPersistedGrant(accountScope: String, extensionID: String) -> SpaceUiGrantDTO? {
+        guard let data = UserDefaults.standard.data(forKey: grantCacheKey(accountScope: accountScope, extensionID: extensionID)) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(SpaceUiGrantDTO.self, from: data)
+    }
+
+    private func persistGrant(_ grant: SpaceUiGrantDTO) {
+        guard let encoded = try? JSONEncoder().encode(grant) else { return }
+        UserDefaults.standard.set(
+            encoded,
+            forKey: Self.grantCacheKey(accountScope: accountScope, extensionID: space.extensionId)
+        )
     }
 
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -85,9 +108,15 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
 
         if type == "event", let event = payload["event"] as? String {
             if event == "ui.connect" {
+                let initialPermissions = effectivePermissions()
+                sendInit()
                 Task { [weak self] in
-                    await self?.refreshUiGrant()
-                    self?.sendInit()
+                    guard let self else { return }
+                    await self.refreshUiGrant()
+                    let refreshedPermissions = self.effectivePermissions()
+                    if refreshedPermissions != initialPermissions {
+                        self.pushPermissionsUpdate(refreshedPermissions)
+                    }
                 }
             }
             return
@@ -119,10 +148,20 @@ final class SpaceNativeBridge: NSObject, WKScriptMessageHandler {
         do {
             let grant = try await GatewayClient(configuration: configuration).fetchSpaceUiGrant(extensionID: space.extensionId)
             cachedGrant = grant
+            persistGrant(grant)
             return grant
         } catch {
             return cachedGrant
         }
+    }
+
+    private func pushPermissionsUpdate(_ permissions: [String]) {
+        dispatchHostMessage([
+            "source": "xopc-host",
+            "type": "event",
+            "event": "permissions.changed",
+            "data": ["permissions": permissions]
+        ])
     }
 
     func sendInit() {
@@ -324,6 +363,15 @@ extension SpaceNativeBridge {
         storagePrefix() + key
     }
 
+    private func resolvedAccentHex() -> String {
+        switch accentPreset ?? space.accentPreset {
+        case "emerald": isDarkMode ? "#52C98A" : "#1D8053"
+        case "clay": isDarkMode ? "#E59A6E" : "#C46332"
+        case "slate": isDarkMode ? "#94A3B8" : "#475569"
+        default: isDarkMode ? "#6F91FF" : "#2F5EF6"
+        }
+    }
+
     private func themePayload() -> [String: Any] {
         [
             "mode": isDarkMode ? "dark" : "light",
@@ -332,7 +380,7 @@ extension SpaceNativeBridge {
                 "panel": isDarkMode ? "#1A1C20" : "#FFFFFF",
                 "text": isDarkMode ? "#F4F4F5" : "#18181B",
                 "muted": isDarkMode ? "#A1A1AA" : "#71717A",
-                "accent": "#4B63D9",
+                "accent": resolvedAccentHex(),
                 "onAccent": "#FFFFFF"
             ]
         ]

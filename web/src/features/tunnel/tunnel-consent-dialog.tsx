@@ -65,7 +65,7 @@ export function TunnelConsentDialog({
           <label className="mt-5 flex cursor-pointer items-start gap-3 text-sm text-fg">
             <input
               type="checkbox"
-              className="mt-0.5 size-4 shrink-0 rounded border-edge accent-accent"
+              className="ui-checkbox mt-0.5 shrink-0"
               checked={checked}
               onChange={(e) => setChecked(e.target.checked)}
             />

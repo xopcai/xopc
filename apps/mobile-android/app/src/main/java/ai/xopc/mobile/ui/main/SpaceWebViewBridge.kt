@@ -43,6 +43,18 @@ import org.json.JSONObject
 
 internal const val SPACE_VIRTUAL_HOST_SUFFIX = ".space.xopc.invalid"
 
+private val HEAD_OPEN_TAG_REGEX = Regex("<head\\b[^>]*>", RegexOption.IGNORE_CASE)
+
+internal fun injectSpaceBootstrapIntoHtml(html: String, script: String): String {
+  val tag = "<script>$script</script>"
+  val match = HEAD_OPEN_TAG_REGEX.find(html)
+  if (match != null) {
+    val insertPos = match.range.last + 1
+    return html.substring(0, insertPos) + tag + html.substring(insertPos)
+  }
+  return tag + html
+}
+
 internal fun buildAndroidSpaceEntryUrl(extensionId: String, releaseId: String, entrypoint: String): String {
   val cleanEntry = entrypoint.trimStart('/')
   return "https://$extensionId$SPACE_VIRTUAL_HOST_SUFFIX/$releaseId/$cleanEntry"
@@ -91,7 +103,42 @@ internal class SpaceNativeBridge(
   private val mainHandler = Handler(Looper.getMainLooper())
   private val prefs = context.applicationContext.getSharedPreferences("xopc_space_storage", Context.MODE_PRIVATE)
   @Volatile var webView: WebView? = null
-  @Volatile private var cachedGrant: SpaceUiGrant? = null
+  @Volatile private var cachedGrant: SpaceUiGrant? = loadPersistedGrant()
+
+  private fun grantCacheKey(): String = "grant.$accountScope.${space.extensionId}"
+
+  private fun loadPersistedGrant(): SpaceUiGrant? {
+    val raw = prefs.getString(grantCacheKey(), null) ?: return null
+    return runCatching {
+      val obj = JSONObject(raw)
+      val permsArr = obj.optJSONArray("permissions")
+      val perms = buildList {
+        if (permsArr != null) {
+          for (i in 0 until permsArr.length()) {
+            val v = permsArr.optString(i)
+            if (v.isNotEmpty()) add(v)
+          }
+        }
+      }
+      SpaceUiGrant(
+        granted = obj.optBoolean("granted", false),
+        extensionId = obj.optString("extensionId", space.extensionId),
+        manifestDigest = obj.optString("manifestDigest").takeIf { it.isNotEmpty() },
+        grantRevision = obj.optString("grantRevision").takeIf { it.isNotEmpty() },
+        permissions = perms,
+      )
+    }.getOrNull()
+  }
+
+  private fun persistGrant(grant: SpaceUiGrant) {
+    val obj = JSONObject()
+      .put("granted", grant.granted)
+      .put("extensionId", grant.extensionId)
+      .put("manifestDigest", grant.manifestDigest ?: "")
+      .put("grantRevision", grant.grantRevision ?: "")
+      .put("permissions", JSONArray().apply { grant.permissions.forEach { put(it) } })
+    prefs.edit().putString(grantCacheKey(), obj.toString()).apply()
+  }
 
   @JavascriptInterface
   fun postMessage(rawPayload: String) {
@@ -100,9 +147,14 @@ internal class SpaceNativeBridge(
     val type = payload.optString("type")
     if (type == "event") {
       if (payload.optString("event") == "ui.connect") {
+        val initialPerms = effectivePermissionsList()
+        sendInit()
         scope.launch(Dispatchers.IO) {
           refreshUiGrant()
-          sendInit()
+          val refreshedPerms = effectivePermissionsList()
+          if (refreshedPerms != initialPerms) {
+            pushPermissionsUpdate(refreshedPerms)
+          }
         }
       }
       return
@@ -116,18 +168,34 @@ internal class SpaceNativeBridge(
     }
   }
 
-  private fun effectivePermissions(): JSONArray {
+  private fun effectivePermissionsList(): List<String> {
     val perms = linkedSetOf("theme", "storage")
     val grant = cachedGrant
     if (grant != null && grant.granted) {
       perms.addAll(grant.permissions)
     }
-    return JSONArray().apply { perms.forEach { put(it) } }
+    return perms.toList()
   }
 
+  private fun effectivePermissions(): JSONArray =
+    JSONArray().apply { effectivePermissionsList().forEach { put(it) } }
+
   private suspend fun refreshUiGrant(): SpaceUiGrant? = runCatching {
-    spacesAccess.fetchUiGrant(profile, space.extensionId).also { cachedGrant = it }
+    spacesAccess.fetchUiGrant(profile, space.extensionId).also {
+      cachedGrant = it
+      persistGrant(it)
+    }
   }.getOrElse { cachedGrant }
+
+  private fun pushPermissionsUpdate(permissions: List<String>) {
+    dispatchHostMessage(
+      JSONObject()
+        .put("source", "xopc-host")
+        .put("type", "event")
+        .put("event", "permissions.changed")
+        .put("data", JSONObject().put("permissions", JSONArray().apply { permissions.forEach { put(it) } })),
+    )
+  }
 
   fun sendInit() {
     val initMsg = JSONObject()
@@ -577,7 +645,15 @@ internal fun SpaceWebView(
               ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             val baseMime = asset.mimeType.substringBefore(';').trim()
             val encoding = if (baseMime.startsWith("text/") || baseMime.contains("javascript") || baseMime.contains("json")) "utf-8" else null
-            return WebResourceResponse(baseMime, encoding, ByteArrayInputStream(asset.bytes))
+            val bodyBytes = if (baseMime == "text/html") {
+              injectSpaceBootstrapIntoHtml(
+                String(asset.bytes, Charsets.UTF_8),
+                SpaceNativeBridge.INJECTION_SCRIPT,
+              ).toByteArray(Charsets.UTF_8)
+            } else {
+              asset.bytes
+            }
+            return WebResourceResponse(baseMime, encoding, ByteArrayInputStream(bodyBytes))
           }
 
           override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

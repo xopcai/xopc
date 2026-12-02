@@ -204,7 +204,10 @@ internal fun SpaceContainerScreen(
     val releaseId = space.activeReleaseId ?: "v${space.activeVersion ?: 1}"
     val cached = withContext(Dispatchers.IO) { bundleCache.hasBundle(accountScope, space.extensionId, releaseId) }
     if (cached) {
-      entryUrl = buildAndroidSpaceEntryUrl(space.extensionId, releaseId, "ui/index.html")
+      val cachedEntry = withContext(Dispatchers.IO) {
+        bundleCache.readEntrypoint(accountScope, space.extensionId, releaseId)
+      }
+      entryUrl = buildAndroidSpaceEntryUrl(space.extensionId, releaseId, cachedEntry)
       loading = false
       coroutineScope.launch(Dispatchers.IO) {
         bridge.flushPendingMutations()
@@ -512,14 +515,24 @@ internal fun SpaceContainerScreen(
 
 private fun spaceCategoryLabel(category: String): String = when (category.lowercase()) {
   "all" -> "全部"
-  "daily" -> "日常"
-  "productivity", "efficiency" -> "效率"
-  "finance" -> "财务"
-  "life", "lifestyle" -> "生活"
-  "health" -> "健康"
-  "reading" -> "阅读"
-  "travel" -> "旅行"
-  "tools", "utility" -> "工具"
+  "efficiency" -> "效率与创作"
+  "lifestyle" -> "日常生活"
+  "reading" -> "阅读与学习"
+  "tools" -> "实用工具"
+  "daily" -> "每日安排"
+  "life" -> "日常生活"
+  "home" -> "家庭事务"
+  "food" -> "饮食与备餐"
+  "shopping" -> "采购与购物"
+  "health" -> "健康与运动"
+  "finance" -> "财务与账单"
+  "travel" -> "旅行与出行"
+  "learning" -> "阅读与学习"
+  "leisure" -> "兴趣与休闲"
+  "relationships" -> "亲友与社交"
+  "productivity" -> "效率与创作"
+  "business" -> "商务与交付"
+  "utility" -> "实用工具"
   else -> category
 }
 
@@ -664,7 +677,8 @@ internal fun SpacesHubScreen(
   val categories = remember(storeApps) {
     buildList {
       add("all")
-      storeApps.mapNotNull { it.category?.trim()?.takeIf(String::isNotEmpty) }
+      storeApps.flatMap { listOfNotNull(it.category) + it.categories }
+        .map(String::trim).filter(String::isNotEmpty)
         .distinct()
         .forEach(::add)
     }
@@ -674,7 +688,7 @@ internal fun SpacesHubScreen(
     (if (verified.isNotEmpty()) verified else storeApps).take(3)
   }
   val filteredStoreApps = remember(storeApps, selectedCategory) {
-    if (selectedCategory == "all") storeApps else storeApps.filter { it.category == selectedCategory }
+    if (selectedCategory == "all") storeApps else storeApps.filter { it.category == selectedCategory || selectedCategory in it.categories }
   }
   val spaceRows = remember(spaces) { spaces.chunked(2) }
 
@@ -963,7 +977,7 @@ internal fun SpacesHubScreen(
               Text("探索全部", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
               Text("一键获取 · 离线可用", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             }
-            if (categories.size > 2) {
+            if (categories.size > 1) {
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(categories, key = { it }) { cat ->
                   val active = selectedCategory == cat

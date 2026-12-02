@@ -19,6 +19,7 @@ extension SpaceNativeBridge {
             let dataObj = params["data"] as? [String: Any] ?? [:]
             let rawJSON = (try? JSONSerialization.data(withJSONObject: dataObj, options: [.sortedKeys]))
                 .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            onUserRecordInteraction?()
             await handleRecordsUpsert(requestId: requestId, collection: collection, recordId: recordId, dataJSON: rawJSON)
 
         case "records.delete":

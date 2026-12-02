@@ -33,6 +33,7 @@ import {
   XopcSpaceSummary,
 } from '../common/spacesModels';
 import { spacesRepository } from '../repository/spacesRepository';
+import { createHarmonySpaceBundleCache } from '../service/spaceBundleCache';
 import { XopcSpaceContainerView } from './SpaceContainerView';
 import { XopcSpacesHubView } from './SpacesHubView';
 import { XopcBottomTabEditorSheet } from './BottomTabEditorSheet';
@@ -159,6 +160,7 @@ export struct XopcHomeView {
   @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = [];
   @Local activeScheduledSpaceIds: string[] = [];
   @Local spaceLabels: Record<string, string> = {};
+  @Local pinnedSpacesForKeepAlive: XopcSpaceSummary[] = [];
   @Local tabEditorRequest: XopcBottomTabEditorRequest | null = null;
   private tabEditorTokenCounter: number = 1;
   @Local tabTopEntries: Map<XopcMobileTab, number> = new Map<XopcMobileTab, number>();
@@ -399,9 +401,16 @@ export struct XopcHomeView {
     }
     this.spaceLabels = labels;
     const pinnedIds: string[] = [];
+    const pinnedSummaries: XopcSpaceSummary[] = [];
     for (const tab of resolved.visibleBottomTabs) {
-      if (isPinnedSpaceTab(tab)) pinnedIds.push(pinnedSpaceIdFromTab(tab));
+      if (isPinnedSpaceTab(tab)) {
+        const extId = pinnedSpaceIdFromTab(tab);
+        pinnedIds.push(extId);
+        const match = this.findSpaceById(extId);
+        if (match) pinnedSummaries.push(match);
+      }
     }
+    this.pinnedSpacesForKeepAlive = pinnedSummaries;
     this.tabNav.setPinnedSpaceIds(pinnedIds);
     if (this.tabNav.selectedTab !== this.selectedTab) {
       this.selectedTab = this.tabNav.selectedTab;
@@ -425,6 +434,7 @@ export struct XopcHomeView {
       const synced = await spacesRepository.patchLayout({
         mobilePins: nextLayout.mobilePins,
         replacedMobileTabs: nextLayout.replacedMobileTabs,
+        mobileTabOrder: nextLayout.mobileTabOrder ?? [],
       });
       if (this.disposed) return;
       this.spacesLayout = synced;
@@ -468,6 +478,29 @@ export struct XopcHomeView {
       this.spaces = results[0];
       this.spacesLayout = results[1];
       this.recomputeSpacesLayout();
+      void this.prefetchPinnedSpaceBundles();
+    } catch (_err) {}
+  }
+
+  private async prefetchPinnedSpaceBundles(): Promise<void> {
+    if (this.disposed || this.pinnedSpacesForKeepAlive.length === 0) return;
+    const profile = gatewaySession.currentProfile();
+    if (!profile) return;
+    const scope = profile.gatewayId + '_' + profile.deviceId;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const cache = createHarmonySpaceBundleCache(context);
+      for (const space of this.pinnedSpacesForKeepAlive) {
+        if (this.disposed) return;
+        const releaseId = space.activeReleaseId ?? '';
+        if (!releaseId) continue;
+        const alreadyCached = await cache.hasBundle(scope, space.extensionId, releaseId);
+        if (alreadyCached) continue;
+        try {
+          const manifest = await spacesRepository.fetchBundle(space.id, releaseId);
+          await cache.store(manifest, scope);
+        } catch (_bundleErr) {}
+      }
     } catch (_err) {}
   }
 
@@ -1612,26 +1645,43 @@ export struct XopcHomeView {
   @Builder
   pinnedSpaceTabStack() {
     Navigation(this.pinnedSpaceStack) {
-      if (isPinnedSpaceTab(this.selectedTab) && this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab))) {
-        XopcSpaceContainerView({
-          space: this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab))!,
-          isPinnedTabRoot: true,
-          bottomChromeInset: 0,
-          isPinnedToBottomBar: true,
-          canPinToBottomBar: true,
-          onOpenSidebar: (): void => { this.openSidebar(); },
-          onOpenHub: (): void => { this.navigate({ page: 'spaces-hub', itemId: '' }); },
-          onToggleBottomPin: (): void => {
-            const target = this.findSpaceById(pinnedSpaceIdFromTab(this.selectedTab));
-            if (target) this.toggleSpaceBottomPin(target);
-          },
-          onEditBottomTabs: (): void => {
-            this.openBottomTabEditor(this.selectedTab);
-          },
-        })
-      } else {
-        Column().width('100%').height('100%').backgroundColor(this.colors.surface)
+      Stack({ alignContent: Alignment.TopStart }) {
+        ForEach(this.pinnedSpacesForKeepAlive, (pinnedSpace: XopcSpaceSummary): void => {
+          XopcSpaceContainerView({
+            space: pinnedSpace,
+            isPinnedTabRoot: true,
+            bottomChromeInset: 0,
+            isPinnedToBottomBar: true,
+            canPinToBottomBar: true,
+            onOpenSidebar: (): void => { this.openSidebar(); },
+            onOpenHub: (): void => { this.navigate({ page: 'spaces-hub', itemId: '' }); },
+            onToggleBottomPin: (): void => {
+              this.toggleSpaceBottomPin(pinnedSpace);
+            },
+            onEditBottomTabs: (): void => {
+              this.openBottomTabEditor(('pinnedSpace:' + pinnedSpace.extensionId) as XopcMobileTab);
+            },
+          })
+            .width('100%')
+            .height('100%')
+            .visibility(
+              isPinnedSpaceTab(this.selectedTab) && pinnedSpaceIdFromTab(this.selectedTab) === pinnedSpace.extensionId
+                ? Visibility.Visible
+                : Visibility.Hidden,
+            )
+            .zIndex(
+              isPinnedSpaceTab(this.selectedTab) && pinnedSpaceIdFromTab(this.selectedTab) === pinnedSpace.extensionId ? 2 : 0,
+            )
+            .hitTestBehavior(
+              isPinnedSpaceTab(this.selectedTab) && pinnedSpaceIdFromTab(this.selectedTab) === pinnedSpace.extensionId
+                ? HitTestMode.Default
+                : HitTestMode.None,
+            )
+        }, (pinnedSpace: XopcSpaceSummary): string => pinnedSpace.extensionId)
       }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(this.colors.surface)
     }.hideTitleBar(true).mode(NavigationMode.Stack).navDestination(this.destination)
       .width('100%').height('100%').backgroundColor(this.colors.surface)
       .visibility(isPinnedSpaceTab(this.selectedTab) ? Visibility.Visible : Visibility.Hidden)

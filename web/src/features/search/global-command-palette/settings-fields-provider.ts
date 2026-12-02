@@ -31,6 +31,13 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
   return [
     // --- Gateway ---
     {
+      id: 'field:gateway:proxy',
+      title: isZh ? '联网代理' : 'Outbound Proxy',
+      subtitle: isZh ? '配置模型和外部登录请求的 HTTP/HTTPS 代理' : 'HTTP/HTTPS proxy for model and OAuth requests',
+      path: '/settings/gateway?tab=network',
+      keywords: ['proxy', 'http_proxy', 'no_proxy', 'network', '代理', '联网'],
+    },
+    {
       advanced: true,
       id: 'field:gateway:port',
       title: isZh ? '网关端口' : 'Gateway Port',
@@ -41,17 +48,38 @@ function buildFieldSeeds(language: StoredLanguage): FieldSeed[] {
     {
       advanced: true,
       id: 'field:gateway:host',
-      title: isZh ? '网关绑定地址' : 'Gateway Host',
+      title: isZh ? '可访问范围（绑定地址）' : 'Gateway Access Scope (Bind Host)',
       subtitle: isZh ? '设置绑定的网络接口' : 'Network interface to bind',
       path: '/settings/gateway?tab=network',
-      keywords: ['host', 'bind', 'interface', 'localhost', '地址'],
+      keywords: ['host', 'bind', 'interface', 'localhost', 'lan', '地址', '局域网'],
     },
     {
       id: 'field:gateway:auth',
-      title: isZh ? '网关认证令牌' : 'Gateway Auth Token',
-      subtitle: isZh ? '访问网关所需的 Bearer token' : 'Bearer token for gateway access',
-      path: '/settings/gateway?tab=access',
-      keywords: ['auth', 'token', 'bearer', 'password', 'security', '认证', '令牌'],
+      title: isZh ? '服务端访问密钥' : 'Server Access Token',
+      subtitle: isZh ? '连入网关所需的服务端认证密钥与保护方式' : 'Server authentication method and Bearer token',
+      path: '/settings/gateway?tab=security',
+      keywords: ['auth', 'token', 'bearer', 'password', 'security', '认证', '密钥', '令牌'],
+    },
+    {
+      id: 'field:gateway:security-audit',
+      title: isZh ? '网关安全审计' : 'Gateway Security Audit',
+      subtitle: isZh ? '实时检查网关安全配置风险与修复建议' : 'Live check of saved gateway security configuration',
+      path: '/settings/gateway?tab=security',
+      keywords: ['security', 'audit', 'doctor', 'check', '安全', '审计', '体检'],
+    },
+    {
+      id: 'field:mcp-server',
+      title: isZh ? '外部 AI 接入（MCP 服务）' : 'External AI Access (MCP Server)',
+      subtitle: isZh ? '通过 stdio 或 Streamable HTTP + OAuth 2.1 对外开放能力' : 'Expose xopc tools over stdio or Streamable HTTP with OAuth 2.1',
+      path: '/settings/mcp-server',
+      keywords: ['mcp', 'oauth', 'claude', 'cursor', 'codex', 'stdio', '外部 ai'],
+    },
+    {
+      id: 'field:updates:channel',
+      title: isZh ? '软件更新与通道' : 'Software Updates & Channel',
+      subtitle: isZh ? '检查新版本、切换更新通道与自动更新策略' : 'Check for updates, release channel, and auto-update policy',
+      path: '/settings/updates',
+      keywords: ['update', 'channel', 'auto', 'version', 'stable', 'beta', '更新', '版本'],
     },
 
     // --- Global agent defaults ---

@@ -144,7 +144,11 @@ export function registerAgentStreamRoutes(authenticated: Hono, deps: Authenticat
     const snapshot = service.getClarificationState(conversationId, getGatewayPrincipal(c));
     if (!snapshot) return c.json({ ok: false, error: { code: 'NOT_FOUND', message: 'Session not found' } }, 404);
     const checkpoint = snapshot.clarification?.deviceInteraction;
-    if (checkpoint && deviceExecutionPrincipalId(getGatewayPrincipal(c)) !== checkpoint.actorPrincipalId) {
+    const grantRequest = snapshot.clarification?.deviceGrantRequest;
+    const principal = getGatewayPrincipal(c);
+    if ((checkpoint && deviceExecutionPrincipalId(principal) !== checkpoint.actorPrincipalId)
+      || (grantRequest && (principal.kind !== 'owner' || !principal.scopes.includes('gateway.admin')
+        || deviceExecutionPrincipalId(principal) !== grantRequest.actorPrincipalId))) {
       return c.json({ ok: true, payload: { ...snapshot, clarification: null } });
     }
     return c.json({ ok: true, payload: snapshot });

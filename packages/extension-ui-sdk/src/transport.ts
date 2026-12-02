@@ -35,6 +35,15 @@ type PendingRequest = {
   timer: ReturnType<typeof setTimeout>;
 };
 
+const INTERACTION_METHODS = new Set([
+  'files.pickAttachment',
+  'media.pickImage',
+  'automation.reviewProposal',
+  'apps.reviewRequest',
+  'ui.reviewPermissions',
+  'ui.share',
+]);
+
 export type TransportOptions = {
   timeout?: number;
 };
@@ -100,9 +109,7 @@ export class Transport {
       throw new Error('Transport disposed');
     }
     const requestId = this.nextRequestId();
-    const timeout = method === 'files.pickAttachment' ? this.interactionTimeout
-      : method === 'capability.call' && params && typeof params === 'object' && 'id' in params
-        && typeof params.id === 'string' && (params.id === 'xopc.agent.delegate' || params.id.startsWith('xopc.connectors.')) ? this.delegationTimeout : this.timeout;
+    const timeout = this.resolveRequestTimeout(method, params);
     const message: ExtensionRequest = {
       source: 'xopc-extension',
       extensionId: this.extensionId,
@@ -150,6 +157,23 @@ export class Transport {
         this.eventHandlers.delete(event);
       }
     };
+  }
+
+  private resolveRequestTimeout(method: string, params?: unknown): number {
+    if (INTERACTION_METHODS.has(method)) {
+      return this.interactionTimeout;
+    }
+    if (
+      method === 'capability.call'
+      && params
+      && typeof params === 'object'
+      && 'id' in params
+      && typeof params.id === 'string'
+      && (params.id === 'xopc.agent.delegate' || params.id.startsWith('xopc.connectors.'))
+    ) {
+      return this.delegationTimeout;
+    }
+    return this.timeout;
   }
 
   private nextRequestId(): string {

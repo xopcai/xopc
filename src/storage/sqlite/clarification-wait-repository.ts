@@ -7,6 +7,7 @@ import type {
   ClarificationResponseAction,
   ClarificationWait,
   ClarificationWaitSnapshot,
+  DeviceGrantRequestCheckpoint,
   DeviceInteractionCheckpoint,
 } from '@xopcai/gateway-contract';
 import type { GatewayPrincipal } from '../../gateway/security/gateway-principal.js';
@@ -47,6 +48,7 @@ export type CreateClarificationInput = ClarificationPresentation & {
 
   approvalKey?: string;
   deviceInteraction?: DeviceInteractionCheckpoint;
+  deviceGrantRequest?: DeviceGrantRequestCheckpoint;
   now?: number;
 };
 
@@ -56,6 +58,8 @@ export type ResolveClarificationInput = ClarificationSubmission & {
   idempotencyKey: string;
   action: ClarificationResponseAction;
   responseActor?: GatewayPrincipal;
+  /** Resolve the wait without queueing a clarification_resume input (used when transitioning to a follow-up wait). */
+  skipResume?: boolean;
   now?: number;
 };
 
@@ -254,6 +258,7 @@ export function createClarificationWait(input: CreateClarificationInput): Clarif
       expiresAt: input.kind === 'approval' ? now + APPROVAL_TTL_MS : undefined,
       approvalKey: input.approvalKey,
       deviceInteraction: input.deviceInteraction,
+      deviceGrantRequest: input.deviceGrantRequest,
       version: 1,
       createdAt: now,
       updatedAt: now,
@@ -312,12 +317,18 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
     if (wait.deviceInteraction && (!input.responseActor || deviceExecutionPrincipalId(input.responseActor) !== wait.deviceInteraction.actorPrincipalId)) {
       return { ok: false, code: 'NOT_FOUND' };
     }
+    if (wait.deviceGrantRequest) {
+      const isOwner = input.responseActor?.kind === 'owner' && input.responseActor.scopes.includes('gateway.admin');
+      if (!isOwner || deviceExecutionPrincipalId(input.responseActor!) !== wait.deviceGrantRequest.actorPrincipalId) {
+        return { ok: false, code: 'NOT_FOUND' };
+      }
+    }
     let normalized: ReturnType<typeof normalizeClarificationSubmission> | undefined;
     try {
       if (input.action === 'answer') normalized = normalizeClarificationSubmission(wait, { schemaVersion: input.schemaVersion, answers: input.answers, response: input.response, decision: input.decision });
       else if (input.response !== undefined || input.decision !== undefined || input.answers !== undefined) return { ok: false, code: 'INVALID' };
     } catch { return { ok: false, code: 'INVALID' }; }
-    if (wait.deviceInteraction && input.action !== 'cancel'
+    if ((wait.deviceInteraction || wait.deviceGrantRequest?.waitForForeground) && input.action !== 'cancel'
       && (input.action !== 'answer' || normalized?.response?.choiceId !== 'device_ready')) return { ok: false, code: 'INVALID' };
     if (wait.schemaVersion === 2 && normalized && estimateTextTokens(normalized.answer) > 2000) return { ok: false, code: 'INVALID' };
     if ((wait.schemaVersion === 2) !== (input.schemaVersion === 2)) return { ok: false, code: 'INVALID' };
@@ -364,6 +375,24 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
     const answer = input.action === 'agent_decide'
       ? 'Use your best judgment and continue without additional user input.'
       : normalized!.answer;
+    if (input.skipResume) {
+      const resolved = writeWait({
+        ...wait,
+        status: 'resolved',
+        response: normalized?.response,
+        answers: normalized?.answers,
+        responseIdentity,
+        decision: normalized?.decision,
+        answer,
+        resolution,
+        responseIdempotencyKey: input.idempotencyKey,
+        resolvedAt: now,
+        updatedAt: now,
+      }, wait.version);
+      if (!resolved) return { ok: false, code: 'CONFLICT', clarification: getClarification(wait.id) };
+      bumpSessionInputRevision(db, wait.conversationId);
+      return { ok: true, clarification: resolved, idempotent: false, queued: false };
+    }
     const resumeInputId = randomUUID();
     const queued = writeWait({
       ...wait,
@@ -381,6 +410,13 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
     if (!queued) return { ok: false, code: 'CONFLICT', clarification: getClarification(wait.id) };
 
     const stale = now - wait.checkpoint.originalRequestAt >= STALE_CONTEXT_MS;
+    const deviceGrantGuidance = wait.deviceGrantRequest
+      ? wait.deviceGrantRequest.waitForForeground
+        ? `The target device is now open in the foreground. Call ${wait.deviceGrantRequest.toolName} on endpoint ${wait.deviceGrantRequest.targetEndpointId} with exact arguments ${JSON.stringify(wait.deviceGrantRequest.arguments)} now.`
+        : normalized?.decision === 'approve'
+          ? `The owner approved one-time access to ${wait.deviceGrantRequest.toolName} on endpoint ${wait.deviceGrantRequest.targetEndpointId} with exact arguments ${JSON.stringify(wait.deviceGrantRequest.arguments)}. Call that tool now with those exact arguments.`
+          : 'The owner denied cross-device location access for this request. Inform the user briefly without retrying.'
+      : '';
     const content = [
       'Resume the objective that was waiting for clarification.',
       `Original objective: ${wait.checkpoint.objectiveSummary}`,
@@ -389,9 +425,12 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
       stale ? 'The request is over 24 hours old. Re-check mutable state before acting.' : '',
       'Do not repeat completed side effects. Continue from the stored transcript and current state.',
       wait.deviceInteraction ? `The user confirmed readiness for ${wait.deviceInteraction.toolName} on the selected device. Discover this capability again before invoking it.` : '',
+      deviceGrantGuidance,
     ].filter(Boolean).join('\n');
     const origin = getSessionInputById(wait.conversationId, wait.originInputId);
-    if (wait.deviceInteraction && input.responseActor) recordDeviceExecutionActor(wait.conversationId, input.idempotencyKey, input.responseActor);
+    if ((wait.deviceInteraction || wait.deviceGrantRequest) && input.responseActor) {
+      recordDeviceExecutionActor(wait.conversationId, input.idempotencyKey, input.responseActor);
+    }
     insertSessionInput({
       id: resumeInputId,
       conversationId: wait.conversationId,
@@ -447,6 +486,21 @@ export function getClarificationResumeInput(conversationId: string, runId: strin
 export function getDeviceInteractionForRun(conversationId: string, runId?: string): DeviceInteractionCheckpoint | undefined {
   const input = runId ? getClarificationResumeInput(conversationId, runId) : undefined;
   return input?.payload ? getClarification(input.payload.waitId)?.deviceInteraction : undefined;
+}
+
+export function listOpenForegroundDeviceWaits(targetEndpointId: string): ClarificationWait[] {
+  if (!isXopcDatabaseOpen()) return [];
+  const db = getSqliteDatabase();
+  const rows = db.prepare(
+    `SELECT id, conversation_id, transcript_id, status, version, data_json
+     FROM session_clarification_waits
+     WHERE status = 'open'
+       AND json_extract(data_json, '$.deviceGrantRequest.waitForForeground') = 1
+       AND json_extract(data_json, '$.deviceGrantRequest.targetEndpointId') = ?`,
+  ).all(targetEndpointId) as ClarificationRow[];
+  return rows
+    .filter(row => readCurrentTranscriptId(db, row.conversation_id) === row.transcript_id)
+    .map(rowToWait);
 }
 
 export function consumeClarificationResume(input: SessionInput): boolean {

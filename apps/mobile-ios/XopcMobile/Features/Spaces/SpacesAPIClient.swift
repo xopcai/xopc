@@ -19,7 +19,7 @@ extension GatewayClient {
     }
 
     func fetchStoreApps() async throws -> [StoreAppItem] {
-        let envelope: StoreAppCatalogEnvelope = try await request(path: "/api/local-apps/store")
+        let envelope: StoreAppCatalogEnvelope = try await request(path: "/api/local-apps/store?pageSize=100")
         return envelope.items
     }
 
@@ -53,8 +53,20 @@ extension GatewayClient {
     }
 
     func patchSpacesLayout(_ patch: SpacesLayoutPatch) async throws -> SpacesLayout {
-        let body = try JSONEncoder().encode(patch)
-        return try await request(path: "/api/spaces/layout", method: "PATCH", body: body)
+        do {
+            let body = try JSONEncoder().encode(patch)
+            return try await request(path: "/api/spaces/layout", method: "PATCH", body: body)
+        } catch {
+            if let requestedOrder = patch.mobileTabOrder {
+                var fallback = patch
+                fallback.mobileTabOrder = nil
+                let body = try JSONEncoder().encode(fallback)
+                var synced: SpacesLayout = try await request(path: "/api/spaces/layout", method: "PATCH", body: body)
+                synced.mobileTabOrder = requestedOrder
+                return synced
+            }
+            throw error
+        }
     }
 
     func fetchSpaceBundle(appID: String, releaseID: String) async throws -> SpaceBundleManifest {
@@ -115,24 +127,173 @@ extension GatewayClient {
         )
     }
 
+    func fetchMobileBuildJobs() async throws -> [MobileAppBuildJob] {
+        let envelope: MobileAppJobsListEnvelope = try await request(path: "/api/local-apps/mobile-jobs")
+        return envelope.jobs
+    }
+
+    func mobileCreateApp(
+        idea: String,
+        name: String? = nil,
+        icon: String? = nil,
+        recipeID: String? = nil,
+        recipeTitle: String? = nil,
+        recipeSelections: [String: [String]]? = nil,
+        referenceImage: MobileAppImagePayload? = nil,
+        remixFromPackage: String? = nil,
+        skipStoreMatch: Bool = false,
+        locale: String? = nil
+    ) async throws -> MobileAppCreateResponse {
+        var payload: [String: Any] = [
+            "idea": idea,
+            "autoPublish": true
+        ]
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["name"] = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let icon, !icon.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["icon"] = icon
+        }
+        if let recipeID, let recipeTitle, let recipeSelections {
+            payload["recipe"] = [
+                "id": recipeID,
+                "title": recipeTitle,
+                "selections": recipeSelections
+            ]
+        }
+        if let referenceImage {
+            var img: [String: Any] = [
+                "mimeType": referenceImage.mimeType,
+                "base64": referenceImage.base64
+            ]
+            if let fileName = referenceImage.fileName {
+                img["fileName"] = fileName
+            }
+            payload["referenceImage"] = img
+        }
+        if let remixFromPackage {
+            payload["remixFromPackage"] = remixFromPackage
+        }
+        if skipStoreMatch {
+            payload["skipStoreMatch"] = true
+        }
+        if let locale {
+            payload["locale"] = locale
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try await request(path: "/api/local-apps/mobile-create", method: "POST", body: body)
+    }
+
+    func confirmMobileBlueprint(
+        appID: String,
+        name: String?,
+        icon: String?,
+        enabledFeatureIds: [String],
+        extraNote: String? = nil
+    ) async throws -> MobileAppBuildJob {
+        struct Body: Encodable {
+            let name: String?
+            let icon: String?
+            let enabledFeatureIds: [String]
+            let extraNote: String?
+        }
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let body = try JSONEncoder().encode(Body(
+            name: name,
+            icon: icon,
+            enabledFeatureIds: enabledFeatureIds,
+            extraNote: extraNote?.isEmpty == true ? nil : extraNote
+        ))
+        let envelope: MobileAppBuildJobEnvelope = try await request(
+            path: "/api/local-apps/\(escaped)/blueprint/confirm",
+            method: "POST",
+            body: body
+        )
+        return envelope.job
+    }
+
+    func confirmMobilePublish(appID: String) async throws -> MobileAppBuildJob {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let envelope: MobileAppBuildJobEnvelope = try await request(
+            path: "/api/local-apps/\(escaped)/mobile-publish",
+            method: "POST",
+            body: Data("{}".utf8)
+        )
+        return envelope.job
+    }
+
+    func cancelMobileBuildJob(appID: String) async throws -> MobileAppCancelJobResponse {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        return try await request(path: "/api/local-apps/\(escaped)/mobile-job", method: "DELETE")
+    }
+
+    func updateSpaceQuickSettings(appID: String, patch: SpaceQuickSettingsPatch) async throws -> SpaceSummary {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let body = try JSONEncoder().encode(patch)
+        let envelope: SpaceDetailEnvelope = try await request(
+            path: "/api/local-apps/\(escaped)/quick-settings",
+            method: "PATCH",
+            body: body
+        )
+        return envelope.app
+    }
+
+    func clearSpaceSeedRecords(appID: String) async throws -> SpaceClearSeedResponse {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        return try await request(path: "/api/local-apps/\(escaped)/records/seed", method: "DELETE")
+    }
+
+    func rollbackSpace(appID: String, releaseID: String? = nil) async throws -> SpaceSummary {
+        struct Body: Encodable {
+            let releaseId: String?
+        }
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let body = try JSONEncoder().encode(Body(releaseId: releaseID))
+        let envelope: SpaceDetailEnvelope = try await request(
+            path: "/api/local-apps/\(escaped)/rollback",
+            method: "POST",
+            body: body
+        )
+        return envelope.app
+    }
+
+    func fetchSpaceDetailWithReleases(appID: String) async throws -> SpaceDetailWithReleases {
+        let escaped = appID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appID
+        let envelope: SpaceDetailWithReleasesEnvelope = try await request(path: "/api/local-apps/\(escaped)")
+        return envelope.app
+    }
+
     func submitSpaceMobileRefine(
         appOrExtensionID: String,
         instruction: String,
         activePath: String? = nil,
-        recentError: String? = nil
+        recentError: String? = nil,
+        annotatedImage: MobileAppImagePayload? = nil,
+        selectionHint: String? = nil,
+        autoPublishIfSamePermissions: Bool = true
     ) async throws -> SpaceMobileRefineResponse {
+        struct AnnotatedImageBody: Encodable {
+            let mimeType: String
+            let base64: String
+        }
         struct Body: Encodable {
             let instruction: String
             let viewport: String
             let activePath: String?
             let recentError: String?
+            let annotatedImage: AnnotatedImageBody?
+            let selectionHint: String?
+            let autoPublishIfSamePermissions: Bool
         }
         let escapedApp = appOrExtensionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? appOrExtensionID
         let body = try JSONEncoder().encode(Body(
             instruction: instruction,
             viewport: "mobile",
             activePath: activePath,
-            recentError: recentError
+            recentError: recentError,
+            annotatedImage: annotatedImage.map { AnnotatedImageBody(mimeType: $0.mimeType, base64: $0.base64) },
+            selectionHint: selectionHint,
+            autoPublishIfSamePermissions: autoPublishIfSamePermissions
         ))
         return try await request(
             path: "/api/local-apps/\(escapedApp)/mobile-refine",

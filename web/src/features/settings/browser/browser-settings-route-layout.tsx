@@ -30,7 +30,7 @@ export function AgentDefaultsRouteLayout(props: {
 
   if (!vm.hasToken) {
     return (
-      <SettingsPageFrame className="max-w-[48rem]" gap="gap-3" padding="px-3 py-10 sm:px-5 xl:px-6">
+      <SettingsPageFrame gap="gap-3">
         {header}
         <div className="flex items-start gap-3 rounded-2xl bg-surface-base p-6">
           <Cpu className="mt-0.5 size-5 shrink-0 text-fg-subtle" strokeWidth={1.75} />
@@ -44,7 +44,7 @@ export function AgentDefaultsRouteLayout(props: {
 
   if (vm.loading) {
     return (
-      <SettingsPageFrame className="max-w-[48rem]" gap="gap-6" padding="px-3 py-8 sm:px-5 xl:px-6">
+      <SettingsPageFrame gap="gap-6">
         {header}
         <SettingsPageSkeleton sections={1} />
       </SettingsPageFrame>
@@ -53,7 +53,7 @@ export function AgentDefaultsRouteLayout(props: {
 
   if (!vm.form) {
     return (
-      <SettingsPageFrame className="max-w-[48rem]" gap="gap-3" padding="px-3 py-10 sm:px-5 xl:px-6">
+      <SettingsPageFrame gap="gap-3">
         {header}
         <p className="text-sm text-fg-muted">{vm.error ?? vm.fetchError ?? a.loadError}</p>
         <Button type="button" variant="secondary" onClick={() => void vm.mutate()}>
@@ -64,7 +64,7 @@ export function AgentDefaultsRouteLayout(props: {
   }
 
   return (
-    <SettingsPageFrame className="max-w-[48rem]" gap="gap-6" onBlurCapture={vm.onBlurCapture}>
+    <SettingsPageFrame gap="gap-6" onBlurCapture={vm.onBlurCapture}>
       {header}
 
       {vm.error ? (

@@ -8,7 +8,9 @@ import {
   Network,
   PanelsTopLeft,
   MonitorSmartphone,
+  Plug,
   Radio,
+  RefreshCw,
   Keyboard,
   Layers,
   MousePointer2,
@@ -23,6 +25,7 @@ import {
 
 import { Loopi } from '@/components/brand/loopi';
 import type { Tab } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
 
 const TAB_ICONS: Record<Exclude<Tab, 'settingsPersonal'>, LucideIcon> = {
   sessions: History,
@@ -42,6 +45,8 @@ const TAB_ICONS: Record<Exclude<Tab, 'settingsPersonal'>, LucideIcon> = {
   settingsComputerUse: MousePointer2,
   settingsAgentDefaults: Layers,
   settingsGateway: Network,
+  settingsMcpServer: Plug,
+  settingsUpdates: RefreshCw,
   settingsRuntimes: TerminalSquare,
   settingsDevices: MonitorSmartphone,
   settingsTunnel: Radio,
@@ -49,7 +54,13 @@ const TAB_ICONS: Record<Exclude<Tab, 'settingsPersonal'>, LucideIcon> = {
 };
 
 export function TabIcon({ tab, className }: { tab: Tab; className?: string }) {
-  if (tab === 'settingsPersonal') return <span className={className} aria-hidden><Loopi variant="avatar" className="size-full" /></span>;
+  if (tab === 'settingsPersonal') {
+    return (
+      <span className={cn('flex items-center justify-center', className)} aria-hidden>
+        <Loopi variant="avatar" className="size-full" />
+      </span>
+    );
+  }
 
   const Icon = TAB_ICONS[tab];
   return <Icon className={className} strokeWidth={1.75} aria-hidden />;

@@ -46,7 +46,7 @@ import { MessageBus } from '../infra/bus/index.js';
 import { DomainOutboxDispatcher } from '../infra/domain-outbox-dispatcher.js';
 import { configureGatewayHttpProxy } from '../infra/http-proxy-env.js';
 import { scheduleGatewayUpdateCheck } from '../infra/update-startup.js';
-import { LocalAppService } from '../local-apps/index.js';
+import { LocalAppService, MobileAppBuildCoordinator } from '../local-apps/index.js';
 import { McpRunCallbackDispatcher } from '../mcp/run-callbacks.js';
 import { MusicGenerationWorker } from '../music-generation/worker.js';
 import { NotesService, NotesStore } from '../notes/index.js';
@@ -259,6 +259,7 @@ export class GatewayService {
   readonly discussionLiveWorker: DiscussionLiveWorker;
   readonly discussionSealer: DiscussionSealer;
   readonly localApps: LocalAppService;
+  readonly mobileAppBuilds: MobileAppBuildCoordinator;
   readonly chatPreviews: ChatPreviewService;
 
   private readonly spaceWorker = new SpaceWorker();
@@ -377,6 +378,18 @@ export class GatewayService {
       getExtensionLoader: () => this.channelExtensionCoordinator.extensionLoader,
       emit: (type, payload) => this.emit(type, payload),
     });
+    this.mobileAppBuilds = new MobileAppBuildCoordinator({
+      localApps: this.localApps,
+      submitSessionInput: (input) => this.submitSessionInput({
+        conversationId: input.conversationId,
+        clientMessageId: input.clientMessageId,
+        delivery: input.delivery,
+        content: input.content,
+        attachments: input.attachments,
+        origin: input.origin as never,
+      }),
+      emit: (type, payload) => this.emit(type, payload),
+    });
     this.chatPreviews = new ChatPreviewService({ localApps: this.localApps });
 
     this.setupCoordinator = new GatewaySetupServicesCoordinator({
@@ -398,6 +411,10 @@ export class GatewayService {
       secretRequests: this.secretRequests,
       canResumeDeviceInteraction: (conversationId, checkpoint) =>
         this.endpointTools.canResumeDeviceInteraction(conversationId, checkpoint),
+      issueDeviceGrantForApproval: (conversationId, request) =>
+        this.endpointTools.issueDeviceGrantForApproval(conversationId, request),
+      isDeviceForeground: (endpointId) =>
+        this.endpointTools.registry.get(endpointId)?.availability === 'foreground',
       afterConnectionResume: (input, status) =>
         this.mcpSetup.completeContinuation(
           input,
@@ -434,6 +451,11 @@ export class GatewayService {
         this.realtime.broker.publish(topic, event, data, undefined, audience);
       },
       completeRealtimeTopic: (topic) => this.realtime.completeTopic(topic),
+    });
+
+    this.endpointTools.registry.onAvailabilityChange((endpointId, availability) => {
+      if (this.stopping) return;
+      this.agentRunner.handleEndpointAvailabilityChange(endpointId, availability);
     });
 
     const sideChatSuite = createGatewaySideChatSuite({
@@ -1375,6 +1397,9 @@ export class GatewayService {
     let notificationPayload = payload;
     if (type === 'agent.run.ended' && payload && typeof payload === 'object') {
       const event = payload as { conversationId?: string; runId?: string; status?: string; target?: unknown };
+      void this.mobileAppBuilds.handleAgentRunEnded(event).catch((error) => {
+        log.warn({ err: error, conversationId: event.conversationId, runId: event.runId }, 'Mobile app build completion hook failed');
+      });
       if (
         event.status === 'success'
         && event.conversationId

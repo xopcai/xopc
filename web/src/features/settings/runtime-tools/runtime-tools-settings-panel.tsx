@@ -33,6 +33,7 @@ export function RuntimeToolsSettingsPanel() {
   }>(apiUrl('/api/runtime-tools'));
   const [draft, setDraft] = useState<RuntimeToolsConfig | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveOk, setSaveOk] = useState(false);
   const [pruning, setPruning] = useState(false);
   const [running, setRunning] = useState<Partial<Record<RuntimeKind, boolean>>>({});
   const [progress, setProgress] = useState<Partial<Record<RuntimeKind, RuntimeProgress>>>({});
@@ -47,7 +48,7 @@ export function RuntimeToolsSettingsPanel() {
     return (
       <SettingsPageFrame>
         <SettingsPageHeader title={t.title} subtitle={t.loadError} />
-        <Button onClick={() => void mutate()}>{t.refresh}</Button>
+        <Button variant="secondary" onClick={() => void mutate()}>{t.refresh}</Button>
       </SettingsPageFrame>
     );
   }
@@ -55,21 +56,30 @@ export function RuntimeToolsSettingsPanel() {
     return <SettingsPageFrame><SettingsPageSkeleton sections={3} /></SettingsPageFrame>;
   }
 
+  const dirty = Boolean(
+    data?.payload.config && JSON.stringify(draft) !== JSON.stringify(data.payload.config),
+  );
   const statusMap = new Map(data?.payload.statuses.map((status) => [status.runtime, status]));
+  const patchDraft = (updater: (current: RuntimeToolsConfig) => RuntimeToolsConfig) => {
+    setSaveOk(false);
+    setDraft((current) => (current ? updater(current) : current));
+  };
   const updateLanguage = (
     runtime: 'node' | 'python',
     patch: Partial<RuntimeToolsConfig['node']>,
-  ) => setDraft((current) => current ? {
+  ) => patchDraft((current) => ({
     ...current,
     [runtime]: { ...current[runtime], ...patch },
-  } : current);
+  }));
 
   const save = async () => {
     setSaving(true);
+    setSaveOk(false);
     setActionError(null);
     try {
       await saveRuntimeToolsConfig(draft);
       await mutate();
+      setSaveOk(true);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -114,18 +124,24 @@ export function RuntimeToolsSettingsPanel() {
     <SettingsPageFrame gap="gap-6">
       <SettingsPageHeader
         title={t.title}
+        subtitle={t.enabledHint}
         actions={(
           <>
+            {saveOk && !dirty ? (
+              <span className="text-xs font-medium text-success-fg" role="status">
+                {language === 'zh' ? '已保存' : 'Saved'}
+              </span>
+            ) : null}
             <RefreshButton
               className="size-9 shrink-0 p-0"
               disabled={hasRunningOperation}
               label={t.refresh}
               onClick={async () => { await mutate(); }}
             />
-            <Button onClick={() => void prune()} disabled={pruning || hasRunningOperation}>
+            <Button variant="secondary" onClick={() => void prune()} disabled={pruning || hasRunningOperation}>
               {pruning ? t.pruning : t.prune}
             </Button>
-            <Button variant="primary" onClick={() => void save()} disabled={saving || hasRunningOperation}>
+            <Button variant="primary" onClick={() => void save()} disabled={!dirty || saving || hasRunningOperation}>
               {saving ? t.saving : t.save}
             </Button>
           </>
@@ -133,13 +149,13 @@ export function RuntimeToolsSettingsPanel() {
       />
 
       {actionError ? (
-        <div className="rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">
+        <div className="rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger-fg" role="alert">
           {actionError}
         </div>
       ) : null}
 
       <section className="rounded-xl bg-surface-hover/20 p-4">
-        <label className="flex items-center justify-between gap-4">
+        <label className="flex cursor-pointer items-center justify-between gap-4">
           <span>
             <span className="block text-sm font-medium text-fg">{t.enabled}</span>
             <span className="mt-1 block text-xs text-fg-muted">{t.enabledHint}</span>
@@ -147,8 +163,8 @@ export function RuntimeToolsSettingsPanel() {
           <input
             type="checkbox"
             checked={draft.enabled}
-            onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })}
-            className="size-4 accent-accent"
+            onChange={(event) => patchDraft((cur) => ({ ...cur, enabled: event.target.checked }))}
+            className="ui-checkbox"
           />
         </label>
       </section>
@@ -243,12 +259,12 @@ export function RuntimeToolsSettingsPanel() {
                     checked={runtimeConfig.enabled}
                     onChange={(event) => {
                       if (runtime === 'uv') {
-                        setDraft({ ...draft, uv: { ...draft.uv, enabled: event.target.checked } });
+                        patchDraft((cur) => ({ ...cur, uv: { ...cur.uv, enabled: event.target.checked } }));
                       } else {
                         updateLanguage(runtime, { enabled: event.target.checked });
                       }
                     }}
-                    className="size-4 accent-accent"
+                    className="ui-checkbox"
                   />
                 </div>
               </div>
@@ -316,14 +332,14 @@ export function RuntimeToolsSettingsPanel() {
                 <div className="flex flex-wrap gap-2">
                   {needsInstall ? (
                     <Button
-                      variant="primary"
+                      variant="secondary"
                       disabled={!draft.enabled || !runtimeConfig.enabled || isRunning}
                       onClick={() => void operate(runtime, 'install')}
                     >
                       <Download className="size-4" />{isRunning ? t.working : t.install}
                     </Button>
                   ) : (
-                    <span className="inline-flex h-9 items-center gap-2 px-1 text-sm text-success">
+                    <span className="inline-flex h-9 items-center gap-2 px-1 text-sm text-success-fg">
                       <CheckCircle2 className="size-4" />{t.installed}
                     </span>
                   )}

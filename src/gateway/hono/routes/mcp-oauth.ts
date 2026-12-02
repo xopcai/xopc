@@ -1,5 +1,7 @@
 import type { Context, Hono } from 'hono';
+import { parseAccept } from 'hono/utils/accept';
 
+import { DEFAULT_SERVER_LOCALE, normalizeServerLocale, type ServerLocale } from '../../../i18n/locale.js';
 import {
   approveBuiltinOAuthAuthorization,
   buildBuiltinOAuthAsMetadata,
@@ -10,7 +12,6 @@ import {
   registerBuiltinOAuthClient,
   revokeBuiltinOAuthToken,
 } from '../../../mcp/oauth-server.js';
-import { MCP_TOOLSETS } from '../../../mcp/product-tools.js';
 import {
   MCP_OAUTH_AS_METADATA_PATH,
   MCP_OAUTH_BASE_PATH,
@@ -19,18 +20,51 @@ import {
   resolveRemoteMcpMode,
 } from '../../../mcp/remote-config.js';
 import { authenticateBrowserSession } from '../../../storage/sqlite/browser-session-repository.js';
-import { renderStandaloneBaseCssVars } from '../../../shared/standalone-html-tokens.js';
 import { readBrowserSessionCookie } from '../../security/browser-session.js';
 import { safeEqualSecret } from '../../security/secret-equal.js';
 import type { GatewayService } from '../../service.js';
+import { renderMcpOAuthConsentPage, renderMcpOAuthErrorPage, type McpOAuthPageError } from '../lib/mcp-oauth-page.js';
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+function resolveConsentLocale(c: Context, submittedLocale?: string): ServerLocale {
+  const requestedLocales = [
+    submittedLocale,
+    ...(c.req.query('ui_locales')?.trim().split(/\s+/) ?? []),
+    c.req.query('locale'),
+    ...parseAccept(c.req.header('Accept-Language') ?? '').filter(({ q }) => q > 0).map(({ type }) => type),
+  ];
+  return requestedLocales.map(normalizeServerLocale).find(locale => locale !== undefined) ?? DEFAULT_SERVER_LOCALE;
+}
+
+function sendConsentHtml(c: Context, locale: ServerLocale, html: string, status: 200 | 400 | 401, registeredRedirectUri?: string): Response {
+  // Chromium checks the cross-origin OAuth redirect against form-action as well as the POST.
+  const formAction = registeredRedirectUri ? `'self' ${new URL(registeredRedirectUri).origin}` : "'none'";
+  return c.html(html, status, {
+    'Cache-Control': 'no-store',
+    'Content-Language': locale === 'zh' ? 'zh-CN' : 'en',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}`,
+    'Referrer-Policy': 'no-referrer',
+  });
+}
+
+function prefersHtml(c: Context): boolean {
+  const preferred = parseAccept(c.req.header('Accept') ?? '')
+    .find(({ type, q }) => q > 0 && (type === 'text/html' || type === 'application/json'));
+  return preferred?.type === 'text/html';
+}
+
+function sendAuthorizationError(
+  c: Context,
+  error: { error: string; error_description?: string },
+  page: { locale: ServerLocale; reason: McpOAuthPageError; preferHtml: boolean },
+): Response {
+  if (!page.preferHtml) return c.json(error, 400);
+  return sendConsentHtml(c, page.locale, renderMcpOAuthErrorPage(page.locale, page.reason), 400);
+}
+
+function parseRequestedScopes(rawScopes: string): string[] {
+  const scopes = rawScopes.split(/\s+/).filter(scope => scope === MCP_READ_SCOPE || scope === MCP_WRITE_SCOPE);
+  if (!scopes.includes(MCP_READ_SCOPE)) scopes.unshift(MCP_READ_SCOPE);
+  return scopes;
 }
 
 function isOwnerAuthenticated(c: Context, service: GatewayService, providedSecret?: string): boolean {
@@ -58,88 +92,6 @@ function parseBasicClientAuth(header: string | undefined): { clientId?: string; 
   } catch {
     return {};
   }
-}
-
-function renderConsentHtml(params: {
-  clientName: string;
-  clientId: string;
-  redirectUri: string;
-  state: string;
-  codeChallenge: string;
-  resource: string;
-  scopes: string[];
-  needsOwnerSecret: boolean;
-  projects: Array<{ id: string; name: string }>;
-  error?: string;
-}): string {
-  const scopeList = params.scopes.join(' ');
-  const includesWrite = params.scopes.includes(MCP_WRITE_SCOPE);
-  const toolsetOptions = [
-    ...MCP_TOOLSETS.filter(t => includesWrite || !t.includesWrite),
-    ...(includesWrite ? [{ id: 'full-write', label: 'Full Workspace Read & Write' }] : [{ id: 'full-read', label: 'Full Workspace Read-Only' }]),
-  ];
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Authorize ${escapeHtml(params.clientName)} — xopc Gateway MCP</title>
-  <style>
-    ${renderStandaloneBaseCssVars()}
-    body { font-family: var(--font-sans); background: var(--canvas); color: var(--text); margin: 0; padding: 24px; display: flex; justify-content: center; }
-    .card { width: 100%; max-width: 520px; background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius-2xl); padding: 24px; box-shadow: var(--shadow-elevated); }
-    h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; }
-    p { font-size: 13px; color: var(--muted); margin: 0 0 16px; line-height: 1.5; }
-    label { display: block; font-size: 12px; font-weight: 600; color: var(--text); margin: 12px 0 6px; }
-    input[type=password], select { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: var(--radius-lg); border: 1px solid var(--edge); background: var(--panel); color: var(--text); font-size: 13px; }
-    .meta { background: var(--grouped); border-radius: var(--radius-xl); padding: 10px 12px; font-size: 12px; margin-bottom: 12px; }
-    .meta div { margin: 4px 0; word-break: break-all; }
-    .error { background: var(--danger-soft); color: var(--danger-fg); border-radius: var(--radius-lg); padding: 10px; font-size: 12px; margin-bottom: 12px; }
-    .actions { display: flex; gap: 10px; margin-top: 20px; }
-    button { flex: 1; padding: 10px 14px; border-radius: var(--radius-lg); border: 0; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .approve { background: var(--accent); color: var(--on-accent); }
-    .approve:hover { background: var(--accent-hover); }
-    .deny { background: var(--inset); color: var(--text); }
-  </style>
-</head>
-<body>
-  <form class="card" method="POST" action="${MCP_OAUTH_BASE_PATH}/authorize">
-    <h1>Authorize External AI Client</h1>
-    <p><strong>${escapeHtml(params.clientName)}</strong> requests MCP access to your xopc Gateway.</p>
-    ${params.error ? `<div class="error">${escapeHtml(params.error)}</div>` : ''}
-    <div class="meta">
-      <div><strong>Client ID:</strong> ${escapeHtml(params.clientId)}</div>
-      <div><strong>Resource:</strong> ${escapeHtml(params.resource)}</div>
-      <div><strong>Scopes:</strong> ${escapeHtml(scopeList)}</div>
-      <div><strong>Redirect:</strong> ${escapeHtml(params.redirectUri)}</div>
-    </div>
-    <input type="hidden" name="client_id" value="${escapeHtml(params.clientId)}" />
-    <input type="hidden" name="redirect_uri" value="${escapeHtml(params.redirectUri)}" />
-    <input type="hidden" name="state" value="${escapeHtml(params.state)}" />
-    <input type="hidden" name="code_challenge" value="${escapeHtml(params.codeChallenge)}" />
-    <input type="hidden" name="code_challenge_method" value="S256" />
-    <input type="hidden" name="resource" value="${escapeHtml(params.resource)}" />
-    <input type="hidden" name="scope" value="${escapeHtml(scopeList)}" />
-    <label for="toolset">Capability Profile (Toolset)</label>
-    <select id="toolset" name="toolset">
-      ${toolsetOptions.map(opt => `<option value="${escapeHtml(opt.id)}">${escapeHtml(opt.label)}</option>`).join('')}
-    </select>
-    ${params.projects.length ? `
-      <label for="project_id">Scope to Project (Optional)</label>
-      <select id="project_id" name="project_id">
-        <option value="">Entire personal workspace</option>
-        ${params.projects.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('')}
-      </select>` : ''}
-    ${params.needsOwnerSecret ? `
-      <label for="owner_secret">xopc Gateway Token / Password</label>
-      <input id="owner_secret" type="password" name="owner_secret" required autocomplete="current-password" />` : ''}
-    <div class="actions">
-      <button class="deny" type="submit" name="decision" value="deny">Deny</button>
-      <button class="approve" type="submit" name="decision" value="approve">Approve &amp; Connect</button>
-    </div>
-  </form>
-</body>
-</html>`;
 }
 
 export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService): void {
@@ -218,6 +170,8 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
   app.get(`${MCP_OAUTH_BASE_PATH}/authorize`, c => {
     const config = getBuiltinConfig();
     if (!config) return c.json({ error: 'not_found' }, 404);
+    const locale = resolveConsentLocale(c);
+    const preferHtml = prefersHtml(c);
     const clientId = c.req.query('client_id') ?? '';
     const redirectUri = c.req.query('redirect_uri') ?? '';
     const responseType = c.req.query('response_type') ?? '';
@@ -225,22 +179,27 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
     const codeChallengeMethod = c.req.query('code_challenge_method') ?? '';
     const state = c.req.query('state') ?? '';
     const resource = c.req.query('resource') || config.resource;
-    const rawScopes = (c.req.query('scope') ?? MCP_READ_SCOPE).split(/\s+/).filter(Boolean);
+    const scopes = parseRequestedScopes(c.req.query('scope') ?? '');
 
     const client = getBuiltinOAuthClient(clientId);
     if (!client || !client.redirectUris.includes(redirectUri)) {
-      return c.json({ error: 'invalid_request', error_description: 'Unknown client_id or unregistered redirect_uri' }, 400);
+      return sendAuthorizationError(c, { error: 'invalid_request', error_description: 'Unknown client_id or unregistered redirect_uri' }, {
+        locale, preferHtml, reason: 'invalidClient',
+      });
     }
     if (responseType !== 'code' || codeChallengeMethod !== 'S256' || !codeChallenge) {
-      return c.json({ error: 'invalid_request', error_description: 'response_type=code and PKCE S256 are required' }, 400);
+      return sendAuthorizationError(c, { error: 'invalid_request', error_description: 'response_type=code and PKCE S256 are required' }, {
+        locale, preferHtml, reason: 'invalidProof',
+      });
     }
     if (resource !== config.resource) {
-      return c.json({ error: 'invalid_target', error_description: 'Requested resource does not match Gateway MCP resource' }, 400);
+      return sendAuthorizationError(c, { error: 'invalid_target', error_description: 'Requested resource does not match Gateway MCP resource' }, {
+        locale, preferHtml, reason: 'invalidTarget',
+      });
     }
-    const scopes = rawScopes.filter(s => s === MCP_READ_SCOPE || s === MCP_WRITE_SCOPE);
-    if (!scopes.includes(MCP_READ_SCOPE)) scopes.unshift(MCP_READ_SCOPE);
     const projects = service.projects?.list({ limit: 50 }).items.map(p => ({ id: p.id, name: p.name })) ?? [];
-    const html = renderConsentHtml({
+    const html = renderMcpOAuthConsentPage({
+      locale,
       clientName: client.clientName,
       clientId: client.clientId,
       redirectUri,
@@ -251,15 +210,16 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
       needsOwnerSecret: !isOwnerAuthenticated(c, service),
       projects,
     });
-    return c.html(html, 200, { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+    return sendConsentHtml(c, locale, html, 200, redirectUri);
   });
 
   app.post(`${MCP_OAUTH_BASE_PATH}/authorize`, async c => {
     const config = getBuiltinConfig();
     if (!config) return c.json({ error: 'not_found' }, 404);
     const contentType = c.req.header('content-type') ?? '';
+    const isJson = contentType.includes('application/json');
     let form: Record<string, string>;
-    if (contentType.includes('application/json')) {
+    if (isJson) {
       const json = await c.req.json().catch(() => ({})) as Record<string, unknown>;
       form = Object.fromEntries(Object.entries(json).map(([k, v]) => [k, typeof v === 'string' ? v : '']));
     } else {
@@ -271,15 +231,19 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
     const state = form.state ?? '';
     const codeChallenge = form.code_challenge ?? '';
     const resource = form.resource || config.resource;
-    const scopes = (form.scope || MCP_READ_SCOPE).split(/\s+/).filter(Boolean);
+    const scopes = parseRequestedScopes(form.scope ?? '');
     const decision = form.decision ?? 'approve';
+    const locale = resolveConsentLocale(c, form.locale);
+    const preferHtml = !isJson && prefersHtml(c);
 
     const client = getBuiltinOAuthClient(clientId);
     if (!client || !client.redirectUris.includes(redirectUri)) {
-      return c.json({ error: 'invalid_request', error_description: 'Unknown client_id or redirect_uri' }, 400);
+      return sendAuthorizationError(c, { error: 'invalid_request', error_description: 'Unknown client_id or redirect_uri' }, {
+        locale, preferHtml, reason: 'invalidClient',
+      });
     }
     if (resource !== config.resource) {
-      return c.json({ error: 'invalid_target' }, 400);
+      return sendAuthorizationError(c, { error: 'invalid_target' }, { locale, preferHtml, reason: 'invalidTarget' });
     }
 
     const redirect = new URL(redirectUri);
@@ -290,11 +254,12 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
     }
 
     if (!isOwnerAuthenticated(c, service, form.owner_secret)) {
-      if (contentType.includes('application/json')) {
+      if (isJson) {
         return c.json({ error: 'unauthorized', error_description: 'Owner authentication is required' }, 401);
       }
       const projects = service.projects?.list({ limit: 50 }).items.map(p => ({ id: p.id, name: p.name })) ?? [];
-      return c.html(renderConsentHtml({
+      return sendConsentHtml(c, locale, renderMcpOAuthConsentPage({
+        locale,
         clientName: client.clientName,
         clientId: client.clientId,
         redirectUri,
@@ -304,8 +269,10 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
         scopes,
         needsOwnerSecret: true,
         projects,
-        error: 'Invalid Gateway owner token or password.',
-      }), 401, { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+        selectedToolset: form.toolset,
+        selectedProjectId: form.project_id,
+        invalidOwnerSecret: true,
+      }), 401, redirectUri);
     }
 
     try {
@@ -322,10 +289,10 @@ export function registerBuiltinMcpOAuthRoutes(app: Hono, service: GatewayService
       if (state) redirect.searchParams.set('state', state);
       return c.redirect(redirect.href, 302);
     } catch (error) {
-      return c.json({
+      return sendAuthorizationError(c, {
         error: 'invalid_request',
         error_description: error instanceof Error ? error.message : 'Authorization failed',
-      }, 400);
+      }, { locale, preferHtml, reason: 'authorizationFailed' });
     }
   });
 

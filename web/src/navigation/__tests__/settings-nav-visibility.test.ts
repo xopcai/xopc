@@ -20,6 +20,8 @@ describe('settings-nav-visibility', () => {
     expect(isSettingsTabVisibleInMode('tracing', 'simple')).toBe(false);
     expect(isSettingsTabVisibleInMode('settingsRuntimes', 'simple')).toBe(false);
     expect(isSettingsTabVisibleInMode('settingsGateway', 'simple')).toBe(true);
+    expect(isSettingsTabVisibleInMode('settingsMcpServer', 'simple')).toBe(true);
+    expect(isSettingsTabVisibleInMode('settingsUpdates', 'simple')).toBe(true);
     expect(isSettingsTabVisibleInMode('sessions', 'simple')).toBe(true);
     expect(isSettingsTabVisibleInMode('usage', 'simple')).toBe(true);
   });
@@ -36,10 +38,10 @@ describe('settings-nav-visibility', () => {
     expect(isSettingsPathVisibleInMode('/settings/runtimes', 'advanced')).toBe(true);
   });
 
-  it('hides advanced field tabs in simple mode', () => {
+  it('keeps both core gateway tabs visible in simple mode', () => {
     expect(isGatewaySettingsTabVisibleInMode('network', 'simple')).toBe(true);
-    expect(isGatewaySettingsTabVisibleInMode('security', 'simple')).toBe(false);
-    expect(isGatewaySettingsTabVisibleInMode('access', 'simple')).toBe(true);
-    expect(isGatewaySettingsTabVisibleInMode('updates', 'simple')).toBe(true);
+    expect(isGatewaySettingsTabVisibleInMode('security', 'simple')).toBe(true);
+    expect(isGatewaySettingsTabVisibleInMode('network', 'advanced')).toBe(true);
+    expect(isGatewaySettingsTabVisibleInMode('security', 'advanced')).toBe(true);
   });
 });
