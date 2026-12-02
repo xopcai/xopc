@@ -163,10 +163,21 @@ class SpacesRuntimeTest {
 
       cache.store(manifest, scope = "gw1_dev1")
       assertTrue(cache.hasBundle("gw1_dev1", "demo-space", "rel-1"))
+      assertEquals("ui/index.html", cache.readEntrypoint("gw1_dev1", "demo-space", "rel-1"))
       val asset = cache.readAsset("gw1_dev1", "demo-space", "rel-1", "ui/index.html")
       assertNotNull(asset)
       assertArrayEquals(bytes, asset!!.bytes)
       assertEquals("text/html; charset=utf-8", asset.mimeType)
+
+      // Custom entrypoint persists across fresh SpaceBundleCache instances.
+      val customManifest = manifest.copy(
+        extensionId = "custom-space",
+        releaseId = "rel-custom",
+        entrypoint = "ui/app/entry.html",
+        files = listOf(manifest.files.first().copy(path = "ui/app/entry.html")),
+      )
+      cache.store(customManifest, scope = "gw1_dev1")
+      assertEquals("ui/app/entry.html", SpaceBundleCache(root).readEntrypoint("gw1_dev1", "custom-space", "rel-custom"))
 
       assertNull(cache.readAsset("gw1_dev1", "demo-space", "rel-1", "../secret.txt"))
       assertNull(cache.readAsset("gw1_dev1", "demo-space", "rel-1", "ui/../secret.txt"))
@@ -248,6 +259,19 @@ class SpacesRuntimeTest {
     assertEquals(MobileTab.PinnedSpace("morning-brief"), nav.selectedTab)
     nav = nav.setPinnedSpaceIds(emptySet())
     assertEquals(MobileTab.Ada, nav.selectedTab)
+  }
+
+  @Test
+  fun injectSpaceBootstrapPlacesScriptInsideHeadBeforeAppScripts() {
+    val html = "<!doctype html><html><head><title>App</title><script src=\"app.js\"></script></head><body></body></html>"
+    val injected = injectSpaceBootstrapIntoHtml(html, "window.__XOPC_NATIVE_BRIDGE__={};")
+    val bridgeIndex = injected.indexOf("<script>window.__XOPC_NATIVE_BRIDGE__={};</script>")
+    val appScriptIndex = injected.indexOf("<script src=\"app.js\">")
+    assertTrue(bridgeIndex > injected.indexOf("<head>"))
+    assertTrue(bridgeIndex < appScriptIndex)
+
+    val noHead = "<div>plain</div>"
+    assertEquals("<script>boot();</script><div>plain</div>", injectSpaceBootstrapIntoHtml(noHead, "boot();"))
   }
 
   private fun sha256Hex(bytes: ByteArray): String =

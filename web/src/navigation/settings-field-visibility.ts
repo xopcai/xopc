@@ -2,18 +2,10 @@ import type { SettingsMode } from '@/stores/settings-mode-store';
 
 export type GatewaySettingsTabId =
   | 'network'
-  | 'access'
-  | 'mcp-server'
-  | 'updates'
-  | 'security'
-  | 'proxy'
-  | 'advanced';
+  | 'security';
 
-/** Gateway settings tabs hidden in simple mode. */
-export const SIMPLE_MODE_HIDDEN_GATEWAY_TABS = new Set<GatewaySettingsTabId>([
-  'security',
-  'advanced',
-]);
+/** Gateway settings tabs hidden in simple mode (both core tabs stay visible; advanced controls disclose inline). */
+export const SIMPLE_MODE_HIDDEN_GATEWAY_TABS = new Set<GatewaySettingsTabId>([]);
 
 export function isGatewaySettingsTabVisibleInMode(
   tab: GatewaySettingsTabId,

@@ -1,4 +1,10 @@
-import { CORE_MOBILE_TABS, pinnedSpaceTabId, XopcMobileTab } from './mobileTabNavigation';
+import {
+  CORE_MOBILE_TABS,
+  isPinnedSpaceTab,
+  pinnedSpaceIdFromTab,
+  pinnedSpaceTabId,
+  XopcMobileTab,
+} from './mobileTabNavigation';
 import {
   XopcReplaceableMobileTab,
   XopcResolvedMobileTabLayout,
@@ -110,6 +116,7 @@ export function resolveMobileTabLayout(
 
   const sortedPins = layout.mobilePins.slice().sort((a, b) => a.slot - b.slot);
   const resolvedPinIds: string[] = [];
+  const pinOriginMap = new Map<string, string>();
 
   for (const pin of sortedPins) {
     if (resolvedPinIds.length >= 2) break;
@@ -125,37 +132,63 @@ export function resolveMobileTabLayout(
     }
     if (installedSet.has(candidateId) && !resolvedPinIds.includes(candidateId)) {
       resolvedPinIds.push(candidateId);
+      pinOriginMap.set(pin.extensionId, candidateId);
     }
-  }
-
-  if (resolvedPinIds.length === 0) {
-    return {
-      visibleBottomTabs: CORE_MOBILE_TABS.slice(),
-      relocatedCoreTabs: [],
-      activeScheduledSpaceIds: scheduledNow,
-    };
   }
 
   const replaced: XopcReplaceableMobileTab[] = [];
+  const minReplaced = resolvedPinIds.length;
+  const maxReplaced = Math.min(4, 3 + resolvedPinIds.length);
   for (const tab of layout.replacedMobileTabs) {
-    if (replaced.length >= resolvedPinIds.length) break;
+    if (replaced.length >= maxReplaced) break;
     if (!replaced.includes(tab)) replaced.push(tab);
   }
   for (const tab of FALLBACK_REPLACEMENT_ORDER) {
-    if (replaced.length >= resolvedPinIds.length) break;
+    if (replaced.length >= minReplaced) break;
     if (!replaced.includes(tab)) replaced.push(tab);
   }
 
-  const visible: XopcMobileTab[] = ['ada'];
+  const allowedCoreTabs: XopcMobileTab[] = [];
   for (const coreTab of CORE_MOBILE_TABS) {
     if (coreTab !== 'ada' && !replaced.includes(coreTab as XopcReplaceableMobileTab)) {
-      visible.push(coreTab);
+      allowedCoreTabs.push(coreTab);
     }
   }
+  const defaultNonAda: XopcMobileTab[] = [];
+  for (const coreTab of allowedCoreTabs) {
+    defaultNonAda.push(coreTab);
+  }
   for (const spaceId of resolvedPinIds) {
-    if (visible.length < 5) {
-      visible.push(pinnedSpaceTabId(spaceId));
+    defaultNonAda.push(pinnedSpaceTabId(spaceId));
+  }
+
+  const customOrder = layout.mobileTabOrder ?? [];
+  const orderedNonAda: XopcMobileTab[] = [];
+  if (customOrder.length > 0) {
+    for (const rawEntry of customOrder) {
+      if (orderedNonAda.length >= 4) break;
+      if (isPinnedSpaceTab(rawEntry)) {
+        const rawExtId = pinnedSpaceIdFromTab(rawEntry);
+        const mappedId = pinOriginMap.get(rawExtId) ?? rawExtId;
+        const tabId = pinnedSpaceTabId(mappedId);
+        if (resolvedPinIds.includes(mappedId) && !orderedNonAda.includes(tabId)) {
+          orderedNonAda.push(tabId);
+        }
+      } else if (allowedCoreTabs.includes(rawEntry) && !orderedNonAda.includes(rawEntry)) {
+        orderedNonAda.push(rawEntry);
+      }
     }
+  }
+  for (const fallbackTab of defaultNonAda) {
+    if (orderedNonAda.length >= 4) break;
+    if (!orderedNonAda.includes(fallbackTab)) {
+      orderedNonAda.push(fallbackTab);
+    }
+  }
+
+  const visible: XopcMobileTab[] = ['ada'];
+  for (const tab of orderedNonAda) {
+    if (visible.length < 5) visible.push(tab);
   }
 
   return {

@@ -141,9 +141,36 @@ describe('HarmonyOS Spaces runtime', () => {
     );
 
     expect(await cache.hasBundle('gw1_dev1', 'demo-space', 'rel-1')).toBe(true);
+    expect(await cache.readEntrypoint('gw1_dev1', 'demo-space', 'rel-1')).toBe('ui/index.html');
     const entry = await cache.readAsset('gw1_dev1', 'demo-space', 'rel-1', 'ui/index.html');
     expect(entry?.mimeType).toBe('text/html; charset=utf-8');
     expect(Buffer.from(entry!.bytes).toString('utf8')).toBe(html);
+
+    // Custom entrypoint is persisted and restored cleanly.
+    await cache.store(
+      {
+        appId: 'app-2',
+        extensionId: 'custom-space',
+        releaseId: 'rel-custom',
+        version: 1,
+        sourceHash: htmlHash,
+        entrypoint: 'ui/app/entry.html',
+        permissions: [],
+        etag: '"rel-custom"',
+        files: [
+          {
+            path: 'ui/app/entry.html',
+            mimeType: 'text/html; charset=utf-8',
+            sha256: htmlHash,
+            size: htmlBytes.length,
+            encoding: 'utf8',
+            content: html,
+          },
+        ],
+      },
+      'gw1_dev1',
+    );
+    expect(await cache.readEntrypoint('gw1_dev1', 'custom-space', 'rel-custom')).toBe('ui/app/entry.html');
 
     const icon = await cache.readAsset('gw1_dev1', 'demo-space', 'rel-1', 'ui/icon.png');
     expect(Array.from(icon!.bytes)).toEqual(Array.from(pngBytes));
@@ -278,6 +305,13 @@ describe('HarmonyOS Spaces runtime', () => {
     expect(bridgeSource).toContain("method === 'media.pickImage'");
     expect(bridgeSource).toContain("method === 'ui.notification'");
     expect(bridgeSource).toContain("method === 'ui.reviewPermissions'");
+    expect(bridgeSource).toContain("permissions.changed");
+    expect(bridgeSource).toContain('readCachedSpaceGrantSync');
+    expect(container).toContain('cache.hasBundle(');
+    expect(container.indexOf('cache.hasBundle(')).toBeLessThan(container.indexOf('spacesRepository.fetchBundle('));
+    expect(container).toContain('readAsset: this.resolveSpaceAssetSync');
+    expect(home).toContain('pinnedSpacesForKeepAlive');
+    expect(home).toContain('prefetchPinnedSpaceBundles');
     expect(bridgeSource).toContain("method === 'automation.reviewProposal'");
     expect(bridgeSource).toContain("method === 'apps.reviewRequest'");
     expect(bridgeSource).toContain('pendingMutations:');

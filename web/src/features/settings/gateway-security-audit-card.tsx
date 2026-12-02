@@ -1,6 +1,7 @@
 import { AlertCircle, AlertTriangle, Info, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import useSWR, { mutate } from 'swr';
 
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SettingsFormSection, SettingsFormSectionHeader } from '@/features/settings/settings-form-section';
 import {
@@ -11,9 +12,8 @@ import {
   type GatewaySecurityAuditSeverity,
   type GatewaySecurityAuditStatus,
 } from '@/features/settings/gateway-security-audit-api';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/cn';
 import { messages, type GatewaySettingsMessages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
 
 type Props = {
@@ -46,29 +46,27 @@ export function GatewaySecurityAuditCard({ enabled, refreshToken = 0 }: Props) {
       <SettingsFormSectionHeader
         icon={ShieldCheck}
         title={g.securityAuditTitle}
-        subtitle={g.securityAuditSubtitle}
+        subtitle={g.securityAuditSavedConfigHint}
         trailing={
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             className="px-2.5 py-1.5 text-xs"
             disabled={!enabled || refreshing}
             onClick={refresh}
           >
             {refreshing ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden />
+              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
             ) : (
               <RefreshCw className="size-3.5" aria-hidden />
             )}
-            <span className="ml-1.5">{g.securityAuditRefresh}</span>
+            {g.securityAuditRefresh}
           </Button>
         }
       />
 
-      <p className="mb-4 text-xs text-fg-subtle">{g.securityAuditSavedConfigHint}</p>
-
       {fetchError ? (
-        <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+        <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger-fg" role="alert">
           {g.securityAuditLoadError}: {fetchError}
         </p>
       ) : null}
@@ -87,41 +85,40 @@ export function GatewaySecurityAuditCard({ enabled, refreshToken = 0 }: Props) {
 
 function SecurityAuditBody({ g, audit }: { g: GatewaySettingsMessages; audit: GatewaySecurityAuditResult }) {
   const summary = statusSummary(g, audit.status, audit.findings);
+  const passed = audit.status === 'pass' && audit.findings.length === 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div
         className={cn(
-          'rounded-lg px-3 py-2.5 text-sm',
-          summary.bannerClass,
+          'text-sm',
+          passed ? 'text-success-fg' : cn('rounded-lg px-3.5 py-2.5', summary.bannerClass),
         )}
         role="status"
       >
         <div className="flex items-start gap-2">
           <summary.icon className={cn('mt-0.5 size-4 shrink-0', summary.iconClass)} aria-hidden />
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="font-medium">{summary.title}</p>
-            <p className="mt-0.5 text-xs opacity-90">{audit.message}</p>
+            {!passed && audit.message ? <p className="mt-0.5 text-xs opacity-90">{audit.message}</p> : null}
           </div>
         </div>
       </div>
 
       {audit.findings.length > 0 ? (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-edge-subtle">
           {audit.findings.map((finding) => (
             <FindingRow key={finding.checkId} g={g} finding={finding} />
           ))}
         </ul>
-      ) : audit.status === 'pass' || audit.status === 'skip' ? (
-        <p className="text-xs text-fg-muted">{g.securityAuditNoFindings}</p>
       ) : null}
 
       {audit.hints.length > 0 ? (
-        <div className="space-y-1 rounded-lg bg-surface-panel/50 px-3 py-2.5">
+        <div className="space-y-1">
           <p className="text-xs font-medium text-fg-muted">{g.securityAuditHintsTitle}</p>
           <ul className="space-y-1 text-xs text-fg-subtle">
             {audit.hints.map((hint) => (
-              <li key={hint} className="font-mono">
+              <li key={hint} className="font-mono [overflow-wrap:anywhere]">
                 {hint}
               </li>
             ))}
@@ -136,13 +133,13 @@ function FindingRow({ g, finding }: { g: GatewaySettingsMessages; finding: Gatew
   const meta = severityMeta(finding.severity);
 
   return (
-    <li className="rounded-lg bg-surface-panel/70 px-3 py-2.5 shadow-surface">
+    <li className="py-2.5 first:pt-0 last:pb-0">
       <div className="flex items-start gap-2">
         <meta.icon className={cn('mt-0.5 size-4 shrink-0', meta.iconClass)} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="text-sm font-medium text-fg">{finding.title}</span>
-            <span className="font-mono text-[0.65rem] text-fg-subtle">{finding.checkId}</span>
+            <span className="font-mono text-[0.65rem] text-fg-subtle [overflow-wrap:anywhere]">{finding.checkId}</span>
           </div>
           <p className="mt-1 text-xs text-fg-muted">{finding.detail}</p>
           {finding.remediation ? (
@@ -161,12 +158,12 @@ function severityMeta(severity: GatewaySecurityAuditSeverity) {
     case 'critical':
       return {
         icon: AlertCircle,
-        iconClass: 'text-red-600 dark:text-red-400',
+        iconClass: 'text-danger-fg',
       };
     case 'warn':
       return {
         icon: AlertTriangle,
-        iconClass: 'text-amber-600 dark:text-amber-400',
+        iconClass: 'text-warning-fg',
       };
     default:
       return {
@@ -187,20 +184,18 @@ function statusSummary(
   if (status === 'fail' || criticalCount > 0) {
     return {
       icon: AlertCircle,
-      iconClass: 'text-red-600 dark:text-red-400',
+      iconClass: 'text-danger-fg',
       title: g.securityAuditStatusFail,
-      bannerClass:
-        'bg-red-50 text-red-950 dark:bg-red-950/40 dark:text-red-100',
+      bannerClass: 'bg-danger-soft text-danger-fg',
     };
   }
 
   if (status === 'warn' || warnCount > 0) {
     return {
       icon: AlertTriangle,
-      iconClass: 'text-amber-600 dark:text-amber-400',
+      iconClass: 'text-warning-fg',
       title: g.securityAuditStatusWarn,
-      bannerClass:
-        'bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100',
+      bannerClass: 'bg-warning-soft text-warning-fg',
     };
   }
 
@@ -209,15 +204,14 @@ function statusSummary(
       icon: Info,
       iconClass: 'text-fg-muted',
       title: g.securityAuditStatusSkip,
-      bannerClass: 'bg-surface-base/55 text-fg',
+      bannerClass: 'bg-surface-hover/50 text-fg',
     };
   }
 
   return {
     icon: ShieldCheck,
-    iconClass: 'text-emerald-600 dark:text-emerald-400',
-      title: g.securityAuditStatusPass,
-      bannerClass:
-        'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/40 dark:text-emerald-100',
+    iconClass: 'text-success-fg',
+    title: g.securityAuditStatusPass,
+    bannerClass: 'bg-success-soft text-success-fg',
   };
 }

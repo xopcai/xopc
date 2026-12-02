@@ -3,6 +3,7 @@ import type { ExtensionHookRunner } from '../../extensions/index.js';
 import type { ExtensionRegistry } from '../../extensions/types/index.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { ToolExecutorConfig } from '../tools/executor.js';
+import type { GatewayClarifyRequestFn } from '../tools/clarify-tool.js';
 import { CliToolProvider } from './cliProvider.js';
 import { ComposioToolProvider } from './composio-provider.js';
 import { ExtensionToolProvider } from './extension-provider.js';
@@ -26,6 +27,7 @@ export interface DefaultExternalToolGatewayDeps {
   toolAllowlist?: readonly string[];
   hookRunner?: ExtensionHookRunner;
   toolExecutorConfig?: Partial<ToolExecutorConfig>;
+  requestClarification?: GatewayClarifyRequestFn;
 }
 
 export function createDefaultExternalToolGatewayTools(deps: DefaultExternalToolGatewayDeps) {
@@ -49,6 +51,7 @@ export function createDefaultExternalToolGatewayTools(deps: DefaultExternalToolG
   if (deps.endpointTools) {
     providers.push(new EndpointToolProvider({
       runtime: deps.endpointTools,
+      requestClarification: deps.requestClarification,
       getCurrentContext: () => {
         const conversationId = getConversationId();
         if (!conversationId) return null;

@@ -97,7 +97,6 @@ export function ExtensionIframeHost({
     return () => window.removeEventListener('extension-review-automation-proposal', review);
   }, [extensionId, proposalIdentity]);
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const resolved = useThemeStore((s) => s.resolved);
   const displayName = extensionName?.trim() || extensionId;
   const iframeTitle = title?.trim() || `Extension ${extensionId}`;
   const permsKey = useMemo(
@@ -201,12 +200,6 @@ export function ExtensionIframeHost({
       router.unregisterIframe(extensionId);
     };
   }, [allowed, extensionId, fixedHeight, maxHeight, minHeight, ui.grantedPermissions, ui.manifestDigest, ui.grantRevision, ui.localApp, router, reloadKey]);
-
-  useEffect(() => {
-    if (!allowed) return;
-    const th = buildThemeInfo(resolved);
-    router.sendEvent(extensionId, 'theme.changed', th);
-  }, [allowed, extensionId, resolved, router]);
 
   const style: CSSProperties =
     fixedHeight !== undefined

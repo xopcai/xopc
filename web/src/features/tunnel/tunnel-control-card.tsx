@@ -37,11 +37,11 @@ function statusTone(status: TunnelStatusResponse): 'connected' | 'progress' | 'e
 function toneClasses(tone: ReturnType<typeof statusTone>): string {
   switch (tone) {
     case 'connected':
-      return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400';
+      return 'bg-success-soft text-success-fg';
     case 'progress':
-      return 'bg-amber-500/15 text-amber-700 dark:text-amber-400';
+      return 'bg-warning-soft text-warning-fg';
     case 'error':
-      return 'bg-red-500/15 text-red-700 dark:text-red-400';
+      return 'bg-danger-soft text-danger-fg';
     default:
       return 'bg-surface-hover text-fg-muted';
   }
@@ -136,13 +136,13 @@ export function TunnelControlCard({
       </div>
 
       {statusErr ? (
-        <p className="text-sm text-red-600 dark:text-red-400">
+        <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
           {statusErr instanceof Error ? statusErr.message : String(statusErr)}
         </p>
       ) : null}
 
       {showConsentExpired ? (
-        <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-fg-muted">
+        <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-fg" role="status">
           {t.consentExpiredBanner}
         </p>
       ) : null}
@@ -156,12 +156,12 @@ export function TunnelControlCard({
             <h2 className="text-base font-semibold text-fg">{t.emptyStateTitle}</h2>
             <p className="mt-1 text-sm leading-relaxed text-fg-muted">{t.emptyStateBody}</p>
           </div>
-          <div className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2.5 text-xs text-fg-muted">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2.5 text-xs text-warning-fg">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <p>{t.riskBannerBody}</p>
           </div>
           {startDisabled && startDisabledReason ? (
-            <p className="text-sm text-amber-800 dark:text-amber-200">{startDisabledReason}</p>
+            <p className="text-sm text-warning-fg">{startDisabledReason}</p>
           ) : null}
           <Button
             type="button"

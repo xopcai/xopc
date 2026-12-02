@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { DeviceInteractionCheckpoint } from '@xopcai/gateway-contract';
+import type { DeviceGrantRequestCheckpoint, DeviceInteractionCheckpoint } from '@xopcai/gateway-contract';
 
 import {
   type ClientEndpointMessage,
@@ -19,6 +19,7 @@ import {
 } from '../storage/sqlite/index.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
+import { getEndpointDeviceSettings } from '../storage/sqlite/endpoint-device-settings-repository.js';
 import { findSessionInputByRunId } from '../storage/sqlite/session-input-repository.js';
 import { readSessionInputControl } from '../storage/sqlite/session-input-control-repository.js';
 import { createLogger } from '../utils/logger.js';
@@ -210,6 +211,38 @@ export class EndpointToolRuntime {
       || this.registry.getTool(target.endpointId, checkpoint.toolName)?.provider?.digest !== checkpoint.providerDigest) return false;
     try { this.providers.assertExecutable(target.endpointId, checkpoint.toolName); return true; }
     catch { return false; }
+  }
+
+  issueDeviceGrantForApproval(
+    conversationId: string,
+    request: DeviceGrantRequestCheckpoint,
+  ): { status: 'issued' } | { status: 'needs_foreground'; displayName: string } | { status: 'unavailable' } {
+    const endpoint = this.registry.get(request.targetEndpointId);
+    const tool = endpoint && this.registry.getTool(endpoint.endpointId, request.toolName);
+    if (!endpoint || !tool || endpoint.principalId !== request.targetPrincipalId) {
+      return { status: 'unavailable' };
+    }
+    if (tool.descriptor.requiresForeground && endpoint.availability !== 'foreground') {
+      return {
+        status: 'needs_foreground',
+        displayName: getEndpointDeviceSettings(endpoint.principalId)?.nickname ?? endpoint.displayName,
+      };
+    }
+    try {
+      this.grants.issue(
+        {
+          conversationId,
+          requestorPrincipalId: request.actorPrincipalId,
+          targetEndpointId: request.targetEndpointId,
+          toolName: request.toolName,
+          arguments: request.arguments,
+        },
+        { allowBackground: false, actorOnly: true, ttlMs: 120_000 },
+      );
+      return { status: 'issued' };
+    } catch {
+      return { status: 'unavailable' };
+    }
   }
 
   touch(endpointId: string, connectionId: string): void {

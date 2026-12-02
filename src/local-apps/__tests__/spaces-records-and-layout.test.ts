@@ -125,6 +125,7 @@ describe('Spaces records, layout, and bundle archive', () => {
         { slot: 0, extensionId: 'local-a', mode: 'fixed' },
         { slot: 1, extensionId: 'local-b', mode: 'scheduled' },
       ],
+      mobileTabOrder: ['workbench', 'pinnedSpace:local-a', 'conversations', 'pinnedSpace:local-b'],
       dynamicSlotIndex: 1,
       schedules: {
         'local-b': [
@@ -143,8 +144,28 @@ describe('Spaces records, layout, and bundle archive', () => {
     expect(updated.desktopPins).toEqual(['local-a', 'local-b']);
     expect(updated.mobilePins).toHaveLength(2);
     expect(updated.replacedMobileTabs).toEqual(['library', 'notes']);
+    expect(updated.mobileTabOrder).toEqual(['workbench', 'pinnedSpace:local-a', 'conversations', 'pinnedSpace:local-b']);
     expect(updated.dynamicSlotIndex).toBe(1);
     expect(updated.schedules['local-b']).toHaveLength(1);
+
+    const afterRemove = layoutStore.removeExtension('local-a');
+    expect(afterRemove.mobileTabOrder).toEqual(['workbench', 'conversations', 'pinnedSpace:local-b']);
+
+    // Variable 2..5 bottom tabs: 0 pins with 3 removed native tabs leaves 2 visible tabs (Ada + 1 native)
+    const compact = layoutStore.patchLayout({
+      mobilePins: [],
+      replacedMobileTabs: ['library', 'notes', 'workbench'],
+      mobileTabOrder: ['conversations'],
+    });
+    expect(compact.replacedMobileTabs).toEqual(['library', 'notes', 'workbench']);
+    expect(compact.mobileTabOrder).toEqual(['conversations']);
+
+    // Clamping to min 2 visible tabs: 4 replaced native tabs with 0 pins clamps to 3
+    const clamped = layoutStore.patchLayout({
+      mobilePins: [],
+      replacedMobileTabs: ['library', 'notes', 'workbench', 'conversations'],
+    });
+    expect(clamped.replacedMobileTabs).toEqual(['library', 'notes', 'workbench']);
   });
 
   it('builds a verified bundle manifest with SHA-256 hashes and deterministic ETag', () => {

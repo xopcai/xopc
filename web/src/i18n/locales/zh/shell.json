@@ -26,7 +26,9 @@
     "settingsOverview": "概览",
     "settingsModels": "模型",
     "settingsSearch": "网络搜索",
-    "settingsGateway": "网关",
+    "settingsGateway": "网关服务",
+    "settingsMcpServer": "外部 AI 接入",
+    "settingsUpdates": "软件更新",
     "settingsRuntimes": "运行环境",
     "settingsDevices": "设备",
     "settingsTunnel": "远程访问",
@@ -354,7 +356,9 @@
       "imageModelsSubtitle": "图片理解与生成设置",
       "voiceSubtitle": "语音设置",
       "searchSubtitle": "网络搜索设置",
-      "gatewaySubtitle": "网关设置",
+      "gatewaySubtitle": "管理网关连接、联网代理与访问安全",
+      "mcpServerSubtitle": "通过 MCP 将 xopc 能力开放给外部 AI 产品",
+      "updatesSubtitle": "检查版本更新并配置更新通道与自动更新",
       "agentDefaultsSubtitle": "管理共享的模型、工具和技能"
     },
     "quickSettings": {

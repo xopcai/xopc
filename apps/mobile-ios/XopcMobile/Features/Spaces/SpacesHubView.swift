@@ -9,12 +9,20 @@ struct SpacesHubView: View {
     let configuration: GatewayConfiguration
     let spaces: [SpaceSummary]
     let layout: SpacesLayout
+    let buildTracker: SpaceBuildTracker
     let onRefresh: () async -> Void
     let onOpenSpace: (SpaceSummary) -> Void
+    let onOpenSpaceByExtensionID: (String) -> Void
     let onCreateViaChat: (String) -> Void
     let onApplyLayout: (SpacesLayout) async throws -> Void
     let onOpenTabEditor: (BottomTabEditorRequest) -> Void
 
+    @State private var creatorMode: SpaceCreatorInitialMode?
+    @State private var inlineVoiceRecorder = VoiceRecorder()
+    @State private var holdingInlineVoice = false
+    @State private var cancellingInlineVoice = false
+    @State private var transcribingInlineVoice = false
+    @State private var inlineVoiceTask: Task<Void, Never>?
     @State private var errorMessage: String?
     @State private var storeApps: [StoreAppItem] = []
     @State private var selectedCategory = "all"
@@ -49,11 +57,12 @@ struct SpacesHubView: View {
     private var availableCategories: [String] {
         var result = ["all"]
         for item in storeApps {
-            if let cat = item.category?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !cat.isEmpty,
-               !result.contains(cat)
-            {
-                result.append(cat)
+            let categories = [item.category].compactMap { $0 } + (item.categories ?? [])
+            for raw in categories {
+                let category = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !category.isEmpty && !result.contains(category) {
+                    result.append(category)
+                }
             }
         }
         return result
@@ -61,7 +70,7 @@ struct SpacesHubView: View {
 
     private var filteredStoreApps: [StoreAppItem] {
         guard selectedCategory != "all" else { return storeApps }
-        return storeApps.filter { $0.category == selectedCategory }
+        return storeApps.filter { $0.category == selectedCategory || $0.categories?.contains(selectedCategory) == true }
     }
 
     private var featuredStoreApps: [StoreAppItem] {
@@ -93,6 +102,10 @@ struct SpacesHubView: View {
                     }
 
                     creatorStudioCard
+
+                    if !buildTracker.activeCreationJobs.isEmpty {
+                        activeBuildsSection
+                    }
 
                     if !spaces.isEmpty {
                         mySpacesSection
@@ -148,17 +161,39 @@ struct SpacesHubView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    onCreateViaChat(createAppChatPrompt)
+                    creatorMode = .freeCompose()
                 } label: {
                     Image(systemName: "plus")
                 }
                 .accessibilityLabel("新建应用")
             }
         }
-        .task { await loadStoreApps() }
+        .sheet(item: $creatorMode) { mode in
+            SpaceCreatorSheet(
+                configuration: configuration,
+                buildTracker: buildTracker,
+                initialMode: mode,
+                onRefreshSpaces: onRefresh,
+                onOpenApp: { extID in
+                    onOpenSpaceByExtensionID(extID)
+                },
+                onDismiss: {
+                    creatorMode = nil
+                }
+            )
+        }
+        .onDisappear {
+            inlineVoiceTask?.cancel()
+            inlineVoiceRecorder.cancel()
+        }
+        .task {
+            await loadStoreApps()
+            await buildTracker.refresh(using: configuration)
+        }
         .refreshable {
             await onRefresh()
             await loadStoreApps()
+            await buildTracker.refresh(using: configuration)
         }
         .confirmationDialog(
             pendingRemoveSpace.map { $0.status == "installed" ? "卸载「\($0.name)」" : "删除「\($0.name)」" } ?? "",
@@ -214,13 +249,13 @@ private extension SpacesHubView {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(mobileTheme.action)
                     .frame(width: 38, height: 38)
-                    .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
+                    .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("用对话打造专属应用")
+                    Text("做个自己的小应用")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(mobileTheme.foreground)
-                    Text("描述想要的看板或小工具，Ada 自动设计并生成")
+                    Text("说一句话、拍张图，或挑个配方 2 秒生成")
                         .font(.caption)
                         .foregroundStyle(mobileTheme.secondary)
                         .lineLimit(1)
@@ -228,39 +263,77 @@ private extension SpacesHubView {
                 Spacer()
             }
 
-            Button {
-                onCreateViaChat(createAppChatPrompt)
-            } label: {
-                HStack(spacing: 10) {
-                    Text("说说你想做什么应用…")
+            HStack(spacing: 8) {
+                Button {
+                    creatorMode = .freeCompose()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.action)
+                        Text(
+                            transcribingInlineVoice
+                                ? "正在识别语音…"
+                                : (holdingInlineVoice
+                                    ? (cancellingInlineVoice ? "松开取消录音" : String(format: "正在聆听 %.0fs · 松开制作", inlineVoiceRecorder.duration))
+                                    : "想做什么应用？点此输入…")
+                        )
                         .font(.footnote)
-                        .foregroundStyle(mobileTheme.tertiary)
+                        .foregroundStyle(holdingInlineVoice ? mobileTheme.foreground : mobileTheme.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "arrow.up")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(mobileTheme.onAction)
-                        .frame(width: 28, height: 28)
-                        .background(mobileTheme.action, in: Circle())
+                        .lineLimit(1)
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 6)
+                    .frame(height: MobileDesignTokens.buttonHeightLg)
                 }
-                .padding(.leading, 14)
-                .padding(.trailing, 7)
-                .frame(height: 42)
-                .background(mobileTheme.input, in: RoundedRectangle(cornerRadius: 14))
+                .buttonStyle(.plain)
+
+                Image(systemName: holdingInlineVoice ? "waveform" : "mic.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(cancellingInlineVoice ? mobileTheme.danger : mobileTheme.onAction)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        cancellingInlineVoice ? mobileTheme.dangerSoft : mobileTheme.action,
+                        in: Circle()
+                    )
+                    .padding(.trailing, 6)
+                    .contentShape(Circle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                if !holdingInlineVoice {
+                                    startInlineVoiceCapture()
+                                }
+                                cancellingInlineVoice = value.translation.height < -60
+                            }
+                            .onEnded { value in
+                                finishInlineVoiceCapture(cancelled: value.translation.height < -60)
+                            }
+                    )
+                    .accessibilityLabel("按住说话创建应用")
             }
-            .buttonStyle(.plain)
+            .background(
+                holdingInlineVoice ? mobileTheme.accentSoft : mobileTheme.input,
+                in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusComposer), style: .continuous)
+            )
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(inspirationChips, id: \.0) { label, prompt in
+                    ForEach(SpaceCreatorRecipePreset.defaults) { preset in
                         Button {
-                            onCreateViaChat(prompt)
+                            creatorMode = .recipe(preset)
                         } label: {
-                            Text(label)
-                                .font(.caption)
-                                .foregroundStyle(mobileTheme.secondary)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(mobileTheme.grouped, in: Capsule())
+                            HStack(spacing: 5) {
+                                Text(preset.icon)
+                                    .font(.caption)
+                                Text(preset.label)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(mobileTheme.foreground)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(mobileTheme.grouped, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -268,8 +341,107 @@ private extension SpacesHubView {
             }
         }
         .padding(16)
-        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(mobileTheme.border, lineWidth: 0.5))
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusLg), style: .continuous))
+    }
+
+    var activeBuildsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(buildTracker.activeCreationJobs) { job in
+                Button {
+                    creatorMode = .resumeJob(job)
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(mobileTheme.accentSoft)
+                                .frame(width: 40, height: 40)
+                            if job.stage == .permissionRequired || job.stage == .blueprintRequired {
+                                Text(job.previewMeta.icon ?? "✨")
+                                    .font(.body)
+                            } else {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(mobileTheme.action)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(job.previewMeta.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(mobileTheme.foreground)
+                                    .lineLimit(1)
+                                Text(
+                                    job.stage == .permissionRequired
+                                        ? "待确认权限"
+                                        : (job.stage == .blueprintRequired ? "待确认方案" : "制作中 \(Int(job.progress * 100))%")
+                                )
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(mobileTheme.action)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(mobileTheme.accentSoft, in: Capsule())
+                            }
+                            Text(job.label)
+                                .font(.caption)
+                                .foregroundStyle(mobileTheme.secondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(mobileTheme.tertiary)
+                    }
+                    .padding(14)
+                    .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    func startInlineVoiceCapture() {
+        guard !holdingInlineVoice, !transcribingInlineVoice else { return }
+        holdingInlineVoice = true
+        cancellingInlineVoice = false
+        errorMessage = nil
+        dragStartFeedback += 1
+        inlineVoiceTask?.cancel()
+        inlineVoiceTask = Task {
+            await inlineVoiceRecorder.start()
+            if holdingInlineVoice, let err = inlineVoiceRecorder.errorMessage {
+                errorMessage = err
+            }
+        }
+    }
+
+    func finishInlineVoiceCapture(cancelled: Bool) {
+        guard holdingInlineVoice else { return }
+        holdingInlineVoice = false
+        cancellingInlineVoice = false
+        inlineVoiceTask?.cancel()
+        guard !cancelled, inlineVoiceRecorder.isRecording else {
+            inlineVoiceRecorder.cancel()
+            return
+        }
+        let audio = inlineVoiceRecorder.finishRecording()
+        inlineVoiceRecorder.cancel()
+        guard let audio, audio.duration >= 0.35 else { return }
+        transcribingInlineVoice = true
+        inlineVoiceTask = Task {
+            defer { transcribingInlineVoice = false }
+            do {
+                let text = try await GatewayClient(configuration: configuration)
+                    .transcribeVoice(audio, language: locale.language.languageCode?.identifier)
+                let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    creatorMode = .freeCompose(initialIdea: cleaned, autoSubmit: true)
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     var mySpacesSection: some View {
@@ -326,10 +498,27 @@ private extension SpacesHubView {
         let isBeingDragged = draggedSpace?.extensionId == space.extensionId
         let status = statusPresentation(for: space, isPinned: isPinned)
 
+        let isRecentlyReady = buildTracker.recentlyReadyAppIDs.contains(space.id)
+
         let cardBody = VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
-                appIconView(iconUrl: resolveIconUrl(for: space), title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
+                if let emoji = space.icon, !emoji.isEmpty {
+                    Text(emoji)
+                        .font(.title3)
+                        .frame(width: 42, height: 42)
+                        .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    appIconView(iconUrl: resolveIconUrl(for: space), title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
+                }
                 Spacer()
+                if isRecentlyReady {
+                    Text("新做好")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(mobileTheme.success)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(mobileTheme.successSoft, in: Capsule())
+                }
                 spaceCardMenu(for: space, isPinned: isPinned, canDragToPin: canDragToPin)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -356,7 +545,12 @@ private extension SpacesHubView {
         .contentShape(.rect)
         .onTapGesture {
             guard draggedSpace == nil else { return }
-            onOpenSpace(space)
+            buildTracker.clearRecentlyReady(appID: space.id)
+            if let activeJob = buildTracker.activeJob(forAppID: space.id), space.installationState != "installed" {
+                creatorMode = .resumeJob(activeJob)
+            } else {
+                onOpenSpace(space)
+            }
         }
 
         if canDragToPin {
@@ -520,7 +714,7 @@ private extension SpacesHubView {
                     .foregroundStyle(mobileTheme.tertiary)
             }
 
-            if availableCategories.count > 2 {
+            if availableCategories.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(availableCategories, id: \.self) { cat in
@@ -585,6 +779,13 @@ private extension SpacesHubView {
                            let space = spaces.first(where: { $0.id == installedId })
                         {
                             onOpenSpace(space)
+                        }
+                    }
+                    .contextMenu {
+                        Button {
+                            creatorMode = .remix(item)
+                        } label: {
+                            Label("按我习惯改版 (Remix)", systemImage: "wand.and.stars")
                         }
                     }
 
@@ -687,14 +888,24 @@ private extension SpacesHubView {
     func categoryLabel(_ category: String) -> String {
         switch category.lowercased() {
         case "all": "全部"
-        case "daily": "日常"
-        case "productivity", "efficiency": "效率"
-        case "finance": "财务"
-        case "life", "lifestyle": "生活"
-        case "health": "健康"
-        case "reading": "阅读"
-        case "travel": "旅行"
-        case "tools", "utility": "工具"
+        case "efficiency": "效率与创作"
+        case "lifestyle": "日常生活"
+        case "reading": "阅读与学习"
+        case "tools": "实用工具"
+        case "daily": "每日安排"
+        case "life": "日常生活"
+        case "home": "家庭事务"
+        case "food": "饮食与备餐"
+        case "shopping": "采购与购物"
+        case "health": "健康与运动"
+        case "finance": "财务与账单"
+        case "travel": "旅行与出行"
+        case "learning": "阅读与学习"
+        case "leisure": "兴趣与休闲"
+        case "relationships": "亲友与社交"
+        case "productivity": "效率与创作"
+        case "business": "商务与交付"
+        case "utility": "实用工具"
         default: category
         }
     }

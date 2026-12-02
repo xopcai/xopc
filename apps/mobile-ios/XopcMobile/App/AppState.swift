@@ -13,6 +13,7 @@ final class AppState {
     var spaces: [SpaceSummary] = []
     var spacesLayout: SpacesLayout = .empty
     var spacesAttentionIDs: Set<String> = []
+    let spaceBuildTracker = SpaceBuildTracker()
 
     var externalIntake: ExternalIntakeBatch?
     private(set) var externalIntakeRevision = 0
@@ -331,6 +332,36 @@ extension AppState {
         saveCachedSpaces()
         if !visibleBottomTabs.contains(selectedTab) {
             selectedTab = .ada
+        }
+        prefetchPinnedSpaceBundles(using: config)
+        await spaceBuildTracker.refresh(using: config)
+    }
+
+    private func prefetchPinnedSpaceBundles(using config: GatewayConfiguration) {
+        let scope = ComposerDraftStore.accountScope(config)
+        let pinnedExtensionIDs = Set(pinnedSpaceTabs.compactMap { tab -> String? in
+            if case let .pinnedSpace(extID) = tab { return extID }
+            return nil
+        })
+        let targets = spaces.filter {
+            pinnedExtensionIDs.contains($0.extensionId) && $0.activeReleaseId != nil
+        }
+        guard !targets.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            let client = GatewayClient(configuration: config)
+            for space in targets {
+                guard let releaseID = space.activeReleaseId else { continue }
+                if await SpaceBundleCache.shared.hasBundle(
+                    scope: scope,
+                    extensionID: space.extensionId,
+                    releaseID: releaseID
+                ) {
+                    continue
+                }
+                if let manifest = try? await client.fetchSpaceBundle(appID: space.id, releaseID: releaseID) {
+                    try? await SpaceBundleCache.shared.store(bundle: manifest, scope: scope)
+                }
+            }
         }
     }
 
