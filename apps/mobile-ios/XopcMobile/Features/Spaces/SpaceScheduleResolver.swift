@@ -78,30 +78,13 @@ enum SpaceScheduleResolver {
         let allowedCoreTabs = MobileTab.coreTabs.filter { $0 != .ada && !replacedSet.contains($0) }
         let defaultNonAda = allowedCoreTabs + resolvedPinIDs.map { MobileTab.pinnedSpace($0) }
 
-        var orderedNonAda: [MobileTab] = []
-        if !layout.mobileTabOrder.isEmpty {
-            for token in layout.mobileTabOrder where orderedNonAda.count < 4 {
-                let resolvedTab: MobileTab?
-                if token.hasPrefix("pinnedSpace:") {
-                    let rawID = String(token.dropFirst("pinnedSpace:".count))
-                    let mappedID = pinOriginMap[rawID] ?? rawID
-                    resolvedTab = resolvedPinIDs.contains(mappedID) ? .pinnedSpace(mappedID) : nil
-                } else if let native = ReplaceableMobileTab(rawValue: token), allowedCoreTabs.contains(native.mobileTab) {
-                    resolvedTab = native.mobileTab
-                } else {
-                    resolvedTab = nil
-                }
-                if let resolvedTab, !orderedNonAda.contains(resolvedTab) {
-                    orderedNonAda.append(resolvedTab)
-                }
-            }
-        }
-        for fallbackTab in defaultNonAda where orderedNonAda.count < 4 {
-            if !orderedNonAda.contains(fallbackTab) {
-                orderedNonAda.append(fallbackTab)
-            }
-        }
-
+        let orderedNonAda = orderedTabs(
+            tokens: layout.mobileTabOrder,
+            allowedCoreTabs: allowedCoreTabs,
+            resolvedPinIDs: resolvedPinIDs,
+            pinOriginMap: pinOriginMap,
+            defaultNonAda: defaultNonAda
+        )
         var visible: [MobileTab] = [.ada]
         visible.append(contentsOf: orderedNonAda.prefix(4))
 
@@ -110,6 +93,37 @@ enum SpaceScheduleResolver {
             relocatedCoreTabs: replaced,
             activeScheduledSpaceIDs: scheduledSet
         )
+    }
+
+    private static func orderedTabs(
+        tokens: [String],
+        allowedCoreTabs: [MobileTab],
+        resolvedPinIDs: [String],
+        pinOriginMap: [String: String],
+        defaultNonAda: [MobileTab]
+    ) -> [MobileTab] {
+        var orderedNonAda: [MobileTab] = []
+        for token in tokens where orderedNonAda.count < 4 {
+            let resolvedTab: MobileTab?
+            if token.hasPrefix("pinnedSpace:") {
+                let rawID = String(token.dropFirst("pinnedSpace:".count))
+                let mappedID = pinOriginMap[rawID] ?? rawID
+                resolvedTab = resolvedPinIDs.contains(mappedID) ? .pinnedSpace(mappedID) : nil
+            } else if let native = ReplaceableMobileTab(rawValue: token), allowedCoreTabs.contains(native.mobileTab) {
+                resolvedTab = native.mobileTab
+            } else {
+                resolvedTab = nil
+            }
+            if let resolvedTab, !orderedNonAda.contains(resolvedTab) {
+                orderedNonAda.append(resolvedTab)
+            }
+        }
+        for fallbackTab in defaultNonAda where orderedNonAda.count < 4 {
+            if !orderedNonAda.contains(fallbackTab) {
+                orderedNonAda.append(fallbackTab)
+            }
+        }
+        return orderedNonAda
     }
 
     private static func resolvePinnedSpaceIDs(
