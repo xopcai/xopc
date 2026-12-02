@@ -7,7 +7,7 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { XopcSessionsViewModel } from '../viewmodel/sessionsViewModel';
 import { XopcChatAgent, XopcSessionItem, XopcSessionGroup, XopcSidebarTaskChild, XopcSidebarTaskGroup } from '../model/chat';
 import { agentDisplayDescription, agentDisplayName, agentExternalRuntimeBadge } from '../common/agentPresentation';
-import { groupChatSessions, secondarySessionAgentName, sessionAge } from '../common/sessionGroups';
+import { formatSessionTimestamp, groupChatSessions, secondarySessionAgentName } from '../common/sessionGroups';
 import {
   XOPC_PAGE_HEADER_HEIGHT_VP,
   XopcBatchActionBar,
@@ -39,6 +39,8 @@ interface XopcHistoryGroup { id: string; name: ResourceStr; agent?: XopcChatAgen
 interface XopcSessionDisplayRow {
   key: string;
   label: string;
+  groupId?: string;
+  firstSection?: boolean;
   session?: XopcSessionItem;
   agent?: XopcChatAgent;
   agentAppearance?: string;
@@ -94,119 +96,190 @@ struct XopcSessionManagerRow {
   @Event onToggle: (id: string) => void = (_id: string): void => {};
   @Event onOpenTask: (id: string) => void = (_id: string): void => {};
 
-  private time(): ResourceStr {
-    const stamp = Date.parse(this.entry.session?.updatedAt ?? '');
-    if (!Number.isFinite(stamp)) return '';
-    const age = sessionAge(this.entry.session?.updatedAt ?? '');
-    switch (age.unit) {
-      case 'now': return $r('app.string.sessions_now');
-      case 'minute': return $r('app.string.sessions_minutes_ago', age.count);
-      case 'hour': return $r('app.string.sessions_hours_ago', age.count);
-      case 'day': return $r('app.string.sessions_days_ago', age.count);
-      case 'week': return $r('app.string.sessions_weeks_ago', age.count);
-    }
-    return new Date(stamp).toLocaleDateString(appSettings.effectiveLanguage() === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric' });
+  private time(): string {
+    return formatSessionTimestamp(
+      this.entry.session?.updatedAt ?? '',
+      appSettings.effectiveLanguage(),
+      this.entry.groupId ?? '',
+    );
   }
+
+  private previewText(): string {
+    return (this.entry.session?.lastMessagePreview ?? '').trim();
+  }
+
+  private isUntitledPlaceholder(): boolean {
+    const raw = (this.entry.session?.displayName || this.entry.session?.name || this.entry.session?.title || '').trim();
+    return !raw || raw === '新对话' || raw === 'New chat' || raw === 'New Chat';
+  }
+
+  private taskCountLabel(): string {
+    const total = this.entry.taskGroup?.total ?? 0;
+    return appSettings.effectiveLanguage() === 'zh' ? total.toString() + ' 任务' : total.toString() + ' tasks';
+  }
+
+  private hasSecondLine(): boolean {
+    const hasTasks = !!(this.entry.taskGroup && this.entry.taskGroup.total > 0 && !this.selecting);
+    return this.hasActiveRun
+      || !!this.previewText()
+      || !!this.entry.secondaryAgentName
+      || this.entry.session?.status === 'archived'
+      || hasTasks
+      || this.unreadCount > 0;
+  }
+
+  private rowCornerRadius(): BorderRadiuses {
+    const radius = this.colors.corner(16);
+    return {
+      topLeft: this.entry.first ? radius : 0,
+      topRight: this.entry.first ? radius : 0,
+      bottomLeft: this.entry.last ? radius : 0,
+      bottomRight: this.entry.last ? radius : 0,
+    };
+  }
+
   build() {
     if (this.entry.task) {
-      Row({ space: 10 }) {
-        SymbolGlyph($r('sys.symbol.circle')).fontSize(10).fontColor([this.colors.accent])
-        Text(this.entry.task.title).fontSize(14).fontColor(this.colors.secondary).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-        Text(xopcTaskStatus(this.entry.task)).fontSize(12).fontColor(this.colors.tertiary)
-      }.width('100%').constraintSize({ minHeight: 52 })
-        .padding({ left: 56, right: 16, top: 8, bottom: 8 })
-        .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12)).margin({ bottom: 6 })
+      Column() {
+        Row({ space: 10 }) {
+          Circle().width(6).height(6).fill(this.colors.accent).margin({ left: 2 })
+          Text(this.entry.task.title).fontSize(13).fontColor(this.colors.secondary).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+          Text(xopcTaskStatus(this.entry.task)).fontSize(12).fontColor(this.colors.tertiary).maxLines(1)
+        }.width('100%').constraintSize({ minHeight: 44 })
+          .padding({ left: 28, right: 16, top: 8, bottom: 8 })
+          .alignItems(VerticalAlign.Center)
+        if (!this.entry.last) {
+          Divider().strokeWidth(0.5).color(this.colors.border).opacity(0.6).margin({ left: 28, right: 16 })
+        }
+      }.width('100%')
+        .backgroundColor(this.colors.grouped)
+        .borderRadius(this.rowCornerRadius())
+        .clip(true)
+        .clickEffect(xopcClickEffect())
         .id('sessions-task-' + this.entry.task.taskId)
         .enabled(!this.locked)
         .onClick((): void => {
           if (this.entry.task) this.onOpenTask(this.entry.task.taskId);
         })
     } else if (this.entry.session) {
-      Row({ space: 12 }) {
-        if (this.entry.taskGroup && this.entry.taskGroup.total > 0 && !this.selecting) {
-          Button() {
-            SymbolGlyph(this.entry.expanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-              .fontSize(16).fontColor([this.colors.secondary])
-          }.width(32).height(40).padding(0).backgroundColor(Color.Transparent)
-            .accessibilityText(this.entry.expanded ? $r('app.string.sessions_collapse_tasks') : $r('app.string.sessions_expand_tasks'))
-            .onClick((): void => { if (this.entry.session) this.onToggle(this.entry.session.key); })
-        }
-        if (this.selecting) {
-          SymbolGlyph(this.selected ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.circle'))
-            .fontSize(24).fontColor([this.selected ? this.colors.accent : this.colors.tertiary])
-        }
-        XopcPersonalAgentAvatar({
-          extent: 36,
-          activePage: false,
-          agentId: this.entry.session.agentId || 'main',
-          appearance: this.entry.agentAppearance || 'configured',
-          avatarReference: this.entry.agent?.avatar ?? '',
-          fallbackLabel: this.entry.agentLabel || this.entry.session.agentId || 'main',
-          resolveUnconfigured: false,
-          compact: true,
-        })
-        Column({ space: 3 }) {
-          Row({ space: 6 }) {
-            if (this.entry.session.status === 'pinned') {
-              SymbolGlyph($r('sys.symbol.pin')).fontSize(13).fontColor([this.colors.accent])
+      Column() {
+        Row({ space: 10 }) {
+          if (this.selecting) {
+            SymbolGlyph(this.selected ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.circle'))
+              .fontSize(22).fontColor([this.selected ? this.colors.accent : this.colors.tertiary])
+          }
+          if (this.entry.secondaryAgentName) {
+            XopcPersonalAgentAvatar({
+              extent: 28,
+              activePage: false,
+              agentId: this.entry.session.agentId || 'main',
+              appearance: this.entry.agentAppearance || 'configured',
+              avatarReference: this.entry.agent?.avatar ?? '',
+              fallbackLabel: this.entry.agentLabel || this.entry.session.agentId || 'main',
+              resolveUnconfigured: false,
+              compact: true,
+            })
+          }
+          Column({ space: 4 }) {
+            Row({ space: 8 }) {
+              Row({ space: 5 }) {
+                if (this.entry.session.status === 'pinned') {
+                  SymbolGlyph($r('sys.symbol.pin')).fontSize(12).fontColor([this.colors.accent])
+                }
+                Text(this.entry.session.displayName || this.entry.session.name || this.entry.session.title || $r('app.string.untitled'))
+                  .fontSize(15.5)
+                  .fontWeight(this.unreadCount > 0 ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.colors.light && (this.selected || this.current) ? this.colors.accent
+                    : (this.entry.session.status === 'archived' || this.isUntitledPlaceholder()) ? this.colors.secondary
+                    : this.colors.foreground)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              }.layoutWeight(1).alignItems(VerticalAlign.Center)
+              Text(this.time())
+                .fontSize(12)
+                .fontColor(this.unreadCount > 0 ? this.colors.accent : this.colors.tertiary)
+                .fontFeature('"tnum" 1')
+                .maxLines(1)
+            }.width('100%').alignItems(VerticalAlign.Center)
+
+            if (this.hasSecondLine()) {
+              Row({ space: 8 }) {
+                if (this.hasActiveRun) {
+                  Row({ space: 5 }) {
+                    Circle().width(6).height(6).fill(this.colors.accent)
+                    Text($r('app.string.sessions_replying'))
+                      .fontSize(13).fontColor(this.colors.accent).maxLines(1)
+                  }.layoutWeight(1).alignItems(VerticalAlign.Center)
+                } else {
+                  Row({ space: 5 }) {
+                    if (this.entry.secondaryAgentName) {
+                      Text(this.entry.secondaryAgentName)
+                        .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .constraintSize({ maxWidth: 112 }).flexShrink(0)
+                    }
+                    if (this.entry.secondaryAgentName && (this.previewText() || this.entry.session.status === 'archived')) {
+                      Text('·').fontSize(12).fontColor(this.colors.tertiary).flexShrink(0)
+                    }
+                    if (this.previewText()) {
+                      Text(this.previewText())
+                        .fontSize(13).fontColor(this.colors.secondary)
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                    } else if (this.entry.session.status === 'archived') {
+                      Text($r('app.string.sessions_archived'))
+                        .fontSize(12).fontColor(this.colors.tertiary).maxLines(1).flexShrink(0)
+                    }
+                  }.layoutWeight(1).alignItems(VerticalAlign.Center)
+                }
+
+                if (this.entry.taskGroup && this.entry.taskGroup.total > 0 && !this.selecting) {
+                  Button({ type: ButtonType.Normal }) {
+                    Row({ space: 3 }) {
+                      Text(this.taskCountLabel())
+                        .fontSize(11).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary).maxLines(1)
+                      SymbolGlyph(this.entry.expanded ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+                        .fontSize(10).fontColor([this.colors.tertiary])
+                    }.alignItems(VerticalAlign.Center)
+                  }.height(22).padding({ left: 8, right: 6 }).borderRadius(11)
+                    .backgroundColor(this.colors.grouped)
+                    .accessibilityText(this.entry.expanded ? $r('app.string.sessions_collapse_tasks') : $r('app.string.sessions_expand_tasks'))
+                    .onClick((): void => { if (this.entry.session) this.onToggle(this.entry.session.key); })
+                }
+
+                if (this.unreadCount > 0) {
+                  Text(this.unreadCount > 99 ? '99+' : this.unreadCount.toString())
+                    .fontSize(10).fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors.onAccent)
+                    .backgroundColor(this.colors.accent)
+                    .padding({ left: 6, right: 6 })
+                    .constraintSize({ minWidth: 18, minHeight: 18 })
+                    .borderRadius(9)
+                    .textAlign(TextAlign.Center)
+                    .maxLines(1)
+                    .id('sessions-unread-' + this.entry.session.key)
+                }
+              }.width('100%').alignItems(VerticalAlign.Center)
             }
-            Text(this.entry.session.displayName || this.entry.session.name || this.entry.session.title || $r('app.string.untitled'))
-              .fontSize(16).fontWeight(this.unreadCount > 0 ? FontWeight.Bold : FontWeight.Medium)
-              .fontColor(this.colors.light && (this.selected || this.current) ? this.colors.accent
-                : this.entry.session.status === 'archived' ? this.colors.secondary : this.colors.foreground)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-          }.width('100%').alignItems(VerticalAlign.Center)
-          if (this.hasActiveRun) {
-            Row({ space: 5 }) {
-              Circle().width(6).height(6).fill(this.colors.accent)
-              Text($r('app.string.sessions_replying'))
-                .fontSize(12).fontColor(this.colors.accent).maxLines(1)
-            }.width('100%').alignItems(VerticalAlign.Center)
-          } else if (this.entry.secondaryAgentName || this.entry.session.status === 'archived') {
-            Row({ space: 4 }) {
-              if (this.entry.secondaryAgentName) {
-                Text(this.entry.secondaryAgentName)
-                  .fontSize(12).fontColor(this.colors.secondary)
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-              }
-              if (this.entry.secondaryAgentName && this.entry.session.status === 'archived') {
-                Text('·').fontSize(12).fontColor(this.colors.tertiary).flexShrink(0)
-              }
-              if (this.entry.session.status === 'archived') {
-                Text($r('app.string.sessions_archived'))
-                  .fontSize(12).fontColor(this.colors.secondary).maxLines(1).flexShrink(0)
-              }
-            }.width('100%').alignItems(VerticalAlign.Center)
-          }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Column({ space: 4 }) {
-          Text(this.time()).fontSize(12)
-            .fontColor(this.unreadCount > 0 ? this.colors.accent : this.colors.tertiary).maxLines(1)
-          if (this.unreadCount > 0) {
-            Text(this.unreadCount > 99 ? '99+' : this.unreadCount.toString())
-              .fontSize(10).fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.onAccent)
-              .backgroundColor(this.colors.accent)
-              .padding({ left: 6, right: 6 })
-              .constraintSize({ minWidth: 18, minHeight: 18 })
-              .borderRadius(9)
-              .textAlign(TextAlign.Center)
-              .maxLines(1)
-              .id('sessions-unread-' + this.entry.session.key)
-          }
-        }.alignItems(HorizontalAlign.End)
-      }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
+          .alignItems(VerticalAlign.Center)
+        if (!this.entry.last) {
+          Divider().strokeWidth(0.5).color(this.colors.border).opacity(0.6).margin({ left: 16, right: 16 })
+        }
+      }.width('100%')
         .backgroundColor(this.selected || this.current ? this.colors.active : this.colors.panel)
-        .borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16)).margin({ bottom: 8 })
+        .borderRadius(this.rowCornerRadius())
+        .clip(true)
+        .clickEffect(xopcClickEffect())
         .id('sessions-row-' + this.entry.session.key).accessibilitySelected(this.selected || this.current).enabled(!this.locked)
         .onClick((): void => { if (this.entry.session) this.onOpen(this.entry.session); }, SEGMENTED_PAGE_TAP_SLOP_VP)
         .gesture(LongPressGesture({ duration: 300, repeat: false }).onAction((): void => {
           if (!this.selecting && this.entry.session) this.onMenu(this.entry.session);
         }))
     } else {
-      Text(sessionGroupLabel(this.entry.label)).fontSize(12).fontColor(this.colors.secondary)
-        .width('100%').padding({ top: 22, bottom: 8, left: 4 })
+      Text(sessionGroupLabel(this.entry.label))
+        .fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.colors.secondary)
+        .width('100%').padding({ top: this.entry.firstSection ? 8 : 20, bottom: 8, left: 4 })
     }
   }
 }
@@ -457,36 +530,49 @@ export struct XopcSessionsView {
     const result: XopcSessionDisplayRow[] = [];
     const agentById: Map<string, XopcChatAgent> = new Map();
     for (const agent of this.agentsCatalog) agentById.set(agent.id, agent);
-    groupChatSessions(this.sessions.items.filter((item: XopcSessionItem): boolean => !this.sessions.hidden.includes(item.key) && item.key !== this.personalAgent?.conversationId))
-      .forEach((group: XopcSessionGroup): void => {
-        result.push({ key: 'section:' + group.id, label: group.label, first: false, last: false });
-        group.items.forEach((item: XopcSessionItem, index: number): void => {
-          const taskGroup = this.sessions.taskGroups[item.key];
-          const expanded = !this.collapsedTaskParents.includes(item.key) && (this.expandedTaskParents.includes(item.key)
-            || (taskGroup?.items.some((task: XopcSidebarTaskChild): boolean => task.activeConversationId === this.currentId) ?? false));
-          const rowAgentId = item.agentId || this.defaultAgentId || 'main';
-          const agent = agentById.get(rowAgentId);
-          const agentLabel = this.agentNameText(agent, rowAgentId);
-          result.push({
-            key: item.key,
-            label: '',
-            session: item,
-            agent,
-            agentAppearance: this.agentAppearance(agent),
-            agentLabel,
-            secondaryAgentName: secondarySessionAgentName(rowAgentId, this.defaultAgentId, agentLabel),
-            taskGroup,
-            expanded,
-            first: index === 0,
-            last: index === group.items.length - 1,
-          });
-          if (expanded && !this.sessions.selecting && !this.sessions.search.trim() && taskGroup) {
-            taskGroup.items.forEach((task: XopcSidebarTaskChild): void => {
-              result.push({ key: 'task:' + task.taskId, label: '', task, first: false, last: false });
-            });
-          }
+    const groups = groupChatSessions(this.sessions.items.filter((item: XopcSessionItem): boolean =>
+      !this.sessions.hidden.includes(item.key) && item.key !== this.personalAgent?.conversationId));
+    groups.forEach((group: XopcSessionGroup, groupIndex: number): void => {
+      result.push({ key: 'section:' + group.id, label: group.label, groupId: group.id, firstSection: groupIndex === 0, first: false, last: false });
+      group.items.forEach((item: XopcSessionItem, index: number): void => {
+        const taskGroup = this.sessions.taskGroups[item.key];
+        const expanded = !this.collapsedTaskParents.includes(item.key) && (this.expandedTaskParents.includes(item.key)
+          || (taskGroup?.items.some((task: XopcSidebarTaskChild): boolean => task.activeConversationId === this.currentId) ?? false));
+        const showExpandedTasks = expanded && !this.sessions.selecting && !this.sessions.search.trim()
+          && !!taskGroup && taskGroup.items.length > 0;
+        const isLastSessionInGroup = index === group.items.length - 1;
+        const rowAgentId = item.agentId || this.defaultAgentId || 'main';
+        const agent = agentById.get(rowAgentId);
+        const agentLabel = this.agentNameText(agent, rowAgentId);
+        result.push({
+          key: item.key,
+          label: '',
+          groupId: group.id,
+          session: item,
+          agent,
+          agentAppearance: this.agentAppearance(agent),
+          agentLabel,
+          secondaryAgentName: secondarySessionAgentName(rowAgentId, this.defaultAgentId, agentLabel),
+          taskGroup,
+          expanded,
+          first: index === 0,
+          last: isLastSessionInGroup && !showExpandedTasks,
         });
+        if (showExpandedTasks && taskGroup) {
+          taskGroup.items.forEach((task: XopcSidebarTaskChild, taskIndex: number): void => {
+            const isLastTask = taskIndex === taskGroup.items.length - 1;
+            result.push({
+              key: 'task:' + task.taskId,
+              label: '',
+              groupId: group.id,
+              task,
+              first: false,
+              last: isLastSessionInGroup && isLastTask,
+            });
+          });
+        }
       });
+    });
     return result;
   }
   private text(resource: Resource): string { return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? ''; }
@@ -680,6 +766,8 @@ export struct XopcSessionsView {
         })
     }.id('sessions-capture-actions').padding(5).margin({ bottom: 12 + this.bottomChromeInset })
       .borderRadius(30).backgroundColor(this.colors.panel)
+      .border({ width: 0.75, color: this.colors.border })
+      .shadow({ radius: 16, color: this.colors.cardShadow, offsetX: 0, offsetY: 6 })
   }
 
   private filteredPickerAgents(): XopcChatAgent[] {

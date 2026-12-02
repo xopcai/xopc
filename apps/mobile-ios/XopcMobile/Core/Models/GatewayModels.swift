@@ -144,6 +144,8 @@ struct ConversationSummary: Codable, Equatable, Identifiable, Sendable {
     var lastSeq: Int? = nil
     // swiftlint:disable:next implicit_optional_initialization
     var hasActiveRun: Bool? = nil
+    // swiftlint:disable:next implicit_optional_initialization
+    var lastMessagePreview: String? = nil
 
     var id: String {
         key

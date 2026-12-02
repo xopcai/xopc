@@ -491,8 +491,10 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       }
 
       if (hasNextCandidate && rowsBeforeAttempt) {
-        const preparation = await sessionStore.prepareModelFallback(conversationId, rowsBeforeAttempt,
-          { resumeTaskContinuation: Boolean(taskContinuation?.message) });
+        const preparation = await sessionStore.prepareModelFallback(conversationId, rowsBeforeAttempt, {
+          resumeTaskContinuation: Boolean(taskContinuation?.message),
+          allowProviderAborted: !supervisor.signal.aborted && lastResult?.terminationReason === 'provider_error',
+        });
         if (preparation === 'unsafe') {
           log.warn(
             { conversationId, runId, modelRef: candidateModelRef, attempt: i + 1 },
