@@ -1,10 +1,12 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.ConversationSummary
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
@@ -60,6 +62,55 @@ object ConversationGroups {
     val normalizedDefault = defaultAgentId?.trim()?.lowercase().orEmpty().ifEmpty { "main" }
     if (normalizedAgent == normalizedDefault || normalizedAgent == "main") return null
     return displayName?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
+  fun formatTimestamp(
+    updatedAt: String,
+    locale: Locale,
+    groupId: String = "",
+    now: Instant = Instant.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
+  ): String {
+    val time = timestamp(updatedAt) ?: return ""
+    val zoned = time.atZone(zone)
+    val nowZoned = now.atZone(zone)
+    val today = nowZoned.toLocalDate()
+    val yesterday = today.minusDays(1)
+    val weekStart = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    val date = zoned.toLocalDate()
+    val isZh = locale.language.equals("zh", ignoreCase = true)
+    val clock = zoned.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+
+    if (!date.isBefore(today)) {
+      val minutes = Duration.between(time, now).toMinutes()
+      if (minutes < 1) return if (isZh) "刚刚" else "Now"
+      if (minutes < 60) return if (isZh) "${minutes}分钟前" else "${minutes}m"
+      return clock
+    }
+    if (date == yesterday) {
+      if (groupId == "yesterday") return clock
+      return if (isZh) "昨天 $clock" else "Yesterday"
+    }
+    if (!date.isBefore(weekStart)) {
+      return if (isZh) {
+        when (date.dayOfWeek) {
+          DayOfWeek.MONDAY -> "周一"
+          DayOfWeek.TUESDAY -> "周二"
+          DayOfWeek.WEDNESDAY -> "周三"
+          DayOfWeek.THURSDAY -> "周四"
+          DayOfWeek.FRIDAY -> "周五"
+          DayOfWeek.SATURDAY -> "周六"
+          DayOfWeek.SUNDAY -> "周日"
+        }
+      } else {
+        date.format(DateTimeFormatter.ofPattern("EEE", Locale.US))
+      }
+    }
+    if (date.year == today.year) {
+      return if (isZh) "${date.monthValue}/${date.dayOfMonth}"
+      else date.format(DateTimeFormatter.ofPattern("MMM d", Locale.US))
+    }
+    return "${date.year}/${date.monthValue}/${date.dayOfMonth}"
   }
 
   private fun timestamp(value: String): Instant? = try {

@@ -335,7 +335,11 @@ async function maybeRecoverInterruptedContext(params: {
   const discardedCalls = new Set(recoverableLength && assistant ? discardedAttempt(assistant).toolCallIds : []);
   const recoveryHistory = params.agent.state.messages.filter(message => !recoverableLength || (message !== assistant
     && !(message.role === 'toolResult' && discardedCalls.has(message.toolCallId))));
-  if (!canResumeAfterModelFailure(recoveryHistory)) {
+  if (!canResumeAfterModelFailure(recoveryHistory, {
+    allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
+    allowAcknowledgedFailedTools: true,
+    allowSupersededAbortedTurns: true,
+  })) {
     log.warn({ conversationId: params.conversationId }, 'Context recovery stopped because a tool outcome is unconfirmed');
     return false;
   }
@@ -443,7 +447,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
   setTraceIdentity({ transcriptId: transcriptRuntime.transcriptId });
   let runner: Awaited<ReturnType<typeof acquireEmbeddedSessionRunner>> | undefined;
   let unsubscribe: (() => void) | undefined;
-  let quarantineRunner = false;
+  let quarantineReason: string | undefined;
   let runLease: ReturnType<typeof acquireEmbeddedRunLease> | undefined;
   let restorePrepareNextTurn: (() => void) | undefined;
   let restorePrepareRequest: (() => void) | undefined;
@@ -489,6 +493,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       runLease.signal, turnDeadline.signal, ...(params.abortSignal ? [params.abortSignal] : []),
     ]);
     if (runAbortSignal.aborted) {
+      quarantineReason ??= 'aborted_turn_quarantine';
       await session.abort();
       return { ok: false, terminationReason: resolveAgentAbortReason(runAbortSignal.reason), errorMessage: 'aborted' };
     }
@@ -863,7 +868,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         || currentToolPolicy.taskExecution !== executionToolPolicy.taskExecution) {
         policyStopped = true;
         policyStopReason = 'Execution identity changed during the run';
-        quarantineRunner = true;
+        quarantineReason = 'execution_identity_changed';
         return { block: true, terminate: true, reason: 'Execution identity changed. Start a new turn with the current tool policy.' };
       }
       const resume = getClarificationResumeInput(conversationId, runId);
@@ -1044,6 +1049,14 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       return undefined;
     };
 
+    const executedToolCallIds = new Set<string>();
+    const retryRecoveryOptions = {
+      maxContinues: 3,
+      allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
+      allowAcknowledgedFailedTools: true,
+      allowSupersededAbortedTurns: true,
+      wasToolExecuted: (toolCallId: string) => executedToolCallIds.has(toolCallId),
+    };
     unsubscribe = subscribeEmbeddedSessionEvents(session, (event) => {
       const delta = event.type === 'message_update' ? event.assistantMessageEvent : undefined;
       if (!firstModelDeltaSeen && currentModelRequestAt !== undefined && firstModelRequestAt !== undefined
@@ -1080,6 +1093,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             ...(runAbortSignal.aborted ? { terminationReason: resolveAgentAbortReason(runAbortSignal.reason) } : {}),
           }, 'Model request ended without completing the response');
         }
+      }
+      if (event.type === 'tool_execution_start' && event.toolCallId) {
+        executedToolCallIds.add(event.toolCallId);
       }
       if (event.type === 'tool_execution_end') {
         if (event.toolName === 'send_message' && !event.isError) sentVisibleMessage = true;
@@ -1128,6 +1144,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     try {
       // Startup awaits may finish after cancellation, before the listener was registered.
       if (runAbortSignal.aborted) {
+        quarantineReason ??= 'aborted_turn_quarantine';
         return { ok: false, terminationReason: resolveAgentAbortReason(runAbortSignal.reason), errorMessage: 'aborted' };
       }
       await runAgentTurnWithTimeout(
@@ -1184,6 +1201,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           } catch (error) {
             runAbortSignal.throwIfAborted();
             await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
+              ...retryRecoveryOptions,
               conversationId, log, signal: runAbortSignal, budget: requestRetryBudget,
               initialError: error, onRetryScheduled,
               retryRequest: async () => {
@@ -1204,6 +1222,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
           const recoverSettledTurn = async () => {
             if (policyStopped || connectionStopped || clarificationStopped || secretStopped || browserStopped || taskWaitStopped) return;
             await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
+              ...retryRecoveryOptions,
               conversationId,
               log,
               signal: runAbortSignal,
@@ -1226,6 +1245,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
               onContextRecovered: () => { useAuthoritativeProjection = true; recoveringModel = true; },
             });
             if (recovered) await maybeRetryTurnAfterTransientLlmFailure(session.agent, {
+              ...retryRecoveryOptions,
               conversationId, log, signal: runAbortSignal,
               budget: requestRetryBudget,
               onRetryScheduled,
@@ -1315,11 +1335,32 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
         ...(runAbortSignal.aborted ? verification.capturedSummary() : await verification.summary()),
       });
 
+      const canFallbackAfterTurnFailure = () => {
+        const trimmed = stripTrailingErrorAssistantMessages(session.agent.state.messages);
+        const failedMessages = session.agent.state.messages.slice(trimmed.length);
+        const hasExecutedFailedCall = failedMessages.some(message => message.role === 'assistant'
+          && Array.isArray(message.content) && message.content.some(block =>
+            block.type === 'toolCall' && (!block.id || executedToolCallIds.has(block.id))));
+        return !hasExecutedFailedCall && canResumeAfterModelFailure(trimmed, {
+          allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
+          allowAcknowledgedFailedTools: true,
+          allowSupersededAbortedTurns: true,
+        });
+      };
+
       if (runAbortSignal.aborted) {
+        quarantineReason ??= 'aborted_turn_quarantine';
         return { ok: false, retryable: false, terminationReason: resolveAgentAbortReason(runAbortSignal.reason), errorMessage: 'aborted' };
       }
       if (isAssistantTurnAborted(session.agent)) {
-        return { ok: false, retryable: false, terminationReason: 'provider_error', errorMessage: `Model request was interrupted while the agent run was still active; automatic recovery could not complete. ${getAssistantTurnErrorMessage(session.agent) ?? 'Provider returned an aborted stream.'}`, lastAssistantText: lastAssistantPlainText(session) };
+        quarantineReason ??= 'aborted_turn_quarantine';
+        return {
+          ok: false,
+          retryable: canFallbackAfterTurnFailure(),
+          terminationReason: 'provider_error',
+          errorMessage: `Model request was interrupted while the agent run was still active; automatic recovery could not complete. ${getAssistantTurnErrorMessage(session.agent) ?? 'Provider returned an aborted stream.'}`,
+          lastAssistantText: lastAssistantPlainText(session),
+        };
       }
       if ((policyStopped && !policyCompleted) || lengthRecoveryExhausted || lastAssistantMessage(session.agent.state.messages)?.stopReason === 'length') {
         return { ok: false, retryable: false, errorMessage: policyStopReason ?? 'Assistant response was truncated before completion',
@@ -1329,8 +1370,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       if (isAssistantTurnFailed(session.agent)) {
         return {
           ok: false,
-          retryable: canResumeAfterModelFailure(session.agent.state.messages,
-            { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS }),
+          retryable: canFallbackAfterTurnFailure(),
           terminationReason: 'provider_error',
           errorMessage: classifyLlmFailure(getAssistantTurnErrorMessage(session.agent) ?? '') === 'aborted'
             ? `Model request was interrupted while the agent run was still active; automatic recovery could not complete. ${getAssistantTurnErrorMessage(session.agent)}`
@@ -1381,7 +1421,11 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       onEvent?.({ type: 'error', content: em, runId });
       return { ok: false, retryable: false, errorMessage: em };
     }
-    quarantineRunner = isAgentTurnUnsettledError(err);
+    if (isAgentTurnUnsettledError(err)) {
+      quarantineReason = 'unsettled_after_timeout';
+    } else if (isAgentTurnTimeoutError(err) || params.abortSignal?.aborted || runLease?.signal.aborted) {
+      quarantineReason ??= 'aborted_turn_quarantine';
+    }
     const em = err instanceof Error ? err.message : String(err);
     log.error({ err, conversationId, runId, phase: 'embedded_run_end',
       terminationReason: isAgentTurnTimeoutError(err) ? 'deadline_exceeded'
@@ -1404,8 +1448,8 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       /* ignore */
     }
     runner?.piSm.setActiveTurnId?.(null);
-    if (quarantineRunner) {
-      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, 'unsettled_after_timeout');
+    if (quarantineReason) {
+      evictEmbeddedSessionRunner(transcriptRuntime.runtimeId, quarantineReason);
     }
     runner?.release();
   }

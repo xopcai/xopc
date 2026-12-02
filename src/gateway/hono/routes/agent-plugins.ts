@@ -22,7 +22,7 @@ export function registerAgentPluginRoutes(app: Hono, deps: AuthenticatedRouteDep
   const store = new AgentPluginStore();
   const setup = new PluginSetupService(store);
   const refresh = async () => {
-    evictAllEmbeddedSessionRunners();
+    evictAllEmbeddedSessionRunners('agent_plugins_changed');
     deps.service.marketplace.reloadSkills();
   };
   app.post('/api/extensions/inspect', deps.strictRateLimitMiddleware, async c => {
@@ -120,7 +120,7 @@ export function registerAgentPluginRoutes(app: Hono, deps: AuthenticatedRouteDep
     try {
       cancelPluginCliAuthorizations(c.req.param('id'));
       const body = z.strictObject({ removeData: z.boolean().optional(), removeCredentials: z.boolean().optional() }).parse(await c.req.json());
-      evictAllEmbeddedSessionRunners();
+      evictAllEmbeddedSessionRunners('agent_plugins_changed');
       if (body.removeCredentials) await removePluginCredentials(store, c.req.param('id'));
       store.remove(c.req.param('id'), body.removeData);
       deps.service.marketplace.reloadSkills();

@@ -103,7 +103,7 @@ export function createPluginsPanelHandler(service: GatewayService) {
               || prepared.partial || prepared.missingConfig.length || prepared.authorizations.length
               || prepared.connections.some(row => row.state !== 'connected')) return;
             await setup.act(installed.id, setupOwner, { action: 'complete', expectedRevision: prepared.revision, allowPartial: false }, config, workspace);
-            evictAllEmbeddedSessionRunners();
+            evictAllEmbeddedSessionRunners('agent_plugins_changed');
             service.marketplace.reloadSkills();
           }).catch(() => { log.warn({ pluginId: installed.id }, 'Could not finish activating the reviewed plugin'); })
           .finally(() => { activating.delete(installed.id); });
@@ -187,7 +187,7 @@ export function createPluginsPanelHandler(service: GatewayService) {
         if (job.resources !== 'ready' && job.state !== 'running') setup.startPrepare(id, setupOwner, job.revision, config, roots);
       } else if (command.action === 'disable') {
         store.setEnabled(id, false);
-        evictAllEmbeddedSessionRunners();
+        evictAllEmbeddedSessionRunners('agent_plugins_changed');
         service.marketplace.reloadSkills();
       } else if (command.action === 'revoke' && store.get(id)) {
         if (job && command.revision !== job.revision) throw new McpDraftError(409, 'Setup changed. Refresh the panel and retry.');
@@ -196,7 +196,7 @@ export function createPluginsPanelHandler(service: GatewayService) {
           await setup.act(id, setupOwner, { action: 'cancel', expectedRevision: job.revision }, config, roots);
         }
         await removePluginCredentials(store, id);
-        evictAllEmbeddedSessionRunners();
+        evictAllEmbeddedSessionRunners('agent_plugins_changed');
         service.marketplace.reloadSkills();
       } else if (job) {
         const [action, target] = command.action.split(':');
@@ -207,7 +207,7 @@ export function createPluginsPanelHandler(service: GatewayService) {
         if (action === 'complete') {
           if (job.state === 'completed' && !job.partial && !store.pending(id)) store.setEnabled(id, true);
           else await setup.act(id, setupOwner, { action, expectedRevision: job.revision, allowPartial: false }, config, roots);
-          evictAllEmbeddedSessionRunners();
+          evictAllEmbeddedSessionRunners('agent_plugins_changed');
           service.marketplace.reloadSkills();
         }
         const chosen = methods.find(item => item.key === target);

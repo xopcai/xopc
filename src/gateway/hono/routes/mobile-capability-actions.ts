@@ -198,7 +198,7 @@ export function registerMobileCapabilityActions(app: Hono, deps: AuthenticatedRo
       pluginSetup.startPrepare(id, owner, body.expectedRevision, config, getWorkspacePath(config) || process.cwd(), body.idempotencyKey);
     } else {
       await pluginSetup.act(id, owner, body, config, getWorkspacePath(config) || process.cwd());
-      evictAllEmbeddedSessionRunners();
+      evictAllEmbeddedSessionRunners('agent_plugins_changed');
       service.marketplace.reloadSkills();
     }
     return pluginSummary(id);

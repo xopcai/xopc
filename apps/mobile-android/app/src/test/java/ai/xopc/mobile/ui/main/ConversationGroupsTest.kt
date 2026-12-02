@@ -3,6 +3,7 @@ package ai.xopc.mobile.ui.main
 import ai.xopc.mobile.gateway.ConversationSummary
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -60,6 +61,26 @@ class ConversationGroupsTest {
     assertEquals("架构专家", ConversationGroups.secondaryAgentName("architect", "main", "架构专家"))
     assertEquals(null, ConversationGroups.secondaryAgentName("", "main", "Main"))
     assertEquals(null, ConversationGroups.secondaryAgentName("architect", "main", "   "))
+  }
+
+  @Test fun semanticTimestampComplementsSectionHeaders() {
+    val ref = Instant.parse("2026-12-02T11:00:00Z")
+    val zh = Locale.SIMPLIFIED_CHINESE
+    val en = Locale.US
+    assertEquals("刚刚", ConversationGroups.formatTimestamp("2026-12-02T10:59:40Z", zh, "today", ref, zone))
+    assertEquals("10分钟前", ConversationGroups.formatTimestamp("2026-12-02T10:50:00Z", zh, "today", ref, zone))
+    assertEquals("08:05", ConversationGroups.formatTimestamp("2026-12-02T08:05:00Z", zh, "today", ref, zone))
+    assertEquals("19:30", ConversationGroups.formatTimestamp("2026-12-01T19:30:00Z", zh, "yesterday", ref, zone))
+    assertEquals("昨天 19:30", ConversationGroups.formatTimestamp("2026-12-01T19:30:00Z", zh, "pinned", ref, zone))
+    assertEquals("周一", ConversationGroups.formatTimestamp("2026-11-30T14:00:00Z", zh, "this_week", ref, zone))
+    assertEquals("11/29", ConversationGroups.formatTimestamp("2026-11-29T14:00:00Z", zh, "last_week", ref, zone))
+    assertEquals("2025/5/3", ConversationGroups.formatTimestamp("2025-05-03T09:00:00Z", zh, "2025-05", ref, zone))
+
+    assertEquals("Now", ConversationGroups.formatTimestamp("2026-12-02T10:59:40Z", en, "today", ref, zone))
+    assertEquals("10m", ConversationGroups.formatTimestamp("2026-12-02T10:50:00Z", en, "today", ref, zone))
+    assertEquals("Mon", ConversationGroups.formatTimestamp("2026-11-30T14:00:00Z", en, "this_week", ref, zone))
+    assertEquals("Nov 29", ConversationGroups.formatTimestamp("2026-11-29T14:00:00Z", en, "last_week", ref, zone))
+    assertEquals("", ConversationGroups.formatTimestamp("bad", zh, "today", ref, zone))
   }
 
 }

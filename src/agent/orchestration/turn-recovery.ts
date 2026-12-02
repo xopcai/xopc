@@ -16,14 +16,26 @@ export type UnconfirmedToolEffect = {
 type RecoveryOptions = {
   allowFailedReadTools?: ReadonlySet<string>;
   allowMissingReadTools?: ReadonlySet<string>;
+  /** Allow failed tool results from earlier rounds that a later completed assistant turn already consumed. */
+  allowAcknowledgedFailedTools?: boolean;
+  /** Allow earlier aborted assistant messages that a later completed assistant turn already superseded. */
+  allowSupersededAbortedTurns?: boolean;
 };
 
 export function findUnconfirmedToolEffect(rows: readonly unknown[], options?: RecoveryOptions): UnconfirmedToolEffect | undefined {
   const messages = rows.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object');
+  const turnMessages = messages.slice(Math.max(0, messages.findLastIndex(item => item.role === 'user')));
+  const lastCompletedAssistantIndex = turnMessages.findLastIndex(
+    item => item.role === 'assistant' && item.stopReason !== 'error' && item.stopReason !== 'aborted',
+  );
   const pending = new Map<string, { name?: string; arguments?: Record<string, unknown> }>();
-  for (const message of messages.slice(Math.max(0, messages.findLastIndex(item => item.role === 'user')))) {
+  for (let index = 0; index < turnMessages.length; index++) {
+    const message = turnMessages[index]!;
     if (message.role === 'assistant') {
-      if (message.stopReason === 'aborted') return { cause: 'aborted_turn' };
+      if (message.stopReason === 'aborted') {
+        if (options?.allowSupersededAbortedTurns && index < lastCompletedAssistantIndex) continue;
+        return { cause: 'aborted_turn' };
+      }
       if (message.stopReason === 'error') continue;
       for (const block of Array.isArray(message.content) ? message.content : []) {
         if (block?.type === 'toolCall' && typeof block.id === 'string') pending.set(block.id, block);
@@ -38,7 +50,8 @@ export function findUnconfirmedToolEffect(rows: readonly unknown[], options?: Re
         && (message.toolName !== 'task_collaboration' || (call?.name === message.toolName
           && call.arguments?.command === 'get'
           && (call.arguments.materialize === undefined || call.arguments.materialize === false)));
-      if (message.isError && !recordedReplay && !readOnly) {
+      const acknowledged = options?.allowAcknowledgedFailedTools === true && index < lastCompletedAssistantIndex;
+      if (message.isError && !recordedReplay && !readOnly && !acknowledged) {
         return { cause: 'failed_tool',
           ...(typeof message.toolCallId === 'string' ? { toolCallId: message.toolCallId } : {}),
           ...(typeof message.toolName === 'string' ? { toolName: message.toolName } : {}),
