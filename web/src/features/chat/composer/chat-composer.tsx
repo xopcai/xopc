@@ -65,6 +65,7 @@ import { useRealtimeVoice } from '@/features/voice/realtime/use-realtime-voice';
 import { useVoiceCall } from '@/features/voice/realtime/voice-call-context';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { ReviewLauncherDialog } from '@/features/chat/review/review-launcher-dialog';
+import { dispatchOpenChatScheduleDialog } from '@/features/chat/schedules/chat-schedule-api';
 import { inferMimeTypeFromFileName } from '@/features/chat/attachments/attachment-utils-core';
 import { fetchWorkspaceFileBlob } from '@/features/workspace/workspace-api';
 import { hasWorkspaceFileDrag, readWorkspaceFileDrag } from '@/features/workspace/workspace-file-drag';
@@ -162,6 +163,8 @@ export const ChatComposer = memo(function ChatComposer({
   editingUserTurnId,
   composerMode, inputControl, onResumeQueue, onRestoreEditor, onReacquireEdit, onComposerHydrated,
   onCancelUserMessageEdit,
+  scheduleAvailable = false,
+  scheduleActive = false,
 }: {
   personal?: boolean;
   placeholder?: string;
@@ -235,6 +238,8 @@ export const ChatComposer = memo(function ChatComposer({
   inputControl?: SessionInputControlView;
   onResumeQueue?: () => void;
   onCancelUserMessageEdit?: () => void;
+  scheduleAvailable?: boolean;
+  scheduleActive?: boolean;
 }) {
   const call = useVoiceCall();
   const preparingCallRef = useRef(false);
@@ -247,6 +252,11 @@ export const ChatComposer = memo(function ChatComposer({
     void fetchCommandsCached();
   }, []);
   const onSend: ComposerSendHandler = (...args) => {
+    const trimmed = typeof args[0] === 'string' ? args[0].trim() : '';
+    if (scheduleAvailable && conversationId && /^\/(?:watch|schedule)$/i.test(trimmed)) {
+      dispatchOpenChatScheduleDialog({ conversationId, initialTab: 'config' });
+      return true;
+    }
     if (sendDisabled) return false;
     const result = submit(...args);
     if (result instanceof Promise) return result.then(accepted => {
@@ -480,6 +490,9 @@ export const ChatComposer = memo(function ChatComposer({
     onAddContextRef: addContextRef,
     onUnavailableSkill,
     onReviewLauncher: openReviewLauncher,
+    onWatchLauncher: scheduleAvailable && conversationId
+      ? () => dispatchOpenChatScheduleDialog({ conversationId, initialTab: 'config' })
+      : undefined,
     onOpenDevicePairing: () => setDevicePairingOpen(true),
     onAddPendingFollowUp,
     onAbort,
@@ -1041,6 +1054,17 @@ export const ChatComposer = memo(function ChatComposer({
           externalAgentId={externalAgentId}
           serviceTier={serviceTier}
           onServiceTierChange={onServiceTierChange}
+          scheduleAvailable={Boolean(scheduleAvailable && conversationId)}
+          scheduleActive={scheduleActive}
+          scheduleLabel={language === 'zh' ? '对话定时跟进' : 'Scheduled follow-up'}
+          onOpenSchedule={conversationId ? () => {
+            const draftText = editor.value.trim();
+            dispatchOpenChatScheduleDialog({
+              conversationId,
+              initialTab: 'config',
+              ...(draftText ? { prefill: { prompt: draftText } } : {}),
+            });
+          } : undefined}
         />}
       </div>
       <ReviewLauncherDialog

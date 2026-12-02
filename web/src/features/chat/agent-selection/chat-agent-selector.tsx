@@ -20,6 +20,7 @@ import {
   externalRuntimeLabel,
 } from '@/components/brand/external-runtime-badge';
 import type { ChatAgentOption } from '@/features/chat/agent-selection/chat-agents-api';
+import { prefetchAgentRuntimeModels } from '@/features/chat/api/registry-api';
 import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import {
   agentListDisplayDescription,
@@ -108,7 +109,12 @@ export function ChatAgentSelector({
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-    if (!nextOpen) setQuery('');
+    if (nextOpen) {
+      const externalIds = items.filter((item) => Boolean(item.execution)).map((item) => item.id);
+      if (externalIds.length > 0) prefetchAgentRuntimeModels(externalIds);
+    } else {
+      setQuery('');
+    }
   };
 
   return (

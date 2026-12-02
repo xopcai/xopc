@@ -250,6 +250,20 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'chat-schedules',
+    samplePaths: [
+      '/api/sessions/session-1/schedules',
+      '/api/sessions/session-1/schedules/cs_1/activate',
+      '/api/sessions/session-1/schedules/cs_1/cancel-draft',
+      '/api/sessions/session-1/schedules/cs_1/trigger',
+    ],
+    match: resourcePrefixSubpaths('/api/sessions', ['schedules']),
+    load: async () => {
+      const { registerChatScheduleRoutes } = await import('./chat-schedules.js');
+      return { register: registerChatScheduleRoutes };
+    },
+  },
+  {
     id: 'next-turn-suggestions',
     samplePaths: [
       '/api/sessions/session-1/next-turn-suggestion',

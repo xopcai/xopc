@@ -60,6 +60,7 @@ const STOP_TIMEOUT_MS = 5_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const CATALOG_REFRESH_WAIT_MS = 3_000;
 const CATALOG_REFRESH_POLL_MS = 150;
+const CATALOG_FRESH_SKIP_WAIT_MS = 60 * 60_000;
 const ACTIVE_WRITER_ERROR_RE = /already has an active writer/i;
 const THREAD_RESUME_RETRY_DELAYS_MS = [200, 400, 800] as const;
 
@@ -272,8 +273,9 @@ async function waitForCodexCatalogRefresh(
   homePath: string | undefined,
   spawnedAtMs: number,
   signal: AbortSignal,
+  maxWaitMs = CATALOG_REFRESH_WAIT_MS,
 ): Promise<boolean> {
-  const deadline = Date.now() + CATALOG_REFRESH_WAIT_MS;
+  const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline && !signal.aborted) {
     const fetchedAtMs = await readCodexModelsCacheFetchedAtMs(homePath);
     if (Number.isFinite(fetchedAtMs) && fetchedAtMs >= spawnedAtMs) return true;
@@ -1086,19 +1088,14 @@ export const codexExternalDriver: ExternalAgentDriver = {
       };
     }
 
-    let version: string | undefined;
-    try {
-      const { stdout } = await runProcessChecked({
-        program: executablePath,
-        args: ['--version'],
-        timeoutMs: 3_000,
-        env: buildExternalRuntimeEnv('codex'),
-      });
-      const parsed = stdout.trim().match(/\d+\.\d+\.\d+[\w.-]*/)?.[0] || stdout.trim().split('\n')[0]?.trim();
-      if (parsed) version = parsed;
-    } catch {
-      // Version detection is best-effort.
-    }
+    const versionPromise = runProcessChecked({
+      program: executablePath,
+      args: ['--version'],
+      timeoutMs: 3_000,
+      env: buildExternalRuntimeEnv('codex'),
+    })
+      .then(({ stdout }) => stdout.trim().match(/\d+\.\d+\.\d+[\w.-]*/)?.[0] || stdout.trim().split('\n')[0]?.trim() || undefined)
+      .catch(() => undefined);
 
     const abortController = new AbortController();
     const timer = setTimeout(() => abortController.abort(new Error('Codex health check timed out.')), PROBE_TIMEOUT_MS);
@@ -1120,6 +1117,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         const accountRes = await server.request('account/read', { refreshToken: false }, abortController.signal);
         const account = record(accountRes.account);
         if (!account && accountRes.requiresOpenaiAuth === true) {
+          const version = await versionPromise;
           return {
             kind: 'codex',
             label: 'Codex',
@@ -1147,17 +1145,34 @@ export const codexExternalDriver: ExternalAgentDriver = {
       }
 
       let models = await listAllCodexModels(server, abortController.signal);
-      const refreshed = await waitForCodexCatalogRefresh(codexConfig?.homePath, spawnedAtMs, abortController.signal);
-      if (refreshed) {
-        models = await listAllCodexModels(server, abortController.signal);
+      const cachedFetchedAtMs = await readCodexModelsCacheFetchedAtMs(codexConfig?.homePath);
+      const catalogLooksFresh = Number.isFinite(cachedFetchedAtMs)
+        && spawnedAtMs - cachedFetchedAtMs < CATALOG_FRESH_SKIP_WAIT_MS;
+      if (models.length === 0 || !catalogLooksFresh) {
+        const refreshed = await waitForCodexCatalogRefresh(
+          codexConfig?.homePath,
+          spawnedAtMs,
+          abortController.signal,
+          models.length === 0 ? CATALOG_REFRESH_WAIT_MS : 1_000,
+        );
+        if (refreshed) {
+          models = await listAllCodexModels(server, abortController.signal);
+        }
       }
 
       let rateLimits: ExternalRuntimeRateLimits | undefined;
       let commands: ExternalRuntimeCommand[] | undefined;
       const optionalProbeSignal = AbortSignal.any([abortController.signal, AbortSignal.timeout(2_500)]);
-      const [rateLimitsRes, skillsRes] = await Promise.allSettled([
-        server.request('account/rateLimits/read', {}, optionalProbeSignal),
-        server.request('skills/list', {}, optionalProbeSignal),
+      const [rateLimitsRes, skillsRes, version] = await Promise.all([
+        server.request('account/rateLimits/read', {}, optionalProbeSignal).then(
+          (value) => ({ status: 'fulfilled' as const, value }),
+          (reason) => ({ status: 'rejected' as const, reason }),
+        ),
+        server.request('skills/list', {}, optionalProbeSignal).then(
+          (value) => ({ status: 'fulfilled' as const, value }),
+          (reason) => ({ status: 'rejected' as const, reason }),
+        ),
+        versionPromise,
       ]);
       if (rateLimitsRes.status === 'fulfilled') {
         rateLimits = parseCodexRateLimits(rateLimitsRes.value);
@@ -1181,6 +1196,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         checkedAt: Date.now(),
       };
     } catch (error) {
+      const version = await versionPromise;
       const message = error instanceof Error ? error.message : String(error);
       const unauthenticated = /auth|login|sign.?in|unauthorized|401|token/i.test(message);
       return {

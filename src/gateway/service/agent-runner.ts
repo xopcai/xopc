@@ -90,6 +90,14 @@ export interface GatewayAgentRunnerOptions {
   ) => { status: 'issued' } | { status: 'needs_foreground'; displayName: string } | { status: 'unavailable' };
   isDeviceForeground?: (endpointId: string) => boolean;
   afterConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput, status: string) => Promise<void>;
+  onSessionInputSettled?: (input: {
+    conversationId: string;
+    sessionInputId: string;
+    agentRunId: string;
+    status: string;
+    summary?: string;
+    error?: string;
+  }) => void;
   validateConnectionResume?: (input: import('../../storage/sqlite/session-input-repository.js').SessionInput) => Promise<boolean>;
   continueConnection?: (wait: import('@xopcai/gateway-contract').ConnectionWait, idempotencyKey: string) => Promise<void>;
   cancelConnection?: (wait: import('@xopcai/gateway-contract').ConnectionWait) => void;
@@ -185,13 +193,34 @@ export class GatewayAgentRunner {
             ...(input.origin.type === 'channel' && input.origin.channel === 'voice' ? { presentation: 'voice' as const } : {}) },
         );
         let result: { status: string; summary: string } | undefined;
-        while (true) {
-          const step = await generator.next();
-          if (step.done) {
-            result = step.value;
-            break;
+        let runError: string | undefined;
+        try {
+          while (true) {
+            const step = await generator.next();
+            if (step.done) {
+              result = step.value;
+              break;
+            }
           }
+        } catch (err) {
+          runError = err instanceof Error ? err.message : String(err);
+          opts.onSessionInputSettled?.({
+            conversationId: input.conversationId,
+            sessionInputId: input.inputIdentity.inputId,
+            agentRunId: input.runId,
+            status: 'error',
+            error: runError,
+          });
+          throw err;
         }
+        opts.onSessionInputSettled?.({
+          conversationId: input.conversationId,
+          sessionInputId: input.inputIdentity.inputId,
+          agentRunId: input.runId,
+          status: result?.status ?? 'error',
+          summary: result?.summary,
+          error: runError,
+        });
         const persisted = findSessionInputByRunId(input.conversationId, input.runId);
         if (persisted?.clientMessageId.startsWith('mcp-setup:')) await opts.afterConnectionResume?.(persisted, result?.status ?? 'error');
         return result;

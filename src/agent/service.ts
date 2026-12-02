@@ -292,6 +292,7 @@ export class AgentService {
       gatewayClarify: config.gatewayClarify,
       gatewaySecretRequest: config.gatewaySecretRequest,
       getAutomationService: config.getAutomationService,
+      getChatScheduleService: config.getChatScheduleService,
       getProactiveHubService: config.getProactiveHubService,
       getMatterInvestigator: config.getMatterInvestigator,
       onMatterMutated: config.onMatterMutated,
@@ -417,6 +418,7 @@ export class AgentService {
       compactSession: (conversationId, options) => this.sessionInspector.compact(conversationId, options),
       btwQuery: (conversationId, question, options) => this.sessionInspector.btwQuery(conversationId, question, options),
       getSessionContextReport: (conversationId, mode) => this.sessionInspector.report(conversationId, mode),
+      getChatScheduleService: config.getChatScheduleService,
     });
 
     this.sessionLifecycleManager = new SessionLifecycleManager(
@@ -632,6 +634,10 @@ export class AgentService {
 
   getSkillMarkdownSource(skillName: string): SkillMarkdownPreviewPayload | null {
     return this.agentManager.getSkillMarkdownSource(skillName);
+  }
+
+  expandSkillTextForSession(conversationId: string, text: string, agentId?: string): string {
+    return this.agentManager.expandSkillTextForSession(conversationId, text, agentId);
   }
 
   refreshSkillsAfterDiskChange(): void {

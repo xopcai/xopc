@@ -37,7 +37,7 @@ export interface SourceContextRefSummary {
 
 export interface AgentSourceContext {
   refId?: string;
-  kind: SessionSourceBinding['kind'] | 'result' | 'task' | 'file' | 'session' | 'browser_tab' | 'browser_page' | 'app_context' | 'user_assertion' | 'device_context' | 'workbook';
+  kind: SessionSourceBinding['kind'] | 'result' | 'task' | 'file' | 'session' | 'browser_tab' | 'browser_page' | 'app_context' | 'user_assertion' | 'device_context' | 'workbook' | 'chat_schedule';
   sourceId: string;
   version: string;
   title: string;

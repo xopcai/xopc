@@ -1,7 +1,13 @@
 import useSWR from 'swr';
-import { CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached } from '../api/registry-api';
+import {
+  CONFIGURED_MODELS_SWR_KEY,
+  fetchConfiguredModelsCached,
+  getCachedAgentRuntimeModelsSync,
+  getCachedConfiguredModelsSync,
+} from '../api/registry-api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { chooseModelThinking, modelPreferenceForAgent, type AppContextEnvelope } from '@xopcai/gateway-contract';
 
 import {
   DEFAULT_THINKING,
@@ -37,7 +43,7 @@ import { useChatSessionLoad } from '@/features/chat/session/use-chat-session-loa
 import { focusedConversationIdRef, useChatSessionRoute } from '@/features/chat/session/use-chat-session-route';
 import { useChatSessionStreaming } from '@/features/chat/session/use-chat-session-streaming';
 import { useChatSessionWindowEvents } from '@/features/chat/session/use-chat-session-window-events';
-import type { AppContextEnvelope } from '@xopcai/gateway-contract';
+import { readNewSessionPreferences } from '@/features/chat/session/new-session-preferences';
 
 /** @see docs/design/technical/new-session-preferences.md */
 export function useChatSession(options?: { fixedConversationId?: string; taskId?: string; personal?: boolean }) {
@@ -93,7 +99,10 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
   const hasMore = sessionSlice?.hasMore ?? false;
   const sessionName = sessionSlice?.name ?? null;
   const sessionModel = sessionSlice?.model ?? '';
-  const modelRegistry = useSWR(CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached, { revalidateOnFocus: false });
+  const modelRegistry = useSWR(CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached, {
+    revalidateOnFocus: false,
+    fallbackData: getCachedConfiguredModelsSync(),
+  });
   const hasConfiguredModels = (modelRegistry.data?.length ?? 0) > 0;
   const modelConfigSaving = sessionSlice?.modelConfigSaving ?? false;
   const thinkingLevel = sessionSlice?.thinkingLevel ?? DEFAULT_THINKING;
@@ -466,6 +475,42 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
 
   sendMessageRef.current = sendMessage;
 
+  const optimisticNewSessionConfig = useMemo(() => {
+    const shouldEstimate = isNewRoute
+      || (!sessionModel && sessionSlice?.messages.length === 0 && sessionSlice?.configVersion === undefined);
+    if (!shouldEstimate || !displayAgentId) return null;
+    const pref = modelPreferenceForAgent(readNewSessionPreferences(), displayAgentId);
+    if (currentExternal) {
+      const cached = getCachedAgentRuntimeModelsSync(displayAgentId);
+      const models = cached?.models ?? [];
+      const prefModel = pref?.modelRef ? models.find((m) => m.id === pref.modelRef) : undefined;
+      const defaultModel = cached?.defaultModel ? models.find((m) => m.id === cached.defaultModel) : undefined;
+      const selected = prefModel ?? defaultModel ?? models[0];
+      const model = selected?.id ?? pref?.modelRef ?? cached?.defaultModel ?? '';
+      const thinking = selected?.thinking
+        ? chooseModelThinking(selected.thinking, pref?.thinkingLevel, pref?.thinkingByModel?.[model])
+        : pref?.thinkingLevel ?? DEFAULT_THINKING;
+      return model ? { model, thinkingLevel: thinking } : null;
+    }
+    if (pref?.modelRef) {
+      const models = modelRegistry.data ?? getCachedConfiguredModelsSync() ?? [];
+      const selected = models.find((m) => m.id === pref.modelRef);
+      const thinking = selected?.thinking
+        ? chooseModelThinking(selected.thinking, pref.thinkingLevel, pref.thinkingByModel?.[selected.id])
+        : pref.thinkingLevel ?? DEFAULT_THINKING;
+      return { model: selected?.id ?? pref.modelRef, thinkingLevel: thinking };
+    }
+    return null;
+  }, [
+    isNewRoute,
+    sessionModel,
+    sessionSlice?.messages.length,
+    sessionSlice?.configVersion,
+    displayAgentId,
+    currentExternal,
+    modelRegistry.data,
+  ]);
+
   return {
     auth: {
       hasToken: Boolean(token),
@@ -480,10 +525,16 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       showSessionLoading,
       conversationPhase,
       loading: initLoading,
-      sessionModel: projectPreparation ? preparedModel.model : isNewRoute ? '' : sessionModel,
+      sessionModel: projectPreparation
+        ? preparedModel.model
+        : isNewRoute
+          ? (optimisticNewSessionConfig?.model ?? '')
+          : (sessionModel || optimisticNewSessionConfig?.model || ''),
       modelConfigReady: projectPreparation ? preparedModel.ready : modelConfigReady,
       modelConfigSaving,
-      thinkingLevel: projectPreparation ? preparedModel.thinkingLevel : thinkingLevel,
+      thinkingLevel: projectPreparation
+        ? preparedModel.thinkingLevel
+        : (sessionModel ? thinkingLevel : (optimisticNewSessionConfig?.thinkingLevel ?? thinkingLevel)),
       onSessionThinkingLevelChange: projectPreparation ? preparedModel.onThinkingChange : onSessionThinkingLevelChange,
       onSessionWorkingDirectoryChange,
       serviceTier: projectPreparation ? preparedModel.serviceTier : serviceTier,
