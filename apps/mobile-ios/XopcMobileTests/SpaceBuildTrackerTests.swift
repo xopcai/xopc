@@ -32,7 +32,7 @@ struct SpaceBuildTrackerTests {
 
     @Test func presentsCompletedBannerOnlyWhenNotActivelyWatching() {
         let tracker = SpaceBuildTracker()
-        tracker.applyJobs([makeJob(stage: .ui)], configuration: config)
+        tracker.applyJobs([makeJob(stage: .composeUI)], configuration: config)
         #expect(tracker.activeCreationJobs.count == 1)
         #expect(tracker.completedBannerJob == nil)
 
@@ -49,7 +49,7 @@ struct SpaceBuildTrackerTests {
     @Test func suppressesBannerWhenUserIsWatchingBuildStage() {
         let tracker = SpaceBuildTracker()
         tracker.watchingJobID = "job-2"
-        tracker.applyJobs([makeJob(jobId: "job-2", appId: "app-2", stage: .ui)], configuration: config)
+        tracker.applyJobs([makeJob(jobId: "job-2", appId: "app-2", stage: .composeUI)], configuration: config)
         tracker.applyJobs([makeJob(jobId: "job-2", appId: "app-2", stage: .ready, releaseId: "rel-2")], configuration: config)
         #expect(tracker.completedBannerJob == nil)
         #expect(tracker.recentlyReadyAppIDs.contains("app-2"))

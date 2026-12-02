@@ -38,6 +38,8 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v6
+        with:
+          submodules: true
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v6
         with:

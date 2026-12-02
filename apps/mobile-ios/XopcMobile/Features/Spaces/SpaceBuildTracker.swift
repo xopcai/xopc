@@ -96,7 +96,7 @@ final class SpaceBuildTracker {
             let previousStage = knownStageByJobID[job.jobId]
             knownStageByJobID[job.jobId] = job.stage
 
-            if job.stage == .ready && previousStage != .ready {
+            if job.stage == .ready, previousStage != .ready {
                 becameReady = true
                 if job.mode != "refine" {
                     recentlyReadyAppIDs.insert(job.appId)
@@ -105,7 +105,7 @@ final class SpaceBuildTracker {
                         postLocalReadyNotification(job)
                     }
                 }
-            } else if job.stage == .permissionRequired && previousStage != .permissionRequired {
+            } else if job.stage == .permissionRequired, previousStage != .permissionRequired {
                 if watchingJobID != job.jobId {
                     presentCompletedBanner(job)
                     postLocalReadyNotification(job)
@@ -157,8 +157,8 @@ final class SpaceBuildTracker {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
                     guard !Task.isCancelled, let self else { break }
-                    await self.refresh(using: configuration)
-                    if !self.jobs.contains(where: { $0.stage.isInFlight }) {
+                    await refresh(using: configuration)
+                    if !jobs.contains(where: \.stage.isInFlight) {
                         break
                     }
                 }

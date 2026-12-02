@@ -121,25 +121,25 @@ struct SpaceVisualAnnotationOverlay: View {
         let renderer = UIGraphicsImageRenderer(size: imageSize)
         return renderer.image { ctx in
             snapshot.draw(in: CGRect(origin: .zero, size: imageSize))
-            let cg = ctx.cgContext
-            cg.setStrokeColor(UIColor(mobileTheme.action).withAlphaComponent(0.9).cgColor)
-            cg.setLineWidth(max(5 * scaleX, 6))
-            cg.setLineCap(.round)
-            cg.setLineJoin(.round)
+            let cgImage = ctx.cgContext
+            cgImage.setStrokeColor(UIColor(mobileTheme.action).withAlphaComponent(0.9).cgColor)
+            cgImage.setLineWidth(max(5 * scaleX, 6))
+            cgImage.setLineCap(.round)
+            cgImage.setLineJoin(.round)
 
             for stroke in strokes where stroke.count > 1 {
-                let mapped = stroke.map { pt in
+                let mapped = stroke.map { point in
                     CGPoint(
-                        x: (pt.x - fittedRect.minX) * scaleX,
-                        y: (pt.y - fittedRect.minY) * scaleY
+                        x: (point.x - fittedRect.minX) * scaleX,
+                        y: (point.y - fittedRect.minY) * scaleY
                     )
                 }
-                cg.beginPath()
-                cg.move(to: mapped[0])
-                for pt in mapped.dropFirst() {
-                    cg.addLine(to: pt)
+                cgImage.beginPath()
+                cgImage.move(to: mapped[0])
+                for point in mapped.dropFirst() {
+                    cgImage.addLine(to: point)
                 }
-                cg.strokePath()
+                cgImage.strokePath()
             }
         }
     }
