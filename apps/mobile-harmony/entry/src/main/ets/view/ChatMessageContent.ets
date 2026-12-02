@@ -1,6 +1,7 @@
 import { capabilityText } from '../common/capabilityText';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatRow, XopcArtifact, XopcChatBlock, XopcHistoryMedia, XopcReviewFinding, XopcContextRef } from '../model/chat';
+import { XopcChatSchedule, XopcChatSchedulePrefill } from '../model/chatSchedule';
 import { XopcMobileRoute } from '../model/home';
 import { XopcMarkdownView } from './MarkdownView';
 import { XopcChatMenuTouch, XopcChatSelectableText } from './ChatSelectableText';
@@ -34,6 +35,13 @@ export struct XopcChatMessageContent {
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
   @Event onShowMore: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
   @Event onShowExecution: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
+  @Param activeSchedule: XopcChatSchedule | null = null;
+  @Param draftSchedule: XopcChatSchedule | null = null;
+  @Param scheduleLoaded: boolean = false;
+  @Param scheduleBusy: boolean = false;
+  @Event onActivateSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
+  @Event onEditSchedule: (prefill: XopcChatSchedulePrefill) => void = (_prefill: XopcChatSchedulePrefill): void => {};
+  @Event onCancelSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
   @Computed get showPreview(): boolean { return this.previewEligible && chatMessageNeedsPreview(this.row); }
   @Computed get previewMarkdown(): string { return this.row.role === 'user' ? capabilityText(this.row.text, this.skillLabels).text : chatAnswerText(this.row); }
   @Computed get previewLines(): number { return chatMessagePreviewLines(this.row); }
@@ -203,6 +211,9 @@ export struct XopcChatMessageContent {
       }
       if (this.row.role === 'assistant') {
         XopcChatResultTail({ row: this.row, conversationId: this.conversationId, messageImageGallery: this.galleryMedia,
+          activeSchedule: this.activeSchedule, draftSchedule: this.draftSchedule,
+          scheduleLoaded: this.scheduleLoaded, scheduleBusy: this.scheduleBusy, skillLabels: this.skillLabels,
+          onActivateSchedule: this.onActivateSchedule, onEditSchedule: this.onEditSchedule, onCancelSchedule: this.onCancelSchedule,
           onNavigate: this.onNavigate, onFillDraft: this.onFillDraft })
       }
     }.width('100%').alignItems(this.row.role === 'user' ? HorizontalAlign.End : HorizontalAlign.Start)

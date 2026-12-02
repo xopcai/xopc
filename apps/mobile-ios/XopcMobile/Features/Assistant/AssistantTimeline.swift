@@ -57,8 +57,15 @@ extension AssistantState {
                 ["session", "project", "task", "note"].contains(product.kind)
                     && product.capabilities?.contains("open") == true && resultKeys.insert(product.resultKey).inserted
             }
+            let scheduleProposals = (message.deliveries ?? []).compactMap { delivery -> ChatScheduleProposalPresentation? in
+                guard let presentation = delivery.presentation,
+                      presentation.kind == "chat_schedule_proposal"
+                else { return nil }
+                return presentation.chatScheduleProposal
+            }
             guard !text.isEmpty || !attachments.isEmpty || !references.isEmpty || !receipts.isEmpty || !productResults.isEmpty
-                || !resultLinks.isEmpty || !unavailableOutputs.isEmpty || message.generatedMediaIds?.isEmpty == false,
+                || !scheduleProposals.isEmpty || !resultLinks.isEmpty || !unavailableOutputs.isEmpty
+                || message.generatedMediaIds?.isEmpty == false,
                 message.role == "user" || message.role == "assistant"
             else {
                 return nil
@@ -90,6 +97,7 @@ extension AssistantState {
                 unavailableOutputs: unavailableOutputs,
                 taskReceipts: receipts,
                 productResults: productResults,
+                scheduleProposals: scheduleProposals,
                 generatedMediaIds: message.generatedMediaIds ?? [],
                 agentReaction: message.role == "user" ? message.agentReaction : nil,
                 clientMessageID: message.role == "user" ? message.metadata?.clientMessageId : nil,

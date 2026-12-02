@@ -922,7 +922,8 @@ export class XopcChatViewModel {
         return true;
       }
       if (state.conversationId === this.selectedId && (event.event === 'session.input-state'
-        || event.event === 'clarification.updated' || event.event === 'session.connection-wait.changed')) {
+        || event.event === 'clarification.updated' || event.event === 'session.connection-wait.changed'
+        || event.event === 'session.schedule.updated')) {
         this.auxiliaryRevision++;
         if (event.event === 'session.input-state' && !this.sending && ((event.data as XopcInputState).activeRunId || '') !== this.runId) this.recover();
       }

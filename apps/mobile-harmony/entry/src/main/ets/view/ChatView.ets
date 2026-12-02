@@ -24,7 +24,12 @@ import { chatHasRunningTool, chatStageStatus } from '../common/chatLiveActivity'
 import { CHAT_ACTION_PANEL_CLOSE_MS, CHAT_ACTION_PANEL_OPEN_MS, XopcChatActionPanel } from './ChatActionPanel';
 import { XopcChatExecutionDetailView } from './ChatExecutionDetailView';
 import { XopcChatRepository } from '../repository/chatRepository';
-import { chatAnswerText, chatAnswerStarted, chatAttachments } from '../common/chatRichContent';
+import { chatAnswerText, chatAnswerStarted, chatAttachments, chatDeliveries } from '../common/chatRichContent';
+import { formatScheduleCadence, formatScheduleStatusLabel } from '../common/chatScheduleHelpers';
+import { XopcChatSchedulePrefill } from '../model/chatSchedule';
+import { XopcChatScheduleViewModel } from '../viewmodel/chatScheduleViewModel';
+import { XopcChatScheduleDock } from './ChatScheduleDock';
+import { XopcChatScheduleSheet } from './ChatScheduleSheet';
 import { extractMarkdownCodeBlocks } from '../common/chatDisplay';
 import { XopcChatMediaView } from './ChatMediaView';
 import { XopcGeneratedMediaRow, XopcGeneratedVideoDrawer } from './GeneratedMediaView';
@@ -233,6 +238,13 @@ export struct XopcChatView {
   @Local context: XopcChatContextViewModel = new XopcChatContextViewModel();
   @Local prompt: XopcChatPromptViewModel = new XopcChatPromptViewModel();
   @Local connectionWait: XopcConnectionWaitViewModel = new XopcConnectionWaitViewModel();
+  @Local scheduleVm: XopcChatScheduleViewModel = new XopcChatScheduleViewModel();
+  @Local scheduleSheetOpen: boolean = false;
+  @Local scheduleSheetTab: string = 'config';
+  @Local scheduleSheetPrefill?: XopcChatSchedulePrefill = undefined;
+  @Computed get canManageSchedule(): boolean {
+    return !this.chat.localDraft && !!this.chat.selectedId && !this.automationSetup && !this.embedded;
+  }
   @Local refs: XopcContextRef[] = [];
   @Local panelOpen: boolean = false;
   @Local sheetOpen: boolean = false;
@@ -943,6 +955,7 @@ export struct XopcChatView {
     this.chat.start(this.requestedId, this.onConversationUnavailable, this.activePage);
     if (this.requestedId) {
       this.options.hydrateFromCache(this.requestedId, this.cachedAgentIdForConversation(this.requestedId));
+      this.scheduleVm.start(this.requestedId);
     }
   }
   private bindBack(): void {
@@ -1097,25 +1110,33 @@ export struct XopcChatView {
   }
   @Monitor('chat.loading', 'chat.agentId')
   onHistoryReady(): void {
-    if (this.visible && !this.chat.loading && this.chat.selectedId) void this.connectionWait.refresh();
+    if (this.visible && !this.chat.loading && this.chat.selectedId) {
+      void this.connectionWait.refresh();
+      void this.scheduleVm.refresh();
+    }
     const id = this.chat.selectedId + ':' + this.chat.agentId;
     if (this.visible && !this.chat.loading && this.chat.selectedId && this.optionsId !== id) {
       this.optionsId = id; this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
       this.context.load(this.chat.selectedId); this.prompt.start(this.chat.selectedId);
+      this.scheduleVm.start(this.chat.selectedId);
     } else if (this.visible && !this.chat.loading && this.chat.selectedId && this.optionsId === id
       && !this.options.loading && (!!this.options.error || !this.options.modelId.trim())) {
       void this.options.load(this.chat.selectedId, this.chat.agentId, appSettings.effectiveLanguage());
     }
   }
   @Monitor('chat.auxiliaryRevision')
-  onAuxiliaryState(): void { if (this.visible) { this.options.refreshPreparation(); this.prompt.refresh(); void this.connectionWait.refresh(); } }
+  onAuxiliaryState(): void { if (this.visible) { this.options.refreshPreparation(); this.prompt.refresh(); void this.connectionWait.refresh(); void this.scheduleVm.refresh(); } }
   @Monitor('chat.selectedId')
   onConnectionWaitTarget(): void {
     this.readAloudMenuOpen = false;
     this.selectingMessageId = '';
     this.voice.dismissError(); this.composerNotice.clear();
     this.connectionWait.start(this.chat.selectedId);
-    if (!this.visible || !this.layout.foreground) this.connectionWait.pause();
+    this.scheduleVm.start(this.chat.selectedId);
+    if (!this.visible || !this.layout.foreground) {
+      this.connectionWait.pause();
+      this.scheduleVm.pause();
+    }
   }
   @Monitor('chat.runId', 'chat.connection')
   onConnectionWaitRun(): void {
@@ -1128,16 +1149,16 @@ export struct XopcChatView {
   @Monitor('layout.foreground')
   onConnectionWaitForeground(): void {
     if (this.layout.foreground) this.timestampNowMs = Date.now();
-    if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); }
-    else { this.chat.pause(); this.connectionWait.pause(); }
+    if (this.layout.foreground && this.activePage) { this.chat.resume(); this.connectionWait.onReturn(); this.scheduleVm.resume(); }
+    else { this.chat.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); }
   }
   @Monitor('activePage')
   onActivityChange(): void {
     if (!this.activePage) { this.composerNotice.clear(); this.selectingMessageId = ''; }
     this.visible = this.activePage;
     if (!this.activePage) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
-    if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.chat.deactivate(); }
-    else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) this.connectionWait.onReturn(); }
+    if (!this.activePage) { clearTimeout(this.composerFocusTimer); this.focusComposerOnMount = false; this.saveDraft(); this.palette.close(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.setPanel(false); this.sheetOpen = false; this.scheduleSheetOpen = false; this.options.pause(); this.prompt.pause(); this.connectionWait.pause(); this.scheduleVm.pause(); this.chat.deactivate(); }
+    else { this.bindBack(); this.chat.activate(); this.onHistoryReady(); this.onMessageChange(); this.options.resume(); this.prompt.resume(); if (this.layout.foreground) { this.connectionWait.onReturn(); this.scheduleVm.resume(); } }
   }
   @Monitor('requestRevision', 'chat.sending', 'activePage')
   onTargetChange(): void {
@@ -1146,14 +1167,15 @@ export struct XopcChatView {
     this.appliedRequestRevision = this.requestRevision;
     if (this.requestedId === this.chat.selectedId) return;
     this.chat.taskId = this.taskId;
-    this.dismissComposer(); this.sheetOpen = false;
+    this.dismissComposer(); this.sheetOpen = false; this.scheduleSheetOpen = false; this.scheduleSheetPrefill = undefined;
     this.resetMessagePosition();
     this.saveDraft(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.showVoice = false;
-    this.options.dispose(); this.context.dispose(); this.prompt.dispose();
+    this.options.dispose(); this.context.dispose(); this.prompt.dispose(); this.scheduleVm.dispose();
     this.options = new XopcChatOptionsViewModel(); this.context = new XopcChatContextViewModel();
-    this.prompt = new XopcChatPromptViewModel(); this.optionsId = '';
+    this.prompt = new XopcChatPromptViewModel(); this.scheduleVm = new XopcChatScheduleViewModel(); this.optionsId = '';
     this.olderGeneration++; this.loadingOlder = false; this.olderFailed = false; this.firstVisible = 0;
     this.options.hydrateFromCache(this.requestedId, this.cachedAgentIdForConversation(this.requestedId));
+    this.scheduleVm.start(this.requestedId);
     this.chat.open(this.requestedId);
   }
   @Monitor('focusRevision', 'chat.selectedId', 'restoringDraft', 'activePage')
@@ -1164,7 +1186,48 @@ export struct XopcChatView {
     this.focusComposerOnMount = true;
     this.focusMountedComposer();
   }
-  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+  aboutToDisappear(): void { clearTimeout(this.desktopTargetTimer); this.desktopTargetEpoch++; this.generatedMedia.stop(); this.composerNotice.clear(); this.closeExecutionDetail(); this.visible = false; this.disposed = true; clearTimeout(this.composerFocusTimer); clearTimeout(this.intakeTimer); clearTimeout(this.scrollTimer); this.scrollTimer = -1; clearTimeout(this.draftTimer); this.saveDraft(); this.draftGeneration++; this.palette.dispose(); this.setPanel(false); this.prompt.dispose(); this.connectionWait.dispose(); this.scheduleVm.dispose(); this.context.dispose(); this.options.dispose(); this.chat.dispose(); this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.reader.leaveForeground(this.readAloudOwner); this.attachments = []; }
+
+  private openScheduleSheet(tab: string = 'config', prefill?: XopcChatSchedulePrefill): void {
+    if (!this.canManageSchedule) return;
+    this.dismissComposer();
+    this.sheetOpen = false;
+    this.scheduleSheetTab = tab;
+    this.scheduleSheetPrefill = prefill;
+    this.scheduleSheetOpen = true;
+    void this.scheduleVm.refresh();
+  }
+
+  private scheduleOptionsSummary(): ResourceStr {
+    const lang = appSettings.effectiveLanguage();
+    if (this.scheduleVm.draft) {
+      return formatScheduleStatusLabel(this.scheduleVm.draft.status, this.scheduleVm.draft.mode, lang)
+        + ' · ' + formatScheduleCadence(this.scheduleVm.draft.schedule, lang);
+    }
+    if (this.scheduleVm.schedule) {
+      return formatScheduleStatusLabel(this.scheduleVm.schedule.status, this.scheduleVm.schedule.mode, lang)
+        + ' · ' + formatScheduleCadence(this.scheduleVm.schedule.schedule, lang);
+    }
+    return '';
+  }
+
+  private async activateScheduleFromUi(scheduleId?: string): Promise<void> {
+    const ok = await this.scheduleVm.activateDraft(scheduleId);
+    if (ok) {
+      xopcToast(this.getUIContext(), $r('app.string.chat_schedule_enabled_toast'));
+    } else if (this.scheduleVm.error) {
+      xopcToast(this.getUIContext(), this.scheduleVm.error);
+    }
+  }
+
+  private async cancelScheduleFromUi(scheduleId?: string): Promise<void> {
+    const ok = await this.scheduleVm.cancelDraft(scheduleId);
+    if (ok) {
+      xopcToast(this.getUIContext(), $r('app.string.chat_schedule_draft_cancelled_toast'));
+    } else if (this.scheduleVm.error) {
+      xopcToast(this.getUIContext(), this.scheduleVm.error);
+    }
+  }
 
   private canHandoffConversation(): boolean {
     if (this.personalConversation || this.automationSetup || !!this.taskId) return false;
@@ -1888,7 +1951,7 @@ export struct XopcChatView {
                     && this.layout.foreground && !this.layout.reduceMotion })
               }
               if (chatAnswerStarted(item.item) || (item.item.media || []).length > 0 || (item.item.refs || []).length > 0
-                || (!item.item.live && ((item.item.deliveries || []).length > 0 || (item.item.outcome?.deliverables || []).length > 0))
+                || (!item.item.live && (chatDeliveries(item.item).length > 0 || (item.item.outcome?.deliverables || []).length > 0))
                 || (this.personalConversation && item.item.outcome?.status === 'failed')
                 || (item.item.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review')) {
               Column() {
@@ -1900,6 +1963,13 @@ export struct XopcChatView {
                     previewEligible: item.item.id !== this.latestMessageId,
                     onShowMore: (row: XopcChatRow): void => { this.openMessageDetail(row); },
                     onShowExecution: (row: XopcChatRow): void => { this.openExecutionDetail(row); },
+                    activeSchedule: this.scheduleVm.schedule,
+                    draftSchedule: this.scheduleVm.draft,
+                    scheduleLoaded: this.scheduleVm.loaded,
+                    scheduleBusy: this.scheduleVm.busy,
+                    onActivateSchedule: (scheduleId: string): void => { void this.activateScheduleFromUi(scheduleId); },
+                    onEditSchedule: (prefill: XopcChatSchedulePrefill): void => { this.openScheduleSheet('config', prefill); },
+                    onCancelSchedule: (scheduleId: string): void => { void this.cancelScheduleFromUi(scheduleId); },
                     connection: this.chat.connection, showWaiting: false,
                     showFailure: this.personalConversation,
                     reasoning: this.context.config?.activityDetail?.effective || 'on', onNavigate: (route: XopcMobileRoute): void => { this.navigateChatRoute(route); },
@@ -2135,6 +2205,14 @@ export struct XopcChatView {
       }.id('chat-command-palette').width('92%').padding(8).borderRadius(this.colors.corner(16)).backgroundColor(this.colors.panel).margin({ bottom: 4 })
     }
     if (!this.prompt.prompt && !this.chat.activeSecretRequest) {
+    if (this.canManageSchedule && (this.scheduleVm.draft || this.scheduleVm.schedule)) {
+      XopcChatScheduleDock({
+        model: this.scheduleVm,
+        onOpenSheet: (tab: string): void => { this.openScheduleSheet(tab); },
+        onActivateDraft: (): void => { void this.activateScheduleFromUi(); },
+        onCancelDraft: (): void => { void this.cancelScheduleFromUi(); },
+      })
+    }
     Column() {
     if (this.showsBottomContextCollar()) {
       Scroll() {
@@ -2304,6 +2382,7 @@ export struct XopcChatView {
       .backgroundColor(this.panelOpen ? Color.Transparent : this.colors.panel).borderRadius(this.colors.corner(24))
       .clip(true).margin({ bottom: this.showsBottomContextCollar() ? 2 : 6, top: this.showsBottomContextCollar() ? 0 : 8 })
     XopcChatActionPanel({ open: this.panelOpen, canSwitchAgent: this.canSwitchAgent, showVoiceCall: this.canSwitchAgent,
+      showSchedule: this.canManageSchedule,
       disabledIds: this.disabledActionIds(),
       onSelect: (id: string): void => { this.chooseAction(id); } })
     }.width('calc(100% - 24vp)')
@@ -2379,6 +2458,7 @@ export struct XopcChatView {
     else if (id.startsWith('reference-')) this.openReference(id.slice('reference-'.length));
     else if (id === 'record-voice' && !this.showVoice) this.toggleVoice();
     else if (id === 'voice-call' && this.canStartVoiceCall()) this.startVoiceCall();
+    else if (id === 'schedule' && this.canManageSchedule) this.openScheduleSheet('config');
   }
 
   private judgeSidebarPan(event: PanGestureEvent, recognizers: GestureRecognizer[]): GestureJudgeResult {
@@ -3025,6 +3105,10 @@ export struct XopcChatView {
           dragBar: false,
           onDisappear: (): void => { this.imageEditorError = ''; },
         }))
+      Column().id('chat-schedule-sheet-host').width('100%').height(0)
+        .bindSheet($$this.scheduleSheetOpen, this.scheduleSheet, xopcSheetOptions('large', {
+          onDisappear: (): void => { this.scheduleSheetPrefill = undefined; },
+        }))
       Column().id('chat-message-detail-sheet-host').width('100%').height(0)
         .bindSheet($$this.messageDetailOpen, this.messageDetailSheet, xopcSheetOptions('immersive', {
           backgroundColor: this.colors.panel,
@@ -3129,6 +3213,13 @@ export struct XopcChatView {
           if (this.messageDetailContentReady) {
             XopcChatMessageContent({ skillLabels: this.skillLabels, row: this.messageDetailRow, conversationId: this.chat.selectedId,
               textSelectable: true, reasoning: this.context.config?.activityDetail?.effective || 'on',
+              activeSchedule: this.scheduleVm.schedule,
+              draftSchedule: this.scheduleVm.draft,
+              scheduleLoaded: this.scheduleVm.loaded,
+              scheduleBusy: this.scheduleVm.busy,
+              onActivateSchedule: (scheduleId: string): void => { void this.activateScheduleFromUi(scheduleId); },
+              onEditSchedule: (prefill: XopcChatSchedulePrefill): void => { this.messageDetailOpen = false; this.openScheduleSheet('config', prefill); },
+              onCancelSchedule: (scheduleId: string): void => { void this.cancelScheduleFromUi(scheduleId); },
               onShowExecution: (row: XopcChatRow): void => { this.messageDetailOpen = false; this.openExecutionDetail(row); },
               onNavigate: (route: XopcMobileRoute): void => { this.navigateFromMessageDetail(route); },
               onFillDraft: (text: string): void => { this.fillDraftFromMessageDetail(text); } })
@@ -3306,6 +3397,19 @@ export struct XopcChatView {
   }
 
   @Builder
+  scheduleSheet() {
+    XopcChatScheduleSheet({
+      model: this.scheduleVm,
+      options: this.options,
+      conversationId: this.chat.selectedId,
+      initialTab: this.scheduleSheetTab,
+      prefill: this.scheduleSheetPrefill,
+      skillLabels: this.skillLabels,
+      onClose: (): void => { this.scheduleSheetOpen = false; },
+    })
+  }
+
+  @Builder
   optionsSheet() {
     if (this.sheetMode === 'share') {
       XopcConversationShare({ conversationId: this.chat.selectedId, onClose: (): void => { this.sheetOpen = false; } })
@@ -3321,6 +3425,9 @@ export struct XopcChatView {
       contextSummary: this.contextMenuSummary(),
       canShare: this.canShareConversation(),
       onShare: (): void => { this.sheetMode = 'share'; },
+      showSchedule: this.canManageSchedule,
+      scheduleSummary: this.scheduleOptionsSummary(),
+      onSchedule: (): void => { this.sheetOpen = false; this.openScheduleSheet('config'); },
       thinkingBusy: this.chat.sending || !!this.chat.runId,
       onSearch: (): void => { this.sheetOpen = false; this.openMessageSearch(); },
       onContext: (): void => { this.sheetMode = 'context'; },

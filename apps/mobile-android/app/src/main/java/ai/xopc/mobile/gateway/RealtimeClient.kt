@@ -190,6 +190,7 @@ internal class RealtimeClient internal constructor(
   )
   private val unreadAndRunStatusEvents = setOf(
     "session.unread.updated",
+    "session.schedule.updated",
     "run.started",
     "run.completed",
   )

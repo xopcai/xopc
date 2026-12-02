@@ -223,6 +223,7 @@ struct PersonalConnectionCard: View {
 enum AssistantAction: String, CaseIterable, Identifiable {
     case photo, camera, localFile, voice
     case noteReference, taskReference, fileReference
+    case chatSchedule = "chat-schedule"
     case switchAgent = "switch-agent"
     case voiceCall = "voice-call"
 
@@ -239,6 +240,7 @@ enum AssistantAction: String, CaseIterable, Identifiable {
         case .noteReference: "引用笔记"
         case .taskReference: "引用任务"
         case .fileReference: "引用文件"
+        case .chatSchedule: "chat_schedule_entrypoint_title"
         case .switchAgent: "切换 Agent"
         case .voiceCall: "语音通话"
         }
@@ -252,6 +254,7 @@ enum AssistantAction: String, CaseIterable, Identifiable {
         case .voice: "mic"
         case .noteReference: "doc"
         case .taskReference: "checkmark.circle"
+        case .chatSchedule: "clock.badge.checkmark"
         case .switchAgent: "person.crop.circle"
         case .voiceCall: "phone"
         }
@@ -271,6 +274,7 @@ struct AssistantActionPanel: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let canReferenceFiles: Bool
     let canSwitchAgent: Bool
+    var showsChatSchedule = false
     var showsVoiceCall = false
     var canStartVoiceCall = false
     let onSelect: (AssistantAction) -> Void
@@ -283,6 +287,9 @@ struct AssistantActionPanel: View {
 
     private var visibleActions: [AssistantAction] {
         AssistantAction.allCases.filter { action in
+            if action == .chatSchedule {
+                return showsChatSchedule
+            }
             if action == .switchAgent {
                 return canSwitchAgent
             }

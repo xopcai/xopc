@@ -26,6 +26,7 @@ struct AssistantSessionActionsView: View {
     var isTaskConversation = false
     var onSearch: (() -> Void)?
     var onShare: (() -> Void)?
+    var onOpenChatSchedule: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -136,6 +137,16 @@ struct AssistantSessionActionsView: View {
             if !isTaskConversation, let onSearch {
                 Button(action: onSearch) { optionRow("搜索消息", symbol: "magnifyingglass") }
                     .accessibilityIdentifier("assistant-search")
+            }
+            if !isTaskConversation, let onOpenChatSchedule, let conversation, !conversation.isDraft {
+                Button(action: onOpenChatSchedule) {
+                    optionRow(
+                        "chat_schedule_entrypoint_title",
+                        value: chatScheduleOptionValue,
+                        symbol: "clock.badge.checkmark"
+                    )
+                }
+                .accessibilityIdentifier("assistant-chat-schedule")
             }
             NavigationLink {
                 contextDestination
@@ -292,6 +303,15 @@ struct AssistantSessionActionsView: View {
     private func reloadContext() {
         guard let conversation, !conversation.isDraft else { return }
         Task { await state.loadContext(for: conversation, using: GatewayClient(configuration: configuration)) }
+    }
+
+    private var chatScheduleOptionValue: String? {
+        guard let schedule = state.chatScheduleState?.schedule,
+              schedule.status == .active || schedule.status == .paused
+        else { return nil }
+        let statusKey = schedule.status == .active ? "chat_schedule_status_enabled" : "chat_schedule_status_paused"
+        let statusLabel = AppLocalization.string(statusKey, locale: locale)
+        return "\(statusLabel) · \(ChatScheduleFormatting.cadence(schedule.schedule, locale: locale))"
     }
 }
 
