@@ -505,18 +505,49 @@ export struct XopcHomeView {
   }
 
   private relocatedTabEntries(): XopcRelocatedTabEntry[] {
-    return this.relocatedCoreTabs.map((tab: XopcReplaceableMobileTab): XopcRelocatedTabEntry => {
+    const canonicalOrder: XopcReplaceableMobileTab[] = ['conversations', 'workbench', 'notes', 'library'];
+    const ordered: XopcReplaceableMobileTab[] = [];
+    for (const tab of canonicalOrder) {
+      if (this.relocatedCoreTabs.includes(tab)) ordered.push(tab);
+    }
+    return ordered.map((tab: XopcReplaceableMobileTab): XopcRelocatedTabEntry => {
+      const selected = this.selectedTab === tab;
       if (tab === 'conversations') {
-        return { tab, label: $r('app.string.sessions'), icon: $r('sys.symbol.ellipsis_bubble') };
+        return {
+          tab,
+          label: $r('app.string.sessions'),
+          icon: $r('sys.symbol.ellipsis_bubble'),
+          badgeCount: this.personalAgent.conversationsTotalUnread,
+          badgeAttention: false,
+          activeDot: this.personalAgent.conversationsActiveRunCount > 0,
+          selected,
+        };
       }
       if (tab === 'workbench') {
-        return { tab, label: $r('app.string.workbench'), icon: $r('sys.symbol.square_grid_2x2') };
+        return {
+          tab,
+          label: $r('app.string.workbench'),
+          icon: $r('sys.symbol.square_grid_2x2'),
+          badgeCount: this.pendingAttention,
+          badgeAttention: true,
+          selected,
+        };
       }
       if (tab === 'notes') {
-        return { tab, label: $r('app.string.notes'), icon: $r('sys.symbol.doc_text') };
+        return {
+          tab,
+          label: $r('app.string.notes'),
+          icon: $r('sys.symbol.doc_text'),
+          activeDot: this.recordingAvailable || this.capture.phase === 'recording',
+          selected,
+        };
       }
-      return { tab, label: $r('app.string.library_title'), icon: $r('sys.symbol.doc') };
+      return { tab, label: $r('app.string.library_title'), icon: $r('sys.symbol.doc'), selected };
     });
+  }
+
+  private pinnedSpaceIdsList(): string[] {
+    return this.pinnedSpacesForKeepAlive.map((s: XopcSpaceSummary): string => s.extensionId);
   }
 
   private openSpace(space: XopcSpaceSummary): void {
@@ -1748,6 +1779,7 @@ export struct XopcHomeView {
             drawerWidth: this.sidebarWidth,
             interactive: this.sidebarOpen,
             spaces: this.spaces,
+            pinnedSpaceIds: this.pinnedSpaceIdsList(),
             activeScheduledSpaceIds: this.activeScheduledSpaceIds,
             relocatedCoreTabs: this.relocatedTabEntries(),
             onClose: (): void => { this.closeSidebar(); },

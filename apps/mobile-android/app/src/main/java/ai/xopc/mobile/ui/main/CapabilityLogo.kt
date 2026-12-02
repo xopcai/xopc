@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,10 +18,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,6 +106,62 @@ internal fun CapabilityLogo(reference: String?, origin: String?, label: String, 
         ?: word.takeIf(String::isNotEmpty)?.let { String(Character.toChars(it.codePointAt(0))) }
       if (initials == null) ActionIcon(fallback, color = colors.primary, size = extent * 0.43f)
       else Text(initials, color = colors.onPrimaryContainer, fontSize = (extent.value * 0.39f).sp)
+    }
+  }
+}
+
+@Composable
+internal fun SpaceAppIcon(
+  iconUrl: String?,
+  icon: String?,
+  label: String,
+  seed: String,
+  size: Dp = 26.dp,
+  cornerRadius: Dp = 7.dp,
+) {
+  val source = logoSource(iconUrl, origin = null)
+  val bitmap by key(source) {
+    produceState(source?.let(logoCache::get)) {
+      value = if (source == null) null else logoCache.get(source) ?: runInterruptible(Dispatchers.IO) {
+        try { loadLogo(source)?.also { logoCache.put(source, it) } }
+        catch (_: Exception) { null }
+      }
+    }
+  }
+  val scheme = MaterialTheme.colorScheme
+  val (badgeBg, badgeFg) = BottomTabLayoutEditor.spaceBadgeColors(seed, scheme)
+  val artwork = bitmap
+  val shape = RoundedCornerShape(cornerRadius)
+  if (artwork != null) {
+    Image(
+      bitmap = artwork.asImageBitmap(),
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.size(size).clip(shape),
+    )
+  } else {
+    val glyph = icon?.trim().orEmpty()
+    Box(
+      modifier = Modifier.size(size).clip(shape).background(badgeBg),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (glyph.isNotEmpty()) {
+        Text(
+          text = glyph,
+          fontSize = (size.value * 0.54f).sp,
+        )
+      } else {
+        val word = label.trim()
+        val initial = word.takeIf(String::isNotEmpty)
+          ?.let { String(Character.toChars(it.codePointAt(0))).uppercase() }
+          ?: "A"
+        Text(
+          text = initial,
+          fontSize = (size.value * 0.44f).sp,
+          fontWeight = FontWeight.Bold,
+          color = badgeFg,
+        )
+      }
     }
   }
 }

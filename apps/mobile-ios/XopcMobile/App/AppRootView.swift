@@ -931,8 +931,17 @@ struct AppRootView: View {
                 startNew()
             },
             spaces: appState.spaces,
+            pinnedSpaceIDs: Set(appState.pinnedSpaceTabs.compactMap { tab in
+                if case let .pinnedSpace(extID) = tab { return extID }
+                return nil
+            }),
             activeScheduledSpaceIDs: appState.resolvedMobileTabLayout.activeScheduledSpaceIDs,
             relocatedCoreTabs: appState.relocatedCoreTabs,
+            selectedTab: appState.selectedTab,
+            conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
+            conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
+            pendingAttention: pendingAttention,
+            hasPendingRecording: hasPendingRecording,
             onOpenSpace: { space in
                 leaveLinkedProject()
                 setSidebar(false)

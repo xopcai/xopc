@@ -980,7 +980,6 @@ internal fun BottomTabEditorSheet(
                 Column(Modifier.fillMaxWidth()) {
                   installedSpaces.forEachIndexed { index, space ->
                     val pinEntry = activePinnedEntries.firstOrNull { it.extensionId == space.extensionId }
-                    val (badgeBg, badgeFg) = BottomTabLayoutEditor.spaceBadgeColors(space.extensionId, scheme)
                     val selectedNative = selectedTab?.let(BottomTabLayoutEditor::replaceableTab)
                     val selectedPinnedSlot = (selectedTab as? MobileTab.PinnedSpace)?.let { sel ->
                       activePinnedEntries.firstOrNull { it.extensionId == sel.spaceId }?.slot
@@ -1060,12 +1059,14 @@ internal fun BottomTabEditorSheet(
                             )
                           },
                       )
-                      Box(
-                        modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(badgeBg),
-                        contentAlignment = Alignment.Center,
-                      ) {
-                        Text(space.name.take(1).ifBlank { "A" }, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = badgeFg)
-                      }
+                      SpaceAppIcon(
+                        iconUrl = space.iconUrl,
+                        icon = space.icon,
+                        label = space.name.ifBlank { space.extensionId },
+                        seed = space.extensionId.ifBlank { space.id },
+                        size = 30.dp,
+                        cornerRadius = 9.dp,
+                      )
                       Column(Modifier.weight(1f)) {
                         Text(space.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
