@@ -96,7 +96,20 @@ final class SpacesRuntimeTests: XCTestCase {
         let traversal = await cache.readAsset(scope: "gw-1", extensionID: "local-water", releaseID: "rel-1", relativePath: "../etc/passwd")
         XCTAssertNil(traversal)
 
-        // Verify custom entrypoint persistence across cache reload.
+        do {
+            try await cache.store(bundle: tamperedBundle(), scope: "gw-1")
+            XCTFail("Expected checksum mismatch error")
+        } catch SpaceBundleCacheError.checksumMismatch {
+            // Expected
+        }
+    }
+
+    func testBundleCachePersistsCustomEntrypointAcrossReload() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("xopc-bundle-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let cache = SpaceBundleCache(rootDirectory: tempDir)
+        let html = "<!doctype html><h1>Water Tracker</h1>"
+        let validHash = SHA256.hash(data: Data(html.utf8)).map { String(format: "%02x", $0) }.joined()
         let customManifest = SpaceBundleManifest(
             appId: "app-2",
             extensionId: "local-custom",
@@ -121,13 +134,6 @@ final class SpacesRuntimeTests: XCTestCase {
         let freshCache = SpaceBundleCache(rootDirectory: tempDir)
         let persistedEntry = await freshCache.readEntrypoint(scope: "gw-1", extensionID: "local-custom", releaseID: "rel-custom")
         XCTAssertEqual(persistedEntry, "ui/app/main.html")
-
-        do {
-            try await cache.store(bundle: tamperedBundle(), scope: "gw-1")
-            XCTFail("Expected checksum mismatch error")
-        } catch SpaceBundleCacheError.checksumMismatch {
-            // Expected
-        }
     }
 
     private func tamperedBundle() -> SpaceBundleManifest {
