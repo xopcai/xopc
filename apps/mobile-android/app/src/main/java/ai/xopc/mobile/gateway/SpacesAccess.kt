@@ -28,15 +28,17 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
   }
 
   suspend fun listStoreApps(profile: GatewayProfile): List<StoreAppItem> = scoped(profile) {
-    val root = JSONObject(gateway.request("/api/local-apps/store"))
+    val root = JSONObject(gateway.request("/api/local-apps/store?pageSize=100"))
     val items = root.optJSONArray("items") ?: JSONArray()
     List(items.length()) { index ->
       val o = items.getJSONObject(index)
+      val categories = o.optJSONArray("categories") ?: JSONArray()
       StoreAppItem(
         name = o.optString("name", ""),
         displayName = o.optString("displayName", o.optString("name", "")),
         description = o.optString("description", ""),
         category = o.optString("category", "").ifBlank { null },
+        categories = List(categories.length()) { categories.optString(it) }.filter(String::isNotBlank),
         iconUrl = o.optString("iconUrl", "").ifBlank { null },
         latestVersion = o.optString("latestVersion", "1.0.0"),
         verified = o.optBoolean("verified", false),
@@ -79,27 +81,43 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     desktopPins: List<String>? = null,
     mobilePins: List<SpaceMobilePinEntry>? = null,
     replacedMobileTabs: List<ReplaceableMobileTab>? = null,
+    mobileTabOrder: List<String>? = null,
     dynamicSlotIndex: Int? = null,
     includeDynamicSlot: Boolean = false,
   ): SpacesLayout = scoped(profile) {
-    val body = JSONObject()
-    desktopPins?.let { pins ->
-      body.put("desktopPins", JSONArray().apply { pins.forEach { put(it) } })
+    fun buildBody(includeOrder: Boolean): JSONObject = JSONObject().apply {
+      desktopPins?.let { pins ->
+        put("desktopPins", JSONArray().apply { pins.forEach { put(it) } })
+      }
+      mobilePins?.let { pins ->
+        put("mobilePins", JSONArray().apply {
+          pins.forEach { entry ->
+            put(JSONObject().put("slot", entry.slot).put("extensionId", entry.extensionId).put("mode", entry.mode))
+          }
+        })
+      }
+      replacedMobileTabs?.let { tabs ->
+        put("replacedMobileTabs", JSONArray().apply { tabs.forEach { put(it.wireKey) } })
+      }
+      if (includeOrder && mobileTabOrder != null) {
+        put("mobileTabOrder", JSONArray().apply { mobileTabOrder.forEach { put(it) } })
+      }
+      if (includeDynamicSlot) {
+        put("dynamicSlotIndex", dynamicSlotIndex ?: JSONObject.NULL)
+      }
     }
-    mobilePins?.let { pins ->
-      body.put("mobilePins", JSONArray().apply {
-        pins.forEach { entry ->
-          put(JSONObject().put("slot", entry.slot).put("extensionId", entry.extensionId).put("mode", entry.mode))
-        }
-      })
+    try {
+      parseLayout(JSONObject(gateway.request("/api/spaces/layout", "PATCH", buildBody(includeOrder = true).toString())))
+    } catch (e: Throwable) {
+      if (mobileTabOrder != null) {
+        val fallback = parseLayout(
+          JSONObject(gateway.request("/api/spaces/layout", "PATCH", buildBody(includeOrder = false).toString())),
+        )
+        fallback.copy(mobileTabOrder = mobileTabOrder)
+      } else {
+        throw e
+      }
     }
-    replacedMobileTabs?.let { tabs ->
-      body.put("replacedMobileTabs", JSONArray().apply { tabs.forEach { put(it.wireKey) } })
-    }
-    if (includeDynamicSlot) {
-      body.put("dynamicSlotIndex", dynamicSlotIndex ?: JSONObject.NULL)
-    }
-    parseLayout(JSONObject(gateway.request("/api/spaces/layout", "PATCH", body.toString())))
   }
 
   suspend fun fetchBundle(
@@ -310,6 +328,10 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     val replaced = (0 until replacedArr.length()).mapNotNull {
       ReplaceableMobileTab.fromWireKey(replacedArr.getString(it))
     }
+    val orderArr = obj.optJSONArray("mobileTabOrder") ?: JSONArray()
+    val mobileTabOrder = (0 until orderArr.length()).mapNotNull { idx ->
+      orderArr.optString(idx).takeIf { it.isNotBlank() && it != "ada" }
+    }
     val dynamicSlotIndex = if (obj.isNull("dynamicSlotIndex")) null else obj.optInt("dynamicSlotIndex", -1).takeIf { it in 0..1 }
     val schedulesObj = obj.optJSONObject("schedules") ?: JSONObject()
     val schedules = mutableMapOf<String, List<SpaceVisibilitySchedule>>()
@@ -335,6 +357,7 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
       desktopPins = desktopPins,
       mobilePins = mobilePins,
       replacedMobileTabs = replaced,
+      mobileTabOrder = mobileTabOrder,
       dynamicSlotIndex = dynamicSlotIndex,
       schedules = schedules,
       updatedAtMs = obj.optLong("updatedAtMs", 0L),

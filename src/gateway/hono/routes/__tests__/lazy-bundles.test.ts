@@ -69,17 +69,26 @@ describe('lazy route bundles', () => {
   it('loads custom spaces bundle, records, layout, and mobile-refine routes without overlapping space library or local-app development routes', () => {
     for (const path of [
       '/api/spaces/layout',
+      '/api/local-apps/mobile-jobs',
+      '/api/local-apps/mobile-create',
       '/api/local-apps/app-1/bundle/rel-1',
       '/api/local-apps/app-1/records/expenses',
       '/api/local-apps/app-1/records/expenses/rec-1',
       '/api/local-apps/app-1/records/sync',
+      '/api/local-apps/app-1/records/seed',
       '/api/local-apps/app-1/mobile-refine',
+      '/api/local-apps/app-1/blueprint/confirm',
+      '/api/local-apps/app-1/mobile-publish',
+      '/api/local-apps/app-1/mobile-job',
+      '/api/local-apps/app-1/quick-settings',
+      '/api/local-apps/app-1/rollback',
     ]) {
       expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('local-app-spaces');
     }
     expect(findAuthenticatedLazyRouteBundle('/api/spaces/items')?.id).toBe('space');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/development-conversation')?.id).toBe('local-app-development');
     expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/records/expenses/rec-1/extra')?.id).not.toBe('local-app-spaces');
+    expect(findAuthenticatedLazyRouteBundle('/api/local-apps/app-1/blueprint/extra')?.id).not.toBe('local-app-spaces');
   });
 
   it('maps proactive hub endpoints without capturing adjacent or retired RSI paths', () => {

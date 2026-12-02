@@ -3,7 +3,7 @@ import { LocalAppPreviewSessionSchema, type LocalAppPreviewSession, type LocalAp
 
 import { Skeleton } from '@/components/ui/skeleton';
 import { ExtensionMessageRouter, registerBuiltinMethods } from '@/features/extensions/extension-message-router';
-import { buildThemeInfo } from '@/features/extensions/theme-bridge';
+import { buildThemeInfo, observeExtensionTheme } from '@/features/extensions/theme-bridge';
 import { useThemeStore } from '@/stores/theme-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useGatewayStore } from '@/stores/gateway-store';
@@ -40,7 +40,6 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
   const channelPostRef = useRef<((message: unknown) => void) | null>(null);
   const routerRef = useRef<ExtensionMessageRouter | null>(null);
   const language = useLocaleStore(state => state.language);
-  const theme = useThemeStore(state => state.resolved);
   const fail = (cause: unknown) => {
     const message = cause instanceof Error ? cause.message : String(cause);
     setError(message);
@@ -127,8 +126,10 @@ export function LocalAppPreviewFrame({ appId, sourceHash, mode, resourceScopes, 
 
   useEffect(() => {
     if (!session) return;
-    routerRef.current?.sendEvent(session.extensionId, 'theme.changed', buildThemeInfo(theme));
-  }, [session, theme]);
+    return observeExtensionTheme((theme) => {
+      routerRef.current?.sendEvent(session.extensionId, 'theme.changed', theme);
+    });
+  }, [session]);
 
   useEffect(() => {
     if (!session) return;

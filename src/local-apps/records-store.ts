@@ -450,4 +450,108 @@ export class SpaceRecordsStore {
     const cursorMs = applied.reduce((max, item) => Math.max(max, item.record.updatedAtMs), Date.now());
     return { applied, conflicts, cursorMs };
   }
+
+  seedRecords(
+    extensionId: string,
+    seedByCollection: Record<string, Array<Record<string, unknown>>>,
+    collectionsByName?: Map<string, SpaceCollection>,
+  ): { insertedCount: number; insertedByCollection: Map<string, SpaceRecord[]> } {
+    const insertedByCollection = new Map<string, SpaceRecord[]>();
+    let insertedCount = 0;
+
+    runSqliteWriteTransaction(() => {
+      const db = getSqliteDatabase();
+      for (const [rawCollection, rows] of Object.entries(seedByCollection)) {
+        const parsedCollection = SpaceCollectionNameSchema.safeParse(rawCollection);
+        if (!parsedCollection.success || !Array.isArray(rows) || rows.length === 0) continue;
+        const collection = parsedCollection.data;
+
+        // Skip seeding if this collection already contains any live records.
+        const existingCount = (db.prepare(`
+          SELECT COUNT(*) AS cnt
+          FROM local_app_records
+          WHERE extension_id = ? AND collection = ? AND deleted_at_ms IS NULL
+        `).get(extensionId, collection) as { cnt: number }).cnt;
+        if (existingCount > 0) continue;
+
+        const schema = collectionsByName?.get(collection);
+        const inserted: SpaceRecord[] = [];
+        const limited = rows.slice(0, 6);
+        for (let idx = 0; idx < limited.length; idx += 1) {
+          const item = limited[idx];
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const recordId = `seed-${collection}-${idx + 1}`;
+          try {
+            const outcome = this.upsert(
+              extensionId,
+              collection,
+              {
+                recordId,
+                data: item as SpaceRecord['data'],
+              },
+              'agent',
+              schema,
+            );
+            inserted.push(outcome.record);
+            insertedCount += 1;
+          } catch {
+            // Skip malformed starter rows rather than blocking app publication.
+          }
+        }
+        if (inserted.length > 0) {
+          insertedByCollection.set(collection, inserted);
+        }
+      }
+    });
+
+    return { insertedCount, insertedByCollection };
+  }
+
+  countSeedRecords(extensionId: string): number {
+    const db = getSqliteDatabase();
+    const row = db.prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM local_app_records
+      WHERE extension_id = ?
+        AND record_id LIKE 'seed-%'
+        AND deleted_at_ms IS NULL
+    `).get(extensionId) as { cnt: number } | undefined;
+    return row?.cnt ?? 0;
+  }
+
+  clearSeedRecords(extensionId: string): { clearedCount: number; clearedByCollection: Map<string, SpaceRecord[]> } {
+    const clearedByCollection = new Map<string, SpaceRecord[]>();
+    let clearedCount = 0;
+
+    runSqliteWriteTransaction(() => {
+      const db = getSqliteDatabase();
+      const rows = db.prepare(`
+        SELECT extension_id, collection, record_id, data_json, version, updated_at_ms, updated_by, deleted_at_ms
+        FROM local_app_records
+        WHERE extension_id = ?
+          AND record_id LIKE 'seed-%'
+          AND deleted_at_ms IS NULL
+      `).all(extensionId) as RecordRow[];
+
+      const now = Date.now();
+      for (const row of rows) {
+        const nextVersion = row.version + 1;
+        db.prepare(`
+          UPDATE local_app_records
+          SET version = ?, updated_at_ms = ?, updated_by = 'user', deleted_at_ms = ?
+          WHERE extension_id = ? AND collection = ? AND record_id = ?
+        `).run(nextVersion, now, now, extensionId, row.collection, row.record_id);
+
+        const updated = this.get(extensionId, row.collection, row.record_id);
+        if (updated) {
+          const list = clearedByCollection.get(row.collection) ?? [];
+          list.push(updated);
+          clearedByCollection.set(row.collection, list);
+          clearedCount += 1;
+        }
+      }
+    });
+
+    return { clearedCount, clearedByCollection };
+  }
 }

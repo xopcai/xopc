@@ -63,7 +63,7 @@ export function AgentDefaultsRuntimePanel({
             <input type="checkbox" checked={draft.runtime.codemode?.enabled ?? false}
               onChange={event => setDraft({ ...draft, runtime: { ...draft.runtime,
                 codemode: { ...draft.runtime.codemode, enabled: event.target.checked } } })}
-              className="mt-1 size-4 accent-[var(--color-accent)]" />
+              className="ui-checkbox mt-1" />
             <span><span className="block text-base font-semibold text-fg">{zh ? 'Codemode 读取试点' : 'Codemode read pilot'}</span>
               <span className="mt-1 block text-sm text-fg-muted">{zh ? '允许智能体用脚本组合已授权的读取工具。默认关闭，保留普通工具调用。' : 'Let agents combine authorized reads in scripts. Off by default; ordinary tool calls stay available.'}</span>
             </span>

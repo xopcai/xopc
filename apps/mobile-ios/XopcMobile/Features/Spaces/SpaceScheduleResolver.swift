@@ -52,42 +52,58 @@ enum SpaceScheduleResolver {
         let scheduledNow = activeScheduledSpaces(layout: layout, at: date, calendar: calendar)
         let scheduledSet = Set(scheduledNow)
 
-        let resolvedPinIDs = resolvePinnedSpaceIDs(
+        let (resolvedPinIDs, pinOriginMap) = resolvePinnedSpaceIDs(
             layout: layout,
             installedExtensionIDs: installedExtensionIDs,
             attentionSpaceIDs: attentionSpaceIDs,
             scheduledNow: scheduledNow
         )
 
-        guard !resolvedPinIDs.isEmpty else {
-            return ResolvedMobileTabLayout(
-                visibleBottomTabs: MobileTab.coreTabs,
-                relocatedCoreTabs: [],
-                activeScheduledSpaceIDs: scheduledSet
-            )
-        }
-
         let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
         var replaced: [ReplaceableMobileTab] = []
-        for tab in layout.replacedMobileTabs where replaced.count < resolvedPinIDs.count {
+        let minReplaced = resolvedPinIDs.count
+        let maxReplaced = min(4, 3 + resolvedPinIDs.count)
+        for tab in layout.replacedMobileTabs where replaced.count < maxReplaced {
             if !replaced.contains(tab) {
                 replaced.append(tab)
             }
         }
-        for tab in fallbackReplacementOrder where replaced.count < resolvedPinIDs.count {
+        for tab in fallbackReplacementOrder where replaced.count < minReplaced {
             if !replaced.contains(tab) {
                 replaced.append(tab)
             }
         }
 
         let replacedSet = Set(replaced.map(\.mobileTab))
+        let allowedCoreTabs = MobileTab.coreTabs.filter { $0 != .ada && !replacedSet.contains($0) }
+        let defaultNonAda = allowedCoreTabs + resolvedPinIDs.map { MobileTab.pinnedSpace($0) }
+
+        var orderedNonAda: [MobileTab] = []
+        if !layout.mobileTabOrder.isEmpty {
+            for token in layout.mobileTabOrder where orderedNonAda.count < 4 {
+                let resolvedTab: MobileTab?
+                if token.hasPrefix("pinnedSpace:") {
+                    let rawID = String(token.dropFirst("pinnedSpace:".count))
+                    let mappedID = pinOriginMap[rawID] ?? rawID
+                    resolvedTab = resolvedPinIDs.contains(mappedID) ? .pinnedSpace(mappedID) : nil
+                } else if let native = ReplaceableMobileTab(rawValue: token), allowedCoreTabs.contains(native.mobileTab) {
+                    resolvedTab = native.mobileTab
+                } else {
+                    resolvedTab = nil
+                }
+                if let resolvedTab, !orderedNonAda.contains(resolvedTab) {
+                    orderedNonAda.append(resolvedTab)
+                }
+            }
+        }
+        for fallbackTab in defaultNonAda where orderedNonAda.count < 4 {
+            if !orderedNonAda.contains(fallbackTab) {
+                orderedNonAda.append(fallbackTab)
+            }
+        }
+
         var visible: [MobileTab] = [.ada]
-        for tab in MobileTab.coreTabs where tab != .ada && !replacedSet.contains(tab) {
-            visible.append(tab)
-        }
-        for spaceID in resolvedPinIDs where visible.count < 5 {
-            visible.append(.pinnedSpace(spaceID))
-        }
+        visible.append(contentsOf: orderedNonAda.prefix(4))
 
         return ResolvedMobileTabLayout(
             visibleBottomTabs: Array(visible.prefix(5)),
@@ -101,8 +117,9 @@ enum SpaceScheduleResolver {
         installedExtensionIDs: Set<String>,
         attentionSpaceIDs: Set<String>,
         scheduledNow: [String]
-    ) -> [String] {
+    ) -> ([String], [String: String]) {
         var resolvedPinIDs: [String] = []
+        var pinOriginMap: [String: String] = [:]
         let sortedPins = layout.mobilePins.sorted { $0.slot < $1.slot }
         for pin in sortedPins where resolvedPinIDs.count < 2 {
             var candidateID = pin.extensionId
@@ -115,8 +132,9 @@ enum SpaceScheduleResolver {
             }
             if installedExtensionIDs.contains(candidateID), !resolvedPinIDs.contains(candidateID) {
                 resolvedPinIDs.append(candidateID)
+                pinOriginMap[pin.extensionId] = candidateID
             }
         }
-        return resolvedPinIDs
+        return (resolvedPinIDs, pinOriginMap)
     }
 }

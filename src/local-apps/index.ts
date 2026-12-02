@@ -1,4 +1,8 @@
 export { LocalAppService, type LocalAppServiceOptions } from './service.js';
+export {
+  MobileAppBuildCoordinator,
+  type MobileAppBuildCoordinatorOptions,
+} from './mobile-build-coordinator.js';
 export { LocalAppStore } from './store.js';
 export {
   SpaceRecordsStore,

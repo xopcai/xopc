@@ -27,6 +27,8 @@ import {
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR, { useSWRConfig } from 'swr';
 
+import storeAppCategories from '../../../catalog/categories.json';
+
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { createComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
@@ -35,7 +37,7 @@ import {
   getSpacesLayout,
   installStoreApp,
   listLocalApps,
-  listStoreApps,
+  listStoreAppDirectory,
   removeStoreApp,
   upgradeStoreApp,
   type LocalApp,
@@ -87,16 +89,15 @@ function toneForSeed(seed: string): string {
 }
 
 function categoryLabel(category: string | undefined, zh: boolean): string {
-  const key = (category ?? '').toLowerCase();
+  const key = category?.toLowerCase();
   if (key === 'all') return zh ? '全部' : 'All';
-  if (key === 'daily') return zh ? '日常' : 'Daily';
-  if (key === 'productivity' || key === 'efficiency') return zh ? '效率' : 'Productivity';
-  if (key === 'finance') return zh ? '财务' : 'Finance';
-  if (key === 'life' || key === 'lifestyle') return zh ? '生活' : 'Lifestyle';
-  if (key === 'health') return zh ? '健康' : 'Health';
-  if (key === 'reading') return zh ? '阅读' : 'Reading';
-  if (key === 'travel') return zh ? '旅行' : 'Travel';
-  return category || (zh ? '精选' : 'Featured');
+  if (!key) return zh ? '未分类' : 'Uncategorized';
+  const aliases: Record<string, string> = { efficiency: 'productivity', lifestyle: 'life', reading: 'learning', tools: 'utility' };
+  const normalized = aliases[key] ?? key;
+  const label = Object.hasOwn(storeAppCategories, normalized)
+    ? storeAppCategories[normalized as keyof typeof storeAppCategories]
+    : undefined;
+  return label?.[zh ? 'zh-CN' : 'en'] ?? category ?? key;
 }
 
 function AppSquircleIcon({
@@ -162,7 +163,7 @@ export function LocalAppsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading, error } = useSWR('local-apps-list', listLocalApps);
-  const { data: storeCatalog, isLoading: storeLoading } = useSWR('local-apps-store', () => listStoreApps());
+  const { data: storeCatalog, isLoading: storeLoading } = useSWR('local-apps-store', listStoreAppDirectory);
   const { data: layout } = useSWR('spaces-layout', getSpacesLayout);
 
   useEffect(() => {
@@ -216,7 +217,7 @@ export function LocalAppsPage() {
     return () => clearPageHeader();
   }, [clearPageHeader, setPageHeader, zh]);
 
-  const storeItems = useMemo(() => storeCatalog?.items ?? [], [storeCatalog]);
+  const storeItems = useMemo(() => storeCatalog ?? [], [storeCatalog]);
 
   const featuredStoreItems = useMemo(() => {
     const verified = storeItems.filter((item) => item.verified);
@@ -224,12 +225,9 @@ export function LocalAppsPage() {
   }, [storeItems]);
 
   const availableCategories = useMemo(() => {
-    const keys: string[] = ['all'];
-    for (const item of storeItems) {
-      const cat = item.category?.trim();
-      if (cat && !keys.includes(cat)) keys.push(cat);
-    }
-    return keys;
+    const keys = new Set(storeItems.flatMap(({ category, categories }) => [category, ...categories])
+      .filter((key): key is string => Boolean(key?.trim())));
+    return ['all', ...Object.keys(storeAppCategories).filter((key) => keys.delete(key)), ...[...keys].sort()];
   }, [storeItems]);
 
   const filteredStoreItems = useMemo(() => {
@@ -636,8 +634,8 @@ export function LocalAppsPage() {
             <h2 className="text-base font-semibold tracking-tight text-fg">
               {zh ? '探索全部' : 'Discover'}
             </h2>
-            {availableCategories.length > 2 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
+            {availableCategories.length > 1 ? (
+              <div role="group" aria-label={zh ? '应用分类' : 'App categories'} className="flex flex-wrap items-center gap-1.5">
                 {availableCategories.map((key) => {
                   const active = storeCategory === key;
                   return (
@@ -645,6 +643,7 @@ export function LocalAppsPage() {
                       key={key}
                       type="button"
                       onClick={() => setStoreCategory(key)}
+                      aria-pressed={active}
                       className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                         active
                           ? 'bg-fg text-surface-base'

@@ -47,7 +47,6 @@ struct AssistantStagesView: View {
     let answerStarted: Bool
     let paused: Bool
     var connected = true
-    var onOpenExecution: (() -> Void)?
     @State private var expanded = false
 
     private var status: String? {
@@ -92,7 +91,7 @@ struct AssistantStagesView: View {
                     .foregroundStyle(status == "error" ? Color.red : Color.secondary)
                     .accessibilityIdentifier("assistant-stages-status")
             } else {
-                AgentLiveStatusCapsule(progress: progress, connected: connected, onOpenExecution: onOpenExecution)
+                AssistantActivityView(connected: connected)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,78 +99,14 @@ struct AssistantStagesView: View {
     }
 }
 
-private struct AgentLiveStatusCapsule: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.locale) private var locale
-    let progress: AssistantRunProgress
-    let connected: Bool
-    let onOpenExecution: (() -> Void)?
-
-    private var animateDots: Bool {
-        connected && !reduceMotion && scenePhase == .active
-    }
-
-    private var statusText: String {
-        let base = AppLocalization.string(progress.agentStatusKey, locale: locale)
-        guard progress.completedToolCount > 0 else { return base }
-        let format = AppLocalization.string("已完成 %lld 步", locale: locale)
-        let countText = String(format: format, locale: locale, Int64(progress.completedToolCount))
-        return "\(base) · \(countText)"
-    }
-
-    var body: some View {
-        Group {
-            if let onOpenExecution {
-                Button(action: onOpenExecution) {
-                    capsuleContent(showChevron: true)
-                }
-                .buttonStyle(.plain)
-            } else {
-                capsuleContent(showChevron: false)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(statusText)
-        .accessibilityHint(onOpenExecution != nil ? AppLocalization.string("查看执行过程", locale: locale) : "")
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("assistant-waiting")
-    }
-
-    private func capsuleContent(showChevron: Bool) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                ForEach(0 ..< 3, id: \.self) { index in
-                    WaitingReplyDot(index: index, animate: animateDots, size: 6)
-                }
-            }
-            Text(verbatim: statusText)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            if showChevron {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .background(Color.secondary.opacity(0.1), in: .capsule)
-        .contentShape(.capsule)
-    }
-}
-
 private struct WaitingReplyDot: View {
     let index: Int
     let animate: Bool
-    var size: CGFloat = 7
     @State private var lifted = false
 
     var body: some View {
         Circle().fill(.secondary)
-            .frame(width: size, height: size)
+            .frame(width: 7, height: 7)
             .opacity(animate && lifted ? 0.85 : 0.4)
             .scaleEffect(animate && lifted ? 1.08 : 0.92)
             .offset(y: animate && lifted ? -3 : 0)

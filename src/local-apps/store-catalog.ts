@@ -257,59 +257,51 @@ export async function listStoreAppCatalog(
   const page = Math.max(1, Math.floor(params.page ?? 1));
   const pageSize = Math.max(1, Math.min(100, Math.floor(params.pageSize ?? 50)));
   const storeBase = resolveExtensionsStoreBaseUrl(config);
-  const localEntries = readLocalCatalogEntries();
-  const localItems = localEntries.map((entry) => mapLocalCatalogEntryToItem(entry, installedApps));
+  const localItems = readLocalCatalogEntries()
+    .map((entry) => mapLocalCatalogEntryToItem(entry, installedApps))
+    .filter((item) => matchesFilter(item, params));
 
   let storeReachable = false;
-  let remoteItems: StoreAppCatalogItem[] = [];
+  let source: StoreAppCatalogResponse['source'] = 'local-catalog';
+  let matching = localItems;
   if (!process.env.XOPC_APP_STORE_LOCAL_ONLY) {
     try {
-      const response = await listAppPackages(storeBase, {
-        q: params.q,
-        category: params.category,
-        sort: params.sort,
-        page,
-        pageSize,
-      });
+      // Merge the catalogs before filtering and paginating so local packages appear exactly once.
+      // The full list also provides secondary categories when talking to older Store servers.
+      const options = { q: params.q, sort: params.sort, pageSize: 50 };
+      const remote = new Map<string, StoreAppCatalogItem>();
+      let remotePage = 1;
+      let lastPage: number;
+      do {
+        const response = await listAppPackages(storeBase, { ...options, page: remotePage });
+        for (const raw of response.items ?? []) {
+          const item = mapStorePackageToItem(raw, installedApps);
+          remote.set(item.name, item);
+        }
+        lastPage = response.meta?.totalPages ?? 1;
+        remotePage++;
+      } while (remotePage <= lastPage);
+
+      const listed = [...remote.values()].filter((item) => matchesFilter(item, { category: params.category }));
+      const localOnly = localItems.filter((item) => !remote.has(item.name));
+      matching = [...listed, ...localOnly];
       storeReachable = true;
-      remoteItems = (response.items ?? []).map((item) =>
-        mapStorePackageToItem(item as SkillsStorePackageListItem, installedApps),
-      );
-      if (remoteItems.length > 0) {
-        // Merge any local catalog items not yet published to store so official apps stay discoverable.
-        const remoteNames = new Set(remoteItems.map((item) => item.name));
-        const extraLocal = localItems
-          .filter((item) => !remoteNames.has(item.name) && matchesFilter(item, params));
-        const merged = [...remoteItems, ...extraLocal];
-        return {
-          items: merged,
-          source: extraLocal.length > 0 ? 'mixed' : 'store',
-          storeReachable: true,
-          meta: {
-            page: response.meta?.page ?? page,
-            pageSize: response.meta?.pageSize ?? pageSize,
-            total: (response.meta?.total ?? remoteItems.length) + extraLocal.length,
-            totalPages: Math.max(1, Math.ceil(((response.meta?.total ?? remoteItems.length) + extraLocal.length) / pageSize)),
-          },
-        };
-      }
+      source = localOnly.length ? (listed.length ? 'mixed' : 'local-catalog') : 'store';
     } catch (err) {
       log.warn({ err, storeBase }, 'Failed to fetch type=app catalog from xopc-store; falling back to local catalog');
     }
   }
 
-  const filteredLocal = localItems.filter((item) => matchesFilter(item, params));
   const start = (page - 1) * pageSize;
-  const paged = filteredLocal.slice(start, start + pageSize);
   return {
-    items: paged,
-    source: 'local-catalog',
+    items: matching.slice(start, start + pageSize),
+    source,
     storeReachable,
     meta: {
       page,
       pageSize,
-      total: filteredLocal.length,
-      totalPages: Math.max(1, Math.ceil(filteredLocal.length / pageSize)),
+      total: matching.length,
+      totalPages: Math.max(1, Math.ceil(matching.length / pageSize)),
     },
   };
 }
@@ -400,7 +392,7 @@ export async function downloadOrPackStoreApp(
     } catch (err) {
       // Fall back to local official catalog only if the package exists locally.
       const localEntry = readLocalCatalogEntries().find((entry) => entry.name === cleanName);
-      if (!localEntry) {
+      if (!localEntry || (version && localEntry.manifest.version !== version)) {
         throw err;
       }
       log.warn({ err, packageName: cleanName }, 'Falling back to local official catalog package');
@@ -408,8 +400,8 @@ export async function downloadOrPackStoreApp(
   }
 
   const localEntry = readLocalCatalogEntries().find((entry) => entry.name === cleanName);
-  if (!localEntry) {
-    throw new Error(`App package not found in store or local catalog: ${cleanName}`);
+  if (!localEntry || (version && localEntry.manifest.version !== version)) {
+    throw new Error(`App package not found in store or local catalog: ${version ? `${cleanName}@${version}` : cleanName}`);
   }
   const packed = packAppDirectoryToZip(localEntry.dir);
   const loc = packed.manifest.localizations;

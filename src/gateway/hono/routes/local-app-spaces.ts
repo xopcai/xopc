@@ -2,9 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
 
 import {
+  MobileAppBlueprintConfirmRequestSchema,
+  MobileAppCreateRequestSchema,
   SpaceMobileRefineRequestSchema,
+  SpaceQuickSettingsPatchSchema,
   SpaceRecordsSyncRequestSchema,
   SpaceRecordUpsertInputSchema,
+  SpaceRollbackRequestSchema,
   SpacesLayoutPatchSchema,
 } from '@xopcai/gateway-contract';
 
@@ -14,7 +18,18 @@ import {
   SpaceRecordQuotaExceededError,
   SpaceRecordVersionConflictError,
 } from '../../../local-apps/records-store.js';
+import { getGatewayPrincipal } from '../../security/gateway-principal.js';
+import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
+
+function sanitizeAppForPrincipal<T extends { draftPreviewUrl?: string }>(
+  app: T,
+  isAdmin: boolean,
+): T | Omit<T, 'draftPreviewUrl'> {
+  if (isAdmin) return app;
+  const { draftPreviewUrl: _draftPreviewUrl, ...rest } = app;
+  return rest;
+}
 
 function resolveAppOr404(deps: AuthenticatedRouteDeps, appIdOrExtId: string) {
   return deps.service.localApps.get(appIdOrExtId)
@@ -250,6 +265,112 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
     }
   });
 
+  app.get('/api/local-apps/mobile-jobs', (c) => {
+    try {
+      const jobs = deps.service.mobileAppBuilds?.listActiveJobs() ?? [];
+      return c.json({ jobs });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/mobile-create', deps.chatRateLimitMiddleware, async (c) => {
+    try {
+      const raw = await c.req.json().catch(() => null);
+      const parsed = MobileAppCreateRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid mobile create payload', issues: parsed.error.issues }, 400);
+      }
+      const result = await deps.service.mobileAppBuilds.startMobileCreate(parsed.data);
+      return c.json(result, result.status === 'started' ? 202 : 200);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/blueprint/confirm', deps.chatRateLimitMiddleware, async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = MobileAppBlueprintConfirmRequestSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid blueprint confirmation payload', issues: parsed.error.issues }, 400);
+      }
+      const job = await deps.service.mobileAppBuilds.confirmBlueprint(target.id, parsed.data);
+      return c.json({ job }, 202);
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/mobile-publish', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const job = await deps.service.mobileAppBuilds.confirmPermissionAndPublish(target.id);
+      return c.json({ job });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.delete('/api/local-apps/:appId/mobile-job', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ cancelled: true, deletedDraft: false });
+      return c.json(deps.service.mobileAppBuilds.cancelJob(target.id));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.patch('/api/local-apps/:appId/quick-settings', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => null);
+      const parsed = SpaceQuickSettingsPatchSchema.safeParse(raw);
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid quick settings payload', issues: parsed.error.issues }, 400);
+      }
+      const updated = deps.service.localApps.updateQuickSettings(target.id, parsed.data);
+      const principal = getGatewayPrincipal(c);
+      const isAdmin = hasGatewayScope(principal.scopes, 'gateway.admin');
+      return c.json({ app: sanitizeAppForPrincipal(updated, isAdmin) });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.post('/api/local-apps/:appId/rollback', async (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      const raw = await c.req.json().catch(() => ({}));
+      const parsed = SpaceRollbackRequestSchema.safeParse(raw ?? {});
+      if (!parsed.success) {
+        return c.json({ error: 'Invalid rollback payload', issues: parsed.error.issues }, 400);
+      }
+      const updated = await deps.service.localApps.rollbackToPrevious(target.id, parsed.data.releaseId);
+      const principal = getGatewayPrincipal(c);
+      const isAdmin = hasGatewayScope(principal.scopes, 'gateway.admin');
+      return c.json({ app: sanitizeAppForPrincipal(updated, isAdmin) });
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
+  app.delete('/api/local-apps/:appId/records/seed', (c) => {
+    try {
+      const target = resolveAppOr404(deps, c.req.param('appId'));
+      if (!target) return c.json({ error: 'Space not found' }, 404);
+      return c.json(deps.service.localApps.clearSeedRecords(target.id));
+    } catch (error) {
+      return capabilityHttpError(c, error);
+    }
+  });
+
   app.post('/api/local-apps/:appId/mobile-refine', deps.chatRateLimitMiddleware, async (c) => {
     try {
       const target = resolveAppOr404(deps, c.req.param('appId'));
@@ -259,6 +380,17 @@ export function registerLocalAppSpacesRoutes(app: Hono, deps: AuthenticatedRoute
       if (!parsed.success) {
         return c.json({ error: 'Invalid refine payload', issues: parsed.error.issues }, 400);
       }
+      if (deps.service.mobileAppBuilds) {
+        const result = await deps.service.mobileAppBuilds.startMobileRefine(target.id, parsed.data);
+        return c.json({
+          appId: result.appId,
+          conversationId: result.conversationId,
+          runId: result.runId,
+          jobId: result.job.jobId,
+          accepted: true as const,
+        }, 202);
+      }
+
       const conversationId = deps.service.localApps.resolveDevelopmentConversation(target.id);
       const collections = readCollectionsFromWorkspace(target.workspaceRoot).map((item) => item.name);
       const contextLines = [

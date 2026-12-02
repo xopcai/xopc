@@ -462,7 +462,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
   if (embedded) {
     return (
       <div className="flex w-full flex-col gap-4">
-        {actionError ? <p className="text-sm text-red-600 dark:text-red-400">{actionError}</p> : null}
+        {actionError ? <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{actionError}</p> : null}
 
         {brokerSecretBlock}
 
@@ -491,7 +491,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
           >
             <input
               type="checkbox"
-              className="size-4 rounded border-edge accent-accent"
+              className="ui-checkbox"
               checked={autoStartEnabled}
               disabled={savingAutoStart || (!autoStartEnabled && !status?.canAutoStart)}
               onChange={toggleAutoStart}
@@ -554,7 +554,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
         </div>
       ) : null}
 
-      {actionError ? <p className="text-sm text-red-600 dark:text-red-400">{actionError}</p> : null}
+      {actionError ? <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{actionError}</p> : null}
 
       {brokerSecretBlock}
 
@@ -602,7 +602,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
         >
           <input
             type="checkbox"
-            className="size-4 rounded border-edge accent-accent"
+            className="ui-checkbox"
             checked={autoStartEnabled}
             disabled={savingAutoStart || (!autoStartEnabled && !status?.canAutoStart)}
             onChange={toggleAutoStart}

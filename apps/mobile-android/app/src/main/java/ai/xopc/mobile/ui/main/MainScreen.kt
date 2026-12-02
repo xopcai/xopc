@@ -1407,6 +1407,25 @@ internal fun MainContent(
       val fetchedLayout = runCatching { access.fetchLayout(profile) }.getOrNull()
       if (fetchedSpaces != null) spaces = fetchedSpaces
       if (fetchedLayout != null) spacesLayout = fetchedLayout
+      val currentSpaces = fetchedSpaces ?: spaces
+      val currentLayout = fetchedLayout ?: spacesLayout
+      val pinnedIds = currentLayout.mobilePins.map { it.extensionId }.toSet()
+      val targets = currentSpaces.filter { it.extensionId in pinnedIds && it.activeReleaseId != null }
+      if (targets.isNotEmpty()) {
+        val accountScope = "${profile.gatewayId}_${profile.deviceId}"
+        val cacheDir = java.io.File(voiceContext.filesDir, "xopc-space-bundles")
+        spacesScope.launch(Dispatchers.IO) {
+          val bundleCache = ai.xopc.mobile.gateway.SpaceBundleCache(cacheDir)
+          for (space in targets) {
+            val releaseId = space.activeReleaseId ?: continue
+            if (bundleCache.hasBundle(accountScope, space.extensionId, releaseId)) continue
+            runCatching {
+              val manifest = access.fetchBundle(profile, space.id, releaseId)
+              bundleCache.store(manifest, accountScope)
+            }
+          }
+        }
+      }
     }
   }
   val applySpacesLayout: suspend (ai.xopc.mobile.gateway.SpacesLayout) -> Unit = { nextLayout ->
@@ -1420,6 +1439,7 @@ internal fun MainContent(
           profile = profile,
           mobilePins = nextLayout.mobilePins,
           replacedMobileTabs = nextLayout.replacedMobileTabs,
+          mobileTabOrder = nextLayout.mobileTabOrder,
         )
         spacesLayout = synced
       } catch (e: Throwable) {
@@ -4922,8 +4942,6 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             previewEligible = message.id != latestMessageId && connection.messages.any { it.id == message.id },
             onViewMore = { messageDetailId = message.id },
             revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },
-            showExecutionSummary = !isPersonalChat,
-            onOpenExecution = { onOpenExecution(message.id) },
             loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) })
             generatedCards[message.renderId]?.let { cards ->
               GeneratedMediaRows(cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
@@ -4939,11 +4957,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
         }
         if (showStagedProgress) {
           item(key = "assistant-waiting") {
-            val executionRunId = connection.runProgress.runId ?: connection.activeRunId
             AssistantStagesView(progress = connection.runProgress, answerStarted = answerStarted,
               connected = connection.realtimeStatus == "connected",
-              paused = connection.clarification != null || connection.activeSecretRequest != null,
-              onOpenExecution = executionRunId?.let { id -> { onOpenExecution(id) } })
+              paused = connection.clarification != null || connection.activeSecretRequest != null)
           }
         } else if (showPersonalWaiting) {
           item(key = "assistant-waiting") {

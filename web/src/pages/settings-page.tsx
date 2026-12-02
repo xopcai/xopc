@@ -7,6 +7,8 @@ import {
   loadAppearanceSettingsPanel,
   loadDesktopPetSettingsPanel,
   loadGatewaySettingsPanel,
+  loadMcpServerSettingsPage,
+  loadUpdatesSettingsPanel,
   loadRuntimeToolsSettingsPanel,
   loadEndpointToolsManagementSettings,
   loadKeyboardShortcutsSettingsPanel,
@@ -26,10 +28,12 @@ const SECTIONS: SettingsSectionId[] = [
   'keyboard-shortcuts',
   'personal',
   'system',
+  'updates',
   'desktop-pet',
   'desktop-app',
   'agent-defaults',
   'gateway',
+  'mcp-server',
   'runtimes',
   'devices',
   'remote-access',
@@ -51,6 +55,12 @@ const AppManagementSettingsPanel = lazy(() =>
 );
 const GatewaySettingsPanel = lazy(() =>
   loadGatewaySettingsPanel().then((m) => ({ default: m.GatewaySettingsPanel })),
+);
+const McpServerSettingsPage = lazy(() =>
+  loadMcpServerSettingsPage().then((m) => ({ default: m.McpServerSettingsPage })),
+);
+const UpdatesSettingsPanel = lazy(() =>
+  loadUpdatesSettingsPanel().then((m) => ({ default: m.UpdatesSettingsPanel })),
 );
 const RuntimeToolsSettingsPanel = lazy(() =>
   loadRuntimeToolsSettingsPanel().then((m) => ({ default: m.RuntimeToolsSettingsPanel })),
@@ -129,6 +139,14 @@ export function SettingsPage() {
 
   if (id === 'gateway') {
     return renderLazySection(GatewaySettingsPanel);
+  }
+
+  if (id === 'mcp-server') {
+    return renderLazySection(McpServerSettingsPage);
+  }
+
+  if (id === 'updates') {
+    return renderLazySection(UpdatesSettingsPanel);
   }
 
   if (id === 'runtimes') {

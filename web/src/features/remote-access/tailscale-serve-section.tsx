@@ -120,7 +120,7 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
       ) : null}
 
       {embedded && data?.tailscale.cliAvailable === false ? (
-        <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-fg-muted">
+        <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning-fg" role="status">
           {t.cliMissingIntro}{' '}
           <TailscaleDownloadLink label={t.cliMissingDownloadLink} />
           {t.cliMissingSuffix}
@@ -142,7 +142,7 @@ export function TailscaleServeSection({ embedded = false }: { embedded?: boolean
                 <CopyTextRow text={publicUrl} labels={copyLabels} />
               </div>
             ) : null}
-            {error ? <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
+            {error ? <p className="mt-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{error}</p> : null}
             <div className="mt-3 flex flex-wrap gap-2">
               {!active ? (
                 <Button type="button" disabled={busy || !cliAvailable} onClick={() => void onStart()}>

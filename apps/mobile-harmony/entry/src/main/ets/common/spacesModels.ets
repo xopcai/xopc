@@ -22,6 +22,7 @@ export interface XopcSpacesLayout {
   desktopPins: string[];
   mobilePins: XopcSpaceMobilePinEntry[];
   replacedMobileTabs: XopcReplaceableMobileTab[];
+  mobileTabOrder?: string[];
   dynamicSlotIndex?: number;
   schedules: Record<string, XopcSpaceVisibilitySchedule[]>;
   updatedAt?: string;
@@ -48,6 +49,7 @@ export interface XopcStoreAppItem {
   displayName: string;
   description: string;
   category?: string;
+  categories?: string[];
   iconUrl?: string;
   latestVersion: string;
   verified: boolean;
@@ -156,6 +158,7 @@ export function createEmptySpacesLayout(): XopcSpacesLayout {
     desktopPins: [],
     mobilePins: [],
     replacedMobileTabs: [],
+    mobileTabOrder: [],
     dynamicSlotIndex: undefined,
     schedules: {},
     updatedAt: undefined,

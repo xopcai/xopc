@@ -2,9 +2,11 @@ import { z } from 'zod';
 
 import {
   SpaceCollectionNameSchema,
+  SpaceCollectionSchema,
   SpaceRecordIdSchema,
   SpaceRecordSchema,
   SpaceRecordsListResponseSchema,
+  type SpaceRecord,
 } from '@xopcai/gateway-contract';
 
 import {
@@ -13,8 +15,26 @@ import {
   defineReadCapability,
   type CapabilityDispatcher,
 } from '../../capabilities/runtime/dispatcher.js';
-import { readCollectionsFromWorkspace, SpaceRecordsStore } from '../records-store.js';
+import {
+  readCollectionsFromWorkspace,
+  SpaceRecordQuotaExceededError,
+  SpaceRecordsStore,
+  SpaceRecordVersionConflictError,
+} from '../records-store.js';
 import type { LocalAppService } from '../service.js';
+
+const RecordsCollectionsInputSchema = z.strictObject({
+  appId: z.string().min(1).optional(),
+  extensionId: z.string().min(1).optional(),
+});
+
+const RecordsCollectionsOutputSchema = z.strictObject({
+  appId: z.string().min(1),
+  extensionId: z.string().min(1),
+  collections: z.array(SpaceCollectionSchema),
+  storedCollections: z.array(SpaceCollectionNameSchema),
+  collectionNames: z.array(SpaceCollectionNameSchema),
+});
 
 const RecordsListInputSchema = z.strictObject({
   appId: z.string().min(1).optional(),
@@ -65,7 +85,7 @@ function resolveTargetApp(
   const app = targetExt
     ? service.findByExtensionId(targetExt)
     : input.appId
-      ? service.get(input.appId)
+      ? (service.get(input.appId) ?? service.findByExtensionId(input.appId))
       : null;
   if (!app) {
     throw new CapabilityError('NOT_FOUND', 'Space (local app) not found');
@@ -73,12 +93,55 @@ function resolveTargetApp(
   return app;
 }
 
+function rethrowRecordError(error: unknown): never {
+  if (error instanceof SpaceRecordVersionConflictError) {
+    throw new CapabilityError('REVISION_CONFLICT', error.message);
+  }
+  if (error instanceof SpaceRecordQuotaExceededError) {
+    throw new CapabilityError('INVALID_INPUT', error.message);
+  }
+  throw error;
+}
+
 export function registerLocalAppRecordCapabilities(
   dispatcher: CapabilityDispatcher,
   getLocalApps: () => LocalAppService,
-  onRecordChanged?: (event: { extensionId: string; appId: string; collection: string; recordId: string; version: number }) => void,
+  onRecordChanged?: (event: {
+    extensionId: string;
+    appId: string;
+    collection: string;
+    recordId: string;
+    version: number;
+    record: SpaceRecord;
+  }) => void,
 ): void {
   const store = new SpaceRecordsStore();
+
+  dispatcher.register(defineReadCapability({
+    id: 'xopc.local_apps.records_collections',
+    majorVersion: 1,
+    effect: 'read',
+    description: 'List declared collection schemas and stored collection names for a Space (local app).',
+    surfaces: ['agent', 'extension', 'http'],
+    scopes: ['workspace.read'],
+    input: RecordsCollectionsInputSchema,
+    output: RecordsCollectionsOutputSchema,
+    execute(input, context) {
+      const app = resolveTargetApp(getLocalApps, input, context.localApp?.extensionId);
+      const collections = app.workspaceRoot ? readCollectionsFromWorkspace(app.workspaceRoot) : [];
+      const storedCollections = store.listCollectionNames(app.extensionId);
+      const collectionNames = Array.from(
+        new Set([...collections.map((c) => c.name), ...storedCollections]),
+      ).sort((a, b) => a.localeCompare(b));
+      return {
+        appId: app.id,
+        extensionId: app.extensionId,
+        collections,
+        storedCollections,
+        collectionNames,
+      };
+    },
+  }));
 
   dispatcher.register(defineReadCapability({
     id: 'xopc.local_apps.records_list',
@@ -111,31 +174,36 @@ export function registerLocalAppRecordCapabilities(
     output: RecordsUpsertOutputSchema,
     execute(input, context) {
       const app = resolveTargetApp(getLocalApps, input, context.localApp?.extensionId);
-      const collections = readCollectionsFromWorkspace(app.workspaceRoot);
+      const collections = app.workspaceRoot ? readCollectionsFromWorkspace(app.workspaceRoot) : [];
       const schema = collections.find((c) => c.name === input.collection);
       const actor = context.surface === 'agent' ? 'agent' : 'user';
-      const outcome = store.upsert(
-        app.extensionId,
-        input.collection,
-        {
-          recordId: input.recordId,
-          data: input.data,
-          expectedVersion: input.expectedVersion,
-          clientMutationId: input.clientMutationId,
-        },
-        actor,
-        schema,
-      );
-      if (!outcome.deduplicated) {
-        onRecordChanged?.({
-          extensionId: app.extensionId,
-          appId: app.id,
-          collection: outcome.record.collection,
-          recordId: outcome.record.recordId,
-          version: outcome.record.version,
-        });
+      try {
+        const outcome = store.upsert(
+          app.extensionId,
+          input.collection,
+          {
+            recordId: input.recordId,
+            data: input.data,
+            expectedVersion: input.expectedVersion,
+            clientMutationId: input.clientMutationId,
+          },
+          actor,
+          schema,
+        );
+        if (!outcome.deduplicated) {
+          onRecordChanged?.({
+            extensionId: app.extensionId,
+            appId: app.id,
+            collection: outcome.record.collection,
+            recordId: outcome.record.recordId,
+            version: outcome.record.version,
+            record: outcome.record,
+          });
+        }
+        return outcome;
+      } catch (error) {
+        rethrowRecordError(error);
       }
-      return outcome;
     },
   }));
 
@@ -151,26 +219,31 @@ export function registerLocalAppRecordCapabilities(
     execute(input, context) {
       const app = resolveTargetApp(getLocalApps, input, context.localApp?.extensionId);
       const actor = context.surface === 'agent' ? 'agent' : 'user';
-      const outcome = store.delete(
-        app.extensionId,
-        input.collection,
-        input.recordId,
-        actor,
-        {
-          expectedVersion: input.expectedVersion,
-          clientMutationId: input.clientMutationId,
-        },
-      );
-      if (!outcome.deduplicated && outcome.record) {
-        onRecordChanged?.({
-          extensionId: app.extensionId,
-          appId: app.id,
-          collection: outcome.record.collection,
-          recordId: outcome.record.recordId,
-          version: outcome.record.version,
-        });
+      try {
+        const outcome = store.delete(
+          app.extensionId,
+          input.collection,
+          input.recordId,
+          actor,
+          {
+            expectedVersion: input.expectedVersion,
+            clientMutationId: input.clientMutationId,
+          },
+        );
+        if (!outcome.deduplicated && outcome.record) {
+          onRecordChanged?.({
+            extensionId: app.extensionId,
+            appId: app.id,
+            collection: outcome.record.collection,
+            recordId: outcome.record.recordId,
+            version: outcome.record.version,
+            record: outcome.record,
+          });
+        }
+        return outcome;
+      } catch (error) {
+        rethrowRecordError(error);
       }
-      return outcome;
     },
   }));
 }

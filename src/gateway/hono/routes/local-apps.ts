@@ -136,8 +136,9 @@ export function registerLocalAppsRoutes(app: Hono, deps: AuthenticatedRouteDeps)
   });
 
   app.get('/api/local-apps/:id', async (c, next) => {
-    if (c.req.param('id') === 'store') return next();
-    try { return c.json(await (await getCapabilities()).call('xopc.local_apps.get', { id: c.req.param('id') }, capabilityHttpContext(c))); }
+    const id = c.req.param('id');
+    if (id === 'store' || id === 'mobile-jobs') return next();
+    try { return c.json(await (await getCapabilities()).call('xopc.local_apps.get', { id }, capabilityHttpContext(c))); }
     catch (error) { return capabilityHttpError(c, error); }
   });
 

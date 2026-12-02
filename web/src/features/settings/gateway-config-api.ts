@@ -13,7 +13,6 @@ import {
   type GatewayChannelConnectDeferMode,
   type GatewaySettingsState,
   type GatewayTrustedProxyState,
-  type UpdatePackageChannel,
 } from './gateway-settings.types';
 
 export type {
@@ -24,6 +23,32 @@ export type {
   GatewayTrustedProxyState,
   UpdatePackageChannel,
 } from './gateway-settings.types';
+
+export type GatewayValidationErrorCode =
+  | 'outboundProxy'
+  | 'networkAuth'
+  | 'trustedProxies'
+  | 'userHeader'
+  | 'corsWildcard'
+  | 'customBind';
+
+export type GatewayValidationMessages = {
+  outboundProxyInvalid: string;
+  validationErrorNetworkAuth: string;
+  validationErrorTrustedProxies: string;
+  validationErrorUserHeader: string;
+  validationErrorCorsWildcard: string;
+  validationErrorCustomBind: string;
+};
+
+const DEFAULT_VALIDATION_MESSAGES: Record<GatewayValidationErrorCode, string> = {
+  outboundProxy: 'Use an HTTP or HTTPS proxy origin without credentials, path, query or fragment.',
+  networkAuth: 'Network-accessible gateway requires authentication (token, password, or trusted-proxy).',
+  trustedProxies: 'Trusted-proxy auth on a network bind requires at least one gateway.trustedProxies entry.',
+  userHeader: 'Trusted-proxy auth requires gateway.auth.trustedProxy.userHeader.',
+  corsWildcard: 'CORS wildcard "*" is not allowed on network-accessible binds.',
+  customBind: 'Custom bind mode requires a bind address.',
+};
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -80,6 +105,10 @@ function snapshotGatewayRestartSettings(state: GatewaySettingsState): string {
     trustedProxies: sortedStringList(state.trustedProxies),
     allowRealIpFallback: state.allowRealIpFallback,
     dangerouslyAllowHostHeaderOriginFallback: state.dangerouslyAllowHostHeaderOriginFallback,
+    securityStrict: state.securityStrict,
+    channelConnectDeferMode: state.channelConnectDeferMode,
+    channelConnectDeferIds: sortedStringList(state.channelConnectDeferIds),
+    channelConnectDeferSkipIds: sortedStringList(state.channelConnectDeferSkipIds),
   });
 }
 
@@ -113,6 +142,10 @@ function normalizeAuthMode(raw: unknown): GatewayAuthMode {
 
 function normalizeRateLimit(raw: unknown): GatewayAuthRateLimitState {
   const rl = isRecord(raw) ? raw : {};
+  const burstCoalesceMs =
+    typeof rl.burstCoalesceMs === 'number' && Number.isFinite(rl.burstCoalesceMs) && rl.burstCoalesceMs >= 0
+      ? Math.floor(rl.burstCoalesceMs)
+      : undefined;
   return {
     enabled: rl.enabled !== false,
     maxAttempts:
@@ -134,6 +167,7 @@ function normalizeRateLimit(raw: unknown): GatewayAuthRateLimitState {
           ? Math.floor(rl.lockoutMs)
           : DEFAULT_AUTH_RATE_LIMIT.blockDurationMs,
     exemptLoopback: rl.exemptLoopback !== false,
+    ...(burstCoalesceMs !== undefined ? { burstCoalesceMs } : {}),
   };
 }
 
@@ -187,34 +221,57 @@ export function isValidOutboundProxyUrl(value: string): boolean {
   } catch { return false; }
 }
 
-export function validateGatewaySettings(state: GatewaySettingsState): string | null {
+export function validateGatewaySettingsCode(state: GatewaySettingsState): GatewayValidationErrorCode | null {
   const proxy = state.outboundProxy;
   if ((proxy.mode === 'custom' || proxy.url.trim()) && !isValidOutboundProxyUrl(proxy.url)) {
-    return 'Use an HTTP or HTTPS proxy origin without credentials, path, query or fragment.';
+    return 'outboundProxy';
   }
   const nonLoopback = isNonLoopbackGatewayBind(state);
 
   if (nonLoopback && state.auth.mode === 'none') {
-    return 'Network-accessible gateway requires authentication (token, password, or trusted-proxy).';
+    return 'networkAuth';
   }
 
   if (nonLoopback && state.auth.mode === 'trusted-proxy' && state.trustedProxies.length === 0) {
-    return 'Trusted-proxy auth on a network bind requires at least one gateway.trustedProxies entry.';
+    return 'trustedProxies';
   }
 
   if (state.auth.mode === 'trusted-proxy' && !state.auth.trustedProxy.userHeader.trim()) {
-    return 'Trusted-proxy auth requires gateway.auth.trustedProxy.userHeader.';
+    return 'userHeader';
   }
 
   if (nonLoopback && state.corsOrigins.includes('*')) {
-    return 'CORS wildcard "*" is not allowed on network-accessible binds.';
+    return 'corsWildcard';
   }
 
   if (state.bind === 'custom' && !state.customBindHost.trim()) {
-    return 'Custom bind mode requires a bind address.';
+    return 'customBind';
   }
 
   return null;
+}
+
+export function validateGatewaySettings(
+  state: GatewaySettingsState,
+  localized?: GatewayValidationMessages,
+): string | null {
+  const code = validateGatewaySettingsCode(state);
+  if (!code) return null;
+  if (!localized) return DEFAULT_VALIDATION_MESSAGES[code];
+  switch (code) {
+    case 'outboundProxy':
+      return localized.outboundProxyInvalid;
+    case 'networkAuth':
+      return localized.validationErrorNetworkAuth;
+    case 'trustedProxies':
+      return localized.validationErrorTrustedProxies;
+    case 'userHeader':
+      return localized.validationErrorUserHeader;
+    case 'corsWildcard':
+      return localized.validationErrorCorsWildcard;
+    case 'customBind':
+      return localized.validationErrorCustomBind;
+  }
 }
 
 export function normalizeGatewayFromConfig(config: unknown): GatewaySettingsState {
@@ -222,11 +279,6 @@ export function normalizeGatewayFromConfig(config: unknown): GatewaySettingsStat
   const gw = isRecord(c.gateway) ? c.gateway : {};
   const auth = isRecord(gw.auth) ? gw.auth : {};
   const security = isRecord(gw.security) ? gw.security : {};
-  const upd = isRecord(c.update) ? c.update : {};
-  const auto = isRecord(upd.auto) ? upd.auto : {};
-  const ch = upd.channel;
-  const updateChannel: UpdatePackageChannel =
-    ch === 'beta' || ch === 'dev' || ch === 'stable' ? ch : 'stable';
   const corsOrigins = Array.isArray(gw.corsOrigins)
     ? gw.corsOrigins.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
     : [];
@@ -261,28 +313,17 @@ export function normalizeGatewayFromConfig(config: unknown): GatewaySettingsStat
     channelConnectDeferMode: normalizeDeferMode(gw.channelConnectDeferMode),
     channelConnectDeferIds: normalizeStringIdList(gw.channelConnectDeferIds),
     channelConnectDeferSkipIds: normalizeStringIdList(gw.channelConnectDeferSkipIds),
-    updateChannel,
-    updateCheckOnStart: upd.checkOnStart !== false,
-    updateAutoEnabled: auto.enabled === true,
-    updateAutoStableDelayHours:
-      typeof auto.stableDelayHours === 'number' && Number.isFinite(auto.stableDelayHours)
-        ? Math.max(0, Math.floor(auto.stableDelayHours))
-        : 6,
-    updateAutoStableJitterHours:
-      typeof auto.stableJitterHours === 'number' && Number.isFinite(auto.stableJitterHours)
-        ? Math.max(0, Math.floor(auto.stableJitterHours))
-        : 12,
-    updateAutoBetaCheckIntervalHours:
-      typeof auto.betaCheckIntervalHours === 'number' && Number.isFinite(auto.betaCheckIntervalHours)
-        ? Math.max(0.25, auto.betaCheckIntervalHours)
-        : 1,
   };
 }
 
 function buildAuthPatch(state: GatewaySettingsState): Record<string, unknown> {
+  const { burstCoalesceMs, ...restRateLimit } = state.auth.rateLimit;
   const auth: Record<string, unknown> = {
     mode: state.auth.mode,
-    rateLimit: state.auth.rateLimit,
+    rateLimit: {
+      ...restRateLimit,
+      ...(burstCoalesceMs !== undefined ? { burstCoalesceMs } : {}),
+    },
   };
 
   if (state.auth.mode === 'token') {
@@ -318,8 +359,11 @@ function buildAuthPatch(state: GatewaySettingsState): Record<string, unknown> {
   return auth;
 }
 
-export async function patchGatewaySettings(state: GatewaySettingsState): Promise<void> {
-  const validationError = validateGatewaySettings(state);
+export async function patchGatewaySettings(
+  state: GatewaySettingsState,
+  localized?: GatewayValidationMessages,
+): Promise<void> {
+  const validationError = validateGatewaySettings(state, localized);
   if (validationError) {
     throw new Error(validationError);
   }
@@ -341,16 +385,6 @@ export async function patchGatewaySettings(state: GatewaySettingsState): Promise
         channelConnectDeferMode: state.channelConnectDeferMode,
         channelConnectDeferIds: state.channelConnectDeferIds,
         channelConnectDeferSkipIds: state.channelConnectDeferSkipIds,
-      },
-      update: {
-        channel: state.updateChannel,
-        checkOnStart: state.updateCheckOnStart,
-        auto: {
-          enabled: state.updateAutoEnabled,
-          stableDelayHours: state.updateAutoStableDelayHours,
-          stableJitterHours: state.updateAutoStableJitterHours,
-          betaCheckIntervalHours: state.updateAutoBetaCheckIntervalHours,
-        },
       },
     }),
   });

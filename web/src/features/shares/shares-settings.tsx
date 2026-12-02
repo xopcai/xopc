@@ -155,7 +155,14 @@ export function SharesSettingsPanel() {
 
   return (
     <SettingsPageFrame>
-      <SettingsPageHeader title={t.title} />
+      <SettingsPageHeader
+        title={t.title}
+        subtitle={
+          language === 'zh'
+            ? '管理本机临时分享链接、托管静态网站发布，以及默认有效期与容量限制。'
+            : 'Manage temporary local share links, hosted static site publications, and default sharing limits.'
+        }
+      />
 
       <PageTabs
         items={tabItems}
@@ -264,7 +271,7 @@ function SharesManageTab({
             ))}
           </div>
         ) : error ? (
-          <div className="flex items-center gap-2 text-sm text-red-600 dark:text-red-400">
+          <div className="flex items-center gap-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
             <span>{t.error}</span>
             <Button type="button" variant="ghost" className="px-2 py-1 text-xs" onClick={() => void mutate()}>
               {t.retry}
@@ -386,7 +393,7 @@ function HostedStaticSiteSection({ language, connected, publishingAllowed, onCre
             />
           </div>
           <div className="mt-3 flex items-center gap-3">
-            <Button type="button" onClick={() => void publish()} disabled={!path.trim() || publishing || !connected || !publishingAllowed}>
+            <Button type="button" variant="secondary" onClick={() => void publish()} disabled={!path.trim() || publishing || !connected || !publishingAllowed}>
               {publishing ? <Loader2 className="size-4 animate-spin" /> : <Cloud className="size-4" />}
               {publishing ? (zh ? '发布中…' : 'Publishing…') : (zh ? '发布网站' : 'Publish site')}
             </Button>
@@ -454,7 +461,7 @@ function HostedPublicationsSection({
           ))}
         </div>
       ) : error ? (
-        <p className="text-sm text-red-600 dark:text-red-400">{t.error}</p>
+        <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">{t.error}</p>
       ) : !data?.connected ? (
         <div className="space-y-3">
           <p className="text-sm text-fg-muted">{t.hostedDisconnected}</p>
@@ -584,7 +591,7 @@ function HostedPublicationRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="truncate text-sm font-medium text-fg">{publication.title}</span>
-              <span className={cn('text-xs font-medium', active ? 'text-emerald-600 dark:text-emerald-400' : 'text-fg-subtle')}>{status}</span>
+              <span className={cn('text-xs font-medium', active ? 'text-success-fg' : 'text-fg-subtle')}>{status}</span>
             </div>
             <p className="mt-0.5 text-xs text-fg-subtle">
               {kindLabel} · {t.hostedRevision} {publication.revision ?? '—'} · {publication.managedFromThisDevice ? t.hostedThisDevice : t.hostedOtherDevice}
@@ -615,7 +622,7 @@ function HostedPublicationRow({
               <Button
                 type="button"
                 variant="ghost"
-                className="px-2 py-1 text-red-600 hover:text-red-700 dark:text-red-400"
+                className="px-2 py-1 text-danger-fg hover:text-danger-fg"
                 disabled={revoking}
                 onClick={() => setRevokeOpen(true)}
               >
@@ -1062,7 +1069,7 @@ function ShareRow({
                 <Button
                   type="button"
                   variant="ghost"
-                  className="px-2 py-1 text-red-600 hover:text-red-700 dark:text-red-400"
+                  className="px-2 py-1 text-danger-fg hover:text-danger-fg"
                   onClick={() => dispatch({ type: 'patch', patch: { revokeOpen: true } })}
                   disabled={revoking}
                 >

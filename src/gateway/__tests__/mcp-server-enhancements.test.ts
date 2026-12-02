@@ -258,25 +258,75 @@ describe('Gateway MCP P0-P2 enhancements', () => {
       resource,
       state: 'xyz-state',
     });
-    const consentPage = await fetch(`${env.baseUrl}/mcp/oauth/authorize?${authorizeQuery.toString()}`);
+    const authorizeUrl = `${env.baseUrl}/mcp/oauth/authorize`;
+    const expectedFormAction = `form-action 'self' ${new URL(redirectUri).origin}`;
+    const consentPage = await fetch(`${authorizeUrl}?${authorizeQuery}`);
     expect(consentPage.status).toBe(200);
+    expect(consentPage.headers.get('Content-Language')).toBe('en');
+    expect(consentPage.headers.get('Content-Security-Policy')?.match(/form-action[^;,]*/g)).toEqual([expectedFormAction]);
     expect(await consentPage.text()).toContain('Claude Desktop Test');
 
-    const approveRes = await fetch(`${env.baseUrl}/mcp/oauth/authorize`, {
+    const readOnlyQuery = new URLSearchParams(authorizeQuery);
+    readOnlyQuery.set('scope', 'mcp.read');
+    const localizedPage = await fetch(`${authorizeUrl}?${readOnlyQuery}`, {
+      headers: { 'Accept-Language': 'fr, en;q=0.4, zh-CN;q=0.9' },
+    });
+    expect(localizedPage.headers.get('Content-Language')).toBe('zh-CN');
+    const localizedHtml = await localizedPage.text();
+    expect(localizedHtml).toContain('<html lang="zh-CN">');
+    expect(localizedHtml).toContain('<title>连接 AI 客户端 · xopc</title>');
+    expect(localizedHtml).toContain('完整工作区 · 只读');
+    expect(localizedHtml).not.toContain('value="full-write"');
+
+    const browserHeaders = { Accept: 'text/html', 'Accept-Language': 'en-US' };
+    const explicitPage = await fetch(`${authorizeUrl}?${authorizeQuery}&ui_locales=fr-CA+zh-CN`, { headers: browserHeaders });
+    expect(explicitPage.headers.get('Content-Language')).toBe('zh-CN');
+    expect(await explicitPage.text()).toContain('允许使用的能力');
+    const invalidPage = await fetch(`${authorizeUrl}?ui_locales=zh`, { headers: browserHeaders });
+    expect(invalidPage.status).toBe(400);
+    expect(invalidPage.headers.get('Content-Security-Policy')?.match(/form-action[^;,]*/g)).toEqual(["form-action 'none'"]);
+    expect(await invalidPage.text()).toContain('未能完成授权');
+    const invalidJson = await fetch(`${authorizeUrl}?ui_locales=zh`);
+    expect(await invalidJson.json()).toMatchObject({ error: 'invalid_request' });
+
+    const consentForm = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_challenge: challenge,
+      resource,
+      scope: 'mcp.read mcp.write',
+      state: 'xyz-state',
+      toolset: 'full-write',
+      locale: 'zh',
+    });
+    const retry = await fetch(authorizeUrl, {
+      method: 'POST',
+      headers: browserHeaders,
+      body: new URLSearchParams({ ...Object.fromEntries(consentForm), owner_secret: 'wrong-secret', project_id: env.projectA.id }),
+    });
+    expect(retry.status).toBe(401);
+    expect(retry.headers.get('Content-Language')).toBe('zh-CN');
+    expect(retry.headers.get('Content-Security-Policy')?.match(/form-action[^;,]*/g)).toEqual([expectedFormAction]);
+    const retryHtml = await retry.text();
+    expect(retryHtml).toContain('网关令牌或密码不正确');
+    expect(retryHtml).toContain('value="full-write" selected');
+    expect(retryHtml).toContain(`value="${env.projectA.id}" selected`);
+    expect(retryHtml).not.toContain('wrong-secret');
+
+    const denyForm = new URLSearchParams(consentForm);
+    denyForm.set('decision', 'deny');
+    const denyRes = await fetch(authorizeUrl, { method: 'POST', redirect: 'manual', headers: browserHeaders, body: denyForm });
+    expect(denyRes.status).toBe(302);
+    expect(Object.fromEntries(new URL(denyRes.headers.get('location')!).searchParams)).toEqual({
+      error: 'access_denied', state: 'xyz-state',
+    });
+
+    consentForm.set('owner_secret', env.ownerToken);
+    consentForm.set('decision', 'approve');
+    const approveRes = await fetch(authorizeUrl, {
       method: 'POST',
       redirect: 'manual',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: clientId,
-        redirect_uri: redirectUri,
-        code_challenge: challenge,
-        resource,
-        scope: 'mcp.read mcp.write',
-        state: 'xyz-state',
-        toolset: 'full-write',
-        owner_secret: env.ownerToken,
-        decision: 'approve',
-      }),
+      body: consentForm,
     });
     expect(approveRes.status).toBe(302);
     const location = new URL(approveRes.headers.get('location')!);

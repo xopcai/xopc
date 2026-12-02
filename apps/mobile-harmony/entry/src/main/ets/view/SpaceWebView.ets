@@ -58,6 +58,7 @@ export struct XopcSpaceWebView {
   @Param tabBarInsetVp: number = 0;
   @Param isDarkMode: boolean = false;
   @Param assets: Map<string, XopcSpaceCachedAsset> = new Map<string, XopcSpaceCachedAsset>();
+  @Param readAsset: ((relativePath: string) => XopcSpaceCachedAsset | undefined) | undefined = undefined;
   @Param jsProxy: XopcSpaceJsProxy = new XopcSpaceJsProxy((_raw: string): void => {});
   @Param reloadToken: number = 0;
   @Event onControllerReady: (controller: webview.WebviewController) => void =
@@ -134,7 +135,7 @@ export struct XopcSpaceWebView {
             response.setResponseIsReady(true);
             return response;
           }
-          const asset = this.assets.get(assetPath);
+          const asset = this.readAsset ? this.readAsset(assetPath) : this.assets.get(assetPath);
           if (!asset) {
             response.setResponseCode(404);
             response.setReasonMessage('Not Found');

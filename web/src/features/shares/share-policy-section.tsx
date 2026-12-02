@@ -108,7 +108,7 @@ export function SharePolicySection({ hasToken }: Props) {
           <p className="mt-0.5 text-xs text-fg-muted">{t.policyHint}</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {saveOk ? <span className="text-sm text-fg-muted">{t.policySaved}</span> : null}
+          {saveOk && !dirty ? <span className="text-xs font-medium text-success-fg" role="status">{t.policySaved}</span> : null}
           <Button
             type="button"
             variant="secondary"
@@ -117,17 +117,24 @@ export function SharePolicySection({ hasToken }: Props) {
           >
             {t.policyUseRecommended}
           </Button>
-          <Button type="button" variant="secondary" disabled={!dirty || saving} onClick={discard}>
-            {t.policyDiscard}
-          </Button>
-          <Button type="button" variant="primary" disabled={!dirty || saving} onClick={() => void save()}>
-            {saving ? t.policySaving : t.policySave}
-          </Button>
+          {dirty ? (
+            <>
+              <Button type="button" variant="secondary" disabled={saving} onClick={discard}>
+                {t.policyDiscard}
+              </Button>
+              <Button type="button" variant="primary" disabled={saving} onClick={() => void save()}>
+                {saving ? t.policySaving : t.policySave}
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
 
-      {dirty ? <p className="mb-3 text-xs text-amber-800 dark:text-amber-200">{t.policyUnsaved}</p> : null}
-      {error ? <p className="mb-3 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
+      {error ? (
+        <p className="mb-3 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger-fg" role="alert">
+          {error}
+        </p>
+      ) : null}
       <p className="mb-4 text-xs text-fg-subtle">{t.policyRestartHint}</p>
 
       <SharePolicyFields t={t} form={form} onChange={update} />
@@ -395,10 +402,14 @@ function MimeListField({
   disabled?: boolean;
   onChange: (values: string[]) => void;
 }) {
-  const addValue = (raw: string) => {
-    const next = raw.trim();
+  const language = useLocaleStore((s) => s.language);
+  const [draft, setDraft] = useState('');
+
+  const commitDraft = () => {
+    const next = draft.trim();
     if (!next || values.includes(next) || values.length >= 32) return;
     onChange([...values, next]);
+    setDraft('');
   };
 
   return (
@@ -425,18 +436,32 @@ function MimeListField({
           </span>
         ))}
       </div>
-      <input
-        className={cn(inputClassName(), 'font-mono text-xs')}
-        placeholder={t.policyMimePlaceholder}
-        disabled={disabled || values.length >= 32}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            addValue((e.target as HTMLInputElement).value);
-            (e.target as HTMLInputElement).value = '';
-          }
-        }}
-      />
+      <div className="flex gap-2">
+        <input
+          className={cn(inputClassName(), 'min-w-0 flex-1 font-mono text-xs')}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={t.policyMimePlaceholder}
+          disabled={disabled || values.length >= 32}
+          autoComplete="off"
+          spellCheck={false}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitDraft();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          className="shrink-0 px-3 text-xs"
+          disabled={disabled || !draft.trim() || values.length >= 32}
+          onClick={commitDraft}
+        >
+          {language === 'zh' ? '添加' : 'Add'}
+        </Button>
+      </div>
     </div>
   );
 }

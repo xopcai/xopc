@@ -10,6 +10,7 @@ export interface GatewayAuthRateLimitState {
   windowMs: number;
   blockDurationMs: number;
   exemptLoopback: boolean;
+  burstCoalesceMs?: number;
 }
 
 export interface GatewayTrustedProxyState {
@@ -46,13 +47,6 @@ export interface GatewaySettingsState {
   channelConnectDeferMode: GatewayChannelConnectDeferMode;
   channelConnectDeferIds: string[];
   channelConnectDeferSkipIds: string[];
-  /** npm / CLI update channel (config `update.channel`). */
-  updateChannel: UpdatePackageChannel;
-  updateCheckOnStart: boolean;
-  updateAutoEnabled: boolean;
-  updateAutoStableDelayHours: number;
-  updateAutoStableJitterHours: number;
-  updateAutoBetaCheckIntervalHours: number;
 }
 
 export const DEFAULT_GATEWAY_PORT = 18790;

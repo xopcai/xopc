@@ -7,14 +7,10 @@ struct SpaceContainerHeader: View {
     let isOffline: Bool
     let pendingMutations: Int
     let isPinnedTabRoot: Bool
-    let isPinnedToBottomBar: Bool
     let onOpenSidebar: (() -> Void)?
     let onBack: (() -> Void)?
     let onRefine: () -> Void
-    let onToggleBottomPin: (() -> Void)?
-    let onEditBottomTabs: (() -> Void)?
-    let onRefresh: () -> Void
-    let onOpenHub: () -> Void
+    let onOpenSettings: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -63,35 +59,14 @@ struct SpaceContainerHeader: View {
             .buttonStyle(.plain)
             .accessibilityLabel("微调这个应用")
 
-            Menu {
-                if let onToggleBottomPin {
-                    Button(
-                        isPinnedToBottomBar ? "取消底栏固定" : "固定到底栏",
-                        systemImage: isPinnedToBottomBar ? "pin.slash" : "pin"
-                    ) {
-                        onToggleBottomPin()
-                    }
-                }
-                if let onEditBottomTabs {
-                    Button("编辑底部导航", systemImage: "rectangle.grid.1x2") {
-                        onEditBottomTabs()
-                    }
-                }
-                if onToggleBottomPin != nil || onEditBottomTabs != nil {
-                    Divider()
-                }
-                Button("刷新应用", systemImage: "arrow.clockwise") {
-                    onRefresh()
-                }
-                Button("管理全部应用", systemImage: "square.stack") {
-                    onOpenHub()
-                }
-            } label: {
+            Button(action: onOpenSettings) {
                 Image(systemName: "ellipsis.circle")
                     .font(.body)
                     .foregroundStyle(mobileTheme.secondary)
                     .frame(width: 38, height: 38)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("应用设置")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)

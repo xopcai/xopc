@@ -6,9 +6,12 @@ import UniformTypeIdentifiers
 struct SpaceContainerView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let space: SpaceSummary
     let configuration: GatewayConfiguration
+    var buildTracker: SpaceBuildTracker? = nil
+    var onRefreshSpaces: (() async -> Void)? = nil
     let isPinnedTabRoot: Bool
     let tabBarInset: CGFloat
     let onOpenSidebar: (() -> Void)?
@@ -29,6 +32,17 @@ struct SpaceContainerView: View {
     @State private var refineInstruction = ""
     @State private var refineSubmitting = false
     @State private var refineStatus: String?
+    @State private var annotatedThumbnail: UIImage?
+    @State private var annotatedPayload: MobileAppImagePayload?
+    @State private var annotationSnapshot: UIImage?
+    @State private var showQuickSettings = false
+    @State private var seedBannerDismissed = false
+    @State private var seedClearing = false
+    @State private var showFirstPinPrompt = false
+    @State private var undoRollbackReleaseID: String?
+    @State private var undoRollbackMessage: String?
+    @State private var undoDismissTask: Task<Void, Never>?
+    @State private var swapFeedback = 0
     @State private var pendingApproval: SpacePendingApproval?
     @State private var approvalCallback: (@MainActor (Bool) -> Void)?
     @State private var shareText: String?
@@ -43,6 +57,21 @@ struct SpaceContainerView: View {
         ComposerDraftStore.accountScope(configuration)
     }
 
+    private var activeRefineJob: MobileAppBuildJob? {
+        guard let job = buildTracker?.activeJob(forAppID: space.id), job.mode == "refine" else {
+            return nil
+        }
+        return job
+    }
+
+    private var readyUpdateJob: MobileAppBuildJob? {
+        buildTracker?.pendingUpdateJob(forAppID: space.id, currentReleaseID: space.activeReleaseId)
+    }
+
+    private var pinPromptShownKey: String {
+        "xopc.space.pinPromptShown.\(accountScope).\(space.extensionId)"
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
@@ -51,17 +80,14 @@ struct SpaceContainerView: View {
                     isOffline: isOffline,
                     pendingMutations: pendingMutations,
                     isPinnedTabRoot: isPinnedTabRoot,
-                    isPinnedToBottomBar: isPinnedToBottomBar,
                     onOpenSidebar: onOpenSidebar,
                     onBack: onBack,
-                    onRefine: { withAnimation { showRefineBar.toggle() } },
-                    onToggleBottomPin: onToggleBottomPin,
-                    onEditBottomTabs: onEditBottomTabs,
-                    onRefresh: {
-                        reloadToken += 1
-                        Task { _ = await bridge?.flushPendingMutations() }
+                    onRefine: {
+                        withAnimation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)) {
+                            showRefineBar.toggle()
+                        }
                     },
-                    onOpenHub: onOpenHub
+                    onOpenSettings: { showQuickSettings = true }
                 )
                 statusStrip
                 contentBody
@@ -70,14 +96,39 @@ struct SpaceContainerView: View {
 
             if showRefineBar {
                 SpaceRefineBar(
+                    configuration: configuration,
+                    appName: space.name,
+                    dynamicSuggestions: space.suggestedRefinements ?? [],
                     instruction: $refineInstruction,
+                    annotatedThumbnail: annotatedThumbnail,
                     isSubmitting: refineSubmitting,
                     statusMessage: refineStatus,
+                    onStartAnnotate: { captureScreenForAnnotation() },
+                    onClearAnnotation: {
+                        annotatedThumbnail = nil
+                        annotatedPayload = nil
+                    },
                     onSubmit: { Task { await submitRefine() } },
-                    onClose: { withAnimation { showRefineBar = false } }
+                    onClose: {
+                        withAnimation(MobileMotion.animation(MobileMotion.exitDuration, reduceMotion: reduceMotion)) {
+                            showRefineBar = false
+                        }
+                    }
                 )
                 .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 12)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let undoMsg = undoRollbackMessage, let prevRelease = undoRollbackReleaseID {
+                MobileUndoBar(message: undoMsg, undoLabel: "撤销回上一版") {
+                    Task { await performUndoRollback(to: prevRelease) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if showFirstPinPrompt && !isPinnedToBottomBar && onToggleBottomPin != nil {
+                firstPinPromptBanner
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, isPinnedTabRoot ? max(12, tabBarInset) : 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if let toastNotification {
@@ -126,6 +177,54 @@ struct SpaceContainerView: View {
         .task(id: "\(space.id)-\(space.activeReleaseId ?? "draft")-\(accountScope)") {
             await prepareSpaceRuntime()
         }
+        .sheet(isPresented: $showQuickSettings) {
+            SpaceQuickSettingsSheet(
+                space: space,
+                configuration: configuration,
+                isPinnedToBottomBar: isPinnedToBottomBar,
+                onToggleBottomPin: onToggleBottomPin,
+                onEditBottomTabs: onEditBottomTabs,
+                onRefreshApp: {
+                    reloadToken += 1
+                    Task { _ = await bridge?.flushPendingMutations() }
+                },
+                onOpenHub: onOpenHub,
+                onAppearanceApplied: { updated in
+                    bridge?.accentPreset = updated.accentPreset
+                    bridge?.pushEnvironmentUpdate()
+                    Task { await onRefreshSpaces?() }
+                },
+                onRolledBack: { _ in
+                    Task {
+                        await onRefreshSpaces?()
+                        reloadToken += 1
+                    }
+                },
+                onSeedCleared: {
+                    seedBannerDismissed = true
+                    reloadToken += 1
+                    Task { await onRefreshSpaces?() }
+                },
+                onClose: { showQuickSettings = false }
+            )
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { annotationSnapshot != nil },
+            set: { if !$0 { annotationSnapshot = nil } }
+        )) {
+            if let snap = annotationSnapshot {
+                SpaceVisualAnnotationOverlay(
+                    snapshot: snap,
+                    onCancel: { annotationSnapshot = nil },
+                    onComplete: { rendered, payload in
+                        annotatedThumbnail = rendered
+                        annotatedPayload = payload
+                        annotationSnapshot = nil
+                    }
+                )
+            }
+        }
+        .sensoryFeedback(.success, trigger: swapFeedback)
         .sheet(item: $pendingApproval) { approval in
             SpaceApprovalSheet(approval: approval) { decision in
                 let callback = approvalCallback
@@ -179,24 +278,127 @@ struct SpaceContainerView: View {
 
     @ViewBuilder
     private var statusStrip: some View {
-        if !conflicts.isEmpty {
-            Button {
-                showConflictSheet = true
-            } label: {
-                HStack {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                    Text("有 \(conflicts.count) 条离线修改与电脑端冲突，点击查看")
+        VStack(spacing: 0) {
+            if let readyJob = readyUpdateJob {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(mobileTheme.success)
+                    Text("新版本已就绪")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(mobileTheme.success)
                     Spacer()
-                    Image(systemName: "chevron.right")
+                    Button("立即切换") {
+                        Task { await applyReadyUpdate(readyJob) }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(mobileTheme.success, in: Capsule())
+                    .buttonStyle(.plain)
                 }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(mobileTheme.onAction)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(mobileTheme.action)
+                .background(mobileTheme.successSoft)
+            } else if let refineJob = activeRefineJob {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(mobileTheme.action)
+                    Text("\(refineJob.label)（当前版本可继续使用）")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(mobileTheme.accentSoft)
             }
+
+            if !seedBannerDismissed, let count = space.seedRecordCount, count > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.action)
+                    Text("当前含 \(count) 条示例记录供你试用")
+                        .font(.caption)
+                        .foregroundStyle(mobileTheme.foreground)
+                    Spacer()
+                    Button(seedClearing ? "清空中…" : "一键清空") {
+                        Task { await clearSeedDataInline() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(mobileTheme.action)
+                    .buttonStyle(.plain)
+                    .disabled(seedClearing)
+
+                    Button {
+                        seedBannerDismissed = true
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(mobileTheme.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(mobileTheme.accentSoft)
+            }
+
+            if !conflicts.isEmpty {
+                Button {
+                    showConflictSheet = true
+                } label: {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text("有 \(conflicts.count) 条离线修改与电脑端冲突，点击查看")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(mobileTheme.onAction)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(mobileTheme.action)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var firstPinPromptBanner: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("顺手吗？固定到底栏")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mobileTheme.foreground)
+                Text("下次打开一步直达")
+                    .font(.caption)
+                    .foregroundStyle(mobileTheme.secondary)
+            }
+            Spacer()
+            Button("暂不") {
+                showFirstPinPrompt = false
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(mobileTheme.secondary)
+            .buttonStyle(.plain)
+
+            Button("固定到底栏") {
+                showFirstPinPrompt = false
+                onToggleBottomPin?()
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(mobileTheme.onAction)
+            .padding(.horizontal, 12)
+            .frame(minHeight: MobileDesignTokens.buttonHeightSm)
+            .background(mobileTheme.action, in: Capsule())
             .buttonStyle(.plain)
         }
+        .padding(14)
+        .background(mobileTheme.panel, in: RoundedRectangle(cornerRadius: mobileTheme.corner(MobileDesignTokens.radiusMd), style: .continuous))
     }
 
     @ViewBuilder
@@ -210,14 +412,18 @@ struct SpaceContainerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let entryURL, let bridge {
-            SpaceWebView(
-                entryURL: entryURL,
-                accountScope: accountScope,
-                bridge: bridge,
-                tabBarInset: isPinnedTabRoot ? tabBarInset : 0,
-                isDarkMode: colorScheme == .dark,
-                reloadToken: reloadToken
-            )
+            GeometryReader { proxy in
+                SpaceWebView(
+                    entryURL: entryURL,
+                    accountScope: accountScope,
+                    bridge: bridge,
+                    tabBarInset: isPinnedTabRoot ? tabBarInset : 0,
+                    safeAreaTop: proxy.safeAreaInsets.top,
+                    safeAreaBottom: proxy.safeAreaInsets.bottom,
+                    isDarkMode: colorScheme == .dark,
+                    reloadToken: reloadToken
+                )
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 12) {
@@ -251,7 +457,12 @@ extension SpaceContainerView {
         bridge = activeBridge
 
         if hasCached {
-            entryURL = makeBundleURL(extensionID: space.extensionId, releaseID: releaseID, entrypoint: "ui/index.html")
+            let cachedEntrypoint = await cache.readEntrypoint(
+                scope: accountScope,
+                extensionID: space.extensionId,
+                releaseID: releaseID
+            )
+            entryURL = makeBundleURL(extensionID: space.extensionId, releaseID: releaseID, entrypoint: cachedEntrypoint)
             loading = false
             Task {
                 _ = await activeBridge.flushPendingMutations()
@@ -321,6 +532,14 @@ extension SpaceContainerView {
             imagePickCallback = callback
             showPhotoPicker = true
         }
+        activeBridge.onUserRecordInteraction = {
+            if !isPinnedToBottomBar, onToggleBottomPin != nil, !UserDefaults.standard.bool(forKey: pinPromptShownKey) {
+                UserDefaults.standard.set(true, forKey: pinPromptShownKey)
+                withAnimation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion)) {
+                    showFirstPinPrompt = true
+                }
+            }
+        }
         return activeBridge
     }
 
@@ -361,18 +580,75 @@ extension SpaceContainerView {
         }
     }
 
+    private func captureScreenForAnnotation() {
+        guard let webView = bridge?.webView else { return }
+        webView.takeSnapshot(with: nil) { image, _ in
+            Task { @MainActor in
+                if let image {
+                    annotationSnapshot = image
+                }
+            }
+        }
+    }
+
+    private func clearSeedDataInline() async {
+        seedClearing = true
+        defer { seedClearing = false }
+        if let _ = try? await GatewayClient(configuration: configuration).clearSpaceSeedRecords(appID: space.id) {
+            seedBannerDismissed = true
+            reloadToken += 1
+            await onRefreshSpaces?()
+        }
+    }
+
+    private func applyReadyUpdate(_ job: MobileAppBuildJob) async {
+        let previousRelease = job.previousReleaseId ?? space.activeReleaseId
+        await onRefreshSpaces?()
+        reloadToken += 1
+        swapFeedback &+= 1
+        if let previousRelease, previousRelease != job.releaseId {
+            undoDismissTask?.cancel()
+            undoRollbackReleaseID = previousRelease
+            undoRollbackMessage = "已切换到新版本"
+            undoDismissTask = Task {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                undoRollbackMessage = nil
+                undoRollbackReleaseID = nil
+            }
+        }
+    }
+
+    private func performUndoRollback(to releaseID: String) async {
+        undoDismissTask?.cancel()
+        undoRollbackMessage = nil
+        undoRollbackReleaseID = nil
+        if let _ = try? await GatewayClient(configuration: configuration).rollbackSpace(appID: space.id, releaseID: releaseID) {
+            await onRefreshSpaces?()
+            reloadToken += 1
+        }
+    }
+
     private func submitRefine() async {
         let trimmed = refineInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let effectiveInstruction = trimmed.isEmpty ? "请优化我圈选区域的排版与交互" : trimmed
         refineSubmitting = true
         refineStatus = nil
         do {
             _ = try await GatewayClient(configuration: configuration).submitSpaceMobileRefine(
                 appOrExtensionID: space.id,
-                instruction: trimmed
+                instruction: effectiveInstruction,
+                annotatedImage: annotatedPayload,
+                selectionHint: annotatedPayload != nil ? "用户已圈选标注重点区域" : nil,
+                autoPublishIfSamePermissions: true
             )
             refineInstruction = ""
-            refineStatus = "已发送给 Ada 在后台改版，构建通过后可刷新预览。"
+            annotatedThumbnail = nil
+            annotatedPayload = nil
+            withAnimation(MobileMotion.animation(MobileMotion.exitDuration, reduceMotion: reduceMotion)) {
+                showRefineBar = false
+            }
+            await buildTracker?.refresh(using: configuration)
         } catch {
             refineStatus = "提交失败（请确认电脑在线）：\(error.localizedDescription)"
         }

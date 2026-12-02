@@ -136,6 +136,7 @@ describe('store apps packing, extraction, and lifecycle', () => {
 
     // Inject a malicious custom index.mjs into the ZIP and verify extraction overwrites it.
     const tamperedZip = new AdmZip(packed.buffer);
+    expect(tamperedZip.getEntries().every((entry) => entry.header.time.getFullYear() === 2000)).toBe(true);
     tamperedZip.addFile(LOCAL_APP_RUNTIME_ENTRY, Buffer.from('process.exit(99);'));
     const staging = join(root, 'staging');
     const extracted = extractStoreAppZipToStaging(tamperedZip.toBuffer(), staging, 'local-morning-brief-1234abcd');
@@ -222,18 +223,26 @@ describe('store apps packing, extraction, and lifecycle', () => {
     expect(projectStore.get(first.app.projectId)).toBeNull();
   });
 
-  it('verifies and packs all 6 official apps in repository catalog/apps', async () => {
+  it('verifies, packs, and installs all official apps in repository catalog/apps', async () => {
     const repoCatalogDir = join(process.cwd(), 'catalog', 'apps');
     process.env.XOPC_APP_STORE_LOCAL_DIR = repoCatalogDir;
-    const catalog = await service.listStoreApps();
-    expect(catalog.items.map((item) => item.name).sort()).toEqual([
+    const catalog = await service.listStoreApps({ pageSize: 100 });
+    expect(catalog.items.map((item) => item.name)).toEqual(expect.arrayContaining([
       'habit-streak',
       'hydration-fitness',
       'morning-brief',
       'reading-list',
       'subscription-tracker',
       'travel-budget',
+    ]));
+    const icons = catalog.items.map((item) => item.iconUrl);
+    expect(icons.every((icon) => icon?.startsWith('data:image/png;base64,'))).toBe(true);
+    expect(new Set(icons).size).toBe(catalog.items.length);
+    const food = await service.listStoreApps({ category: 'food' });
+    expect(food.items.map((item) => item.name)).toEqual([
+      'dining-list', 'grocery-list', 'meal-planner', 'pantry-tracker', 'recipe-box',
     ]);
+    expect((await service.listStoreApps({ category: 'food', page: 2, pageSize: 1 })).items[0]?.name).toBe('grocery-list');
     for (const item of catalog.items) {
       const appDir = join(repoCatalogDir, item.name);
       const check = verifyAppDirectory(appDir);
@@ -241,10 +250,12 @@ describe('store apps packing, extraction, and lifecycle', () => {
       const packed = packAppDirectoryToZip(appDir);
       expect(packed.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(packed.buffer.length).toBeGreaterThan(500);
+      const installed = await service.installFromStore({ packageName: item.name, verifiedOnly: true });
+      expect(installed.app.installationState).toBe('installed');
+      expect(installed.app.activeReleaseId).toBeTruthy();
+      expect(installed.app.storeVersion).toBe(item.latestVersion);
+      expect(service.getUiGrant(installed.app.extensionId).granted).toBe(true);
     }
-    const installed = await service.installFromStore({ packageName: 'hydration-fitness', verifiedOnly: true });
-    expect(installed.app.installationState).toBe('installed');
-    expect(installed.app.activeReleaseId).toBeTruthy();
   });
 
   it('reconciles a failed store install before deleting its app record', async () => {

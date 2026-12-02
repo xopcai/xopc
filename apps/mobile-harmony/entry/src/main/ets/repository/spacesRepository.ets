@@ -43,6 +43,7 @@ export interface XopcSpacesLayoutPatch {
   desktopPins?: string[];
   mobilePins?: XopcSpaceMobilePinEntry[];
   replacedMobileTabs?: XopcReplaceableMobileTab[];
+  mobileTabOrder?: string[];
   dynamicSlotIndex?: number | null;
 }
 
@@ -72,6 +73,7 @@ interface RawStoreAppItem {
   displayName?: string;
   description?: string;
   category?: string;
+  categories?: string[];
   iconUrl?: string;
   latestVersion?: string;
   verified?: boolean;
@@ -104,6 +106,7 @@ interface RawLayoutResponse {
   desktopPins?: string[];
   mobilePins?: XopcSpaceMobilePinEntry[];
   replacedMobileTabs?: string[];
+  mobileTabOrder?: string[];
   dynamicSlotIndex?: number | null;
   schedules?: Record<string, XopcSpaceVisibilitySchedule[]>;
   updatedAt?: string;
@@ -113,6 +116,7 @@ interface RawLayoutBody {
   desktopPins?: string[];
   mobilePins?: XopcSpaceMobilePinEntry[];
   replacedMobileTabs?: string[];
+  mobileTabOrder?: string[];
   dynamicSlotIndex?: number | null;
   schedules?: Record<string, XopcSpaceVisibilitySchedule[]>;
   updatedAt?: string;
@@ -185,6 +189,7 @@ function parseStoreAppItem(raw: RawStoreAppItem): XopcStoreAppItem {
     displayName: raw.displayName ?? name,
     description: raw.description ?? '',
     category: raw.category,
+    categories: raw.categories,
     iconUrl: raw.iconUrl,
     latestVersion: raw.latestVersion ?? '1.0.0',
     verified: raw.verified === true,
@@ -213,10 +218,14 @@ function parseLayout(raw: RawLayoutResponse): XopcSpacesLayout {
       mode: entry.mode || 'fixed',
     }))
     : [];
+  const mobileTabOrder: string[] = Array.isArray(body.mobileTabOrder)
+    ? body.mobileTabOrder.filter((item: string): boolean => typeof item === 'string' && item.length > 0 && item !== 'ada')
+    : [];
   return {
     desktopPins: Array.isArray(body.desktopPins) ? body.desktopPins.slice() : [],
     mobilePins,
     replacedMobileTabs: replaced,
+    mobileTabOrder,
     dynamicSlotIndex: typeof body.dynamicSlotIndex === 'number' ? body.dynamicSlotIndex : undefined,
     schedules: body.schedules ?? {},
     updatedAt: body.updatedAt,
@@ -288,7 +297,7 @@ export class XopcSpacesRepository {
   }
 
   async listStoreApps(): Promise<XopcStoreAppItem[]> {
-    const raw = JSON.parse(await gatewaySession.request('/api/local-apps/store')) as RawStoreCatalogResponse;
+    const raw = JSON.parse(await gatewaySession.request('/api/local-apps/store?pageSize=100')) as RawStoreCatalogResponse;
     if (!Array.isArray(raw.items)) return [];
     return raw.items.filter((item: RawStoreAppItem): boolean => Boolean(item.name)).map(parseStoreAppItem);
   }
@@ -325,10 +334,28 @@ export class XopcSpacesRepository {
   }
 
   async patchLayout(patch: XopcSpacesLayoutPatch): Promise<XopcSpacesLayout> {
-    const raw = JSON.parse(
-      await gatewaySession.request('/api/spaces/layout', 'PATCH', JSON.stringify(patch)),
-    ) as RawLayoutResponse;
-    return parseLayout(raw);
+    try {
+      const raw = JSON.parse(
+        await gatewaySession.request('/api/spaces/layout', 'PATCH', JSON.stringify(patch)),
+      ) as RawLayoutResponse;
+      return parseLayout(raw);
+    } catch (err) {
+      if (patch.mobileTabOrder !== undefined) {
+        const fallbackPatch: XopcSpacesLayoutPatch = {
+          desktopPins: patch.desktopPins,
+          mobilePins: patch.mobilePins,
+          replacedMobileTabs: patch.replacedMobileTabs,
+          dynamicSlotIndex: patch.dynamicSlotIndex,
+        };
+        const raw = JSON.parse(
+          await gatewaySession.request('/api/spaces/layout', 'PATCH', JSON.stringify(fallbackPatch)),
+        ) as RawLayoutResponse;
+        const parsed = parseLayout(raw);
+        parsed.mobileTabOrder = patch.mobileTabOrder.slice();
+        return parsed;
+      }
+      throw err instanceof Error ? err : new Error(String(err));
+    }
   }
 
   async fetchBundle(appId: string, releaseId: string): Promise<XopcSpaceBundleManifest> {

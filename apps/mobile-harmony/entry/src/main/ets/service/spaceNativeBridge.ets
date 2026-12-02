@@ -10,7 +10,11 @@ import {
 } from '../common/spacesModels';
 import { XopcSpaceUiGrant, XopcSpacesRepository, spacesRepository } from '../repository/spacesRepository';
 import { pickChatPhoto } from './chatPhotoPicker';
-import { XopcPersistentSpaceRecordsStore } from './spaceBundleCache';
+import {
+  readCachedSpaceGrantSync,
+  writeCachedSpaceGrant,
+  XopcPersistentSpaceRecordsStore,
+} from './spaceBundleCache';
 
 interface SpaceBridgeRpcRequest {
   source?: string;
@@ -69,6 +73,10 @@ interface BridgeEventEnvelope {
   type: string;
   event: string;
   data: Object;
+}
+
+interface PermissionsChangedEventData {
+  permissions: string[];
 }
 
 interface EmptyPayload {}
@@ -228,6 +236,7 @@ export class XopcSpaceNativeBridge {
     this.isDarkMode = isDarkMode;
     this.callbacks = callbacks;
     this.repo = repo;
+    this.cachedGrant = readCachedSpaceGrantSync(context, accountScope, space.extensionId);
     this.jsProxy = new XopcSpaceJsProxy((raw: string): void => {
       void this.handleMessage(raw);
     });
@@ -277,10 +286,19 @@ export class XopcSpaceNativeBridge {
     try {
       const grant = await this.repo.fetchUiGrant(this.space.extensionId);
       this.cachedGrant = grant;
+      void writeCachedSpaceGrant(this.context, this.accountScope, this.space.extensionId, grant);
       return grant;
     } catch (_err) {
       return this.cachedGrant;
     }
+  }
+
+  private permissionsEqual(a: string[], b: string[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
   }
 
   sendInit(): void {
@@ -436,8 +454,15 @@ export class XopcSpaceNativeBridge {
     }
     if (req.type === 'event') {
       if (req.event === 'ui.connect') {
-        await this.refreshUiGrant();
+        const initialPerms = this.effectivePermissions();
         this.sendInit();
+        void this.refreshUiGrant().then((): void => {
+          const refreshedPerms = this.effectivePermissions();
+          if (!this.permissionsEqual(initialPerms, refreshedPerms)) {
+            const payload: PermissionsChangedEventData = { permissions: refreshedPerms };
+            this.emitHostEvent('permissions.changed', payload);
+          }
+        });
       }
       return;
     }

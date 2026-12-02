@@ -62,15 +62,22 @@ function createAppCommand(_ctx: CLIContext): Command {
     .description('Verify and package every official app under a catalog directory')
     .option('--dir <dir>', 'Catalog directory', 'catalog/apps')
     .option('-o, --out <dir>', 'Output directory', 'dist/app-store-packages')
+    .option('--app <id...>', 'Pack only these catalog apps')
     .option('--json', 'Output JSON manifest')
-    .action((options: { dir: string; out: string; json?: boolean }) => {
+    .action((options: { dir: string; out: string; json?: boolean; app?: string[] }) => {
       const catalogDir = resolve(options.dir);
       const outDir = resolve(options.out);
+      const names = readdirSync(catalogDir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map((entry) => entry.name);
+      const requested = new Set(options.app ?? names);
+      for (const name of requested) {
+        if (!names.includes(name)) throw new Error(`Unknown catalog app: ${name}`);
+      }
       mkdirSync(outDir, { recursive: true });
       const results = [];
-      for (const entry of readdirSync(catalogDir, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        const appDir = join(catalogDir, entry.name);
+      for (const name of names.filter((entry) => requested.has(entry))) {
+        const appDir = join(catalogDir, name);
         const packed = packAppDirectoryToZip(appDir);
         const zipName = `${packed.manifest.id}-${packed.manifest.version}.zip`;
         const zipPath = join(outDir, zipName);
