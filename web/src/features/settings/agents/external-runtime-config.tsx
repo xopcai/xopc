@@ -1,6 +1,5 @@
 import {
   Check,
-  ChevronRight,
   Copy,
   ExternalLink,
   KeyRound,
@@ -40,7 +39,7 @@ import {
   type ExternalRuntimeStatus,
   type GatewayAgentRow,
 } from '@/features/settings/types/agent-gateway';
-import type { MessageBundle } from '@/i18n/messages';
+import type { AgentsSettingsMessages, MessageBundle } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 
 const inputClass =
@@ -72,11 +71,11 @@ export function externalRuntimeShortDescription(kind: ExternalAgentKind, zh: boo
 }
 
 const STATUS_DOT_CLASS: Record<ExternalRuntimeStatus, string> = {
-  ready: 'bg-emerald-500',
-  unauthenticated: 'bg-amber-500',
-  warning: 'bg-amber-500',
+  ready: 'bg-success-solid',
+  unauthenticated: 'bg-warning-solid',
+  warning: 'bg-warning-solid',
   not_installed: 'bg-fg-subtle/60',
-  error: 'bg-red-500',
+  error: 'bg-danger-solid',
 };
 
 export function externalRuntimeStatusLabel(status: ExternalRuntimeStatus | undefined, zh: boolean): string {
@@ -257,12 +256,53 @@ function CopyTextChip({
   );
 }
 
-export function ExternalRuntimeQuickCards({
+export function formatExternalRuntimeSummary(
+  kind: ExternalAgentKind,
+  probe: ExternalRuntimeProbeResult | undefined,
+  zh: boolean,
+): string {
+  const accountBadge = formatAccountBadge(probe);
+  if (probe?.status === 'ready') {
+    const parts = [
+      accountBadge,
+      probe.models.length > 0
+        ? (zh ? `${probe.models.length} 个可用模型` : `${probe.models.length} models`)
+        : null,
+    ].filter(Boolean);
+    if (parts.length > 0) return parts.join(' · ');
+  }
+  return probe?.message ?? externalRuntimeShortDescription(kind, zh);
+}
+
+export function externalRuntimeMatchesQuery(
+  kind: ExternalAgentKind,
+  probe: ExternalRuntimeProbeResult | undefined,
+  query: string,
+  zh: boolean,
+): boolean {
+  if (!query) return true;
+  const haystacks = [
+    kind,
+    externalRuntimeDisplayName(kind),
+    externalRuntimeLabel(kind, 'short'),
+    externalRuntimeLabel(kind, 'full'),
+    probe?.version ?? '',
+    probe?.message ?? '',
+    formatAccountBadge(probe) ?? '',
+    externalRuntimeShortDescription(kind, zh),
+  ];
+  return haystacks.some((value) => value.toLowerCase().includes(query));
+}
+
+export function ExternalRuntimeCatalogSection({
   runtimes,
   loading,
   refreshing,
   agents,
   zh,
+  messages,
+  query = '',
+  headingId,
   onRefresh,
   onAddRuntime,
   onOpenAgent,
@@ -272,111 +312,80 @@ export function ExternalRuntimeQuickCards({
   refreshing: boolean;
   agents: GatewayAgentRow[];
   zh: boolean;
+  messages: AgentsSettingsMessages;
+  query?: string;
+  headingId?: string;
   onRefresh: () => void;
   onAddRuntime: (kind: ExternalAgentKind) => void;
   onOpenAgent: (agentId: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const kinds: ExternalAgentKind[] = ['codex', 'agy', 'claude'];
-  const configuredKinds = new Set<ExternalAgentKind>(
-    agents
-      .map((agent) => agent.override.execution?.kind)
-      .filter((kind): kind is ExternalAgentKind => Boolean(kind)),
-  );
-  const detectedKinds = new Set<ExternalAgentKind>(
-    (runtimes ?? [])
-      .filter((entry) => entry.installed)
-      .map((entry) => entry.kind),
-  );
-  const visibleSummaryKinds = kinds.filter(
-    (kind) => configuredKinds.has(kind) || detectedKinds.has(kind),
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleKinds = kinds.filter((kind) =>
+    externalRuntimeMatchesQuery(
+      kind,
+      runtimes?.find((entry) => entry.kind === kind),
+      normalizedQuery,
+      zh,
+    ),
   );
 
-  // Stay completely hidden for users who have neither configured an external
-  // agent nor installed any supported host CLI (access remains in the menu).
-  if (visibleSummaryKinds.length === 0) {
+  if (visibleKinds.length === 0) {
     return null;
   }
 
   return (
     <section
-      data-external-runtime-strip
-      className="rounded-xl border border-edge bg-surface-panel"
+      aria-labelledby={headingId}
+      data-external-runtime-catalog
+      className="space-y-3"
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
-        className="flex w-full min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-surface-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ChevronRight
-            className={cn('size-4 shrink-0 text-fg-muted transition-transform', expanded && 'rotate-90')}
-            aria-hidden
-          />
-          <span className="text-xs font-medium text-fg-muted">
-            {zh ? '本机编程运行时' : 'Local coding runtimes'}
-          </span>
-          <span className="flex flex-wrap items-center gap-1.5">
-            {visibleSummaryKinds.map((kind) => {
-              const probe = runtimes?.find((entry) => entry.kind === kind);
-              const count = agents.filter((agent) => agent.override.execution?.kind === kind).length;
-              return (
-                <span
-                  key={kind}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-surface-base px-2 py-0.5 text-[11px] font-medium text-fg"
-                >
-                  <ExternalRuntimeAvatar kind={kind} size={14} />
-                  <span>{externalRuntimeLabel(kind, 'short')}</span>
-                  {count > 0 ? <span className="text-fg-subtle">· {count}</span> : null}
-                  <ExternalRuntimeStatusDot status={probe?.status} />
-                </span>
-              );
-            })}
-          </span>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 space-y-0.5">
+          <h2 id={headingId} className="text-sm font-semibold text-fg">
+            {messages.listExternalRuntimesHeading}
+          </h2>
+          <p className="text-xs leading-5 text-fg-muted">
+            {messages.listExternalRuntimesDescription}
+          </p>
         </div>
-        <span className="shrink-0 text-xs text-fg-subtle">
-          {expanded ? (zh ? '收起' : 'Hide') : (zh ? '管理' : 'Manage')}
-        </span>
-      </button>
+        <Button
+          variant="ghost"
+          className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
+          disabled={refreshing || loading}
+          onClick={onRefresh}
+        >
+          <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} aria-hidden />
+          {messages.listExternalRefreshAction}
+        </Button>
+      </div>
 
-      {expanded ? (
-        <div className="border-t border-edge-subtle px-3.5 pb-3.5 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs leading-5 text-fg-muted">
-              {zh
-                ? '将宿主机上的 Codex、Antigravity (AGY) 或 Claude Code 接入为项目智能体。'
-                : 'Connect host-installed Codex, Antigravity (AGY), or Claude Code as Project agents.'}
-            </p>
-            <Button variant="ghost" className="h-7 gap-1.5 px-2 text-xs" disabled={refreshing || loading} onClick={onRefresh}>
-              <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} aria-hidden />
-              {zh ? '重新检测' : 'Refresh status'}
-            </Button>
-          </div>
-
-          {loading && !runtimes ? (
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              <Skeleton className="h-24 rounded-xl" />
-              <Skeleton className="h-24 rounded-xl" />
-              <Skeleton className="h-24 rounded-xl" />
-            </div>
-          ) : (
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {kinds.map((kind) => {
-                const probe = runtimes?.find((entry) => entry.kind === kind);
-                const configured = agents.filter((agent) => agent.override.execution?.kind === kind);
-                const firstConfigured = configured[0];
-                const accountBadge = formatAccountBadge(probe);
-                const needsSignIn = probe?.status === 'unauthenticated';
-                return (
-                  <div
-                    key={kind}
-                    className="flex flex-col justify-between gap-2.5 rounded-xl border border-edge bg-surface-base p-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <ExternalRuntimeAvatar kind={kind} size={20} />
+      {loading && !runtimes ? (
+        <div className="grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3">
+          <Skeleton className="h-32 rounded-xl" />
+          <Skeleton className="h-32 rounded-xl" />
+          <Skeleton className="h-32 rounded-xl" />
+        </div>
+      ) : (
+        <ul className="grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3">
+          {visibleKinds.map((kind) => {
+            const probe = runtimes?.find((entry) => entry.kind === kind);
+            const configured = agents.filter((agent) => agent.override.execution?.kind === kind);
+            const firstConfigured = configured[0];
+            const needsSignIn = probe?.status === 'unauthenticated';
+            const summary = formatExternalRuntimeSummary(kind, probe, zh);
+            return (
+              <li
+                key={kind}
+                data-external-runtime-card={kind}
+                className="flex min-w-0 flex-col justify-between gap-3 rounded-xl bg-surface-panel p-3.5"
+              >
+                <div className="min-w-0 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ExternalRuntimeAvatar kind={kind} size={32} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
                           <h3 className="truncate text-sm font-semibold text-fg">
                             {externalRuntimeDisplayName(kind)}
                           </h3>
@@ -386,61 +395,56 @@ export function ExternalRuntimeQuickCards({
                             </span>
                           ) : null}
                         </div>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-fg-muted">
-                          <ExternalRuntimeStatusDot status={probe?.status} />
-                          {externalRuntimeStatusLabel(probe?.status, zh)}
+                        <span className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-fg-muted">
+                          <ExternalRuntimeStatusDot status={probe?.status} className="size-1.5" />
+                          <span className={cn(needsSignIn && 'text-warning-fg')}>
+                            {externalRuntimeStatusLabel(probe?.status, zh)}
+                          </span>
                         </span>
-                      </div>
-                      <p className="mt-1.5 truncate text-xs leading-5 text-fg-muted" title={accountBadge ?? probe?.message}>
-                        {probe?.status === 'ready'
-                          ? [
-                              accountBadge,
-                              probe.models.length > 0
-                                ? (zh ? `${probe.models.length} 个可用模型` : `${probe.models.length} models`)
-                                : null,
-                            ].filter(Boolean).join(' · ') || externalRuntimeShortDescription(kind, zh)
-                          : (probe?.message ?? externalRuntimeShortDescription(kind, zh))}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-2">
-                      <span className="text-[11px] text-fg-subtle">
-                        {configured.length > 0
-                          ? (zh ? `已配置 ${configured.length} 个` : `${configured.length} configured`)
-                          : (zh ? '未接入' : 'Not connected')}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        {firstConfigured ? (
-                          <Button
-                            variant={needsSignIn ? 'primary' : 'ghost'}
-                            className="h-7 gap-1 px-2 text-xs"
-                            onClick={() => onOpenAgent(firstConfigured.id)}
-                          >
-                            {needsSignIn ? <LogIn className="size-3.5" aria-hidden /> : <Settings2 className="size-3.5" aria-hidden />}
-                            {needsSignIn ? (zh ? '去登录' : 'Sign in') : (zh ? '配置' : 'Configure')}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant={firstConfigured ? 'secondary' : 'primary'}
-                          className="h-7 gap-1 px-2.5 text-xs"
-                          onClick={() => onAddRuntime(kind)}
-                        >
-                          <Plus className="size-3.5" aria-hidden />
-                          {firstConfigured
-                            ? (zh ? '新增' : 'Add')
-                            : needsSignIn
-                              ? (zh ? '登录并接入' : 'Sign in & add')
-                              : (zh ? `接入 ${externalRuntimeLabel(kind, 'short')}` : `Set up ${externalRuntimeLabel(kind, 'short')}`)}
-                        </Button>
                       </div>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      ) : null}
+                  <p className="line-clamp-2 min-w-0 break-words text-xs leading-5 text-fg-muted" title={summary}>
+                    {summary}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-2.5">
+                  <span className="text-xs text-fg-subtle">
+                    {configured.length > 0
+                      ? messages.listExternalConfiguredCount.replace('{{count}}', String(configured.length))
+                      : messages.listExternalNotConnected}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {firstConfigured ? (
+                      <Button
+                        variant="ghost"
+                        className="h-8 gap-1 px-2 text-xs"
+                        onClick={() => onOpenAgent(firstConfigured.id)}
+                      >
+                        {needsSignIn ? <LogIn className="size-3.5" aria-hidden /> : <Settings2 className="size-3.5" aria-hidden />}
+                        {needsSignIn ? messages.listExternalSignInAction : messages.listExternalConfigureAction}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="secondary"
+                      className="h-8 gap-1 px-2.5 text-xs"
+                      onClick={() => onAddRuntime(kind)}
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                      {firstConfigured
+                        ? messages.listExternalAddInstance
+                        : needsSignIn
+                          ? messages.listExternalSignInAndConnect
+                          : messages.listExternalConnectAction}
+                    </Button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

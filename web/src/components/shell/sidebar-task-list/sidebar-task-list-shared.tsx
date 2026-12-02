@@ -32,9 +32,8 @@ export const SIDEBAR_STALE_DAYS = 60;
 export const SIDEBAR_LOAD_MORE_THRESHOLD_PX = 100;
 export const SIDEBAR_DRAG_MIME = 'application/x-xopc-sidebar-item';
 
-export const SESSION_VIEWS = ['recent', 'projects', 'experts'] as const;
+export const SESSION_VIEWS = ['recent', 'projects'] as const;
 export type SessionView = (typeof SESSION_VIEWS)[number];
-export type PaginatedSessionView = Exclude<SessionView, 'experts'>;
 
 export const SESSION_VIEW_STORAGE_KEY = 'xopc-web-sidebar-session-view';
 export const SESSION_VIEW_ORDER_STORAGE_KEY = 'xopc-web-sidebar-session-view-order';
@@ -55,7 +54,7 @@ export function readSessionViewOrder(): SessionView[] {
 export function readSessionView(): SessionView {
   try {
     const saved = globalThis.localStorage?.getItem(SESSION_VIEW_STORAGE_KEY);
-    return saved === 'projects' || saved === 'experts' ? saved : 'recent';
+    return saved === 'projects' ? 'projects' : 'recent';
   } catch {
     return 'recent';
   }
