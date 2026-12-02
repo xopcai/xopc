@@ -93,6 +93,8 @@ export function stripTrailingErrorAssistantMessages(messages: AgentMessage[]): A
 export interface RetryTransientTurnOptions {
   /** Extra turns after a failed assistant message (default 2). */
   maxContinues?: number;
+  /** Optional retry limit for provider aborts while the host run is still active. */
+  maxProviderAbortContinues?: number;
   /** Initial deterministic backoff. Each later retry doubles it. */
   baseDelayMs?: number;
   signal?: AbortSignal;
@@ -146,11 +148,14 @@ export async function maybeRetryTurnAfterTransientLlmFailure(
   options: RetryTransientTurnOptions,
 ): Promise<void> {
   const maxContinues = options.maxContinues ?? 2;
+  const maxProviderAbortContinues = options.maxProviderAbortContinues ?? maxContinues;
+  const maxRetryLimit = Math.max(maxContinues, maxProviderAbortContinues);
   const baseDelayMs = Math.max(0, options.baseDelayMs ?? 1_000);
   const budget = options.budget ?? { continues: 0 };
+  let retryLimit = maxContinues;
   let thrownError = options.initialError;
 
-  while (budget.continues < maxContinues && options.shouldRetry?.() !== false) {
+  while (budget.continues < maxRetryLimit && options.shouldRetry?.() !== false) {
     const last = getLastAssistantMessage(agent.state.messages);
     if (!last && thrownError === undefined) {
       return;
@@ -165,6 +170,8 @@ export async function maybeRetryTurnAfterTransientLlmFailure(
     const failureKind = sr === 'aborted' ? 'aborted' : classifyLlmFailure(errMsg);
     // An upstream abort is recoverable only when the host can prove the run is still live.
     const providerAborted = failureKind === 'aborted' && options.signal !== undefined && !options.signal.aborted;
+    retryLimit = providerAborted ? maxProviderAbortContinues : maxContinues;
+    if (budget.continues >= retryLimit) break;
     if (failureKind !== 'transient_network' && !providerAborted) {
       options.log.warn(
         { conversationId: options.conversationId, errorMessage: errMsg, failureKind },
@@ -218,13 +225,13 @@ export async function maybeRetryTurnAfterTransientLlmFailure(
         phase: 'model_request_recovery',
         hostSignalAborted: options.signal?.aborted ?? false,
         continueAttempt: continues,
-        maxContinues,
+        maxContinues: retryLimit,
         retryDelayMs,
       },
       'LLM request failed with a transient network error; retrying the same turn. If this persists, check outbound HTTPS to the provider API and HTTP(S)_PROXY.',
     );
 
-    options.onRetryScheduled?.(continues, maxContinues, retryDelayMs);
+    options.onRetryScheduled?.(continues, retryLimit, retryDelayMs);
     await waitForRetryDelay(retryDelayMs, options.signal);
     options.signal?.throwIfAborted();
     options.onRetry?.();
@@ -240,9 +247,9 @@ export async function maybeRetryTurnAfterTransientLlmFailure(
   }
   if (thrownError !== undefined) throw thrownError;
   const errorMessage = getAssistantTurnErrorMessage(agent);
-  if (budget.continues >= maxContinues && errorMessage) {
+  if (budget.continues >= retryLimit && errorMessage) {
     options.log.warn({ conversationId: options.conversationId, errorMessage,
       phase: 'model_request_recovery', recoveryBlockedReason: 'retry_budget_exhausted',
-      continueAttempts: budget.continues, maxContinues }, 'Model recovery stopped after consecutive retry failures');
+      continueAttempts: budget.continues, maxContinues: retryLimit }, 'Model recovery stopped after consecutive retry failures');
   }
 }
