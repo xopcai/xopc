@@ -13,11 +13,12 @@ export struct XopcChatActionPanel {
   @Param open: boolean = false;
   @Param canSwitchAgent: boolean = false;
   @Param showVoiceCall: boolean = false;
+  @Param showSchedule: boolean = false;
   @Param disabledIds: string[] = [];
   @Event onSelect: (id: string) => void = (_id: string): void => {};
 
   private gridHeight(): number {
-    return this.showVoiceCall ? CHAT_ACTION_GRID_EXPANDED_HEIGHT : CHAT_ACTION_GRID_HEIGHT;
+    return (this.showVoiceCall || this.showSchedule) ? CHAT_ACTION_GRID_EXPANDED_HEIGHT : CHAT_ACTION_GRID_HEIGHT;
   }
 
   @Monitor('open')
@@ -65,9 +66,14 @@ export struct XopcChatActionPanel {
             this.actionTile('switch-agent', $r('app.string.chat_switch_agent'), $r('sys.symbol.person'))
           }
         }.width('100%')
-        if (this.showVoiceCall) {
+        if (this.showVoiceCall || this.showSchedule) {
           Row() {
-            this.actionTile('voice-call', $r('app.string.voice_call_action_natural'), $r('sys.symbol.phone'))
+            if (this.showVoiceCall) {
+              this.actionTile('voice-call', $r('app.string.voice_call_action_natural'), $r('sys.symbol.phone'))
+            }
+            if (this.showSchedule) {
+              this.actionTile('schedule', $r('app.string.chat_schedule_action_tile'), $r('sys.symbol.clock'))
+            }
           }.width('100%')
         }
       }.width('100%').height(this.gridHeight()).padding({ left: 6, right: 6, top: 2, bottom: 10 })

@@ -29,6 +29,7 @@ struct MessageBubble: View {
     var maximumWidth: CGFloat?
     var animateStreaming = false
     var onReading: () -> Void = {}
+    var onEditScheduleProposal: ((ChatScheduleProposalPresentation) -> Void)?
     @Environment(\.locale) private var locale
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openURL) private var parentOpenURL
@@ -47,7 +48,9 @@ struct MessageBubble: View {
 
     var body: some View {
         if !message.text.isEmpty || !message.references.isEmpty || !message.attachments.isEmpty
-            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
+            || !message.resultLinks.isEmpty || !message.unavailableOutputs.isEmpty
+            || !message.taskReceipts.isEmpty || !message.productResults.isEmpty
+            || !message.scheduleProposals.isEmpty
         {
             messageContent
         }
@@ -68,6 +71,14 @@ struct MessageBubble: View {
                 }
                 ForEach(message.productResults, id: \.resultKey) { result in
                     productResult(result)
+                }
+                ForEach(message.scheduleProposals) { proposal in
+                    ChatScheduleProposalCard(
+                        proposal: proposal,
+                        configuration: configuration,
+                        assistantState: assistantState,
+                        onEdit: { onEditScheduleProposal?(proposal) }
+                    )
                 }
                 ForEach(message.resultLinks) { result in
                     Link(destination: result.url) { ChatResultCapsuleLabel(title: result.title, systemImage: "doc", canOpen: true) }
@@ -171,7 +182,8 @@ struct MessageBubble: View {
         }
         let maximumWidth = message.role == "user" ? min(availableWidth, 360) : availableWidth
         if !message.attachments.isEmpty || !message.references.isEmpty || !message.taskReceipts.isEmpty
-            || !message.resultLinks.isEmpty || !message.productResults.isEmpty || !message.unavailableOutputs.isEmpty || showsPreview
+            || !message.resultLinks.isEmpty || !message.productResults.isEmpty
+            || !message.scheduleProposals.isEmpty || !message.unavailableOutputs.isEmpty || showsPreview
         {
             return maximumWidth
         }

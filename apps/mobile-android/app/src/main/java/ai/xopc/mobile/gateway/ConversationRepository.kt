@@ -93,7 +93,8 @@ data class ConversationMessage(val id: String, val role: String, val text: Strin
   val sourceIds: Set<String> = setOf(id), val renderId: String = id, val answerConfirmed: Boolean = true,
   val narrations: List<ConversationNarration> = emptyList(), val generatedMediaIds: List<String> = emptyList(),
   val agentReaction: AgentMessageReaction? = null, val timestampMs: Long? = null,
-  val conversationSurface: Boolean = false, val executionStepCount: Int = 0) {
+  val conversationSurface: Boolean = false, val executionStepCount: Int = 0,
+  val scheduleProposals: List<ChatScheduleProposal> = emptyList()) {
   fun isVisibleInTimeline(streaming: Boolean = !answerConfirmed): Boolean {
     if (role != "assistant") return true
     if (answerConfirmed) return true
@@ -1773,12 +1774,14 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
         val metadata = item.optJSONObject("metadata")
         val references = parseMessageReferences(metadata?.optJSONArray("sourceContexts"))
         val outcome = parseMessageOutcome(metadata?.optJSONObject("turnOutcome"))
-        val targets = parseMessageTargets(item.optJSONArray("deliveries"))
+        val deliveries = item.optJSONArray("deliveries")
+        val targets = parseMessageTargets(deliveries)
+        val scheduleProposals = ChatScheduleRepository.parseScheduleProposals(deliveries)
         val ids = item.optJSONArray("generatedMediaIds")
         val generatedMediaIds = (0 until (ids?.length() ?: 0)).mapNotNull { part -> ids?.optString(part)?.takeIf(String::isNotBlank) }
         val hasNonTextContent = narration || hasToolCall || generatedMediaIds.isNotEmpty() || (item.optJSONArray("media")?.length() ?: 0) > 0 ||
           (metadata?.optJSONArray("sourceContexts")?.length() ?: 0) > 0 ||
-          outcome != null || targets.isNotEmpty() ||
+          outcome != null || targets.isNotEmpty() || scheduleProposals.isNotEmpty() ||
           (raw != null && (0 until raw.length()).any { part ->
             raw.optJSONObject(part)?.optString("type")?.let { it != "text" } == true
           })
@@ -1800,7 +1803,8 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
               if (emoji.isBlank()) null else AgentMessageReaction(emoji, it.optString("actorName"))
             },
             timestampMs = parseMessageTimestamp(item.opt("timestamp")),
-            executionStepCount = if (role == "assistant") toolCallCount else 0)
+            executionStepCount = if (role == "assistant") toolCallCount else 0,
+            scheduleProposals = scheduleProposals)
       }
       val grouped = mutableListOf<ConversationMessage>()
       parsed.forEach { message ->
@@ -1824,6 +1828,7 @@ class ConversationRepository(private val gateway: GatewaySession, context: Conte
             generatedMediaIds = (previous.generatedMediaIds + message.generatedMediaIds).distinct(),
             timestampMs = previous.timestampMs ?: message.timestampMs,
             executionStepCount = previous.executionStepCount + message.executionStepCount,
+            scheduleProposals = (previous.scheduleProposals + message.scheduleProposals).distinctBy { it.scheduleId },
           )
         }
       }

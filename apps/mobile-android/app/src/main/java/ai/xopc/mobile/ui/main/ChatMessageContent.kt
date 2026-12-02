@@ -2,6 +2,7 @@ package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.theme.themedCorners
 import ai.xopc.mobile.R
+import ai.xopc.mobile.gateway.ChatScheduleState
 import ai.xopc.mobile.gateway.ConversationArtifact
 import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ConversationMessage
@@ -123,7 +124,12 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
   revealAnswer: Boolean = false,
   loadMedia: (suspend (ConversationMedia) -> ByteArray)? = null, streaming: Boolean = false,
   onReading: () -> Unit = {}, selectingText: Boolean = false, onEndSelection: () -> Unit = {},
-  onDismissMenu: () -> Unit = {}, menuContent: (@Composable ColumnScope.() -> Unit)? = null) {
+  onDismissMenu: () -> Unit = {}, menuContent: (@Composable ColumnScope.() -> Unit)? = null,
+  chatScheduleState: ChatScheduleState? = null,
+  chatScheduleBusy: Boolean = false,
+  onActivateScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
+  onCancelScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
+  onEditScheduleProposal: (ChatSchedulePrefill) -> Unit = {}) {
   val pauseFollowing by rememberUpdatedState(onReading)
   val isUser = message.role == "user"
   val chat = LocalChatColors.current
@@ -153,7 +159,7 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
     val maxBubbleWidth = maxWidth.coerceIn(0.dp, 680.dp) * CHAT_MESSAGE_WIDTH
     val textWidthAllowance = horizontalPadding * 2 + 2.dp
     val contentCount = message.media.size + message.references.size + message.targets.size +
-      message.outcome?.artifacts.orEmpty().size
+      message.scheduleProposals.size + message.outcome?.artifacts.orEmpty().size
     val hasWideSyntax = remember(isUser, message.text) { !isUser && assistantWideText.containsMatchIn(message.text) }
     val wideAssistant = !isUser && (showPreview || contentCount > 0 || message.outcome?.status == "failed" || hasWideSyntax)
     val minimumWidth = if (isUser) when {
@@ -232,7 +238,8 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
         else if (item.uri.startsWith("https://")) onOpenLink(item.uri) else onOpenPreview(item, gallery)
       }
       if (!isUser && (message.outcome?.artifacts?.isNotEmpty() == true ||
-        message.targets.isNotEmpty() || message.outcome?.status == "failed")) Column(
+        message.targets.isNotEmpty() || message.scheduleProposals.isNotEmpty() ||
+        message.outcome?.status == "failed")) Column(
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MessageOutcome(message.outcome?.artifacts.orEmpty(), message.outcome?.status,
@@ -240,6 +247,16 @@ internal fun ChatMessageCard(message: ConversationMessage, onMore: () -> Unit,
             onOpenPreview(item, if (mediaPreviewKind(item) == "image") messageImages else gallery)
           }, onOpenLink)
         MessageTargets(message.targets, onOpenTarget)
+        message.scheduleProposals.forEach { proposal ->
+          ChatScheduleProposalCard(
+            proposal = proposal,
+            scheduleState = chatScheduleState,
+            busy = chatScheduleBusy,
+            onActivate = onActivateScheduleDraft,
+            onCancel = onCancelScheduleDraft,
+            onEdit = onEditScheduleProposal,
+          )
+        }
       }
     }
 

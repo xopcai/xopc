@@ -4,8 +4,11 @@ import { common } from '@kit.AbilityKit';
 import { XopcArtifact, XopcHistoryMedia, XopcChatRow, XopcProductDelivery, XopcProductReference } from '../model/chat';
 import { XopcMobileRoute } from '../model/home';
 import { artifactMedia, chatDeliveries, chatProductCapability } from '../common/chatRichContent';
+import { parseScheduleProposalFromPresentation } from '../common/chatScheduleHelpers';
 import { markdownLink } from '../common/markdown';
+import { XopcChatSchedule, XopcChatSchedulePrefill } from '../model/chatSchedule';
 import { XopcChatResultCapsule } from './ChatResultCapsule';
+import { XopcChatScheduleProposalCard } from './ChatScheduleProposalCard';
 import { XopcChatImageGrid } from './ChatImageGrid';
 import { XopcChatMediaView } from './ChatMediaView';
 import { appSettings } from '../service/settings';
@@ -17,8 +20,16 @@ export struct XopcChatResultTail {
   @Param row: XopcChatRow = { id: '', role: 'assistant', text: '' };
   @Param conversationId: string = '';
   @Param messageImageGallery: XopcHistoryMedia[] = [];
+  @Param activeSchedule: XopcChatSchedule | null = null;
+  @Param draftSchedule: XopcChatSchedule | null = null;
+  @Param scheduleLoaded: boolean = false;
+  @Param scheduleBusy: boolean = false;
+  @Param skillLabels: Map<string, string> = new Map<string, string>();
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Event onFillDraft: (text: string) => void = (_text: string): void => {};
+  @Event onActivateSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
+  @Event onEditSchedule: (prefill: XopcChatSchedulePrefill) => void = (_prefill: XopcChatSchedulePrefill): void => {};
+  @Event onCancelSchedule: (scheduleId: string) => void = (_scheduleId: string): void => {};
   @Computed get deliveries(): XopcProductDelivery[] { return chatDeliveries(this.row); }
   @Computed get artifacts(): XopcArtifact[] { return this.row.outcome?.deliverables || []; }
   @Local expanded: boolean = false;
@@ -134,19 +145,36 @@ export struct XopcChatResultTail {
             }
           }).key((artifact: XopcArtifact): string => artifact.artifactId)
           Repeat<XopcProductDelivery>(this.visibleDeliveries).each((item: RepeatItem<XopcProductDelivery>) => {
-            Column({ space: 4 }) {
-              XopcChatResultCapsule({ title: item.item.primary?.title || '', subtitle: this.productSubtitle(item.item),
-                successful: item.item.operation === 'completed',
-                canOpen: this.canOpenProduct(item.item.primary), entryId: 'chat-product-' + item.item.primary?.id,
-                onOpen: (): void => { this.openProduct(item.item); } })
-              if (this.canContinueTask(item.item)) {
-                Button($r('app.string.chat_search_continue_task')).height(44).fontSize(13)
-                  .id('chat-product-continue-' + item.item.primary?.id)
-                  .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
-                  .onClick((): void => { this.onNavigate({ page: 'task-chat', itemId: item.item.primary?.id || '' }); })
-              }
-            }.alignItems(HorizontalAlign.Start)
-          }).key((delivery: XopcProductDelivery): string => delivery.operation + ':' + delivery.primary?.kind + ':' + delivery.primary?.id)
+            if (parseScheduleProposalFromPresentation(item.item.presentation)) {
+              XopcChatScheduleProposalCard({
+                proposal: parseScheduleProposalFromPresentation(item.item.presentation)!,
+                activeSchedule: this.activeSchedule,
+                draftSchedule: this.draftSchedule,
+                scheduleLoaded: this.scheduleLoaded,
+                busy: this.scheduleBusy,
+                skillLabels: this.skillLabels,
+                onActivate: this.onActivateSchedule,
+                onEdit: this.onEditSchedule,
+                onCancel: this.onCancelSchedule,
+              })
+            } else {
+              Column({ space: 4 }) {
+                XopcChatResultCapsule({ title: item.item.primary?.title || '', subtitle: this.productSubtitle(item.item),
+                  successful: item.item.operation === 'completed',
+                  canOpen: this.canOpenProduct(item.item.primary), entryId: 'chat-product-' + item.item.primary?.id,
+                  onOpen: (): void => { this.openProduct(item.item); } })
+                if (this.canContinueTask(item.item)) {
+                  Button($r('app.string.chat_search_continue_task')).height(44).fontSize(13)
+                    .id('chat-product-continue-' + item.item.primary?.id)
+                    .fontColor(this.colors.accent).backgroundColor(Color.Transparent)
+                    .onClick((): void => { this.onNavigate({ page: 'task-chat', itemId: item.item.primary?.id || '' }); })
+                }
+              }.alignItems(HorizontalAlign.Start)
+            }
+          }).key((delivery: XopcProductDelivery): string =>
+            delivery.presentation?.kind === 'chat_schedule_proposal'
+              ? ('chat_schedule_proposal:' + (delivery.presentation.scheduleId || ''))
+              : (delivery.operation + ':' + delivery.primary?.kind + ':' + delivery.primary?.id))
           if (this.hiddenCount > 0) {
             Button(this.expanded ? $r('app.string.chat_fewer_deliverables') : $r('app.string.chat_more_deliverables', this.hiddenCount))
               .id('chat-result-toggle-' + this.row.id).height(44).constraintSize({ maxWidth: '100%' }).fontSize(13)

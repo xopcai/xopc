@@ -9,6 +9,10 @@ import ai.xopc.mobile.theme.LocalChatColors
 import ai.xopc.mobile.theme.LocalAttentionColors
 import ai.xopc.mobile.gateway.ConversationAgent
 import ai.xopc.mobile.gateway.ConversationHistoryScope
+import ai.xopc.mobile.gateway.ChatScheduleMutationInput
+import ai.xopc.mobile.gateway.ChatScheduleRepository
+import ai.xopc.mobile.gateway.ChatScheduleState
+import ai.xopc.mobile.gateway.ChatScheduleTriggerResult
 import ai.xopc.mobile.gateway.ClarificationCommand
 import ai.xopc.mobile.gateway.SecretSubmission
 
@@ -511,6 +515,13 @@ internal fun MainScreen(
   onCreateContextConversation: (String?, String?) -> Unit = { _, _ -> },
   onRefreshClarification: () -> Unit = {},
   onRespondToClarification: (ClarificationCommand) -> Unit = {},
+  onRefreshChatSchedule: (String?) -> Unit = {},
+  onCreateChatSchedule: suspend (String, ChatScheduleMutationInput) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onUpdateChatSchedule: suspend (String, String, ChatScheduleMutationInput) -> ChatScheduleState = { _, _, _ -> error("UNAVAILABLE") },
+  onDeleteChatSchedule: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onActivateChatScheduleDraft: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onCancelChatScheduleDraft: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onTriggerChatScheduleNow: suspend (String, String) -> ChatScheduleTriggerResult = { _, _ -> error("UNAVAILABLE") },
   onRefreshConnectionWait: () -> Unit = {},
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
   onRefreshProgress: () -> Unit = {},
@@ -877,6 +888,13 @@ internal fun MainScreen(
     onCreateContextConversation = onCreateContextConversation,
     onRefreshClarification = onRefreshClarification,
     onRespondToClarification = onRespondToClarification,
+    onRefreshChatSchedule = onRefreshChatSchedule,
+    onCreateChatSchedule = onCreateChatSchedule,
+    onUpdateChatSchedule = onUpdateChatSchedule,
+    onDeleteChatSchedule = onDeleteChatSchedule,
+    onActivateChatScheduleDraft = onActivateChatScheduleDraft,
+    onCancelChatScheduleDraft = onCancelChatScheduleDraft,
+    onTriggerChatScheduleNow = onTriggerChatScheduleNow,
     onRefreshConnectionWait = onRefreshConnectionWait,
     onConnectionWaitAction = onConnectionWaitAction,
     onRefreshProgress = onRefreshProgress, onLoadMoreProgressTasks = onLoadMoreProgressTasks,
@@ -1100,6 +1118,13 @@ internal fun MainContent(
   onCreateContextConversation: (String?, String?) -> Unit = { _, _ -> },
   onRefreshClarification: () -> Unit = {},
   onRespondToClarification: (ClarificationCommand) -> Unit = {},
+  onRefreshChatSchedule: (String?) -> Unit = {},
+  onCreateChatSchedule: suspend (String, ChatScheduleMutationInput) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onUpdateChatSchedule: suspend (String, String, ChatScheduleMutationInput) -> ChatScheduleState = { _, _, _ -> error("UNAVAILABLE") },
+  onDeleteChatSchedule: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onActivateChatScheduleDraft: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onCancelChatScheduleDraft: suspend (String, String) -> ChatScheduleState = { _, _ -> error("UNAVAILABLE") },
+  onTriggerChatScheduleNow: suspend (String, String) -> ChatScheduleTriggerResult = { _, _ -> error("UNAVAILABLE") },
   onRefreshConnectionWait: () -> Unit = {},
   onConnectionWaitAction: suspend (ai.xopc.mobile.gateway.ConnectionWaitSnapshot, String, String?, String?) -> String? = { _, _, _, _ -> null },
   onRefreshProgress: () -> Unit = {},
@@ -1833,6 +1858,9 @@ internal fun MainContent(
   var assistantActionsOpen by remember(activeTab, topRoute?.routeKey, conversationId) { mutableStateOf(false) }
   var agentPickerOpen by remember(gatewayId, activeTab, topRoute?.routeKey, conversationId) { mutableStateOf(false) }
   var contextOpenModeRequest by remember(gatewayId, activeTab, topRoute?.routeKey, conversationId) { mutableStateOf<String?>(null) }
+  var scheduleSheetRequest by remember(gatewayId, activeTab, topRoute?.routeKey, conversationId) {
+    mutableStateOf<ChatScheduleSheetRequest?>(null)
+  }
   var assistantComposerValue by remember(conversationId) {
     mutableStateOf(TextFieldValue(activeChatConnection.draftText, selection = TextRange(activeChatConnection.draftText.length)))
   }
@@ -2110,6 +2138,14 @@ internal fun MainContent(
     closeKeyboard()
     setSidebarOpen(true)
   }
+  val openScheduleSheet: (ChatScheduleSheetRequest) -> Unit = { req ->
+    assistantActionsOpen = false
+    closeKeyboard()
+    scheduleSheetRequest = req
+    onRefreshChatSchedule(req.conversationId)
+    onReloadAgents()
+    onReloadModels()
+  }
   val workbenchAttention = connection.progress.needsUser.size.takeIf {
     connection.progress.gatewayId == gatewayId
   } ?: 0
@@ -2240,6 +2276,20 @@ internal fun MainContent(
             val hasCollarContent = isTaskChatBottom || bottomContextStrip != null || bottomDesktopTarget != null || showsDraftCollar
             val hasAttentionContext = bottomContextStrip?.needsAttention == true || desktopTargetNeedsAttention || taskChatNeedsAttention
             val showCollar = hasCollarContent && (!imeVisible || hasAttentionContext)
+            val canUseChatSchedule = !isTaskChatBottom && !isAutomationBottom &&
+              bottomSelectedSummary?.isLocalDraft != true &&
+              activeChatConnection.selectedConversationId != null
+            if (canUseChatSchedule) {
+              val scheduleConversationId = activeChatConnection.selectedConversationId
+              ChatScheduleDock(
+                conversationId = scheduleConversationId,
+                state = activeChatConnection.chatScheduleState,
+                busy = activeChatConnection.chatScheduleBusy,
+                onOpenSheet = openScheduleSheet,
+                onActivateDraft = { cid, sid -> onActivateChatScheduleDraft(cid, sid) },
+                onCancelDraft = { cid, sid -> onCancelChatScheduleDraft(cid, sid) },
+              )
+            }
             ChatComposerContextDock(
               showsCollar = showCollar,
               chips = {
@@ -2389,6 +2439,13 @@ internal fun MainContent(
                       onOpenAgentPicker = {
                         assistantActionsOpen = false
                         agentPickerOpen = true
+                      },
+                      showsSchedule = canUseChatSchedule,
+                      onOpenSchedule = {
+                        assistantActionsOpen = false
+                        activeChatConnection.selectedConversationId?.let { cid ->
+                          openScheduleSheet(ChatScheduleSheetRequest(conversationId = cid))
+                        }
                       },
                       showsVoiceCall = !showingPersonalVoiceHeader &&
                         topRoute !is MobileRoute.AutomationSetupChat && topRoute !is MobileRoute.TaskChat,
@@ -2563,6 +2620,9 @@ internal fun MainContent(
                 onAgentPickerOpenChange = { agentPickerOpen = it },
                 contextOpenModeRequest = contextOpenModeRequest,
                 onContextOpenModeConsumed = { contextOpenModeRequest = null },
+                onOpenScheduleSheet = openScheduleSheet,
+                onActivateChatScheduleDraft = { cid, sid -> onActivateChatScheduleDraft(cid, sid) },
+                onCancelChatScheduleDraft = { cid, sid -> onCancelChatScheduleDraft(cid, sid) },
                 onActionsOpenChange = { assistantActionsOpen = it },
                 onShareConversation = onBeginConversationShare,
                 messageSearchOpen = messageSearchOpen,
@@ -3468,6 +3528,23 @@ internal fun MainContent(
   )
   if (isPaired) ConversationShareSheet(connection, onBeginConversationShare,
     onConfirmConversationShare, onRevokeConversationShare, onDismissConversationShare)
+  scheduleSheetRequest?.let { req ->
+    ChatScheduleSheet(
+      request = req,
+      gatewayId = gatewayId,
+      scheduleState = activeChatConnection.chatScheduleState,
+      busy = activeChatConnection.chatScheduleBusy,
+      agents = activeChatConnection.agents,
+      models = activeChatConnection.models,
+      onDismiss = { scheduleSheetRequest = null },
+      onLoadComposerPalette = onLoadComposerPalette,
+      onCreate = onCreateChatSchedule,
+      onUpdate = onUpdateChatSchedule,
+      onDelete = onDeleteChatSchedule,
+      onActivateDraft = onActivateChatScheduleDraft,
+      onTriggerNow = onTriggerChatScheduleNow,
+    )
+  }
   if (musicPlayerOpen && activeMusic != null) MusicPlayerSheet(activeMusic, { musicPlayerOpen = false },
     onSource = {
       musicPlayerOpen = false
@@ -4048,6 +4125,7 @@ private fun VoiceInputToggle(active: Boolean, disabled: Boolean, onClick: () -> 
 private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOpenReference: (String) -> Unit,
   canPick: Boolean, onPick: (String) -> Unit, onVoiceAction: () -> Unit,
   canSwitchAgent: Boolean, onOpenAgentPicker: () -> Unit,
+  showsSchedule: Boolean = false, onOpenSchedule: () -> Unit = {},
   showsVoiceCall: Boolean = false, canStartVoiceCall: Boolean = false, onStartVoiceCall: () -> Unit = {}) {
   val actions = listOfNotNull(
     Triple(R.string.assistant_action_photos, R.drawable.action_photo, "photos"),
@@ -4057,6 +4135,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
     Triple(R.string.assistant_action_reference_note, R.drawable.tab_notes, "reference-note"),
     Triple(R.string.assistant_action_reference_task, R.drawable.tab_progress, "reference-task"),
     Triple(R.string.assistant_action_reference_file, R.drawable.action_folder, "reference-file"),
+    Triple(R.string.chat_schedule_action_label, R.drawable.action_clock, "chat-schedule").takeIf { showsSchedule },
     Triple(R.string.assistant_action_switch_agent, R.drawable.tab_assistant, "switch-agent").takeIf { canSwitchAgent },
     Triple(R.string.assistant_action_voice_natural, R.drawable.action_call, "voice-call").takeIf { showsVoiceCall },
   )
@@ -4067,6 +4146,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
         row.forEach { (label, icon, id) ->
           val enabled = when (id) {
             "voice" -> canRecord
+            "chat-schedule" -> showsSchedule
             "switch-agent" -> canSwitchAgent
             "voice-call" -> canStartVoiceCall
             "reference-note", "reference-task" -> canReference
@@ -4075,6 +4155,7 @@ private fun AssistantActionPanel(canRecord: Boolean, canReference: Boolean, onOp
           TextButton(onClick = {
             when {
               id == "voice" -> onVoiceAction()
+              id == "chat-schedule" -> onOpenSchedule()
               id == "switch-agent" -> onOpenAgentPicker()
               id == "voice-call" -> onStartVoiceCall()
               id.startsWith("reference-") -> onOpenReference(id.removePrefix("reference-"))
@@ -4184,6 +4265,9 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
   referenceQuery: String, onReferenceQueryChange: (String) -> Unit,
   agentPickerOpen: Boolean, onAgentPickerOpenChange: (Boolean) -> Unit,
   contextOpenModeRequest: String? = null, onContextOpenModeConsumed: () -> Unit = {},
+  onOpenScheduleSheet: (ChatScheduleSheetRequest) -> Unit = {},
+  onActivateChatScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
+  onCancelChatScheduleDraft: suspend (String, String) -> Unit = { _, _ -> },
   onActionsOpenChange: (Boolean) -> Unit,
   onShareConversation: (String) -> Unit,
   messageSearchOpen: Boolean,
@@ -4952,7 +5036,20 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             previewEligible = message.id != latestMessageId && connection.messages.any { it.id == message.id },
             onViewMore = { messageDetailId = message.id },
             revealAnswer = connection.liveMessages.any { it.answerConfirmed && !it.conversationSurface && it.id in message.sourceIds },
-            loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) })
+            loadMedia = { media -> onLoadMessageMedia(selectedMessageConversationId, media) },
+            chatScheduleState = connection.chatScheduleState,
+            chatScheduleBusy = connection.chatScheduleBusy,
+            onActivateScheduleDraft = onActivateChatScheduleDraft,
+            onCancelScheduleDraft = onCancelChatScheduleDraft,
+            onEditScheduleProposal = { prefill ->
+              onOpenScheduleSheet(
+                ChatScheduleSheetRequest(
+                  conversationId = selectedMessageConversationId,
+                  initialTab = "setup",
+                  prefill = prefill,
+                ),
+              )
+            })
             generatedCards[message.renderId]?.let { cards ->
               GeneratedMediaRows(cards, generatedMedia.submitting || mediaRunActive, generatedMedia.failedDraftId,
                 playGeneratedMedia, confirmGeneratedMedia, selectedMessageConversationId, activeMusic, openGeneratedMedia) { musicCardBounds = it }
@@ -5652,6 +5749,27 @@ private fun AssistantScreen(connection: ConnectionUiState, readingPosition: Chat
             iconRes = R.drawable.action_folder, compact = true, flat = true) {
             optionsOpen = false; contextInitialMode = "context"; contextInitialKind = "note"
             contextOpen = true; onReloadContext()
+          }
+          if (!isTaskChatRoute && !isAutomationSetupRoute && !connection.automationConfigurationChat &&
+            selected?.isLocalDraft != true) {
+            val activeSchedule = connection.chatScheduleState
+              ?.takeIf { it.conversationId == shareId }
+              ?.schedule
+              ?.takeIf { !it.isDraft && it.status != "cancelled" }
+            val scheduleSubtitle = when {
+              activeSchedule == null -> ""
+              activeSchedule.isActive -> ChatScheduleRepository.formatScheduleCadence(activeSchedule.schedule, modelLanguage == "zh")
+              activeSchedule.isPaused -> stringResource(
+                if (activeSchedule.isWatch) R.string.chat_schedule_dock_paused_watch
+                else R.string.chat_schedule_dock_paused_direct,
+              )
+              else -> stringResource(R.string.chat_schedule_status_ended)
+            }
+            ContextRow(stringResource(R.string.chat_schedule_title), scheduleSubtitle, "assistant-schedule",
+              iconRes = R.drawable.action_clock, compact = true, flat = true) {
+              closeOptions()
+              onOpenScheduleSheet(ChatScheduleSheetRequest(conversationId = shareId))
+            }
           }
           val personalAgent = connection.personal.agent
           val isPersonalConversation = personalAgent?.state == "ready" &&

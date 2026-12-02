@@ -1,5 +1,5 @@
 import { XopcArtifact, XopcChatBlock, XopcChatRow, XopcChatTool, XopcContentBlock, XopcHistoryMedia,
-  XopcProductDelivery, XopcProductReference, XopcTurnOutcome, XopcReviewFinding, XopcMessage, XopcAudioCandidate, XopcAudioWire } from '../model/chat';
+  XopcProductDelivery, XopcProductPresentation, XopcProductReference, XopcTurnOutcome, XopcReviewFinding, XopcMessage, XopcAudioCandidate, XopcAudioWire } from '../model/chat';
 import { markdownLink } from './markdown';
 
 export function chatReview(raw?: XopcContentBlock): XopcContentBlock | undefined {
@@ -142,6 +142,15 @@ function validProductReference(reference?: XopcProductReference): boolean {
   return !!reference && typeof reference.id === 'string' && typeof reference.title === 'string'
     && ['task', 'project', 'note', 'automation', 'session', 'file', 'settings', 'local_app'].includes(reference.kind);
 }
+function validScheduleProposalPresentation(presentation?: XopcProductPresentation): boolean {
+  return !!presentation
+    && presentation.kind === 'chat_schedule_proposal'
+    && typeof presentation.scheduleId === 'string' && presentation.scheduleId.trim().length > 0
+    && typeof presentation.conversationId === 'string' && presentation.conversationId.trim().length > 0
+    && typeof presentation.prompt === 'string'
+    && !!presentation.schedule
+    && (presentation.schedule.kind === 'interval' || presentation.schedule.kind === 'cron');
+}
 function deliveryRecord(raw?: Object): XopcProductDelivery | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const envelope = raw as XopcToolOutputEnvelope;
@@ -149,12 +158,14 @@ function deliveryRecord(raw?: Object): XopcProductDelivery | undefined {
   const tableItems = delivery.presentation?.items;
   const validTable = delivery.presentation?.kind === 'table' && Array.isArray(tableItems)
     && tableItems.every((reference: XopcProductReference): boolean => validProductReference(reference));
+  const validProposal = validScheduleProposalPresentation(delivery.presentation);
   if ((delivery.version === 1 || delivery.version === 2) && ['created', 'updated', 'opened', 'started', 'completed', 'failed'].includes(delivery.operation)
-    && (validProductReference(delivery.primary) || validTable)) return delivery;
+    && (validProductReference(delivery.primary) || validTable || validProposal)) return delivery;
   return envelope.details && envelope.details !== raw ? deliveryRecord(envelope.details) : undefined;
 }
 
 function displayDeliveries(delivery: XopcProductDelivery): XopcProductDelivery[] {
+  if (validScheduleProposalPresentation(delivery.presentation)) return [delivery];
   if (delivery.presentation?.kind !== 'table') return delivery.primary ? [delivery] : [];
   const rows: XopcProductDelivery[] = [];
   for (const reference of delivery.presentation.items || []) {
@@ -197,7 +208,11 @@ export function chatDeliveries(row: XopcChatRow): XopcProductDelivery[] {
     const products = new Map<string, XopcProductDelivery>();
     for (const delivery of row.deliveries) {
       for (const display of displayDeliveries(delivery)) {
-        if (display.primary) products.set(display.primary.kind + ':' + display.primary.id, display);
+        if (validScheduleProposalPresentation(display.presentation)) {
+          products.set('chat_schedule_proposal:' + (display.presentation?.scheduleId || ''), display);
+        } else if (display.primary) {
+          products.set(display.primary.kind + ':' + display.primary.id, display);
+        }
       }
     }
     return Array.from(products.values());
@@ -213,7 +228,11 @@ export function chatDeliveries(row: XopcChatRow): XopcProductDelivery[] {
     }
     if (!delivery) continue;
     for (const display of displayDeliveries(delivery)) {
-      if (display.primary && display.primary.kind !== 'file') results.set(display.primary.kind + ':' + display.primary.id, display);
+      if (validScheduleProposalPresentation(display.presentation)) {
+        results.set('chat_schedule_proposal:' + (display.presentation?.scheduleId || ''), display);
+      } else if (display.primary && display.primary.kind !== 'file') {
+        results.set(display.primary.kind + ':' + display.primary.id, display);
+      }
     }
   }
   return Array.from(results.values());

@@ -1,4 +1,5 @@
 import type { XopcTurnClaim } from './realtime';
+import type { XopcChatScheduleMode, XopcChatScheduleRule } from './chatSchedule';
 
 export interface XopcSessionItem {
   key: string; name?: string; title?: string; displayName?: string; messageCount: number;
@@ -77,7 +78,25 @@ export interface XopcArtifact { artifactId: string; sourceFileId?: string; title
 }
 export interface XopcTurnOutcome { version: number; outcomeId: string; runId: string; turnId: string; status: string; summary?: string; deliverables: XopcArtifact[]; }
 export interface XopcProductReference { kind: string; id: string; title: string; summary?: string; status?: string; capabilities?: string[]; projectTitle?: string; }
-export interface XopcProductPresentation { kind: string; items?: XopcProductReference[]; truncated?: boolean; query?: string; }
+export interface XopcProductPresentation {
+  kind: string;
+  items?: XopcProductReference[];
+  truncated?: boolean;
+  query?: string;
+  scheduleId?: string;
+  conversationId?: string;
+  mode?: XopcChatScheduleMode;
+  prompt?: string;
+  watchPrompt?: string;
+  watcherAgentId?: string;
+  watcherModel?: string;
+  schedule?: XopcChatScheduleRule;
+  stopCondition?: string;
+  maxRuns?: number | null;
+  expiresInHours?: number | null;
+  missingDetails?: string[];
+  hasBaseline?: boolean;
+}
 export interface XopcProductDelivery { version: number; operation: string; primary?: XopcProductReference; related?: XopcProductReference[]; presentation?: XopcProductPresentation; searchResult?: boolean; }
 export interface XopcHistoryMedia { id: string; name: string; type: string; mimeType: string; size: number; uri: string; fileId?: string; workspaceRelativePath?: string; data?: string; extractedText?: string; duration?: number; }
 export interface XopcHistorySource { kind: string; sourceId: string; version: string; title?: string; }

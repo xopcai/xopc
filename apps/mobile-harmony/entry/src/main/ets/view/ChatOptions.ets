@@ -44,6 +44,9 @@ export struct XopcChatOptions {
   @Event onMode: (mode: string) => void = (_mode: string): void => {};
   @Param canShare: boolean = false;
   @Event onShare: () => void = (): void => {};
+  @Param showSchedule: boolean = false;
+  @Param scheduleSummary: ResourceStr = '';
+  @Event onSchedule: () => void = (): void => {};
   @Event onSearch: () => void = (): void => {};
   @Event onContext: () => void = (): void => {};
   @Event onAgent: (id: string) => void = (_id: string): void => {};
@@ -340,6 +343,10 @@ export struct XopcChatOptions {
           ListItem() { XopcHubRow({ heading: $r('app.string.chat_search_in_conversation'), compact: true, symbol: $r('sys.symbol.magnifyingglass'), onOpen: (): void => { this.onSearch(); } }) }
           ListItem() { XopcHubRow({ heading: $r('app.string.chat_context'), summary: this.contextSummary,
             compact: true, symbol: $r('sys.symbol.link'), onOpen: (): void => { this.onContext(); } }) }
+          if (this.showSchedule) {
+            ListItem() { XopcHubRow({ heading: $r('app.string.chat_schedule_entry_title'), summary: this.scheduleSummary,
+              compact: true, symbol: $r('sys.symbol.clock'), onOpen: (): void => { this.onSchedule(); } }) }
+          }
           if (!this.personal) {
             ListItem() { XopcHubRow({ heading: $r('app.string.chat_agent'), summary: this.model.agentName(), compact: true, onOpen: (): void => { this.onMode('agent'); } }) }
           }

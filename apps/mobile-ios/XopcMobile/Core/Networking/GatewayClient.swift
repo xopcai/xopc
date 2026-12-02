@@ -29,6 +29,13 @@ protocol GatewayServing: Sendable {
     func respondToClarification(_ clarification: ClarificationRequest, command: ClarificationResponseCommand) async throws
     func fetchSecretRequests(conversationID: String) async throws -> [SecretRequestView]
     func respondToSecretRequest(requestID: String, submission: SecretSubmissionPayload) async throws -> SecretRequestView
+    func fetchChatScheduleState(conversationID: String, limit: Int) async throws -> ChatScheduleStatePayload
+    func createChatSchedule(conversationID: String, input: CreateChatScheduleInput) async throws -> ChatScheduleMutationPayload
+    func updateChatSchedule(conversationID: String, scheduleID: String, patch: UpdateChatScheduleInput) async throws -> ChatScheduleMutationPayload
+    func deleteChatSchedule(conversationID: String, scheduleID: String) async throws -> ChatScheduleDeletePayload
+    func activateChatScheduleDraft(conversationID: String, scheduleID: String) async throws -> ChatScheduleMutationPayload
+    func cancelChatScheduleDraft(conversationID: String, scheduleID: String) async throws -> ChatScheduleMutationPayload
+    func triggerChatScheduleNow(conversationID: String, scheduleID: String) async throws -> ChatScheduleTriggerResult
     func searchReferences(
         kind: ContextReferenceKind,
         query: String,
