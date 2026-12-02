@@ -1,11 +1,41 @@
-# WeCom
+# WeCom Channel
 
-In **Settings → Channels → WeCom**, choose **Set up by QR**. Scan with the WeCom mobile app and complete bot creation for your organization. Availability of the QR flow depends on the WeCom admin console.
+xopc connects to WeCom (Enterprise WeChat) AI Bot over its authenticated WebSocket protocol (`wss://openws.work.weixin.qq.com`). It supports QR onboarding, native `msgtype: "stream"` streaming replies, rich inbound/outbound media, multi-account bots, Realtime events, and Agent Tools.
 
-For an existing bot or when scan-to-create is unavailable, create a Smart Robot in **API Mode** in WeCom, select the long-connection option, and copy the Bot ID and Secret. Choose **Enter credentials** in xopc. The gateway opens an outbound WebSocket and shows the connection status in Channels.
+## Setup
 
-Send the bot a direct message and approve the pairing request in xopc. To use the bot in a group, add it to the group, add the permitted member's WeCom sender ID to **Allowed group senders**, then mention the bot. Group replies use the mention's reply context. A fresh mention is required if that context has expired.
+Use **Set up by QR** in the xopc Console, or configure `botId` and `secret` in `~/.xopc/xopc.json` (or `WECOM_BOT_ID` / `WECOM_SECRET`):
 
-The gateway reconnects after network interruptions and restores the connection after restart. Use one running gateway per Bot ID. If another gateway takes over the bot, stop that gateway and toggle the channel to reconnect.
+```json
+{
+  "channels": {
+    "wecom": {
+      "enabled": true,
+      "botId": "<BOT_ID>",
+      "secret": "<BOT_SECRET>",
+      "dmPolicy": "pairing",
+      "groupPolicy": "allowlist",
+      "groupAllowFrom": ["<USER_ID>"],
+      "streaming": {
+        "enabled": true,
+        "throttleMs": 500
+      }
+    }
+  }
+}
+```
 
-[Official WeCom OpenClaw plugin](https://github.com/WecomTeam/wecom-openclaw-plugin/tree/2b8c84e696ec98c967ff95030270c6acb5c4b51d) · [WeCom WebSocket SDK](https://github.com/WecomTeam/aibot-node-sdk) · [QR setup reference](https://hermes-agent.nousresearch.com/docs/user-guide/messaging/wecom/)
+## Capabilities
+
+- **Rich Inbound**: Parses `text`, `image`, `file`, `voice` (with transcript + audio download), `mixed` (interleaved text + images), and quoted messages (`quote`), saving accessible media attachments into xopc media storage.
+- **Native Streaming**: Uses `aibot_respond_msg` with `msgtype: "stream"` (`finish: false` incremental updates, `finish: true` finalize) automatically when replying to an active turn.
+- **Chunked Media Uploads**: 3-step `aibot_upload_media_init` / `aibot_upload_media_chunk` / `aibot_upload_media_finish` for images, videos, voice, and files.
+- **Multi-Account & Realtime**: Supports `accounts.<id>`, per-group `groups.<chatid>` rules, `wecom.event` Gateway Realtime events, and hot-reload.
+
+## Agent Tools
+
+Registered automatically (gated by `channels.wecom.actions.*`):
+
+- `wecom_send_message` (Markdown or media)
+- `wecom_read_observed_messages`
+- `wecom_connection_status`
