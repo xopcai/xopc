@@ -310,6 +310,8 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     installationState = obj.optString("installationState", "not_installed"),
     enabled = obj.optBoolean("enabled", false),
     updatedAt = obj.optLong("updatedAt", 0L),
+    icon = obj.optString("icon", "").ifBlank { null },
+    iconUrl = obj.optString("iconUrl", "").ifBlank { null },
   )
 
   private fun parseLayout(obj: JSONObject): SpacesLayout {

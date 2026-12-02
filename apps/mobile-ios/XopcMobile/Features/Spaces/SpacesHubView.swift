@@ -500,7 +500,7 @@ private extension SpacesHubView {
                     .frame(width: 42, height: 42)
                     .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
-                appIconView(iconUrl: resolveIconUrl(for: space), title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
+                appIconView(iconUrl: resolveIconUrl(for: space), icon: space.icon, title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
             }
             Spacer()
             if buildTracker.recentlyReadyAppIDs.contains(space.id) {
@@ -845,43 +845,21 @@ private extension SpacesHubView {
     }
 
     @ViewBuilder
-    func appIconView(iconUrl: String?, title: String, seed: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
-        if let iconUrl, let url = URL(string: iconUrl) {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFill()
-                } else {
-                    fallbackIcon(title: title, seed: seed, size: size, cornerRadius: cornerRadius)
-                }
-            }
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(mobileTheme.border, lineWidth: 0.5))
-        } else {
-            fallbackIcon(title: title, seed: seed, size: size, cornerRadius: cornerRadius)
-        }
-    }
-
-    func fallbackIcon(title: String, seed: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
-        let palette: [(Color, Color)] = [
-            (mobileTheme.accentSoft, mobileTheme.action),
-            (mobileTheme.successSoft, mobileTheme.success),
-            (Color.purple.opacity(0.14), Color.purple),
-            (mobileTheme.dangerSoft, mobileTheme.danger),
-            (mobileTheme.warningFill, mobileTheme.warningForeground)
-        ]
-        let idx = abs(seed.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }) % palette.count
-        return RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(palette[idx].0)
-            .frame(width: size, height: size)
-            .overlay(
-                Text(String((title.isEmpty ? "A" : title).prefix(1)))
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(palette[idx].1)
-            )
+    func appIconView(iconUrl: String?, icon: String? = nil, title: String, seed: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
+        SpaceAppIconView(
+            iconUrl: iconUrl,
+            icon: icon,
+            title: title,
+            seed: seed,
+            size: size,
+            cornerRadius: cornerRadius
+        )
     }
 
     func resolveIconUrl(for space: SpaceSummary) -> String? {
+        if let direct = space.iconUrl, !direct.isEmpty {
+            return direct
+        }
         if let matched = storeApps.first(where: { $0.installedAppId == space.id && $0.iconUrl != nil }) {
             return matched.iconUrl
         }

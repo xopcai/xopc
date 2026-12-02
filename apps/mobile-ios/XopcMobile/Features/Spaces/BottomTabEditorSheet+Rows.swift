@@ -190,7 +190,6 @@ extension BottomTabEditorSheet {
 
     func spaceRow(_ space: SpaceSummary) -> some View {
         let pinEntry = activePinnedEntries.first { $0.extensionId == space.extensionId }
-        let badge = BottomTabLayoutEditor.badgeColors(for: space.extensionId, theme: mobileTheme)
         let isFull = resolved.visibleBottomTabs.count >= BottomTabLayoutEditor.maxBottomTabs
         let isDraggingThis: Bool = {
             if case let .space(draggedSpace, _) = dragSource {
@@ -207,10 +206,14 @@ extension BottomTabEditorSheet {
                 .contentShape(.rect)
                 .highPriorityGesture(spaceImmediateDragGesture(space))
 
-            RoundedRectangle(cornerRadius: 9)
-                .fill(badge.fill)
-                .frame(width: 30, height: 30)
-                .overlay(Text(String((space.name.isEmpty ? "A" : space.name).prefix(1))).font(.caption.weight(.bold)).foregroundStyle(badge.foreground))
+            SpaceAppIconView(
+                iconUrl: space.iconUrl,
+                icon: space.icon,
+                title: space.name,
+                seed: space.extensionId,
+                size: 30,
+                cornerRadius: 9
+            )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(space.name).font(.subheadline.weight(.medium)).foregroundStyle(mobileTheme.foreground).lineLimit(1)

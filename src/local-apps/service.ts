@@ -346,8 +346,55 @@ export class LocalAppService {
     return result;
   }
 
-  private readWorkspaceExtras(app: LocalApp): Pick<LocalApp, 'icon' | 'accentPreset' | 'seedRecordCount' | 'suggestedRefinements'> {
-    const extras: Pick<LocalApp, 'icon' | 'accentPreset' | 'seedRecordCount' | 'suggestedRefinements'> = {};
+  private readWorkspaceIconDataUrl(workspaceRoot: string): string | undefined {
+    const resolvedRoot = resolve(workspaceRoot);
+    const rootPrefix = resolvedRoot.endsWith(sep) ? resolvedRoot : `${resolvedRoot}${sep}`;
+    const candidates: string[] = [];
+    const manifestPath = join(resolvedRoot, 'xopc.extension.json');
+    if (existsSync(manifestPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { branding?: { icon?: unknown } };
+        if (typeof parsed.branding?.icon === 'string') {
+          const norm = parsed.branding.icon.replace(/\\/g, '/').trim();
+          if (norm && !norm.startsWith('/') && !norm.includes('..')) {
+            candidates.push(norm);
+          }
+        }
+      } catch {
+        // Ignore unreadable manifest.
+      }
+    }
+    candidates.push(
+      'assets/icon.png',
+      'assets/icon.webp',
+      'assets/icon.svg',
+      'icon.png',
+      'icon.webp',
+      'icon.svg',
+    );
+    for (const rel of candidates) {
+      const ext = rel.toLowerCase().split('.').pop();
+      const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : null;
+      if (!mime) continue;
+      const fullPath = resolve(resolvedRoot, rel);
+      if (!fullPath.startsWith(rootPrefix) || !existsSync(fullPath)) continue;
+      try {
+        const stat = lstatSync(fullPath);
+        if (stat.isSymbolicLink() || !stat.isFile()) continue;
+        const bytes = readFileSync(fullPath);
+        if (bytes.length === 0 || bytes.length > 128 * 1024) continue;
+        return `data:${mime};base64,${bytes.toString('base64')}`;
+      } catch {
+        // Ignore unreadable icon candidate.
+      }
+    }
+    return undefined;
+  }
+
+  private readWorkspaceExtras(app: LocalApp): Pick<LocalApp, 'icon' | 'iconUrl' | 'accentPreset' | 'seedRecordCount' | 'suggestedRefinements'> {
+    const extras: Pick<LocalApp, 'icon' | 'iconUrl' | 'accentPreset' | 'seedRecordCount' | 'suggestedRefinements'> = {};
+    const iconUrl = this.readWorkspaceIconDataUrl(app.workspaceRoot);
+    if (iconUrl) extras.iconUrl = iconUrl;
     const appearancePath = join(app.workspaceRoot, '.xopc', 'appearance.json');
     if (existsSync(appearancePath)) {
       try {
