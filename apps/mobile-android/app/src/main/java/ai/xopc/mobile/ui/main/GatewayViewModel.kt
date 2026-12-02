@@ -19,6 +19,10 @@ import ai.xopc.mobile.gateway.GeneratedMediaAccess
 import ai.xopc.mobile.gateway.GatewayHttpException
 import ai.xopc.mobile.gateway.VoiceCallConnection
 import ai.xopc.mobile.gateway.voiceConversationRequest
+import ai.xopc.mobile.gateway.ChatScheduleMutationInput
+import ai.xopc.mobile.gateway.ChatScheduleRepository
+import ai.xopc.mobile.gateway.ChatScheduleState
+import ai.xopc.mobile.gateway.ChatScheduleTriggerResult
 import ai.xopc.mobile.gateway.ClarificationRepository
 import ai.xopc.mobile.gateway.ClarificationRequest
 import ai.xopc.mobile.gateway.ClarificationCommand
@@ -322,6 +326,7 @@ data class ChatSessionSnapshot(
   val draftModelReady: Boolean = true,
   val handoffFrom: SessionHandoffFromMeta? = null,
   val handoffs: List<SessionHandoffLinkMeta> = emptyList(),
+  val chatScheduleState: ChatScheduleState? = null,
 )
 
 data class ConnectionUiState(
@@ -331,6 +336,8 @@ data class ConnectionUiState(
   val secretRequests: List<SecretRequestView> = emptyList(),
   val secretRequestBusy: Boolean = false,
   val secretRequestError: String? = null,
+  val chatScheduleState: ChatScheduleState? = null,
+  val chatScheduleBusy: Boolean = false,
   val profile: GatewayProfile? = null,
   val gatewayProfiles: List<GatewayProfile> = emptyList(),
   val gatewayProbes: Map<String, GatewayProbeUiState> = emptyMap(),
@@ -513,6 +520,7 @@ data class ConnectionUiState(
       draftModelReady = draftModelReady,
       handoffFrom = handoffFrom,
       handoffs = handoffs,
+      chatScheduleState = chatScheduleState,
     )
   }
 
@@ -559,6 +567,8 @@ data class ConnectionUiState(
         secretRequests = snap.secretRequests,
         secretRequestBusy = false,
         secretRequestError = null,
+        chatScheduleState = snap.chatScheduleState,
+        chatScheduleBusy = false,
         handoffFrom = snap.handoffFrom,
         handoffs = snap.handoffs,
         connectionWait = snap.connectionWait,
@@ -588,6 +598,8 @@ data class ConnectionUiState(
         secretRequests = emptyList(),
         secretRequestBusy = false,
         secretRequestError = null,
+        chatScheduleState = null,
+        chatScheduleBusy = false,
         chatError = false,
       )
     }
@@ -641,6 +653,9 @@ class GatewayViewModel internal constructor(application: Application, private va
   val spacesAccess = ai.xopc.mobile.gateway.SpacesAccess(session)
   private val conversations = ConversationRepository(session, application)
   private val clarificationRepository = ClarificationRepository(session)
+  private val chatScheduleRepository = ChatScheduleRepository(session)
+  private var chatScheduleJob: Job? = null
+  private var chatScheduleRevision: Int = 0
   private var clarificationJob: Job? = null
   private var clarificationAttempt: Triple<String, ClarificationCommand, String>? = null
   private var secretRequestJob: Job? = null
@@ -964,6 +979,31 @@ class GatewayViewModel internal constructor(application: Application, private va
     if (data == null) return
     val profile = mutableState.value.profile ?: return
     val gatewayId = profile.gatewayId
+    if (eventName == "session.schedule.updated") {
+      val cid = data.optString("conversationId")
+      if (cid.isBlank()) return
+      if (cid == mutableState.value.selectedConversationId) {
+        val merged = runCatching {
+          ChatScheduleRepository.parseRealtimeUpdate(data, mutableState.value.chatScheduleState)
+        }.getOrNull()
+        if (merged != null) {
+          mutableState.update { state ->
+            if (state.selectedConversationId == cid) state.copy(chatScheduleState = merged) else state
+          }
+        }
+        refreshChatSchedule(cid)
+      } else {
+        cachedChatSnapshots[cid]?.let { snap ->
+          val merged = runCatching {
+            ChatScheduleRepository.parseRealtimeUpdate(data, snap.chatScheduleState)
+          }.getOrNull()
+          if (merged != null) {
+            cachedChatSnapshots[cid] = snap.copy(chatScheduleState = merged)
+          }
+        }
+      }
+      return
+    }
     if (eventName == "run.started" || eventName == "run.completed") {
       val cid = data.optString("conversationId")
       if (cid.isBlank()) return
@@ -3237,6 +3277,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
     refreshClarification()
     refreshSecretRequests()
+    refreshChatSchedule(id)
   }
 
   private fun connectRealtime(recovering: Boolean = false) {
@@ -3292,6 +3333,7 @@ class GatewayViewModel internal constructor(application: Application, private va
               refreshRunState(id)
               refreshClarification()
               refreshSecretRequests()
+              refreshChatSchedule(id)
             }
           } else if (topic == "gateway") {
             if (mutableState.value.selectedConversationId != null) {
@@ -3985,6 +4027,8 @@ class GatewayViewModel internal constructor(application: Application, private va
     secretRequestJob?.cancel()
     secretRequestPollJob?.cancel()
     secretRequestRevision++
+    chatScheduleJob?.cancel()
+    chatScheduleRevision++
     referenceJob?.cancel()
     referenceRevision++
     realtime.watchRun(null)
@@ -3998,6 +4042,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       projectChatOriginId = projectChatOriginId ?: it.projectChatOriginId.takeIf { taskId != null || automationConfiguration },
       clarification = cached?.clarification, clarificationBusy = false, clarificationError = null,
       secretRequests = cached?.secretRequests.orEmpty(), secretRequestBusy = false, secretRequestError = null,
+      chatScheduleState = cached?.chatScheduleState, chatScheduleBusy = false,
       taskScopeLoading = taskId == null && !hasCachedContent,
       messages = cached?.messages.orEmpty(),
       handoffFrom = cached?.handoffFrom,
@@ -4106,6 +4151,7 @@ class GatewayViewModel internal constructor(application: Application, private va
           if (revision == historyRevision) refreshConnectionWait()
           if (revision == historyRevision) refreshClarification()
           if (revision == historyRevision) refreshSecretRequests()
+          if (revision == historyRevision) refreshChatSchedule(id)
         }
       } catch (error: CancellationException) {
         throw error
@@ -4498,6 +4544,178 @@ class GatewayViewModel internal constructor(application: Application, private va
       } catch (_: Exception) {
         // Keep current secret request list on transient sync failures.
       }
+    }
+  }
+
+  fun refreshChatSchedule(conversationId: String? = mutableState.value.selectedConversationId) {
+    val current = mutableState.value
+    val id = conversationId?.takeIf(String::isNotBlank) ?: return
+    val gatewayId = current.profile?.gatewayId ?: return
+    if (current.conversationSummary(id)?.isLocalDraft == true) {
+      if (current.selectedConversationId == id) {
+        mutableState.update { it.copy(chatScheduleState = null) }
+      }
+      return
+    }
+    chatScheduleJob?.cancel()
+    val revision = ++chatScheduleRevision
+    chatScheduleJob = viewModelScope.launch {
+      try {
+        val state = runInterruptible(Dispatchers.IO) {
+          chatScheduleRepository.getState(id)
+        }
+        if (revision == chatScheduleRevision &&
+          mutableState.value.selectedConversationId == id &&
+          mutableState.value.profile?.gatewayId == gatewayId
+        ) {
+          mutableState.update { it.copy(chatScheduleState = state) }
+        }
+      } catch (failure: CancellationException) {
+        throw failure
+      } catch (_: Exception) {
+        // Keep last known schedule state on transient network errors.
+      }
+    }
+  }
+
+  suspend fun createChatSchedule(conversationId: String, input: ChatScheduleMutationInput): ChatScheduleState {
+    mutableState.update { it.copy(chatScheduleBusy = true) }
+    return try {
+      val updated = runInterruptible(Dispatchers.IO) {
+        chatScheduleRepository.create(conversationId, input)
+      }
+      mutableState.update { state ->
+        if (state.selectedConversationId == conversationId) {
+          state.copy(chatScheduleState = updated, chatScheduleBusy = false)
+        } else {
+          state.copy(chatScheduleBusy = false)
+        }
+      }
+      updated
+    } catch (error: CancellationException) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    } catch (error: Exception) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    }
+  }
+
+  suspend fun updateChatSchedule(
+    conversationId: String,
+    scheduleId: String,
+    input: ChatScheduleMutationInput,
+  ): ChatScheduleState {
+    mutableState.update { it.copy(chatScheduleBusy = true) }
+    return try {
+      val updated = runInterruptible(Dispatchers.IO) {
+        chatScheduleRepository.update(conversationId, scheduleId, input)
+      }
+      mutableState.update { state ->
+        if (state.selectedConversationId == conversationId) {
+          state.copy(chatScheduleState = updated, chatScheduleBusy = false)
+        } else {
+          state.copy(chatScheduleBusy = false)
+        }
+      }
+      updated
+    } catch (error: CancellationException) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    } catch (error: Exception) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    }
+  }
+
+  suspend fun deleteChatSchedule(conversationId: String, scheduleId: String): ChatScheduleState {
+    mutableState.update { it.copy(chatScheduleBusy = true) }
+    return try {
+      val updated = runInterruptible(Dispatchers.IO) {
+        chatScheduleRepository.delete(conversationId, scheduleId)
+      }
+      mutableState.update { state ->
+        if (state.selectedConversationId == conversationId) {
+          state.copy(chatScheduleState = updated, chatScheduleBusy = false)
+        } else {
+          state.copy(chatScheduleBusy = false)
+        }
+      }
+      updated
+    } catch (error: CancellationException) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    } catch (error: Exception) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    }
+  }
+
+  suspend fun activateChatScheduleDraft(conversationId: String, scheduleId: String): ChatScheduleState {
+    mutableState.update { it.copy(chatScheduleBusy = true) }
+    return try {
+      val updated = runInterruptible(Dispatchers.IO) {
+        chatScheduleRepository.activateDraft(conversationId, scheduleId)
+      }
+      mutableState.update { state ->
+        if (state.selectedConversationId == conversationId) {
+          state.copy(chatScheduleState = updated, chatScheduleBusy = false)
+        } else {
+          state.copy(chatScheduleBusy = false)
+        }
+      }
+      updated
+    } catch (error: CancellationException) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    } catch (error: Exception) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    }
+  }
+
+  suspend fun cancelChatScheduleDraft(conversationId: String, scheduleId: String): ChatScheduleState {
+    mutableState.update { it.copy(chatScheduleBusy = true) }
+    return try {
+      val updated = runInterruptible(Dispatchers.IO) {
+        chatScheduleRepository.cancelDraft(conversationId, scheduleId)
+      }
+      mutableState.update { state ->
+        if (state.selectedConversationId == conversationId) {
+          state.copy(chatScheduleState = updated, chatScheduleBusy = false)
+        } else {
+          state.copy(chatScheduleBusy = false)
+        }
+      }
+      updated
+    } catch (error: CancellationException) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    } catch (error: Exception) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    }
+  }
+
+  suspend fun triggerChatScheduleNow(conversationId: String, scheduleId: String): ChatScheduleTriggerResult {
+    mutableState.update { it.copy(chatScheduleBusy = true) }
+    return try {
+      val result = runInterruptible(Dispatchers.IO) {
+        chatScheduleRepository.triggerNow(conversationId, scheduleId)
+      }
+      mutableState.update { state ->
+        val nextState = result.state?.takeIf { state.selectedConversationId == conversationId }
+          ?: state.chatScheduleState
+        state.copy(chatScheduleState = nextState, chatScheduleBusy = false)
+      }
+      if (result.state == null) refreshChatSchedule(conversationId)
+      result
+    } catch (error: CancellationException) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
+    } catch (error: Exception) {
+      mutableState.update { it.copy(chatScheduleBusy = false) }
+      throw error
     }
   }
 

@@ -47,6 +47,11 @@ final class AssistantState {
     private(set) var secretRequests: [SecretRequestView] = []
     private(set) var secretRequestErrors: [String: String] = [:]
     private(set) var submittingSecretRequestIDs: Set<String> = []
+    var chatScheduleState: ChatScheduleStatePayload?
+    var chatScheduleBusy = false
+    var chatScheduleNotice: String?
+    var chatScheduleError: String?
+    @ObservationIgnored var chatScheduleGeneration = 0
     private var loadedConversationID: String?
     private var loadedTranscriptID: String?
     private(set) var loadedHistorySeq: Int?
@@ -153,6 +158,11 @@ final class AssistantState {
         secretRequests = []
         secretRequestErrors = [:]
         submittingSecretRequestIDs = []
+        chatScheduleGeneration += 1
+        chatScheduleState = nil
+        chatScheduleBusy = false
+        chatScheduleNotice = nil
+        chatScheduleError = nil
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
@@ -175,6 +185,7 @@ final class AssistantState {
             await loadContext(for: conversation, using: gateway)
             await refreshClarification(for: conversation, using: gateway)
             await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+            await refreshChatSchedule(for: conversation, using: gateway)
             return
         }
         cancelRunObservation()
@@ -213,6 +224,7 @@ final class AssistantState {
             await loadContext(for: conversation, using: gateway)
             await refreshClarification(for: conversation, using: gateway)
             await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+            await refreshChatSchedule(for: conversation, using: gateway)
         } catch is CancellationError {
             return
         } catch {
@@ -257,6 +269,7 @@ final class AssistantState {
             // The active stream owns its replay cursor through a reconnect.
             await refreshHistory(conversation, using: gateway, retainLive: true)
             await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+            await refreshChatSchedule(for: conversation, using: gateway)
         } else {
             await resumeConversation(conversation, using: gateway)
         }
@@ -382,6 +395,7 @@ final class AssistantState {
             await refreshHistory(conversation, using: gateway, retainLive: run.active)
             guard loadedConversationID == conversation.id, generation == runGeneration, !Task.isCancelled else { return }
             await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+            await refreshChatSchedule(for: conversation, using: gateway)
             if runID != nil {
                 startFollowing(conversation, using: gateway)
             } else {
@@ -595,6 +609,7 @@ final class AssistantState {
         activityLabel = nil
         await refreshClarification(for: conversation, using: gateway)
         await refreshSecretRequests(for: conversation, using: gateway, reconcileTransition: false)
+        await refreshChatSchedule(for: conversation, using: gateway)
     }
 
     func stop(using gateway: any GatewayServing) async {

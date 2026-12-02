@@ -118,7 +118,7 @@ actor RealtimeRunSocket {
         }
         if let conversationID {
             guard ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
-                   "session.next-turn-suggestion.changed"].contains(eventName),
+                   "session.next-turn-suggestion.changed", "session.schedule.updated"].contains(eventName),
                 frame.payload.data?.conversationId == conversationID
             else {
                 return nil

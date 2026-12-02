@@ -74,7 +74,9 @@ struct AssistantView<Dock: View>: View {
     @State private var selectedPickerAgent: String?
     @State private var selectedPickerProjectAgent: (ProjectRecord, String)?
     @State private var searchAfterOptions = false
+    @State private var scheduleAfterOptions = false
     @State private var showingMessageSearch = false
+    @State private var scheduleSheetPresentation: ChatScheduleSheetPresentation?
     @State private var executionPresentation: ExecutionActivityPresentation?
     private let readAloud = ChatReadAloud.shared
     @State private var readAloudOwner = UUID()
@@ -347,6 +349,43 @@ struct AssistantView<Dock: View>: View {
                             .padding(.bottom, 8)
                             .onAppear { composerFocused = false }
                     } else {
+                        if supportsChatSchedule, let conversation {
+                            ChatScheduleDock(
+                                schedule: state.chatScheduleState?.conversationId == conversation.id
+                                    ? state.chatScheduleState?.schedule : nil,
+                                draft: state.chatScheduleState?.conversationId == conversation.id
+                                    ? state.chatScheduleState?.draft : nil,
+                                latestRun: state.chatScheduleState?.conversationId == conversation.id
+                                    ? state.chatScheduleState?.latestRun : nil,
+                                noticeMessage: state.chatScheduleNotice,
+                                errorMessage: state.chatScheduleError,
+                                isBusy: state.chatScheduleBusy,
+                                onOpenSchedule: { presentation in
+                                    composerFocused = false
+                                    scheduleSheetPresentation = presentation
+                                },
+                                onActivateDraft: { draft in
+                                    Task {
+                                        await state.activateChatScheduleDraft(
+                                            scheduleID: draft.id,
+                                            in: conversation.id,
+                                            using: GatewayClient(configuration: configuration),
+                                            locale: locale
+                                        )
+                                    }
+                                },
+                                onCancelDraft: { draft in
+                                    Task {
+                                        await state.cancelChatScheduleDraft(
+                                            scheduleID: draft.id,
+                                            in: conversation.id,
+                                            using: GatewayClient(configuration: configuration)
+                                        )
+                                    }
+                                },
+                                onDismissFeedback: { state.clearChatScheduleFeedback() }
+                            )
+                        }
                         ChatComposerContextDock(showsCollar: showCollar) {
                             composerContextChips
                         } composer: {
@@ -712,6 +751,10 @@ struct AssistantView<Dock: View>: View {
                     searchAfterOptions = false
                     showingMessageSearch = true
                 }
+                if scheduleAfterOptions {
+                    scheduleAfterOptions = false
+                    scheduleSheetPresentation = ChatScheduleSheetPresentation()
+                }
             }) {
                 if sharingConversation, let conversation {
                     ConversationShareView(configuration: configuration, conversationID: conversation.id)
@@ -740,9 +783,23 @@ struct AssistantView<Dock: View>: View {
                         },
                         isTaskConversation: !showsFloatingHeader,
                         onSearch: { searchAfterOptions = true; showingSessionActions = false },
-                        onShare: { sharingConversation = true }
+                        onShare: { sharingConversation = true },
+                        onOpenChatSchedule: supportsChatSchedule
+                            ? { scheduleAfterOptions = true; showingSessionActions = false }
+                            : nil
                     )
                     .mobileSheetPreset(.large)
+                }
+            }
+            .sheet(item: $scheduleSheetPresentation) { presentation in
+                if let conversation, !conversation.isDraft {
+                    ChatScheduleSheetView(
+                        configuration: configuration,
+                        conversationID: conversation.id,
+                        currentAgentID: conversation.agentId,
+                        assistantState: state,
+                        presentation: presentation
+                    )
                 }
             }
             .sheet(item: $executionPresentation) { presentation in
@@ -1234,6 +1291,10 @@ struct AssistantView<Dock: View>: View {
                         followingBottom = false
                         showJumpBottom = false
                         readingHistory.bottomScrollTask?.cancel(); readingHistory.bottomScrollTask = nil
+                    },
+                    onEditScheduleProposal: { proposal in
+                        composerFocused = false
+                        scheduleSheetPresentation = ChatScheduleSheetPresentation(proposal: proposal)
                     }
                 )
                 generatedMediaRows(media, maximumWidth: layout.messageWidth,
@@ -1629,6 +1690,15 @@ struct AssistantView<Dock: View>: View {
                      revision: state.suggestionRevision)
     }
 
+    private var supportsChatSchedule: Bool {
+        showsFloatingHeader && !isPersonalConversation && conversation?.isDraft == false
+    }
+
+    private func openChatScheduleSheet() {
+        composerFocused = false
+        scheduleSheetPresentation = ChatScheduleSheetPresentation()
+    }
+
     private func makeComposer(embeddedInDock: Bool = false) -> AssistantComposer {
         let key = suggestionKey
         let suggestion = state.visibleNextTurnSuggestion(using: configuration).flatMap { item in
@@ -1660,6 +1730,7 @@ struct AssistantView<Dock: View>: View {
             attachmentError: $attachmentError,
             canReferenceFiles: conversation?.isDraft == false,
             onSwitchAgent: showsFloatingHeader && !isPersonalConversation ? { showingAgentPicker = true } : nil,
+            onOpenChatSchedule: supportsChatSchedule ? { openChatScheduleSheet() } : nil,
             showsVoiceCallInPanel: showsFloatingHeader && !isPersonalConversation,
             canStartVoiceCall: canStartRealtimeVoice,
             onStartVoiceCall: { startRealtimeVoice() },

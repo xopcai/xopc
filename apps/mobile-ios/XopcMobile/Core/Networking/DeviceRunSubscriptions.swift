@@ -218,7 +218,7 @@ struct DeviceRunSubscriptions: Sendable {
         }
         guard let conversationID,
               ["session.task-result", "session.agent-reaction", "session.agent-reaction.preference",
-               "session.next-turn-suggestion.changed"].contains(event.name)
+               "session.next-turn-suggestion.changed", "session.schedule.updated"].contains(event.name)
         else { return }
         publish(event, to: "sessions", conversationID: conversationID)
     }
