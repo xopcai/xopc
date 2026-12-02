@@ -25,6 +25,7 @@ import {
   toWorkspaceRelativePath,
 } from '../../presentation.js';
 import { projectMcpServersForClaude } from '../../mcp-bridge.js';
+import { isExternalLeadingSlashCommand } from '../../slash-commands.js';
 import {
   checkinPooledExternalSession,
   checkoutPooledExternalSession,
@@ -732,7 +733,7 @@ export const claudeExternalDriver: ExternalAgentDriver = {
         }
       }
 
-      const effectivePrompt = sessionPolicy.mode === 'plan'
+      const effectivePrompt = sessionPolicy.mode === 'plan' && !isExternalLeadingSlashCommand(content)
         ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${content}`
         : content;
       const userContent = await buildClaudeUserContent(effectivePrompt, attachments);

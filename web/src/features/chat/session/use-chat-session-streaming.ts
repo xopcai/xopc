@@ -56,14 +56,17 @@ import {
   hasRenderableAssistantContent,
 } from '@/features/chat/messages/streaming';
 import type { ChatFollowUpClarifyApi } from '@/features/chat/session/use-chat-follow-up-clarify';
+import { hasCachedExternalRuntimeCommand } from '@/features/chat/api/registry-api';
 import {
   isBareResetCommand,
   isTaskDestructiveCommand,
+  parseLeadingSlashCommand,
 } from '@/features/chat/session/slash-command-semantics';
 
 export function useChatSessionStreaming(deps: {
   conversationId: string | null;
   taskId?: string;
+  externalAgentId?: string | null;
   thinkingLevel: string;
   modelSupportsThinking: boolean;
 
@@ -101,6 +104,7 @@ export function useChatSessionStreaming(deps: {
   const {
     conversationId,
     taskId,
+    externalAgentId,
     thinkingLevel,
     modelSupportsThinking,
     conversationIdRef,
@@ -328,7 +332,11 @@ export function useChatSessionStreaming(deps: {
         setShellError('A task has one continuous conversation.');
         return false;
       }
-      if (isBareResetCommand(trimmed) && !attachments?.length) {
+      const leadingSlash = parseLeadingSlashCommand(trimmed);
+      const externalOwnsReset = Boolean(
+        externalAgentId && leadingSlash && hasCachedExternalRuntimeCommand(externalAgentId, leadingSlash.name),
+      );
+      if (isBareResetCommand(trimmed) && !attachments?.length && !externalOwnsReset) {
         await resetCurrentSession();
         return;
       }
@@ -339,6 +347,7 @@ export function useChatSessionStreaming(deps: {
       sendingRef,
       streamingRef,
       conversationIdRef,
+      externalAgentId,
       fq.addPendingFollowUp,
       resetCurrentSession,
       taskId,
@@ -371,7 +380,11 @@ export function useChatSessionStreaming(deps: {
         setShellError('A task has one continuous conversation.');
         return false;
       }
-      if (isBareResetCommand(trimmed) && !attachments?.length) {
+      const leadingSlash = parseLeadingSlashCommand(trimmed);
+      const externalOwnsReset = Boolean(
+        externalAgentId && leadingSlash && hasCachedExternalRuntimeCommand(externalAgentId, leadingSlash.name),
+      );
+      if (isBareResetCommand(trimmed) && !attachments?.length && !externalOwnsReset) {
         await resetCurrentSession();
         return;
       }
@@ -588,6 +601,7 @@ export function useChatSessionStreaming(deps: {
       fq.dismissClarify,
       resetCurrentSession,
       taskId,
+      externalAgentId,
       loadSessionById,
     ],
   );

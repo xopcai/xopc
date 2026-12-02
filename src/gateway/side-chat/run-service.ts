@@ -2,8 +2,10 @@ import { readClarificationPresentation } from '@xopcai/gateway-contract';
 import type { ClarificationSubmission } from '@xopcai/gateway-contract';
 import { randomUUID } from 'node:crypto';
 
+import { formatAgentRunErrorForClient } from '../../agent/client-error-format.js';
 import type { AgentService } from '../../agent/service.js';
 import { abortEmbeddedRun } from '../../agent/embedded/runs.js';
+import { splitProviderModelRef } from '../../providers/model-ref.js';
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
 import type { ClarificationStreamEvent } from '../ephemeral-clarification-waiter.js';
 import type { GatewayAgentRunner } from '../service/agent-runner.js';
@@ -162,12 +164,20 @@ export class SideChatRunService {
       const cancelled = run.abortController.signal.aborted;
       const status = cancelled ? 'cancelled' : result.ok ? 'success' : 'error';
       if (!result.ok && result.errorMessage) {
-        for (const event of mapper.error(result.errorMessage)) publish(event);
+        const formatted = formatAgentRunErrorForClient(result.errorMessage, {
+          provider: splitProviderModelRef(config.modelRef)?.provider,
+          modelRef: config.modelRef || undefined,
+        });
+        for (const event of mapper.error(formatted)) publish(event);
       }
       for (const event of mapper.end(status, cancelled ? 'Interrupted' : result.errorMessage)) publish(event);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      for (const event of mapper.error(message)) publish(event);
+      const formatted = formatAgentRunErrorForClient(message, {
+        provider: splitProviderModelRef(config.modelRef)?.provider,
+        modelRef: config.modelRef || undefined,
+      });
+      for (const event of mapper.error(formatted)) publish(event);
       for (const event of mapper.end('error', message)) publish(event);
     } finally {
       this.options.agentRunner.unregisterExternalWebchatRun(run.executionConversationId, run.runId);
