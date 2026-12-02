@@ -258,6 +258,9 @@ export interface CommandContext {
 
   getSessionConfigStore?(): SessionConfigStore | undefined;
 
+  /** Gateway: conversation-bound sidecar watch / scheduled follow-up service. */
+  getChatScheduleService?(): import('../chat-schedules/index.js').ChatScheduleService | undefined;
+
   getThinkingLevel?(): Promise<ThinkLevel | undefined>;
   getReasoningLevel?(): Promise<ReasoningLevel | undefined>;
   getVerboseLevel?(): Promise<VerboseLevel | undefined>;

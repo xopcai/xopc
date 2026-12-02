@@ -382,6 +382,7 @@ function buildUserMessage(m: WireMessage): Message {
     attachments: wireAttachmentsFromMessage(m),
     contextRefs: normalizeMessageContextRefs(m.metadata),
     sourceDevice: normalizeSourceDevice(m.metadata),
+    scheduledFollowUp: normalizeScheduledFollowUp(m.metadata),
     userTurnDocument: normalizeUserTurnDocument(m.metadata),
     timestamp: typeof m.timestamp === 'number' ? m.timestamp : parseTs(m.timestamp),
     usage: m.usage as Message['usage'],
@@ -394,6 +395,18 @@ function normalizeSourceDevice(metadata: unknown): Message['sourceDevice'] {
   const source = rows.map(asRecord).find(row => row?.kind === 'device_context');
   return source && typeof source.sourceId === 'string' && typeof source.title === 'string'
     ? { endpointId: source.sourceId, name: source.title } : undefined;
+}
+
+function normalizeScheduledFollowUp(metadata: unknown): Message['scheduledFollowUp'] {
+  const rows = asRecord(metadata)?.sourceContexts;
+  if (!Array.isArray(rows)) return undefined;
+  const source = rows.map(asRecord).find(row => row?.kind === 'chat_schedule');
+  if (!source || typeof source.sourceId !== 'string') return undefined;
+  const round = typeof source.version === 'string' ? Number(source.version) : NaN;
+  return {
+    scheduleId: source.sourceId,
+    ...(Number.isFinite(round) && round > 0 ? { roundNumber: Math.trunc(round) } : {}),
+  };
 }
 
 function normalizeMessageContextRefs(metadata: unknown): Message['contextRefs'] {

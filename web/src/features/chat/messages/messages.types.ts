@@ -175,6 +175,7 @@ export interface Message {
   personalProvenance?: PersonalProvenance;
   contextRefs?: MessageContextRef[];
   sourceDevice?: { endpointId: string; name: string };
+  scheduledFollowUp?: { scheduleId: string; roundNumber?: number };
   /** Authored ordering of explicit @ references within the user message. */
   userTurnDocument?: UserTurnDocument;
   usage?: {

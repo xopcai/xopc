@@ -28,7 +28,7 @@ import { useAsyncResource } from '@/lib/use-async-resource';
  * Host xopc commands that remain available as fallbacks in an external agent session
  * when not shadowed by a native command exposed by the external runtime itself.
  */
-const EXTERNAL_HOST_FALLBACK_COMMANDS: ReadonlySet<string> = new Set(['new', 'abort']);
+const EXTERNAL_HOST_FALLBACK_COMMANDS: ReadonlySet<string> = new Set(['new', 'abort', 'watch']);
 
 export function resolveExternalAgentPaletteCommands(options: {
   agentId: string;

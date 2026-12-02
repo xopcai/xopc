@@ -1,6 +1,12 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 import type { ModelThinkingCapabilities } from '@xopcai/gateway-contract';
 
+import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import type { ExternalAgentExecution, ExternalAgentKind } from '../../agent-config/schema.js';
+import { resolveStateDir } from '../../config/paths-state.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { agyExternalDriver } from './drivers/agy/driver.js';
 import { claudeExternalDriver } from './drivers/claude/driver.js';
 import { codexExternalDriver } from './drivers/codex/driver.js';
@@ -24,9 +30,98 @@ const registry = new Map<ExternalAgentKind, ExternalAgentDriver>(
   BUILT_IN_DRIVERS.map(driver => [driver.kind, driver]),
 );
 
-const PROBE_CACHE_TTL_MS = 60_000;
-const probeCache = new Map<string, { result: ExternalRuntimeProbeResult; expiresAt: number }>();
+const PROBE_CACHE_TTL_MS = 5 * 60_000;
+const PROBE_STALE_TTL_MS = 24 * 60 * 60_000;
+const DISK_CACHE_VERSION = 1;
+
+type ProbeCacheEntry = {
+  result: ExternalRuntimeProbeResult;
+  expiresAt: number;
+  staleExpiresAt: number;
+};
+
+type DiskProbeCacheFile = {
+  version: number;
+  entries: Record<string, ExternalRuntimeProbeResult>;
+};
+
+const probeCache = new Map<string, ProbeCacheEntry>();
 const probeInflight = new Map<string, Promise<ExternalRuntimeProbeResult>>();
+let diskHydrated = false;
+let diskCachePathOverride: string | null = null;
+
+function isUsableReadyProbe(result: ExternalRuntimeProbeResult | undefined): result is ExternalRuntimeProbeResult {
+  return Boolean(result && result.status === 'ready' && Array.isArray(result.models) && result.models.length > 0);
+}
+
+function resolveDiskCachePath(): string | null {
+  if (diskCachePathOverride) return diskCachePathOverride;
+  if (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') return null;
+  try {
+    return join(resolveStateDir(), 'external-runtime-probe-cache.json');
+  } catch {
+    return null;
+  }
+}
+
+function hydrateProbeCacheFromDisk(): void {
+  if (diskHydrated) return;
+  diskHydrated = true;
+  const filePath = resolveDiskCachePath();
+  if (!filePath) return;
+  try {
+    const raw = readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<DiskProbeCacheFile>;
+    if (parsed?.version !== DISK_CACHE_VERSION || !parsed.entries || typeof parsed.entries !== 'object') return;
+    const now = Date.now();
+    for (const [key, result] of Object.entries(parsed.entries)) {
+      if (!isUsableReadyProbe(result)) continue;
+      if (probeCache.has(key)) continue;
+      const checkedAt = typeof result.checkedAt === 'number' && Number.isFinite(result.checkedAt) ? result.checkedAt : 0;
+      const staleExpiresAt = checkedAt + PROBE_STALE_TTL_MS;
+      if (now >= staleExpiresAt) continue;
+      // Disk-hydrated entries are immediately usable via stale-while-revalidate and refresh in the background.
+      probeCache.set(key, {
+        result,
+        expiresAt: 0,
+        staleExpiresAt,
+      });
+    }
+  } catch {
+    // Missing or unreadable cache file is non-fatal.
+  }
+}
+
+function persistProbeCacheToDisk(): void {
+  const filePath = resolveDiskCachePath();
+  if (!filePath) return;
+  try {
+    const now = Date.now();
+    const entries: Record<string, ExternalRuntimeProbeResult> = {};
+    for (const [key, entry] of probeCache.entries()) {
+      if (now >= entry.staleExpiresAt) continue;
+      if (!isUsableReadyProbe(entry.result)) continue;
+      entries[key] = entry.result;
+    }
+    const payload: DiskProbeCacheFile = {
+      version: DISK_CACHE_VERSION,
+      entries,
+    };
+    mkdirSync(dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+    renameSync(tmpPath, filePath);
+  } catch {
+    // Best-effort persistence only.
+  }
+}
+
+/** @internal Test helper for verifying disk cache hydration without writing to the user's state dir. */
+export function setExternalRuntimeProbeDiskCachePathForTests(filePath: string | null): void {
+  diskCachePathOverride = filePath;
+  diskHydrated = false;
+  probeCache.clear();
+}
 
 function probeCacheKey(execution: ExternalAgentExecution): string {
   if (execution.kind === 'codex') {
@@ -44,27 +139,38 @@ function probeCacheKey(execution: ExternalAgentExecution): string {
 }
 
 function storeProbeResult(execution: ExternalAgentExecution, result: ExternalRuntimeProbeResult): void {
-  probeCache.set(probeCacheKey(execution), {
+  const now = Date.now();
+  const key = probeCacheKey(execution);
+  probeCache.set(key, {
     result,
-    expiresAt: Date.now() + PROBE_CACHE_TTL_MS,
+    expiresAt: now + PROBE_CACHE_TTL_MS,
+    staleExpiresAt: isUsableReadyProbe(result) ? now + PROBE_STALE_TTL_MS : now + PROBE_CACHE_TTL_MS,
   });
+  persistProbeCacheToDisk();
 }
 
 export function invalidateExternalRuntimeProbeCache(kind?: ExternalAgentKind): void {
+  hydrateProbeCacheFromDisk();
   if (!kind) {
     probeCache.clear();
+    persistProbeCacheToDisk();
     return;
   }
   const prefix = `["${kind}",`;
   for (const key of probeCache.keys()) {
     if (key.startsWith(prefix)) probeCache.delete(key);
   }
+  persistProbeCacheToDisk();
 }
 
 export function getCachedExternalRuntimeProbe(execution: ExternalAgentExecution): ExternalRuntimeProbeResult | undefined {
+  hydrateProbeCacheFromDisk();
   const entry = probeCache.get(probeCacheKey(execution));
-  if (!entry || Date.now() >= entry.expiresAt) return undefined;
-  return entry.result;
+  if (!entry) return undefined;
+  const now = Date.now();
+  if (now < entry.expiresAt) return entry.result;
+  if (now < entry.staleExpiresAt && isUsableReadyProbe(entry.result)) return entry.result;
+  return undefined;
 }
 
 export function getCachedExternalDefaultModel(execution: ExternalAgentExecution): string | undefined {
@@ -139,15 +245,11 @@ export async function probeExternalAgentRuntime(
   return result;
 }
 
-export async function probeExternalAgentRuntimeCached(
+function startProbeInflight(
   execution: ExternalAgentExecution,
-  forceRefresh = false,
+  key: string,
+  forceRefresh: boolean,
 ): Promise<ExternalRuntimeProbeResult> {
-  if (!forceRefresh) {
-    const cached = getCachedExternalRuntimeProbe(execution);
-    if (cached) return cached;
-  }
-  const key = probeCacheKey(execution);
   const existing = !forceRefresh ? probeInflight.get(key) : undefined;
   if (existing) return existing;
   const pending = probeExternalAgentRuntime(execution).finally(() => {
@@ -155,6 +257,53 @@ export async function probeExternalAgentRuntimeCached(
   });
   probeInflight.set(key, pending);
   return pending;
+}
+
+export async function probeExternalAgentRuntimeCached(
+  execution: ExternalAgentExecution,
+  forceRefresh = false,
+): Promise<ExternalRuntimeProbeResult> {
+  hydrateProbeCacheFromDisk();
+  const key = probeCacheKey(execution);
+  if (!forceRefresh) {
+    const entry = probeCache.get(key);
+    if (entry) {
+      const now = Date.now();
+      if (now < entry.expiresAt) return entry.result;
+      if (now < entry.staleExpiresAt && isUsableReadyProbe(entry.result)) {
+        // Serve the last known ready catalog immediately and revalidate in the background.
+        void startProbeInflight(execution, key, false).catch(() => undefined);
+        return entry.result;
+      }
+    }
+  }
+  return startProbeInflight(execution, key, forceRefresh);
+}
+
+/**
+ * Warm probe caches for all enabled configured external runtime agents without blocking callers.
+ */
+export async function warmConfiguredExternalAgentRuntimes(): Promise<void> {
+  if (!isXopcDatabaseOpen()) return;
+  let agents: ReturnType<AgentCatalogRepository['list']>;
+  try {
+    agents = new AgentCatalogRepository().list();
+  } catch {
+    return;
+  }
+  const seen = new Set<string>();
+  const targets: ExternalAgentExecution[] = [];
+  for (const agent of agents) {
+    if (agent.enabled === false || !agent.execution) continue;
+    const key = probeCacheKey(agent.execution);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(agent.execution);
+  }
+  if (targets.length === 0) return;
+  await Promise.allSettled(
+    targets.map((execution) => probeExternalAgentRuntimeCached(execution, false)),
+  );
 }
 
 export function detectExternalAgentRuntimeFast(

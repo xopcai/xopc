@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ChatPreviewSourceHashSchema } from './chat-previews.js';
+import { ChatScheduleModeSchema, ChatScheduleRuleSchema } from './chat-schedules.js';
 import { LocalAppSourceHashSchema } from './local-apps.js';
 
 export const PRODUCT_DELIVERY_VERSION = 2 as const;
@@ -104,6 +105,24 @@ export const ProductDeliveryPresentationSchema = z.discriminatedUnion('kind', [
       before: z.string().max(500).optional(),
       after: z.string().max(500).optional(),
     })).max(20),
+  }),
+  z.object({
+    kind: z.literal('chat_schedule_proposal'),
+    scheduleId: z.string().min(1).max(120),
+    conversationId: z.string().min(1).max(200),
+    mode: ChatScheduleModeSchema.default('watch'),
+    prompt: z.string().min(1).max(8000),
+    watchPrompt: z.string().max(8000).optional(),
+    watcherAgentId: z.string().max(120).optional(),
+    watcherModel: z.string().max(200).optional(),
+    schedule: ChatScheduleRuleSchema,
+    stopCondition: z.string().max(2000).optional(),
+    maxRuns: z.number().int().positive().max(1000).nullable().optional(),
+    expiresInHours: z.number().positive().max(24 * 30).nullable().optional(),
+    /** Optional list of missing or ambiguous items the user should review/fill in the form before enabling. */
+    missingDetails: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
+    /** Whether a read-only initial baseline cursor was captured before proposing this watch. */
+    hasBaseline: z.boolean().optional(),
   }),
 ]);
 

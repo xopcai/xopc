@@ -8,8 +8,11 @@ import { drainEmbeddedSessionRunnerShutdowns, evictAllEmbeddedSessionRunners } f
 import {
   abortAllExternalTurns,
   cancelAllExternalRuntimeAuthFlows,
+  getActiveExternalInteractionSnapshot,
+  hasActiveExternalTurn,
   revokeAllExternalSessionMcpGrants,
   setActiveExternalMcpGatewayPort,
+  warmConfiguredExternalAgentRuntimes,
 } from '../agent/external/index.js';
 import type { McpConversationSetup } from '../agent/mcp/conversation-setup.js';
 import type { AgentService } from '../agent/service.js';
@@ -21,6 +24,7 @@ import type { BrowserSetupService } from '../browser/setup/service.js';
 import { ChannelManager } from '../channels/manager.js';
 import { setPairingBroadcastSink } from '../channels/pairing/pairing-events.js';
 import { ChatPreviewService } from '../chat-previews/index.js';
+import { ChatScheduleService, runSidecarWatcherCheck, type ChatScheduleSkipReason } from '../chat-schedules/index.js';
 import { loadConfig, saveConfig as writeConfigToDisk } from '../config/index.js';
 import { resolveConfigPath, resolveStateDir } from '../config/paths.js';
 import { getAgentDefaultModelRef, type Config } from '../config/schema.js';
@@ -84,6 +88,10 @@ import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { ImportRepository } from '../storage/sqlite/import-repository.js';
 import { ImportSelectionRepository } from '../storage/sqlite/import-selection-repository.js';
 import { closeXopcDatabase } from '../storage/sqlite/index.js';
+import { getActiveClarification } from '../storage/sqlite/clarification-wait-repository.js';
+import { getActiveConnectionWait } from '../storage/sqlite/connection-wait-repository.js';
+import { listSecretRequests } from '../storage/sqlite/secret-request-repository.js';
+import { getSessionPreparation } from '../storage/sqlite/session-creation-repository.js';
 import { findSessionInput, listActiveSessionInputExecutions } from '../storage/sqlite/session-input-repository.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
@@ -171,6 +179,7 @@ export class GatewayService {
   private _agentService: AgentService | null = null;
   private channelManager: ChannelManager;
   private automationService: AutomationService;
+  private chatSchedules: ChatScheduleService;
   private notesService: NotesService;
   private sessionIndex: SessionIndex;
   private running = false;
@@ -355,6 +364,7 @@ export class GatewayService {
 
     this.sessionIndex = new SessionIndex({ config: this.config });
     this.automationService = new AutomationService();
+    this.chatSchedules = new ChatScheduleService();
     this.notesService = new NotesService(new NotesStore());
     this.projects = new ProjectService();
 
@@ -422,6 +432,9 @@ export class GatewayService {
             ? this.agentService.getLastAssistantPlainText(input.conversationId)
             : '连接已保存，但后续读取未完成。请在原微信私聊查看状态或重试；尚未验证业务结果。',
         ),
+      onSessionInputSettled: (settled) => {
+        this.chatSchedules.onAgentRunSettled(settled);
+      },
       continueConnection: (wait, idempotencyKey) => this.connectionRecovery.continueObjective(wait, idempotencyKey),
       cancelConnection: (wait) => this.connectionRecovery.cancelObjective(wait),
       validateConnectionResume: async (input) => {
@@ -475,6 +488,86 @@ export class GatewayService {
       getActiveWebchatRunId: (sk) => this.agentRunner.getActiveRunId(sk),
       listActiveWebchatRuns: () => this.agentRunner.listActiveRuns(),
       listActiveExecutions: () => this.agentRunner.listActiveExecutions(),
+      onSessionReset: (conversationId) => {
+        this.chatSchedules.pauseOnTranscriptReset(conversationId);
+      },
+    });
+
+    const getChatBusySkipReason = (conversationId: string): ChatScheduleSkipReason | null => {
+      const inputState = this.agentRunner.getSessionInputState(conversationId);
+      if (
+        this.agentRunner.hasActiveRun(conversationId)
+        || hasActiveExternalTurn(conversationId)
+        || Boolean(inputState.activeRunId)
+      ) {
+        return 'active_run';
+      }
+      if (inputState.inputs.some((item) => item.status === 'queued' || item.status === 'running' || item.status === 'injecting')) {
+        return 'queued_inputs';
+      }
+      if (
+        getActiveClarification(conversationId)
+        || getActiveExternalInteractionSnapshot(conversationId)?.clarification
+      ) {
+        return 'awaiting_clarification';
+      }
+      if (listSecretRequests(conversationId).some((req) => req.status === 'pending')) {
+        return 'awaiting_secret';
+      }
+      if (
+        getActiveConnectionWait(conversationId)
+        || this.voiceRealtime?.hasConversation(conversationId)
+        || getSessionPreparation(conversationId)?.state === 'preparing'
+      ) {
+        return 'session_blocked';
+      }
+      return null;
+    };
+
+    this.chatSchedules.setDeps({
+      getSession: (conversationId) => {
+        const meta = getSessionMetadata(conversationId);
+        return meta?.transcriptId ? { conversationId: meta.key, transcriptId: meta.transcriptId } : null;
+      },
+      getBusySkipReason: getChatBusySkipReason,
+      runWatcherCheck: ({ schedule, roundNumber }) =>
+        runSidecarWatcherCheck({
+          schedule,
+          roundNumber,
+          getConfig: () => this.config,
+          expandSkillText: (text) =>
+            this.agentService?.expandSkillTextForSession(schedule.conversationId, text, schedule.watcherAgentId)
+            ?? text,
+        }),
+      submitScheduledInputIfIdle: async (input) => {
+        const result = await this.agentRunner.inputs.submitIfIdle(
+          {
+            conversationId: input.conversationId,
+            expectedTranscriptId: input.expectedTranscriptId,
+            clientMessageId: input.clientMessageId,
+            delivery: 'next',
+            content: input.content,
+            sourceContexts: input.sourceContexts,
+            origin: { type: 'system', source: 'automation' },
+          },
+          () => getChatBusySkipReason(input.conversationId),
+        );
+        if (!result.ok) {
+          if (result.code === 'SESSION_BUSY') {
+            return { ok: false, skipReason: result.skipReason };
+          }
+          throw new Error(`Scheduled input rejected (${result.code})`);
+        }
+        return {
+          ok: true,
+          sessionInputId: result.sessionInputId ?? input.clientMessageId,
+          agentRunId: result.state.activeRunId,
+        };
+      },
+      onScheduleUpdated: (event) => {
+        this.emit('session.schedule.updated', event);
+        this.realtime.broker.publish('sessions', 'session.schedule.updated', event);
+      },
     });
 
     this.marketplace = new GatewayMarketplaceService({
@@ -583,6 +676,9 @@ export class GatewayService {
       const errorMessage = error instanceof Error ? error.message : String(error);
       log.warn({ err: error, errorMessage }, `Agent catalog refresh failed: ${errorMessage}`);
     });
+    if (this.running && !this.stopping) {
+      void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
+    }
     this.emit('agent.catalog', {});
   }
 
@@ -603,6 +699,7 @@ export class GatewayService {
       managedBrowserLive: this.managedBrowserLive,
       managedBrowserRuntimes: this.managedBrowserRuntimes,
       automationService: this.automationService,
+      chatSchedules: this.chatSchedules,
       notesService: this.notesService,
       projects: this.projects,
       discussions: this.discussions,
@@ -804,7 +901,9 @@ export class GatewayService {
 
   private schedulePostReadySidecars(): void {
     setImmediate(() => {
-      if (this.running && !this.stopping) void this.channelExtensionCoordinator.runPostReadySidecars();
+      if (!this.running || this.stopping) return;
+      void this.channelExtensionCoordinator.runPostReadySidecars();
+      void warmConfiguredExternalAgentRuntimes().catch(() => undefined);
     }).unref();
   }
 
@@ -894,6 +993,7 @@ export class GatewayService {
     this.agentRunner.recoverSessionInputs();
     this.sessionPreparations.start();
     this.connectionRecovery.start();
+    this.chatSchedules.initialize();
 
     this.channelManager.setOutboundHooks({
       runMessageSending: (to, content, channel) =>
@@ -1117,6 +1217,7 @@ export class GatewayService {
 
     registerClarificationChannelRuntime(null);
     this.connectionRecovery.stop();
+    this.chatSchedules.stop();
     this.secretRequests.stopSweepTimer();
     this.agentRunner.disposeClarifications();
     evictAllEmbeddedSessionRunners('gateway_stop');
@@ -1296,6 +1397,7 @@ export class GatewayService {
     return resolveEffectiveGatewayPort(this.config, this.serviceConfig.listenPort);
   }
   get automationServiceInstance(): AutomationService { return this.automationService; }
+  get chatScheduleServiceInstance(): ChatScheduleService { return this.chatSchedules; }
   get notesServiceInstance(): NotesService { return this.notesService; }
   get sessionIndexInstance(): SessionIndex { return this.sessionIndex; }
   get proactiveHubInstance(): ProactiveHubService { return this.proactiveAutomationCoordinator.proactiveHub; }
