@@ -105,7 +105,7 @@ jobs:
           (needs.preflight.outputs.exists == 'true' ||
            (needs.tests.result == 'success' && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       id-token: write
