@@ -195,6 +195,7 @@ struct TimelineMessage: Equatable, Identifiable, Sendable {
     var unavailableOutputs: [String] = []
     var taskReceipts: [HistoryTaskReceipt] = []
     var productResults: [HistoryProductReference] = []
+    var scheduleProposals: [ChatScheduleProposalPresentation] = []
     var generatedMediaIds: [String] = []
     var agentReaction: AgentMessageReaction?
     var clientMessageID: String?
@@ -242,6 +243,37 @@ struct HistoryProductPresentation: Decodable, Sendable {
     let kind: String
     let query: String?
     let items: [HistoryProductReference]?
+    let chatScheduleProposal: ChatScheduleProposalPresentation?
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case query
+        case items
+    }
+
+    init(
+        kind: String,
+        query: String? = nil,
+        items: [HistoryProductReference]? = nil,
+        chatScheduleProposal: ChatScheduleProposalPresentation? = nil
+    ) {
+        self.kind = kind
+        self.query = query
+        self.items = items
+        self.chatScheduleProposal = chatScheduleProposal
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(String.self, forKey: .kind)
+        query = try container.decodeIfPresent(String.self, forKey: .query)
+        items = try container.decodeIfPresent([HistoryProductReference].self, forKey: .items)
+        if kind == "chat_schedule_proposal" {
+            chatScheduleProposal = try? ChatScheduleProposalPresentation(from: decoder)
+        } else {
+            chatScheduleProposal = nil
+        }
+    }
 }
 
 struct HistoryProductReference: Decodable, Equatable, Sendable {

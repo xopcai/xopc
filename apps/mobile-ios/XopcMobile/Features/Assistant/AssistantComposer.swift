@@ -65,6 +65,7 @@ struct AssistantComposer: View {
     @Binding var attachmentError: String?
     let canReferenceFiles: Bool
     let onSwitchAgent: (() -> Void)?
+    var onOpenChatSchedule: (() -> Void)?
     var showsVoiceCallInPanel = false
     var canStartVoiceCall = false
     var onStartVoiceCall: (() -> Void)?
@@ -134,6 +135,7 @@ struct AssistantComposer: View {
                 AssistantActionPanel(
                     canReferenceFiles: canReferenceFiles,
                     canSwitchAgent: onSwitchAgent != nil,
+                    showsChatSchedule: onOpenChatSchedule != nil,
                     showsVoiceCall: showsVoiceCallInPanel,
                     canStartVoiceCall: canStartVoiceCall,
                     onSelect: selectAction
@@ -507,6 +509,7 @@ struct AssistantComposer: View {
         case .camera: showingCameraPicker = true
         case .localFile: showingFilePicker = true
         case .voice: voiceMode = true
+        case .chatSchedule: onOpenChatSchedule?()
         case .switchAgent: onSwitchAgent?()
         case .voiceCall: onStartVoiceCall?()
         case .noteReference, .taskReference, .fileReference:
