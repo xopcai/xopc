@@ -37,7 +37,7 @@ export type EnterpriseTransport = {
 };
 
 export function createEnterpriseChannel(options: {
-  id: 'dingtalk' | 'wecom' | 'slack' | 'discord';
+  id: 'dingtalk' | 'wecom' | 'discord';
   label: string;
   order: number;
   credentialFields: readonly [string, string?];

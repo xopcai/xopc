@@ -159,8 +159,40 @@ it('connects Slack, confirms durable events, replies in the original thread and 
     const form = (await setup()).payload;
     if (form?.type !== 'form') throw new Error('Missing Slack setup form');
     expect(JSON.parse(form.setupTemplate!.content)).toMatchObject({
-      oauth_config: { scopes: { bot: ['app_mentions:read', 'chat:write', 'files:write', 'im:history'] } },
-      settings: { socket_mode_enabled: true, event_subscriptions: { bot_events: ['app_mention', 'message.im'] } },
+      oauth_config: {
+        scopes: {
+          bot: expect.arrayContaining([
+            'app_mentions:read',
+            'assistant:write',
+            'channels:history',
+            'channels:read',
+            'chat:write',
+            'commands',
+            'files:read',
+            'files:write',
+            'groups:history',
+            'im:history',
+            'reactions:write',
+            'users:read',
+          ]),
+        },
+      },
+      settings: {
+        socket_mode_enabled: true,
+        interactivity: { is_enabled: true },
+        event_subscriptions: {
+          bot_events: expect.arrayContaining([
+            'app_home_opened',
+            'app_mention',
+            'agent_session_stopped',
+            'message.channels',
+            'message.groups',
+            'message.im',
+            'message.mpim',
+            'reaction_added',
+          ]),
+        },
+      },
     });
     expect(form.schema.properties).toMatchObject({
       botToken: { format: 'password' },
@@ -195,7 +227,7 @@ it('connects Slack, confirms durable events, replies in the original thread and 
     const mention = { type: 'app_mention', channel: 'CGENERAL', ts: '1800000001.10', text: '<@UBOT> Channel hello' };
     await receive('unmentioned', { ...mention, text: 'Channel hello' });
     await receive('other-bot', { ...mention, bot_id: 'BOTHER' });
-    await receive('ordinary-channel-message', { ...mention, type: 'message', channel_type: 'channel' });
+    await receive('ordinary-channel-message', { ...mention, type: 'message', channel_type: 'channel', text: 'Ordinary channel chatter' });
     await receive('wrong-workspace', mention, { team_id: 'TOTHER' });
     await receive('wrong-installation', mention, {
       authorizations: [{ team_id: workspace, user_id: 'UOTHER', is_bot: true }],
