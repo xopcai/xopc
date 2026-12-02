@@ -844,7 +844,6 @@ private extension SpacesHubView {
         }
     }
 
-    @ViewBuilder
     func appIconView(iconUrl: String?, icon: String? = nil, title: String, seed: String, size: CGFloat, cornerRadius: CGFloat) -> some View {
         SpaceAppIconView(
             iconUrl: iconUrl,
