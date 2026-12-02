@@ -30,7 +30,7 @@ export async function checkNpmPublication({ name, version, tag, expectedSha256 }
 }
 
 export async function waitForNpmPublication(options, { check = checkNpmPublication, wait = delay, now = Date.now, log = console.log } = {}) {
-  const deadline = now() + (options.timeoutMs ?? 15 * 60_000);
+  const deadline = now() + (options.timeoutMs ?? 25 * 60_000);
   for (;;) {
     try { return await check(options); } catch (error) {
       const remaining = deadline - now();
