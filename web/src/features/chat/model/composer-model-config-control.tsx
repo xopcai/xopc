@@ -12,6 +12,8 @@ import {
   CONFIGURED_MODELS_SWR_KEY,
   fetchAgentRuntimeModelsCached,
   fetchConfiguredModelsCached,
+  getCachedAgentRuntimeModelsSync,
+  getCachedConfiguredModelsSync,
 } from '@/features/chat/api/registry-api';
 import type { ThinkingLevel } from '@/features/chat/composer/composer.types';
 import { ThinkingEffortSlider } from '@/features/chat/model/thinking-effort-slider';
@@ -40,15 +42,17 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
   onServiceTierChange?: (tier: string) => void | Promise<void>;
 }) {
   const language = useLocaleStore((s) => s.language);
+  const builtinFallback = externalAgentId ? undefined : getCachedConfiguredModelsSync();
+  const externalFallback = externalAgentId ? getCachedAgentRuntimeModelsSync(externalAgentId) : undefined;
   const builtinRegistry = useSWR(
     externalAgentId ? null : CONFIGURED_MODELS_SWR_KEY,
     fetchConfiguredModelsCached,
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, fallbackData: builtinFallback },
   );
   const externalRegistry = useSWR(
     externalAgentId ? agentRuntimeModelsSwrKey(externalAgentId) : null,
     () => fetchAgentRuntimeModelsCached(externalAgentId!),
-    { revalidateOnFocus: false },
+    { revalidateOnFocus: false, fallbackData: externalFallback },
   );
   const registryLoading = externalAgentId ? externalRegistry.isLoading : builtinRegistry.isLoading;
   const registryError = externalAgentId ? externalRegistry.error : builtinRegistry.error;

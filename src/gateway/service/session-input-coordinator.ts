@@ -400,6 +400,33 @@ export class SessionInputCoordinator {
     }
   }
 
+  /** Atomically verify the conversation is idle and submit an input inside the exclusive lock. */
+  async submitIfIdle<Reason extends string>(
+    input: SubmitSessionInput,
+    getBusyReason: () => Reason | null,
+  ): Promise<
+    | { ok: true; effectiveDelivery: SessionInputDelivery; state: SessionInputState; sessionInputId?: string }
+    | { ok: false; code: 'SESSION_BUSY'; skipReason: Reason }
+    | { ok: false; code: 'BAD_REQUEST' | 'QUEUE_FULL' | 'CONTEXT_UNAVAILABLE' | 'SESSION_CHANGED' }
+  > {
+    input = structuredClone(input);
+    const conversationId = input.conversationId.trim();
+    try {
+      return await this.withSubmission(conversationId, () =>
+        this.runSubmissionExclusive(conversationId, async () => {
+          const skipReason = getBusyReason();
+          if (skipReason) return { ok: false as const, code: 'SESSION_BUSY' as const, skipReason };
+          const result = await this.submitLocked({ ...input, conversationId });
+          if (!result.ok) return result;
+          const persisted = findSessionInput(conversationId, input.clientMessageId.trim());
+          return { ...result, sessionInputId: persisted?.id };
+        }));
+    } catch (error) {
+      if (error instanceof SessionInstanceChangedError) return { ok: false, code: 'SESSION_CHANGED' };
+      throw error;
+    }
+  }
+
   async replaceLatestTurn(
     input: ReplaceLatestTurnInput,
     beforeReplace: (allowAbort: boolean) => Promise<void>,

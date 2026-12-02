@@ -69,6 +69,7 @@ import {
   createRequestSecretTool,
   createToolManualTool,
   createAutomationTool,
+  createChatScheduleTool,
   createXopcUseTool,
   createMcpSetupTool,
   createDesktopPetTool,
@@ -190,6 +191,8 @@ export interface ToolFactoryDeps {
   };
   /** Gateway: enables the `automation` tool. */
   getAutomationService?: () => AutomationService | undefined;
+  /** Gateway: enables the `chat_schedule` conversation follow-up tool. */
+  getChatScheduleService?: () => import('../../chat-schedules/index.js').ChatScheduleService | undefined;
   getProactiveHubService?: () => import('../../proactive-hub/triage-service.js').ProactiveHubService | undefined;
   getMatterInvestigator?: () => import('../../proactive-hub/matter-investigator.js').MatterInvestigatorService | undefined;
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
@@ -1023,6 +1026,14 @@ export class AgentToolsFactory {
             createAutomationTool({
               ...productToolDeps,
               getAutomationService: this.deps.getAutomationService,
+            }),
+          ]
+        : []),
+      ...(this.deps.getChatScheduleService
+        ? [
+            createChatScheduleTool({
+              getChatScheduleService: this.deps.getChatScheduleService,
+              getCurrentConversationId: currentConversationId,
             }),
           ]
         : []),
