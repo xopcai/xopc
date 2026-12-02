@@ -76,6 +76,32 @@ const DELIVERABLE_UNREAD_ENTRY_SQL = `(
     AND json_extract(e.payload_json, '$.details.deliveryId') LIKE 'reply:%')
 )`;
 
+const VISIBLE_PREVIEW_ENTRY_SQL = `(
+  (e.role IN ('user', 'assistant')
+    AND COALESCE(json_extract(e.payload_json, '$.metadata.hiddenFromClient'), 0) != 1
+    AND (e.role != 'assistant' OR COALESCE(json_extract(e.payload_json, '$.stopReason'), '') != 'toolUse')
+    AND (
+      EXISTS (
+        SELECT 1 FROM json_each(e.payload_json, '$.content')
+        WHERE (
+          json_extract(value, '$.type') = 'text'
+          AND length(trim(json_extract(value, '$.text'))) > 0
+          AND trim(json_extract(value, '$.text')) != 'NO_REPLY'
+        )
+        OR json_extract(value, '$.type') IN ('image', 'audio', 'video', 'file', 'document', 'media')
+      )
+      OR (
+        json_type(e.payload_json, '$.content') = 'text'
+        AND length(trim(json_extract(e.payload_json, '$.content'))) > 0
+        AND trim(json_extract(e.payload_json, '$.content')) != 'NO_REPLY'
+      )
+    )
+  )
+  OR (json_extract(e.payload_json, '$.customType') = 'personal_proactive_message')
+  OR (json_extract(e.payload_json, '$.customType') = ?
+    AND json_extract(e.payload_json, '$.details.deliveryId') LIKE 'reply:%')
+)`;
+
 const IS_PERSONAL_SESSION_SQL =
   `COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.personalAgent') END, 0) = 1`;
 
@@ -121,12 +147,26 @@ function effectiveReadSeq(row: {
   return 0;
 }
 
+function cleanMarkdownPreview(text: string): string {
+  return text
+    .replace(/```[\w-]*\s*/g, '')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt: string) => alt.trim() || '[Image]')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/[`*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
 function extractPreviewText(payloadJson: string): string {
   try {
     const parsed = JSON.parse(payloadJson) as Record<string, unknown>;
     if (typeof parsed.content === 'string') {
-      const trimmed = parsed.content.trim().replace(/\s+/g, ' ');
-      if (trimmed) return trimmed.slice(0, 120);
+      const cleaned = cleanMarkdownPreview(parsed.content);
+      if (cleaned && cleaned !== 'NO_REPLY') return cleaned;
     }
     if (Array.isArray(parsed.content)) {
       const texts: string[] = [];
@@ -136,13 +176,14 @@ function extractPreviewText(payloadJson: string): string {
         const item = block as Record<string, unknown>;
         if (item.type === 'text' && typeof item.text === 'string') {
           const t = item.text.trim();
-          if (t) texts.push(t);
+          if (t && t !== 'NO_REPLY') texts.push(t);
         } else if (!mediaKind && typeof item.type === 'string' && ['image', 'audio', 'video', 'file', 'document', 'media'].includes(item.type)) {
           mediaKind = item.type;
         }
       }
       if (texts.length > 0) {
-        return texts.join(' ').replace(/\s+/g, ' ').slice(0, 120);
+        const cleaned = cleanMarkdownPreview(texts.join(' '));
+        if (cleaned) return cleaned;
       }
       if (mediaKind === 'image') return '[Image]';
       if (mediaKind === 'audio') return '[Audio]';
@@ -151,7 +192,8 @@ function extractPreviewText(payloadJson: string): string {
     }
     const details = parsed.details as Record<string, unknown> | undefined;
     if (details && typeof details.text === 'string' && details.text.trim()) {
-      return details.text.trim().replace(/\s+/g, ' ').slice(0, 120);
+      const cleaned = cleanMarkdownPreview(details.text);
+      if (cleaned) return cleaned;
     }
   } catch {
     // Ignore malformed payload preview extraction.
@@ -381,6 +423,43 @@ export function readConversationUnreadMap(
       lastSeq: row.lastSeq ?? 0,
       unreadCount: row.unreadCount ?? 0,
     });
+  }
+  return result;
+}
+
+export function readConversationLastMessagePreviewMap(
+  conversationIds: readonly string[],
+  db?: DatabaseSync,
+): Map<string, string> {
+  const result = new Map<string, string>();
+  const uniqueIds = [...new Set(conversationIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return result;
+  const database = db ?? getSqliteDatabase();
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const rows = database.prepare(
+    `SELECT
+       s.conversation_id AS conversationId,
+       (
+         SELECT e.payload_json
+         FROM transcript_entries e
+         WHERE e.transcript_id = s.active_transcript_id
+           AND ${VISIBLE_PREVIEW_ENTRY_SQL}
+         ORDER BY e.seq DESC
+         LIMIT 1
+       ) AS payloadJson
+     FROM sessions s
+     WHERE s.conversation_id IN (${placeholders})`,
+  ).all(TASK_RESULT_DELIVERY_TYPE, ...uniqueIds) as Array<{
+    conversationId: string;
+    payloadJson: string | null;
+  }>;
+
+  for (const row of rows) {
+    if (!row.payloadJson) continue;
+    const text = extractPreviewText(row.payloadJson);
+    if (text) {
+      result.set(row.conversationId, text);
+    }
   }
   return result;
 }

@@ -155,9 +155,10 @@ function isTranscriptMessageRole(row: TranscriptStoredRow | undefined, role: str
   return !!row && typeof row === 'object' && 'role' in row && row.role === role;
 }
 
-function isErrorAssistantRow(row: TranscriptStoredRow | undefined): boolean {
-  return isTranscriptMessageRole(row, 'assistant')
-    && (row as { stopReason?: unknown }).stopReason === 'error';
+function isErrorAssistantRow(row: TranscriptStoredRow | undefined, includeAborted = false): boolean {
+  if (!isTranscriptMessageRole(row, 'assistant')) return false;
+  const stopReason = (row as { stopReason?: unknown }).stopReason;
+  return stopReason === 'error' || (includeAborted && stopReason === 'aborted');
 }
 
 function transcriptPrefixMatches(
@@ -502,7 +503,7 @@ export class SessionStore {
   async prepareModelFallback(
     key: string,
     rowsBeforeAttempt: readonly TranscriptStoredRow[],
-    options?: { resumeTaskContinuation?: boolean },
+    options?: { resumeTaskContinuation?: boolean; allowProviderAborted?: boolean },
   ): Promise<ModelFallbackPreparation> {
     return this.runStoreMutation(key, () =>
       runSqliteWriteTransaction(() => {
@@ -512,10 +513,16 @@ export class SessionStore {
           return 'unsafe';
         }
 
+        const includeAborted = options?.allowProviderAborted === true;
+        const recoveryOptions = {
+          allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS,
+          allowAcknowledgedFailedTools: true,
+          allowSupersededAbortedTurns: includeAborted,
+        };
         const preparedRows = [...currentRows];
         let removedError = false;
         for (let index = preparedRows.length - 1; index >= rowsBeforeAttempt.length; index--) {
-          if (isErrorAssistantRow(preparedRows[index])) {
+          if (isErrorAssistantRow(preparedRows[index], includeAborted)) {
             preparedRows.splice(index, 1);
             removedError = true;
           }
@@ -526,15 +533,15 @@ export class SessionStore {
         const onlyRecoveryMetadata = appendedRows.every((row) => 'type' in row && row.type === 'custom'
           && ['coding_run_started', 'coding_verification', 'codemode-store', 'xopc-tool-discovery-state'].includes(String((row as XopcTranscriptCustomStateEntry).customType)));
         if (removedError && options?.resumeTaskContinuation && onlyRecoveryMetadata
-          && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })) {
-          archiveFailedModelAttempts(key, rowsBeforeAttempt.length);
+          && canResumeAfterModelFailure(preparedRows, recoveryOptions)) {
+          archiveFailedModelAttempts(key, rowsBeforeAttempt.length, { includeAborted });
           // Re-send the host's continuation, not the original user request or a completed assistant turn.
           return 'prompt';
         }
         const canResume = (appendedRows.some((row) => isTranscriptMessageRole(row, 'user'))
           && appendedRows.filter((row) => isTranscriptMessageRole(row, 'user')).length === 1
           && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
-          && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })) || (
+          && canResumeAfterModelFailure(preparedRows, recoveryOptions)) || (
           appendedRows.length === 1
           && isTranscriptMessageRole(appendedRows[0], 'user')
         ) || (
@@ -544,11 +551,11 @@ export class SessionStore {
         ) || (
           removedError && onlyRecoveryMetadata
           && (isTranscriptMessageRole(tail, 'user') || isTranscriptMessageRole(tail, 'toolResult'))
-          && canResumeAfterModelFailure(preparedRows, { allowFailedReadTools: ACCEPTANCE_REPAIR_READ_TOOLS })
+          && canResumeAfterModelFailure(preparedRows, recoveryOptions)
         );
 
         if (canResume) {
-          if (removedError) archiveFailedModelAttempts(key, rowsBeforeAttempt.length);
+          if (removedError) archiveFailedModelAttempts(key, rowsBeforeAttempt.length, { includeAborted });
           return 'resume';
         }
         if (!removedError && appendedRows.length === 0) {
