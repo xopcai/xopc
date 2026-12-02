@@ -1,9 +1,12 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
+import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
+import { getExternalAgent } from '../../agent/external/index.js';
 import type { AgentService } from '../../agent/service.js';
 import { isRuntimeOnlyTranscriptMessage, type XopcTranscriptSideChatOriginEntry } from '../../session/session-context-for-llm.js';
 import type { SessionIndex } from '../../session/manager.js';
 import type { SessionMetadata } from '../../session/types.js';
+import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { createLogger } from '../../utils/logger.js';
 import { EphemeralSideChatManager, SideChatError } from './manager.js';
 
@@ -35,7 +38,9 @@ export class SideChatPromotionService {
 
     const snapshot = this.options.manager.beginPromotion(sideChatId, clientInstanceId);
     const parent = snapshot.parentMetadata;
-    const agentId = parent.routing?.agentId?.trim() || parent.agentId;
+    const parentAgentId = parent.routing?.agentId?.trim() || parent.agentId;
+    const parentIsExternal = Boolean(parentAgentId && getExternalAgent(parentAgentId));
+    const agentId = parentIsExternal ? resolveBuiltInAgentId() : parentAgentId;
     const chatId = `chat_${sideChatId}`;
     const origin: XopcTranscriptSideChatOriginEntry = {
       type: 'side_chat_origin',
@@ -50,6 +55,13 @@ export class SideChatPromotionService {
       origin,
       ...snapshot.conversationRows.filter((row) => !isRuntimeOnlyTranscriptMessage(row)),
     ];
+    const inheritedConfig = parentIsExternal
+      ? {
+          ...(snapshot.parentConfig?.workingDirectoryOverride ? { workingDirectoryOverride: snapshot.parentConfig.workingDirectoryOverride } : {}),
+          ...(snapshot.parentConfig?.responseLanguage ? { responseLanguage: snapshot.parentConfig.responseLanguage } : {}),
+          ...(snapshot.parentConfig?.userContextMode ? { userContextMode: snapshot.parentConfig.userContextMode } : {}),
+        }
+      : (snapshot.parentConfig ?? {});
 
     try {
       await this.options.sessionIndex.createSessionFromRows({
@@ -80,8 +92,8 @@ export class SideChatPromotionService {
         },
         rows,
         config: {
-          ...(snapshot.parentConfig ?? {}),
-          modelOverride: snapshot.config.modelRef,
+          ...inheritedConfig,
+          ...(snapshot.config.modelRef ? { modelOverride: snapshot.config.modelRef } : {}),
           thinkingLevel: snapshot.config.thinkingLevel,
         },
       });
@@ -107,6 +119,17 @@ export class SideChatPromotionService {
     if (!session) throw new Error(`Promoted session not found: ${sideChatId}`);
     return { conversationId: sideChatId, created: true, session };
   }
+}
+
+function resolveBuiltInAgentId(): string {
+  if (!isXopcDatabaseOpen()) return 'main';
+  const catalog = new AgentCatalogRepository();
+  const defaultAgentId = catalog.getSettings().defaultAgentId;
+  const builtIns = catalog.list({ readyOnly: true }).filter((agent) => agent.enabled && !agent.execution);
+  return builtIns.find((agent) => agent.id === defaultAgentId)?.id
+    ?? builtIns.find((agent) => agent.id === 'main')?.id
+    ?? builtIns[0]?.id
+    ?? 'main';
 }
 
 function isAgentMessageWithRole(row: unknown, role: string): row is AgentMessage {

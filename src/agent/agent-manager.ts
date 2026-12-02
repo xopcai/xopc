@@ -437,11 +437,11 @@ export class AgentManager implements AgentInstanceGateway {
     return ref?.trim() || getDefaultModelSync(cfg);
   }
 
-  private resolveModelStringToModel(modelRef: string): Model<Api> {
+  private resolveModelStringToModel(modelRef: string, fallbackModelRef?: string): Model<Api> {
     try {
       return resolveModel(modelRef);
     } catch {
-      const fallback = getDefaultModelSync(this.mergedConfig());
+      const fallback = fallbackModelRef?.trim() || getDefaultModelSync(this.mergedConfig());
       log.warn({ modelRef, fallback }, 'Model not found, using default');
       return resolveModel(fallback);
     }
@@ -1094,7 +1094,7 @@ export class AgentManager implements AgentInstanceGateway {
   /**
    * Get or create an Agent instance for a session
    */
-  getOrCreateAgent(conversationId: string): Agent {
+  getOrCreateAgent(conversationId: string, options?: { fallbackModelRef?: string }): Agent {
     const targetPath = this.getResolvedWorkspaceForSession(conversationId);
     const projectId = this.projectIdForSession(conversationId);
     const existing = this.agents.get(conversationId);
@@ -1127,7 +1127,8 @@ export class AgentManager implements AgentInstanceGateway {
 
     const activeProjectContext = this.buildExecutionScopeContext(conversationId);
 
-    const profileModelRef = profile.primaryModelRef?.trim() || this.defaultModel;
+    const fallbackModelRef = options?.fallbackModelRef?.trim() || undefined;
+    const profileModelRef = profile.primaryModelRef?.trim() || this.defaultModel || fallbackModelRef || '';
     const modelManager = this.config.getModelManager?.();
     const initialModelRef = modelManager?.resolveInitialModelForSession(
       conversationId,
@@ -1139,10 +1140,11 @@ export class AgentManager implements AgentInstanceGateway {
       created = this.createAgentForProfile(
         conversationId,
         profile,
-        initialModelRef,
+        initialModelRef || fallbackModelRef || '',
         resolvedPath,
         rt,
         activeProjectContext,
+        fallbackModelRef,
       );
     } catch (err) {
       modelManager?.clearSessionProfileDefault(conversationId);
@@ -1383,8 +1385,9 @@ export class AgentManager implements AgentInstanceGateway {
     resolvedWorkspacePath: string,
     rt: WorkspaceRuntime,
     activeProjectContext?: string,
+    fallbackModelRef?: string,
   ): { agent: Agent; registeredToolNames: string[] } {
-    const model = this.resolveModelStringToModel(modelRef);
+    const model = this.resolveModelStringToModel(modelRef, fallbackModelRef);
     let agent: Agent | undefined;
 
     const contextFiles = this.resolveContextFilesForSession(conversationId, profile);

@@ -39,7 +39,13 @@ import type {
 } from '@xopcai/gateway-contract';
 
 import { formatAgentRunErrorForClient } from '../../agent/client-error-format.js';
-import { getExternalAgent, getExternalAgentDriver, runExternalProjectTurn } from '../../agent/external/index.js';
+import {
+  getExternalAgent,
+  getExternalAgentDriver,
+  resolveExternalSlashCommandDisposition,
+  runExternalHostCompactTurn,
+  runExternalProjectTurn,
+} from '../../agent/external/index.js';
 
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
 import { coalesceThinkingDeltas } from '../chat-stream/thinking-delta-coalescer.js';
@@ -325,26 +331,41 @@ export async function *runGatewayAgent(
             externalSessionServiceTier = sessionCfg.serviceTier.trim();
           }
         }
-        const eventStream = externalAgent && webchatTranscriptId ? runExternalProjectTurn({
-          conversationId,
-          transcriptId: webchatTranscriptId,
-          agentId: externalAgent.id,
-          execution: externalAgent.execution,
-          instructions: externalAgent.profile?.instructions,
-          modelOverride: externalSessionModelOverride,
-          thinkingLevel: externalSessionThinkingLevel,
-          serviceTierOverride: externalSessionServiceTier,
-          onTitleUpdated: (title) => agentService.applyExternalSessionTitle(conversationId, title),
-          content: message,
-          attachments: cappedAttachments,
-          sourceContexts: runOptions?.sourceContexts,
-          hasAttachmentsOrContext: Boolean(runOptions?.sourceContexts?.some(context => context.kind !== 'device_context')),
-          runId,
-          clientMessageId: runOptions?.inputIdentity?.clientMessageId,
-          signal: mergedSignal,
-          interactionActor,
-          headless: !interactionActor || !hasGatewayScope(interactionActor.scopes, 'workspace.write'),
-        }) : agentService.turnDispatcher.processDirectStreaming(
+        const externalSlash = externalAgent && webchatTranscriptId
+          ? resolveExternalSlashCommandDisposition(externalAgent.execution, message)
+          : undefined;
+        const eventStream = externalAgent && webchatTranscriptId
+          ? externalSlash?.owner === 'host' && externalSlash.action === 'compact'
+            ? runExternalHostCompactTurn({
+                conversationId,
+                transcriptId: webchatTranscriptId,
+                agentId: externalAgent.id,
+                runtimeKind: externalAgent.execution.kind,
+                content: message,
+                runId,
+                signal: mergedSignal,
+              })
+            : runExternalProjectTurn({
+                conversationId,
+                transcriptId: webchatTranscriptId,
+                agentId: externalAgent.id,
+                execution: externalAgent.execution,
+                instructions: externalAgent.profile?.instructions,
+                modelOverride: externalSessionModelOverride,
+                thinkingLevel: externalSessionThinkingLevel,
+                serviceTierOverride: externalSessionServiceTier,
+                onTitleUpdated: (title) => agentService.applyExternalSessionTitle(conversationId, title),
+                content: message,
+                attachments: cappedAttachments,
+                sourceContexts: runOptions?.sourceContexts,
+                hasAttachmentsOrContext: Boolean(runOptions?.sourceContexts?.some(context => context.kind !== 'device_context')),
+                runId,
+                clientMessageId: runOptions?.inputIdentity?.clientMessageId,
+                signal: mergedSignal,
+                interactionActor,
+                headless: !interactionActor || !hasGatewayScope(interactionActor.scopes, 'workspace.write'),
+              })
+          : agentService.turnDispatcher.processDirectStreaming(
           stampedMessage,
           conversationId,
           origin,

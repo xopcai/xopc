@@ -5,7 +5,10 @@ import type {
   CommandPaletteItem,
   SkillPaletteItem,
 } from '@/features/chat/palette/command-palette.types';
-import { buildPaletteSections } from '@/features/chat/palette/use-command-palette';
+import {
+  buildPaletteSections,
+  resolveExternalAgentPaletteCommands,
+} from '@/features/chat/palette/use-command-palette';
 
 function command(name: string): CommandPaletteItem {
   return {
@@ -101,5 +104,105 @@ describe('buildPaletteSections', () => {
 
     expect(defaultResult.flatItems).toEqual([]);
     expect(searchResult.flatItems).toEqual([unavailable]);
+  });
+
+  it('ranks external agent native commands ahead of host fallback commands on tie', () => {
+    const extReview: CommandPaletteItem = {
+      kind: 'command',
+      id: 'ext-cmd:claude:review',
+      name: 'review',
+      description: 'Claude native review',
+      category: 'extension',
+      aliases: [],
+      acceptsArgs: true,
+      acceptsContext: true,
+      examples: [],
+    };
+    const hostNew = command('new');
+    const hostAbort = command('abort');
+
+    const result = buildPaletteSections([hostAbort, hostNew, extReview], {
+      query: '',
+      value: '/',
+      commandsAllowed: true,
+      agentsAllowed: true,
+    });
+
+    expect(result.flatItems.map((item) => item.id)).toEqual([
+      'ext-cmd:claude:review',
+      'command:new',
+      'command:abort',
+    ]);
+  });
+});
+
+describe('resolveExternalAgentPaletteCommands', () => {
+  const hostCommands: CommandPaletteItem[] = [
+    { ...command('new'), id: 'cmd:session.new', aliases: ['reset', 'restart'] },
+    { ...command('abort'), id: 'cmd:session.abort', aliases: ['stop', 'cancel'] },
+    { ...command('compact'), id: 'cmd:session.compact', acceptsArgs: true },
+    { ...command('review'), id: 'cmd:review', category: 'tool', acceptsArgs: true },
+    { ...command('clear'), id: 'cmd:session.clear' },
+    { ...command('help'), id: 'cmd:system.help', aliases: ['h'] },
+    { ...command('think'), id: 'cmd:thinking.think' },
+  ];
+
+  it('prioritizes external native commands over colliding xopc commands and hides incompatible host commands', () => {
+    const items = resolveExternalAgentPaletteCommands({
+      agentId: 'claude-agent',
+      runtimeLabel: 'Claude Code',
+      runtimeCommands: [
+        { name: 'review', description: 'Review current diff', source: 'command' },
+        { name: 'compact', description: 'Compact Claude context', source: 'command' },
+        { name: 'clear', description: 'Clear Claude context', source: 'command' },
+        { name: 'help', description: 'Show Claude help', source: 'command' },
+      ],
+      supportsCompact: false,
+      hostCommands,
+    });
+
+    expect(items.map((item) => ({ id: item.id, name: item.name }))).toEqual([
+      { id: 'ext-cmd:claude-agent:review', name: 'review' },
+      { id: 'ext-cmd:claude-agent:compact', name: 'compact' },
+      { id: 'ext-cmd:claude-agent:clear', name: 'clear' },
+      { id: 'ext-cmd:claude-agent:help', name: 'help' },
+      { id: 'cmd:session.new', name: 'new' },
+      { id: 'cmd:session.abort', name: 'abort' },
+    ]);
+  });
+
+  it('keeps host /compact only when runtime supportsCompact and does not expose native compact', () => {
+    const codexItems = resolveExternalAgentPaletteCommands({
+      agentId: 'codex-agent',
+      runtimeLabel: 'Codex',
+      runtimeCommands: [{ name: 'pdf', description: 'PDF skill', source: 'skill' }],
+      supportsCompact: true,
+      hostCommands,
+    });
+
+    expect(codexItems.map((item) => item.id)).toEqual([
+      'ext-cmd:codex-agent:pdf',
+      'cmd:session.new',
+      'cmd:session.abort',
+      'cmd:session.compact',
+    ]);
+  });
+
+  it('shadows conflicting host commands and aliases when natively declared by external runtime', () => {
+    const items = resolveExternalAgentPaletteCommands({
+      agentId: 'agy-agent',
+      runtimeLabel: 'Antigravity',
+      runtimeCommands: [
+        { name: 'reset', description: 'Native reset', source: 'command' },
+        { name: 'compact', description: 'Native compact', source: 'command' },
+      ],
+      supportsCompact: true,
+      hostCommands,
+    });
+
+    const hostNew = items.find((item) => item.id === 'cmd:session.new');
+    expect(hostNew?.aliases).toEqual(['restart']);
+    expect(items.some((item) => item.id === 'cmd:session.compact')).toBe(false);
+    expect(items.some((item) => item.id === 'ext-cmd:agy-agent:compact')).toBe(true);
   });
 });

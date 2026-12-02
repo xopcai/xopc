@@ -741,19 +741,20 @@ export class AgentService {
     abortSignal?: AbortSignal;
     onEvent?: (event: EmbeddedStreamEvent) => void;
   }): Promise<RunXopcEmbeddedTurnResult> {
-    const agent = this.agentManager.getOrCreateAgent(params.parentConversationId);
-    const workspaceDir = this.agentManager.getResolvedWorkspaceForSession(params.parentConversationId);
     const model = resolveModel(params.modelRef);
+    const canonicalModelRef = `${model.provider}/${model.id}`;
+    const agent = this.agentManager.getOrCreateAgent(params.parentConversationId, { fallbackModelRef: canonicalModelRef });
+    const workspaceDir = this.agentManager.getResolvedWorkspaceForSession(params.parentConversationId);
     const prepared = await this.prepareInboundAttachments(params.executionConversationId, params.attachments);
     const userMessage = await buildTranscriptUserMessage({
       text: params.content,
       prepared,
       conversationId: params.parentConversationId,
-      modelRef: params.modelRef,
+      modelRef: canonicalModelRef,
       config: this.effectiveAppConfig(),
       agentManager: this.agentManager,
     });
-    const llmTurn = await hydrateUserTurnForLlm({ message: userMessage, modelRef: params.modelRef });
+    const llmTurn = await hydrateUserTurnForLlm({ message: userMessage, modelRef: canonicalModelRef });
     const { runXopcEmbeddedTurn } = await import('./embedded/run-turn.js');
     return runWithEmbeddedExecutionSession(params.executionConversationId, () =>
       runXopcEmbeddedTurn({
@@ -763,7 +764,7 @@ export class AgentService {
         runId: params.runId,
         userMessage,
         model,
-        modelRef: params.modelRef,
+        modelRef: canonicalModelRef,
         tools: agent.state.tools,
         systemPrompt: agent.state.systemPrompt ?? '',
         thinkingLevel: params.thinkingLevel ?? agent.state.thinkingLevel,

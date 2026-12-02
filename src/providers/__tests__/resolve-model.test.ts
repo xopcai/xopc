@@ -76,4 +76,13 @@ describe('resolveModel', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('prefers configured providers when resolving an unqualified model ID', () => {
+    const registry = new ModelRegistry();
+    const unconfigured = registry.resolve('gemini-4-neon', () => false);
+    expect(unconfigured?.id).toBe('gemini-4-neon');
+
+    const resolvedGoogle = registry.resolve('gemini-4-neon', (provider) => provider === 'google');
+    expect(resolvedGoogle).toMatchObject({ provider: 'google', id: 'gemini-4-neon' });
+  });
 });

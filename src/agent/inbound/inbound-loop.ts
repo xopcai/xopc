@@ -42,7 +42,11 @@ import { initSessionTurn } from '../../session/init-session-turn.js';
 import { shouldSkipResetOverlapCommand } from '../../session/reset-triggers.js';
 import type { StreamHandle } from '../service.types.js';
 import { runEmbeddedTurnForSession } from '../embedded/run-for-session.js';
-import { getExternalConversationAgent, runExternalDirectTurn } from '../external/index.js';
+import {
+  getExternalConversationAgent,
+  resolveExternalSlashCommandDispositionAsync,
+  runExternalDirectTurn,
+} from '../external/index.js';
 import { verifiedChannelInbound } from '../../channels/verified-inbound.js';
 import { inboundMessageLogRequestId } from '../service-inbound-utils.js';
 
@@ -248,8 +252,13 @@ export class InboundLoop {
           const cfg = this.cfg.getConfig();
           let effectiveContent = msg.content;
           let resetTriggeredAtInit = false;
+          const externalAgent = getExternalConversationAgent(sessionContext.conversationId);
+          const externalSlash = externalAgent && typeof msg.content === 'string'
+            ? await resolveExternalSlashCommandDispositionAsync(externalAgent.execution, msg.content)
+            : undefined;
+          const externalOwnsSlash = externalSlash?.owner === 'external';
 
-          if (cfg && typeof msg.content === 'string') {
+          if (cfg && typeof msg.content === 'string' && !externalOwnsSlash) {
             const turn = await initSessionTurn({
               cfg,
               conversationId: sessionContext.conversationId,
@@ -271,7 +280,7 @@ export class InboundLoop {
             effectiveContent = turn.bodyStripped;
           }
 
-          if (isCommand && command) {
+          if (isCommand && command && !externalOwnsSlash) {
             if (!shouldSkipResetOverlapCommand(command, resetTriggeredAtInit)) {
               const handled = await this.cfg.commandHandler.executeCommand(command, commandArgs || '', {
                 conversationId: sessionContext.conversationId,

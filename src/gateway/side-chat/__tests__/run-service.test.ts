@@ -163,4 +163,22 @@ describe('SideChatRunService', () => {
     await ctx.manager.disposeAll();
   });
 
+  it('publishes structured provider setup errors instead of raw CLI login paths', async () => {
+    const ctx = await setup(async () => ({
+      ok: false,
+      errorMessage: 'No API key found for github-copilot. Use /login to log into a provider via OAuth or API key.',
+    }));
+    const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'hello' });
+    await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+    const errorEvent = ctx.published.find((item) => item.event === 'error');
+    const message = (errorEvent?.data as { payload?: { message?: string } })?.payload?.message ?? '';
+    expect(JSON.parse(message)).toMatchObject({
+      kind: 'provider_setup_required',
+      code: 'provider_setup_required',
+      provider: 'github-copilot',
+      deepLink: '/settings/capabilities/models',
+    });
+    await ctx.manager.disposeAll();
+  });
+
 });

@@ -281,6 +281,33 @@ describe('palette-item-handlers / command (review launcher)', () => {
       focus: true,
     });
   });
+
+  it('inserts /review instead of opening xopc review launcher for an external native /review command', () => {
+    const extReview: CommandPaletteItem = {
+      kind: 'command',
+      id: 'ext-cmd:claude:review',
+      name: 'review',
+      description: 'Claude native review',
+      category: 'extension',
+      aliases: [],
+      acceptsArgs: true,
+      acceptsContext: true,
+      examples: [],
+    };
+    const ctx = makeCtx({
+      initialText: '/rev',
+      slashRange: { start: 0, end: 4, query: 'rev' },
+    });
+    applyPaletteItem(extReview, ctx);
+
+    expect(ctx.onReviewLauncher).not.toHaveBeenCalled();
+    expect(ctx.onSend).not.toHaveBeenCalled();
+    expect(ctx.resetEditor).toHaveBeenCalledWith({
+      nextText: '/review ',
+      caretOffset: '/review '.length,
+      focus: true,
+    });
+  });
 });
 
 describe('palette-item-handlers / command (acceptsArgs=false, runBusy)', () => {

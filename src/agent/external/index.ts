@@ -145,9 +145,19 @@ export {
   type RunExternalDirectTurnInput,
 } from './direct-runner.js';
 export {
+  isExternalLeadingSlashCommand,
+  parseExternalLeadingSlashCommand,
+  resolveExternalSlashCommandDisposition,
+  resolveExternalSlashCommandDispositionAsync,
+  resolveExternalSlashCommandDispositionFromCommands,
+  type ExternalHostSlashAction,
+  type ExternalSlashCommandDisposition,
+} from './slash-commands.js';
+export {
   abortAllExternalTurns,
   abortExternalTurn,
   hasActiveExternalTurn,
+  runExternalHostCompactTurn,
   runExternalProjectTurn,
   steerExternalTurn,
   type SteerExternalTurnOptions,

@@ -63,7 +63,12 @@ it('marks configuration chats with an icon in the existing list without a duplic
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location">{location.pathname}{location.search}</output>;
+  return (
+    <>
+      <output data-testid="location">{location.pathname}{location.search}</output>
+      <output data-testid="location-state">{JSON.stringify(location.state ?? null)}</output>
+    </>
+  );
 }
 
 function mockSidebarScroll(control: HTMLButtonElement) {
@@ -167,6 +172,9 @@ it.each([true, false])('previews four older chats and reveals the rest on demand
 
   const click = clickSidebarButton;
   expect(container.querySelector('button[aria-pressed="true"][title="Recent"]')).not.toBeNull();
+  const createRecentChat = container.querySelector('button[aria-label="New chat"]');
+  expect(createRecentChat?.parentElement?.querySelector('h2')?.textContent).toBe('Recent');
+  expect(createRecentChat?.closest('[aria-label="Conversation view"]')).toBeNull();
   expect(container.querySelector('section[aria-label="Today"] a[aria-current="page"]')?.getAttribute('title')).toContain('Another project');
   expect(container.querySelector('section[aria-label="Yesterday"]')?.textContent).toContain('Standalone chat');
   expect(container.querySelectorAll('a[href="/chat/pinned"]')).toHaveLength(1);
@@ -206,6 +214,7 @@ it.each([true, false])('previews four older chats and reveals the rest on demand
 
   await click('Recent');
   expect(container.querySelector('button[aria-label="Create project"]')).toBeNull();
+  expect(container.querySelector('button[aria-label="New chat"]')?.parentElement?.querySelector('h2')?.textContent).toBe('Recent');
   expect(container.querySelectorAll('section[aria-label="Older"] a')).toHaveLength(4);
   if (hasOlderPreview) {
     await click('View more');
@@ -214,6 +223,44 @@ it.each([true, false])('previews four older chats and reveals the rest on demand
   await click('View more');
   expect(requestsAt(40)).toHaveLength(2);
   expect(container.querySelectorAll('section[aria-label="Older"] a')).toHaveLength(history.length);
+});
+
+it('starts a new chat from the Recent header just like the top new chat action', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const empty = { items: [], total: 0, limit: 20, offset: 0, hasMore: false };
+  vi.mocked(fetchSidebarChatList).mockResolvedValue({
+    ok: true,
+    projects: { items: [], total: 0, limit: 12, offset: 0, hasMore: false },
+    inbox: empty,
+    pinned: [],
+    layouts: {},
+    childrenByConversationId: {},
+  });
+  vi.mocked(listSessions).mockResolvedValue(empty);
+  const onNavigate = vi.fn();
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root.render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+      <MemoryRouter initialEntries={['/chat/existing']}>
+        <SidebarTaskList onNavigate={onNavigate} />
+        <div data-primary-chat-composer="">
+          <div role="textbox" contentEditable suppressContentEditableWarning tabIndex={0} />
+        </div>
+        <LocationProbe />
+      </MemoryRouter>
+    </SWRConfig>,
+  ));
+
+  const createButton = container.querySelector<HTMLButtonElement>('button[aria-label="New chat"]');
+  expect(createButton?.parentElement?.querySelector('h2')?.textContent).toBe('Recent');
+  await act(async () => createButton!.click());
+
+  expect(container.querySelector('[data-testid="location"]')!.textContent).toBe('/chat/new');
+  expect(container.querySelector('[data-testid="location-state"]')!.textContent).toBe(JSON.stringify({ forceNewChat: true }));
+  expect(onNavigate).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(container.querySelector('[data-primary-chat-composer] [role="textbox"]'));
 });
 
 it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps them visible during refresh', async (scope) => {
