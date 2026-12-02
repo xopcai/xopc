@@ -1,7 +1,7 @@
 # 移动端丝滑应用创作与微调交互 PRD
 
-> **版本**：v1.0（Proposed） · **日期**：2026-12-02  
-> **适用端**：iOS（M1 标杆：`apps/mobile-ios`）→ Android（`apps/mobile-android`）& HarmonyOS（`apps/mobile-harmony`）全端对齐  
+> **版本**：v1.0（Proposed） · **日期**：2026-12-02<br>
+> **适用端**：iOS（M1 标杆：`apps/mobile-ios`）→ Android（`apps/mobile-android`）& HarmonyOS（`apps/mobile-harmony`）全端对齐<br>
 > **上位基线**：[Spaces（自定义空间）产品与技术设计](./spaces-customizable-mobile-and-web-design.md) · [应用商店与官方精品应用目录设计](./apps-store-and-official-catalog.md) · [Local Apps PRD](./local-apps-prd.md) · [移动端三端统一设计与交互规范 v1.3](./mobile-design-system.md)
 
 ---

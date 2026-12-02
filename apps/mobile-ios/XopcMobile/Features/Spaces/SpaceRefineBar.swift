@@ -127,7 +127,9 @@ struct SpaceRefineBar: View {
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in
-                                if !holdingVoice { startVoice() }
+                                if !holdingVoice {
+                                    startVoice()
+                                }
                                 cancellingVoice = value.translation.height < -56
                             }
                             .onEnded { value in

@@ -57,10 +57,10 @@ struct SpacesHubView: View {
     private var availableCategories: [String] {
         var result = ["all"]
         for item in storeApps {
-            let categories = [item.category].compactMap { $0 } + (item.categories ?? [])
+            let categories = [item.category].compactMap(\.self) + (item.categories ?? [])
             for raw in categories {
                 let category = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !category.isEmpty && !result.contains(category) {
+                if !category.isEmpty, !result.contains(category) {
                     result.append(category)
                 }
             }
@@ -492,35 +492,38 @@ private extension SpacesHubView {
         }
     }
 
+    func spaceCardHeading(_ space: SpaceSummary, isPinned: Bool, canDragToPin: Bool) -> some View {
+        HStack(alignment: .top) {
+            if let emoji = space.icon, !emoji.isEmpty {
+                Text(emoji)
+                    .font(.title3)
+                    .frame(width: 42, height: 42)
+                    .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                appIconView(iconUrl: resolveIconUrl(for: space), title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
+            }
+            Spacer()
+            if buildTracker.recentlyReadyAppIDs.contains(space.id) {
+                Text("新做好")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(mobileTheme.success)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(mobileTheme.successSoft, in: Capsule())
+            }
+            spaceCardMenu(for: space, isPinned: isPinned, canDragToPin: canDragToPin)
+        }
+    }
+
     func mySpaceCard(_ space: SpaceSummary) -> some View {
         let isPinned = layout.mobilePins.contains { $0.extensionId == space.extensionId }
         let canDragToPin = space.enabled && space.installationState == "installed"
         let isBeingDragged = draggedSpace?.extensionId == space.extensionId
         let status = statusPresentation(for: space, isPinned: isPinned)
 
-        let isRecentlyReady = buildTracker.recentlyReadyAppIDs.contains(space.id)
-
         let cardBody = VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top) {
-                if let emoji = space.icon, !emoji.isEmpty {
-                    Text(emoji)
-                        .font(.title3)
-                        .frame(width: 42, height: 42)
-                        .background(mobileTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    appIconView(iconUrl: resolveIconUrl(for: space), title: space.name, seed: space.extensionId, size: 42, cornerRadius: 12)
-                }
-                Spacer()
-                if isRecentlyReady {
-                    Text("新做好")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(mobileTheme.success)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(mobileTheme.successSoft, in: Capsule())
-                }
-                spaceCardMenu(for: space, isPinned: isPinned, canDragToPin: canDragToPin)
-            }
+            spaceCardHeading(space, isPinned: isPinned, canDragToPin: canDragToPin)
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(space.name)
                     .font(.subheadline.weight(.semibold))
@@ -886,29 +889,30 @@ private extension SpacesHubView {
     }
 
     func categoryLabel(_ category: String) -> String {
-        switch category.lowercased() {
-        case "all": "全部"
-        case "efficiency": "效率与创作"
-        case "lifestyle": "日常生活"
-        case "reading": "阅读与学习"
-        case "tools": "实用工具"
-        case "daily": "每日安排"
-        case "life": "日常生活"
-        case "home": "家庭事务"
-        case "food": "饮食与备餐"
-        case "shopping": "采购与购物"
-        case "health": "健康与运动"
-        case "finance": "财务与账单"
-        case "travel": "旅行与出行"
-        case "learning": "阅读与学习"
-        case "leisure": "兴趣与休闲"
-        case "relationships": "亲友与社交"
-        case "productivity": "效率与创作"
-        case "business": "商务与交付"
-        case "utility": "实用工具"
-        default: category
-        }
+        Self.categoryLabels[category.lowercased()] ?? category
     }
+
+    static let categoryLabels: [String: String] = [
+        "all": "全部",
+        "efficiency": "效率与创作",
+        "lifestyle": "日常生活",
+        "reading": "阅读与学习",
+        "tools": "实用工具",
+        "daily": "每日安排",
+        "life": "日常生活",
+        "home": "家庭事务",
+        "food": "饮食与备餐",
+        "shopping": "采购与购物",
+        "health": "健康与运动",
+        "finance": "财务与账单",
+        "travel": "旅行与出行",
+        "learning": "阅读与学习",
+        "leisure": "兴趣与休闲",
+        "relationships": "亲友与社交",
+        "productivity": "效率与创作",
+        "business": "商务与交付",
+        "utility": "实用工具"
+    ]
 
     func statusPresentation(for space: SpaceSummary, isPinned: Bool) -> SpaceStatusPresentation {
         if isPinned {
