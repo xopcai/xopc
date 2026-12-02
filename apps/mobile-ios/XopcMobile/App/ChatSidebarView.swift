@@ -178,7 +178,9 @@ struct ChatSidebarView: View {
         .background(mobileTheme.panel.ignoresSafeArea(edges: .vertical))
         .accessibilityAction(.escape, onClose)
     }
+}
 
+private extension ChatSidebarView {
     private var canonicalRelocatedCoreTabs: [ReplaceableMobileTab] {
         let order: [ReplaceableMobileTab] = [.conversations, .workbench, .notes, .library]
         return order.filter { relocatedCoreTabs.contains($0) }

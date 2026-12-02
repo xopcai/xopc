@@ -932,7 +932,9 @@ struct AppRootView: View {
             },
             spaces: appState.spaces,
             pinnedSpaceIDs: Set(appState.pinnedSpaceTabs.compactMap { tab in
-                if case let .pinnedSpace(extID) = tab { return extID }
+                if case let .pinnedSpace(extID) = tab {
+                    return extID
+                }
                 return nil
             }),
             activeScheduledSpaceIDs: appState.resolvedMobileTabLayout.activeScheduledSpaceIDs,
