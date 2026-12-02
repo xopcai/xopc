@@ -29,7 +29,7 @@ private enum CapabilityLogoLoader {
         if let origin,
            reference.range(of: #"^/(connector-icons|channel-icons)/[a-z0-9_%.-]+(/[a-z0-9_%.-]+)?$"#,
                            options: [.regularExpression, .caseInsensitive]) != nil,
-            !reference.contains(".."),
+           !reference.contains(".."),
            reference.range(of: #"%(2e|2f|5c)"#, options: [.regularExpression, .caseInsensitive]) == nil
         {
             return URL(string: reference, relativeTo: origin)?.absoluteURL.absoluteString
