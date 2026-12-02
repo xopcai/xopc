@@ -103,5 +103,89 @@ final class BottomTabLayoutEditorTests: XCTestCase {
         let reset = BottomTabLayoutEditor.resetToDefault(layout: twoPins)
         XCTAssertTrue(reset.mobilePins.isEmpty)
         XCTAssertTrue(reset.replacedMobileTabs.isEmpty)
+        XCTAssertTrue(reset.mobileTabOrder.isEmpty)
+    }
+
+    func testDragReorderDragInAddAndDragOutShrinkRespect2To5Bounds() {
+        XCTAssertFalse(BottomTabLayoutEditor.hasCustomization(.empty))
+
+        let reorderedNative = BottomTabLayoutEditor.reorderVisibleTab(
+            layout: .empty,
+            draggedTab: .notes,
+            targetIndex: 1,
+            installedExtensionIDs: installed
+        )
+        XCTAssertTrue(BottomTabLayoutEditor.hasCustomization(reorderedNative))
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: reorderedNative, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .notes, .conversations, .workbench, .library]
+        )
+
+        // Drag out shrinks 5 -> 4 -> 3 -> 2 and refuses < 2
+        let four = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: .empty, draggedTab: .library, installedExtensionIDs: installed)
+        XCTAssertNotNil(four)
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: four!, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .conversations, .workbench, .notes]
+        )
+        let three = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: four!, draggedTab: .notes, installedExtensionIDs: installed)!
+        let two = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: three, draggedTab: .workbench, installedExtensionIDs: installed)!
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: two, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .conversations]
+        )
+        XCTAssertNil(BottomTabLayoutEditor.removeVisibleTabFromBottomBar(layout: two, draggedTab: .conversations, installedExtensionIDs: installed))
+
+        // Drag in adds when < 5
+        let threeWithApp = BottomTabLayoutEditor.insertSpaceIntoBottomBar(
+            layout: two,
+            extensionID: "brief",
+            insertIndex: 1,
+            installedExtensionIDs: installed
+        )!
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: threeWithApp, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .pinnedSpace("brief"), .conversations]
+        )
+        let fourWithNative = BottomTabLayoutEditor.insertRelocatedNativeTabIntoBottomBar(
+            layout: threeWithApp,
+            nativeTab: .workbench,
+            insertIndex: 3,
+            installedExtensionIDs: installed
+        )!
+        let fiveWithSecondApp = BottomTabLayoutEditor.dropSpaceIntoBottomBar(
+            layout: fourWithNative,
+            extensionID: "bills",
+            targetTab: .conversations,
+            installedExtensionIDs: installed
+        )!
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: fiveWithSecondApp, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .pinnedSpace("brief"), .pinnedSpace("bills"), .conversations, .workbench]
+        )
+
+        // Full at 5/5: drag in replaces in place
+        let replacedAtFull = BottomTabLayoutEditor.dropRelocatedNativeTabIntoBottomBar(
+            layout: fiveWithSecondApp,
+            nativeTab: .notes,
+            targetTab: .pinnedSpace("brief"),
+            installedExtensionIDs: installed
+        )!
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: replacedAtFull, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .notes, .pinnedSpace("bills"), .conversations, .workbench]
+        )
+
+        // Dragging pinned app out shrinks 5 -> 4
+        let shrunk = BottomTabLayoutEditor.removeVisibleTabFromBottomBar(
+            layout: replacedAtFull,
+            draggedTab: .pinnedSpace("bills"),
+            installedExtensionIDs: installed
+        )!
+        XCTAssertEqual(
+            SpaceScheduleResolver.resolveMobileTabLayout(layout: shrunk, installedExtensionIDs: installed).visibleBottomTabs,
+            [.ada, .notes, .conversations, .workbench]
+        )
+        XCTAssertTrue(shrunk.mobilePins.isEmpty)
     }
 }

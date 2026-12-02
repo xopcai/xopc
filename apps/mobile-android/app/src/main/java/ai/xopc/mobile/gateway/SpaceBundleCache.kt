@@ -4,6 +4,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
 class SpaceBundleCacheException(message: String) : Exception(message)
@@ -17,6 +18,8 @@ data class SpaceCachedAsset(
  * Verifies SHA-256 checksums and atomically caches Space static bundles isolated by gateway scope.
  */
 class SpaceBundleCache(private val rootDir: File) {
+  private val mimeIndexCache = ConcurrentHashMap<String, Map<String, String>>()
+  private val entrypointCache = ConcurrentHashMap<String, String>()
 
   fun store(bundle: SpaceBundleManifest, scope: String) {
     val releaseDir = releaseDirectory(scope, bundle.extensionId, bundle.releaseId)
@@ -24,6 +27,7 @@ class SpaceBundleCache(private val rootDir: File) {
     stagingDir.mkdirs()
     try {
       val mimeIndex = JSONObject()
+      val mimeMap = LinkedHashMap<String, String>()
       for (file in bundle.files) {
         val cleanRel = sanitizeRelativePath(file.path)
         val rawBytes = if (file.encoding == "base64") {
@@ -43,8 +47,11 @@ class SpaceBundleCache(private val rootDir: File) {
         target.parentFile?.mkdirs()
         target.writeBytes(rawBytes)
         mimeIndex.put(cleanRel, file.mimeType)
+        mimeMap[cleanRel] = file.mimeType
       }
+      val cleanEntrypoint = runCatching { sanitizeRelativePath(bundle.entrypoint) }.getOrDefault("ui/index.html")
       File(stagingDir, "_mime.json").writeText(mimeIndex.toString(), Charsets.UTF_8)
+      File(stagingDir, "_meta.json").writeText(JSONObject().put("entrypoint", cleanEntrypoint).toString(), Charsets.UTF_8)
 
       releaseDir.parentFile?.mkdirs()
       if (releaseDir.exists()) releaseDir.deleteRecursively()
@@ -52,6 +59,9 @@ class SpaceBundleCache(private val rootDir: File) {
         stagingDir.copyRecursively(releaseDir, overwrite = true)
         stagingDir.deleteRecursively()
       }
+      val key = cacheKey(scope, bundle.extensionId, bundle.releaseId)
+      mimeIndexCache[key] = mimeMap
+      entrypointCache[key] = cleanEntrypoint
     } catch (error: Throwable) {
       stagingDir.deleteRecursively()
       throw error
@@ -60,6 +70,18 @@ class SpaceBundleCache(private val rootDir: File) {
 
   fun hasBundle(scope: String, extensionId: String, releaseId: String): Boolean =
     File(releaseDirectory(scope, extensionId, releaseId), "_mime.json").isFile
+
+  fun readEntrypoint(scope: String, extensionId: String, releaseId: String): String {
+    val key = cacheKey(scope, extensionId, releaseId)
+    entrypointCache[key]?.let { return it }
+    val metaFile = File(releaseDirectory(scope, extensionId, releaseId), "_meta.json")
+    val resolved = runCatching {
+      val raw = JSONObject(metaFile.readText(Charsets.UTF_8)).optString("entrypoint")
+      sanitizeRelativePath(raw)
+    }.getOrNull() ?: "ui/index.html"
+    entrypointCache[key] = resolved
+    return resolved
+  }
 
   fun readAsset(
     scope: String,
@@ -71,18 +93,40 @@ class SpaceBundleCache(private val rootDir: File) {
     val releaseDir = releaseDirectory(scope, extensionId, releaseId)
     val file = File(releaseDir, cleanRel)
     if (!file.isFile) return null
-    val mimeMap = runCatching { JSONObject(File(releaseDir, "_mime.json").readText(Charsets.UTF_8)) }.getOrNull()
-    val mimeType = mimeMap?.optString(cleanRel)?.takeIf { it.isNotEmpty() } ?: fallbackMimeType(cleanRel)
+    val key = cacheKey(scope, extensionId, releaseId)
+    val mimeMap = mimeIndexCache.getOrPut(key) {
+      val loaded = LinkedHashMap<String, String>()
+      val obj = runCatching { JSONObject(File(releaseDir, "_mime.json").readText(Charsets.UTF_8)) }.getOrNull()
+      if (obj != null) {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          val v = obj.optString(k)
+          if (v.isNotEmpty()) loaded[k] = v
+        }
+      }
+      loaded
+    }
+    val mimeType = mimeMap[cleanRel] ?: fallbackMimeType(cleanRel)
     return SpaceCachedAsset(file.readBytes(), mimeType)
   }
 
   fun removeExtension(scope: String, extensionId: String) {
+    val prefix = "${safeSegment(scope)}|${safeSegment(extensionId)}|"
+    mimeIndexCache.keys.removeIf { it.startsWith(prefix) }
+    entrypointCache.keys.removeIf { it.startsWith(prefix) }
     File(File(rootDir, safeSegment(scope)), safeSegment(extensionId)).deleteRecursively()
   }
 
   fun removeAll(scope: String) {
+    val prefix = "${safeSegment(scope)}|"
+    mimeIndexCache.keys.removeIf { it.startsWith(prefix) }
+    entrypointCache.keys.removeIf { it.startsWith(prefix) }
     File(rootDir, safeSegment(scope)).deleteRecursively()
   }
+
+  private fun cacheKey(scope: String, extensionId: String, releaseId: String): String =
+    "${safeSegment(scope)}|${safeSegment(extensionId)}|${safeSegment(releaseId)}"
 
   private fun releaseDirectory(scope: String, extensionId: String, releaseId: String): File =
     File(File(File(rootDir, safeSegment(scope)), safeSegment(extensionId)), safeSegment(releaseId))

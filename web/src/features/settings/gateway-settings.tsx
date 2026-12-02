@@ -1,35 +1,35 @@
 import {
   AlertCircle,
+  ArrowUpRight,
   KeyRound,
   Loader2,
+  Lock,
   Network,
-  Plug,
-  Route,
+  Plus,
   RefreshCw,
   RotateCw,
+  Server,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useMemo, useReducer, useRef, type ReactNode } from 'react';
+import { useCallback, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
-
-import { useDesktopGatewayConnection } from '@/features/gateway/use-desktop-gateway-connection';
-import { DesktopGatewayConnection } from './desktop-gateway-connection';
-import { McpServerSettingsPanel } from './mcp-server/mcp-server-settings-panel';
-import { SettingsAdvancedSection } from '@/features/settings/settings-advanced-section';
-import { NumberInput } from '@/components/ui/number-input';
-import { uiPatchReducer } from '@/lib/settings-form-draft';
-import { useSearchParams } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { NumberInput } from '@/components/ui/number-input';
 import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
+import { Select, SelectOption } from '@/components/ui/popover-select';
 import { SecretInput } from '@/components/ui/secret-input';
+import { useDesktopGatewayConnection } from '@/features/gateway/use-desktop-gateway-connection';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
+import { DesktopGatewayConnection } from '@/features/settings/desktop-gateway-connection';
 import {
-  gatewaySettingsRequireRestart,
   fetchGatewayCorsOriginCandidates,
+  gatewaySettingsRequireRestart,
   normalizeGatewayFromConfig,
   patchGatewaySettings,
   revealGatewayAuthSecret,
@@ -38,21 +38,24 @@ import {
 } from '@/features/settings/gateway-config-api';
 import { GatewayOutboundProxySettings } from '@/features/settings/gateway-outbound-proxy-settings';
 import { GatewaySecurityAuditCard } from '@/features/settings/gateway-security-audit-card';
+import { GatewaySettingsDisclosure } from '@/features/settings/gateway-settings-disclosure';
 import { MAX_CHANNEL_DEFER_LIST_SIZE } from '@/features/settings/gateway-settings.types';
 import { SettingsAdvancedGate } from '@/features/settings/settings-advanced-gate';
+import { SettingsFormSection, SettingsFormSectionHeader } from '@/features/settings/settings-form-section';
+import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
 import {
   SettingsPageFrame,
   SettingsPageHeader,
   SettingsTabPanel,
 } from '@/features/settings/settings-page-layout';
-import { SettingsPageSkeleton } from '@/features/settings/settings-loading-skeleton';
 import { useGatewaySettingsTabGuard } from '@/features/settings/use-settings-tab-guard';
 import { restartGatewayAfterConfigChange } from '@/features/tunnel/gateway-restart';
-import { settingsInputFocusClass } from '@/lib/form-field-width';
-import { cn } from '@/lib/cn';
-import { secretInputLabelsFromGateway } from '@/lib/secret-input-labels';
-import { interaction } from '@/lib/interaction';
 import { messages, type GatewaySettingsMessages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
+import { settingsInputFocusClass } from '@/lib/form-field-width';
+import { interaction } from '@/lib/interaction';
+import { secretInputLabelsFromGateway } from '@/lib/secret-input-labels';
+import { uiPatchReducer } from '@/lib/settings-form-draft';
 import { docsGuidePageUrl } from '@/navigation';
 import {
   type GatewaySettingsTabId,
@@ -61,7 +64,6 @@ import {
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsModeStore } from '@/stores/settings-mode-store';
-import { Select, SelectOption } from '@/components/ui/popover-select';
 
 function inputClassName(): string {
   return cn(
@@ -74,49 +76,60 @@ function inputClassName(): string {
 
 const GATEWAY_SETTINGS_TABS: readonly GatewaySettingsTabId[] = [
   'network',
-  'access',
-  'mcp-server',
-  'updates',
   'security',
-  'proxy',
-  'advanced',
 ];
 
 const GATEWAY_SETTINGS_TAB_ICONS: Record<GatewaySettingsTabId, LucideIcon> = {
   network: Network,
-  access: KeyRound,
-  'mcp-server': Plug,
-  updates: RefreshCw,
   security: Shield,
-  proxy: Route,
-  advanced: SlidersHorizontal,
 };
 
 function parseGatewaySettingsTab(raw: string | null): GatewaySettingsTabId {
-  if (raw && GATEWAY_SETTINGS_TABS.includes(raw as GatewaySettingsTabId)) {
-    return raw as GatewaySettingsTabId;
-  }
+  if (raw === 'security' || raw === 'access') return 'security';
+  if (raw === 'network' || raw === 'proxy' || raw === 'advanced') return 'network';
   return 'network';
 }
 
 function gatewaySettingsTabLabel(g: GatewaySettingsMessages, tab: GatewaySettingsTabId): string {
   if (tab === 'network') return g.tabNetwork;
-  if (tab === 'access') return g.tabAccess;
-  if (tab === 'mcp-server') return g.tabMcpServer;
-  if (tab === 'updates') return g.tabUpdates;
-  if (tab === 'security') return g.tabSecurity;
-  if (tab === 'proxy') return g.outboundProxyTitle;
-  return g.tabAdvanced;
+  return g.tabSecurity;
 }
 
-function gatewaySettingsTabHint(g: GatewaySettingsMessages, tab: GatewaySettingsTabId): string {
-  if (tab === 'network') return g.networkTabHint;
-  if (tab === 'access') return g.accessTabHint;
-  if (tab === 'mcp-server') return g.mcpServerTabHint;
-  if (tab === 'updates') return g.updatesTabHint;
-  if (tab === 'security') return g.securitySectionHint;
-  if (tab === 'proxy') return g.outboundProxyHint;
-  return g.advancedSectionHint;
+function hostLabel(origin: string | undefined): string {
+  if (!origin) return '';
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+}
+
+function summarizeBindAccess(
+  form: GatewaySettingsState,
+  zh: boolean,
+): string {
+  switch (form.bind) {
+    case 'loopback':
+      return zh
+        ? `当前仅本机可访问（127.0.0.1:${form.port}）`
+        : `Local computer only (127.0.0.1:${form.port})`;
+    case 'lan':
+      return zh
+        ? `当前局域网内设备可访问（0.0.0.0:${form.port}）`
+        : `Accessible on local network (0.0.0.0:${form.port})`;
+    case 'tailnet':
+      return zh
+        ? `当前通过 Tailscale 内网监听（端口 ${form.port}）`
+        : `Listening on Tailscale tailnet (port ${form.port})`;
+    case 'custom':
+      return zh
+        ? `当前监听自定义地址（${form.customBindHost || '—'}:${form.port}）`
+        : `Listening on custom address (${form.customBindHost || '—'}:${form.port})`;
+    case 'auto':
+      return zh
+        ? `当前自动选择监听接口（端口 ${form.port}）`
+        : `Automatic listen interface (port ${form.port})`;
+  }
 }
 
 type GatewayFormDraft = {
@@ -173,24 +186,93 @@ const initialGatewayUi: GatewayUi = {
 };
 
 export function GatewaySettingsPanel() {
-  const language = useLocaleStore(state => state.language);
+  const language = useLocaleStore((state) => state.language);
+  const zh = language === 'zh';
   const m = messages(language);
-  return <SettingsPageFrame gap="gap-7">
-    <SettingsPageHeader title="Gateway" subtitle={language === 'zh' ? '选择聊天与工作数据所在的服务，管理连接和服务配置。' : 'Choose where your chats and work live, and manage the connection and server settings.'} docsLink={docsGuidePageUrl(language, 'gateway')} docsLabel={m.gatewaySettings.docsLink} />
-    <DesktopGatewayConnection />
-    <GatewayServerSettingsPanel />
-  </SettingsPageFrame>;
+  const [searchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+
+  // Preserve bookmarks and deep links for tabs promoted to standalone pages.
+  if (rawTab === 'mcp-server') {
+    return <Navigate to="/settings/mcp-server" replace />;
+  }
+  if (rawTab === 'updates') {
+    return <Navigate to="/settings/updates" replace />;
+  }
+
+  const hasDesktopConnection = Boolean(typeof window !== 'undefined' && window.electronAPI?.gateway?.connection);
+  const subtitle = zh
+    ? '查看当前连接，管理网关的网络与安全设置。'
+    : 'View your current connection and manage the Gateway’s network and security settings.';
+
+  return (
+    <SettingsPageFrame gap="gap-6">
+      <SettingsPageHeader
+        title={m.settingsSections.gateway}
+        subtitle={subtitle}
+        docsLink={docsGuidePageUrl(language, 'gateway')}
+        docsLabel={m.gatewaySettings.docsLink}
+      />
+      {hasDesktopConnection ? <DesktopGatewayConnection /> : null}
+      <GatewayServerSettingsPanel />
+    </SettingsPageFrame>
+  );
+}
+
+function WebGatewayConnectionSummary({
+  baseUrl,
+  onRetry,
+  onOpenTokenDialog,
+}: {
+  baseUrl: string;
+  onRetry: () => void;
+  onOpenTokenDialog: () => void;
+}) {
+  const language = useLocaleStore((s) => s.language);
+  const zh = language === 'zh';
+  const g = messages(language).gatewaySettings;
+
+  return (
+    <SettingsFormSection className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <SettingsFormSectionHeader
+          icon={Server}
+          title={zh ? '当前连接' : 'Current connection'}
+          className="mb-0 min-w-0 flex-1 basis-52 [&_p]:font-mono [&_p]:[overflow-wrap:anywhere]"
+          titleAccessory={<span className="text-xs text-fg-muted">{zh ? '浏览器' : 'Browser'}</span>}
+          subtitle={baseUrl}
+        />
+        <div className="flex flex-wrap items-center gap-1">
+          <Button variant="ghost" onClick={onRetry}>
+            <RefreshCw className="size-3.5" aria-hidden />
+            {g.retry}
+          </Button>
+          <Button variant="tonal" onClick={onOpenTokenDialog}>
+            <KeyRound className="size-3.5" aria-hidden />
+            {g.updateToken}
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs text-fg-muted">
+        {zh ? '连接凭据仅用于当前浏览器。' : 'Connection credentials apply to this browser only.'}
+      </p>
+    </SettingsFormSection>
+  );
 }
 
 function GatewayServerSettingsPanel() {
   const baseUrl = useGatewayStore((state) => state.baseUrl);
   const { data: desktopConnection } = useDesktopGatewayConnection();
+  const hasDesktopConnection = Boolean(typeof window !== 'undefined' && window.electronAPI?.gateway?.connection);
   const remote = desktopConnection?.mode === 'remote';
+  const remoteHost = hostLabel(desktopConnection?.origin || desktopConnection?.remoteOrigin);
   const language = useLocaleStore((s) => s.language);
+  const zh = language === 'zh';
   const m = messages(language);
   const g = m.gatewaySettings;
   const [searchParams, setSearchParams] = useSearchParams();
   const settingsMode = useSettingsModeStore((s) => s.mode);
+  const setSettingsMode = useSettingsModeStore((s) => s.setMode);
   const showAdvanced = settingsMode === 'advanced';
   const activeTab = parseGatewaySettingsTab(searchParams.get('tab'));
   const visibleTabs = useMemo(
@@ -213,6 +295,7 @@ function GatewayServerSettingsPanel() {
     [setSearchParams],
   );
   useGatewaySettingsTabGuard(activeTab, setActiveTab);
+
   const token = useGatewayStore((st) => st.conversationId);
   const tokenExpired = useGatewayStore((st) => st.tokenExpired);
   const openTokenDialog = useGatewayStore((st) => st.openTokenDialog);
@@ -230,6 +313,7 @@ function GatewayServerSettingsPanel() {
   const {
     saving,
     error,
+    saveOk,
     auditRefreshToken,
     restarting,
     restartConfirmOpen,
@@ -240,7 +324,7 @@ function GatewayServerSettingsPanel() {
 
   const { data, error: swrError, isLoading, mutate } = useGatewayConfigSwr(hasToken);
   const corsCandidates = useSWR(
-    hasToken && form ? ['gateway-cors-origin-candidates', form.port] : null,
+    hasToken && form && showAdvanced ? ['gateway-cors-origin-candidates', form.port] : null,
     ([, port]) => fetchGatewayCorsOriginCandidates(port),
     { revalidateOnFocus: false },
   );
@@ -286,106 +370,90 @@ function GatewayServerSettingsPanel() {
     return gatewaySettingsRequireRestart(appliedBaseline, baseline);
   }, [appliedBaseline, baseline]);
 
-  const updateAuth = useCallback((patch: Partial<GatewaySettingsState['auth']>) => {
+  const patchForm = useCallback((updater: (prev: GatewaySettingsState) => GatewaySettingsState) => {
     dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, auth: { ...f.auth, ...patch } }) });
+    dispatchForm({ type: 'set-form', updater });
+    dispatchUi({ type: 'patch', patch: { saveOk: false } });
   }, []);
 
-  const updateChannel = useCallback((channel: GatewaySettingsState['updateChannel']) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, updateChannel: channel }) });
-  }, []);
+  const updateAuth = useCallback((patch: Partial<GatewaySettingsState['auth']>) => {
+    patchForm((f) => ({ ...f, auth: { ...f.auth, ...patch } }));
+  }, [patchForm]);
 
   const updateCorsOrigins = useCallback((corsOrigins: string[]) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, corsOrigins }) });
-  }, []);
+    patchForm((f) => ({ ...f, corsOrigins }));
+  }, [patchForm]);
 
   const updateBind = useCallback((bind: GatewaySettingsState['bind']) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, bind }) });
-  }, []);
+    patchForm((f) => ({ ...f, bind }));
+  }, [patchForm]);
 
   const updateCustomBindHost = useCallback((customBindHost: string) => {
-    dirtyRef.current = true;
-    dispatchForm({
-      type: 'set-form',
-      updater: (f) => ({ ...f, customBindHost, bind: 'custom' }),
-    });
-  }, []);
+    patchForm((f) => ({ ...f, customBindHost, bind: 'custom' }));
+  }, [patchForm]);
 
   const updatePort = useCallback((port: number) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, port }) });
-  }, []);
+    patchForm((f) => ({ ...f, port }));
+  }, [patchForm]);
 
   const updateRateLimit = useCallback((patch: Partial<GatewaySettingsState['auth']['rateLimit']>) => {
-    dirtyRef.current = true;
-    dispatchForm({
-      type: 'set-form',
-      updater: (f) => ({ ...f, auth: { ...f.auth, rateLimit: { ...f.auth.rateLimit, ...patch } } }),
-    });
-  }, []);
+    patchForm((f) => ({
+      ...f,
+      auth: { ...f.auth, rateLimit: { ...f.auth.rateLimit, ...patch } },
+    }));
+  }, [patchForm]);
 
   const updateChannelConnectDeferMode = useCallback(
     (channelConnectDeferMode: GatewaySettingsState['channelConnectDeferMode']) => {
-      dirtyRef.current = true;
-      dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, channelConnectDeferMode }) });
+      patchForm((f) => ({ ...f, channelConnectDeferMode }));
     },
-    [],
+    [patchForm],
   );
 
   const updateChannelConnectDeferIds = useCallback((channelConnectDeferIds: string[]) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, channelConnectDeferIds }) });
-  }, []);
+    patchForm((f) => ({ ...f, channelConnectDeferIds }));
+  }, [patchForm]);
 
   const updateChannelConnectDeferSkipIds = useCallback((channelConnectDeferSkipIds: string[]) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, channelConnectDeferSkipIds }) });
-  }, []);
+    patchForm((f) => ({ ...f, channelConnectDeferSkipIds }));
+  }, [patchForm]);
 
   const updateTrustedProxies = useCallback((trustedProxies: string[]) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, trustedProxies }) });
-  }, []);
+    patchForm((f) => ({ ...f, trustedProxies }));
+  }, [patchForm]);
 
   const updateTrustedProxy = useCallback((patch: Partial<GatewaySettingsState['auth']['trustedProxy']>) => {
-    dirtyRef.current = true;
-    dispatchForm({
-      type: 'set-form',
-      updater: (f) => ({ ...f, auth: { ...f.auth, trustedProxy: { ...f.auth.trustedProxy, ...patch } } }),
-    });
-  }, []);
+    patchForm((f) => ({
+      ...f,
+      auth: { ...f.auth, trustedProxy: { ...f.auth.trustedProxy, ...patch } },
+    }));
+  }, [patchForm]);
 
   const updateSecurityStrict = useCallback((securityStrict: boolean) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, securityStrict }) });
-  }, []);
+    patchForm((f) => ({ ...f, securityStrict }));
+  }, [patchForm]);
 
   const updateAllowRealIpFallback = useCallback((allowRealIpFallback: boolean) => {
-    dirtyRef.current = true;
-    dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, allowRealIpFallback }) });
-  }, []);
+    patchForm((f) => ({ ...f, allowRealIpFallback }));
+  }, [patchForm]);
 
   const updateDangerouslyAllowHostHeaderOriginFallback = useCallback(
     (dangerouslyAllowHostHeaderOriginFallback: boolean) => {
-      dirtyRef.current = true;
-      dispatchForm({ type: 'set-form', updater: (f) => ({ ...f, dangerouslyAllowHostHeaderOriginFallback }) });
+      patchForm((f) => ({ ...f, dangerouslyAllowHostHeaderOriginFallback }));
     },
-    [],
+    [patchForm],
   );
 
   const save = useCallback(async () => {
     if (!form || saving) return;
-    const validationError = validateGatewaySettings(form);
+    const validationError = validateGatewaySettings(form, g);
     if (validationError) {
       dispatchUi({ type: 'patch', patch: { error: validationError } });
       return;
     }
     dispatchUi({ type: 'patch', patch: { saving: true, error: null, saveOk: false } });
     try {
-      await patchGatewaySettings(form);
+      await patchGatewaySettings(form, g);
       dirtyRef.current = false;
       dispatchForm({ type: 'saved', value: form });
       dispatchUi({
@@ -397,7 +465,7 @@ function GatewayServerSettingsPanel() {
     } finally {
       dispatchUi({ type: 'patch', patch: { saving: false } });
     }
-  }, [form, saving, g.saveError]);
+  }, [auditRefreshToken, form, g, saving]);
 
   const discard = useCallback(() => {
     if (!baseline) return;
@@ -428,409 +496,383 @@ function GatewayServerSettingsPanel() {
     }
   }, [restarting, g.restartGatewayFailed]);
 
-  if (!hasToken) {
+  const connectionSummary = !hasDesktopConnection ? (
+    <WebGatewayConnectionSummary
+      baseUrl={baseUrl}
+      onRetry={() => void mutate()}
+      onOpenTokenDialog={openTokenDialog}
+    />
+  ) : null;
+
+  if (loading || !hasToken || !form) {
     return (
-      <section className="space-y-5" aria-label={language === 'zh' ? '服务配置' : 'Server configuration'}>
-        <SettingsPageHeader title={m.settingsSections.gateway} />
-        <p className="text-sm text-fg-muted">{g.needToken}</p>
-      </section>
+      <div className="space-y-6">
+        {connectionSummary}
+        <section className="space-y-3" aria-label={zh ? '服务设置' : 'Server settings'}>
+          {loading ? <SettingsPageSkeleton sections={3} /> : !hasToken ? (
+            <p className="text-sm text-fg-muted">{tokenExpired ? g.tokenExpired : g.needToken}</p>
+          ) : (
+            <>
+              <p className="text-sm text-fg-muted" role="alert">{error ?? fetchError ?? g.loadError}</p>
+              <Button variant="tonal" onClick={() => void mutate()}>{g.retry}</Button>
+            </>
+          )}
+        </section>
+      </div>
     );
   }
 
-  if (loading) {
-    return (
-      <section className="space-y-5" aria-label={language === 'zh' ? '服务配置' : 'Server configuration'}>
-        <SettingsPageSkeleton sections={3} />
-      </section>
-    );
-  }
+  const serverHeading = remote
+    ? (zh
+        ? `远端服务设置${remoteHost ? ` · ${remoteHost}` : ''}`
+        : `Remote server settings${remoteHost ? ` · ${remoteHost}` : ''}`)
+    : hasDesktopConnection
+      ? (zh ? '本地服务设置' : 'Local server settings')
+      : (zh ? '服务设置' : 'Server settings');
 
-  if (!form) {
-    return (
-      <section className="space-y-5" aria-label={language === 'zh' ? '服务配置' : 'Server configuration'}>
-        <p className="text-sm text-fg-muted">{error ?? fetchError ?? g.loadError}</p>
-        <Button type="button" variant="secondary" onClick={() => void mutate()}>
-          {g.retry}
-        </Button>
-      </section>
-    );
-  }
+  const serverSubtitle = remote
+    ? (zh ? '设置适用于连接到远端网关的所有设备。' : 'Applies to all devices on the remote Gateway.')
+    : (zh ? '设置适用于连接到此网关的所有设备。' : 'Applies to all devices on this Gateway.');
 
   return (
-    <section className="space-y-5" aria-label={language === 'zh' ? '服务配置' : 'Server configuration'}>
-      <div className="sticky top-0 z-10 flex flex-wrap items-start justify-between gap-3 border-t border-edge bg-surface-panel pb-3 pt-5">
-        <div className="min-w-0 flex-1"><h2 className="text-base font-semibold text-fg">{language === 'zh' ? '服务配置' : 'Server configuration'}</h2><p className="mt-1 text-xs leading-relaxed text-fg-muted">{language === 'zh' ? (remote ? '以下设置保存在远端 Gateway，适用于连接该服务的所有客户端。' : '以下设置保存在当前 Gateway，适用于连接该服务的所有客户端。') : 'These settings are saved on the current Gateway and apply to every client connected to it.'}</p></div>
-        {dirty ? <div className="flex items-center gap-2"><Button type="button" variant="secondary" disabled={saving} onClick={discard}>{g.discard}</Button><Button type="button" variant="primary" disabled={saving} onClick={() => void save()}>{saving ? g.saving : (language === 'zh' ? '保存服务配置' : 'Save server settings')}</Button></div> : null}
-      </div>
-
-      {tokenExpired ? (
-        <div
-          className="flex flex-col gap-3 rounded-lg bg-red-50 px-4 py-3 dark:bg-red-950/40"
-          role="alert"
-        >
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" />
-            <p className="text-sm text-red-900 dark:text-red-100">{g.tokenExpired}</p>
-          </div>
-          <div>
-            <Button type="button" variant="secondary" className="text-sm" onClick={() => openTokenDialog()}>
-              {g.updateToken}
-            </Button>
-          </div>
+    <div className="@container space-y-5">
+      {connectionSummary}
+      <section className="space-y-4" aria-label={serverHeading}>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <GatewaySettingsTabNav g={g} activeTab={activeTab} visibleTabs={visibleTabs} onChange={setActiveTab} />
+          <p className="text-xs leading-relaxed text-fg-muted">{serverSubtitle}</p>
         </div>
-      ) : null}
 
-      {error ? <p className="text-sm text-red-600 dark:text-red-400">{error}</p> : null}
+        {tokenExpired ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-danger-soft px-4 py-3" role="alert">
+            <p className="flex items-start gap-2 text-sm text-danger-fg">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              {g.tokenExpired}
+            </p>
+            <Button variant="tonal" onClick={openTokenDialog}>{g.updateToken}</Button>
+          </div>
+        ) : null}
 
-      {showRestartPrompt && !remote ? (
-        <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-50 px-3 py-2 dark:bg-amber-950/40">
-          <p className="text-xs text-amber-950 dark:text-amber-100">{g.restartHint}</p>
-          <Button
-            type="button"
-            variant="secondary"
-            className="shrink-0 gap-1.5 border-red-300 bg-red-50 text-xs text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/60"
-            disabled={restarting}
-            onClick={() => dispatchUi({ type: 'patch', patch: { restartConfirmOpen: true } })}
-          >
-            {restarting ? (
-              <Loader2 className="size-3.5 animate-spin" />
+        <ConfirmDialog
+          open={restartConfirmOpen}
+          title={g.restartGatewayButton}
+          description={g.restartGatewayConfirm}
+          confirmLabel={g.restartGatewayButton}
+          cancelLabel={g.discard}
+          destructive
+          onConfirm={() => void executeRestart()}
+          onCancel={() => dispatchUi({ type: 'patch', patch: { restartConfirmOpen: false } })}
+        />
+
+        <GatewayTabPanel id="network" activeTab={activeTab}>
+          <SettingsFormSection>
+            <SettingsFormSectionHeader
+              icon={Network}
+              title={zh ? '可访问范围与端口' : 'Access scope & port'}
+              subtitle={showAdvanced ? g.listenHint : undefined}
+            />
+
+            {!showAdvanced ? (
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-sm font-medium text-fg">{summarizeBindAccess(form, zh)}</p>
+                  <Link
+                    to="/settings/remote-access"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                  >
+                    {zh ? '前往远程访问' : 'Open Remote access'}
+                    <ArrowUpRight className="size-3" aria-hidden />
+                  </Link>
+                </div>
+                <Button type="button" variant="ghost" onClick={() => setSettingsMode('advanced')}>
+                  {zh ? '修改监听与端口' : 'Edit listener & port'}
+                </Button>
+              </div>
             ) : (
-              <RotateCw className="size-3.5" />
-            )}
-            {g.restartGatewayButton}
-          </Button>
-        </div>
-      ) : null}
+              <div className="space-y-4">
+                <div className="grid gap-3 @md:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-bind-mode">
+                      {g.bindMode}
+                    </label>
+                    <Select
+                      id="gateway-bind-mode"
+                      className="w-full"
+                      value={form.bind}
+                      onChange={(event) => updateBind(event.target.value as GatewaySettingsState['bind'])}
+                    >
+                      <SelectOption value="loopback">{g.bindLoopback}</SelectOption>
+                      <SelectOption value="lan">{g.bindLan}</SelectOption>
+                      <SelectOption value="tailnet">{g.bindTailnet}</SelectOption>
+                      <SelectOption value="auto">{g.bindAuto}</SelectOption>
+                      <SelectOption value="custom">{g.bindCustom}</SelectOption>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-listen-port">
+                      {g.listenPort}
+                    </label>
+                    <NumberInput
+                      id="gateway-listen-port"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      className={cn(inputClassName(), 'font-mono text-xs')}
+                      value={form.port}
+                      onChange={(event) => {
+                        const nextPort = Number(event.target.value);
+                        updatePort(
+                          Number.isFinite(nextPort)
+                            ? Math.max(1, Math.min(65535, Math.floor(nextPort)))
+                            : form.port,
+                        );
+                      }}
+                    />
+                  </div>
+                  {form.bind === 'custom' ? (
+                    <div className="@md:col-span-2">
+                      <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-custom-bind-host">
+                        {g.customBindHost}
+                      </label>
+                      <input
+                        id="gateway-custom-bind-host"
+                        className={cn(inputClassName(), 'font-mono text-xs')}
+                        value={form.customBindHost}
+                        onChange={(event) => updateCustomBindHost(event.target.value)}
+                        placeholder={g.customBindHostPlaceholder}
+                        autoComplete="off"
+                      />
+                    </div>
+                  ) : null}
+                </div>
 
-      <ConfirmDialog
-        open={restartConfirmOpen}
-        title={g.restartGatewayButton}
-        description={g.restartGatewayConfirm}
-        confirmLabel={g.restartGatewayButton}
-        cancelLabel={g.discard}
-        destructive
-        onConfirm={() => void executeRestart()}
-        onCancel={() => dispatchUi({ type: 'patch', patch: { restartConfirmOpen: false } })}
-      />
-
-      <GatewaySettingsTabNav g={g} activeTab={activeTab} visibleTabs={visibleTabs} onChange={setActiveTab} />
-
-      <GatewayTabPanel g={g} id="network" activeTab={activeTab}>
-        {!window.electronAPI?.gateway?.connection ? <section className="space-y-3 rounded-xl border border-edge p-4">
-          <h3 className="text-sm font-medium text-fg">{language === 'zh' ? '服务地址' : 'Server address'}</h3>
-          <p className="break-all text-sm text-fg-muted">{baseUrl}</p>
-          <div className="flex flex-wrap gap-2"><Button type="button" variant="secondary" onClick={() => void mutate()}>{g.retry}</Button><Button type="button" variant="secondary" onClick={() => openTokenDialog()}>{g.updateToken}</Button></div>
-        </section> : null}
-        <SettingsAdvancedSection title={language === "zh" ? "服务监听配置" : "Service listener configuration"} summary={`${form.bind} · ${form.port}`}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-bind-mode">
-                {g.bindMode}
-              </label>
-              <Select
-                id="gateway-bind-mode"
-                className={inputClassName()}
-                value={form.bind}
-                onChange={(event) => updateBind(event.target.value as GatewaySettingsState['bind'])}
-              >
-                <SelectOption value="loopback">{g.bindLoopback}</SelectOption>
-                {showAdvanced ? (
-                  <>
-                    <SelectOption value="lan">{g.bindLan}</SelectOption>
-                    <SelectOption value="auto">{g.bindAuto}</SelectOption>
-                    <SelectOption value="custom">{g.bindCustom}</SelectOption>
-                    <SelectOption value="tailnet">{g.bindTailnet}</SelectOption>
-                  </>
+                <GatewaySettingsDisclosure title={g.corsOrigins}>
+                  <CorsOriginsField
+                    g={g}
+                    zh={zh}
+                    origins={form.corsOrigins}
+                    candidates={corsCandidates.data ?? []}
+                    onChange={updateCorsOrigins}
+                  />
+                </GatewaySettingsDisclosure>
+                {form.corsOrigins.includes('*') ? (
+                  <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-fg" role="status">
+                    {g.corsOriginsWildcardWarning}
+                  </p>
                 ) : null}
-              </Select>
-            </div>
-            {form.bind === 'custom' ? (
-              <div>
-                <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-custom-bind-host">
-                  {g.customBindHost}
-                </label>
-                <input
-                  id="gateway-custom-bind-host"
-                  className={cn(inputClassName(), 'font-mono text-xs')}
-                  value={form.customBindHost}
-                  onChange={(event) => updateCustomBindHost(event.target.value)}
-                  placeholder={g.customBindHostPlaceholder}
-                  autoComplete="off"
+              </div>
+            )}
+          </SettingsFormSection>
+
+          <GatewayOutboundProxySettings
+            value={form.outboundProxy}
+            g={g}
+            onChange={(outboundProxy) => patchForm((current) => ({ ...current, outboundProxy }))}
+          />
+
+          <SettingsAdvancedGate>
+            <SettingsFormSection className="py-2">
+              <GatewaySettingsDisclosure icon={SlidersHorizontal} title={g.channelConnectDeferMode} hint={g.advancedSectionHint}>
+                <GatewayStartupFields
+                  g={g}
+                  zh={zh}
+                  form={form}
+                  onDeferModeChange={updateChannelConnectDeferMode}
+                  onDeferIdsChange={updateChannelConnectDeferIds}
+                  onSkipIdsChange={updateChannelConnectDeferSkipIds}
                 />
+              </GatewaySettingsDisclosure>
+            </SettingsFormSection>
+          </SettingsAdvancedGate>
+        </GatewayTabPanel>
+
+        <GatewayTabPanel id="security" activeTab={activeTab}>
+          <GatewaySecurityAuditCard enabled={hasToken} refreshToken={auditRefreshToken} />
+
+          <SettingsFormSection>
+            <SettingsFormSectionHeader
+              icon={Lock}
+              title={zh ? '服务访问保护' : 'Server access protection'}
+              subtitle={
+                zh
+                  ? '控制连入此服务的客户端需要如何验证身份。修改服务端密钥后，已连接的设备需同步更新凭据。'
+                  : 'Controls how clients authenticate to this Gateway. Changing the server secret requires updating client credentials.'
+              }
+            />
+
+            <div className="space-y-4">
+              {form.auth.mode === 'none' ? (
+                <p className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-xs text-warning-fg" role="status">
+                  {g.authModeNone}
+                </p>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-medium text-fg" htmlFor="gateway-auth-mode">
+                  {g.authMode}
+                </label>
+                <Select
+                  id="gateway-auth-mode"
+                  value={form.auth.mode}
+                  onChange={(event) => updateAuth({ mode: event.target.value as GatewaySettingsState['auth']['mode'] })}
+                  className="w-full max-w-sm"
+                >
+                  <SelectOption value="token">{g.authModeToken}</SelectOption>
+                  <SelectOption value="password">{g.authModePassword}</SelectOption>
+                  {showAdvanced || form.auth.mode === 'trusted-proxy' || form.auth.mode === 'none' ? (
+                    <>
+                      <SelectOption value="trusted-proxy">{g.authModeTrustedProxy}</SelectOption>
+                      <SelectOption value="none">{g.authModeNoneLabel}</SelectOption>
+                    </>
+                  ) : null}
+                </Select>
+              </div>
+
+              {form.auth.mode === 'token' ? (
+                <SecretCredentialField
+                  id="gateway-access-token"
+                  label={g.accessToken}
+                  help={g.tokenHelp}
+                  placeholder={g.tokenPlaceholder}
+                  value={form.auth.token}
+                  labels={authSecretLabels}
+                  reveal={() => revealGatewayAuthSecret('token').then((payload) => payload.secret)}
+                  loadFailedLabel={g.saveError}
+                  onChange={(tokenValue) => updateAuth({ token: tokenValue })}
+                />
+              ) : null}
+
+              {form.auth.mode === 'password' ? (
+                <SecretCredentialField
+                  id="gateway-auth-password"
+                  label={g.authPassword}
+                  help={g.authPasswordHelp}
+                  placeholder={g.authPasswordPlaceholder}
+                  value={form.auth.password}
+                  labels={authSecretLabels}
+                  reveal={() => revealGatewayAuthSecret('password').then((payload) => payload.secret)}
+                  loadFailedLabel={g.saveError}
+                  onChange={(passwordValue) => updateAuth({ password: passwordValue })}
+                />
+              ) : null}
+            </div>
+          </SettingsFormSection>
+
+          <SettingsAdvancedGate>
+            <SettingsFormSection className="divide-y divide-edge-subtle py-2">
+              {form.auth.mode !== 'none' ? (
+                <GatewaySettingsDisclosure icon={Shield} title={g.rateLimitTitle} hint={g.rateLimitHint}>
+                  <AuthRateLimitFields
+                    g={g}
+                    rateLimit={form.auth.rateLimit}
+                    securityStrict={form.securityStrict}
+                    onChange={updateRateLimit}
+                    onSecurityStrictChange={updateSecurityStrict}
+                  />
+                </GatewaySettingsDisclosure>
+              ) : null}
+
+              <GatewaySettingsDisclosure
+                icon={ShieldCheck}
+                title={zh ? '反向代理安全' : 'Reverse-proxy security'}
+                hint={zh ? '用于 Nginx、Caddy 等反向代理部署。' : 'For deployments behind a reverse proxy such as Nginx or Caddy.'}
+                open={form.auth.mode === 'trusted-proxy' || form.dangerouslyAllowHostHeaderOriginFallback}
+              >
+                <Link
+                  to="/settings/remote-access?tab=reverse-proxy"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+                >
+                  {zh ? '配置公网反代地址' : 'Configure public URL'}
+                  <ArrowUpRight className="size-3.5" aria-hidden />
+                </Link>
+                {form.auth.mode === 'trusted-proxy' ? (
+                  <TrustedProxyAuthFields
+                    g={g}
+                    zh={zh}
+                    form={form}
+                    onTrustedProxyChange={updateTrustedProxy}
+                    onTrustedProxiesChange={updateTrustedProxies}
+                    onAllowRealIpFallbackChange={updateAllowRealIpFallback}
+                  />
+                ) : null}
+
+                <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
+                  <input
+                    type="checkbox"
+                    className="ui-checkbox mt-0.5"
+                    checked={form.dangerouslyAllowHostHeaderOriginFallback}
+                    onChange={(e) => updateDangerouslyAllowHostHeaderOriginFallback(e.target.checked)}
+                  />
+                  <span>
+                    <span className="font-medium">{g.dangerouslyAllowHostHeaderOriginFallback}</span>
+                    <span className="mt-0.5 block text-xs text-fg-subtle">
+                      {g.dangerouslyAllowHostHeaderOriginFallbackHint}
+                    </span>
+                  </span>
+                </label>
+
+                {form.dangerouslyAllowHostHeaderOriginFallback ? (
+                  <p className="rounded-lg bg-warning-soft px-3.5 py-2.5 text-xs text-warning-fg" role="status">
+                    {g.dangerouslyAllowHostHeaderOriginFallbackWarning}
+                  </p>
+                ) : null}
+              </GatewaySettingsDisclosure>
+            </SettingsFormSection>
+          </SettingsAdvancedGate>
+        </GatewayTabPanel>
+
+        {dirty || saveOk || error || showRestartPrompt ? (
+          <div className="sticky bottom-0 z-10 space-y-2 border-t border-edge-subtle bg-surface-panel py-3">
+            {error ? (
+              <p className="rounded-lg bg-danger-soft px-3.5 py-2.5 text-sm text-danger-fg" role="alert">
+                {error}
+              </p>
+            ) : null}
+
+            {showRestartPrompt ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-warning-soft px-3.5 py-2.5 text-warning-fg" role="status">
+                <p className="text-xs leading-relaxed">
+                  {remote
+                    ? (zh ? '配置已写入远端服务。请在远端主机重启 Gateway 后使更改生效。' : 'Changes were saved to the remote Gateway. Restart the remote Gateway process to apply them.')
+                    : g.restartHint}
+                </p>
+                {!remote ? (
+                  <Button
+                    type="button"
+                    variant="tonal"
+                    className="shrink-0 gap-1.5 text-xs"
+                    disabled={restarting}
+                    onClick={() => dispatchUi({ type: 'patch', patch: { restartConfirmOpen: true } })}
+                  >
+                    {restarting ? (
+                      <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <RotateCw className="size-3.5" aria-hidden />
+                    )}
+                    {g.restartGatewayButton}
+                  </Button>
+                ) : null}
               </div>
             ) : null}
-            <div>
-              <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-listen-port">
-                {g.listenPort}
-              </label>
-              <NumberInput
-                id="gateway-listen-port"
-                type="number"
-                min={1}
-                max={65535}
-                className={cn(inputClassName(), 'font-mono text-xs')}
-                value={form.port}
-                onChange={(event) => {
-                  const nextPort = Number(event.target.value);
-                  updatePort(
-                    Number.isFinite(nextPort)
-                      ? Math.max(1, Math.min(65535, Math.floor(nextPort)))
-                      : form.port,
-                  );
-                }}
-              />
-            </div>
-          </div>
-
-          <SettingsAdvancedGate>
-            <CorsOriginsField
-              g={g}
-              origins={form.corsOrigins}
-              candidates={corsCandidates.data ?? []}
-              onChange={updateCorsOrigins}
-            />
-          </SettingsAdvancedGate>
-        </SettingsAdvancedSection>
-      </GatewayTabPanel>
-
-      <GatewayTabPanel g={g} id="access" activeTab={activeTab}>
-        {form.auth.mode === 'none' ? (
-          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
-            {g.authModeNone}
-          </p>
-        ) : null}
-
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-fg" htmlFor="gateway-auth-mode">
-            {g.authMode}
-          </label>
-          <Select
-            id="gateway-auth-mode"
-            value={form.auth.mode}
-            onChange={(event) => updateAuth({ mode: event.target.value as GatewaySettingsState['auth']['mode'] })}
-            className={inputClassName()}
-          >
-            <SelectOption value="token">{g.authModeToken}</SelectOption>
-            <SelectOption value="password">{g.authModePassword}</SelectOption>
-            {showAdvanced || form.auth.mode === "trusted-proxy" || form.auth.mode === "none" ? (
-              <>
-                <SelectOption value="trusted-proxy">{g.authModeTrustedProxy}</SelectOption>
-                <SelectOption value="none">{g.authModeNoneLabel}</SelectOption>
-              </>
+            {dirty || saveOk ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className={cn('text-xs font-medium', dirty ? 'text-fg-muted' : 'text-success-fg')} role="status">
+                  {dirty ? (zh ? '有未保存的更改' : 'Unsaved changes') : g.saved}
+                </p>
+                {dirty ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="ghost" disabled={saving} onClick={discard}>{g.discard}</Button>
+                    <Button variant="primary" disabled={saving} onClick={() => void save()}>
+                      {saving ? g.saving : (zh ? '保存服务设置' : 'Save server settings')}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
-          </Select>
-        </div>
-
-        <SettingsAdvancedGate>
-          {form.auth.mode === 'trusted-proxy' ? (
-            <TrustedProxyAuthFields
-              g={g}
-              form={form}
-              onTrustedProxyChange={updateTrustedProxy}
-              onTrustedProxiesChange={updateTrustedProxies}
-              onAllowRealIpFallbackChange={updateAllowRealIpFallback}
-            />
-          ) : null}
-        </SettingsAdvancedGate>
-
-        {form.auth.mode === 'token' ? (
-          <>
-            <SecretCredentialField
-              id="gateway-access-token"
-              label={g.accessToken}
-              help={g.tokenHelp}
-              placeholder={g.tokenPlaceholder}
-              value={form.auth.token}
-              labels={authSecretLabels}
-              reveal={() => revealGatewayAuthSecret('token').then((payload) => payload.secret)}
-              loadFailedLabel={g.saveError}
-              onChange={(tokenValue) => updateAuth({ token: tokenValue })}
-            />
-            <Button type="button" variant="secondary" className="w-full sm:w-auto" onClick={() => openTokenDialog()}>
-              {g.changeToken}
-            </Button>
-          </>
-        ) : null}
-
-        {form.auth.mode === 'password' ? (
-          <SecretCredentialField
-            id="gateway-auth-password"
-            label={g.authPassword}
-            help={g.authPasswordHelp}
-            placeholder={g.authPasswordPlaceholder}
-            value={form.auth.password}
-            labels={authSecretLabels}
-            reveal={() => revealGatewayAuthSecret('password').then((payload) => payload.secret)}
-            loadFailedLabel={g.saveError}
-            onChange={(passwordValue) => updateAuth({ password: passwordValue })}
-          />
-        ) : null}
-
-        <SettingsAdvancedGate>
-          {form.auth.mode !== 'none' ? (
-            <AuthRateLimitFields g={g} rateLimit={form.auth.rateLimit} onChange={updateRateLimit} />
-          ) : null}
-        </SettingsAdvancedGate>
-      </GatewayTabPanel>
-
-      <GatewayTabPanel g={g} id="updates" activeTab={activeTab}>
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-fg" htmlFor="gateway-update-channel">
-            {g.updateChannel}
-          </label>
-          <Select
-            id="gateway-update-channel"
-            value={form.updateChannel}
-            onChange={(event) => updateChannel(event.target.value as GatewaySettingsState['updateChannel'])}
-            className={inputClassName()}
-          >
-            <SelectOption value="stable">{g.channelStable}</SelectOption>
-            {showAdvanced || form.updateChannel === "beta" ? <SelectOption value="beta">{g.channelBeta}</SelectOption> : null}
-            {showAdvanced || form.updateChannel === "dev" ? <SelectOption value="dev">{g.channelDev}</SelectOption> : null}
-          </Select>
-        </div>
-
-        <div className="space-y-4 rounded-xl bg-surface-base/45 p-4">
-          <div className="text-sm font-medium text-fg">{g.updateAutoSection}</div>
-          <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
-            <input
-              type="checkbox"
-              className="ui-checkbox mt-0.5"
-              checked={form.updateCheckOnStart}
-              onChange={(event) => {
-                dirtyRef.current = true;
-                dispatchForm({
-                  type: 'set-form',
-                  updater: (currentForm) => ({ ...currentForm, updateCheckOnStart: event.target.checked }),
-                });
-              }}
-            />
-            <span>
-              <span className="font-medium">{g.updateCheckOnStart}</span>
-              <span className="mt-0.5 block text-xs text-fg-subtle">{g.updateCheckOnStartHint}</span>
-            </span>
-          </label>
-          <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
-            <input
-              type="checkbox"
-              className="ui-checkbox mt-0.5"
-              checked={form.updateAutoEnabled}
-              onChange={(event) => {
-                dirtyRef.current = true;
-                dispatchForm({
-                  type: 'set-form',
-                  updater: (currentForm) => ({ ...currentForm, updateAutoEnabled: event.target.checked }),
-                });
-              }}
-            />
-            <span>
-              <span className="font-medium">{g.updateAutoEnabled}</span>
-              <span className="mt-0.5 block text-xs text-fg-subtle">{g.updateAutoEnabledHint}</span>
-            </span>
-          </label>
-          <SettingsAdvancedGate>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-delay">
-                {g.updateAutoStableDelayHours}
-              </label>
-              <NumberInput
-                id="update-auto-stable-delay"
-                type="number"
-                min={0}
-                disabled={!form.updateAutoEnabled}
-                className={inputClassName()}
-                value={form.updateAutoStableDelayHours}
-                onChange={(event) => {
-                  dirtyRef.current = true;
-                  dispatchForm({ type: 'set-form', updater: (currentForm) => ({
-                          ...currentForm,
-                          updateAutoStableDelayHours: Math.max(0, Math.floor(Number(event.target.value) || 0)),
-                        }) });
-                }}
-              />
-              <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoStableDelayHoursHint}</p>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-stable-jitter">
-                {g.updateAutoStableJitterHours}
-              </label>
-              <NumberInput
-                id="update-auto-stable-jitter"
-                type="number"
-                min={0}
-                disabled={!form.updateAutoEnabled}
-                className={inputClassName()}
-                value={form.updateAutoStableJitterHours}
-                onChange={(event) => {
-                  dirtyRef.current = true;
-                  dispatchForm({ type: 'set-form', updater: (currentForm) => ({
-                          ...currentForm,
-                          updateAutoStableJitterHours: Math.max(0, Math.floor(Number(event.target.value) || 0)),
-                        }) });
-                }}
-              />
-              <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoStableJitterHoursHint}</p>
-            </div>
-            <div>
-              <label className="mb-1 block text-sm font-medium text-fg" htmlFor="update-auto-beta-interval">
-                {g.updateAutoBetaCheckIntervalHours}
-              </label>
-              <NumberInput
-                id="update-auto-beta-interval"
-                type="number"
-                min={0.25}
-                step={0.25}
-                disabled={!form.updateAutoEnabled}
-                className={inputClassName()}
-                value={form.updateAutoBetaCheckIntervalHours}
-                onChange={(event) => {
-                  dirtyRef.current = true;
-                  dispatchForm({ type: 'set-form', updater: (currentForm) => ({
-                          ...currentForm,
-                          updateAutoBetaCheckIntervalHours: Math.max(0.25, Number(event.target.value) || 1),
-                        }) });
-                }}
-              />
-              <p className="mt-1 text-xs text-fg-subtle">{g.updateAutoBetaCheckIntervalHoursHint}</p>
-            </div>
           </div>
-          </SettingsAdvancedGate>
-        </div>
-      </GatewayTabPanel>
-
-      <GatewayTabPanel g={g} id="mcp-server" activeTab={activeTab}>
-        <McpServerSettingsPanel />
-      </GatewayTabPanel>
-
-      <GatewayTabPanel g={g} id="security" activeTab={activeTab}>
-        <GatewaySecurityAuditCard enabled={hasToken} refreshToken={auditRefreshToken} />
-
-        <GatewaySecurityFields
-          g={g}
-          form={form}
-          onSecurityStrictChange={updateSecurityStrict}
-          onDangerouslyAllowHostHeaderOriginFallbackChange={updateDangerouslyAllowHostHeaderOriginFallback}
-        />
-      </GatewayTabPanel>
-
-      <GatewayTabPanel g={g} id="proxy" activeTab={activeTab}>
-        <GatewayOutboundProxySettings value={form.outboundProxy} g={g} onChange={outboundProxy => {
-          dirtyRef.current = true;
-          dispatchForm({ type: 'set-form', updater: current => ({ ...current, outboundProxy }) });
-        }} />
-      </GatewayTabPanel>
-
-      <GatewayTabPanel g={g} id="advanced" activeTab={activeTab}>
-        <GatewayAdvancedFields
-          g={g}
-          form={form}
-          onDeferModeChange={updateChannelConnectDeferMode}
-          onDeferIdsChange={updateChannelConnectDeferIds}
-          onSkipIdsChange={updateChannelConnectDeferSkipIds}
-        />
-      </GatewayTabPanel>
-    </section>
+        ) : null}
+      </section>
+    </div>
   );
 }
 
@@ -856,6 +898,7 @@ function GatewaySettingsTabNav({
       activeTab={activeTab}
       onChange={onChange}
       ariaLabel={g.tabsAriaLabel}
+      className="min-w-0"
       tabIdPrefix="gateway-settings-tab"
       panelIdPrefix="gateway-settings-panel"
     />
@@ -863,12 +906,10 @@ function GatewaySettingsTabNav({
 }
 
 function GatewayTabPanel({
-  g,
   id,
   activeTab,
   children,
 }: {
-  g: GatewaySettingsMessages;
   id: GatewaySettingsTabId;
   activeTab: GatewaySettingsTabId;
   children: ReactNode;
@@ -879,74 +920,24 @@ function GatewayTabPanel({
       activeTab={activeTab}
       tabIdPrefix="gateway-settings-tab"
       panelIdPrefix="gateway-settings-panel"
-      title={gatewaySettingsTabLabel(g, id)}
-      hint={gatewaySettingsTabHint(g, id)}
-      showHeading={false}
+      framed={false}
+      className="space-y-4"
     >
-      <div className="space-y-4">{children}</div>
+      {children}
     </SettingsTabPanel>
-  );
-}
-
-
-function GatewaySecurityFields({
-  g,
-  form,
-  onSecurityStrictChange,
-  onDangerouslyAllowHostHeaderOriginFallbackChange,
-}: {
-  g: GatewaySettingsMessages;
-  form: GatewaySettingsState;
-  onSecurityStrictChange: (value: boolean) => void;
-  onDangerouslyAllowHostHeaderOriginFallbackChange: (value: boolean) => void;
-}) {
-  return (
-    <div className="space-y-4">
-      <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
-        <input
-          type="checkbox"
-          className="ui-checkbox mt-0.5"
-          checked={form.securityStrict}
-          onChange={(e) => onSecurityStrictChange(e.target.checked)}
-        />
-        <span>
-          <span className="font-medium">{g.securityStrict}</span>
-          <span className="mt-0.5 block text-xs text-fg-subtle">{g.securityStrictHint}</span>
-        </span>
-      </label>
-
-      <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
-        <input
-          type="checkbox"
-          className="ui-checkbox mt-0.5"
-          checked={form.dangerouslyAllowHostHeaderOriginFallback}
-          onChange={(e) => onDangerouslyAllowHostHeaderOriginFallbackChange(e.target.checked)}
-        />
-        <span>
-          <span className="font-medium">{g.dangerouslyAllowHostHeaderOriginFallback}</span>
-          <span className="mt-0.5 block text-xs text-fg-subtle">
-            {g.dangerouslyAllowHostHeaderOriginFallbackHint}
-          </span>
-        </span>
-      </label>
-
-      {form.dangerouslyAllowHostHeaderOriginFallback ? (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
-          {g.dangerouslyAllowHostHeaderOriginFallbackWarning}
-        </p>
-      ) : null}
-    </div>
   );
 }
 
 function TrustedProxyAuthFields({
   g,
+  zh,
   form,
   onTrustedProxyChange,
   onTrustedProxiesChange,
   onAllowRealIpFallbackChange,
 }: {
   g: GatewaySettingsMessages;
+  zh: boolean;
   form: GatewaySettingsState;
   onTrustedProxyChange: (patch: Partial<GatewaySettingsState['auth']['trustedProxy']>) => void;
   onTrustedProxiesChange: (values: string[]) => void;
@@ -955,8 +946,8 @@ function TrustedProxyAuthFields({
   const tp = form.auth.trustedProxy;
 
   return (
-    <div className="space-y-4 rounded-xl bg-surface-base/45 p-4">
-      <p className="text-xs text-fg-subtle">{g.authModeTrustedProxyHint}</p>
+    <div className="space-y-4">
+      <p className="text-xs text-fg-muted">{g.authModeTrustedProxyHint}</p>
 
       <div>
         <label className="mb-1 block text-sm font-medium text-fg" htmlFor="gateway-trusted-proxy-user-header">
@@ -976,8 +967,9 @@ function TrustedProxyAuthFields({
       <GatewayStringListField
         title={g.trustedProxyRequiredHeaders}
         hint={g.trustedProxyRequiredHeadersHint}
-        emptyText={g.channelIdListEmpty}
-        placeholder={g.trustedProxyUserHeaderPlaceholder}
+        emptyText={zh ? '未配置必需的代理头。' : 'No required proxy headers configured.'}
+        placeholder={zh ? '输入请求头名称（如 X-Proxy-Auth）' : 'Header name (e.g. X-Proxy-Auth)'}
+        addLabel={zh ? '添加' : 'Add'}
         values={tp.requiredHeaders}
         maxItems={32}
         onChange={(requiredHeaders) => onTrustedProxyChange({ requiredHeaders })}
@@ -986,14 +978,15 @@ function TrustedProxyAuthFields({
       <GatewayStringListField
         title={g.trustedProxyAllowUsers}
         hint={g.trustedProxyAllowUsersHint}
-        emptyText={g.channelIdListEmpty}
-        placeholder={g.trustedProxyUserHeaderPlaceholder}
+        emptyText={zh ? '未限定用户（接受任意非空用户头）。' : 'No user allowlist (any non-empty user header is accepted).'}
+        placeholder={zh ? '输入用户名或邮箱（如 alice@example.com）' : 'Username or email (e.g. alice@example.com)'}
+        addLabel={zh ? '添加' : 'Add'}
         values={tp.allowUsers}
         maxItems={128}
         onChange={(allowUsers) => onTrustedProxyChange({ allowUsers })}
       />
 
-      <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
+      <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
         <input
           type="checkbox"
           className="ui-checkbox mt-0.5"
@@ -1011,12 +1004,13 @@ function TrustedProxyAuthFields({
         hint={g.trustedProxiesHint}
         emptyText={g.trustedProxiesEmpty}
         placeholder={g.trustedProxiesPlaceholder}
+        addLabel={zh ? '添加' : 'Add'}
         values={form.trustedProxies}
         maxItems={64}
         onChange={onTrustedProxiesChange}
       />
 
-      <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
+      <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
         <input
           type="checkbox"
           className="ui-checkbox mt-0.5"
@@ -1032,14 +1026,16 @@ function TrustedProxyAuthFields({
   );
 }
 
-function GatewayAdvancedFields({
+function GatewayStartupFields({
   g,
+  zh,
   form,
   onDeferModeChange,
   onDeferIdsChange,
   onSkipIdsChange,
 }: {
   g: GatewaySettingsMessages;
+  zh: boolean;
   form: GatewaySettingsState;
   onDeferModeChange: (mode: GatewaySettingsState['channelConnectDeferMode']) => void;
   onDeferIdsChange: (ids: string[]) => void;
@@ -1047,7 +1043,7 @@ function GatewayAdvancedFields({
 }) {
   return (
     <div className="space-y-4">
-      <div className="space-y-2 rounded-xl bg-surface-base/45 p-4">
+      <div className="space-y-1.5">
         <label className="text-sm font-medium text-fg" htmlFor="gateway-channel-defer-mode">
           {g.channelConnectDeferMode}
         </label>
@@ -1057,7 +1053,7 @@ function GatewayAdvancedFields({
           onChange={(e) =>
             onDeferModeChange(e.target.value as GatewaySettingsState['channelConnectDeferMode'])
           }
-          className={inputClassName()}
+          className="w-full max-w-sm"
         >
           <SelectOption value="auto">{g.channelConnectDeferModeAuto}</SelectOption>
           <SelectOption value="off">{g.channelConnectDeferModeOff}</SelectOption>
@@ -1072,6 +1068,7 @@ function GatewayAdvancedFields({
           hint={g.channelConnectDeferIdsHint}
           emptyText={g.channelIdListEmpty}
           placeholder={g.channelIdListPlaceholder}
+          addLabel={zh ? '添加' : 'Add'}
           values={form.channelConnectDeferIds}
           maxItems={MAX_CHANNEL_DEFER_LIST_SIZE}
           onChange={onDeferIdsChange}
@@ -1084,6 +1081,7 @@ function GatewayAdvancedFields({
           hint={g.channelConnectDeferSkipIdsHint}
           emptyText={g.channelIdListEmpty}
           placeholder={g.channelIdListPlaceholder}
+          addLabel={zh ? '添加' : 'Add'}
           values={form.channelConnectDeferSkipIds}
           maxItems={MAX_CHANNEL_DEFER_LIST_SIZE}
           onChange={onSkipIdsChange}
@@ -1096,8 +1094,10 @@ function GatewayAdvancedFields({
 function GatewayStringListField({
   title,
   hint,
+  showTitle = true,
   emptyText,
   placeholder,
+  addLabel,
   values,
   maxItems,
   onChange,
@@ -1105,25 +1105,27 @@ function GatewayStringListField({
 }: {
   title: string;
   hint: string;
+  showTitle?: boolean;
   emptyText: string;
   placeholder: string;
+  addLabel: string;
   values: string[];
   maxItems: number;
   onChange: (values: string[]) => void;
   children?: ReactNode;
 }) {
-  const addValue = useCallback(
-    (raw: string) => {
-      const next = raw.trim();
-      if (!next || values.includes(next) || values.length >= maxItems) return;
-      onChange([...values, next]);
-    },
-    [maxItems, onChange, values],
-  );
+  const [draft, setDraft] = useState('');
+
+  const commitDraft = useCallback(() => {
+    const next = draft.trim();
+    if (!next || values.includes(next) || values.length >= maxItems) return;
+    onChange([...values, next]);
+    setDraft('');
+  }, [draft, maxItems, onChange, values]);
 
   return (
-    <div className="space-y-2 rounded-xl bg-surface-base/45 p-4">
-      <div className="text-sm font-medium text-fg">{title}</div>
+    <div className="space-y-2">
+      {showTitle ? <p className="text-sm font-medium text-fg">{title}</p> : null}
       <p className="text-xs text-fg-subtle">{hint}</p>
       {values.length === 0 ? (
         <p className="text-xs text-fg-muted">{emptyText}</p>
@@ -1132,12 +1134,12 @@ function GatewayStringListField({
           {values.map((value) => (
             <span
               key={value}
-              className="inline-flex items-center gap-1 rounded-md border border-edge bg-surface-panel px-2 py-0.5 font-mono text-xs text-fg"
+              className="inline-flex max-w-full items-center gap-1 rounded-md bg-surface-hover px-2 py-0.5 font-mono text-xs text-fg"
             >
-              {value}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
               <button
                 type="button"
-                className={cn('text-fg-muted hover:text-fg', interaction.press)}
+                className={cn('shrink-0 text-fg-muted hover:text-fg', interaction.press)}
                 aria-label={`Remove ${value}`}
                 onClick={() => onChange(values.filter((x) => x !== value))}
               >
@@ -1147,18 +1149,34 @@ function GatewayStringListField({
           ))}
         </div>
       )}
-      <input
-        className={cn(inputClassName(), 'font-mono text-xs')}
-        placeholder={placeholder}
-        disabled={values.length >= maxItems}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            addValue((e.target as HTMLInputElement).value);
-            (e.target as HTMLInputElement).value = '';
-          }
-        }}
-      />
+      <div className="flex gap-2">
+        <input
+          aria-label={title}
+          className={cn(inputClassName(), 'min-w-0 flex-1 font-mono text-xs')}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={placeholder}
+          disabled={values.length >= maxItems}
+          autoComplete="off"
+          spellCheck={false}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitDraft();
+            }
+          }}
+        />
+        <Button
+          type="button"
+          variant="tonal"
+          className="shrink-0 px-3 text-xs"
+          disabled={!draft.trim() || values.length >= maxItems}
+          onClick={commitDraft}
+        >
+          <Plus className="size-3.5" aria-hidden />
+          {addLabel}
+        </Button>
+      </div>
       {children}
     </div>
   );
@@ -1166,36 +1184,39 @@ function GatewayStringListField({
 
 function CorsOriginsField({
   g,
+  zh,
   origins,
   candidates,
   onChange,
 }: {
   g: GatewaySettingsMessages;
+  zh: boolean;
   origins: string[];
   candidates: Array<{ url: string; interfaceName: string }>;
   onChange: (origins: string[]) => void;
 }) {
-  const hasWildcard = origins.includes('*');
   const detected = candidates.filter((candidate) => !origins.includes(candidate.url));
 
   return (
     <GatewayStringListField
       title={g.corsOrigins}
       hint={g.corsOriginsHint}
+      showTitle={false}
       emptyText={g.corsOriginsEmpty}
       placeholder={g.corsOriginsPlaceholder}
+      addLabel={zh ? '添加' : 'Add'}
       values={origins}
       maxItems={128}
       onChange={onChange}
     >
       {detected.length > 0 ? (
-        <div className="rounded-lg bg-surface-base/55 px-3 py-2">
+        <div className="pt-2">
           <p className="text-xs font-medium text-fg">{g.corsDetectedOrigins}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {detected.map((candidate) => (
               <span
                 key={candidate.url}
-                className="rounded-md border border-edge bg-surface-panel px-2 py-0.5 font-mono text-xs text-fg"
+                className="max-w-full rounded-md bg-surface-hover px-2 py-0.5 font-mono text-xs text-fg [overflow-wrap:anywhere]"
               >
                 {candidate.url} · {candidate.interfaceName}
               </span>
@@ -1203,18 +1224,13 @@ function CorsOriginsField({
           </div>
           <Button
             type="button"
-            variant="secondary"
+            variant="tonal"
             className="mt-2 text-xs"
             onClick={() => onChange([...origins, ...detected.map((candidate) => candidate.url)])}
           >
             {g.corsAddDetectedOrigins}
           </Button>
         </div>
-      ) : null}
-      {hasWildcard ? (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
-          {g.corsOriginsWildcardWarning}
-        </p>
       ) : null}
     </GatewayStringListField>
   );
@@ -1223,38 +1239,41 @@ function CorsOriginsField({
 function AuthRateLimitFields({
   g,
   rateLimit,
+  securityStrict,
   onChange,
+  onSecurityStrictChange,
 }: {
   g: GatewaySettingsMessages;
   rateLimit: GatewaySettingsState['auth']['rateLimit'];
+  securityStrict: boolean;
   onChange: (patch: Partial<GatewaySettingsState['auth']['rateLimit']>) => void;
+  onSecurityStrictChange: (value: boolean) => void;
 }) {
   return (
-    <div className="space-y-3 rounded-xl bg-surface-base/45 p-4">
-      <div>
-        <div className="text-sm font-medium text-fg">{g.rateLimitTitle}</div>
-        <p className="mt-1 text-xs text-fg-subtle">{g.rateLimitHint}</p>
+    <div className="space-y-4">
+      <div className="space-y-2.5">
+        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg">
+          <input
+            type="checkbox"
+            className="ui-checkbox"
+            checked={rateLimit.enabled}
+            onChange={(e) => onChange({ enabled: e.target.checked })}
+          />
+          {g.rateLimitEnabled}
+        </label>
+        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-fg">
+          <input
+            type="checkbox"
+            className="ui-checkbox"
+            checked={rateLimit.exemptLoopback}
+            disabled={!rateLimit.enabled}
+            onChange={(e) => onChange({ exemptLoopback: e.target.checked })}
+          />
+          {g.rateLimitExemptLoopback}
+        </label>
       </div>
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
-        <input
-          type="checkbox"
-          className="ui-checkbox"
-          checked={rateLimit.enabled}
-          onChange={(e) => onChange({ enabled: e.target.checked })}
-        />
-        {g.rateLimitEnabled}
-      </label>
-      <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
-        <input
-          type="checkbox"
-          className="ui-checkbox"
-          checked={rateLimit.exemptLoopback}
-          disabled={!rateLimit.enabled}
-          onChange={(e) => onChange({ exemptLoopback: e.target.checked })}
-        />
-        {g.rateLimitExemptLoopback}
-      </label>
-      <div className="grid gap-3 sm:grid-cols-3">
+
+      <div className="grid gap-3 @lg:grid-cols-3">
         <div>
           <label className="mb-1 block text-xs font-medium text-fg-muted" htmlFor="gateway-rate-max">
             {g.rateLimitMaxAttempts}
@@ -1306,6 +1325,21 @@ function AuthRateLimitFields({
             }}
           />
         </div>
+      </div>
+
+      <div className="border-t border-edge-subtle pt-4">
+        <label className="flex cursor-pointer items-start gap-2.5 text-sm text-fg">
+          <input
+            type="checkbox"
+            className="ui-checkbox mt-0.5"
+            checked={securityStrict}
+            onChange={(e) => onSecurityStrictChange(e.target.checked)}
+          />
+          <span>
+            <span className="font-medium">{g.securityStrict}</span>
+            <span className="mt-0.5 block text-xs text-fg-subtle">{g.securityStrictHint}</span>
+          </span>
+        </label>
       </div>
     </div>
   );

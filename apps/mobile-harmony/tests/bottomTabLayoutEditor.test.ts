@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyBottomTabDrop,
+  dropRelocatedNativeTabIntoBottomBar,
+  dropSpaceIntoBottomBar,
   evaluateBottomTabDrop,
+  hasBottomTabCustomization,
+  insertRelocatedNativeTabIntoBottomBar,
+  insertSpaceIntoBottomBar,
   pinSpaceToLayout,
+  removeVisibleTabFromBottomBar,
+  reorderVisibleTabInLayout,
   resetBottomTabsLayout,
   restoreRelocatedNativeTabInLayout,
   unpinSpaceFromLayout,
@@ -76,5 +83,111 @@ describe('HarmonyOS bottom tab layout editor', () => {
     const reset = resetBottomTabsLayout(twoPins);
     expect(reset.mobilePins).toEqual([]);
     expect(reset.replacedMobileTabs).toEqual([]);
+    expect(reset.mobileTabOrder).toEqual([]);
+  });
+
+  it('reorders native and pinned tabs while keeping Ada locked in slot 0', () => {
+    const empty = createEmptySpacesLayout();
+    expect(hasBottomTabCustomization(empty)).toBe(false);
+
+    const movedNotesFirst = reorderVisibleTabInLayout(empty, 'notes', 1, installed);
+    expect(hasBottomTabCustomization(movedNotesFirst)).toBe(true);
+    expect(resolveMobileTabLayout(movedNotesFirst, installed).visibleBottomTabs).toEqual([
+      'ada',
+      'notes',
+      'conversations',
+      'workbench',
+      'library',
+    ]);
+
+    // Attempting to move Ada or drop onto index 0 is a no-op
+    expect(reorderVisibleTabInLayout(movedNotesFirst, 'ada', 2, installed)).toEqual(movedNotesFirst);
+    expect(reorderVisibleTabInLayout(movedNotesFirst, 'library', 0, installed)).toEqual(movedNotesFirst);
+
+    // Dragging back to default order collapses mobileTabOrder cleanly
+    const restoredOrder = reorderVisibleTabInLayout(movedNotesFirst, 'notes', 3, installed);
+    expect(restoredOrder.mobileTabOrder).toEqual([]);
+    expect(hasBottomTabCustomization(restoredOrder)).toBe(false);
+  });
+
+  it('supports 2-5 variable tabs: drag-out shrinks, drag-in adds when <5, replaces when full at 5', () => {
+    // 5 -> 4 -> 3 -> 2 by dragging native tabs out (no forced replacement)
+    const fourTabs = removeVisibleTabFromBottomBar(createEmptySpacesLayout(), 'library', installed);
+    expect(fourTabs).not.toBeNull();
+    expect(resolveMobileTabLayout(fourTabs!, installed).visibleBottomTabs).toEqual([
+      'ada',
+      'conversations',
+      'workbench',
+      'notes',
+    ]);
+    expect(resolveMobileTabLayout(fourTabs!, installed).relocatedCoreTabs).toEqual(['library']);
+
+    const threeTabs = removeVisibleTabFromBottomBar(fourTabs!, 'notes', installed);
+    const twoTabs = removeVisibleTabFromBottomBar(threeTabs!, 'workbench', installed);
+    expect(resolveMobileTabLayout(twoTabs!, installed).visibleBottomTabs).toEqual(['ada', 'conversations']);
+    // Cannot shrink below 2 tabs
+    expect(removeVisibleTabFromBottomBar(twoTabs!, 'conversations', installed)).toBeNull();
+
+    // Drag-in when <5 ADDS a new slot at exact insertion index (2 -> 3 -> 4 -> 5)
+    const addedSpace = insertSpaceIntoBottomBar(twoTabs!, 'brief', 1, installed);
+    expect(addedSpace).not.toBeNull();
+    expect(resolveMobileTabLayout(addedSpace!, installed).visibleBottomTabs).toEqual([
+      'ada',
+      pinnedSpaceTabId('brief'),
+      'conversations',
+    ]);
+
+    const addedNative = insertRelocatedNativeTabIntoBottomBar(addedSpace!, 'workbench', 3, installed);
+    expect(addedNative).not.toBeNull();
+    expect(resolveMobileTabLayout(addedNative!, installed).visibleBottomTabs).toEqual([
+      'ada',
+      pinnedSpaceTabId('brief'),
+      'conversations',
+      'workbench',
+    ]);
+
+    // Dragging a second app onto a slot when at 4/5 also ADDS instead of replacing (4 -> 5)
+    const fiveTabs = dropSpaceIntoBottomBar(addedNative!, 'bills', 'conversations', installed);
+    expect(fiveTabs).not.toBeNull();
+    expect(resolveMobileTabLayout(fiveTabs!, installed).visibleBottomTabs).toEqual([
+      'ada',
+      pinnedSpaceTabId('brief'),
+      pinnedSpaceTabId('bills'),
+      'conversations',
+      'workbench',
+    ]);
+    expect(fiveTabs!.mobilePins.map((p) => p.extensionId)).toEqual(['brief', 'bills']);
+
+    // Now FULL at 5/5: dragging relocated native tab onto pinned 'brief' REPLACES it in place
+    const replacedAtFull = dropRelocatedNativeTabIntoBottomBar(
+      fiveTabs!,
+      'notes',
+      pinnedSpaceTabId('brief'),
+      installed,
+    );
+    expect(replacedAtFull).not.toBeNull();
+    expect(resolveMobileTabLayout(replacedAtFull!, installed).visibleBottomTabs).toEqual([
+      'ada',
+      'notes',
+      pinnedSpaceTabId('bills'),
+      'conversations',
+      'workbench',
+    ]);
+
+    // Dragging pinned 'bills' out shrinks 5 -> 4 (does not force-restore 'library')
+    const shrunkAfterUnpin = removeVisibleTabFromBottomBar(
+      replacedAtFull!,
+      pinnedSpaceTabId('bills'),
+      installed,
+    );
+    expect(shrunkAfterUnpin).not.toBeNull();
+    expect(resolveMobileTabLayout(shrunkAfterUnpin!, installed).visibleBottomTabs).toEqual([
+      'ada',
+      'notes',
+      'conversations',
+      'workbench',
+    ]);
+    expect(shrunkAfterUnpin!.mobilePins).toEqual([]);
+    expect(resolveMobileTabLayout(shrunkAfterUnpin!, installed).relocatedCoreTabs).toEqual(['library']);
   });
 });

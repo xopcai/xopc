@@ -113,6 +113,16 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('PATCH', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
     expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/records/habits/rec-1')).toBe('workspace.write');
     expect(requiredGatewayScope('POST', '/api/local-apps/app-1/mobile-refine')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/mobile-jobs')).toBe('workspace.read');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/mobile-jobs')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/mobile-create')).toBe('workspace.write');
+    expect(requiredGatewayScope('GET', '/api/local-apps/mobile-create')).toBe('gateway.admin');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/blueprint/confirm')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/mobile-publish')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/mobile-job')).toBe('workspace.write');
+    expect(requiredGatewayScope('PATCH', '/api/local-apps/app-1/quick-settings')).toBe('workspace.write');
+    expect(requiredGatewayScope('DELETE', '/api/local-apps/app-1/records/seed')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/local-apps/app-1/rollback')).toBe('workspace.write');
     expect(requiredGatewayScope('GET', '/api/local-apps/store')).toBe('workspace.read');
     expect(requiredGatewayScope('POST', '/api/local-apps/store')).toBe('gateway.admin');
     expect(requiredGatewayScope('GET', '/api/local-apps/store/morning-brief')).toBe('workspace.read');

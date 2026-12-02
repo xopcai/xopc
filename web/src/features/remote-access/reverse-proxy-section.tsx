@@ -1,5 +1,6 @@
-import { Globe, Loader2 } from 'lucide-react';
+import { ArrowUpRight, Globe, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
 import { revalidateGatewayConfig, useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
@@ -131,7 +132,20 @@ export function ReverseProxySection() {
   return (
     <div className="flex flex-col gap-4">
       <SettingsFormSection>
-        <SettingsFormSectionHeader icon={Globe} title={rp.title} subtitle={rp.subtitle} />
+        <SettingsFormSectionHeader
+          icon={Globe}
+          title={rp.title}
+          subtitle={rp.subtitle}
+          trailing={
+            <Link
+              to="/settings/gateway?tab=security"
+              className="inline-flex items-center gap-1 text-xs font-medium text-accent-fg hover:underline"
+            >
+              {language === 'zh' ? '反向代理安全设置' : 'Reverse-proxy security'}
+              <ArrowUpRight className="size-3.5" aria-hidden />
+            </Link>
+          }
+        />
 
         <div className="mt-4 space-y-3">
           <label className="text-sm font-medium text-fg" htmlFor="reverse-proxy-url">
@@ -202,10 +216,12 @@ export function ReverseProxySection() {
             ) : null}
           </div>
           {savingState.error ? (
-            <p className="text-xs text-red-800 dark:text-red-200">{savingState.error}</p>
+            <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger-fg" role="alert">
+              {savingState.error}
+            </p>
           ) : null}
 
-          <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+          <div className="rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning-fg">
             {rp.certWarning}
           </div>
         </div>
@@ -231,7 +247,7 @@ function ProbeResultPill({
 }) {
   if (result.ok) {
     return (
-      <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+      <div className="rounded-lg bg-success-soft px-3 py-2 text-xs text-success-fg" role="status">
         <span className="font-medium">{labels.ok}</span>
         {' · '}
         <span className="font-mono">{result.latencyMs}ms</span>
@@ -247,7 +263,7 @@ function ProbeResultPill({
   const key = `code_${result.code}` as const;
   const codeLabel = (labels as Record<string, string>)[key] ?? labels.codeUnknown;
   return (
-    <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-900 dark:bg-red-950/30 dark:text-red-100">
+    <div className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger-fg" role="alert">
       <span className="font-medium">{codeLabel}</span>
       {result.message ? (
         <>

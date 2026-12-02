@@ -187,7 +187,7 @@ export function buildToolingSection(params: {
           'For requests about the user\'s current device (location/weather/nearby, battery, device info, local calendar, contacts, recent photos, camera, or file picking), check the source device context and call the matching `[CURRENT SOURCE DEVICE]` `device__*` tool directly'
             + (hasToolSearch ? ' (or load it with `tool_search` using concise capability keywords)' : '') + '.',
           hasDeviceUse
-            ? 'When targeting another connected device, use `device_use` (`discover` then `select`); never silently substitute another device if the intended one is offline or ambiguous—ask the user to clarify when multiple devices match.'
+            ? 'When targeting another connected device, use `device_use` (`discover` then `select`); never silently substitute another device if the intended one is offline or ambiguous—ask the user to clarify only when multiple candidate devices match. For cross-device location requests (such as checking weather with a phone), load and call the single matching device\'s `get_location` tool directly: the host handles pre-authorized approximate queries directly, prompts in-chat one-time approval when required, and waits automatically if the phone is in the background.'
             : '',
         ].filter(Boolean).join(' ')
       : '',

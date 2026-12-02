@@ -17,8 +17,11 @@ import {
   ExtensionCapabilityBindingsSchema,
   extensionCapabilityPermissions,
   LocalAppResourceScopesSchema,
+  MobileAppAccentPresetSchema,
   type LocalAppResourceScopes,
   type LocalAppPreviewSnapshot,
+  type MobileAppAccentPreset,
+  type SpaceRecord,
   type StoreAppCatalogResponse,
   type StoreAppDetail,
   type StoreAppRemoveResult,
@@ -69,7 +72,7 @@ import {
 import { readLocalAppPermissions, scaffoldLocalApp } from './scaffold.js';
 import { buildLocalAppBundleManifest } from './bundle-archive.js';
 import { SpacesLayoutStore } from './layout-store.js';
-import { SpaceRecordsStore } from './records-store.js';
+import { readCollectionsFromWorkspace, SpaceRecordsStore } from './records-store.js';
 import { LocalAppStore } from './store.js';
 import { LocalAppSnapshotStore } from './snapshot-store.js';
 import { withLocalAppReleaseLock } from './release-lock.js';
@@ -343,8 +346,50 @@ export class LocalAppService {
     return result;
   }
 
+  private readWorkspaceExtras(app: LocalApp): Pick<LocalApp, 'icon' | 'accentPreset' | 'seedRecordCount' | 'suggestedRefinements'> {
+    const extras: Pick<LocalApp, 'icon' | 'accentPreset' | 'seedRecordCount' | 'suggestedRefinements'> = {};
+    const appearancePath = join(app.workspaceRoot, '.xopc', 'appearance.json');
+    if (existsSync(appearancePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(appearancePath, 'utf8')) as { icon?: unknown; accentPreset?: unknown };
+        if (typeof parsed.icon === 'string' && parsed.icon.trim().length > 0 && parsed.icon.trim().length <= 16) {
+          extras.icon = parsed.icon.trim();
+        }
+        const preset = MobileAppAccentPresetSchema.safeParse(parsed.accentPreset);
+        if (preset.success) {
+          extras.accentPreset = preset.data;
+        }
+      } catch {
+        // Ignore unreadable optional appearance file.
+      }
+    }
+    const suggestionsPath = join(app.workspaceRoot, '.xopc', 'suggestions.json');
+    if (existsSync(suggestionsPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(suggestionsPath, 'utf8')) as { suggestedRefinements?: unknown };
+        if (Array.isArray(parsed.suggestedRefinements)) {
+          const items = parsed.suggestedRefinements
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => item.trim())
+            .filter((item) => item.length > 0 && item.length <= 40)
+            .slice(0, 6);
+          if (items.length > 0) extras.suggestedRefinements = items;
+        }
+      } catch {
+        // Ignore unreadable optional suggestions file.
+      }
+    }
+    try {
+      const seedCount = this.records.countSeedRecords(app.extensionId);
+      if (seedCount > 0) extras.seedRecordCount = seedCount;
+    } catch {
+      // Ignore if DB table is not initialized in an isolated mock test.
+    }
+    return extras;
+  }
+
   list(): LocalApp[] {
-    return this.store.list();
+    return this.store.list().map((app) => ({ ...app, ...this.readWorkspaceExtras(app) }));
   }
 
   private previewSource(appId: string, hash: string): PreviewSource {
@@ -387,6 +432,7 @@ export class LocalAppService {
     if (!app || !token) return null;
     return {
       ...app,
+      ...this.readWorkspaceExtras(app),
       developmentConversationId: this.findDevelopmentConversation(app),
       draftPreviewUrl: `/api/local-apps/preview/${token}/draft/ui/index.html`,
       permissions: readLocalAppPermissions(app.workspaceRoot),
@@ -1071,6 +1117,120 @@ export class LocalAppService {
     return this.get(id)!;
   }
 
+  updateQuickSettings(
+    id: string,
+    patch: { name?: string; description?: string; icon?: string; accentPreset?: MobileAppAccentPreset },
+  ): LocalAppDetail {
+    const existing = this.store.get(id);
+    if (!existing) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+
+    if (patch.name !== undefined || patch.description !== undefined) {
+      this.updateMetadata(id, {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.description !== undefined ? { description: patch.description } : {}),
+      });
+    }
+
+    if (patch.icon !== undefined || patch.accentPreset !== undefined) {
+      const xopcDir = join(existing.workspaceRoot, '.xopc');
+      const appearancePath = join(xopcDir, 'appearance.json');
+      let current: { icon?: string; accentPreset?: MobileAppAccentPreset } = {};
+      if (existsSync(appearancePath)) {
+        try {
+          current = JSON.parse(readFileSync(appearancePath, 'utf8')) as typeof current;
+        } catch {
+          current = {};
+        }
+      }
+      const next: { icon?: string; accentPreset?: MobileAppAccentPreset } = {
+        ...current,
+        ...(patch.icon !== undefined ? { icon: patch.icon.trim() || undefined } : {}),
+        ...(patch.accentPreset !== undefined ? { accentPreset: patch.accentPreset } : {}),
+      };
+      mkdirSync(xopcDir, { recursive: true });
+      writeFileSync(appearancePath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+      this.options.emit('local_app.updated', {
+        appId: existing.id,
+        extensionId: existing.extensionId,
+        icon: next.icon,
+        accentPreset: next.accentPreset,
+      });
+    }
+
+    return this.get(id)!;
+  }
+
+  seedFromWorkspaceIfPresent(id: string): number {
+    const app = this.store.get(id);
+    if (!app) return 0;
+    const seedPath = join(app.workspaceRoot, '.xopc', 'seed-records.json');
+    if (!existsSync(seedPath)) return this.records.countSeedRecords(app.extensionId);
+    try {
+      const parsed = JSON.parse(readFileSync(seedPath, 'utf8')) as Record<string, Array<Record<string, unknown>>>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return this.records.countSeedRecords(app.extensionId);
+      }
+      const collections = readCollectionsFromWorkspace(app.workspaceRoot);
+      const byName = new Map(collections.map((item) => [item.name, item]));
+      const { insertedByCollection } = this.records.seedRecords(app.extensionId, parsed, byName);
+      for (const [collection, records] of insertedByCollection) {
+        this.options.emit('local_app.records.delta', {
+          appId: app.id,
+          extensionId: app.extensionId,
+          collection,
+          records,
+        });
+      }
+    } catch {
+      // Ignore malformed optional seed file.
+    }
+    return this.records.countSeedRecords(app.extensionId);
+  }
+
+  clearSeedRecords(id: string): { appId: string; extensionId: string; clearedCount: number } {
+    const app = this.store.get(id);
+    if (!app) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+    const { clearedCount, clearedByCollection } = this.records.clearSeedRecords(app.extensionId);
+    for (const [collection, records] of clearedByCollection) {
+      this.options.emit('local_app.records.delta', {
+        appId: app.id,
+        extensionId: app.extensionId,
+        collection,
+        records,
+      });
+    }
+    if (clearedCount > 0) {
+      this.options.emit('local_app.updated', {
+        appId: app.id,
+        extensionId: app.extensionId,
+        seedRecordCount: 0,
+      });
+    }
+    return { appId: app.id, extensionId: app.extensionId, clearedCount };
+  }
+
+  async rollbackToPrevious(id: string, releaseId?: string): Promise<LocalAppDetail> {
+    const app = this.store.get(id);
+    if (!app) throw new CapabilityError('NOT_FOUND', 'Local app not found');
+    let targetReleaseId = releaseId?.trim();
+    if (!targetReleaseId) {
+      const releases = this.store.listReleases(id);
+      const fallback = releases.find((item) => !item.isActive && item.healthStatus === 'healthy');
+      if (!fallback) {
+        throw new CapabilityError('NOT_FOUND', 'No previous release is available to roll back to');
+      }
+      targetReleaseId = fallback.id;
+    }
+    return this.rollback(id, targetReleaseId);
+  }
+
+  markCustomizedIfStore(id: string): void {
+    const app = this.store.get(id);
+    if (app?.sourceKind === 'store' && !app.customized) {
+      this.store.markCustomized(id);
+    }
+  }
+
   deleteDraft(id: string): { deleted: true; appId: string; extensionId: string } {
     const existing = this.store.get(id);
     if (!existing) throw new CapabilityError('NOT_FOUND', 'Local app not found');
@@ -1305,6 +1465,15 @@ export class LocalAppService {
     const updated = this.layout.patchLayout(rawPatch);
     this.options.emit('spaces.layout.updated', updated);
     return updated;
+  }
+
+  emitRecordDelta(event: {
+    appId: string;
+    extensionId: string;
+    collection: string;
+    records: SpaceRecord[];
+  }): void {
+    this.options.emit('local_app.records.delta', event);
   }
 
   async removeStoreApp(

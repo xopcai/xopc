@@ -1,13 +1,14 @@
 import type { AgentToolResult } from '@earendil-works/pi-agent-core';
 import type { JsonValue } from '@earendil-works/pi-ai';
 import { createHash } from 'node:crypto';
-import { isDeviceFolderTool, type EndpointToolContent } from '@xopcai/endpoint-tools-protocol';
+import { canonicalJson, isDeviceFolderTool, locationRequestSchema, type EndpointKind, type EndpointToolContent, type LocationRequest } from '@xopcai/endpoint-tools-protocol';
 import { REMOTE_BROWSER_CONTROL_TOOL } from '@xopcai/browser-control-contract/remote';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 import { COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL } from '@xopcai/computer-control-contract';
 
 import { extractDocumentText } from '../../document-understanding/extract.js';
 import { prepareImageForModel } from '../image/prepare-image-for-model.js';
+import type { GatewayClarifyRequestFn } from '../tools/clarify-tool.js';
 
 import { processLocationTask } from '../../endpoint-tools/location-task.js';
 import { projectDeviceReading } from '../../endpoint-tools/result-projector.js';
@@ -36,9 +37,31 @@ import type {
   ExternalToolTurnContext,
 } from './types.js';
 
+const LOCATION_TOOL_RE = /^(mobile|web|desktop)\.device\.get_location$/;
+
+function describeLocationApproval(
+  displayName: string,
+  kind: EndpointKind,
+  availability: string,
+  args: LocationRequest,
+): { question: string; impact: string } {
+  const purposeLabel = args.purpose === 'weather'
+    ? 'check current weather'
+    : `find nearby ${args.category}s`;
+  const precisionLabel = args.precision === 'precise' ? 'precise' : 'approximate';
+  const question = `Allow using ${displayName}’s ${precisionLabel} location to ${purposeLabel}? (One-time)`;
+  const impact = kind === 'mobile'
+    ? (availability !== 'foreground'
+        ? 'One-time location lookup without a second prompt on the phone. Open xopc on the phone afterward so this chat continues automatically. Raw coordinates are never sent to the model.'
+        : 'One-time location lookup without a second prompt on the phone. Raw coordinates are never sent to the model.')
+    : 'One-time location lookup; browser confirmation is still required on the target device. Raw coordinates are never sent to the model.';
+  return { question, impact };
+}
+
 export interface EndpointToolProviderDeps {
   runtime: EndpointToolRuntime;
   getCurrentContext: () => ExternalToolTurnContext | null;
+  requestClarification?: GatewayClarifyRequestFn;
 }
 
 function contentText(content: EndpointToolContent): string {
@@ -126,7 +149,7 @@ export class EndpointToolProvider implements ExternalToolProvider {
       namespace: resolved.endpointId,
       title: resolved.tool.descriptor.title,
       summary: `${roleTag} ${toolDescription} (${resolved.displayName})`,
-      description: `${roleTag} ${toolDescription} Device: ${JSON.stringify(resolved.displayName)}; endpoint: ${JSON.stringify(resolved.endpointId)}. Do not substitute another device.${resolved.tool.provider ? ` Provider: ${JSON.stringify(resolved.tool.provider.summary)}. Usage: ${JSON.stringify(resolved.tool.provider.instructions ?? '')}.` : ''}${resolved.approvedArguments ? ` Single-call cross-device consent requires exactly these arguments: ${JSON.stringify(resolved.approvedArguments)}.` : ''}${folders ? ` Authorized folders: ${JSON.stringify(folders)}.` : ''}${keywords ? ` Keywords: ${keywords}.` : ''}`,
+      description: `${roleTag} ${toolDescription} Device: ${JSON.stringify(resolved.displayName)}; endpoint: ${JSON.stringify(resolved.endpointId)}. Do not substitute another device.${resolved.tool.provider ? ` Provider: ${JSON.stringify(resolved.tool.provider.summary)}. Usage: ${JSON.stringify(resolved.tool.provider.instructions ?? '')}.` : ''}${resolved.approvedArguments ? ` Single-call cross-device consent requires exactly these arguments: ${JSON.stringify(resolved.approvedArguments)}.` : ''}${resolved.crossDeviceOwnerLocation && !resolved.singleCallGrant ? (resolved.mobileLocationPreAuthorized ? ' Approximate weather/nearby queries run directly without an extra prompt; precise location requests one-time approval in chat.' : ' Cross-device use requests one-time approval in chat.') : ''}${resolved.crossDeviceOwnerLocation && resolved.availability !== 'foreground' ? ' Current state: background (will pause and resume automatically once xopc is opened on that device).' : ''}${folders ? ` Authorized folders: ${JSON.stringify(folders)}.` : ''}${keywords ? ` Keywords: ${keywords}.` : ''}`,
       inputSchema: resolved.tool.descriptor.inputSchema,
       outputSchema: { type: 'object', properties: { content: resolved.tool.descriptor.name.endsWith('.device.get_location') ? { type: 'array', minItems: 1, maxItems: 1, items: { type: 'object', required: ['type', 'value'], properties: { type: { const: 'json' }, value: { type: 'object', required: ['source', 'purpose', 'data'] } } } } : resolved.tool.descriptor.outputSchema }, required: ['content'], additionalProperties: false },
       contractRevision: resolved.contractRevision,
@@ -145,12 +168,118 @@ export class EndpointToolProvider implements ExternalToolProvider {
     _approvalId: string | undefined,
     context: ExternalToolExecutionContext,
   ): Promise<AgentToolResult<Record<string, unknown>>> {
-    const resolved = this.resolve(toolRef);
-    if (!resolved) throw new Error(`Endpoint tool is unavailable for this turn: ${toolRef}`);
-    if (resolved.delegation && !deviceDelegationAllowsArguments(resolved.delegation, args)) {
+    let activeResolved = this.resolve(toolRef);
+    if (!activeResolved) throw new Error(`Endpoint tool is unavailable for this turn: ${toolRef}`);
+    if (activeResolved.delegation && !deviceDelegationAllowsArguments(activeResolved.delegation, args)) {
       throw new ExternalEffectNotAppliedError('The delegated device arguments do not match the owner authorization');
     }
-    const revision = context.contractRevision ?? resolved.contractRevision;
+    let revision = context.contractRevision ?? activeResolved.contractRevision;
+    if (activeResolved.crossDeviceOwnerLocation && !activeResolved.delegation) {
+      const parsedLocation = locationRequestSchema.safeParse(args);
+      if (!parsedLocation.success) {
+        throw new EndpointToolExecutionError(
+          'INVALID_ARGUMENTS',
+          'Invalid location arguments: purpose must be weather or nearby, precision must be approximate or precise, and category is required only for nearby',
+          true,
+        );
+      }
+      const turn = this.deps.getCurrentContext();
+      const runId = getEmbeddedExecutionRunId();
+      const actor = turn ? currentDeviceExecutionActor(turn.conversationId, runId) : undefined;
+      const isOwner = Boolean(actor?.kind === 'owner' && actor.scopes.includes('gateway.admin'));
+      const needsApproval = !activeResolved.singleCallGrant
+        && !(activeResolved.mobileLocationPreAuthorized && parsedLocation.data.precision === 'approximate');
+      if (needsApproval) {
+        if (!isOwner || !this.deps.requestClarification || !turn || !runId) {
+          throw new ExternalEffectNotAppliedError('Cross-device location access requires owner approval in chat');
+        }
+        const live = this.deps.runtime.registry.get(activeResolved.endpointId);
+        const availability = live?.availability ?? activeResolved.availability;
+        const { question, impact } = describeLocationApproval(
+          activeResolved.displayName,
+          activeResolved.kind,
+          availability,
+          parsedLocation.data,
+        );
+        const approvalKey = `device-grant:${createHash('sha256').update(canonicalJson({
+          targetEndpointId: activeResolved.endpointId,
+          toolName: activeResolved.tool.descriptor.name,
+          arguments: parsedLocation.data,
+        })).digest('hex')}`;
+        const approvalResult = await this.deps.requestClarification(
+          { conversationId: turn.conversationId, runId, toolCallId: context.toolCallId },
+          {
+            kind: 'approval',
+            question,
+            approval: {
+              operation: 'Use device location once',
+              target: activeResolved.displayName,
+              impact,
+              argumentsPreview: { device: activeResolved.displayName, ...parsedLocation.data },
+            },
+            approvalKey,
+            deviceGrantRequest: {
+              actorPrincipalId: actor!.principalId,
+              targetEndpointId: activeResolved.endpointId,
+              targetPrincipalId: activeResolved.principalId,
+              toolName: activeResolved.tool.descriptor.name,
+              arguments: parsedLocation.data,
+            },
+          },
+        );
+        if (approvalResult.status === 'waiting') {
+          return {
+            content: [{ type: 'text', text: 'Waiting for owner approval in chat for one-time location access. End this run now.' }],
+            details: { status: 'waiting', waitId: approvalResult.waitId, kind: 'approval' },
+          };
+        }
+        if (approvalResult.answer !== 'approve') {
+          throw new ExternalEffectNotAppliedError('The owner denied location access for this device');
+        }
+        this.deps.runtime.grants.issue(
+          {
+            conversationId: turn.conversationId,
+            requestorPrincipalId: actor!.principalId,
+            targetEndpointId: activeResolved.endpointId,
+            toolName: activeResolved.tool.descriptor.name,
+            arguments: parsedLocation.data,
+          },
+          { allowBackground: true, actorOnly: true, ttlMs: 120_000 },
+        );
+        const refreshed = this.resolve(toolRef);
+        if (!refreshed) throw new ExternalEffectNotAppliedError('Device connection or capability changed after approval');
+        activeResolved = refreshed;
+        revision = activeResolved.contractRevision;
+      }
+      const liveTarget = this.deps.runtime.registry.get(activeResolved.endpointId);
+      if (liveTarget && activeResolved.tool.descriptor.requiresForeground && liveTarget.availability !== 'foreground') {
+        if (isOwner && this.deps.requestClarification && turn && runId) {
+          const fgResult = await this.deps.requestClarification(
+            { conversationId: turn.conversationId, runId, toolCallId: `${context.toolCallId}:foreground` },
+            {
+              question: `Open xopc on ${activeResolved.displayName} to continue automatically.`,
+              choiceDetails: [{ id: 'device_ready', label: 'Opened xopc, continue' }],
+              deviceGrantRequest: {
+                actorPrincipalId: actor!.principalId,
+                targetEndpointId: activeResolved.endpointId,
+                targetPrincipalId: activeResolved.principalId,
+                toolName: activeResolved.tool.descriptor.name,
+                arguments: parsedLocation.data,
+                waitForForeground: true,
+                preApproved: Boolean(activeResolved.singleCallGrant),
+              },
+            },
+          );
+          if (fgResult.status === 'waiting') {
+            return {
+              content: [{ type: 'text', text: `Waiting for ${activeResolved.displayName} to open xopc in the foreground. End this run now.` }],
+              details: { status: 'waiting', waitId: fgResult.waitId, kind: 'input' },
+            };
+          }
+        }
+      }
+    }
+    const resolved = activeResolved;
     const assertFolderAccess = () => {
       if (!isDeviceFolderTool(resolved.tool.descriptor.name)) return;
       const turn = this.deps.getCurrentContext();
@@ -174,6 +303,10 @@ export class EndpointToolProvider implements ExternalToolProvider {
       const transcriptId = actor && getSessionMetadata(turn.conversationId)?.transcriptId;
       const invocationScope = actor && transcriptId ? { conversationId: turn.conversationId, transcriptId, actorPrincipalId: actor.principalId } : undefined;
       const grant = active.singleCallGrant;
+      if (active.crossDeviceOwnerLocation && !grant && !active.delegation
+        && !(active.mobileLocationPreAuthorized && args.precision === 'approximate')) {
+        throw new ExternalEffectNotAppliedError('Cross-device location access requires owner approval in chat');
+      }
       const recoveryRunId = invocationScope && !grant && actor?.kind === 'owner' && actor.scopes.includes('gateway.admin')
         && resolved.tool.provider?.gatewayFormInput ? getEmbeddedExecutionRunId() ?? getSessionInputState(turn.conversationId).activeRunId : undefined;
       if (grant) grantLease = this.deps.runtime.grants.reserve(grant.id, args);
@@ -330,20 +463,26 @@ export class EndpointToolProvider implements ExternalToolProvider {
       : resolver.resolve(context.conversationId, context.origin, parsed.namespace, parsed.toolName);
     if (!endpoint || endpoint.endpointId !== parsed.namespace) return undefined;
     const tool = this.deps.runtime.registry.getTool(endpoint.endpointId, parsed.toolName);
+    const actor = currentDeviceExecutionActor(context.conversationId, getEmbeddedExecutionRunId());
+    const isOwner = Boolean(actor?.kind === 'owner' && actor.scopes.includes('gateway.admin'));
     const singleCallGrant = target?.capabilityTool ? undefined
-      : this.deps.runtime.grants?.find(context.conversationId, context.origin, endpoint.endpointId, parsed.toolName);
+      : this.deps.runtime.grants?.find(context.conversationId, context.origin, endpoint.endpointId, parsed.toolName, actor?.principalId);
     const source = context.origin.type === 'endpoint' ? this.deps.runtime.registry.get(context.origin.endpointId) : undefined;
+    const isLocation = LOCATION_TOOL_RE.test(parsed.toolName);
+    const crossDevice = source?.principalId !== endpoint.principalId;
+    const crossDeviceOwnerLocation = Boolean(isOwner && isLocation && crossDevice && !target?.capabilityTool);
+    const mobileLocationPreAuthorized = endpoint.kind === 'mobile' && isLocation && deviceCapabilityAllowed(endpoint, parsed.toolName);
     const gatewayCapability = isManagedDeviceCapability(endpoint, parsed.toolName)
-      && (Boolean(target?.capabilityTool) || source?.principalId !== endpoint.principalId)
+      && (Boolean(target?.capabilityTool) || crossDevice)
       && !(endpoint.kind === 'mobile' && (singleCallGrant || delegated?.grant));
-    if (gatewayCapability && !deviceCapabilityAllowed(endpoint, parsed.toolName)) return undefined;
+    if (gatewayCapability && !deviceCapabilityAllowed(endpoint, parsed.toolName) && !crossDeviceOwnerLocation) return undefined;
     if (tool?.provider && !this.deps.runtime.providers.isReady(tool.provider)) return undefined;
     const checkpoint = checkpointSnapshot === undefined ? getDeviceInteractionForRun(context.conversationId, getEmbeddedExecutionRunId()) : checkpointSnapshot;
     if (checkpoint && (parsed.toolName !== checkpoint.toolName || endpoint.endpointId !== checkpoint.endpointId
       || !this.deps.runtime.canResumeDeviceInteraction(context.conversationId, checkpoint))) return undefined;
     if (tool && [BROWSER_CONTROL_ENDPOINT_TOOL_NAME, REMOTE_BROWSER_CONTROL_TOOL, COMPUTER_CONTROL_TOOL, REMOTE_COMPUTER_CONTROL_TOOL].includes(tool.descriptor.name)) return undefined;
     const folders = isDeviceFolderTool(parsed.toolName) ? deviceFoldersFor(endpoint,
-      currentDeviceExecutionActor(context.conversationId, getEmbeddedExecutionRunId()), context.origin, this.deps.runtime.registry) : undefined;
+      actor, context.origin, this.deps.runtime.registry) : undefined;
     if (folders && !folders.length) return undefined;
     const deviceRole: 'source' | 'selected' | 'other' = target?.endpointId === endpoint.endpointId && target?.capabilityTool
       ? 'selected'
@@ -352,7 +491,7 @@ export class EndpointToolProvider implements ExternalToolProvider {
         : target?.endpointId === endpoint.endpointId
           ? 'selected'
           : 'other';
-    return tool ? { folders, kind: endpoint.kind, deviceRole, selectedCapability: target?.capabilityTool, gatewayCapability, delegation: delegated?.grant, singleCallGrant, approvedArguments: singleCallGrant?.arguments, connectionId: endpoint.connectionId, endpointId: endpoint.endpointId, principalId: endpoint.principalId, displayName: getEndpointDeviceSettings(endpoint.principalId)?.nickname ?? endpoint.displayName, tool,
+    return tool ? { folders, kind: endpoint.kind, availability: endpoint.availability, deviceRole, selectedCapability: target?.capabilityTool, gatewayCapability, crossDeviceOwnerLocation, mobileLocationPreAuthorized, delegation: delegated?.grant, singleCallGrant, approvedArguments: singleCallGrant?.arguments, connectionId: endpoint.connectionId, endpointId: endpoint.endpointId, principalId: endpoint.principalId, displayName: getEndpointDeviceSettings(endpoint.principalId)?.nickname ?? endpoint.displayName, tool,
       contractRevision: createHash('sha256').update(JSON.stringify([endpoint.principalId, endpoint.connectionId, tool.revision, tool.provider?.digest ?? null, folders?.map(folder => folder.id) ?? null,
         target?.selectedAt ?? null, deviceRole,
         delegated?.grant?.id ?? singleCallGrant?.id ?? null])).digest('hex'),

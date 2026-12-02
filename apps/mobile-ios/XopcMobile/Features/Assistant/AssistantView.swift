@@ -1161,24 +1161,11 @@ struct AssistantView<Dock: View>: View {
     @ViewBuilder
     private var timelineActivity: some View {
         if showsStagedProgress {
-            let executionRunID = state.runProgress.runID ?? state.runID
-            let openExecution: (() -> Void)? = if conversation?.isDraft == false, let executionRunID {
-                {
-                    executionPresentation = ExecutionActivityPresentation(
-                        conversationID: conversation?.id,
-                        runID: executionRunID,
-                        items: state.executionActivity
-                    )
-                }
-            } else {
-                nil
-            }
             AssistantStagesView(progress: state.runProgress,
                                 answerStarted: state.messages.contains {
                                     $0.role == "assistant" && $0.turnId == state.runProgress.runID && $0.answerConfirmed && !$0.text.isEmpty
                                 }, paused: state.clarification != nil || state.activePendingSecretRequest != nil,
-                                connected: canSendOnChatConnection,
-                                onOpenExecution: openExecution)
+                                connected: canSendOnChatConnection)
                 .id(state.runProgress.runID ?? "sending")
         } else if isPersonalConversation, state.isRunActive, state.errorMessage == nil,
                   state.clarification == nil, state.activePendingSecretRequest == nil,
@@ -1243,7 +1230,6 @@ struct AssistantView<Dock: View>: View {
                     onReuseUserText: { draft = $0 },
                     maximumWidth: layout.messageWidth,
                     animateStreaming: message.revealAnswer && followingBottom && !sidebarOpen && !userScrollingMessages,
-                    showExecutionSummary: !isPersonalConversation,
                     onReading: {
                         followingBottom = false
                         showJumpBottom = false

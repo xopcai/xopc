@@ -20,6 +20,18 @@ export type DeviceInteractionCheckpoint = {
   providerDigest: string;
 };
 
+export type DeviceGrantRequestCheckpoint = {
+  actorPrincipalId: string;
+  targetEndpointId: string;
+  targetPrincipalId: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  /** True when paused waiting for the target device to enter foreground (auto-resumes on foreground). */
+  waitForForeground?: boolean;
+  /** True when one-time owner approval was already granted before waiting for foreground. */
+  preApproved?: boolean;
+};
+
 export type ClarificationCheckpoint = {
   transcriptEntryId?: string;
   objectiveSummary: string;
@@ -44,6 +56,7 @@ export type ClarificationWait = ClarificationPresentation & {
   question: string;
   checkpoint: ClarificationCheckpoint;
   deviceInteraction?: DeviceInteractionCheckpoint;
+  deviceGrantRequest?: DeviceGrantRequestCheckpoint;
   answer?: string;
   response?: ClarificationAnswer;
   decision?: ClarificationDecision;

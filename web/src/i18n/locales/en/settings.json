@@ -10,6 +10,8 @@
     "channels": "Channels",
     "devices": "Devices",
     "gateway": "Gateway",
+    "mcp-server": "External AI (MCP)",
+    "updates": "Software updates",
     "runtimes": "Runtime",
     "tunnel": "Remote access",
     "remote-access": "Remote access",
@@ -131,7 +133,7 @@
       "destructive": "Destructive"
     },
     "devicesTitle": "Enrolled devices",
-    "devicesHint": "Only tools from the endpoint that started a turn are available to that turn.",
+    "devicesHint": "Manage enrolled devices here. Cross-device location requests are handled directly in chat when needed.",
     "noDevices": "No devices are enrolled yet.",
     "lastSeen": "Last seen",
     "never": "Never",

@@ -306,7 +306,9 @@ export function packAppDirectoryToZip(dir: string): PackedAppArchive {
 
   for (const rel of files) {
     const content = readFileSync(join(resolvedDir, rel));
-    zip.addFile(rel, content);
+    const entry = zip.addFile(rel, content);
+    // The ZIP format stores wall-clock components, so use a fixed local timestamp.
+    entry.header.time = new Date(2000, 0, 1);
   }
 
   const buffer = zip.toBuffer();

@@ -27,6 +27,8 @@
     "settingsModels": "Models",
     "settingsSearch": "Web search",
     "settingsGateway": "Gateway",
+    "settingsMcpServer": "External AI (MCP)",
+    "settingsUpdates": "Software updates",
     "settingsRuntimes": "Runtime",
     "settingsDevices": "Devices",
     "settingsTunnel": "Remote access",
@@ -354,7 +356,9 @@
       "imageModelsSubtitle": "Image understanding and generation settings",
       "voiceSubtitle": "Voice settings",
       "searchSubtitle": "Web search settings",
-      "gatewaySubtitle": "Gateway settings",
+      "gatewaySubtitle": "Manage Gateway connection, proxy, and security",
+      "mcpServerSubtitle": "Expose xopc capabilities to external AI products over MCP",
+      "updatesSubtitle": "Check for updates and configure update channels",
       "agentDefaultsSubtitle": "Manage shared models, tools, and skills"
     },
     "quickSettings": {

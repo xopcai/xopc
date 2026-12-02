@@ -82,10 +82,10 @@ export function RemoteAccessGuideTab({ onOpenTab }: { onOpenTab: (tab: RemoteAcc
       <RemoteAccessStatusStrip onOpenTab={onOpenTab} />
 
       {conflicts.length > 0 ? (
-        <div className="rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-fg-muted">
-          <p className="font-medium text-fg">{g.conflictsTitle}</p>
-          <p className="mt-1">{g.conflictsHint}</p>
-          <ul className="mt-2 list-inside list-disc text-xs">
+        <div className="rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning-fg" role="alert">
+          <p className="font-medium">{g.conflictsTitle}</p>
+          <p className="mt-1 opacity-90">{g.conflictsHint}</p>
+          <ul className="mt-2 list-inside list-disc text-xs opacity-90">
             {conflicts.map((c) => (
               <li key={c.code}>{c.message}</li>
             ))}
@@ -133,12 +133,9 @@ export function RemoteAccessGuideTab({ onOpenTab }: { onOpenTab: (tab: RemoteAcc
         </div>
       </div>
 
-      <p className="text-xs leading-relaxed text-fg-subtle">{g.oneAtATimeHint}</p>
-
-      <div className="max-w-3xl rounded-xl bg-surface-hover/20 px-4 py-4">
-        <h3 className="text-sm font-semibold text-fg">{ra.advanced.proxyTitle}</h3>
-        <p className="mt-1 text-sm text-fg-muted">{ra.advanced.proxyBody}</p>
-        <RemoteAccessDocsLink language={language} label={ra.advanced.proxyDocs} section="advanced" className="mt-2" />
+      <div className="flex flex-wrap items-center justify-between gap-2 max-w-3xl text-xs text-fg-subtle">
+        <p className="leading-relaxed">{g.oneAtATimeHint}</p>
+        <RemoteAccessDocsLink language={language} label={ra.advanced.proxyDocs} section="advanced" />
       </div>
     </div>
   );
