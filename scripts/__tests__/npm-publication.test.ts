@@ -33,9 +33,13 @@ describe('public npm publication verification', () => {
     let now = 0;
     const wait = vi.fn(async (ms: number) => { now += ms; });
     const log = vi.fn();
-    const check = vi.fn().mockRejectedValueOnce(new Error('HTTP 404')).mockResolvedValue({ version: options.version });
+    const check = vi.fn(async () => {
+      if (now < 16 * 60_000) throw new Error('HTTP 404');
+      return { version: options.version };
+    });
     expect(await waitForNpmPublication(options, { check, wait, now: () => now, log })).toEqual({ version: options.version });
     expect(wait).toHaveBeenCalledWith(30_000);
+    expect(now).toBe(16 * 60_000);
     const unavailable = vi.fn().mockRejectedValue(new Error('still unavailable'));
     await expect(waitForNpmPublication({ ...options, timeoutMs: 1 }, { check: unavailable, wait, now: () => now, log })).rejects.toThrow('still unavailable');
     expect(unavailable).toHaveBeenCalledTimes(2);
