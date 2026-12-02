@@ -181,7 +181,7 @@ struct SpaceQuickSettingsSheet: View {
                                                 .foregroundStyle(rel.isActive ? mobileTheme.success : mobileTheme.secondary)
                                         }
                                         Spacer()
-                                        if !rel.isActive && rel.healthStatus == "healthy" {
+                                        if !rel.isActive, rel.healthStatus == "healthy" {
                                             Button("切回此版") {
                                                 Task { await rollback(to: rel.id) }
                                             }
@@ -232,8 +232,10 @@ struct SpaceQuickSettingsSheet: View {
         }
         .task { await loadDetail() }
     }
+}
 
-    private func actionRow(icon: String, title: String, value: String?, action: @escaping () -> Void) -> some View {
+private extension SpaceQuickSettingsSheet {
+    func actionRow(icon: String, title: String, value: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
@@ -260,7 +262,7 @@ struct SpaceQuickSettingsSheet: View {
         .buttonStyle(.plain)
     }
 
-    private func loadDetail() async {
+    func loadDetail() async {
         loadingDetail = true
         defer { loadingDetail = false }
         if let detail = try? await GatewayClient(configuration: configuration).fetchSpaceDetailWithReleases(appID: space.id) {
@@ -269,7 +271,7 @@ struct SpaceQuickSettingsSheet: View {
         }
     }
 
-    private func saveAppearance(name: String? = nil, icon: String? = nil, accent: MobileAppAccentPreset? = nil) async {
+    func saveAppearance(name: String? = nil, icon: String? = nil, accent: MobileAppAccentPreset? = nil) async {
         saving = true
         errorMessage = nil
         defer { saving = false }
@@ -285,7 +287,7 @@ struct SpaceQuickSettingsSheet: View {
         }
     }
 
-    private func clearSeedData() async {
+    func clearSeedData() async {
         saving = true
         errorMessage = nil
         defer { saving = false }
@@ -298,7 +300,7 @@ struct SpaceQuickSettingsSheet: View {
         }
     }
 
-    private func rollback(to releaseID: String) async {
+    func rollback(to releaseID: String) async {
         saving = true
         errorMessage = nil
         defer { saving = false }

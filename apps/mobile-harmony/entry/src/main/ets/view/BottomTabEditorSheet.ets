@@ -608,13 +608,6 @@ export struct XopcBottomTabEditorSheet {
             ? this.colors.accentSoft
             : (this.isExternalSlotRejected(tab) ? this.colors.grouped : Color.Transparent)),
       )
-      .border({
-        width: (this.dragKind === 'bar-tab' && this.dragBarTab === tab) || this.isExternalSlotHighlighted(tab) || this.selectedTab === tab ? 1.5 : 0,
-        color: this.dragKind === 'bar-tab' && this.dragBarTab === tab && this.hoverRemoveZone
-          ? this.colors.danger
-          : this.colors.accent,
-        style: this.dragKind === 'bar-tab' && this.dragBarTab === tab ? BorderStyle.Dashed : BorderStyle.Solid,
-      })
       .opacity(
         this.dragKind === 'bar-tab' && this.dragBarTab === tab
           ? (this.hoverRemoveZone ? 0.35 : 0.55)
@@ -715,12 +708,7 @@ export struct XopcBottomTabEditorSheet {
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .borderRadius(24)
-    .backgroundColor(this.hoverPillIndex >= 1 ? this.colors.accentSoft : Color.Transparent)
-    .border({
-      width: 1.5,
-      color: this.colors.accent,
-      style: BorderStyle.Dashed,
-    })
+    .backgroundColor(this.hoverPillIndex >= 1 ? this.colors.accentSoft : this.colors.grouped)
     .translate({ x: this.slotShiftX(this.resolvedTabs().length), y: 0 })
     .animation({ duration: 150, curve: Curve.EaseOut })
   }
@@ -756,11 +744,6 @@ export struct XopcBottomTabEditorSheet {
     .padding({ left: 10, right: 14, top: 8, bottom: 8 })
     .borderRadius(22)
     .backgroundColor(this.hoverRemoveZone ? this.colors.dangerSoft : this.colors.panel)
-    .border({
-      width: 1.5,
-      color: this.hoverRemoveZone ? this.colors.danger : this.colors.accent,
-    })
-    .shadow({ radius: 18, color: '#26000000', offsetX: 0, offsetY: 6 })
     .position({
       x: Math.max(12, this.dragGlobalX - this.rootGlobalX - 60),
       y: Math.max(48, this.dragGlobalY - this.rootGlobalY - 54),
@@ -871,10 +854,6 @@ export struct XopcBottomTabEditorSheet {
           .padding(6)
           .borderRadius(30)
           .backgroundColor(this.colors.panel)
-          .border({
-            width: this.dragKind.length > 0 && this.hoverPillIndex >= 1 ? 1.5 : 0.5,
-            color: this.dragKind.length > 0 && this.hoverPillIndex >= 1 ? this.colors.accent : this.colors.border,
-          })
           .onAreaChange((_old: Area, next: Area): void => {
             this.pillBox = this.toRectBox(next);
           })
@@ -913,11 +892,6 @@ export struct XopcBottomTabEditorSheet {
                 ? this.colors.danger
                 : (this.canRemoveDraggedBarTab() ? this.colors.dangerSoft : this.colors.grouped),
             )
-            .border({
-              width: 1,
-              color: this.canRemoveDraggedBarTab() ? this.colors.danger : this.colors.border,
-              style: BorderStyle.Dashed,
-            })
           }
 
           Row({ space: 8 }) {
