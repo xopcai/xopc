@@ -1,133 +1,423 @@
-import { ChevronRight, MessageSquarePlus, Search } from 'lucide-react';
-import { useId, useState } from 'react';
+import { ChevronRight, MessageSquarePlus, Plus, Settings2 } from 'lucide-react';
+import { useId } from 'react';
 
+import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { Button } from '@/components/ui/button';
-import { AgentStatusBadges } from '@/features/settings/agents/agent-status-badges';
+import { PageTabs, type PageTabItem } from '@/components/ui/page-tabs';
 import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-display';
 import {
   agentListDisplayDescription,
   agentListDisplayName,
   isPersonalAgentId,
 } from '@/features/settings/agents/agent-display-names';
-import type { GatewayAgentRow } from '@/features/settings/types/agent-gateway';
+import { AgentStatusBadges } from '@/features/settings/agents/agent-status-badges';
+import {
+  ExternalRuntimeCatalogSection,
+  ExternalRuntimeStatusDot,
+  externalRuntimeDisplayName,
+  externalRuntimeMatchesQuery,
+  externalRuntimeStatusLabel,
+  formatExternalRuntimeSummary,
+} from '@/features/settings/agents/external-runtime-config';
+import {
+  EXTERNAL_AGENT_KINDS,
+  type ExternalAgentKind,
+  type ExternalRuntimeProbeResult,
+  type GatewayAgentRow,
+} from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
 
 export const agentDirectoryGrid = 'grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3';
+
+export type AgentDirectoryTab = 'all' | 'standard' | 'external';
+
 type DirectoryItem = { agent: GatewayAgentRow; name: string; description: string };
+
+type DirectoryBuckets = {
+  assistants: DirectoryItem[];
+  external: DirectoryItem[];
+  experts: DirectoryItem[];
+  system: DirectoryItem[];
+};
+
+function SectionHeading({
+  id,
+  title,
+  count,
+  action,
+}: {
+  id: string;
+  title: string;
+  count?: number;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <h2 id={id} className="text-sm font-semibold text-fg">{title}</h2>
+        {typeof count === 'number' && count > 0 ? (
+          <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium tabular-nums text-fg-muted">
+            {count}
+          </span>
+        ) : null}
+      </div>
+      {action}
+    </div>
+  );
+}
 
 export function AgentsListGrid({
   agents,
+  externalRuntimes,
+  externalRuntimesLoading = false,
+  refreshingRuntimes = false,
+  activeTab,
+  search,
   tuiDefaultAgentId,
   busy,
+  zh,
   messages,
+  onTabChange,
   onOpen,
   onChat,
+  onAddRuntime,
+  onRefreshRuntimes,
 }: {
   agents: GatewayAgentRow[];
+  externalRuntimes?: ExternalRuntimeProbeResult[];
+  externalRuntimesLoading?: boolean;
+  refreshingRuntimes?: boolean;
+  activeTab: AgentDirectoryTab;
+  search: string;
   tuiDefaultAgentId?: string;
   busy: boolean;
+  zh: boolean;
   messages: AgentsSettingsMessages;
+  onTabChange: (tab: AgentDirectoryTab) => void;
   onOpen: (agentId: string) => void;
   onChat: (agentId: string) => void;
+  onAddRuntime: (kind: ExternalAgentKind) => void;
+  onRefreshRuntimes: () => void;
 }) {
-  const [search, setSearch] = useState('');
   const headingId = useId();
   const query = search.trim().toLowerCase();
-  const sections: Record<'assistants' | 'experts' | 'system', DirectoryItem[]> = { assistants: [], experts: [], system: [] };
+  const runtimeByKind = new Map<ExternalAgentKind, ExternalRuntimeProbeResult>(
+    (externalRuntimes ?? []).map((probe) => [probe.kind, probe]),
+  );
+
+  const allBuckets: DirectoryBuckets = { assistants: [], external: [], experts: [], system: [] };
+  const filteredBuckets: DirectoryBuckets = { assistants: [], external: [], experts: [], system: [] };
+  const configuredExternalKinds = new Set<ExternalAgentKind>();
 
   for (const agent of agents) {
-    const name = agentListDisplayName(agent, messages);
-    const description = agentListDisplayDescription(agent, messages) || agent.override.profile?.instructions?.trim() || '';
-    if (query && ![name, description, agent.id].some((value) => value.toLowerCase().includes(query))) continue;
+    const executionKind = agent.override.execution?.kind;
+    if (executionKind) configuredExternalKinds.add(executionKind);
 
+    const name = agentListDisplayName(agent, messages);
+    const runtimeProbe = executionKind ? runtimeByKind.get(executionKind) : undefined;
+    const rawDescription = agentListDisplayDescription(agent, messages) || agent.override.profile?.instructions?.trim() || '';
+    const description = rawDescription || (executionKind ? formatExternalRuntimeSummary(executionKind, runtimeProbe, zh) : '');
     const item = { agent, name, description };
-    if (agent.id === 'task-router' || agent.override.purpose === 'task_dispatcher') sections.system.push(item);
-    else if (isPersonalAgentId(agent.id)) sections.assistants.unshift(item);
-    else if (agent.id === 'main') sections.assistants.push(item);
-    else sections.experts.push(item);
+
+    const targetKey: keyof DirectoryBuckets =
+      agent.id === 'task-router' || agent.override.purpose === 'task_dispatcher'
+        ? 'system'
+        : isPersonalAgentId(agent.id) || agent.id === 'main'
+          ? 'assistants'
+          : executionKind
+            ? 'external'
+            : 'experts';
+
+    if (targetKey === 'assistants' && isPersonalAgentId(agent.id)) {
+      allBuckets.assistants.unshift(item);
+    } else {
+      allBuckets[targetKey].push(item);
+    }
+
+    const matchesQuery = !query || [name, description, agent.id, executionKind ?? ''].some((value) => value.toLowerCase().includes(query));
+    if (!matchesQuery) continue;
+
+    if (targetKey === 'assistants' && isPersonalAgentId(agent.id)) {
+      filteredBuckets.assistants.unshift(item);
+    } else {
+      filteredBuckets[targetKey].push(item);
+    }
   }
 
-  const cards = (items: DirectoryItem[], canChat = true) => (
-    <ul className={agentDirectoryGrid}>
-      {items.map(({ agent, name, description }) => {
-        const settingsLabel = messages.listConfigureAgent.replace('{{name}}', name);
-        const chatLabel = messages.listChatWithName.replace('{{name}}', name);
-        return (
-          <li key={agent.id} className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3 gap-y-2 rounded-xl bg-surface-panel p-3">
-            <button
-              type="button"
-              className="absolute inset-0 cursor-pointer rounded-[inherit] transition-colors hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent"
-              aria-label={settingsLabel}
-              title={settingsLabel}
-              disabled={busy}
-              onClick={() => onOpen(agent.id)}
+  const connectableRuntimes = EXTERNAL_AGENT_KINDS.filter((kind) => {
+    if (configuredExternalKinds.has(kind)) return false;
+    const probe = runtimeByKind.get(kind);
+    return Boolean(probe?.installed) && externalRuntimeMatchesQuery(kind, probe, query, zh);
+  });
+
+  const externalNeedsAttention = EXTERNAL_AGENT_KINDS.some((kind) => {
+    const probe = runtimeByKind.get(kind);
+    if (!probe) return false;
+    const relevant = configuredExternalKinds.has(kind) || probe.installed;
+    return relevant && (probe.status === 'unauthenticated' || probe.status === 'warning' || probe.status === 'error');
+  });
+
+  const standardTotal = allBuckets.assistants.length + allBuckets.experts.length;
+  const externalTotal = allBuckets.external.length;
+  const allChatableTotal = standardTotal + externalTotal;
+
+  const tabs: readonly PageTabItem<AgentDirectoryTab>[] = [
+    { id: 'all', label: messages.listTabAll, count: allChatableTotal },
+    { id: 'standard', label: messages.listTabStandard, count: standardTotal },
+    {
+      id: 'external',
+      label: messages.listTabExternal,
+      count: externalTotal,
+      suffix: externalNeedsAttention ? (
+        <span className="inline-block size-1.5 rounded-full bg-warning-solid" aria-hidden />
+      ) : undefined,
+    },
+  ];
+
+  const renderAgentCard = ({ agent, name, description }: DirectoryItem, canChat = true) => {
+    const settingsLabel = messages.listConfigureAgent.replace('{{name}}', name);
+    const chatLabel = messages.listChatWithName.replace('{{name}}', name);
+    const executionKind = agent.override.execution?.kind;
+    const runtimeStatus = executionKind ? runtimeByKind.get(executionKind)?.status : undefined;
+
+    return (
+      <li
+        key={agent.id}
+        data-agent-card={agent.id}
+        className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3 gap-y-2 rounded-xl bg-surface-panel p-3"
+      >
+        <button
+          type="button"
+          className="absolute inset-0 cursor-pointer rounded-[inherit] transition-colors hover:bg-surface-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default disabled:hover:bg-transparent"
+          aria-label={settingsLabel}
+          title={settingsLabel}
+          disabled={busy}
+          onClick={() => onOpen(agent.id)}
+        />
+        <AgentAvatarDisplay
+          agentId={agent.id}
+          avatar={agent.avatar}
+          runtimeBadge={executionKind}
+          size={40}
+          className="pointer-events-none relative col-start-1 row-span-2 row-start-1 size-10"
+        />
+        <div className="pointer-events-none relative col-span-2 col-start-2 row-start-1 flex min-w-0 items-start justify-between gap-2">
+          <h3 className="truncate text-sm font-semibold text-fg" title={name}>{name}</h3>
+          <div className="flex max-w-[65%] shrink-0 flex-wrap justify-end gap-1">
+            <AgentStatusBadges
+              agent={agent}
+              tuiDefaultAgentId={tuiDefaultAgentId}
+              runtimeStatus={runtimeStatus}
+              messages={messages}
+              showCustom={false}
+              className="justify-end"
             />
-            <AgentAvatarDisplay
-              agentId={agent.id}
-              avatar={agent.avatar}
-              runtimeBadge={agent.override.execution?.kind}
-              size={40}
-              className="pointer-events-none relative col-start-1 row-span-2 row-start-1 size-10"
-            />
-            <div className="pointer-events-none relative col-span-2 col-start-2 row-start-1 flex min-w-0 items-start justify-between gap-2">
-              <h3 className="truncate text-sm font-semibold text-fg" title={name}>{name}</h3>
-              <div className="flex max-w-[65%] shrink-0 flex-wrap justify-end gap-1">
-                <AgentStatusBadges agent={agent} tuiDefaultAgentId={tuiDefaultAgentId} messages={messages} showCustom={false} className="justify-end" />
-                {!agent.override.enabled ? <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">{messages.listDisabledBadge}</span> : null}
-              </div>
-            </div>
-            {description ? <p className="pointer-events-none relative col-start-2 row-start-2 line-clamp-2 min-w-0 break-words text-xs leading-[1.35rem] text-fg-muted">{description}</p> : null}
-            {canChat && agent.override.enabled ? (
-              <Button variant="ghost" className="relative col-start-3 row-start-2 min-h-11 min-w-11 gap-1.5 rounded-lg px-2" aria-label={chatLabel} title={chatLabel} disabled={busy} onClick={() => onChat(agent.id)}>
-                <MessageSquarePlus className="size-4" aria-hidden />
-                <span className="hidden @min-[49rem]/agent-directory:inline">{messages.listChatAction}</span>
-              </Button>
+            {!agent.override.enabled ? (
+              <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">
+                {messages.listDisabledBadge}
+              </span>
             ) : null}
-          </li>
-        );
-      })}
+          </div>
+        </div>
+        {description ? (
+          <p className="pointer-events-none relative col-start-2 row-start-2 line-clamp-2 min-w-0 break-words text-xs leading-[1.35rem] text-fg-muted">
+            {description}
+          </p>
+        ) : null}
+        {canChat && agent.override.enabled ? (
+          <Button
+            variant="ghost"
+            className="relative col-start-3 row-start-2 min-h-11 min-w-11 gap-1.5 rounded-lg px-2"
+            aria-label={chatLabel}
+            title={chatLabel}
+            disabled={busy}
+            onClick={() => onChat(agent.id)}
+          >
+            <MessageSquarePlus className="size-4" aria-hidden />
+            <span className="hidden @min-[49rem]/agent-directory:inline">{messages.listChatAction}</span>
+          </Button>
+        ) : null}
+      </li>
+    );
+  };
+
+  const renderConnectableRuntimeCard = (kind: ExternalAgentKind) => {
+    const probe = runtimeByKind.get(kind);
+    const needsSignIn = probe?.status === 'unauthenticated';
+    const title = externalRuntimeDisplayName(kind);
+    const actionLabel = needsSignIn ? messages.listExternalSignInAndConnect : messages.listExternalConnectAction;
+    const hint = probe?.version
+      ? `${probe.version} · ${needsSignIn ? messages.listExternalSignInHint : messages.listExternalDetectedHint}`
+      : (probe?.message || (needsSignIn ? messages.listExternalSignInHint : messages.listExternalDetectedHint));
+
+    return (
+      <li
+        key={`connectable-${kind}`}
+        data-connectable-runtime={kind}
+        className="relative isolate grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-center gap-x-3 gap-y-2 rounded-xl border border-dashed border-edge-strong bg-surface-grouped/75 p-3 transition-colors hover:bg-surface-panel"
+      >
+        <button
+          type="button"
+          className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-default"
+          aria-label={`${actionLabel} ${title}`}
+          disabled={busy}
+          onClick={() => onAddRuntime(kind)}
+        />
+        <div className="pointer-events-none relative col-start-1 row-span-2 row-start-1 flex size-10 items-center justify-center">
+          <ExternalRuntimeAvatar kind={kind} size={40} />
+        </div>
+        <div className="pointer-events-none relative col-span-2 col-start-2 row-start-1 flex min-w-0 items-start justify-between gap-2">
+          <h3 className="truncate text-sm font-semibold text-fg" title={title}>{title}</h3>
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium',
+              needsSignIn ? 'bg-warning-soft text-warning-fg' : 'bg-surface-hover text-fg-muted',
+            )}
+          >
+            <ExternalRuntimeStatusDot status={probe?.status} className="size-1.5" />
+            {externalRuntimeStatusLabel(probe?.status, zh)}
+          </span>
+        </div>
+        <p className="pointer-events-none relative col-start-2 row-start-2 line-clamp-2 min-w-0 break-words text-xs leading-[1.35rem] text-fg-muted" title={hint}>
+          {hint}
+        </p>
+        <Button
+          variant="secondary"
+          className="relative col-start-3 row-start-2 h-9 shrink-0 gap-1 rounded-lg px-2.5 text-xs"
+          disabled={busy}
+          onClick={() => onAddRuntime(kind)}
+        >
+          <Plus className="size-3.5" aria-hidden />
+          <span>{actionLabel}</span>
+        </Button>
+      </li>
+    );
+  };
+
+  const renderCardsList = (items: DirectoryItem[], canChat = true) => (
+    <ul className={agentDirectoryGrid}>
+      {items.map((item) => renderAgentCard(item, canChat))}
     </ul>
   );
 
-  const hasMatches = Object.values(sections).some((items) => items.length > 0);
-  const sectionTitleClass = 'mb-2.5 text-sm font-semibold text-fg';
+  const hasMatchingRuntimeInCatalog = EXTERNAL_AGENT_KINDS.some((kind) =>
+    externalRuntimeMatchesQuery(kind, runtimeByKind.get(kind), query, zh),
+  );
+
+  const showExternalSectionInAll = filteredBuckets.external.length > 0 || connectableRuntimes.length > 0;
+  const hasVisibleContent = activeTab === 'external'
+    ? filteredBuckets.external.length > 0 || hasMatchingRuntimeInCatalog
+    : activeTab === 'standard'
+      ? filteredBuckets.assistants.length > 0 || filteredBuckets.experts.length > 0 || filteredBuckets.system.length > 0
+      : filteredBuckets.assistants.length > 0 || showExternalSectionInAll || filteredBuckets.experts.length > 0 || filteredBuckets.system.length > 0;
 
   return (
     <div className="@container/agent-directory flex min-w-0 flex-col gap-5">
-      {agents.length ? (
-        <label className="relative block w-full max-w-sm">
-          <span className="sr-only">{messages.listSearchPlaceholder}</span>
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-muted" aria-hidden />
-          <input
-            type="search"
-            className="min-h-11 w-full rounded-lg border border-edge bg-surface-panel py-2 pl-9 pr-3 text-sm text-fg outline-none placeholder:text-fg-muted focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/30"
-            value={search}
-            placeholder={messages.listSearchPlaceholder}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <PageTabs
+          items={tabs}
+          activeTab={activeTab}
+          onChange={onTabChange}
+          ariaLabel={messages.listTabsAria}
+          tabIdPrefix="agents-directory-tab"
+        />
+      </div>
+
+      {!hasVisibleContent ? (
+        <p role="status" className="rounded-xl bg-surface-panel p-4 text-sm text-fg-muted">
+          {agents.length > 0 || query ? messages.listEmpty : messages.listNoAgentsYet}
+        </p>
       ) : null}
-      {!hasMatches ? <p role="status" className="rounded-xl bg-surface-panel p-4 text-sm text-fg-muted">{agents.length ? messages.listEmpty : messages.listNoAgentsYet}</p> : null}
-      {sections.assistants.length ? (
+
+      {activeTab !== 'external' && filteredBuckets.assistants.length > 0 ? (
         <section aria-labelledby={`${headingId}-assistants`}>
-          <h2 id={`${headingId}-assistants`} className={sectionTitleClass}>{messages.listAssistantsHeading}</h2>
-          {cards(sections.assistants)}
+          <SectionHeading
+            id={`${headingId}-assistants`}
+            title={messages.listAssistantsHeading}
+            count={filteredBuckets.assistants.length}
+          />
+          {renderCardsList(filteredBuckets.assistants)}
         </section>
       ) : null}
-      {sections.experts.length ? (
+
+      {activeTab === 'all' && showExternalSectionInAll ? (
+        <section aria-labelledby={`${headingId}-external`} data-external-agents-section>
+          <SectionHeading
+            id={`${headingId}-external`}
+            title={messages.listExternalHeading}
+            count={filteredBuckets.external.length}
+            action={(
+              <Button
+                variant="ghost"
+                className="h-8 gap-1.5 px-2 text-xs text-fg-muted"
+                onClick={() => onTabChange('external')}
+              >
+                <Settings2 className="size-3.5" aria-hidden />
+                {messages.listExternalManageAction}
+              </Button>
+            )}
+          />
+          <ul className={agentDirectoryGrid}>
+            {filteredBuckets.external.map((item) => renderAgentCard(item))}
+            {connectableRuntimes.map((kind) => renderConnectableRuntimeCard(kind))}
+          </ul>
+        </section>
+      ) : null}
+
+      {activeTab !== 'external' && filteredBuckets.experts.length > 0 ? (
         <section aria-labelledby={`${headingId}-experts`}>
-          <h2 id={`${headingId}-experts`} className={sectionTitleClass}>{messages.listExpertsHeading}</h2>
-          {cards(sections.experts)}
+          <SectionHeading
+            id={`${headingId}-experts`}
+            title={messages.listExpertsHeading}
+            count={filteredBuckets.experts.length}
+          />
+          {renderCardsList(filteredBuckets.experts)}
         </section>
       ) : null}
-      {sections.system.length ? (
-        <details open={query ? true : undefined} className="group">
-          <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-lg px-2 text-sm font-medium text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
-            {messages.listSystemHeading}
-          </summary>
-          <div className="mt-2">{cards(sections.system, false)}</div>
-        </details>
+
+      {activeTab === 'external' ? (
+        <>
+          {filteredBuckets.external.length > 0 ? (
+            <section aria-labelledby={`${headingId}-external-connected`} data-external-connected-section>
+              <SectionHeading
+                id={`${headingId}-external-connected`}
+                title={messages.listExternalConnectedHeading}
+                count={filteredBuckets.external.length}
+              />
+              {renderCardsList(filteredBuckets.external)}
+            </section>
+          ) : null}
+
+          <ExternalRuntimeCatalogSection
+            runtimes={externalRuntimes}
+            loading={externalRuntimesLoading}
+            refreshing={refreshingRuntimes}
+            agents={agents}
+            zh={zh}
+            messages={messages}
+            query={search}
+            headingId={`${headingId}-runtimes`}
+            onRefresh={onRefreshRuntimes}
+            onAddRuntime={onAddRuntime}
+            onOpenAgent={onOpen}
+          />
+        </>
+      ) : null}
+
+      {activeTab !== 'external' && filteredBuckets.system.length > 0 ? (
+        <div className="border-t border-edge-subtle pt-3">
+          <details open={query ? true : undefined} className="group">
+            <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-lg px-2 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+              <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
+              <span>{messages.listSystemHeading}</span>
+              <span className="rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-subtle">
+                {filteredBuckets.system.length}
+              </span>
+            </summary>
+            <div className="mt-2.5">{renderCardsList(filteredBuckets.system, false)}</div>
+          </details>
+        </div>
       ) : null}
     </div>
   );

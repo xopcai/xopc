@@ -7,7 +7,10 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { CapabilityHeaderActionChange } from '@/features/capabilities/capability-header-actions';
+import {
+  CapabilityHeaderSearch,
+  type CapabilityHeaderActionChange,
+} from '@/features/capabilities/capability-header-actions';
 import { useGatewayConfigSwr } from '@/features/gateway/gateway-config-swr';
 import { newAgentSetupHref } from '@/features/chat/session/composer-handoff-params';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
@@ -20,9 +23,12 @@ import { AgentEditor } from '@/features/settings/agents/agent-editor';
 import { AGENTS_APP_LIST_PATH, agentsAppDetailPath } from '@/features/settings/agents/agents-app-path';
 import { agentListDisplayName } from '@/features/settings/agents/agent-display-names';
 import { AgentsEditorModal } from '@/features/settings/agents/agents-editor-modal';
-import { agentDirectoryGrid, AgentsListGrid } from '@/features/settings/agents/agents-list-grid';
+import {
+  agentDirectoryGrid,
+  AgentsListGrid,
+  type AgentDirectoryTab,
+} from '@/features/settings/agents/agents-list-grid';
 import { CreateAgentDialog, type ManualAgentDraft } from '@/features/settings/agents/create-agent-dialog';
-import { ExternalRuntimeQuickCards } from '@/features/settings/agents/external-runtime-config';
 import { SettingsPageFrame } from '@/features/settings/settings-page-layout';
 import {
   createGatewayAgent,
@@ -48,7 +54,11 @@ function AgentsSkeleton() {
   return (
     <SettingsPageFrame gap="gap-5" padding={capabilityPagePadding} className={capabilityPageWidth}>
       <div className="@container/agent-directory flex flex-col gap-5">
-        <Skeleton className="h-11 w-full max-w-sm rounded-lg" />
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-9 w-20 rounded-lg" />
+          <Skeleton className="h-9 w-28 rounded-lg" />
+          <Skeleton className="h-9 w-24 rounded-lg" />
+        </div>
         {[2, 3].map((count) => (
           <div key={count} className="space-y-2.5">
             <Skeleton className="h-5 w-24" />
@@ -87,6 +97,8 @@ export function AgentsSettingsPanel({
     { revalidateOnFocus: false },
   );
   const [refreshingRuntimes, setRefreshingRuntimes] = useState(false);
+  const [activeTab, setActiveTab] = useState<AgentDirectoryTab>('all');
+  const [search, setSearch] = useState('');
   const { data: gatewayConfigData } = useGatewayConfigSwr(Boolean(token));
   const config = gatewayConfigData?.payload?.config as { tui?: { defaultAgent?: string } } | undefined;
   const tuiDefaultAgentId = config?.tui?.defaultAgent?.trim();
@@ -167,6 +179,14 @@ export function AgentsSettingsPanel({
   }, []);
 
   const headerContribution = useMemo(() => ({
+    search: (
+      <CapabilityHeaderSearch
+        value={search}
+        onChange={setSearch}
+        placeholder={agentsMessages.listSearchPlaceholder}
+      />
+    ),
+    searchLabel: agentsMessages.listSearchPlaceholder,
     overflow: (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
@@ -213,7 +233,7 @@ export function AgentsSettingsPanel({
         <span className="hidden sm:inline">{agentsMessages.listNewAgentCard}</span>
       </Button>
     ),
-  }), [agentsMessages.listNewAgentCard, agentsMessages.manualCreateMenu, externalRuntimes, messageBundle.capabilitiesHub.moreActions, messageBundle.nav.settingsAgentDefaults, navigate, openQuickAddRuntime, startAgentCreation, zh]);
+  }), [agentsMessages.listNewAgentCard, agentsMessages.listSearchPlaceholder, agentsMessages.manualCreateMenu, externalRuntimes, messageBundle.capabilitiesHub.moreActions, messageBundle.nav.settingsAgentDefaults, navigate, openQuickAddRuntime, search, startAgentCreation, zh]);
 
   useLayoutEffect(() => {
     onHeaderActionChange?.(headerContribution);
@@ -296,7 +316,7 @@ export function AgentsSettingsPanel({
     return <SettingsPageFrame className={capabilityPageWidth} padding={capabilityPagePadding}><p className="text-sm text-fg-muted">{zh ? '需要本机服务令牌。' : 'Local service token required.'}</p></SettingsPageFrame>;
   }
   if (error && !data) {
-    return <SettingsPageFrame className={capabilityPageWidth} padding={capabilityPagePadding}><p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-600">{String(error)}</p><Button onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></SettingsPageFrame>;
+    return <SettingsPageFrame className={capabilityPageWidth} padding={capabilityPagePadding}><p className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-fg">{String(error)}</p><Button onClick={() => void mutate()}>{zh ? '重试' : 'Retry'}</Button></SettingsPageFrame>;
   }
   if (isLoading || !data) return <AgentsSkeleton />;
 
@@ -306,26 +326,24 @@ export function AgentsSettingsPanel({
       className={capabilityPageWidth}
       padding={capabilityPagePadding}
     >
-      {(error || actionError) && !selected ? <p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-600">{actionError ?? String(error)}</p> : null}
+      {(error || actionError) && !selected ? <p className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-fg">{actionError ?? String(error)}</p> : null}
 
       <AgentsListGrid
         agents={data.agents}
+        externalRuntimes={externalRuntimes}
+        externalRuntimesLoading={externalRuntimesLoading}
+        refreshingRuntimes={refreshingRuntimes}
+        activeTab={activeTab}
+        search={search}
         tuiDefaultAgentId={tuiDefaultAgentId}
         busy={busy}
+        zh={zh}
         messages={agentsMessages}
+        onTabChange={setActiveTab}
         onOpen={openAgent}
         onChat={startChat}
-      />
-
-      <ExternalRuntimeQuickCards
-        runtimes={externalRuntimes}
-        loading={externalRuntimesLoading}
-        refreshing={refreshingRuntimes}
-        agents={data.agents}
-        zh={zh}
-        onRefresh={() => void refreshExternalRuntimes()}
         onAddRuntime={openQuickAddRuntime}
-        onOpenAgent={openAgent}
+        onRefreshRuntimes={() => void refreshExternalRuntimes()}
       />
 
       {selected ? (
