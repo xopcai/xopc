@@ -12,6 +12,7 @@ import {
 } from '../../storage/sqlite/index.js';
 import { ProjectService } from '../../projects/project-service.js';
 import { ProjectStore } from '../../projects/project-store.js';
+import { ExtensionLoader } from '../../extensions/loader.js';
 import type { Config } from '../../config/schema.js';
 import {
   extractStoreAppZipToStaging,
@@ -292,5 +293,39 @@ describe('store apps packing, extraction, and lifecycle', () => {
     expect(projects.get(app!.projectId)).not.toBeNull();
     await service.recoverPendingReleases();
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('installs a store app when ExtensionLoader runs under packaged Electron bundled extension discovery', async () => {
+    createFixtureAppDir(catalogDir, 'morning-brief', '1.0.0', '晨间简报');
+    const bundledDir = join(root, 'dist', 'electron', 'extensions');
+    mkdirSync(bundledDir, { recursive: true });
+    vi.stubEnv('XOPC_BUNDLED_EXTENSIONS_ROOT', bundledDir);
+    try {
+      const extensionLoader = new ExtensionLoader({
+        extensionsDir: join(root, 'state', 'extensions'),
+        workspaceExtensionsDir: join(root, 'workspace-extensions'),
+        bundledExtensionsDir: bundledDir,
+      });
+      const packagedService = new LocalAppService({
+        workspaceRoot: join(root, 'workspace'),
+        projects,
+        getConfig: () => config,
+        saveConfig,
+        getExtensionLoader: () => extensionLoader,
+        emit: () => {},
+      });
+
+      const installed = await packagedService.installFromStore({ packageName: 'morning-brief', verifiedOnly: true });
+      expect(installed.alreadyInstalled).toBe(false);
+      expect(installed.app.installationState).toBe('installed');
+      expect(extensionLoader.discoverExtensions()).toContainEqual(
+        expect.objectContaining({
+          id: installed.app.extensionId,
+          source: 'global',
+        }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
