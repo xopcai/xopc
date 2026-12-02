@@ -19,14 +19,15 @@ private enum CapabilityLogoLoader {
         return URLSession(configuration: config, delegate: CapabilityLogoRedirectPolicy(), delegateQueue: nil)
     }()
 
-    static func source(_ reference: String?, origin: URL) -> String? {
+    static func source(_ reference: String?, origin: URL?) -> String? {
         guard let reference, !reference.isEmpty else { return nil }
         if reference.utf8.count <= 176_000,
            reference.range(of: #"^data:image/(svg\+xml|png|webp);base64,"#, options: .regularExpression) != nil
         {
             return reference
         }
-        if reference.range(of: #"^/(connector-icons|channel-icons)/[a-z0-9_%.-]+(/[a-z0-9_%.-]+)?$"#,
+        if let origin,
+           reference.range(of: #"^/(connector-icons|channel-icons)/[a-z0-9_%.-]+(/[a-z0-9_%.-]+)?$"#,
                            options: [.regularExpression, .caseInsensitive]) != nil,
             !reference.contains(".."),
            reference.range(of: #"%(2e|2f|5c)"#, options: [.regularExpression, .caseInsensitive]) == nil
@@ -131,5 +132,71 @@ struct CapabilityLogo: View {
             return word[range].uppercased()
         }
         return word.first.map(String.init)
+    }
+}
+
+struct SpaceAppIconView: View {
+    let iconUrl: String?
+    let icon: String?
+    let title: String
+    let seed: String
+    var size: CGFloat = 26
+    var cornerRadius: CGFloat = 7
+
+    @Environment(\.mobileTheme) private var theme
+    @State private var artwork: UIImage?
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 96
+        return cache
+    }()
+
+    var body: some View {
+        let source = CapabilityLogoLoader.source(iconUrl, origin: nil)
+        Group {
+            if let artwork {
+                SwiftUI.Image(uiImage: artwork)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                    .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(theme.border, lineWidth: 0.5))
+            } else {
+                fallbackBadge
+            }
+        }
+        .accessibilityHidden(true)
+        .task(id: source) {
+            artwork = source.flatMap { Self.cache.object(forKey: $0 as NSString) }
+            guard let source, artwork == nil, let image = await CapabilityLogoLoader.image(source), !Task.isCancelled else { return }
+            Self.cache.setObject(image, forKey: source as NSString)
+            artwork = image
+        }
+    }
+
+    private var fallbackBadge: some View {
+        let palette: [(Color, Color)] = [
+            (theme.accentSoft, theme.action),
+            (theme.successSoft, theme.success),
+            (Color.purple.opacity(0.14), Color.purple),
+            (theme.dangerSoft, theme.danger),
+            (theme.warningFill, theme.warningForeground)
+        ]
+        let keySeed = seed.isEmpty ? title : seed
+        let idx = abs(keySeed.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }) % palette.count
+        let trimmedIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(palette[idx].0)
+            .frame(width: size, height: size)
+            .overlay {
+                if !trimmedIcon.isEmpty {
+                    Text(verbatim: trimmedIcon)
+                        .font(.system(size: size * 0.54))
+                } else {
+                    Text(verbatim: String((title.isEmpty ? "A" : title).prefix(1)).uppercased())
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(palette[idx].1)
+                }
+            }
     }
 }

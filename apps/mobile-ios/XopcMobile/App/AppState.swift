@@ -330,7 +330,7 @@ extension AppState {
             spacesLayout = nextLayout
         }
         saveCachedSpaces()
-        if !visibleBottomTabs.contains(selectedTab) {
+        if case .pinnedSpace = selectedTab, !visibleBottomTabs.contains(selectedTab) {
             selectedTab = .ada
         }
         prefetchPinnedSpaceBundles(using: config)
@@ -372,7 +372,7 @@ extension AppState {
         let config = gatewayConfiguration
         spacesLayout = nextLayout
         saveCachedSpaces()
-        if !visibleBottomTabs.contains(selectedTab) {
+        if case .pinnedSpace = selectedTab, !visibleBottomTabs.contains(selectedTab) {
             selectedTab = .ada
         }
         do {
@@ -382,7 +382,7 @@ extension AppState {
             guard config == gatewayConfiguration else { return }
             spacesLayout = synced
             saveCachedSpaces()
-            if !visibleBottomTabs.contains(selectedTab) {
+            if case .pinnedSpace = selectedTab, !visibleBottomTabs.contains(selectedTab) {
                 selectedTab = .ada
             }
         } catch {
