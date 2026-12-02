@@ -1,8 +1,8 @@
 {
   "id": "slack",
   "name": "Slack",
-  "description": "Slack bot messaging over Socket Mode",
-  "version": "0.1.0",
+  "description": "Full-featured Slack workspace bot, streaming, search, and collaboration channel",
+  "version": "0.2.0",
   "kind": "channel",
   "main": "src/index.js",
   "channels": [
@@ -19,7 +19,7 @@
   "channelContributions": {
     "slack": {
       "label": "Slack",
-      "description": "Slack bot messaging over Socket Mode",
+      "description": "Full-featured Slack channel over Socket Mode or HTTP Request URLs",
       "order": 60,
       "configPath": "channels.slack",
       "docsPath": "/channels/slack",
@@ -30,42 +30,39 @@
       },
       "configSchema": {
         "type": "object",
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "enabled": {
             "type": "boolean",
             "default": false
           },
+          "mode": {
+            "type": "string",
+            "enum": ["socket", "http"],
+            "default": "socket"
+          },
+          "postAs": {
+            "type": "string",
+            "enum": ["bot", "user"],
+            "default": "bot"
+          },
           "dmPolicy": {
             "type": "string",
-            "enum": [
-              "pairing",
-              "allowlist",
-              "open",
-              "disabled"
-            ],
+            "enum": ["pairing", "allowlist", "open", "disabled"],
             "default": "pairing"
           },
           "allowFrom": {
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": { "type": "string" }
           },
           "groupPolicy": {
             "type": "string",
-            "enum": [
-              "allowlist",
-              "open",
-              "disabled"
-            ],
+            "enum": ["allowlist", "open", "disabled"],
             "default": "allowlist"
           },
           "groupAllowFrom": {
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": { "type": "string" }
           },
           "botToken": {
             "type": "string",
@@ -81,33 +78,36 @@
             "pattern": "^(?:xoxe\\.)?xapp-\\S+$",
             "x-hidden": true
           },
+          "signingSecret": {
+            "type": "string",
+            "title": "Signing Secret (HTTP mode)",
+            "format": "password",
+            "x-hidden": true
+          },
+          "userToken": {
+            "type": "string",
+            "title": "User Token (xoxp-, optional)",
+            "format": "password",
+            "pattern": "^(?:xoxe\\.)?xoxp-\\S+$",
+            "x-hidden": true
+          },
+          "webhookPath": {
+            "type": "string",
+            "default": "/slack/events"
+          },
           "credentialIdentity": {
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]+:[A-Z][A-Z0-9]+$",
             "x-hidden": true
           }
-        },
-        "if": {
-          "properties": { "enabled": { "const": false } },
-          "required": ["enabled"]
-        },
-        "else": {
-          "required": [
-            "botToken",
-            "appToken"
-          ]
         }
       },
       "uiHints": {
-        "botToken": {
-          "sensitive": true
-        },
-        "appToken": {
-          "sensitive": true
-        },
-        "groupAllowFrom": {
-          "label": "Allowed channel senders"
-        }
+        "botToken": { "sensitive": true },
+        "appToken": { "sensitive": true },
+        "signingSecret": { "sensitive": true },
+        "userToken": { "sensitive": true },
+        "groupAllowFrom": { "label": "Allowed channel senders" }
       },
       "actions": {
         "setup.manual": {
@@ -117,7 +117,7 @@
       },
       "i18n": {
         "zh": {
-          "description": "通过 Socket Mode 连接 Slack 工作区",
+          "description": "全功能 Slack 渠道（支持 Socket Mode / HTTP、流式卡片、附件语音、审批与消息检索）",
           "actions": {
             "setup.manual": {
               "label": "配置 Slack"
