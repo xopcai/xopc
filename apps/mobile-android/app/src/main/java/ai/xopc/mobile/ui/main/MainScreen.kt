@@ -3388,8 +3388,17 @@ internal fun MainContent(
           navState.openSidebarTool(MobileRoute.Settings())
         },
         spaces = spaces,
+        pinnedSpaceIds = resolvedSpaceLayout.visibleBottomTabs
+          .filterIsInstance<MobileTab.PinnedSpace>()
+          .map { it.spaceId }
+          .toSet(),
         activeScheduledSpaceIds = resolvedSpaceLayout.activeScheduledSpaceIds,
         relocatedCoreTabs = resolvedSpaceLayout.relocatedCoreTabs,
+        selectedTab = activeTab,
+        conversationsUnread = connection.conversationUnreadTotal,
+        conversationsActive = connection.conversationsActiveRunCount > 0,
+        workbenchAttention = workbenchAttention,
+        notesPendingRecording = notesPendingVoiceCount > 0,
         onOpenRelocatedTab = { relocated ->
           setSidebarOpen(false)
           navState.selectTab(relocated.toMobileTab())

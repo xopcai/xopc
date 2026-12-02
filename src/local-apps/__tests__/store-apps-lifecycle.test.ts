@@ -254,8 +254,12 @@ describe('store apps packing, extraction, and lifecycle', () => {
       expect(installed.app.installationState).toBe('installed');
       expect(installed.app.activeReleaseId).toBeTruthy();
       expect(installed.app.storeVersion).toBe(item.latestVersion);
+      expect(installed.app.iconUrl).toBe(item.iconUrl);
       expect(service.getUiGrant(installed.app.extensionId).granted).toBe(true);
     }
+    const listedIcons = service.list().map((app) => app.iconUrl);
+    expect(listedIcons.every((icon) => icon?.startsWith('data:image/png;base64,'))).toBe(true);
+    expect(new Set(listedIcons).size).toBe(catalog.items.length);
   });
 
   it('reconciles a failed store install before deleting its app record', async () => {

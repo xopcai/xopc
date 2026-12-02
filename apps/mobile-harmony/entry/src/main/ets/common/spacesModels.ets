@@ -42,6 +42,8 @@ export interface XopcSpaceSummary {
   storePackageName?: string;
   storeVersion?: string;
   customized?: boolean;
+  icon?: string;
+  iconUrl?: string;
 }
 
 export interface XopcStoreAppItem {

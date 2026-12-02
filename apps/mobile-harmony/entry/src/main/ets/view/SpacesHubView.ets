@@ -449,6 +449,7 @@ export struct XopcSpacesHubView {
   }
 
   private resolveSpaceIconUrl(space: XopcSpaceSummary): string {
+    if (space.iconUrl && space.iconUrl.length > 0) return space.iconUrl;
     for (const item of this.storeApps) {
       if (!item.iconUrl) continue;
       if (space.storePackageName && item.name === space.storePackageName) return item.iconUrl;
@@ -502,13 +503,22 @@ export struct XopcSpacesHubView {
   }
 
   @Builder
-  private appIconBadge(iconUrl: string, title: string, seed: string, size: number, radius: number) {
+  private appIconBadge(iconUrl: string, title: string, seed: string, size: number, radius: number, emoji: string = '') {
     if (iconUrl.length > 0) {
       Image(iconUrl)
         .width(size)
         .height(size)
         .borderRadius(radius)
         .objectFit(ImageFit.Cover)
+    } else if (emoji.trim().length > 0) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text(emoji.trim())
+          .fontSize(Math.round(size * 0.52))
+      }
+      .width(size)
+      .height(size)
+      .borderRadius(radius)
+      .backgroundColor(this.colors.highlightBg(this.toneForKey(seed)))
     } else {
       Stack({ alignContent: Alignment.Center }) {
         Text((title || 'A').slice(0, 1))
@@ -619,6 +629,7 @@ export struct XopcSpacesHubView {
           space.extensionId || space.id,
           42,
           this.colors.corner(12),
+          space.icon ?? '',
         )
         Blank()
         Button({ type: ButtonType.Circle }) {
