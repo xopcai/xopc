@@ -8,6 +8,7 @@ struct FloatingTabBar: View {
 
     let configuration: GatewayConfiguration
     var tabs: [MobileTab] = MobileTab.coreTabs
+    var spaces: [SpaceSummary] = []
     var spaceLabels: [String: String] = [:]
     let selectedTab: MobileTab
     let personalAgent: PersonalAgentRecord?
@@ -33,6 +34,25 @@ struct FloatingTabBar: View {
         return trimmed.isEmpty ? "Ada" : trimmed
     }
 
+    private var floatingBackdrop: some View {
+        VStack(spacing: 0) {
+            LinearGradient(
+                stops: [
+                    .init(color: mobileTheme.canvas.opacity(0), location: 0),
+                    .init(color: mobileTheme.canvas.opacity(0.24), location: 0.35),
+                    .init(color: mobileTheme.canvas.opacity(0.76), location: 0.72),
+                    .init(color: mobileTheme.canvas, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 27)
+            mobileTheme.canvas
+                .frame(height: 25 + bottomPadding)
+        }
+        .ignoresSafeArea(edges: .bottom)
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             ForEach(tabs, id: \.self) { tab in
@@ -46,6 +66,11 @@ struct FloatingTabBar: View {
         .padding(.top, 2)
         .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            floatingBackdrop
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: selectedTab)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: personalUnread)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
@@ -75,12 +100,14 @@ struct FloatingTabBar: View {
             Text(verbatim: title)
                 .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 80)
         }
         .foregroundStyle(foreground)
-        .padding(.horizontal, 3)
+        .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 44)
         .background { tabBackground(isSelected: isSelected, activeFill: activeFill) }
         .contentShape(Capsule())
         .onTapGesture { onSelect(tab) }
@@ -141,17 +168,17 @@ struct FloatingTabBar: View {
                 .font(.subheadline.weight(selected ? .semibold : .medium))
                 .accessibilityHidden(true)
         case let .pinnedSpace(spaceID):
-            let badge = BottomTabLayoutEditor.badgeColors(for: spaceID, theme: mobileTheme)
-            let name = spaceLabels[spaceID] ?? spaceID
-            RoundedRectangle(cornerRadius: 6)
-                .fill(selected ? mobileTheme.action : badge.fill)
-                .frame(width: 19, height: 19)
-                .overlay(
-                    Text(String((name.isEmpty ? "A" : name).prefix(1)))
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(selected ? mobileTheme.onAction : badge.foreground)
-                )
-                .accessibilityHidden(true)
+            let space = space(for: spaceID)
+            let name = label(for: .pinnedSpace(spaceID))
+            SpaceAppIconView(
+                iconUrl: space?.iconUrl,
+                icon: space?.icon,
+                title: name,
+                seed: spaceID,
+                size: 20,
+                cornerRadius: 6
+            )
+            .accessibilityHidden(true)
         }
     }
 
@@ -202,6 +229,10 @@ struct FloatingTabBar: View {
             .accessibilityHidden(true)
     }
 
+    private func space(for spaceID: String) -> SpaceSummary? {
+        spaces.first { $0.extensionId == spaceID || $0.id == spaceID }
+    }
+
     private func label(for tab: MobileTab) -> String {
         switch tab {
         case .ada:
@@ -215,7 +246,7 @@ struct FloatingTabBar: View {
         case .library:
             isZh ? "资料库" : "Library"
         case let .pinnedSpace(spaceID):
-            spaceLabels[spaceID] ?? spaceID
+            BottomTabLayoutEditor.tabDisplayLabel(space(for: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }
     }
 

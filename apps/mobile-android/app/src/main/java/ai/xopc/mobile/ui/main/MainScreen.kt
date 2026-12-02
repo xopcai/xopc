@@ -38,6 +38,7 @@ import ai.xopc.mobile.gateway.CapabilityPage
 import ai.xopc.mobile.gateway.ConversationSummary
 import ai.xopc.mobile.gateway.ConversationTaskChild
 import ai.xopc.mobile.gateway.ConversationTaskGroup
+import ai.xopc.mobile.gateway.ConversationUnreadItem
 import ai.xopc.mobile.gateway.ConversationMedia
 import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.GeneratedMediaAccess
@@ -2203,6 +2204,7 @@ internal fun MainContent(
       workbenchAttention = workbenchAttention,
       notesPendingRecording = notesPendingVoiceCount > 0,
       tabs = resolvedSpaceLayout.visibleBottomTabs,
+      spaces = spaces,
       spaceLabels = spaceLabels,
       onLongPressTab = { tab ->
         closeKeyboard()
@@ -2490,9 +2492,7 @@ internal fun MainContent(
           }
       } else if (showBottomTabBar) {
         Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background),
+          modifier = Modifier.fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           if (showMusicMini && !showOverview) {
@@ -2516,6 +2516,12 @@ internal fun MainContent(
       start = insets.calculateLeftPadding(layoutDirection),
       top = if (isChatRoute) 0.dp else insets.calculateTopPadding(),
       end = insets.calculateRightPadding(layoutDirection)) else insets
+    val tabRootInsets = if (showBottomTabBar) PaddingValues(
+      start = insets.calculateLeftPadding(layoutDirection),
+      top = insets.calculateTopPadding(),
+      end = insets.calculateRightPadding(layoutDirection),
+    ) else rootInsets
+    val tabBottomChromeInset = if (showBottomTabBar) insets.calculateBottomPadding() else 0.dp
     val allowUnpairedRoute = topRoute is MobileRoute.Settings || topRoute is MobileRoute.AboutYou ||
       topRoute is MobileRoute.PersonalGoals || topRoute is MobileRoute.ShareCenter
     if (!isPaired && !allowUnpairedRoute) {
@@ -2707,7 +2713,7 @@ internal fun MainContent(
               )
               MobileTab.Conversations -> ConversationsScreen(
                 connection = connection,
-                insets = rootInsets,
+                insets = tabRootInsets,
                 onSearchChange = onConversationSearchChange,
                 onRefresh = onRefreshConversations,
                 onLoadMore = onLoadMoreConversations,
@@ -2741,14 +2747,14 @@ internal fun MainContent(
                 onLoadProjects = onLoadProgressProjects,
                 onFetchExperts = onFetchConversationExperts,
                 onOpenSidebar = openSidebar,
-                bottomChromeInset = 0.dp,
+                bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Conversations),
                 sidebarGesture = sidebarGesture,
               )
               MobileTab.Workbench -> ProgressScreen(
                 state = connection.progress.takeIf { it.gatewayId == gatewayId }
                   ?: ProgressUiState(gatewayId = gatewayId, loading = true),
-                insets = rootInsets,
+                insets = tabRootInsets,
                 onRefreshHome = onRefreshProgressHome,
                 onRefreshTasks = onRefreshProgressTasks,
                 onLoadMore = onLoadMoreProgressTasks,
@@ -2805,7 +2811,7 @@ internal fun MainContent(
                 onExit = null,
                 onOpenLibrary = { navState.selectTab(MobileTab.Library) },
                 onOpenSidebar = openSidebar,
-                bottomChromeInset = 0.dp,
+                bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Workbench),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
                 sidebarGesture = sidebarGesture,
@@ -2813,7 +2819,7 @@ internal fun MainContent(
               MobileTab.Notes -> NotesScreen(
                 state = connection.notes.takeIf { it.gatewayId == gatewayId }
                   ?: NotesUiState(gatewayId = gatewayId),
-                insets = rootInsets,
+                insets = tabRootInsets,
                 onSearch = onLoadNotes,
                 onLoadMore = onLoadMoreNotes,
                 onOpen = onOpenNote,
@@ -2849,7 +2855,7 @@ internal fun MainContent(
                 voiceNotes = voiceNotes,
                 onExit = null,
                 onOpenSidebar = openSidebar,
-                bottomChromeInset = 0.dp,
+                bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Notes),
                 onNavigateRoute = { nextRoute -> navState.push(nextRoute) },
                 onPendingVoiceCountChange = { notesPendingVoiceCount = it },
@@ -2859,7 +2865,7 @@ internal fun MainContent(
                 val profile = connection.profile
                 if (profile != null && spaceLibraryAccess != null) {
                   SpaceLibraryScreen(
-                    insets = rootInsets,
+                    insets = tabRootInsets,
                     profile = profile,
                     access = spaceLibraryAccess,
                     onExit = {},
@@ -2875,7 +2881,7 @@ internal fun MainContent(
                     },
                     onUse = onUseLibraryFile,
                     onOpenSidebar = openSidebar,
-                    bottomChromeInset = 0.dp,
+                    bottomChromeInset = tabBottomChromeInset,
                     scrollToTopRevision = navState.scrollToTopRevision(target.tab),
                     sidebarGesture = sidebarGesture,
                   )
@@ -2892,7 +2898,7 @@ internal fun MainContent(
                     profile = profile,
                     spacesAccess = spacesAccess,
                     isPinnedTabRoot = true,
-                    bottomChromeInset = FLOATING_TAB_BAR_TOTAL_INSET,
+                    bottomChromeInset = tabBottomChromeInset,
                     onOpenSidebar = openSidebar,
                     onBack = null,
                     onOpenHub = { navState.openSidebarTool(MobileRoute.SpacesHub) },
@@ -3691,6 +3697,8 @@ private fun MainScaffoldLayout(
 ) {
   // Pass independent slots so the layout lambda does not capture every screen callback.
   val scope = rememberCoroutineScope()
+  val swipeExclusions = remember { HorizontalSwipeExclusionRegistry() }
+  CompositionLocalProvider(LocalHorizontalSwipeExclusions provides swipeExclusions) {
   BoxWithConstraints(modifier.fillMaxSize()) {
     val sidebarWidth = (maxWidth * 0.84f).coerceAtMost(350.dp)
     val density = LocalDensity.current
@@ -3708,7 +3716,7 @@ private fun MainScaffoldLayout(
     ) { insets ->
       val sidebarGesture = Modifier.horizontalSwipe(
         sidebarGestureEnabled && !sidebar.open && sidebarWidthPx > 0,
-        leftBackEdge, rightBackEdge, allowLeft = false,
+        leftBackEdge, rightBackEdge, allowLeft = false, respectExclusions = true,
         onDrag = { distance ->
           if (sidebar.dragFraction == null) onCloseKeyboard()
           sidebar.dragFraction = (distance / sidebarWidthPx).coerceIn(0f, 1f)
@@ -3735,6 +3743,7 @@ private fun MainScaffoldLayout(
     }
     overlays(sidebarWidth)
   }
+  }
 }
 
 private fun ConnectionUiState.matchesComposer(gatewayId: String?, conversationId: String?): Boolean =
@@ -3760,7 +3769,8 @@ private fun DraftAttachmentStrip(items: List<ChatAttachment>, scopeKey: String?,
   val previewLabel = stringResource(R.string.assistant_attachment_preview)
   val removeLabel = stringResource(R.string.assistant_attachment_remove)
   if (items.isNotEmpty()) {
-    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+    val attachmentScroll = rememberScrollState()
+    Row(modifier = Modifier.fillMaxWidth().claimSidebarRightSwipe(attachmentScroll.value > 0).horizontalScroll(attachmentScroll)
       .padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically) {
       items.forEach { item ->
@@ -6266,7 +6276,11 @@ private fun ConversationsScreen(
       verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text(menuConversation.title, style = MaterialTheme.typography.titleMedium, maxLines = 2,
         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-      val menuUnread = connection.conversationUnreadById[menuConversation.id]?.unreadCount ?: menuConversation.unreadCount
+      val menuUnread = resolveConversationRowUnreadCount(
+        connection.conversationUnreadById[menuConversation.id],
+        menuConversation.unreadCount,
+        connection.conversationUnreadSummaryLoaded,
+      )
       if (menuUnread > 0) {
         val unreadItem = connection.conversationUnreadById[menuConversation.id]
         TextButton(onClick = {
@@ -6722,8 +6736,16 @@ private fun ConversationsScreen(
                 displayName = rowAgentName,
               )
               val unreadItem = connection.conversationUnreadById[conversation.id]
-              val rowUnreadCount = unreadItem?.unreadCount ?: conversation.unreadCount
-              val rowActiveRun = unreadItem?.hasActiveRun ?: conversation.hasActiveRun
+              val rowUnreadCount = resolveConversationRowUnreadCount(
+                unreadItem,
+                conversation.unreadCount,
+                connection.conversationUnreadSummaryLoaded,
+              )
+              val rowActiveRun = resolveConversationRowActiveRun(
+                unreadItem,
+                conversation.hasActiveRun,
+                connection.conversationUnreadSummaryLoaded,
+              )
               ConversationCard(conversation, showTime = true,
                 groupId = group.id,
                 isFirst = isFirstInGroup,
@@ -6836,6 +6858,18 @@ private fun ConversationsScreen(
     }
   }
 }
+
+internal fun resolveConversationRowUnreadCount(
+  live: ConversationUnreadItem?,
+  fallback: Int,
+  summaryLoaded: Boolean,
+): Int = (live?.unreadCount ?: if (summaryLoaded) 0 else fallback).coerceAtLeast(0)
+
+internal fun resolveConversationRowActiveRun(
+  live: ConversationUnreadItem?,
+  fallback: Boolean,
+  summaryLoaded: Boolean,
+): Boolean = live?.hasActiveRun ?: if (summaryLoaded) false else fallback
 
 @Composable
 private fun ConversationCard(conversation: ConversationSummary, showTime: Boolean = false,

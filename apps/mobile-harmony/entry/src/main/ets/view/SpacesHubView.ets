@@ -1138,6 +1138,7 @@ export struct XopcSpacesHubView {
           XopcSpaceDragDropDock({
             draggedSpace: this.draggedSpace,
             visibleTabs: this.visibleDockTabs(),
+            spaces: this.spaces,
             spaceLabels: this.spaceLabelsMap(),
             spacesLayout: this.spacesLayout,
             installedExtensionIds: installedSpaceExtensionIds(this.spaces),

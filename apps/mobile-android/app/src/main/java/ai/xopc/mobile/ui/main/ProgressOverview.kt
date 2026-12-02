@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.DateFormat
@@ -36,7 +37,8 @@ import java.util.Date
 internal fun ProgressOverview(state: ProgressUiState, onRefresh: () -> Unit,
   onOpenChat: (String) -> Unit, onOpenAutomations: () -> Unit, onOpenAutomation: (String) -> Unit,
   onOpenTask: (String) -> Unit, onRequestAction: (ProgressHomeAction) -> Unit,
-  onOpenRun: (String) -> Unit, onOpenLibrary: (() -> Unit)? = null) {
+  onOpenRun: (String) -> Unit, onOpenLibrary: (() -> Unit)? = null,
+  bottomContentPadding: Dp = 20.dp) {
   val (scheduled, running) = remember(state.background) {
     state.background.partition { it.kind == "scheduled" }
   }
@@ -60,7 +62,7 @@ internal fun ProgressOverview(state: ProgressUiState, onRefresh: () -> Unit,
     onRefresh = onRefresh, modifier = Modifier.fillMaxSize().testTag("progress-refresh-gesture")) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().testTag("progress-overview-list"),
       verticalArrangement = Arrangement.spacedBy(8.dp),
-      contentPadding = PaddingValues(top = headerTopPadding, bottom = 20.dp)) {
+      contentPadding = PaddingValues(top = headerTopPadding, bottom = bottomContentPadding)) {
       if (state.homeActionError) item(key = "action-error", contentType = "error") {
         XopcInlineBanner(
           message = stringResource(R.string.progress_home_action_error),

@@ -55,6 +55,21 @@ describe('Personal unread messages', () => {
     expect(container?.textContent).toBe('0');
   });
 
+  it('clears Personal unread immediately when another client marks Ada read via realtime event', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    api.fetchJson
+      .mockResolvedValueOnce({ ok: true, payload: snapshot })
+      .mockResolvedValueOnce({ ok: true, payload: { ...snapshot, unreadCount: 0 } });
+    await render();
+    expect(container?.textContent).toBe('3');
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('session-unread-updated', {
+        detail: { domain: 'ada', conversationId: 'personal-chat', unreadCount: 0, reason: 'marked_read' },
+      }));
+    });
+    expect(container?.textContent).toBe('0');
+  });
+
   it('suppresses Personal notifications only while that conversation is visible', () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const notification = { id: 'reply', title: 'Joyce', body: 'Done', route: '/personal',

@@ -47,6 +47,13 @@ export interface XopcBottomTabEditorRequest {
 
 const SPACE_BADGE_TONES: string[] = ['blue', 'mint', 'purple', 'coral', 'amber'];
 
+export function tabDisplayLabel(raw: string | undefined, fallback: string = 'App'): string {
+  const normalized = (raw ?? '').trim().replace(/\s+/g, ' ');
+  if (normalized.length > 0) return normalized;
+  const fallbackNormalized = fallback.trim().replace(/\s+/g, ' ');
+  return fallbackNormalized.length > 0 ? fallbackNormalized : 'App';
+}
+
 export function toneForSpaceSeed(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
