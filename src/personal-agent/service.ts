@@ -82,7 +82,7 @@ export function createOrResumePersonalAgent(
   ownerId: string,
   requestedModel?: string,
   availableModels: typeof listPersonalModels = listPersonalModels,
-  initial?: { displayName: string; appearance: Exclude<PersonalAppearance, 'custom'>; voicePreference?: { provider: string; model: string; voice: string } },
+  initial?: { displayName: string; appearance: Exclude<PersonalAppearance, 'custom'> },
 ): Promise<PersonalAgentRecord> {
   const current = inFlightProvisioning.get(ownerId);
   if (current) return current;
@@ -99,7 +99,7 @@ async function provisionPersonalAgent(
   ownerId: string,
   requestedModel?: string,
   availableModels: typeof listPersonalModels = listPersonalModels,
-  initial?: { displayName: string; appearance: Exclude<PersonalAppearance, 'custom'>; voicePreference?: { provider: string; model: string; voice: string } },
+  initial?: { displayName: string; appearance: Exclude<PersonalAppearance, 'custom'> },
 ): Promise<PersonalAgentRecord> {
   const existingIdentity = getPersonalAgent(ownerId);
   if (existingIdentity?.state === 'ready') {
@@ -129,7 +129,6 @@ async function provisionPersonalAgent(
         language: 'zh',
         emoji: appearanceEmoji(initial?.appearance ?? 'loopi'),
         avatar: appearanceAvatar(initial?.appearance ?? 'loopi'),
-        ...(initial?.voicePreference ? { voicePreference: initial.voicePreference } : {}),
         instructions: personalInstructions(),
       },
       toolAllowlist: [...PERSONAL_MAIN_TOOL_IDS],
@@ -164,15 +163,13 @@ export async function patchPersonalProfile(
   revision: number,
   displayName: string,
   appearance: PersonalAppearance,
-  voicePreference?: { provider: string; model: string; voice: string } | null,
   voiceCallPreferences?: VoiceCallPreferencesPatch,
   messageReactionsEnabled?: boolean,
 ): Promise<PersonalAgentRecord | null> {
   const previous = getPersonalAgent(ownerId);
-  const updated = await updatePersonalProfileRecord(ownerId, revision, displayName, appearance, voicePreference, voiceCallPreferences, messageReactionsEnabled);
+  const updated = await updatePersonalProfileRecord(ownerId, revision, displayName, appearance, voiceCallPreferences, messageReactionsEnabled);
   if (!updated) return null;
   if (messageReactionsEnabled !== undefined && previous?.displayName === updated.displayName && previous.appearance === updated.appearance
-    && JSON.stringify(previous.voicePreference) === JSON.stringify(updated.voicePreference)
     && JSON.stringify(previous.voiceCallPreferences) === JSON.stringify(updated.voiceCallPreferences)) return updated;
   service.refreshAgentCatalog();
   service.agentService.evictSessionAgent(updated.conversationId);
@@ -184,27 +181,22 @@ export async function updatePersonalProfileRecord(
   revision: number,
   displayName: string,
   appearance: PersonalAppearance,
-  voicePreference?: { provider: string; model: string; voice: string } | null,
   voiceCallPreferences?: VoiceCallPreferencesPatch,
   messageReactionsEnabled?: boolean,
 ): Promise<PersonalAgentRecord | null> {
   const repository = new AgentCatalogRepository();
   const current = repository.get(personalAgentId(ownerId));
   if (!current || current.provisioningState !== 'ready' || current.revision !== revision || getPersonalAgent(ownerId)?.state !== 'ready') return null;
-  const callPreferences = { openingGreetingEnabled: true, ...current.profile?.voiceCallPreferences, ...voiceCallPreferences };
+  const callPreferences = { ...current.profile?.voiceCallPreferences, ...voiceCallPreferences };
   const profile = {
     ...current.profile,
     name: displayName,
     emoji: appearanceEmoji(appearance),
     avatar: appearanceAvatar(appearance),
-    ...(voicePreference !== undefined ? { voicePreference: voicePreference ?? undefined } : {}),
     ...(messageReactionsEnabled !== undefined ? { messageReactionsEnabled } : {}),
     ...(voiceCallPreferences ? { voiceCallPreferences: {
-      openingGreetingEnabled: callPreferences.openingGreetingEnabled,
-      defaultMode: callPreferences.defaultMode,
-      enginePreference: callPreferences.enginePreference,
-      naturalModel: callPreferences.naturalModel ?? undefined,
-      higgsVoice: callPreferences.higgsVoice ?? undefined,
+      ...(callPreferences.naturalModel ? { naturalModel: callPreferences.naturalModel } : {}),
+      ...(callPreferences.higgsVoice ? { higgsVoice: callPreferences.higgsVoice } : {}),
     } } : {}),
     instructions: personalInstructions(),
   };

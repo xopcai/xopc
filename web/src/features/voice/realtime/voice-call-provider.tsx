@@ -145,7 +145,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     const attempt = ++startAttempt.current;
     voice.cancelVoiceInput();
     setTarget(next);
-    void voice.startVoiceConversation(next.conversationId, next.mode, next.naturalBackend).finally(() => { if (attempt === startAttempt.current) starting.current = false; });
+    void voice.startVoiceConversation(next.conversationId, next.naturalBackend).finally(() => { if (attempt === startAttempt.current) starting.current = false; });
   };
   const context: VoiceCallContextValue = {
     active,
@@ -170,9 +170,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         : voice.clarification ? m.callWaiting
           : voice.activities.some((activity) => activity.status === 'running') ? m.callWorking
           : voice.responsePhase === 'speaking' ? m.voiceSpeaking
-          : voice.responsePhase === 'thinking' ? target?.mode === 'assistant'
-            ? language === 'zh' ? '正在组织回应…' : 'Getting back to you…'
-            : m.voiceThinking
+          : voice.responsePhase === 'thinking' ? m.voiceThinking
             : voice.muted ? m.callMicMuted : m.callListening;
   const end = () => {
     startAttempt.current += 1;
@@ -228,9 +226,6 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
             {voice.error ? <details className="text-sm text-fg-muted"><summary className="cursor-pointer">{m.callErrorDetails}</summary><p role="alert" className="mt-2 break-words text-xs">{voice.error}</p></details> : null}
             {!active && voice.failureKind === 'session' ? <div className="space-y-2 text-sm text-fg-muted">
               <p>{m.callSetupHint}</p>{settingsLink}
-              {target?.mode === 'natural' && <Button type="button" variant="ghost" onClick={() => start({ ...target, mode: 'assistant', naturalBackend: undefined })}>
-                {language === 'zh' ? '改用当前智能体' : 'Use current agent'}
-              </Button>}
             </div> : null}
             {connected && captions ? <div className="space-y-3 text-sm leading-relaxed">
               {(voice.partialTranscript || voice.finalTranscript) ? <p><span className="mb-1 block text-xs text-fg-subtle">{m.callYou}</span>{voice.partialTranscript || voice.finalTranscript}</p> : null}

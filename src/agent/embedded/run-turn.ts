@@ -70,7 +70,6 @@ import { getExecutionAuthority } from '../../infra/execution-authority.js';
 import { configurationCapabilityCorrection } from './configuration-capability-correction.js';
 import { createSqliteTranscriptRuntime } from './transcript-runtime.js';
 import { projectContextForModel } from '../memory/context-budget.js';
-import { projectVoiceHistory, voiceHistoryNotice } from '../prompt/voice-history.js';
 import { assessContext, recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
 import {
   resolveCompactionModelSelection,
@@ -592,7 +591,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
 
     const providerStreamFn = session.agent.streamFunction;
     let evidenceProjection: ReturnType<typeof projectWorkEvidence> | undefined;
-    let voiceTurnUserTimestamp: number | undefined;
     const baseTransformContext = session.agent.transformContext;
     const transformWorkEvidence: NonNullable<typeof session.agent.transformContext> = async (messages, signal) => {
       const transformed = await baseTransformContext?.(messages, signal) ?? messages;
@@ -631,18 +629,6 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const loopGuard = detectToolLoops(recentToolCalls);
 
       let effectiveContext: typeof context = { ...context, messages: hygienicMessages };
-      if (params.voiceHistoryTokens) {
-        voiceTurnUserTimestamp ??= effectiveContext.messages.findLast(message => message.role === 'user')?.timestamp;
-        const voiceHistory = projectVoiceHistory(effectiveContext.messages, params.voiceHistoryTokens,
-          voiceTurnUserTimestamp);
-        if (voiceHistory.omittedMessages > 0) {
-          effectiveContext = { ...effectiveContext, messages: [...voiceHistory.messages,
-            { role: 'system' as const, content: '', sections: { 'xopc.voice-history': voiceHistoryNotice }, timestamp: 0 }] };
-          if (firstModelRequestAt === undefined) log.info({ conversationId, runId, phase: 'voice_history_projection',
-            omittedMessages: voiceHistory.omittedMessages, retainedMessages: voiceHistory.messages.length,
-            historyTokens: params.voiceHistoryTokens }, 'Projected recent voice history without changing stored transcript');
-        }
-      }
       const readAuthorization = originalReadAuthorizationNotice(historyContext,
         getActiveTranscriptUserText(conversationId) ?? (typeof userMessage === 'string' ? userMessage : ''));
       if (readAuthorization) effectiveContext = { ...effectiveContext, messages: [...effectiveContext.messages,
@@ -790,8 +776,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
     // Older checkpoints always attempted to capture a revision.
     const restoreBaseline = checkpoint?.type === 'custom' && (recoveryTurn || lastStart > lastSummary)
       && (checkpoint.data as { workspaceSnapshotStarted?: boolean } | undefined)?.workspaceSnapshotStarted !== false;
-    // The persisted personal-main policy filters out workspace mutation tools.
-    const trackWorkspace = executionToolPolicy.surface !== 'personal_main';
+    const trackWorkspace = true;
     const verification = await RunVerification.open(workspaceDir, {
       required: params.verifyChanges === true, toolNames: tools.map(tool => tool.name),
       trackWorkspace,
@@ -864,7 +849,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const currentToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId);
       if (currentToolPolicy.revision !== executionToolPolicy.revision
         || currentToolPolicy.readOnly !== executionToolPolicy.readOnly
-        || currentToolPolicy.surface !== executionToolPolicy.surface
+        || currentToolPolicy.personalConversation !== executionToolPolicy.personalConversation
         || currentToolPolicy.taskExecution !== executionToolPolicy.taskExecution) {
         policyStopped = true;
         policyStopReason = 'Execution identity changed during the run';
@@ -1186,7 +1171,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             } else {
               const text = userMessageToPromptText(userMessage);
               const images = params.images ?? [];
-              const input = params.voiceHistoryTokens && isXopcDatabaseOpen()
+              const input = isXopcDatabaseOpen()
                 ? findSessionInputByRunId(conversationId, runId) : undefined;
               if (isNaturalVoiceDelegation(input)) {
                 await session.sendCustomMessage({ customType: VOICE_AGENT_INSTRUCTION_TYPE, content: text, display: false }, { triggerTurn: true });

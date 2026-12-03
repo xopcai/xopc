@@ -81,15 +81,11 @@ describe('Personal AI header', () => {
     vi.clearAllMocks();
   });
 
-  it.each(['assistant', 'natural'] as const)('starts one automatic Ada call regardless of the legacy mode (%s)', async mode => {
+  it('starts a realtime Ada call without a mode selector', async () => {
     const fetchPersonal = vi.mocked(fetchJson).getMockImplementation()!;
     vi.mocked(fetchJson).mockImplementation(async (url, options) => {
       if (String(url).includes('/api/voice/boson')) return { payload: { credentialSource: 'env', defaultForNatural: true, voice: 'default', legacyModel: null } };
-      const result = await fetchPersonal(url, options) as { payload: Record<string, unknown> };
-      if (String(url).endsWith('/api/personal-agent') && mode === 'natural') {
-        return { ...result, payload: { ...result.payload, voiceCallPreferences: { openingGreetingEnabled: true, defaultMode: 'natural' } } };
-      }
-      return result;
+      return await fetchPersonal(url, options);
     });
     await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}><MemoryRouter><PersonalPage /></MemoryRouter></SWRConfig>));
     act(() => headerRoot.render(usePageHeaderStore.getState().end));
@@ -110,7 +106,7 @@ describe('Personal AI header', () => {
     await act(async () => trigger!.click());
     expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/personal');
     const quick = document.querySelector('[aria-label="Ada quick settings"]');
-    expect(quick?.querySelector('[aria-label="Call engine"]')).not.toBeNull();
+    expect(quick?.querySelector('[aria-label="Call engine"]')).toBeNull();
     expect(quick?.querySelector('[aria-label="Natural voice model"]')).not.toBeNull();
     expect(quick?.querySelector('#personal-name')).not.toBeNull();
     expect(quick?.textContent).not.toContain('API Key');

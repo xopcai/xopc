@@ -11,7 +11,7 @@ import { getLanguage } from '@/lib/storage';
 import { apiUrl } from '@/lib/url';
 import { fetchJson } from '@/lib/fetch';
 import type { ChatMessages } from '@/i18n/messages';
-import type { HiggsVoice, NaturalVoiceBackend, VoiceMode } from '@xopcai/realtime-protocol/voice';
+import type { HiggsVoice, NaturalVoiceBackend } from '@xopcai/realtime-protocol/voice';
 
 import { PcmFrameCapture, PcmStreamEncoder, PcmWavRecorder } from '@xopcai/composer-core/pcm-wav-recorder';
 
@@ -111,7 +111,7 @@ export interface UseRealtimeVoiceReturn {
   endedReason: string | null;
   mode: VoiceSessionMode;
   startVoiceInput: () => Promise<void>;
-  startVoiceConversation: (conversationId: string, mode?: VoiceMode, naturalBackend?: NaturalVoiceBackend) => Promise<void>;
+  startVoiceConversation: (conversationId: string, naturalBackend?: NaturalVoiceBackend) => Promise<void>;
   startHiggsTest: (voice: HiggsVoice) => Promise<void>;
   interruptResponse: () => void;
   toggleMute: () => void;
@@ -152,8 +152,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
   const captureRef = useRef<PcmFrameCapture | null>(null);
   const encoderRef = useRef<PcmStreamEncoder | null>(null);
   const clientRef = useRef<VoiceSessionClient | null>(null);
-  const logicalCallIdRef = useRef<string | undefined>(undefined);
-  const callModeRef = useRef<VoiceMode | undefined>(undefined);
   const naturalBackendRef = useRef<NaturalVoiceBackend>(undefined);
   const playerRef = useRef<PcmPlayer | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -344,7 +342,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     }, 200);
   }, [finishIdle, stopTimer]);
 
-  const beginCapture = useCallback(async (purpose: VoiceSessionMode, callMode?: VoiceMode, conversationKey?: string, naturalBackend?: NaturalVoiceBackend, recovery = false, testHiggsVoice?: HiggsVoice) => {
+  const beginCapture = useCallback(async (purpose: VoiceSessionMode, conversationKey?: string, naturalBackend?: NaturalVoiceBackend, testHiggsVoice?: HiggsVoice) => {
     if (disabled || phaseRef.current !== 'idle') return;
     if (purpose === 'conversation' && !conversationKey && !testHiggsVoice) return;
     if (!acquireMicrophoneLease(ownerRef.current)) {
@@ -362,8 +360,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     const isCurrent = () => attempt === attemptRef.current;
     setMode(purpose);
     setCallConnectionStage(purpose === 'conversation' ? 'preparing' : null);
-    if (!recovery || !logicalCallIdRef.current) logicalCallIdRef.current = crypto.randomUUID();
-    callModeRef.current = callMode;
     naturalBackendRef.current = naturalBackend;
     setResponseText('');
     updatePhase('connecting');
@@ -389,7 +385,7 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       }
       const recorded = route?.mode === 'recorded';
       const callTarget = purpose === 'conversation' ? {
-        mode: callMode, ...(naturalBackend ? { naturalBackend } : {}), ...(testHiggsVoice ? { testHiggsVoice } : {}),
+        ...(naturalBackend ? { naturalBackend } : {}), ...(testHiggsVoice ? { testHiggsVoice } : {}),
         conversationId: conversationKey,
       } : {};
       const timingMetrics = recorded ? [] : await wait(VoiceSessionClient.preflight({ purpose, ...callTarget, signal: controller.signal }), 20_000);
@@ -451,8 +447,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
       dictationRef.current.clear();
       const client = await wait(VoiceSessionClient.connect({
         timingMetrics,
-        logicalCallId: logicalCallIdRef.current,
-        recovery,
         language: getLanguage(),
         purpose,
         signal: controller.signal,
@@ -666,7 +660,6 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
         await wait(playerRef.current!.start(), 10_000);
         if (!isCurrent()) return;
       }
-      client.outputReady();
       encoder = new PcmStreamEncoder(capture.sampleRate, client.session.inputFormat.sampleRate);
       encoderRef.current = encoder;
       for (const samples of pendingSamples) client.sendAudio(encoder.push(samples));
@@ -754,12 +747,12 @@ export function useRealtimeVoice(options: UseRealtimeVoiceOptions): UseRealtimeV
     if (recordedBlobRef.current) { void finishRecordedDictation(); return; }
     reset();
     updatePhase('idle');
-    void beginCapture(mode, callModeRef.current, callConversationIdRef.current, naturalBackendRef.current, true);
+    void beginCapture(mode, callConversationIdRef.current, naturalBackendRef.current);
   }, [beginCapture, finishRecordedDictation, mode, reset, updatePhase]);
 
   const startVoiceInput = useCallback(() => beginCapture('dictation'), [beginCapture]);
-  const startVoiceConversation = useCallback((key: string, callMode?: VoiceMode, naturalBackend?: NaturalVoiceBackend) => beginCapture('conversation', callMode, key, naturalBackend), [beginCapture]);
-  const startHiggsTest = useCallback((voice: HiggsVoice) => beginCapture('conversation', 'natural', undefined, undefined, false, voice), [beginCapture]);
+  const startVoiceConversation = useCallback((key: string, naturalBackend?: NaturalVoiceBackend) => beginCapture('conversation', key, naturalBackend), [beginCapture]);
+  const startHiggsTest = useCallback((voice: HiggsVoice) => beginCapture('conversation', undefined, undefined, voice), [beginCapture]);
   const interruptResponse = useCallback(() => {
     const startedAt = performance.now();
     const responseId = activeResponseIdRef.current;

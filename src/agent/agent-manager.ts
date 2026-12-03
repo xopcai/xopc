@@ -759,12 +759,6 @@ export class AgentManager implements AgentInstanceGateway {
       : rt.systemPromptBuilder.build(contextFiles, buildOptions);
   }
 
-  buildVoiceSystemPrompt(conversationId: string, modelRef: string, thinkingLevel?: string): string | undefined {
-    const instance = this.agents.get(conversationId);
-    return instance ? this.buildSystemPromptForInstance(instance, undefined, undefined,
-      { promptMode: 'voice', modelRef, thinkingLevel }) : undefined;
-  }
-
   /** Structured SKILL.md preview for the gateway console. */
   getSkillMarkdownSource(skillName: string): SkillMarkdownPreviewPayload | null {
     const skill = this.getCurrentWorkspaceRuntime().skillManager.findSkill(skillName);

@@ -153,7 +153,6 @@ export const ChatComposer = memo(function ChatComposer({
   currentAgentId,
   voiceAgentName,
   voiceTaskId,
-  voiceMode,
   prepareVoiceSession,
   prepareContextSession,
   unboundDraftKey,
@@ -223,7 +222,6 @@ export const ChatComposer = memo(function ChatComposer({
   currentAgentId?: string;
   voiceAgentName?: string;
   voiceTaskId?: string;
-  voiceMode?: 'assistant';
   prepareVoiceSession?: () => Promise<string | null>;
   prepareContextSession?: () => Promise<string | null>;
   unboundDraftKey?: string;
@@ -1034,11 +1032,11 @@ export const ChatComposer = memo(function ChatComposer({
           voiceConversationEnabled={Boolean(conversationId || prepareVoiceSession)}
           onStartVoiceConversation={() => {
             if (preparingCallRef.current) return;
-            if (conversationId) { call.open({ conversationId, name: voiceAgentName || currentAgentId || 'xopc', taskId: voiceTaskId, mode: voiceMode }); return; }
+            if (conversationId) { call.open({ conversationId, name: voiceAgentName || currentAgentId || 'xopc', taskId: voiceTaskId }); return; }
             if (!prepareVoiceSession) return;
             preparingCallRef.current = true;
             void prepareVoiceSession().then((key) => {
-              if (key) return call.open({ conversationId: key, name: voiceAgentName || currentAgentId || 'xopc', taskId: voiceTaskId, mode: voiceMode });
+              if (key) return call.open({ conversationId: key, name: voiceAgentName || currentAgentId || 'xopc', taskId: voiceTaskId });
             })
               .catch((error: unknown) => showComposerNotification('error', error instanceof Error ? error.message : m.chat.callFailed))
               .finally(() => { preparingCallRef.current = false; });

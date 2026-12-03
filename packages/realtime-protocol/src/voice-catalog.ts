@@ -31,8 +31,9 @@ export function voiceSupportsMode(voice: { modes?: VoiceModeCapability[] }, mode
   return voice.modes === undefined || voice.modes.includes(mode);
 }
 
+export const voiceSelectionModeSchema = z.enum(['transcription', 'transcription.stream', 'speech', 'conversation']);
 export const voiceSelectionSchema = z.strictObject({
-  mode: voiceModeCapabilitySchema,
+  mode: voiceSelectionModeSchema,
   model: z.string().min(1).max(200),
   voice: z.string().min(1).max(200).optional(),
 });

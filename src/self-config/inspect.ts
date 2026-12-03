@@ -337,7 +337,6 @@ export async function inspectSelfConfig(
                   state: personalRecord.state,
                   revision: personalRecord.revision,
                   messageReactionsEnabled: personalRecord.messageReactionsEnabled ?? null,
-                  hasVoicePreference: Boolean(personalRecord.voicePreference),
                 }
               : null,
           },

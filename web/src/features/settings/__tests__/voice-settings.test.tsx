@@ -23,7 +23,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   useGatewayStore.setState({ conversationId: 'test-session' }); useLocaleStore.setState({ language: 'zh' });
   mocks.patch.mockReset().mockResolvedValue({});
-  mocks.responses.set('/api/config', { payload: { config: { stt: { enabled: true, provider: 'xopc-cloud' }, tts: { enabled: true, provider: 'xopc-cloud', providers: { 'xopc-cloud': { model: 'tts', voice: 'voice-a' } } }, voice: { realtime: { enabled: true, defaultEngine: 'agent' } } } } });
+  mocks.responses.set('/api/config', { payload: { config: { stt: { enabled: true, provider: 'xopc-cloud' }, tts: { enabled: true, provider: 'xopc-cloud', providers: { 'xopc-cloud': { model: 'tts', voice: 'voice-a' } } }, voice: { realtime: { enabled: true } } } } });
   mocks.responses.set('/api/voice/models', { stt: {}, tts: {}, ttsVoices: {} });
   mocks.responses.set('/api/voice/providers', { providers: [{ id:'xopc-cloud', configured:true, fields:[{key:'model',label:'Model',type:'string'}, {key:'voice',label:'Voice',type:'string'}] }] });
   mocks.responses.set('/api/voice/stt-providers', { providers: [{ id:'xopc-cloud', configured:true, fields:[{key:'model',label:'Model',type:'string'}] }] });
@@ -50,11 +50,11 @@ it('keeps readout voice and trigger together without conversation controls', asy
   expect(container.textContent).toContain(v.setup.readout);
   expect(container.querySelector('[data-testid="listening"]')).toBeNull();
 });
-it('keeps call behavior, output, devices and diagnostics in the conversation editor', async () => {
+it('keeps call behavior, devices and diagnostics in the conversation editor', async () => {
   await render('conversation');
   expect(container.querySelector('[data-testid="devices"]')).not.toBeNull();
   expect(container.querySelector('[data-testid="diagnostics"]')).not.toBeNull();
-  expect(container.querySelector('[data-testid="streaming"]')?.getAttribute('data-modes')).toBe('speech.stream');
+  expect(container.querySelector('[data-testid="streaming"]')).toBeNull();
   expect(container.textContent).toContain(v.experience.pace);
 });
 it('saves text processing through the recognition scope', async () => {

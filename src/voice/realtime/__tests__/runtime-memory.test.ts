@@ -31,10 +31,10 @@ describe('native voice memory lifecycle', () => {
   });
   async function start(context: VoiceConversationContext, ready = true) {
     events = [];
-    const config = ConfigSchema.parse({ voice: { realtime: { enabled: true, defaultEngine: 'omni', omni: { provider: 'alibaba', apiKey: 'test', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', instructions: '' } } } });
+    const config = ConfigSchema.parse({ voice: { realtime: { enabled: true, omni: { provider: 'alibaba', apiKey: 'test', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', instructions: '' } } } });
     runtime = new VoiceRealtimeRuntime({ getConfig: () => config, sessionExists: async () => true,
       sessionBusy: () => false, getSessionIdentity: async () => 'stored', getConversationContext: async () => ({ ...context }),
-      recordOmniTranscript: async () => {}, recordInterruption: async () => {},
+      recordOmniTranscript: async () => {},
       agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) } });
     server = createServer(); server.on('upgrade', (request, client, head) => runtime.handleUpgrade(request, client as Socket, head));
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -42,7 +42,7 @@ describe('native voice memory lifecycle', () => {
   }
   async function dial(ready = true) {
     events = [];
-    const session = await runtime.createSession({ purpose: 'conversation', mode: 'natural', conversationId,
+    const session = await runtime.createSession({ purpose: 'conversation', conversationId,
       supportedProtocolVersions: [3], mediaPreferences: ['websocket-pcm'] }, 'owner');
     socket = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}${session.websocketPath}`);
     socket.on('message', (data) => events.push(parseVoiceServerEvent(JSON.parse(data.toString()))));

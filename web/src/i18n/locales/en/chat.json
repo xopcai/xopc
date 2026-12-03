@@ -691,7 +691,6 @@
     "voiceRecordingStop": "Stop recording",
     "voiceInput": "Dictate",
     "voiceConversation": "Voice call",
-    "voiceAssistantMode": "Agent voice",
     "voiceNaturalMode": "Natural chat",
     "voiceCancelTask": "Cancel task",
     "voiceRecordedDictationStatus": "Recording. Choose Finish to transcribe.",

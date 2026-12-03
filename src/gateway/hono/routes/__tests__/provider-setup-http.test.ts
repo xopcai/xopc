@@ -159,7 +159,7 @@ describe('model setup authenticated Gateway HTTP', () => {
     const config = ConfigSchema.parse(service.currentConfig);
     expect(config.tools.media?.audio).toMatchObject({ enabled: true, provider: 'xopc-cloud', models: [{ model: 'stt' }] });
     expect(config.messages?.tts).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
-    expect(config.voice?.realtime).toMatchObject({ enabled: true, stt: { model: 'stt' }, tts: { model: 'tts' }, omni: { model: 'omni' } });
+    expect(config.voice?.realtime).toMatchObject({ enabled: true, stt: { model: 'stt' }, omni: { model: 'omni' } });
     expect(config.computer.enabled).toBe(false);
     expect(config.browser.enabled).toBe(true);
     const models = listGlobalDefaults().defaults.models;

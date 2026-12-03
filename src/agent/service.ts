@@ -726,7 +726,7 @@ export class AgentService {
     this.modelManager.setSessionProfileDefault(conversationId, config.models.chat.primary, config.models.chat.fallbacks);
     await this.sessionHydrator.model(conversationId);
     await withModelUsageOrigin('background', async () => {
-      const { refs, selected } = resolveTurnModelRefs(this.modelManager, conversationId, config, undefined, true);
+      const { refs, selected } = resolveTurnModelRefs(this.modelManager, conversationId, config, true);
       await resolveAvailableTaskModels(refs, selected);
     });
   }

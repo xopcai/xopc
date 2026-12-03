@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import * as personalRepository from '../../../personal-agent/repository.js';
 import { ConfigSchema } from '../../../config/schema.js';
 import { VoiceRealtimeRuntime } from '../runtime.js';
 
 function config() {
   return ConfigSchema.parse({
-    voice: { realtime: { enabled: true } },
+    voice: {
+      realtime: {
+        enabled: true,
+        omni: {
+          provider: 'alibaba',
+          model: 'qwen3.5-omni-flash-realtime',
+          voice: 'Cherry',
+          apiKey: 'native-secret',
+        },
+      },
+    },
     tools: {
       media: {
         audio: {
@@ -14,14 +23,6 @@ function config() {
           provider: 'alibaba',
           providers: { alibaba: { apiKey: 'stt-key' } },
         },
-      },
-    },
-    messages: {
-      tts: {
-        enabled: true,
-        provider: 'alibaba',
-        trigger: 'always',
-        providers: { alibaba: { apiKey: 'tts-key', voice: 'Cherry' } },
       },
     },
   });
@@ -33,49 +34,22 @@ describe('VoiceRealtimeRuntime session creation', () => {
 
   afterEach(() => { runtime?.close(); vi.restoreAllMocks(); });
 
-  function createRuntime(options?: { exists?: boolean; busy?: boolean }) {
+  function createRuntime(options?: { exists?: boolean; busy?: boolean; restore?: boolean }) {
     runtime = new VoiceRealtimeRuntime({
       getConfig: config,
       sessionExists: vi.fn(async () => options?.exists ?? true),
       sessionBusy: vi.fn(() => options?.busy ?? false),
       getSessionIdentity: vi.fn(async () => 'stored-session'),
-      agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) },
-      recordInterruption: vi.fn(async () => undefined),
+      getConversationContext: async () => ({ identity: '', history: [] }),
+      recordOmniTranscript: async () => {},
+      agentBroker: {
+        delegate: vi.fn(),
+        cancel: vi.fn(async () => true),
+        ...(options?.restore ? { restore: () => [] } : {}),
+      },
     });
     return runtime;
   }
-
-  it.each([true, false])('automatically chooses an actionable realtime route or the Agent fallback (tools=%s)', async tools => {
-    const current = config();
-    current.voice!.realtime.omni = { provider: 'alibaba', apiKey: 'native-key', voice: 'Cherry', instructions: '',
-      model: tools ? 'qwen3.5-omni-flash-realtime' : 'qwen3-omni-flash-realtime' };
-    runtime = new VoiceRealtimeRuntime({ getConfig: () => current, sessionExists: async () => true, sessionBusy: () => false,
-      getSessionIdentity: async () => 'stored-session', getConversationContext: async () => ({ identity: '', history: [] }),
-      recordOmniTranscript: async () => {}, recordInterruption: async () => {},
-      agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) } });
-    const result = await runtime.createSession({ purpose: 'conversation', conversationId: 'chat', ...negotiation }, 'owner');
-    expect(result.mode).toBe(tools ? 'natural' : 'assistant');
-    expect(result.route.engine).toBe(tools ? 'omni' : 'agent');
-  });
-
-  it('allows a continuous call to reconnect while its durable Agent task is still running', async () => {
-    const current = config();
-    current.voice!.realtime.omni = { provider: 'alibaba', apiKey: 'native-key', voice: 'Cherry', instructions: '', model: 'qwen3.5-omni-flash-realtime' };
-    runtime = new VoiceRealtimeRuntime({ getConfig: () => current, sessionExists: async () => true, sessionBusy: () => true,
-      getSessionIdentity: async () => 'stored-session', getConversationContext: async () => ({ identity: '', history: [] }),
-      recordOmniTranscript: async () => {}, recordInterruption: async () => {},
-      agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true), restore: () => [] } });
-    const result = await runtime.createSession({ purpose: 'conversation', conversationId: 'chat', ...negotiation }, 'owner');
-    expect(result.mode).toBe('natural');
-  });
-
-  it.each([null, { state: 'ready', userCallName: '小明', voiceCallPreferences: { openingGreetingEnabled: false } }])
-    ('declines opening for ordinary conversations and disabled preferences', async personal => {
-      vi.spyOn(personalRepository, 'getPersonalAgentByConversation').mockReturnValue(personal as never);
-      const result = await createRuntime().createSession({ purpose: 'conversation', mode: 'assistant', conversationId: 'chat',
-        ...negotiation, openingGreeting: { logicalCallId: crypto.randomUUID(), initiation: 'user', supportsOutputReady: true } }, 'owner');
-      expect(result.openingGreeting).toEqual({ accepted: false });
-    });
 
   it('creates a dictation session with only a streaming STT route', async () => {
     const result = await createRuntime().createSession({ purpose: 'dictation', ...negotiation }, 'user-1');
@@ -92,9 +66,9 @@ describe('VoiceRealtimeRuntime session creation', () => {
   });
 
   it('creates an Omni session independently of STT and TTS and keeps secrets out of the ticket response', async () => {
-    const nativeConfig = ConfigSchema.parse({ voice: { realtime: { enabled: true, defaultEngine: 'omni', omni: { provider: 'alibaba', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', apiKey: 'native-secret' } } } });
+    const nativeConfig = ConfigSchema.parse({ voice: { realtime: { enabled: true, omni: { provider: 'alibaba', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', apiKey: 'native-secret' } } } });
     runtime = new VoiceRealtimeRuntime({ getConfig: () => nativeConfig, sessionExists: async () => true, sessionBusy: () => false,
-      getConversationContext: async () => ({ identity: '', history: [] }), getSessionIdentity: async () => 'stored-session', recordOmniTranscript: async () => {}, recordInterruption: async () => {}, agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) } });
+      getConversationContext: async () => ({ identity: '', history: [] }), getSessionIdentity: async () => 'stored-session', recordOmniTranscript: async () => {}, agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) } });
     const request = { purpose: 'conversation' as const, conversationId: 'chat', ...negotiation };
     const result = await runtime.createSession(request, 'user');
     expect(result.route).toEqual({ engine: 'omni', omni: { provider: 'alibaba', model: 'qwen3-omni-flash-realtime', managed: false } });
@@ -103,32 +77,30 @@ describe('VoiceRealtimeRuntime session creation', () => {
     await expect(runtime.createSession(request, 'user')).rejects.toThrow('voice connection');
   });
 
-  it('freezes both Qwen routes for conversation', async () => {
-    const result = await createRuntime().createSession(
-      { purpose: 'conversation', mode: 'assistant', conversationId: 'agent:main:webchat:default:direct:voice', ...negotiation },
-      'user-1',
+  it('allows a continuous call to reconnect while its durable Agent task is still running', async () => {
+    const result = await createRuntime({ busy: true, restore: true }).createSession(
+      { purpose: 'conversation', conversationId: 'chat', ...negotiation },
+      'owner',
     );
-
-    expect(result.route.engine).toBe('agent');
-    if (result.route.engine !== 'agent') throw new Error('Expected agent route');
-    expect(result.route.tts).toEqual({
-      provider: 'alibaba',
-      model: 'qwen3-tts-flash-realtime',
-      managed: false,
-    });
-    expect(result.limits.maxSessionMs).toBe(3_600_000);
+    expect(result.route.engine).toBe('omni');
   });
 
-  it('allows assistant mode to steer an already running chat', async () => {
-    await expect(createRuntime({ busy: true }).createSession(
-      { purpose: 'conversation', mode: 'assistant', conversationId: 'agent:main:webchat:default:direct:voice', ...negotiation },
-      'user-1',
-    )).resolves.toHaveProperty('mode', 'assistant');
+  it('rejects conversation when no realtime omni model is configured', async () => {
+    const noOmni = ConfigSchema.parse({
+      voice: { realtime: { enabled: true } },
+      tools: { media: { audio: { enabled: true, provider: 'alibaba', providers: { alibaba: { apiKey: 'stt-key' } } } } },
+    });
+    runtime = new VoiceRealtimeRuntime({ getConfig: () => noOmni, sessionExists: async () => true, sessionBusy: () => false,
+      getSessionIdentity: async () => 'stored-session', agentBroker: { delegate: vi.fn(), cancel: vi.fn(async () => true) } });
+    await expect(runtime.createSession({ purpose: 'conversation', conversationId: 'chat', ...negotiation }, 'owner')).rejects.toMatchObject({
+      code: 'PROVIDER_UNAVAILABLE',
+      status: 503,
+    });
   });
 
   it('preflights without reserving a chat or issuing a ticket', async () => {
     const service = createRuntime();
-    const request = { purpose: 'conversation' as const, mode: 'assistant' as const, conversationId: 'chat', ...negotiation };
+    const request = { purpose: 'conversation' as const, conversationId: 'chat', ...negotiation };
     await service.preflight(request);
     await service.preflight(request);
     expect(service.hasConversation('chat')).toBe(false);
@@ -138,7 +110,7 @@ describe('VoiceRealtimeRuntime session creation', () => {
   it('reserves one voice conversation per chat', async () => {
     const service = createRuntime();
     const request = {
-      purpose: 'conversation' as const, mode: 'assistant' as const, ...negotiation,
+      purpose: 'conversation' as const, ...negotiation,
       conversationId: 'agent:main:webchat:default:direct:voice',
     };
     await service.createSession(request, 'user-1');
@@ -152,7 +124,7 @@ describe('VoiceRealtimeRuntime session creation', () => {
   it('releases an unused conversation reservation for its authenticated owner', async () => {
     const service = createRuntime();
     const request = {
-      purpose: 'conversation' as const, mode: 'assistant' as const, ...negotiation,
+      purpose: 'conversation' as const, ...negotiation,
       conversationId: 'agent:main:webchat:default:direct:voice',
     };
     const issued = await service.createSession(request, 'user-1');
@@ -168,13 +140,13 @@ describe('VoiceRealtimeRuntime session creation', () => {
   it('releases an unused conversation reservation when its ticket expires', async () => {
     const service = createRuntime();
     const request = {
-      purpose: 'conversation' as const, mode: 'assistant' as const, ...negotiation,
+      purpose: 'conversation' as const, ...negotiation,
       conversationId: 'agent:main:webchat:default:direct:voice',
     };
     await service.createSession(request, 'user-1', 1_000);
 
     await expect(service.createSession(request, 'user-1', 61_001)).resolves.toMatchObject({
-      purpose: 'conversation', route: { engine: 'agent' },
+      purpose: 'conversation', route: { engine: 'omni' },
     });
   });
 });
