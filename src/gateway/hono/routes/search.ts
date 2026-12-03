@@ -8,7 +8,11 @@ import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 export function registerSearchRoutes(authenticated: Hono, { service }: AuthenticatedRouteDeps): void {
-  const searchProducts = createProductSearch(() => service.notesServiceInstance, service.projects);
+  const searchProducts = createProductSearch(
+    () => service.notesServiceInstance,
+    service.projects,
+    () => service.calendarServiceInstance,
+  );
   authenticated.get('/api/search', async (c) => {
     const query = c.req.query('q')?.trim() ?? '';
     if (query.length > 500) return c.json({ ok: false, error: 'q must be at most 500 characters' }, 400);

@@ -1173,6 +1173,35 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'calendar',
+    samplePaths: [
+      '/api/calendar/occurrences',
+      '/api/calendar/agenda',
+      '/api/calendar/sources',
+      '/api/calendar/events',
+      '/api/calendar/events/upsert',
+      '/api/calendar/events/batch-upsert',
+      '/api/calendar/events/cal_1',
+      '/api/calendar/conflicts',
+      '/api/calendar/free-slots',
+    ],
+    match: routeTemplates(
+      '/api/calendar/occurrences',
+      '/api/calendar/agenda',
+      '/api/calendar/sources',
+      '/api/calendar/events',
+      '/api/calendar/events/upsert',
+      '/api/calendar/events/batch-upsert',
+      '/api/calendar/events/:eventId',
+      '/api/calendar/conflicts',
+      '/api/calendar/free-slots',
+    ),
+    load: async () => {
+      const { registerCalendarRoutes } = await import('./calendar.js');
+      return { register: registerCalendarRoutes };
+    },
+  },
+  {
     id: 'screenshot-ai',
     samplePaths: ['/api/screenshot/analyze'],
     match: exactPaths('/api/screenshot/analyze'),

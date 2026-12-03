@@ -59,6 +59,7 @@
         "task": "任务",
         "project": "项目",
         "note": "笔记",
+        "calendar_event": "日程",
         "automation": "自动化",
         "personal_follow_up": "条件跟进",
         "local_app": "应用",
@@ -78,6 +79,9 @@
       "statuses": {
         "active": "进行中",
         "completed": "已完成",
+        "confirmed": "已确认",
+        "tentative": "待定",
+        "cancelled": "已取消",
         "disabled": "已停用",
         "enabled": "已启用",
         "failed": "失败",

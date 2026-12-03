@@ -10,7 +10,7 @@ which preserves omitted profile fields. Existing update keeps replacement semant
 
 \`\`\`json
 {
-  "mode": "agent | project | automation | note | task | task_run | chat_preview | local_app | settings",
+  "mode": "agent | project | automation | note | calendar | task | task_run | chat_preview | local_app | settings",
   "command": "...",
   "args": {},
   "dryRun": false
@@ -30,6 +30,7 @@ complete successfully while the product command returns \`ok: false\`.
 | Task intent and lifecycle | \`xopc_use\` mode \`task\` |
 | Task execution attempt, receipt, events and waits | \`xopc_use\` mode \`task_run\` |
 | Note | \`xopc_use\` mode \`note\` |
+| Calendar event (user schedule) | \`xopc_use\` mode \`calendar\` |
 | Lightweight UI preview | \`xopc_use\` mode \`chat_preview\` |
 | Local app | \`xopc_use\` mode \`local_app\` |
 | Settings jump target | \`xopc_use\` mode \`settings\` |
@@ -82,6 +83,33 @@ also removes it. Use \`dryRun: true\` to validate the exact same input contract 
 Timestamps are Unix epoch milliseconds. Array fields are arrays of strings. Omission
 preserves a patchable field; an empty array intentionally clears it. Prefer explicit
 \`projectId\`, \`taskId\`, \`runId\`, \`noteId\`, and \`localAppId\` fields over \`id\`.
+
+## Calendar
+
+Commands: \`agenda\`, \`list\`, \`search\`, \`get\`, \`create\`, \`upsert\`, \`batch_upsert\`, \`update\`, \`delete\`, \`check_conflicts\`, and \`find_free_slots\`.
+
+Use \`calendar\` for the user's schedule events (do not confuse with \`automation\`, which schedules automated agent runs). When importing events scraped from external pages, prefer \`upsert\` or \`batch_upsert\` with \`source\`, \`sourceUrl\`, and \`externalKey\` so repeated imports update in place instead of creating duplicates. Mutations accept \`expectedRevision\`; recurring events (\`recurrence: { freq: "daily"|"weekdays"|"weekly"|"monthly", interval?, until?, count? }\`) accept \`scope: "occurrence" | "series"\` and \`occurrenceDate: "YYYY-MM-DD"\` on \`update\` / \`delete\`.
+
+\`\`\`json
+{
+  "mode": "calendar",
+  "command": "batch_upsert",
+  "args": {
+    "items": [
+      {
+        "title": "Weekly Product Review",
+        "startAt": "2026-12-04T14:00:00+08:00",
+        "endAt": "2026-12-04T15:00:00+08:00",
+        "timezone": "Asia/Shanghai",
+        "category": "meeting",
+        "source": "feishu",
+        "sourceUrl": "https://example.com/event/123",
+        "externalKey": "feishu-123"
+      }
+    ]
+  }
+}
+\`\`\`
 
 ## Projects
 

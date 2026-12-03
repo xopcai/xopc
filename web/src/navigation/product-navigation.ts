@@ -1,7 +1,7 @@
 export type ProductDomainId = 'work' | 'space' | 'capabilities' | 'apps' | 'me';
 
 export type ProductSectionId =
-  'work-overview' | 'work-tasks' | 'work-projects' | 'work-automations' | 'space-files' | 'space-notes' | 'capabilities-agents' | 'capabilities-skills' | 'capabilities-connectors' | 'capabilities-devices' | 'capabilities-channels' | 'capabilities-extensions' | 'apps-library' | 'me-overview';
+  'work-overview' | 'work-calendar' | 'work-tasks' | 'work-projects' | 'work-automations' | 'space-files' | 'space-notes' | 'capabilities-agents' | 'capabilities-skills' | 'capabilities-connectors' | 'capabilities-devices' | 'capabilities-channels' | 'capabilities-extensions' | 'apps-library' | 'me-overview';
 
 type ProductSectionDefinition = {
   id: ProductSectionId;
@@ -19,6 +19,7 @@ const workSections = [
   { id: 'work-overview', domain: 'work', path: '/' },
   { id: 'work-tasks', domain: 'work', path: '/tasks' },
   { id: 'work-projects', domain: 'work', path: '/projects' },
+  { id: 'work-calendar', domain: 'work', path: '/calendar' },
   { id: 'work-automations', domain: 'work', path: '/automations' },
 ] as const satisfies readonly ProductSectionDefinition[];
 
@@ -84,6 +85,7 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
 
 export function productSectionAtLocation(pathname: string, _search = ''): ProductSectionId | null {
   if (pathname === '/') return 'work-overview';
+  if (isPath(pathname, '/calendar')) return 'work-calendar';
   if (pathname === '/tasks') return 'work-tasks';
   if (isPath(pathname, '/projects')) return 'work-projects';
   if (isPath(pathname, '/automations')) return 'work-automations';
