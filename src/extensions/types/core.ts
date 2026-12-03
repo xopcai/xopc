@@ -227,6 +227,16 @@ export interface ExtensionApi {
   }): void;
 
   /**
+   * Register a public Gateway webhook handler (e.g. `/webhooks/<channel>` or `/slack/events`).
+   * The handler is responsible for cryptographic request verification (HMAC/token).
+   * Automatically unregistered when the extension is unloaded.
+   */
+  registerWebhookRoute?(
+    path: string,
+    handler: import('../../channels/channel-webhook-bridge.js').ChannelWebhookHandler,
+  ): () => void;
+
+  /**
    * Register TUI contributions (footer/header widgets, autocomplete, tool renderers).
    * Callback runs when `xopc tui` starts — not during gateway-only extension load.
    */
