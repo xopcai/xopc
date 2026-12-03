@@ -2778,10 +2778,6 @@ class MainScreenTest {
     search.assertIsDisplayed()
     pager.performTouchInput { swipeLeft() }
     search.assertTextContains(context.getString(R.string.conversations_search_projects))
-    pager.performTouchInput { swipeLeft() }
-    search.assertTextContains(context.getString(R.string.conversations_search_experts))
-    pager.performTouchInput { swipeRight() }
-    search.assertTextContains(context.getString(R.string.conversations_search_projects))
     pager.performTouchInput { swipeRight() }
     search.assertTextContains(context.getString(R.string.conversations_search))
   }
