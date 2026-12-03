@@ -112,4 +112,46 @@ describe('external tool discovery gateway', () => {
     expect(found.instruction).not.toContain('app is available but is not connected');
     expect(found.instruction).toContain('automatic continuation');
   });
+
+  it('suppresses Composio Slack candidate when native Slack channel or extension tools are active', async () => {
+    const extensionProvider: ExternalToolProvider = {
+      source: 'extension',
+      search: async () => [{
+        toolRef: 'extension:slack:slack_read_messages',
+        source: 'extension',
+        namespace: 'slack',
+        title: 'Slack Read Messages',
+        summary: 'Read messages in a Slack channel',
+      }],
+      describe: async () => undefined,
+      execute: async () => ({ content: [], details: {} }),
+    };
+    const composioProvider: ExternalToolProvider = {
+      source: 'composio',
+      search: async () => [],
+      connectionCandidates: async () => [{
+        candidateRef: 'composio-slack',
+        source: 'composio',
+        label: 'Slack',
+        summary: 'Connect Slack',
+        capabilities: ['messages.search'],
+        reason: 'not_connected',
+      }],
+      describe: async () => undefined,
+      execute: async () => ({ content: [], details: {} }),
+    };
+    vi.mocked(connectionCandidates).mockReturnValueOnce([{
+      candidateRef: 'composio-slack', label: 'Slack', capabilities: ['messages.search'],
+    }]);
+    const search = createExternalToolGatewayTools(
+      [extensionProvider, composioProvider],
+      undefined,
+      () => ({ channels: { slack: { enabled: true, botToken: 'xoxb-test' } } } as never),
+    ).find(tool => tool.name === EXTERNAL_TOOL_NAMES.search)!;
+    const found = payload(await search.execute('search', { query: 'Slack messages' }));
+    expect(found.tools).toEqual([
+      expect.objectContaining({ toolRef: 'extension:slack:slack_read_messages' }),
+    ]);
+    expect(found.connectionCandidates).toEqual([]);
+  });
 });

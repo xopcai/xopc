@@ -19,7 +19,7 @@ import { parseTurnContextRefs } from '../../../agent/source-context/types.js';
 import {
   getExternalAgentDriver,
   getExternalConversationAgent,
-  resolveExternalSlashCommandDisposition,
+  resolveExternalSlashCommandDispositionAsync,
 } from '../../../agent/external/index.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { browserPageContextToAgentContext } from '../../../agent/source-context/browser-page.js';
@@ -84,13 +84,15 @@ export async function submitSessionInput(
       error: { code: 'BAD_REQUEST', message: 'A task has one continuous conversation.' },
     }, 400);
   }
-  const hostSlashBlocksAttachments = externalAgent
-    ? resolveExternalSlashCommandDisposition(externalAgent.execution, content).owner === 'host'
-    : Boolean(commandRegistry.parseRegisteredSlashCommand(content));
-  if (
-    hostSlashBlocksAttachments
-    && attachments?.some((attachment) => !isVoiceLikeAttachment(attachment as UserTurnAttachment))
-  ) {
+  const hasNonVoiceAttachments = Boolean(
+    attachments?.some((attachment) => !isVoiceLikeAttachment(attachment as UserTurnAttachment)),
+  );
+  const hostSlashBlocksAttachments = hasNonVoiceAttachments && (
+    externalAgent
+      ? (await resolveExternalSlashCommandDispositionAsync(externalAgent.execution, content)).owner === 'host'
+      : Boolean(commandRegistry.parseRegisteredSlashCommand(content))
+  );
+  if (hostSlashBlocksAttachments) {
     return c.json({
       ok: false,
       error: { code: 'BAD_REQUEST', message: 'Slash commands do not accept file or image attachments.' },

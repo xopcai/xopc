@@ -104,6 +104,9 @@ export class SessionHydrator {
    * override > agent default) and apply it to the live agent instance.
    */
   async thinking(conversationId: string, requestOverride?: string | null): Promise<void> {
+    if (getExternalConversationAgent(conversationId)) {
+      return;
+    }
     const level = await resolveEffectiveThinkingLevel(
       this.opts.sessionConfigStore,
       conversationId,

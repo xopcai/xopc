@@ -120,7 +120,42 @@ type ExternalModelsCacheEntry = {
 
 const _externalModelsCache = new Map<string, ExternalModelsCacheEntry>();
 const _externalModelsInflight = new Map<string, Promise<ExternalAgentRuntimeModelsPayload>>();
+const _externalModelsListeners = new Map<string, Set<() => void>>();
 let _externalModelsCacheGen = 0;
+
+function notifyExternalModelsListeners(agentId?: string): void {
+  if (agentId) {
+    const key = agentId.trim().toLowerCase();
+    const listeners = _externalModelsListeners.get(key);
+    if (listeners) {
+      for (const listener of [...listeners]) listener();
+    }
+    return;
+  }
+  for (const listeners of _externalModelsListeners.values()) {
+    for (const listener of [...listeners]) listener();
+  }
+}
+
+export function subscribeExternalRuntimeModels(
+  agentId: string | null | undefined,
+  listener: () => void,
+): () => void {
+  const key = agentId?.trim().toLowerCase();
+  if (!key) return () => {};
+  let listeners = _externalModelsListeners.get(key);
+  if (!listeners) {
+    listeners = new Set();
+    _externalModelsListeners.set(key, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    const current = _externalModelsListeners.get(key);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) _externalModelsListeners.delete(key);
+  };
+}
 
 function externalModelsStorageKey(agentId: string): string {
   return `${EXTERNAL_MODELS_STORAGE_PREFIX}${agentId}`;
@@ -202,6 +237,7 @@ function storeExternalModelsEntry(
     staleExpiresAt: payload.models.length > 0 ? now + EXTERNAL_MODELS_STALE_TTL_MS : now + MODELS_CACHE_TTL_MS,
   });
   writePersistedExternalModels(agentId, payload);
+  notifyExternalModelsListeners(agentId);
 }
 
 function getOrHydrateExternalModelsEntry(agentId: string): ExternalModelsCacheEntry | undefined {
@@ -252,12 +288,14 @@ export async function invalidateAgentRuntimeModelsCache(agentId?: string): Promi
     _externalModelsCache.delete(agentId);
     _externalModelsInflight.delete(agentId);
     removePersistedExternalModels(agentId);
+    notifyExternalModelsListeners(agentId);
     await mutate(agentRuntimeModelsSwrKey(agentId));
     return;
   }
   _externalModelsCache.clear();
   _externalModelsInflight.clear();
   removePersistedExternalModels();
+  notifyExternalModelsListeners();
   await mutate((key) => Array.isArray(key) && key[0] === 'gateway-agent-runtime-models');
 }
 

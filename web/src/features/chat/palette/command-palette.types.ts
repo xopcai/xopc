@@ -31,6 +31,8 @@ export interface SkillPaletteItem extends PaletteItemBase {
   source?: string;
   /** Canonical and alternate-locale descriptions used only for search. */
   searchTerms?: string[];
+  /** Custom wire text inserted on selection (e.g. external runtime `/${name} ` instead of `/skill:${name} `). */
+  insertText?: string;
   availability: {
     status: SkillAvailabilityStatus;
     reason?: string;

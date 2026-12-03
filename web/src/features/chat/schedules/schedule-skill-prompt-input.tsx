@@ -15,6 +15,11 @@ import {
 import useSWR from 'swr';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import {
+  agentRuntimeModelsSwrKey,
+  fetchAgentRuntimeModelsCached,
+} from '@/features/chat/api/registry-api';
 import {
   applyWireToEditor,
   getWireCaretOffset,
@@ -25,7 +30,7 @@ import {
   updateComposerSkillLabels,
 } from '@/features/chat/composer/composer-editor-wire';
 import type { ComposerCapabilities } from '@/features/chat/composer/composer-capabilities';
-import { replaceRange } from '@/features/chat/composer/palette-item-handlers';
+import { applyExternalLeadingToken, replaceRange } from '@/features/chat/composer/palette-item-handlers';
 import { syncComposerPlaceholderClass } from '@/features/chat/composer/use-composer-editor';
 import {
   getChatSkillsCached,
@@ -34,6 +39,8 @@ import {
 import { skillWireTokenRe } from '@/features/chat/palette/skill-wire-pattern';
 import { detectSlashRange } from '@/features/chat/palette/use-command-palette';
 import { useSkillLabel } from '@/features/chat/palette/use-skill-label';
+import { parseLeadingSlashCommand } from '@/features/chat/session/slash-command-semantics';
+import type { ExternalRuntimeCommand } from '@/features/settings/types/agent-gateway';
 import { cn } from '@/lib/cn';
 import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 
@@ -50,6 +57,8 @@ export interface ScheduleSkillOption {
   aliases: string[];
   searchTerms: string[];
   source?: string;
+  /** Wire prefix used on insertion: `/skill:` for built-in agents, `/` for external agents. */
+  wirePrefix?: '/skill:' | '/';
 }
 
 export function mapAvailableScheduleSkills(
@@ -68,6 +77,32 @@ export function mapAvailableScheduleSkills(
       aliases: presentation.aliases,
       searchTerms: presentation.searchTerms,
       source: skill.source,
+      wirePrefix: '/skill:',
+    });
+  }
+  return options;
+}
+
+export function mapExternalScheduleSkills(
+  commands: readonly ExternalRuntimeCommand[] | undefined,
+  runtimeLabel: string,
+): ScheduleSkillOption[] {
+  if (!commands?.length) return [];
+  const seen = new Set<string>();
+  const options: ScheduleSkillOption[] = [];
+  for (const cmd of commands) {
+    const name = cmd.name.trim().replace(/^\/+/, '');
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    options.push({
+      canonicalName: name,
+      displayName: name,
+      description: cmd.description || `${runtimeLabel} ${cmd.source}`,
+      aliases: [],
+      searchTerms: [cmd.source],
+      source: runtimeLabel,
+      wirePrefix: '/',
     });
   }
   return options;
@@ -95,9 +130,11 @@ export function filterScheduleSkills(
   wireValue: string,
 ): ScheduleSkillOption[] {
   const alreadyPicked = listSkillNamesInWire(wireValue);
+  const leadingSlash = parseLeadingSlashCommand(wireValue);
   const scored: Array<{ option: ScheduleSkillOption; rank: number }> = [];
   for (const option of options) {
     if (alreadyPicked.has(option.canonicalName)) continue;
+    if (option.wirePrefix === '/' && leadingSlash?.name === option.canonicalName.toLowerCase()) continue;
     const rank = rankSkillOption(option, query);
     if (rank !== null) scored.push({ option, rank });
   }
@@ -110,17 +147,31 @@ export function filterScheduleSkills(
 }
 
 /**
- * Insert a `/skill:<name> ` wire token either by replacing an active `/` slash range,
- * or from the explicit `+ Skill` button (prepending when no leading skill exists yet
- * so backend skill expansion always activates cleanly).
+ * Insert a skill wire token (`/skill:<name> ` for built-in agents, or leading `/<name> `
+ * for external runtimes) either by replacing an active `/` slash range or from `+ Skill`.
  */
 export function insertSkillTokenInWire(params: {
   wire: string;
   skillName: string;
   slashRange?: { start: number; end: number } | null;
   caretOffset?: number;
+  wirePrefix?: '/skill:' | '/';
 }): { nextWire: string; nextCaret: number } {
-  const { wire, skillName, slashRange, caretOffset } = params;
+  const { wire, skillName, slashRange, caretOffset, wirePrefix = '/skill:' } = params;
+  if (wirePrefix === '/') {
+    const token = `/${skillName} `;
+    if (slashRange) {
+      const { nextText, caretOffset: nextCaret } = applyExternalLeadingToken(wire, slashRange, token);
+      return { nextWire: nextText, nextCaret };
+    }
+    const trimmedStart = wire.trimStart();
+    const tokenLower = `/${skillName.toLowerCase()}`;
+    if (trimmedStart.toLowerCase() === tokenLower || trimmedStart.toLowerCase().startsWith(`${tokenLower} `)) {
+      return { nextWire: wire, nextCaret: Math.min(caretOffset ?? wire.length, wire.length) };
+    }
+    const nextWire = trimmedStart ? `${token}${trimmedStart}` : token;
+    return { nextWire, nextCaret: token.length };
+  }
   const token = `/skill:${skillName} `;
   if (slashRange) {
     const nextWire = replaceRange(wire, slashRange.start, slashRange.end, token);
@@ -257,15 +308,43 @@ export function ScheduleSkillPromptInput({
   const portalContainer = useResolvedPopoverPortalContainer(anchorEl);
   const resolveSkillLabel = useSkillLabel(agentId, conversationId, true);
 
-  const { data: skillsPayload, isLoading: skillsLoading } = useSWR(
-    ['schedule-skill-picker', agentId?.trim() || 'main', conversationId],
+  const normalizedAgentId = agentId?.trim().toLowerCase() || '';
+  const { data: chatAgents } = useSWR(
+    ['schedule-skill-agents'],
+    () => fetchChatAgents(),
+    { revalidateOnFocus: false, dedupingInterval: 30_000, shouldRetryOnError: false },
+  );
+  const externalAgent = useMemo(
+    () =>
+      normalizedAgentId
+        ? chatAgents?.items.find((item) => item.id === normalizedAgentId && Boolean(item.execution))
+        : undefined,
+    [chatAgents?.items, normalizedAgentId],
+  );
+
+  const { data: skillsPayload, isLoading: builtInSkillsLoading } = useSWR(
+    externalAgent ? null : ['schedule-skill-picker', normalizedAgentId || 'main', conversationId],
     () => getChatSkillsCached(agentId, conversationId),
     { revalidateOnFocus: false, dedupingInterval: 30_000, shouldRetryOnError: false },
   );
 
+  const { data: externalRuntimeData, isLoading: externalSkillsLoading } = useSWR(
+    externalAgent ? agentRuntimeModelsSwrKey(externalAgent.id) : null,
+    ([, id]) => fetchAgentRuntimeModelsCached(id),
+    { revalidateOnFocus: false, dedupingInterval: 30_000, shouldRetryOnError: false },
+  );
+
+  const skillsLoading = externalAgent ? externalSkillsLoading : builtInSkillsLoading;
+
   const availableSkills = useMemo(
-    () => mapAvailableScheduleSkills(skillsPayload?.skills, language),
-    [skillsPayload?.skills, language],
+    () =>
+      externalAgent
+        ? mapExternalScheduleSkills(
+            externalRuntimeData?.commands,
+            externalRuntimeData?.runtimeLabel || externalAgent.name || externalAgent.id,
+          )
+        : mapAvailableScheduleSkills(skillsPayload?.skills, language),
+    [externalAgent, externalRuntimeData?.commands, externalRuntimeData?.runtimeLabel, skillsPayload?.skills, language],
   );
 
   const slashRange = useMemo(
@@ -363,6 +442,7 @@ export function ScheduleSkillPromptInput({
         skillName: option.canonicalName,
         slashRange: pickerOpen ? slashRange : null,
         caretOffset: cursorRef.current,
+        wirePrefix: option.wirePrefix,
       });
       lastEmittedWireRef.current = nextWire;
       valueRef.current = nextWire;

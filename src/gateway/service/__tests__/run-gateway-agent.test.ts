@@ -19,6 +19,7 @@ import {
   openXopcDatabase,
   resetXopcDatabaseSingletonForTest,
 } from '../../../storage/sqlite/index.js';
+import { resetSessionRecord } from '../../../storage/sqlite/session-repository.js';
 import { runGatewayAgent, type RunGatewayAgentDeps } from '../run-gateway-agent.js';
 import { getSqliteDatabase } from '../../../storage/sqlite/transaction.js';
 import { personalAgentId } from '../../../personal-agent/repository.js';
@@ -35,6 +36,12 @@ import { insertSessionInput, claimNextSessionInput, finishSessionInputRun, getSe
 import { requireSessionConnection, getConnectionWait, updateConnectionWait, queueConnectionResolution } from '../../../storage/sqlite/connection-wait-repository.js';
 import { resolveConnectionCandidate } from '../../../connectors/connection-candidates.js';
 import { persistInboundAttachments, type InboundAttachmentInput } from '../../../channels/attachments/inbound-persist.js';
+import {
+  getExternalAgentDriver,
+  invalidateExternalRuntimeProbeCache,
+  probeExternalAgentRuntime,
+} from '../../../agent/external/index.js';
+import { ProjectStore } from '../../../projects/project-store.js';
 
 describe('runGatewayAgent', () => {
   let stateDir: string;
@@ -528,6 +535,107 @@ describe('runGatewayAgent', () => {
     expect(emitted.filter((event) => event.type === 'agent.run.ended')).toEqual([
       { type: 'agent.run.ended', payload: expect.objectContaining({ status: 'cancelled' }) },
     ]);
+  });
+
+  it('routes external agent host /new, /abort, and /new <prompt> without leaking host commands to external runtime', async () => {
+    const catalog = new AgentCatalogRepository();
+    catalog.ensureInitialized();
+    catalog.create(
+      { id: 'agy-cmd', enabled: true, profile: { name: 'Antigravity' }, execution: { kind: 'agy' } },
+      { ready: true },
+    );
+    catalog.markProvisioned('agy-cmd');
+
+    const project = new ProjectStore().create({ name: 'Ext Cmd Project', workspaceRoot: stateDir });
+    const conversationId = '9c3a76ef-a847-4a7a-a18f-2e5bc8d5d2b1';
+    const initialSession = ensureSessionRecord(conversationId, stateDir, { agentId: 'agy-cmd', projectId: project.id });
+
+    const driver = getExternalAgentDriver('agy');
+    const probeSpy = vi.spyOn(driver, 'probe').mockResolvedValue({
+      kind: 'agy',
+      label: 'Antigravity',
+      installed: true,
+      status: 'ready',
+      models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', isDefault: true }],
+      commands: [{ name: 'goal', description: 'Run until finished', source: 'command' }],
+      checkedAt: Date.now(),
+    });
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (ctx) => {
+      ctx.emit({ type: 'text_delta', itemId: 'msg-1', delta: `ACK:${ctx.content}` });
+      ctx.emit({ type: 'text_done', itemId: 'msg-1' });
+      ctx.emit({ type: 'turn_done', status: 'completed' });
+    });
+
+    try {
+      invalidateExternalRuntimeProbeCache('agy');
+      await probeExternalAgentRuntime({ kind: 'agy' });
+
+      const directCalls: string[] = [];
+      const emitted: Array<{ type: string; payload: unknown }> = [];
+      let nextTranscriptId = '';
+      const resetSession = vi.fn(async (key: string) => {
+        const res = resetSessionRecord(key, stateDir);
+        nextTranscriptId = res?.transcriptId ?? '';
+        return res ? { transcriptId: res.transcriptId, previousTranscriptId: res.previousTranscriptId } : null;
+      });
+      const deps = {
+        getConfig: () => ({}),
+        agentService: {
+          resolveUserTimezoneForSession: () => 'UTC',
+          prepareInboundAttachments: async () => undefined,
+          beginInboundTurn: () => {},
+          endInboundTurn: () => {},
+          enqueueProvisionalSessionTitle: () => {},
+          enqueueAutoSessionTitleAfterTurn: () => {},
+          applyExternalSessionTitle: () => {},
+          sessionInspector: { agentConfig: async () => null },
+          resetSession,
+          turnDispatcher: {
+            processDirectStreaming: async function* (content: string) {
+              directCalls.push(content);
+              yield { type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'host ok' }] } };
+            },
+          },
+          getLastAssistantPlainText: () => '',
+          takeTaskReviewStreamHint: () => undefined,
+          outboundCoordinator: { emitSessionTurnComplete: async () => {} },
+        },
+        bus: { publishInbound: async () => {} },
+        runAbortControllers: new Map(),
+        activeWebchatRunBySession: new Map(),
+        activeExecutionBySession: new Map(),
+        sessionIndex: {
+          getSessionMetadata: async () => ({ agentId: 'agy-cmd', transcriptId: initialSession.transcriptId! }),
+          updateSessionMetadata: async () => {},
+          appendTranscriptCustomEntry: async () => {},
+        },
+        emit: (type: string, payload: unknown) => emitted.push({ type, payload }),
+        publishRealtime: () => {},
+        completeRealtimeTopic: () => {},
+      } as unknown as RunGatewayAgentDeps;
+
+      // 1. Bare /new routes to host direct command path (not external runTurn)
+      for await (const _ of runGatewayAgent(deps, '/new', 'webchat', conversationId, { type: 'channel', channel: 'webchat' })) {}
+      // 2. /abort routes to host direct command path (not external runTurn)
+      for await (const _ of runGatewayAgent(deps, '/abort', 'webchat', conversationId, { type: 'channel', channel: 'webchat' })) {}
+      expect(directCalls).toEqual(['/new', '/abort']);
+      expect(runTurnSpy).not.toHaveBeenCalled();
+
+      // 3. /new <prompt> resets session first, then sends stripped prompt to external runtime on the new transcript
+      for await (const _ of runGatewayAgent(deps, '/new refactor auth', 'webchat', conversationId, { type: 'channel', channel: 'webchat' })) {}
+      expect(resetSession).toHaveBeenCalledWith(conversationId);
+      expect(nextTranscriptId).toBeTruthy();
+      expect(emitted.some((ev) => ev.type === 'session.updated')).toBe(true);
+      expect(runTurnSpy).toHaveBeenCalledTimes(1);
+      expect(runTurnSpy.mock.calls[0]?.[0]).toMatchObject({
+        transcriptId: nextTranscriptId,
+        content: 'refactor auth',
+      });
+    } finally {
+      probeSpy.mockRestore();
+      runTurnSpy.mockRestore();
+      invalidateExternalRuntimeProbeCache();
+    }
   });
 
 });

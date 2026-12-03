@@ -42,7 +42,7 @@ import { formatAgentRunErrorForClient } from '../../agent/client-error-format.js
 import {
   getExternalAgent,
   getExternalAgentDriver,
-  resolveExternalSlashCommandDisposition,
+  resolveExternalSlashCommandDispositionAsync,
   runExternalHostCompactTurn,
   runExternalProjectTurn,
 } from '../../agent/external/index.js';
@@ -332,14 +332,37 @@ export async function *runGatewayAgent(
           }
         }
         const externalSlash = externalAgent && webchatTranscriptId
-          ? resolveExternalSlashCommandDisposition(externalAgent.execution, message)
+          ? await resolveExternalSlashCommandDispositionAsync(externalAgent.execution, message)
           : undefined;
-        const isExternalHostWatchCommand = externalSlash?.owner === 'host' && externalSlash.action === 'watch';
-        const eventStream = externalAgent && webchatTranscriptId && !isExternalHostWatchCommand
+        let effectiveTranscriptId = webchatTranscriptId;
+        let externalTurnContent = message;
+        if (
+          externalAgent
+          && webchatTranscriptId
+          && externalSlash?.owner === 'host'
+          && externalSlash.action === 'reset'
+          && externalSlash.args
+        ) {
+          const resetRes = await agentService.resetSession(conversationId);
+          if (resetRes?.transcriptId) {
+            effectiveTranscriptId = resetRes.transcriptId;
+            updateAsyncLogContext({ conversationId, transcriptId: effectiveTranscriptId });
+          }
+          emit('session.updated', { key: conversationId });
+          externalTurnContent = externalSlash.args;
+        }
+        const routeExternalHostToDirect =
+          externalSlash?.owner === 'host'
+          && (
+            externalSlash.action === 'watch'
+            || externalSlash.action === 'abort'
+            || (externalSlash.action === 'reset' && !externalSlash.args)
+          );
+        const eventStream = externalAgent && effectiveTranscriptId && !routeExternalHostToDirect
           ? externalSlash?.owner === 'host' && externalSlash.action === 'compact'
             ? runExternalHostCompactTurn({
                 conversationId,
-                transcriptId: webchatTranscriptId,
+                transcriptId: effectiveTranscriptId,
                 agentId: externalAgent.id,
                 runtimeKind: externalAgent.execution.kind,
                 content: message,
@@ -348,7 +371,7 @@ export async function *runGatewayAgent(
               })
             : runExternalProjectTurn({
                 conversationId,
-                transcriptId: webchatTranscriptId,
+                transcriptId: effectiveTranscriptId,
                 agentId: externalAgent.id,
                 execution: externalAgent.execution,
                 instructions: externalAgent.profile?.instructions,
@@ -356,7 +379,7 @@ export async function *runGatewayAgent(
                 thinkingLevel: externalSessionThinkingLevel,
                 serviceTierOverride: externalSessionServiceTier,
                 onTitleUpdated: (title) => agentService.applyExternalSessionTitle(conversationId, title),
-                content: message,
+                content: externalTurnContent,
                 attachments: cappedAttachments,
                 sourceContexts: runOptions?.sourceContexts,
                 hasAttachmentsOrContext: Boolean(runOptions?.sourceContexts?.some(context => context.kind !== 'device_context' && context.kind !== 'chat_schedule')),
