@@ -19,10 +19,15 @@ describe('connection discovery', () => {
     expect(() => resolveConnectionCandidate('wecom-workspace')).toThrow();
   });
 
-  it('discovers every agent-ready Composio connector from the shared catalog', () => {
+  it('discovers every preferred agent-ready Composio connector from the shared catalog', () => {
     for (const definition of COMPOSIO_CONNECTORS) {
-      expect(connectionCandidates(`${definition.displayName} list my content`), definition.id)
-        .toEqual(expect.arrayContaining([expect.objectContaining({ candidateRef: definition.id })]));
+      if (definition.integrationStrategy?.preferred === false) {
+        expect(connectionCandidates(`${definition.displayName} list my content`).map(c => c.candidateRef))
+          .not.toContain(definition.id);
+      } else {
+        expect(connectionCandidates(`${definition.displayName} list my content`), definition.id)
+          .toEqual(expect.arrayContaining([expect.objectContaining({ candidateRef: definition.id })]));
+      }
       expect(resolveConnectionCandidate(definition.id)).toMatchObject({
         target: { type: 'connector', connectorId: definition.id },
         label: definition.displayName,

@@ -1004,3 +1004,58 @@ rl.on('line', (line) => {
   });
   expect(forked).toEqual({ nativeSessionId: 'agy-forked-2' });
 });
+
+it('waits briefly after session/new for async available_commands_update notifications during probe', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-agy-cmd-async-'));
+  const binPath = join(root, 'fake-agy-cmd-async.mjs');
+  const longDescription = 'A'.repeat(220);
+  writeFileSync(binPath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'Antigravity ACP Server', version: '1.5.17' },
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
+      },
+    });
+    return;
+  }
+  if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'agy-async-1' } });
+    setTimeout(() => {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'agy-async-1',
+          update: {
+            sessionUpdate: 'available_commands_update',
+            availableCommands: [
+              { name: 'goal', description: 'Run until finished' },
+              { name: 'stitch::generate-design', description: ${JSON.stringify(longDescription)} },
+            ],
+          },
+        },
+      });
+    }, 40);
+  }
+});
+`);
+  chmodSync(binPath, 0o755);
+
+  const probe = await probeExternalAgentRuntime({ kind: 'agy', binaryPath: binPath });
+  expect(probe.status).toBe('ready');
+  expect(probe.commands).toEqual([
+    { name: 'goal', description: 'Run until finished', source: 'command' },
+    { name: 'stitch::generate-design', description: `${'A'.repeat(159)}…`, source: 'command' },
+  ]);
+});

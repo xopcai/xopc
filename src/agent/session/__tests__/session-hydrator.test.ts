@@ -104,4 +104,31 @@ describe('SessionHydrator execution environment safety', () => {
     await hydrator.model(builtInConv.key);
     expect(restoreSessionModel).toHaveBeenCalledWith(builtInConv.key, 'openai/gpt-6-sol', true);
   });
+
+  it('skips built-in model thinking validation for external agent sessions', async () => {
+    seedTestAgentCatalog({
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'agy-1', enabled: true, execution: { kind: 'agy' } },
+      ],
+    });
+    const externalConv = createConversation({ agentId: 'agy-1' }, stateDir!);
+
+    const getResolvedModelForSession = vi.fn(() => {
+      throw new Error('No built-in provider configured');
+    });
+    const setThinkingLevel = vi.fn();
+    const hydrator = new SessionHydrator({
+      sessionConfigStore: {
+        get: vi.fn(async () => ({ modelOverride: 'gemini-4-neon', fixedModel: true, thinkingLevel: 'xhigh' })),
+      } as never,
+      agentManager: { setThinkingLevel } as never,
+      modelManager: { getResolvedModelForSession } as never,
+      getConfig: () => config,
+    });
+
+    await expect(hydrator.thinking(externalConv.key, 'xhigh')).resolves.toBeUndefined();
+    expect(getResolvedModelForSession).not.toHaveBeenCalled();
+    expect(setThinkingLevel).not.toHaveBeenCalled();
+  });
 });

@@ -136,7 +136,7 @@ export function createPersonalRequestTools(deps: XopcUseToolDeps): AgentTool[] {
     description: 'Look up supported app connectors and check their capabilities, eligible accounts, and connection status. Use for questions such as “Is my Gmail account connected?” or to identify an unclear app. This lookup reads local connection state. To read data from a clearly identified app, submit directly with personal_request.',
     async execute(_id, rawInput) {
       const input = rawInput as Static<typeof CapabilitySchema>;
-      return result(personalCapabilities(conversation(), input.query, input.accountId).map(({ executorProfiles: _profiles, executorAgentIds, accounts, ...capability }) => ({ ...capability, eligibleExecutorCount: executorAgentIds.length, accounts: accounts.map(({ executorAgentIds: _ids, ...account }) => account) })));
+      return result(personalCapabilities(conversation(), input.query, input.accountId, deps.getConfig?.()).map(({ executorProfiles: _profiles, executorAgentIds, accounts, ...capability }) => ({ ...capability, eligibleExecutorCount: executorAgentIds.length, accounts: accounts.map(({ executorAgentIds: _ids, ...account }) => account) })));
     },
   };
   const requestTool: AgentTool<typeof RequestSchema> = {

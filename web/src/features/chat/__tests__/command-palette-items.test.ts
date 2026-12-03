@@ -8,6 +8,7 @@ import type {
 import {
   buildPaletteSections,
   resolveExternalAgentPaletteCommands,
+  resolveExternalAgentPaletteItems,
 } from '@/features/chat/palette/use-command-palette';
 
 function command(name: string): CommandPaletteItem {
@@ -204,5 +205,41 @@ describe('resolveExternalAgentPaletteCommands', () => {
     expect(hostNew?.aliases).toEqual(['restart']);
     expect(items.some((item) => item.id === 'cmd:session.compact')).toBe(false);
     expect(items.some((item) => item.id === 'ext-cmd:agy-agent:compact')).toBe(true);
+  });
+
+  it('splits external source="skill" into skill palette items with leading /<name> insertText and supports inline slash', () => {
+    const items = resolveExternalAgentPaletteItems({
+      agentId: 'codex-agent',
+      runtimeLabel: 'Codex',
+      runtimeCommands: [
+        { name: 'review-agent', description: 'Review current diff', source: 'skill' },
+        { name: 'compact', description: 'Native compact skill', source: 'skill' },
+        { name: 'plan', description: 'Plan mode', source: 'command' },
+      ],
+      supportsCompact: true,
+      hostCommands,
+    });
+
+    expect(items.map((item) => ({ kind: item.kind, id: item.id }))).toEqual([
+      { kind: 'skill', id: 'ext-skill:codex-agent:review-agent' },
+      { kind: 'skill', id: 'ext-skill:codex-agent:compact' },
+      { kind: 'command', id: 'ext-cmd:codex-agent:plan' },
+      { kind: 'command', id: 'cmd:session.new' },
+      { kind: 'command', id: 'cmd:session.abort' },
+    ]);
+    const skillItem = items[0] as SkillPaletteItem;
+    expect(skillItem.insertText).toBe('/review-agent ');
+    expect(skillItem.source).toBe('Codex');
+
+    // Inline `/` mid-sentence still surfaces external skills while hiding commands.
+    const inline = buildPaletteSections(items, {
+      query: 'rev',
+      value: '帮我 /rev',
+      commandsAllowed: false,
+      agentsAllowed: false,
+      skillsAllowed: true,
+    });
+    expect(inline.sections.map((section) => section.kind)).toEqual(['skill']);
+    expect(inline.flatItems.map((item) => item.id)).toEqual(['ext-skill:codex-agent:review-agent']);
   });
 });

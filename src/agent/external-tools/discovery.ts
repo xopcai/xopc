@@ -1,5 +1,6 @@
 import type { Config } from '../../config/schema.js';
 import { searchStoreConnectorInstallCandidates } from '../../capabilities/store-connector.js';
+import { suppressedComposioConnectorIdsForChannels } from '../../connectors/channel-overlap.js';
 import { connectionCandidates } from '../../connectors/connection-candidates.js';
 import { rankConnectionCandidatesByEcosystem } from '../../connectors/connection-ecosystem.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
@@ -58,16 +59,34 @@ export async function discoverExternalTools(deps: {
   const currentRequest = deps.getRequest();
   if (request && (currentRequest?.requestId !== request.requestId || currentRequest.accountId !== request.accountId
     || currentRequest.connectorId !== request.connectorId)) throw new Error('Personal request execution identity changed');
-  const rawCandidates = [...(request ? [] : result.connectionCandidates), ...(request ? [] : connectionCandidates(params.query))]
-    .filter((candidate, index, all) => all.findIndex(item => item.candidateRef === candidate.candidateRef) === index);
+  const config = getConfig?.();
   const activeConnectors = !request ? activeConnectorIdsForConversation(getContext?.()?.conversationId) : new Set<string>();
+  const availableExtensionNamespaces = new Set(
+    result.tools
+      .filter((tool) => tool.source === 'extension')
+      .map((tool) => tool.namespace.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const explicitlyRequestedComposio = /\bcomposio\b/i.test(params.query);
+  const suppressedConnectorIds = !request && !explicitlyRequestedComposio
+    ? suppressedComposioConnectorIdsForChannels({
+        config,
+        activeConnectorIds: activeConnectors,
+        availableExtensionNamespaces,
+      })
+    : new Set<string>();
+  const rawCandidates = [
+    ...(request ? [] : result.connectionCandidates),
+    ...(request ? [] : connectionCandidates(params.query, suppressedConnectorIds.size > 0 ? { suppressedConnectorIds } : undefined)),
+  ]
+    .filter((candidate) => !suppressedConnectorIds.has(candidate.candidateRef))
+    .filter((candidate, index, all) => all.findIndex(item => item.candidateRef === candidate.candidateRef) === index);
   const rankedCandidates = typeof rankConnectionCandidatesByEcosystem === 'function'
     ? rankConnectionCandidatesByEcosystem(rawCandidates, activeConnectors)
     : rawCandidates;
   const candidates = rankedCandidates.slice(0, params.limit ?? 8);
   let installCandidates: Awaited<ReturnType<typeof searchStoreConnectorInstallCandidates>> = [];
   let installCatalogError: string | undefined;
-  const config = getConfig?.();
   if (!request && !params.sources?.length && result.tools.length === 0 && candidates.length === 0 && config) {
     try {
       installCandidates = await searchStoreConnectorInstallCandidates(config, params.query, params.limit ?? 5);

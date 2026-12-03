@@ -1155,3 +1155,74 @@ it('injects side_chat_origin handoffPrompt on Turn 1 without polluting stored us
   expect(turn2WireText).toContain('Now add unit tests');
   expect(turn2WireText).not.toContain('<conversation_handoff>');
 });
+
+it('rewrites leading Codex /skill invocations to $skill + SkillUserInput using live skills/list paths', async () => {
+  root = mkdtempSync(join(tmpdir(), 'xopc-external-codex-skill-'));
+  openXopcDatabase({ path: join(root, 'xopc.db') });
+  seedTestAgentCatalog({
+    agents: [{
+      id: 'codex-skill-test',
+      enabled: true,
+      profile: { name: 'Codex Skill', description: 'External Codex' },
+      execution: { kind: 'codex' },
+    }],
+  });
+  const project = new ProjectStore().create({ name: 'Codex Skill Repo', workspaceRoot: root });
+  const session = createConversation({ agentId: 'codex-skill-test', projectId: project.id }, root);
+  const skillPath = join(root, '.codex/skills/review-agent/SKILL.md');
+
+  onRequestOverride.fn = (method) => {
+    if (method === 'skills/list') {
+      return {
+        data: [{
+          skills: [
+            { name: 'review-agent', description: 'Review diff', path: skillPath, enabled: true },
+            { name: 'disabled-skill', description: 'Off', path: '/tmp/off/SKILL.md', enabled: false },
+          ],
+        }],
+      };
+    }
+    return undefined;
+  };
+
+  await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'codex-skill-test',
+    execution: { kind: 'codex' },
+    runId: 'run-skill-1',
+    content: '/review-agent check auth edge cases',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+
+  const skillsCall = requests.mock.calls.find(([m]) => m === 'skills/list');
+  expect(skillsCall?.[1]).toEqual({ cwds: [realpathSync(root)] });
+
+  const turnStart = requests.mock.calls.find(([m]) => m === 'turn/start')?.[1] as {
+    input?: Array<Record<string, unknown>>;
+  };
+  expect(turnStart?.input).toEqual([
+    { type: 'text', text: '$review-agent check auth edge cases', text_elements: [] },
+    { type: 'skill', name: 'review-agent', path: skillPath },
+  ]);
+
+  // Unknown or disabled slash commands pass through unchanged without SkillUserInput.
+  requests.mockClear();
+  await Array.fromAsync(runExternalProjectTurn({
+    conversationId: session.key,
+    transcriptId: session.transcriptId!,
+    agentId: 'codex-skill-test',
+    execution: { kind: 'codex' },
+    runId: 'run-skill-2',
+    content: '/disabled-skill inspect',
+    hasAttachmentsOrContext: false,
+    signal: new AbortController().signal,
+  }));
+  const turn2Start = requests.mock.calls.find(([m]) => m === 'turn/start')?.[1] as {
+    input?: Array<Record<string, unknown>>;
+  };
+  expect(turn2Start?.input).toEqual([
+    { type: 'text', text: '/disabled-skill inspect', text_elements: [] },
+  ]);
+});
