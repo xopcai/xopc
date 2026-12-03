@@ -139,12 +139,12 @@ describe('personal Agent identity', () => {
       expect(codeCandidates.find(candidate => candidate.id === 'researcher')).toMatchObject({ eligibility: 'blocked' });
       expect(await updatePersonalProfileRecord('local-owner', 999, '阿沐', 'spark')).toBeNull();
       const updated = await updatePersonalProfileRecord('local-owner', first.revision, '阿沐',
-        'cloud', undefined, { openingGreetingEnabled: false, defaultMode: 'natural', naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe' });
+        'loopi-curious', { naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe' });
       expect(updated?.revision).toBe(first.revision + 1);
-      expect(updated?.voiceCallPreferences.openingGreetingEnabled).toBe(false);
+      expect(updated?.voiceCallPreferences).toEqual({ naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe' });
       const preserved = await updatePersonalProfileRecord('local-owner', updated!.revision, '阿沐',
-        'cloud');
-      expect(preserved?.voiceCallPreferences.openingGreetingEnabled).toBe(false);
+        'loopi-curious');
+      expect(preserved?.voiceCallPreferences).toEqual({ naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe' });
       expect(getPersonalAgent('local-owner')?.displayName).toBe('阿沐');
       expect(repository.get(agentId)?.profile?.instructions).toBe(personalInstructions());
       expect(getSqliteDatabase().prepare("SELECT name FROM sqlite_master WHERE name = 'personal_agents'").get()).toBeUndefined();
@@ -153,7 +153,7 @@ describe('personal Agent identity', () => {
       const profileResponse = await fetch(`${url}/profile`, { method: 'PATCH', headers,
         body: JSON.stringify({ revision: beforeProfile.revision, displayName: beforeProfile.displayName,
           appearance: beforeProfile.appearance,
-          voiceCallPreferences: { openingGreetingEnabled: true } }) });
+          voiceCallPreferences: { higgsVoice: 'oliver' } }) });
       expect(profileResponse.status).toBe(200);
       const obsoleteResponse = await fetch(`${url}/profile`, { method: 'PATCH', headers,
         body: JSON.stringify({ revision: getPersonalAgent('local-owner')!.revision, displayName: 'Ada',
@@ -161,14 +161,14 @@ describe('personal Agent identity', () => {
       expect(obsoleteResponse.status).toBe(400);
 
       expect(await profileResponse.json()).toMatchObject({ payload: { voiceCallPreferences: {
-        openingGreetingEnabled: true, defaultMode: 'natural', naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe',
+        naturalModel: 'boson/higgs-realtime', higgsVoice: 'oliver',
       } } });
       const current = getPersonalAgent('local-owner')!;
       const inheritResponse = await fetch(`${url}/profile`, { method: 'PATCH', headers,
         body: JSON.stringify({ revision: current.revision, displayName: current.displayName, appearance: current.appearance,
           voiceCallPreferences: { naturalModel: null, higgsVoice: null } }) });
       expect(inheritResponse.status).toBe(200);
-      expect((await inheritResponse.json()).payload.voiceCallPreferences).toEqual({ openingGreetingEnabled: true, defaultMode: 'natural' });
+      expect((await inheritResponse.json()).payload.voiceCallPreferences).toEqual({});
       expect((await fetch(url)).status).toBe(401);
       const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
       expect(response.status).toBe(200);

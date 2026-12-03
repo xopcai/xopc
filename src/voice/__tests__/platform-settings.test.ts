@@ -22,24 +22,26 @@ describe('shared platform voice settings', () => {
     const source = getModelCatalogStore().getSource('xopc-cloud')!;
     source.models[0].voice!.voices = [
       { id: 'http-only', name: 'HTTP voice', languages: ['zh'], modes: ['speech'] },
-      { id: 'stream-only', name: 'Streaming voice', languages: ['zh'], modes: ['speech.stream'] },
+      { id: 'conversation-only', name: 'Conversation voice', languages: ['zh'], modes: ['conversation'] },
     ];
     source.models[0].voice!.defaultVoice = 'http-only';
     getModelCatalogStore().saveSource('xopc-cloud', source);
     expect(() => selectPlatformVoice(ConfigSchema.parse({}), {
-      mode: 'speech.stream', model: 'future-provider-model', voice: 'http-only',
+      mode: 'conversation', model: 'future-provider-model', voice: 'http-only',
     })).toThrow('available');
-    const next = selectPlatformVoice(ConfigSchema.parse({}), { mode: 'speech.stream', model: 'future-provider-model' });
-    expect(next.voice.realtime.tts?.voice).toBe('stream-only');
+    const next = selectPlatformVoice(ConfigSchema.parse({}), { mode: 'conversation', model: 'future-provider-model' });
+    expect(next.voice?.realtime.omni?.voice).toBe('conversation-only');
     expect(selectPlatformVoice(next, { mode: 'speech', model: 'future-provider-model' }).messages?.tts?.providers?.['xopc-cloud']?.voice).toBe('http-only');
   });
   it('configures every mode from a newly discovered model without vendor switches', () => {
     let config = ConfigSchema.parse({});
-    for (const mode of voice.modes) config = selectPlatformVoice(config, {mode,model:'future-provider-model'});
+    for (const mode of ['transcription', 'transcription.stream', 'speech', 'conversation'] as const) {
+      config = selectPlatformVoice(config, { mode, model: 'future-provider-model' });
+    }
     const state = voiceSettingsCatalog(config);
-    expect(state.selections).toHaveLength(5);
+    expect(state.selections).toHaveLength(4);
     expect(state.selections.find(item => item.mode === 'conversation')?.voice).toBe('new-voice');
-    expect(config.voice.realtime.enabled).toBe(true);
+    expect(config.voice?.realtime.enabled).toBe(true);
     expect(config.messages?.tts?.trigger).toBe('off');
   });
   it('preserves localized model and voice names in the settings catalog', () => {
