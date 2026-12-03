@@ -1120,7 +1120,9 @@ describe('background task result delivery', () => {
       new TaskResultDeliveryRepository().enqueue(ambiguous.runId, 'Old preview', 'succeeded'))).toBe(true);
     db.prepare('UPDATE tasks SET body = ? WHERE task_id = ?').run('Original workspace brief.', taskId);
     // Reconstruct the v278 schema before copying the seeded task state.
-    db.exec(`DROP INDEX idx_local_apps_store_package;
+    db.exec(`DROP TABLE chat_schedule_runs;
+      DROP TABLE chat_schedules;
+      DROP INDEX idx_local_apps_store_package;
       ALTER TABLE local_apps DROP COLUMN customized;
       ALTER TABLE local_apps DROP COLUMN store_source_hash;
       ALTER TABLE local_apps DROP COLUMN store_version;
