@@ -1,0 +1,401 @@
+import type { SessionContextItem, SessionContextItemCategory } from '@xopcai/gateway-contract';
+import {
+  AlertTriangle,
+  Check,
+  CircleDot,
+  Code2,
+  Copy,
+  ExternalLink,
+  FileText,
+  GitBranch,
+  GitPullRequest,
+  Globe,
+  Layers,
+  Link2,
+  MessageSquare,
+  Pin,
+  Plus,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+
+import { noteDetailHref } from '@/features/notes/note-detail-route';
+import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { fetchJson } from '@/lib/fetch';
+import { apiUrl } from '@/lib/url';
+
+import { sessionContextCopy } from './session-context-copy';
+
+function iconForContextItem(category: SessionContextItemCategory) {
+  switch (category) {
+    case 'pr':
+    case 'pr_review':
+      return GitPullRequest;
+    case 'issue':
+      return CircleDot;
+    case 'repo':
+      return GitBranch;
+    case 'discussion':
+      return MessageSquare;
+    case 'doc':
+      return FileText;
+    case 'design':
+      return Layers;
+    case 'alert':
+      return AlertTriangle;
+    case 'env':
+      return Globe;
+    case 'decision':
+      return Sparkles;
+    case 'code':
+      return Code2;
+    default:
+      return Link2;
+  }
+}
+
+function originBadgeLabel(item: SessionContextItem, copy: ReturnType<typeof sessionContextCopy>): string {
+  if (item.scope === 'project' && item.pinned) return copy.originPinned;
+  if (item.origin === 'agent') return copy.originAgent;
+  if (item.scope === 'project') return copy.originProject;
+  return copy.originInChat;
+}
+
+export interface ContextItemsSectionProps {
+  items: SessionContextItem[];
+  language: string;
+  projectId?: string;
+  conversationId?: string | null;
+  returnTo?: string;
+  onNavigate?: () => void;
+  onMutate?: () => void | Promise<unknown>;
+  maxVisible?: number;
+  showEmptyHint?: boolean;
+}
+
+export function ContextItemsSection({
+  items,
+  language,
+  projectId,
+  conversationId,
+  returnTo = '/chat',
+  onNavigate,
+  onMutate,
+  maxVisible = 5,
+  showEmptyHint = false,
+}: ContextItemsSectionProps) {
+  const copy = sessionContextCopy(language);
+  const [expanded, setExpanded] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [targetInput, setTargetInput] = useState('');
+  const [titleInput, setTitleInput] = useState('');
+  const [summaryInput, setSummaryInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const canSave = Boolean(projectId || conversationId);
+  const visibleItems = expanded ? items : items.slice(0, maxVisible);
+
+  const handleCopy = (item: SessionContextItem) => {
+    const value = item.url || item.target;
+    void copyTextToClipboard(value).then((ok) => {
+      if (!ok) return;
+      setCopiedId(item.id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1200);
+    });
+  };
+
+  const handleAddSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const rawTarget = targetInput.trim();
+    if (!rawTarget || saving || !canSave) return;
+    setSaving(true);
+    setSaveError(null);
+    const isUrl = /^https?:\/\//i.test(rawTarget);
+    const kind = isUrl ? 'link' : rawTarget.includes('/') || /\.[a-z0-9]{1,8}(?::\d+)?$/i.test(rawTarget) ? 'file' : 'fact';
+    const payload = {
+      kind,
+      target: rawTarget,
+      ...(titleInput.trim() ? { title: titleInput.trim() } : {}),
+      ...(summaryInput.trim() ? { summary: summaryInput.trim() } : {}),
+      pinned: true,
+    };
+    try {
+      const endpoint = projectId
+        ? apiUrl(`/api/projects/${encodeURIComponent(projectId)}/context`)
+        : apiUrl(`/api/sessions/${encodeURIComponent(conversationId!)}/context-items`);
+      await fetchJson(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      setTargetInput('');
+      setTitleInput('');
+      setSummaryInput('');
+      setAdding(false);
+      await onMutate?.();
+    } catch {
+      setSaveError(copy.saveFailed);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePinToProject = async (item: SessionContextItem) => {
+    if (!projectId || busyId) return;
+    setBusyId(item.id);
+    try {
+      await fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/context`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: item.kind,
+          target: item.url || item.target,
+          title: item.title,
+          ...(item.summary ? { summary: item.summary } : {}),
+          category: item.category,
+          pinned: true,
+          ...(conversationId ? { conversationId } : {}),
+        }),
+      });
+      await onMutate?.();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemove = async (item: SessionContextItem) => {
+    if (busyId || item.origin === 'extracted') return;
+    setBusyId(item.id);
+    try {
+      if (item.scope === 'project' && projectId) {
+        await fetchJson(apiUrl(`/api/projects/${encodeURIComponent(projectId)}/context/${encodeURIComponent(item.id)}`), {
+          method: 'DELETE',
+        });
+      } else if (item.scope === 'session' && conversationId) {
+        await fetchJson(apiUrl(`/api/sessions/${encodeURIComponent(conversationId)}/context-items/${encodeURIComponent(item.id)}`), {
+          method: 'DELETE',
+        });
+      }
+      await onMutate?.();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 px-2">
+        <h3 className="text-xs font-medium text-fg-subtle">
+          {copy.contextTitle}{items.length ? ` · ${items.length}` : ''}
+        </h3>
+        {canSave ? (
+          <button
+            type="button"
+            onClick={() => { setAdding((open) => !open); setSaveError(null); }}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <Plus className="size-3" aria-hidden />
+            {copy.addLink}
+          </button>
+        ) : null}
+      </div>
+
+      {adding ? (
+        <form onSubmit={(event) => void handleAddSubmit(event)} className="mx-1 space-y-2 rounded-lg border border-edge bg-surface-inset p-2.5">
+          <input
+            type="text"
+            value={targetInput}
+            onChange={(event) => setTargetInput(event.target.value)}
+            placeholder={copy.urlPlaceholder}
+            autoFocus
+            className="w-full rounded-md border border-edge bg-surface-base px-2.5 py-1.5 text-xs text-fg placeholder:text-fg-subtle outline-none focus:border-accent"
+          />
+          <div className="grid grid-cols-1 gap-1.5">
+            <input
+              type="text"
+              value={titleInput}
+              onChange={(event) => setTitleInput(event.target.value)}
+              placeholder={copy.titlePlaceholder}
+              className="w-full rounded-md border border-edge bg-surface-base px-2.5 py-1 text-xs text-fg placeholder:text-fg-subtle outline-none focus:border-accent"
+            />
+            <input
+              type="text"
+              value={summaryInput}
+              onChange={(event) => setSummaryInput(event.target.value)}
+              placeholder={copy.summaryPlaceholder}
+              className="w-full rounded-md border border-edge bg-surface-base px-2.5 py-1 text-xs text-fg placeholder:text-fg-subtle outline-none focus:border-accent"
+            />
+          </div>
+          {saveError ? <p className="text-[11px] text-danger">{saveError}</p> : null}
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setAdding(false); setSaveError(null); }}
+              className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover"
+            >
+              {copy.cancel}
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !targetInput.trim()}
+              className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {copy.save}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {visibleItems.length > 0 ? (
+        <div className="space-y-0.5">
+          {visibleItems.map((item) => {
+            const Icon = iconForContextItem(item.category);
+            const badge = originBadgeLabel(item, copy);
+            const isExternal = item.kind === 'link' && Boolean(item.url);
+            const isNote = item.kind === 'note';
+            const canPin = Boolean(projectId && (item.scope !== 'project' || !item.pinned));
+            const canRemove = item.origin !== 'extracted' && Boolean(
+              (item.scope === 'project' && projectId) || (item.scope === 'session' && conversationId),
+            );
+            const isHighlight = item.category === 'pr' || item.category === 'pr_review' || item.origin === 'agent';
+
+            const innerContent = (
+              <>
+                <Icon
+                  className={`mt-0.5 size-4 shrink-0 ${isHighlight ? 'text-accent-fg' : 'text-fg-muted'}`}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={item.title}>
+                      {item.title}
+                    </span>
+                    <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-fg-muted group-hover:hidden">
+                      {badge}
+                    </span>
+                  </div>
+                  {item.summary ? (
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-fg-muted" title={item.summary}>
+                      {item.summary}
+                    </p>
+                  ) : null}
+                  {item.subtitle ? (
+                    <p className="mt-0.5 truncate text-[11px] text-fg-subtle" title={item.url || item.target}>
+                      {item.subtitle}
+                    </p>
+                  ) : !item.summary && item.target !== item.title ? (
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-fg-subtle" title={item.target}>
+                      {item.target}
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            );
+
+            return (
+              <div
+                key={`${item.scope}:${item.id}`}
+                className="group relative flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-surface-hover"
+              >
+                {isExternal ? (
+                  <a
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-w-0 flex-1 items-start gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                    title={item.url}
+                  >
+                    {innerContent}
+                  </a>
+                ) : isNote ? (
+                  <Link
+                    to={noteDetailHref(returnTo, item.target)}
+                    onClick={onNavigate}
+                    className="flex min-w-0 flex-1 items-start gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                  >
+                    {innerContent}
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(item)}
+                    className="flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+                    title={item.target}
+                  >
+                    {innerContent}
+                  </button>
+                )}
+
+                <div className="hidden shrink-0 items-center gap-0.5 pt-0.5 group-hover:flex group-focus-within:flex">
+                  {isExternal ? (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={copy.openExternal}
+                      title={copy.openExternal}
+                      className="rounded p-1 text-fg-muted hover:bg-surface-base hover:text-fg"
+                    >
+                      <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(item)}
+                    aria-label={copiedId === item.id ? copy.copied : copy.copyTarget}
+                    title={copiedId === item.id ? copy.copied : copy.copyTarget}
+                    className="rounded p-1 text-fg-muted hover:bg-surface-base hover:text-fg"
+                  >
+                    {copiedId === item.id ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
+                  </button>
+                  {canPin ? (
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handlePinToProject(item)}
+                      aria-label={copy.pinToProject}
+                      title={copy.pinToProject}
+                      className="rounded p-1 text-fg-muted hover:bg-surface-base hover:text-accent-fg disabled:opacity-40"
+                    >
+                      <Pin className="size-3" aria-hidden />
+                    </button>
+                  ) : null}
+                  {canRemove ? (
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleRemove(item)}
+                      aria-label={copy.removeItem}
+                      title={copy.removeItem}
+                      className="rounded p-1 text-fg-muted hover:bg-surface-base hover:text-danger disabled:opacity-40"
+                    >
+                      <X className="size-3" aria-hidden />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : showEmptyHint && !adding ? (
+        <p className="px-2 py-1 text-xs leading-5 text-fg-muted">{copy.noContextItems}</p>
+      ) : null}
+
+      {items.length > maxVisible ? (
+        <button
+          type="button"
+          className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          onClick={() => setExpanded((cur) => !cur)}
+        >
+          {expanded ? copy.collapse : `${copy.expand} (${items.length - maxVisible})`}
+        </button>
+      ) : null}
+    </div>
+  );
+}

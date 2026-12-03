@@ -1,7 +1,9 @@
 import { ProjectResolveWorkspaceInputSchema, ProjectResolveWorkspaceOutputSchema, ProjectCreateInputSchema, ProjectEditInputSchema, ProjectDeleteInputSchema, ProjectDeleteOutputSchema, ProjectSetPinnedInputSchema, ProjectMutationOutputSchema, ProjectMilestoneCreateInputSchema, ProjectMilestoneUpdateInputSchema, ProjectMilestoneDeleteInputSchema,
-  ProjectMilestoneOutputSchema, ProjectMilestoneDeleteOutputSchema, ProjectUpdateCreateInputSchema, ProjectUpdateOutputSchema } from '@xopcai/gateway-contract';
+  ProjectMilestoneOutputSchema, ProjectMilestoneDeleteOutputSchema, ProjectUpdateCreateInputSchema, ProjectUpdateOutputSchema,
+  ProjectContextSaveInputSchema, ProjectContextSaveOutputSchema, ProjectContextRemoveInputSchema, ProjectContextRemoveOutputSchema } from '@xopcai/gateway-contract';
 
 import { CapabilityError, defineAtomicCapability, type CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
+import { ProjectContextRepository } from '../project-context-repository.js';
 import { ProjectDeletionBlockedError, ProjectWorkspaceInvalidError, ProjectWorkspaceInUseError, type ProjectService } from '../project-service.js';
 import type { Config } from '../../config/schema.js';
 import type { WorkDiscoveryService } from '../../work-discovery/service.js';
@@ -173,6 +175,34 @@ export function registerProjectWriteCapabilities(dispatcher: CapabilityDispatche
       if (requireProject(projectId).version !== expectedVersion) throw new CapabilityError('REVISION_CONFLICT', 'Project changed');
       const update = service.createUpdate(projectId, { ...input, actor: context.actor ?? { kind: 'system' } });
       return { ok: true as const, update: { ...update }, project: { ...requireProject(projectId) } };
+    },
+  }));
+  const projectContext = new ProjectContextRepository();
+  dispatcher.register(defineAtomicCapability({
+    ...policy,
+    id: 'xopc.projects.save_context',
+    description: 'Save or update a high-value project context item (external PR/review/Slack/doc link, key code entry file, note, or concise decision/environment fact) so users can quickly open it from Session Info and Project Overview. Upserts by kind + target; only record durable, high-signal items worth revisiting.',
+    input: ProjectContextSaveInputSchema,
+    output: ProjectContextSaveOutputSchema,
+    execute({ projectId, ...input }, context) {
+      requireProject(projectId);
+      try {
+        const item = projectContext.upsert(projectId, input, context.actor ?? { kind: 'system' });
+        return { ok: true as const, item };
+      } catch (error) {
+        throw new CapabilityError('INVALID_INPUT', error instanceof Error ? error.message : String(error));
+      }
+    },
+  }));
+  dispatcher.register(defineAtomicCapability({
+    ...policy,
+    id: 'xopc.projects.remove_context',
+    description: 'Remove a saved context item from a project by its context item ID.',
+    input: ProjectContextRemoveInputSchema,
+    output: ProjectContextRemoveOutputSchema,
+    execute({ projectId, id }) {
+      requireProject(projectId);
+      return { ok: true as const, deleted: projectContext.remove(projectId, id) };
     },
   }));
 }

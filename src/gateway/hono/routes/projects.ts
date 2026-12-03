@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
-import { ProductReadContracts, ProjectResolveWorkspaceOutputSchema, ProjectDeleteOutputSchema, ProjectMutationOutputSchema, ProjectMilestoneOutputSchema, ProjectMilestoneDeleteOutputSchema, ProjectUpdateOutputSchema } from '@xopcai/gateway-contract';
+import { ProductReadContracts, ProjectResolveWorkspaceOutputSchema, ProjectDeleteOutputSchema, ProjectMutationOutputSchema, ProjectMilestoneOutputSchema, ProjectMilestoneDeleteOutputSchema, ProjectUpdateOutputSchema, ProjectContextSaveOutputSchema, ProjectContextRemoveOutputSchema } from '@xopcai/gateway-contract';
 import { CapabilityError, type CapabilityDispatcher } from '../../../capabilities/runtime/dispatcher.js';
 import { capabilityHttpContext, capabilityHttpError } from '../../../capabilities/adapters/http.js';
 
@@ -406,6 +406,34 @@ export function registerProjectsRoutes(authenticated: Hono, deps: AuthenticatedR
         ...body, projectId: c.req.param('id'), expectedVersion: body.expectedVersion === undefined ? project?.version : body.expectedVersion,
       }));
       return c.json({ ok: true, update }, 201);
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.get('/api/projects/:id/context', async (c) => {
+    try {
+      const { items } = ProductReadContracts['xopc.projects.list_context'].output.parse(await (await getCapabilities()).call('xopc.projects.list_context', {
+        id: c.req.param('id'), limit: c.req.query('limit') === undefined ? undefined : Number(c.req.query('limit')),
+      }, capabilityHttpContext(c)));
+      return c.json({ ok: true, items });
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.post('/api/projects/:id/context', async (c) => {
+    try {
+      const body = await readBody(c);
+      const { item } = ProjectContextSaveOutputSchema.parse(await invokeWrite(c, 'xopc.projects.save_context', {
+        ...body, projectId: c.req.param('id'),
+      }));
+      return c.json({ ok: true, item }, 201);
+    } catch (error) { return capabilityHttpError(c, error); }
+  });
+
+  authenticated.delete('/api/projects/:id/context/:itemId', async (c) => {
+    try {
+      const result = ProjectContextRemoveOutputSchema.parse(await invokeWrite(c, 'xopc.projects.remove_context', {
+        projectId: c.req.param('id'), id: c.req.param('itemId'),
+      }));
+      return c.json(result);
     } catch (error) { return capabilityHttpError(c, error); }
   });
 

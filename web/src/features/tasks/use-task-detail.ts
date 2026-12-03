@@ -1,6 +1,7 @@
 import { TaskChangedEventSchema, type TaskChangedEvent } from '@xopcai/gateway-contract';
 import { useEffect, useRef, useState } from 'react';
 import useSWR, { type SWRConfiguration } from 'swr';
+import useSWRMutation from 'swr/mutation';
 
 import { ensureTaskConversation, fetchTask, type TaskDetail } from '@/features/tasks/home-api';
 import { queryKeys } from '@/lib/query-keys';
@@ -14,7 +15,8 @@ export function shouldRefreshTaskDetailFromChange(
   currentVersion: number | undefined,
   change: TaskChangedEvent,
 ): boolean {
-  return change.source !== 'user' || currentVersion === undefined || change.version > currentVersion;
+  return change.source !== 'user' || currentVersion === undefined || change.version > currentVersion
+    || change.changedFields.includes('conversation');
 }
 
 export function useTaskDetailQuery(taskId: string, options?: SWRConfiguration<TaskDetail>) {
@@ -22,10 +24,9 @@ export function useTaskDetailQuery(taskId: string, options?: SWRConfiguration<Ta
   return useSWR(taskDetailSWRKey(taskId, token), () => fetchTask(taskId), options);
 }
 
-export function useTaskDetail(taskId: string, { ensureConversation = true } = {}) {
+export function useTaskDetail(taskId: string, { ensureConversation = false } = {}) {
+  const token = useGatewayStore((state) => state.conversationId);
   const [lastChange, setLastChange] = useState<TaskChangedEvent | null>(null);
-  const [conversationLoading, setConversationLoading] = useState(false);
-  const [conversationError, setConversationError] = useState<unknown>(null);
   const ensureMarkerRef = useRef('');
   const currentVersionRef = useRef<number | undefined>(undefined);
   const swr = useTaskDetailQuery(taskId, {
@@ -39,31 +40,41 @@ export function useTaskDetail(taskId: string, { ensureConversation = true } = {}
       : 0,
   });
   currentVersionRef.current = swr.data?.task.version;
+  const {
+    trigger: createConversation,
+    reset: resetConversation,
+    isMutating: conversationLoading,
+    error: conversationError,
+  } = useSWRMutation<
+    Awaited<ReturnType<typeof ensureTaskConversation>>,
+    Error,
+    ReturnType<typeof taskDetailSWRKey>,
+    never,
+    TaskDetail | undefined
+  >(taskDetailSWRKey(taskId, token), ([, id]) => ensureTaskConversation(id), {
+    throwOnError: false,
+    populateCache: ({ conversation }, current) =>
+      current && current.conversation.assignmentEpoch <= conversation.assignmentEpoch
+        ? { ...current, conversation }
+        : current,
+  });
+  const awaitingAssignment = !swr.data?.conversation.activeConversationId
+    && Boolean(swr.data?.allocation && swr.data.allocation.status !== 'assigned');
 
   useEffect(() => {
     setLastChange(null);
-    setConversationLoading(false);
-    setConversationError(null);
+    resetConversation();
     ensureMarkerRef.current = '';
-  }, [taskId]);
+  }, [resetConversation, taskId, token]);
 
   useEffect(() => {
     const detail = swr.data;
-    if (!ensureConversation || !detail || detail.conversation.activeConversationId || detail.allocation && detail.allocation.status !== 'assigned') return;
+    if (!ensureConversation || !detail || detail.conversation.activeConversationId || awaitingAssignment) return;
     const marker = `${taskId}:${detail.task.version}`;
     if (ensureMarkerRef.current === marker) return;
     ensureMarkerRef.current = marker;
-    setConversationLoading(true);
-    setConversationError(null);
-    void ensureTaskConversation(taskId)
-      .then(() => ensureMarkerRef.current === marker ? swr.mutate() : undefined)
-      .catch((error: unknown) => {
-        if (ensureMarkerRef.current === marker) setConversationError(error);
-      })
-      .finally(() => {
-        if (ensureMarkerRef.current === marker) setConversationLoading(false);
-      });
-  }, [ensureConversation, swr.data, swr.mutate, taskId]);
+    void createConversation();
+  }, [awaitingAssignment, createConversation, ensureConversation, swr.data, taskId, token]);
 
   useEffect(() => {
     let refreshTimer: number | undefined;
@@ -96,5 +107,5 @@ export function useTaskDetail(taskId: string, { ensureConversation = true } = {}
     };
   }, [swr.mutate, taskId]);
 
-  return { ...swr, lastChange, conversationLoading, conversationError };
+  return { ...swr, lastChange, createConversation, awaitingAssignment, conversationLoading, conversationError };
 }
