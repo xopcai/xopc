@@ -44,7 +44,7 @@ export function PersonalModelSetting({ conversationId, zh, onSaved }: {
     <h3 className="mb-3 text-sm font-medium text-fg">{zh ? '对话模型' : 'Chat model'}</h3>
     {loading ? <Skeleton className="h-9 w-full" /> : <ComposerModelConfigControl
       chat={messages(zh ? 'zh' : 'en').chat} sessionModel={session?.model ?? ''}
-      thinkingLevel={session?.thinkingLevel ?? 'off'} modelDisabled={busy} thinkingDisabled={busy}
+      thinkingLevel={session?.thinkingLevel ?? ''} modelDisabled={busy} thinkingDisabled={busy}
       onModelChange={save} onThinkingChange={level => save(session?.model ?? '', level)} />}
     {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
   </section>;

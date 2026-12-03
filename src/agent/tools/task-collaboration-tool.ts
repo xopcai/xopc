@@ -7,8 +7,6 @@ import { parseResultReferenceId } from '@xopcai/gateway-contract';
 
 import { getTaskHandoff, readTaskConversationExcerpts, readTaskHandoffSource, materializeTaskHandoffFile, assertTaskHandoffExecutorAccess } from '../../tasks/task-handoff.js';
 import { getEmbeddedExecutionSession } from '../embedded/execution-context.js';
-import { personalRequestForExecution } from '../../personal-agent/request-repository.js';
-import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { TaskCollaborationRepository } from '../../tasks/task-collaboration-repository.js';
 import { TaskRepository } from '../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
@@ -51,9 +49,6 @@ export function createTaskCollaborationTool(deps: XopcUseToolDeps): AgentTool<ty
       if (!active || (deps.getCurrentAgentId?.() && active.agentId !== deps.getCurrentAgentId())) throw new Error('No active Task execution');
       const privateGoal = getSqliteDatabase().prepare('SELECT 1 FROM home_followup_steps WHERE task_id=? UNION ALL SELECT 1 FROM home_followups WHERE root_task_id=? LIMIT 1').get(active.taskId,active.taskId);
       if(privateGoal && (input.command!=='get' || !['goal','task','brief','evidence','collaboration'].includes(input.section ?? 'collaboration'))) throw new Error('Continuing goals allow read-only task evidence and brief access');
-      const request = personalRequestForExecution(conversationId!);
-      if ((!request && getSessionMetadata(conversationId!)?.customData?.personalReadRequestId)
-        || (request && ['cancelled', 'completed', 'failed'].includes(request.state))) throw new Error('Personal request is no longer active');
       if (input.command === 'get') {
         const page = (text: string) => {
           const offset = input.offset ?? 0;

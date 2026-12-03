@@ -6,6 +6,43 @@ import { ConfigSchema, type Config } from './schema.js';
 
 const log = createLogger('ConfigFile');
 
+const RETIRED_VOICE_REALTIME_KEYS = ['defaultEngine', 'assistant', 'tts'] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stripRetiredFields(raw: unknown): { current: unknown; hasRetiredFields: boolean } {
+  if (!isRecord(raw)) return { current: raw, hasRetiredFields: false };
+
+  let hasRetiredFields = false;
+  let current: Record<string, unknown> = raw;
+
+  if (Object.hasOwn(current, 'workflows')) {
+    current = { ...current };
+    delete current.workflows;
+    hasRetiredFields = true;
+  }
+
+  if (isRecord(current.voice) && isRecord(current.voice.realtime)) {
+    const realtime = current.voice.realtime;
+    if (RETIRED_VOICE_REALTIME_KEYS.some((key) => Object.hasOwn(realtime, key))) {
+      const nextRealtime = { ...realtime };
+      for (const key of RETIRED_VOICE_REALTIME_KEYS) delete nextRealtime[key];
+      current = {
+        ...current,
+        voice: {
+          ...current.voice,
+          realtime: nextRealtime,
+        },
+      };
+      hasRetiredFields = true;
+    }
+  }
+
+  return { current, hasRetiredFields };
+}
+
 /** Validate existing settings before committing removal of retired fields. */
 export function readConfigFileSnapshot(path: string): {
   config: Config;
@@ -13,10 +50,7 @@ export function readConfigFileSnapshot(path: string): {
 } {
   const original = readFileSync(path, 'utf8');
   const raw: unknown = JSON.parse(original);
-  const hasRetiredFields = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-    && Object.hasOwn(raw, 'workflows');
-  const current = hasRetiredFields ? { ...raw } as Record<string, unknown> : raw;
-  if (hasRetiredFields) delete (current as Record<string, unknown>).workflows;
+  const { current, hasRetiredFields } = stripRetiredFields(raw);
   const config = ConfigSchema.parse(current);
 
   return {

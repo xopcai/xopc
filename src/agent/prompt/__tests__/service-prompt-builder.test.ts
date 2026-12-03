@@ -48,7 +48,7 @@ describe('SystemPromptBuilder cache stability', () => {
 });
 
 describe('SystemPromptBuilder runtime responsibility', () => {
-  it('uses coordination rules only for the actual personal conversation', () => {
+  it('appends Personal Assistant guidance onto the unified agent prompt only for the actual personal conversation', () => {
     requireXopcDatabase();
     const agentId = personalAgentId('local-owner');
     const personal = createConversation({ agentId, customData: { personalAgent: true },
@@ -57,36 +57,28 @@ describe('SystemPromptBuilder runtime responsibility', () => {
       routing: { agentId, source: 'subagent', accountId: 'default', peerKind: 'direct', peerId: 'worker' } }).key;
     const builder = new SystemPromptBuilder({ workspace: '/workspace', config: {} as never,
       skillManager: { getPromptForSkillAllowlist: () => '' } as never });
-    const prompt = builder.build([], { conversationId: personal, customInstructions: 'OBSOLETE_PERSONAL_STYLE',
-      registeredToolNames: ['personal_task', 'personal_request', 'read_file', 'personal_result'],
-      agentProfile: { name: 'Coordinator' } });
-    expect(prompt).toContain('## Personal Coordination');
-    expect(prompt).not.toContain('OBSOLETE_PERSONAL_STYLE');
-    expect(prompt).toContain('Tone: friendly and natural.');
-    expect(prompt).toContain('submit the complete request and source references before reading input materials');
-    expect(prompt).toContain('Do not wait, poll, or continue executing the delegated work');
-    expect(prompt).toContain('Submission is not completion');
+    const prompt = builder.build([], { conversationId: personal, customInstructions: 'USER_CUSTOM_RULE',
+      registeredToolNames: ['personal_task', 'read_file', 'personal_result'],
+      agentProfile: { name: 'Ada' } });
+    expect(prompt).toContain('## Personal Assistant');
+    expect(prompt).toContain('USER_CUSTOM_RULE');
+    expect(prompt).toContain('Handle requests directly by default using your full standard capabilities');
+    expect(prompt).toContain('personal_task(command="submit")');
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');
     expect(prompt).toContain('## Response Language');
-    expect(prompt).toContain('### Persona, Ownership & Writing Style');
-    expect(prompt).not.toContain('## Tone & Style');
-    expect(prompt).not.toContain('## Human Collaboration');
-    expect(prompt).not.toContain('## Execution Bias');
-    expect(prompt).not.toContain('## Problem Solving');
-    expect(prompt).not.toContain('### Task Contract');
-    expect(prompt).not.toContain('## Work Continuity');
-    expect(prompt).not.toContain('Read named inputs directly. Search only if missing');
-    expect(prompt).not.toContain('Continue until done or genuinely blocked');
+    expect(prompt).toContain('## Execution Bias');
+    expect(prompt).toContain('## Problem Solving');
+    expect(prompt).toContain('## Human Collaboration');
 
     const workerPrompt = builder.build([], { conversationId: worker, registeredToolNames: ['read_file'] });
-    expect(workerPrompt).not.toContain('## Personal Coordination');
+    expect(workerPrompt).not.toContain('## Personal Assistant');
     const fullWorkerPrompt = builder.build([], { conversationId: worker, promptMode: 'full', registeredToolNames: ['read_file'] });
     expect(fullWorkerPrompt).toContain('## Execution Bias');
     expect(fullWorkerPrompt).toContain('## Problem Solving');
     expect(fullWorkerPrompt).toContain('## Human Collaboration');
     expect(fullWorkerPrompt).toContain('### Task Contract');
     expect(fullWorkerPrompt).toContain('Read named inputs directly. Search only if missing');
-    expect(fullWorkerPrompt).not.toContain('## Personal Coordination');
+    expect(fullWorkerPrompt).not.toContain('## Personal Assistant');
   });
 });

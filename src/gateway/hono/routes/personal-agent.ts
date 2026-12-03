@@ -15,11 +15,9 @@ import { listDeliverables } from '../../../tasks/task-deliverables.js';
 import { legacyNaturalModel } from '../../../voice/realtime/omniRoute.js';
 import { finishPersonalWelcome, getPersonalOnboarding, PersonalOnboardingDraftSchema, PersonalOnboardingStepSchema, savePersonalOnboarding } from '../../../personal-agent/onboarding.js';
 import { TaskOriginRepository } from '../../../tasks/task-origin-repository.js';
-import { getPersonalRequest, listPersonalRequests } from '../../../personal-agent/request-repository.js';
-import { cancelPersonalRequest, personalRequestSnapshot, publishPersonalRequest } from '../../../personal-agent/request-service.js';
 import { resetPersonalConversation } from '../../../personal-agent/conversation-reset.js';
 import {
-  createOrResumePersonalAgent, ensurePersonalConversationVisibility, listPersonalModels, patchPersonalProfile, refreshPersonalDelegationGuidance,
+  createOrResumePersonalAgent, ensurePersonalConversationVisibility, patchPersonalProfile,
   PersonalAppearanceSchema,
 } from '../../../personal-agent/service.js';
 import { respondStartupUnavailable } from '../lib/startup-unavailable.js';
@@ -168,7 +166,6 @@ export function registerPersonalAgentRoutes(authenticated: Hono, deps: Authentic
   authenticated.get('/api/personal-agent', async c => {
     const ownerId = owner(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    await refreshPersonalDelegationGuidance(deps.service, ownerId);
     ensurePersonalConversationVisibility(ownerId);
     return c.json({ ok: true, payload: profilePayload(getPersonalAgent(ownerId)) });
   });
@@ -191,41 +188,6 @@ export function registerPersonalAgentRoutes(authenticated: Hono, deps: Authentic
     markPersonalRead(record.conversationId, parsed.data.transcriptId, parsed.data.lastSeq);
     deps.service.emit('personal.unread.updated', { conversationId: record.conversationId });
     return c.json({ ok: true, payload: personalUnreadSnapshot(record.conversationId) });
-  });
-
-  authenticated.get('/api/personal-agent/models', async c => {
-    if (!owner(c)) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    return c.json({ ok: true, payload: await listPersonalModels() });
-  });
-
-  authenticated.get('/api/personal-agent/requests', c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const record = getPersonalAgent(ownerId);
-    return c.json({ ok: true, payload: record ? listPersonalRequests(record.conversationId).map(personalRequestSnapshot) : [] });
-  });
-
-  authenticated.get('/api/personal-agent/requests/:requestId', c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const request = getPersonalRequest(c.req.param('requestId'));
-    if (!request || request.conversationId !== getPersonalAgent(ownerId)?.conversationId) return c.json({ ok: false, error: 'Request not found' }, 404);
-    return c.json({ ok: true, payload: personalRequestSnapshot(request) });
-  });
-
-  authenticated.post('/api/personal-agent/requests/:requestId/cancel', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = owner(c);
-    if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
-    const request = getPersonalRequest(c.req.param('requestId'));
-    if (!request || request.conversationId !== getPersonalAgent(ownerId)?.conversationId) return c.json({ ok: false, error: 'Request not found' }, 404);
-    const body = z.object({ expectedVersion: z.number().int().positive() }).strict().safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ ok: false, error: 'expectedVersion is required' }, 400);
-    if (body.data.expectedVersion !== request.version) return c.json({ ok: false, error: 'Request changed' }, 409);
-    try {
-      const cancelled = cancelPersonalRequest(request);
-      publishPersonalRequest(cancelled);
-      return c.json({ ok: true, payload: { ...cancelled, executionStopConfirmed: false } });
-    } catch (error) { return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 409); }
   });
 
   authenticated.get('/api/personal-agent/onboarding', c => {
@@ -280,7 +242,7 @@ export function registerPersonalAgentRoutes(authenticated: Hono, deps: Authentic
     const parsed = CreateSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid create request' }, 400);
     try {
-      const record = await createOrResumePersonalAgent(deps.service, ownerId, parsed.data.model, listPersonalModels,
+      const record = await createOrResumePersonalAgent(deps.service, ownerId, parsed.data.model,
         parsed.data.displayName && parsed.data.appearance
           ? { displayName: parsed.data.displayName, appearance: parsed.data.appearance }
           : undefined);

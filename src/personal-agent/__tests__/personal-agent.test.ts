@@ -40,7 +40,9 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { createDevice, issueDeviceTokenPair } from '../../storage/sqlite/device-access-repository.js';
 import { DEFAULT_MOBILE_SCOPES } from '../../gateway/security/gateway-scopes.js';
 import { getPersonalAgent, isPersonalConversation, personalAgentId, personalConversationId } from '../repository.js';
-import { createOrResumePersonalAgent, ensurePersonalConversationVisibility, personalInstructions, updatePersonalProfileRecord } from '../service.js';
+import { buildPersonalAssistantSection } from '../prompts.js';
+import { createOrResumePersonalAgent, ensurePersonalConversationVisibility, updatePersonalProfileRecord } from '../service.js';
+import * as providers from '../../providers/index.js';
 
 import { PERSONAL_RELIABILITY_RULES } from '../communication.js';
 
@@ -70,7 +72,7 @@ describe('personal Agent identity', () => {
       const conversationId = personalConversationId('local-owner');
       const repository = new AgentCatalogRepository();
       repository.ensureInitialized();
-      repository.create({ id: agentId, profile: { name: 'Personal AI', emoji: '✦' }, runtime: { thinkingLevel: 'off' } }, { ready: true });
+      repository.create({ id: agentId, profile: { name: 'Personal AI', emoji: '✦' } }, { ready: false });
       createConversation({ agentId, customData: { personalAgent: true } }, '', conversationId);
       appendTranscriptEntry(conversationId, { role: 'user', content: 'Hi' });
       expect(listSessionMetadata({ limit: 10 }).items.map((item) => item.key)).toContain(conversationId);
@@ -94,6 +96,7 @@ describe('personal Agent identity', () => {
       expect(loadedDraft.status).toBe(200);
       expect(await loadedDraft.json()).toMatchObject({ ok: true, payload: { draft: { displayName: '阿沐' } } });
       expect((await fetch(`${onboardingUrl}/welcome`, { method: 'POST', headers })).status).toBe(409);
+      await new AgentCatalogService().update(agentId, {});
       setSessionConfig(conversationId, { thinkingLevel: 'off', fixedModel: true, modelOverride: 'test/fast' }, dir);
       const first = getPersonalAgent('local-owner');
       if (!first) throw new Error('Missing Personal AI');
@@ -109,19 +112,21 @@ describe('personal Agent identity', () => {
       const tools = new AgentToolsFactory({ workspace: dir, bus: {} as MessageBus,
         getCurrentContext: () => null, dispatchTaskRuns: () => {} })
         .createCoreTools({ agentId: first.agentId, conversationId: first.conversationId,
-          toolAllowlist: ['xopc_use', 'exec_command', 'personal_task', 'personal_preference'] })
+          toolAllowlist: ['xopc_use', 'exec_command', 'personal_task', 'personal_result'] })
         .map(tool => tool.name);
       expect(tools).toContain('personal_task');
-      expect(tools).not.toContain('personal_preference');
-      expect(tools).not.toContain('xopc_use');
-      expect(tools).not.toContain('exec_command');
+      expect(tools).toContain('personal_result');
+      expect(tools).toContain('xopc_use');
+      expect(tools).toContain('exec_command');
       const ordinary = createConversation({ agentId: first.agentId }, dir).key;
       const ordinaryTools = new AgentToolsFactory({ workspace: dir, bus: {} as MessageBus,
         getCurrentContext: () => null, dispatchTaskRuns: () => {} })
         .createCoreTools({ agentId: first.agentId, conversationId: ordinary,
-          toolAllowlist: ['xopc_use', 'exec_command', 'personal_task', 'personal_preference'] }).map(tool => tool.name);
+          toolAllowlist: ['xopc_use', 'exec_command', 'personal_task', 'personal_result'] }).map(tool => tool.name);
       expect(ordinaryTools).toContain('xopc_use');
       expect(ordinaryTools).toContain('exec_command');
+      expect(ordinaryTools).not.toContain('personal_task');
+      expect(ordinaryTools).not.toContain('personal_result');
       repository.create({ id: 'researcher', profile: { name: 'Research Assistant' },
         toolAllowlist: ['web_search'], tools: { web_fetch: { mode: 'deny' } } }, { ready: true });
       repository.create({ id: 'coder', profile: { name: 'Coding Expert' }, toolAllowlist: ['exec_command'] }, { ready: true });
@@ -146,7 +151,7 @@ describe('personal Agent identity', () => {
         'loopi-curious');
       expect(preserved?.voiceCallPreferences).toEqual({ naturalModel: 'boson/higgs-realtime', higgsVoice: 'chloe' });
       expect(getPersonalAgent('local-owner')?.displayName).toBe('阿沐');
-      expect(repository.get(agentId)?.profile?.instructions).toBe(personalInstructions());
+      expect(repository.get(agentId)?.profile?.instructions).toBeUndefined();
       expect(getSqliteDatabase().prepare("SELECT name FROM sqlite_master WHERE name = 'personal_agents'").get()).toBeUndefined();
 
       const beforeProfile = getPersonalAgent('local-owner')!;
@@ -369,34 +374,41 @@ describe('personal Agent identity', () => {
     }
   }, 30_000);
 
-  it('uses the same product default style for every Personal AI', () => {
-    const gentle = personalInstructions();
-    const direct = personalInstructions();
-    expect(gentle).not.toContain('Joyce');
-    expect(gentle).toContain('shared user profile');
-    expect(gentle).toBe(direct);
-    expect(direct).toContain('help name the core problem');
-    expect(direct).not.toContain('Joyce');
-    expect(direct).toContain('personal_task(command="submit")');
-    expect(direct).toContain('requiredSkills=[canonicalName]');
-    expect(direct).toContain('Set requirements.requestedAgentId only when the user explicitly names a specialist Agent');
-    expect(direct).toContain('omit it and let the host select the executor, even when one specialist looks like a clear fit');
-    expect(direct).not.toContain('call delegate_task');
-    expect(direct).toContain('Do not invent extra analyses');
-    expect(direct).toContain('Answer directly when your capabilities suffice');
-    expect(direct).toContain('ask one short question directly in your reply');
-    expect(direct).toContain('Never use clarify');
-    expect(direct).toMatch(/acknowledge once after confirmed persistence/i);
-    expect(direct).toContain('Reuse the existing Task');
-    expect(direct).toContain('For current news or other live facts');
+  it('builds a concise unified Personal Assistant section for registered personal tools', () => {
+    const section = buildPersonalAssistantSection([
+      'personal_task',
+      'personal_result',
+      'personal_attention',
+      'personal_inbox',
+    ]);
+    expect(section).not.toContain('Joyce');
+    expect(section).toContain('shared user profile');
+    expect(section).toContain('Handle requests directly by default using your full standard capabilities');
+    expect(section).toContain('personal_task(command="submit")');
+    expect(section).toContain('Set `requirements.requestedAgentId` only when the user explicitly names a specialist.');
+    expect(section).toContain('personal_task(command="follow_up")');
+    expect(section).toContain('personal_result');
+    expect(section).toContain('personal_attention');
+    expect(section).toContain('personal_inbox');
+    for (const rule of PERSONAL_RELIABILITY_RULES) {
+      expect(section).toContain(rule);
+    }
   });
 
-  it('keeps personal model and thinking preferences in its conversation without restricting ordinary Ada chats', async () => {
+  it('provisions Personal AI on the unified agent config without tool allowlist or skill restrictions', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'xopc-personal-create-'));
     const previousStateDir = process.env.XOPC_STATE_DIR;
     process.env.XOPC_STATE_DIR = dir;
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: join(dir, 'xopc.db') });
+    const modelsById = ['fast', 'slow'].map(id => ({
+      provider: 'test',
+      id,
+      name: id === 'fast' ? 'Fast' : 'Slow',
+      api: 'openai-responses',
+      reasoning: true,
+    }) as Model<Api>);
+    const modelsSpy = vi.spyOn(providers, 'getAvailableModels').mockResolvedValue(modelsById);
     try {
       const repository = new AgentCatalogRepository();
       repository.ensureInitialized();
@@ -406,37 +418,31 @@ describe('personal Agent identity', () => {
         models: { ...settings.defaults.models, intents: { fast: { primary: 'test/fast', fallbacks: [] } } },
       }, settings.revision);
       const gateway = { refreshAgentCatalog: () => {} } as unknown as GatewayService;
-      const models = async () => [{ id: 'test/slow', name: 'Slow' }, { id: 'test/fast', name: 'Fast' }];
       const [first, second] = await Promise.all([
-        createOrResumePersonalAgent(gateway, 'local-owner', undefined, models),
-        createOrResumePersonalAgent(gateway, 'local-owner', undefined, models),
+        createOrResumePersonalAgent(gateway, 'local-owner'),
+        createOrResumePersonalAgent(gateway, 'local-owner'),
       ]);
       expect(first.state).toBe('ready');
       expect(second.conversationId).toBe(first.conversationId);
-      expect(new AgentCatalogRepository().get(first.agentId)?.toolAllowlist).toContain('personal_task');
-      expect(new AgentCatalogRepository().get(first.agentId)?.toolAllowlist).not.toContain('exec_command');
-      for (const rule of PERSONAL_RELIABILITY_RULES) {
-        expect(new AgentCatalogRepository().get(first.agentId)?.profile?.instructions).toContain(rule);
-      }
-      expect(new AgentCatalogRepository().get(first.agentId)?.skills).toEqual({ mode: 'replace', include: [] });
-      expect(new AgentCatalogRepository().get(first.agentId)?.runtime?.thinkingLevel).toBeUndefined();
-      expect(new AgentCatalogRepository().get(first.agentId)?.models?.chat).toMatchObject({ primary: 'test/fast', fallbacks: [] });
+      const agent = new AgentCatalogRepository().get(first.agentId);
+      expect(agent?.toolAllowlist).toBeUndefined();
+      expect(agent?.skills).toBeUndefined();
+      expect(agent?.profile?.instructions).toBeUndefined();
+      expect(agent?.runtime?.thinkingLevel).toBeUndefined();
       expect(getSessionMetadata(first.conversationId)?.agentId).toBe(first.agentId);
       expect(getSessionMetadata(first.conversationId)?.hiddenFromSessionList).toBe(true);
       expect(getSessionConfig(first.conversationId)).toMatchObject({
-        thinkingLevel: 'off', fixedModel: true, modelOverride: 'test/fast',
+        thinkingLevel: 'medium',
       });
       deleteSessionConfig(first.conversationId);
-      expect(getPersonalAgent('local-owner')?.state).toBe('provisioning');
-      const resumed = await createOrResumePersonalAgent(gateway, 'local-owner', undefined, models);
+      expect(getPersonalAgent('local-owner')?.state).toBe('ready');
+      const resumed = await createOrResumePersonalAgent(gateway, 'local-owner');
       expect(resumed.conversationId).toBe(first.conversationId);
       expect(resumed.state).toBe('ready');
       expect(getSqliteDatabase().prepare(`SELECT COUNT(*) AS count FROM sessions WHERE agent_id = ?`).get(first.agentId))
         .toMatchObject({ count: 1 });
       const sessionConfigStore = new SessionConfigStore('');
       const restore = vi.fn();
-      const modelsById = ['fast', 'slow'].map(id => ({ provider: 'test', id,
-        api: 'openai-responses', reasoning: true }) as Model<Api>);
       const modelManager = { findByRef: (ref: string) => modelsById.find(model => `test/${model.id}` === ref),
         getModelForSession: () => 'test/fast', restoreSessionModel: restore,
         getResolvedModelForSession: () => modelsById[1] };
@@ -446,6 +452,8 @@ describe('personal Agent identity', () => {
         modelManager: modelManager as never, agentManager: runtime as never,
         getConfig: () => undefined,
       });
+      expect(await configService.patch(first.conversationId, { model: 'test/fast', thinkingLevel: 'off', fixedModel: true }))
+        .toEqual({ ok: true });
       const original = await sessionConfigStore.get(first.conversationId);
       await new AgentCatalogService().update(first.agentId, {
         models: { chat: { primary: 'test/slow', fallbacks: [] } },
@@ -476,7 +484,7 @@ describe('personal Agent identity', () => {
       await hydrator.thinking(first.conversationId);
       expect(restore).toHaveBeenLastCalledWith(first.conversationId, 'test/slow', true);
       expect(runtime.setThinkingLevel).toHaveBeenLastCalledWith(first.conversationId, 'high');
-      expect(await createOrResumePersonalAgent(gateway, 'local-owner', undefined, models)).toMatchObject({ state: 'ready' });
+      expect(await createOrResumePersonalAgent(gateway, 'local-owner')).toMatchObject({ state: 'ready' });
       expect(repository.get(first.agentId)?.runtime?.thinkingLevel).toBeUndefined();
       const ordinary = createConversation({ agentId: first.agentId, sourceChannel: 'webchat' }, dir);
       expect(isPersonalConversation(ordinary.key)).toBe(false);
@@ -484,7 +492,7 @@ describe('personal Agent identity', () => {
         .toEqual({ ok: true });
       expect(await configService.patch(first.conversationId, { thinkingLevel: 'off' })).toEqual({ ok: true });
       expect(await sessionConfigStore.get(ordinary.key)).toMatchObject({ thinkingLevel: 'high' });
-      expect(await createOrResumePersonalAgent(gateway, 'local-owner', undefined, models)).toMatchObject({ state: 'ready' });
+      expect(await createOrResumePersonalAgent(gateway, 'local-owner')).toMatchObject({ state: 'ready' });
       expect(await sessionConfigStore.get(first.conversationId)).toMatchObject({ modelOverride: 'test/slow', thinkingLevel: 'off' });
       expect(repository.get(first.agentId)?.runtime?.thinkingLevel).toBeUndefined();
       const readConfig = async () => {
@@ -528,6 +536,7 @@ describe('personal Agent identity', () => {
         await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       }
     } finally {
+      modelsSpy.mockRestore();
       closeXopcDatabase();
       resetXopcDatabaseSingletonForTest();
       if (previousStateDir === undefined) delete process.env.XOPC_STATE_DIR;

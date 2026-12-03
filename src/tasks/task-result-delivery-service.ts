@@ -16,8 +16,6 @@ import { enqueuePersonalReply } from '../personal-agent/reply-composer.js';
 import { isGenericReportFileName, resolvePersonalReportTitle } from '../personal-agent/reply-report-title.js';
 import { warmPersonalResult } from '../personal-agent/result-reader.js';
 import { recordPersonalPerformance } from '../personal-agent/performance.js';
-import { personalRequestForTask } from '../personal-agent/request-repository.js';
-import { drainPersonalRequestContinuations, drainPersonalRequestResults } from '../personal-agent/request-delivery.js';
 import { taskInstructionSequence } from './task-research-result.js';
 import { TaskRepository } from './task-repository.js';
 import { TaskConversationRepository } from './task-conversation-repository.js';
@@ -61,9 +59,6 @@ export class TaskResultDeliveryService {
   readonly #repository = new TaskResultDeliveryRepository();
 
   async drain(notify: (conversationId: string, deliveryId: string) => void, limit = 20): Promise<number> {
-    // Stage any completed connected-app Task results into the unified task_result_deliveries outbox first.
-    drainPersonalRequestContinuations((conversationId, requestId) => notify(conversationId, requestId));
-    drainPersonalRequestResults((conversationId, requestId, deliveryId) => notify(conversationId, deliveryId ?? requestId));
     let delivered = 0;
     for (const row of this.#repository.pending(limit)) {
       try {
@@ -124,7 +119,7 @@ export class TaskResultDeliveryService {
               : `${delivery.taskTitle}: ${outcome.status === 'failed' ? 'Request incomplete' : outcome.status === 'partial' ? 'Partial results ready'
                 : normalizedDeliverables.length ? 'Results ready' : 'Result returned'}.`;
             if (personal) warmPersonalResult(delivery.conversationId, delivery.deliveryId);
-            if (personal && (delivery.text || !outcome.research?.finalText) && !personalRequestForTask(delivery.taskId)) enqueuePersonalReply({ delivery: { ...delivery, outcome },
+            if (personal && (delivery.text || !outcome.research?.finalText)) enqueuePersonalReply({ delivery: { ...delivery, outcome },
               report: reportText || statusText,
               objective: currentTask.contract?.objective ?? delivery.taskTitle });
             const nonPersonalBody = delivery.text?.trim() || outcome.summary?.trim();

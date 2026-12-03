@@ -15,7 +15,7 @@ import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { resolveUserContextSessionAccess } from '../../../user-context/access-policy.js';
 import { createLogger } from '../../../utils/logger.js';
 import { getCurrentPersonalTranscriptId, getPersonalAgentByConversation } from '../../repository.js';
-import { userText } from '../attention-sources.js';
+import { userText } from '../attention-repository.js';
 import {
   isExplicitFollowUp,
   isExplicitOneShotFollowUp,

@@ -18,11 +18,9 @@ export function isProactiveDataAccessAgent(params: Pick<ProactiveDataAccessParam
 }
 
 /**
- * Build principle-driven agency and judgment guidance for `main` (Personal Agent carries
- * its delegation-oriented counterpart in `src/personal-agent/prompts.ts`).
+ * Build principle-driven agency and judgment guidance for the Personal Agent and default (`main`) agent.
  */
 export function buildProactiveDataAccessGuide(params: ProactiveDataAccessParams): string {
-  if (params.promptRole === 'personal') return '';
   if (!isProactiveDataAccessAgent(params)) return '';
 
   const tools = new Set(params.toolNames.map(name => name.trim().toLowerCase()).filter(Boolean));

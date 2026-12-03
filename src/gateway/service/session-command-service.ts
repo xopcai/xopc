@@ -62,7 +62,7 @@ export async function receiveSessionCommand(service: GatewayService, conversatio
     const managesOwnModel = externalAgent
       ? getExternalAgentDriver(externalAgent.execution.kind).capabilities.managesOwnModel
       : false;
-    const configuredThinking = personal || managesOwnModel ? undefined : ('creation' in command
+    const configuredThinking = managesOwnModel ? undefined : ('creation' in command
       ? resolveEffectiveAgentConfigForAgent(command.creation.agentId)
       : resolveEffectiveAgentConfigForSession(conversationId)).config.runtime.thinkingLevel;
     if (configuredThinking && 'creation' in command && command.creation.thinkingLevel !== configuredThinking) {

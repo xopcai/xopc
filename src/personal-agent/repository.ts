@@ -7,7 +7,6 @@ import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import type { StoredAgent } from '../agent-catalog/types.js';
 import type { Config } from '../config/schema.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
-import { getSessionConfig } from '../storage/sqlite/config-repository.js';
 import {
   readConversationUnreadSnapshot,
   updateConversationReadCursor,
@@ -60,14 +59,13 @@ function personalSession(column: 'agent_id' | 'conversation_id', value: string):
 function appearanceFrom(agent: StoredAgent): PersonalAppearance {
   const avatar = agent.profile?.avatar;
   if (avatar === 'xopc:custom') return 'custom';
-  if (avatar === 'xopc:loopi:curious' || avatar === 'xopc:loopi:listen' || (!avatar && agent.profile?.emoji === '☁')) return 'loopi-curious';
-  if (avatar === 'xopc:loopi:care' || (!avatar && agent.profile?.emoji === '◕')) return 'loopi-care';
+  if (avatar === 'xopc:loopi:curious') return 'loopi-curious';
+  if (avatar === 'xopc:loopi:care') return 'loopi-care';
   return 'loopi';
 }
 
 function toRecord(ownerId: string, agent: StoredAgent, session: PersonalSession | null): PersonalAgentRecord {
-  const config = session ? getSessionConfig(session.conversation_id) : null;
-  const ready = agent.provisioningState === 'ready' && session && config?.fixedModel;
+  const ready = agent.provisioningState === 'ready' && Boolean(session);
   return {
     ownerId,
     agentId: agent.id,

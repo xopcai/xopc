@@ -11,7 +11,7 @@ import {
   getAttentionSources,
   type AttentionSource,
   type AttentionThread,
-} from '../attention-sources.js';
+} from '../attention-repository.js';
 import {
   listOverdueActiveOneShotThreads,
   persistSettledOneShotThread,

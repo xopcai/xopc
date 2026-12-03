@@ -13,7 +13,6 @@ export interface SelectionRecord {
   conversationId: string;
   taskId?: string;
   taskRunId?: string;
-  personalRequestId?: string;
   decisionGroupId: string;
   previousSelectionId?: string;
   idempotencyKey: string;
@@ -32,14 +31,14 @@ export interface SelectionRecord {
 
 type Row = {
   id: string; conversation_id: string; task_id: string | null; task_run_id: string | null;
-  personal_request_id: string | null; decision_group_id: string; previous_selection_id: string | null;
+  decision_group_id: string; previous_selection_id: string | null;
   idempotency_key: string; request_hash: string; selected_agent_id: string;
   requirements_json: string; assessment_json: string; selection_source: SelectionRecord['selectionSource'];
   reason_source: SelectionRecord['reasonSource']; candidates_json: string | null; selection_reason: string; status: SelectionStatus; reason_code: string | null; created_at: number;
 };
 function decode(row: Row): SelectionRecord {
   return { id: row.id, conversationId: row.conversation_id, taskId: row.task_id ?? undefined,
-    taskRunId: row.task_run_id ?? undefined, personalRequestId: row.personal_request_id ?? undefined,
+    taskRunId: row.task_run_id ?? undefined,
     decisionGroupId: row.decision_group_id, previousSelectionId: row.previous_selection_id ?? undefined,
     idempotencyKey: row.idempotency_key, requestHash: row.request_hash, selectedAgentId: row.selected_agent_id,
     requirements: JSON.parse(row.requirements_json), assessment: JSON.parse(row.assessment_json),
@@ -63,11 +62,10 @@ export class AgentSelectionRepository {
     return row && decode(row);
   }
 
-  list(conversationId: string, filter: { taskId?: string; requestId?: string; offset?: number; limit?: number } = {}): SelectionRecord[] {
+  list(conversationId: string, filter: { taskId?: string; offset?: number; limit?: number } = {}): SelectionRecord[] {
     const clauses = ['conversation_id = ?'];
     const args: Array<string | number> = [conversationId];
     if (filter.taskId) { clauses.push('task_id = ?'); args.push(filter.taskId); }
-    if (filter.requestId) { clauses.push('personal_request_id = ?'); args.push(filter.requestId); }
     return (getSqliteDatabase().prepare(`SELECT * FROM agent_selection_records WHERE ${clauses.join(' AND ')}
       ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, Math.min(100, Math.max(1, filter.limit ?? 20)), Math.max(0, filter.offset ?? 0)) as Row[]).map(decode);
   }
@@ -75,7 +73,7 @@ export class AgentSelectionRepository {
   create(input: {
     conversationId: string; key: string; requestHash: string; requirements: SpecialistTaskRequirements;
     assessment: SpecialistAssessment; source: SelectionRecord['selectionSource']; reason?: string; reasonSource?: SelectionRecord['reasonSource'];
-    candidates?: SelectionRecord['candidates']; previousSelectionId?: string; requestId?: string; status: SelectionStatus;
+    candidates?: SelectionRecord['candidates']; previousSelectionId?: string; status: SelectionStatus;
   }): SelectionRecord {
     const existing = this.find(input.conversationId, input.key);
     if (existing) {
@@ -95,7 +93,7 @@ export class AgentSelectionRepository {
       selected_profile_json, assessment_json, candidates_json, selection_source, reason_source, selection_reason, status, reason_code, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, input.conversationId,
       readCurrentTranscriptId(db, input.conversationId) ?? null, getSessionInputState(input.conversationId).activeInputId ?? null,
-      input.requestId ?? null, previous?.decision_group_id ?? id, previous?.id ?? null, input.key, input.requestHash,
+      null, previous?.decision_group_id ?? id, previous?.id ?? null, input.key, input.requestHash,
       input.assessment.id, input.assessment.revision ?? null, input.assessment.matcherVersion, input.assessment.catalogRevision,
       JSON.stringify(input.requirements), input.assessment.specialistProfile ? JSON.stringify(input.assessment.specialistProfile) : null,
       JSON.stringify(input.assessment), input.candidates ? JSON.stringify(input.candidates.slice(0, 10)) : null, input.source, input.reasonSource ?? (input.reason ? 'model' : 'system'), (input.reason ?? 'Selected Agent validated').slice(0, 500),

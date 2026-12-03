@@ -22,7 +22,7 @@ import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { personalAgentId } from '../../../personal-agent/repository.js';
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskConversationRepository } from '../../../tasks/task-conversation-repository.js';
-import { PERSONAL_MAIN_TOOL_IDS } from '../../../personal-agent/policy.js';
+import { PERSONAL_ONLY_TOOL_IDS } from '../../embedded/execution-tool-policy.js';
 import { ProjectStore } from '../../../projects/project-store.js';
 import { SessionStore } from '../../../session/store.js';
 import { STARTER_AGENTS } from '../../starter-agents.js';
@@ -147,7 +147,7 @@ describe('AgentToolsFactory', () => {
     for (const conversationId of [undefined, createConversation({ agentId: 'main' }).key,
       createConversation({ agentId: personalAgentId('local-owner') }).key]) {
       const names = factory.createCoreTools({ conversationId,
-        toolAllowlist: [...PERSONAL_MAIN_TOOL_IDS, 'clarify'] }).map(tool => tool.name);
+        toolAllowlist: [...PERSONAL_ONLY_TOOL_IDS, 'clarify'] }).map(tool => tool.name);
       expect(names.some(name => name.startsWith('personal_'))).toBe(false);
       expect(names).toContain('clarify');
     }
@@ -199,33 +199,30 @@ describe('AgentToolsFactory', () => {
     new TaskConversationRepository().activateExecutionSession({ taskId: task.id, conversationId: replacement, agentId: 'main' });
     for (const name of taskTools) expect(names()).not.toContain(name);
   });
-  it('exposes fast local and web lookup tools alongside unified personal_task without shell or mutation tools', () => {
+  it('exposes the full standard Agent tool surface plus the 4 Personal tools in Personal conversations', () => {
     const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null,
       dispatchTaskRuns: () => {}, getSessionStore: () => ({}) as never,
-      getSelfConfigService: () => undefined,
+      getProactiveHubService: () => ({}) as never,
       getPrimaryModel: () => ({ provider: 'test', id: 'fast', input: ['text'] }) as never });
     const conversationId = createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } }).key;
-    const tools = factory.createCoreTools({ conversationId, toolAllowlist: PERSONAL_MAIN_TOOL_IDS });
-    expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining([
-      'read_file', 'list_dir', 'read_media', 'web_search', 'web_fetch',
-      'session_search', 'personal_read', 'personal_task', 'user_context_read', 'knowledge_read',
+    const tools = factory.createCoreTools({ conversationId });
+    const names = tools.map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining([
+      'read_file', 'write_file', 'apply_patch', 'exec_command', 'list_dir', 'find', 'grep',
+      'read_media', 'web_search', 'web_fetch', 'xopc_use', 'clarify',
+      'session_search', 'user_context_search', 'user_context_get', 'user_context_update',
+      'knowledge_search', 'knowledge_get', 'knowledge_write',
+      'personal_task', 'personal_result', 'personal_attention', 'personal_inbox',
     ]));
-    expect(tools.map(tool => tool.name)).not.toEqual(expect.arrayContaining([
-      'user_context_search', 'user_context_get', 'knowledge_search', 'knowledge_get',
-      'personal_request', 'personal_capability',
+    expect(names).not.toEqual(expect.arrayContaining([
+      'personal_read', 'personal_note', 'personal_calendar', 'personal_schedule',
+      'personal_self_config', 'personal_memory', 'personal_request', 'personal_capability',
+      'user_context_read', 'knowledge_read',
     ]));
-    expect(PERSONAL_MAIN_TOOL_IDS).toContain('personal_attention');
-    expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['personal_result', 'personal_self_config']));
-    expect(tools.map(tool => tool.name)).not.toEqual(expect.arrayContaining(['clarify', 'find', 'grep', 'write_file', 'apply_patch', 'exec_command']));
-    expect(tools.find(tool => tool.name === 'session_search')?.description).toContain('No model or network calls');
-  });
-
-  it('blocks ordinary clarification on personal Agents even with a stale allowlist, preserving specialist tools', () => {
-    const factory = new AgentToolsFactory({ workspace: '/tmp', bus: {} as MessageBus, getCurrentContext: () => null,
-      dispatchTaskRuns: () => {} });
-    const conversationId = createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } }).key;
-    expect(factory.createCoreTools({ conversationId, toolAllowlist: ['personal_task', 'clarify'] }).map(tool => tool.name)).toEqual(['personal_task']);
-    expect(factory.createCoreTools({ toolAllowlist: ['clarify'] }).map(tool => tool.name)).toEqual(['clarify']);
+    expect(getXopcToolMetadata(tools.find(tool => tool.name === 'personal_task')!)?.exposure).not.toBe('deferred');
+    for (const deferredName of ['personal_result', 'personal_attention', 'personal_inbox']) {
+      expect(getXopcToolMetadata(tools.find(tool => tool.name === deferredName)!)?.exposure).toBe('deferred');
+    }
   });
 
   it('provides Conductor with the ordinary Agent tool surface', () => {
@@ -477,7 +474,7 @@ describe('AgentToolsFactory', () => {
       getSessionStore: () => store,
       getPrimaryModel: () => ({ provider: 'test', id: 'fast', input: ['text'] }) as never,
     });
-    const adaSearch = adaFactory.createCoreTools({ conversationId: adaConv, agentId: adaAgent, toolAllowlist: PERSONAL_MAIN_TOOL_IDS })
+    const adaSearch = adaFactory.createCoreTools({ conversationId: adaConv, agentId: adaAgent })
       .find(tool => tool.name === 'session_search')!;
     const adaList = JSON.parse((await adaSearch.execute('ada-list', { limit: 10 })).content[0].text);
     const adaListedIds = adaList.results.map((item: { key: string }) => item.key);

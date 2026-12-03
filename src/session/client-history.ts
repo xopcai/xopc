@@ -625,7 +625,7 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
     }
   }
   if (customType === 'task_allocation_status' && (r.display === false || isRoutineTaskAllocationStatus(r.details))) return null;
-  if (customType === 'personal_request_status' || customType === 'task_allocation_status') {
+  if (customType === 'task_allocation_status') {
     const content = typeof r.content === 'string' ? r.content : '';
     return { role: 'assistant', kind: 'message', startsNewBubble: true,
       content, rawContent: [{ type: 'text', text: content }],

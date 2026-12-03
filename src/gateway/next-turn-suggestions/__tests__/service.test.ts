@@ -221,7 +221,7 @@ describe('next turn suggestions', () => {
         status: 'succeeded', summary: text, deliverables: [], evidence: [], createdAt: new Date().toISOString() } });
     appendTranscriptEntry(conversationId, { role: 'custom', customType: TASK_RESULT_DELIVERY_TYPE,
       content: text, details: delivery, display: true, timestamp: Date.now() });
-    appendTranscriptEntry(conversationId, { role: 'custom', customType: 'personal_request_status',
+    appendTranscriptEntry(conversationId, { role: 'custom', customType: 'internal_status_note',
       content: 'STATUS_SECRET', display: true });
     resolve('泉州明天天气查到了吗？');
     await vi.waitFor(() => expect(service.get(conversationId, 'zh').status).toBe('ready'));

@@ -65,15 +65,6 @@ export function getTaskValidationStateForReply(
   ).get(taskId) as { version: number; resolution: string | null; latest_contract_version: number } | undefined;
 }
 
-export function getPersonalRequestValidationStateForReply(
-  requestId: string,
-  db: DatabaseSync = getSqliteDatabase(),
-): { state: string; transcript_id: string } | undefined {
-  return db.prepare(
-    'SELECT state, transcript_id FROM personal_requests WHERE request_id = ?',
-  ).get(requestId) as { state: string; transcript_id: string } | undefined;
-}
-
 export function readOriginalSessionRequestContent(
   conversationId: string,
   requestInputId: string,
@@ -158,16 +149,6 @@ export function markReplyDeliveredWithEntry(
   db.prepare(
     "UPDATE task_result_deliveries SET reply_status = 'delivered', reply_message_entry_id = ? WHERE delivery_id = ?",
   ).run(entryId, deliveryId);
-}
-
-export function linkPersonalRequestDeliveryEntry(
-  requestId: string,
-  entryId: string,
-  db: DatabaseSync = getSqliteDatabase(),
-): void {
-  db.prepare(
-    'UPDATE personal_requests SET delivery_entry_id = ? WHERE request_id = ?',
-  ).run(entryId, requestId);
 }
 
 export function listClaimedGeneratingReplyConversations(
@@ -280,18 +261,6 @@ export function markReplyNotified(
   db.prepare(
     'UPDATE task_result_deliveries SET reply_notified_at = ?, reply_lease_until = 0 WHERE delivery_id = ?',
   ).run(notifiedAt, deliveryId);
-}
-
-export function markPersonalRequestReplyNotified(
-  requestId: string,
-  taskRunId: string,
-  notifiedAt = Date.now(),
-  db: DatabaseSync = getSqliteDatabase(),
-): void {
-  db.prepare(
-    `UPDATE personal_requests SET notified_at = ? WHERE request_id = ?
-     AND (json_extract(parameters_json, '$.taskRunId') IS NULL OR json_extract(parameters_json, '$.taskRunId') = ?)`,
-  ).run(notifiedAt, requestId, taskRunId);
 }
 
 export function recordReplyFailure(
