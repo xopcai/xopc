@@ -10,6 +10,7 @@ import { ConfigSchema } from '../../config/schema.js';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { LocalWorktreeManager } from '../../execution-environments/local-worktree-manager.js';
 import { ExecutionEnvironmentStore } from '../../execution-environments/store.js';
+import { ProjectContextRepository } from '../../projects/project-context-repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { ensureSessionRecord, getCurrentTranscriptId, resetSessionRecord } from '../../storage/sqlite/session-repository.js';
@@ -228,5 +229,56 @@ describe('session context summary', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect((await response.json()).summary.work).toEqual({});
+  });
+
+  it('extracts external links from transcript and merges with project-saved context items', async () => {
+    new ProjectContextRepository().upsert(
+      projectId,
+      {
+        kind: 'link',
+        target: 'https://github.com/acme/today-cloud/pull/418#discussion_r42',
+        title: 'PR #418 Review · Auth race fix',
+        summary: 'Reviewer requested concurrency test',
+        pinned: true,
+      },
+      { kind: 'agent', id: 'main' },
+      1000,
+    );
+    appendTranscriptEntry(conversationId, {
+      role: 'user',
+      content: '请帮我看 https://github.com/acme/today-cloud/pull/418#discussion_r42 和 https://acme.slack.com/archives/C123/p173000001',
+      timestamp: 2000,
+    } as Parameters<typeof appendTranscriptEntry>[1]);
+
+    const result = await getSessionContextSummary(config, conversationId, owner);
+    expect(result?.contextItems).toHaveLength(2);
+    expect(result?.contextItems?.[0]).toMatchObject({
+      scope: 'project',
+      origin: 'agent',
+      category: 'pr_review',
+      title: 'PR #418 Review · Auth race fix',
+      summary: 'Reviewer requested concurrency test',
+      mentionedInSession: true,
+      pinned: true,
+    });
+    expect(result?.contextItems?.[1]).toMatchObject({
+      scope: 'session',
+      origin: 'extracted',
+      provider: 'slack',
+      category: 'discussion',
+      target: 'https://acme.slack.com/archives/C123/p173000001',
+    });
+
+    // Without workspace.read, project context items must not be revealed.
+    const restricted = await getSessionContextSummary(config, conversationId, ['sessions.read']);
+    expect(restricted?.contextItems).toBeUndefined();
+  });
+
+  it('exposes git origin remote as a clickable repoUrl when configured', async () => {
+    git('init', '--initial-branch=dev');
+    git('remote', 'add', 'origin', 'git@github.com:acme/today-cloud.git');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'Initial');
+    const result = await getSessionContextSummary(config, conversationId, owner);
+    expect(result?.environment?.repoUrl).toBe('https://github.com/acme/today-cloud');
   });
 });

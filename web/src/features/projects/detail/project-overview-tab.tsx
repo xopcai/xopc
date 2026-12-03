@@ -16,6 +16,7 @@ import { cn } from '@/lib/cn';
 import type { StoredLanguage } from '@/lib/storage';
 
 import { formatDate, interpolate, type TabId } from './project-detail-shared';
+import { ProjectContextCard } from './project-context-card';
 
 export function ProjectOverviewTab({
   project,
@@ -257,6 +258,8 @@ export function ProjectOverviewTab({
             </form>
           ) : null}
         </div>
+
+        <ProjectContextCard projectId={project.id} language={language} />
 
         <div className="min-w-0 overflow-hidden rounded-xl bg-surface-panel">
           <div className="flex items-center justify-between gap-3 border-b border-edge-subtle px-4 py-3">
