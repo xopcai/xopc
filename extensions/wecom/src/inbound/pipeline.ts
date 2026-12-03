@@ -182,8 +182,10 @@ export function createWeComInboundPipeline(deps: {
     const isGroup = Boolean(last.groupId);
     const cfg = deps.getConfig();
 
+    const dmScope =
+      cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
     const { conversationId } = deps.host.resolveRoute({
-      config: cfg,
+      config: { ...cfg, session: { ...cfg.session, dmScope } },
       channel: 'wecom',
       accountId: last.account.accountId,
       peerKind: isGroup ? 'group' : 'direct',

@@ -25,6 +25,8 @@ import { resolveTelegramGroupContext } from './group-config-resolver.js';
 import { resolveTelegramFocusedConversationId } from './focus-handler.js';
 import { buildTelegramConversationId } from './conversation-id.js';
 import { checkMentionInTranscription } from '@xopcai/xopc/voice/stt/mention.js';
+import { publishChannelRealtimeEvent } from '@xopcai/xopc/channels/channel-event-bridge.js';
+import { telegramObservedCache } from './observed-cache.js';
 
 const log = createLogger('TelegramInboundProcessor');
 
@@ -516,8 +518,10 @@ export function createInboundProcessor(deps: InboundProcessorDeps) {
     const cleanContent = isGroup ? accessControl.removeBotMention(content, botUsername) : content;
 
     const groupCtx = resolveTelegramGroupContext({ account, chatId, threadId });
+    const dmScope =
+      config.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
     const route = resolveRoute({
-      config,
+      config: { ...config, session: { ...config.session, dmScope } },
       channel: 'telegram',
       accountId,
       peerKind: isGroup ? 'group' : 'dm',
@@ -610,6 +614,29 @@ export function createInboundProcessor(deps: InboundProcessorDeps) {
       log.debug({ conversationId }, 'Telegram: consumed message as clarify reply');
       return;
     }
+
+    telegramObservedCache.record({
+      accountId,
+      chatId,
+      messageId: String(message.message_id),
+      senderId,
+      senderUsername,
+      isGroup,
+      threadId: threadId ? String(threadId) : undefined,
+      text: finalContent,
+      timestamp: Date.now(),
+    });
+    publishChannelRealtimeEvent('telegram.event', {
+      type: 'message',
+      accountId,
+      chatId,
+      isGroup,
+      senderId,
+      senderUsername,
+      messageId: String(message.message_id),
+      threadId: threadId ? String(threadId) : undefined,
+      textPreview: finalContent.slice(0, 200),
+    });
 
     await bus.publishInbound({
       channel: 'telegram',

@@ -300,6 +300,10 @@ export class WeixinChannelPlugin implements ChannelPlugin<ResolvedWeixinAccount>
       ].join('\n'),
   };
 
+  getCurrentConfig(): Config | undefined {
+    return this.cfg;
+  }
+
   async init(options: ChannelPluginInitOptions): Promise<void> {
     this.bus = options.bus;
     this.cfg = options.config;

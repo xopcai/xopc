@@ -1,28 +1,40 @@
 /**
- * Lightweight core bridge connecting Gateway Realtime to bundled channel extensions
- * (Slack, Discord, DingTalk, WeCom) without circular imports.
+ * Generic lightweight bridge for channel plugins (Discord, DingTalk, WeCom, etc.)
+ * to publish real-time events to Gateway Realtime without circular imports.
+ * Backed by a `globalThis[Symbol.for(...)]` slot so standalone Electron extension
+ * bundles share the same publisher with `out/server/gateway.js`.
  */
-
-export interface ChannelObservedRealtimeEvent {
-  channel: string;
-  type: string;
-  accountId: string;
-  summary: string;
-  timestampMs: number;
-  [key: string]: unknown;
-}
 
 type ChannelRealtimePublisher = (eventName: string, event: Record<string, unknown>) => void;
 
-let realtimePublisher: ChannelRealtimePublisher | undefined;
-
-export function setChannelRealtimeEventPublisher(publisher: ChannelRealtimePublisher | undefined): void {
-  realtimePublisher = publisher;
+interface ChannelEventBridgeState {
+  publisher?: ChannelRealtimePublisher;
 }
 
-export function publishChannelRealtimeEvent(eventName: string, event: Record<string, unknown>): void {
+const CHANNEL_EVENT_BRIDGE_KEY = Symbol.for('xopc.channelEventBridge');
+
+function getBridgeState(): ChannelEventBridgeState {
+  const g = globalThis as Record<symbol, unknown>;
+  let state = g[CHANNEL_EVENT_BRIDGE_KEY] as ChannelEventBridgeState | undefined;
+  if (!state) {
+    state = {};
+    g[CHANNEL_EVENT_BRIDGE_KEY] = state;
+  }
+  return state;
+}
+
+export function setChannelRealtimeEventPublisher(
+  publisher: ChannelRealtimePublisher | undefined,
+): void {
+  getBridgeState().publisher = publisher;
+}
+
+export function publishChannelRealtimeEvent(
+  eventName: string,
+  event: Record<string, unknown>,
+): void {
   try {
-    realtimePublisher?.(eventName, event);
+    getBridgeState().publisher?.(eventName, event);
   } catch {
     // Ignore publisher errors during shutdown or test teardown.
   }

@@ -50,6 +50,10 @@ import type { MediaUnderstandingProvider } from '../media-understanding/types.js
 import { registerMigration as registerRuntimeMigration, unregisterMigrationsForSource } from '../migrations/registry.js';
 import type { Migration } from '../migrations/types.js';
 import { getProviderRegistry } from '../providers/plugin-registry.js';
+import {
+  registerChannelWebhookRoute,
+  type ChannelWebhookHandler,
+} from '../channels/channel-webhook-bridge.js';
 
 const EXTENSION_COMMAND_TIMEOUT_MS = 30_000;
 
@@ -466,6 +470,17 @@ export class ExtensionApiImpl implements ExtensionApi {
       this._registeredMarketplaceAdapterIds.push(adapterId);
     }
     this._logger.info(`Extension registered marketplace adapter: ${adapterId}`);
+  }
+
+  registerWebhookRoute(path: string, handler: ChannelWebhookHandler): () => void {
+    const unregister = registerChannelWebhookRoute({
+      path,
+      ownerId: `extension:${this.id}`,
+      handler,
+    });
+    this._providerCleanup.push(unregister);
+    this._logger.info(`Registered webhook route: ${path}`);
+    return unregister;
   }
 
   registerTui(register: TuiExtensionRegistrar): void {

@@ -208,8 +208,10 @@ export async function handleSlackInteractivePayload(params: {
           teamId,
           isEnterpriseInstall: identity.isEnterpriseInstall,
         });
+        const dmScope =
+          cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
         const { conversationId } = host.resolveRoute({
-          config: cfg,
+          config: { ...cfg, session: { ...cfg.session, dmScope } },
           channel: 'slack',
           accountId,
           peerKind: isDirect ? 'direct' : 'group',
@@ -272,8 +274,10 @@ export async function handleSlackInteractivePayload(params: {
         teamId,
         isEnterpriseInstall: identity.isEnterpriseInstall,
       });
+      const dmScope =
+        cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
       const { conversationId } = host.resolveRoute({
-        config: cfg,
+        config: { ...cfg, session: { ...cfg.session, dmScope } },
         channel: 'slack',
         accountId,
         peerKind: isDirect ? 'direct' : 'group',
@@ -320,8 +324,10 @@ export async function handleSlackInteractivePayload(params: {
       teamId,
       isEnterpriseInstall: identity.isEnterpriseInstall,
     });
+    const dmScope =
+      cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
     const { conversationId } = host.resolveRoute({
-      config: cfg,
+      config: { ...cfg, session: { ...cfg.session, dmScope } },
       channel: 'slack',
       accountId,
       peerKind: isDirect ? 'direct' : 'group',
