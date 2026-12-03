@@ -92,6 +92,22 @@ const productTools = {
     input: ProductReadContracts['xopc.projects.list_updates'].input.extend({ limit: listLimit }),
     output: LocalAppUpdatesSchema,
   },
+  'xopc.projects.list_context': {
+    scope: 'workspace.read',
+    input: ProductReadContracts['xopc.projects.list_context'].input.extend({ limit: listLimit }),
+    output: ProductReadContracts['xopc.projects.list_context'].output,
+    description: 'List saved project context items (external PR/Slack/doc links, key code files, notes, decisions).',
+  },
+  'xopc.projects.save_context': {
+    scope: 'workspace.write',
+    output: z.record(z.string(), z.unknown()),
+    description: 'Save or update a high-value project context item (external PR/review/Slack/doc link, key code file, note, or concise decision) so users can quickly find and open it from Session Info and Project Overview.',
+  },
+  'xopc.projects.remove_context': {
+    scope: 'workspace.write',
+    output: z.record(z.string(), z.unknown()),
+    description: 'Remove a saved context item from a project.',
+  },
   'xopc.projects.create': {
     scope: 'workspace.write', input: z.strictObject({ ...projectFields, name: name.unwrap() }),
     output: LocalAppProjectOutputSchema, description: 'Create a project with its name and optional planning metadata.',
@@ -194,7 +210,7 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
     includesWrite: false,
     capabilityIds: [
       'xopc.workspace.search',
-      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.list_milestones', 'xopc.projects.list_updates',
+      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.list_milestones', 'xopc.projects.list_updates', 'xopc.projects.list_context',
       'xopc.notes.list', 'xopc.notes.get', 'xopc.notes.history', 'xopc.notes.snapshot', 'xopc.notes.project_summaries',
       'xopc.tasks.list', 'xopc.tasks.get', 'xopc.task_runs.list', 'xopc.task_runs.get',
       'xopc.sessions.list', 'xopc.sessions.search', 'xopc.sessions.read',
@@ -219,9 +235,10 @@ export const MCP_TOOLSETS: readonly McpToolsetDefinition[] = [
     includesWrite: true,
     capabilityIds: [
       'xopc.workspace.search',
-      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.list_milestones', 'xopc.projects.list_updates',
+      'xopc.projects.list', 'xopc.projects.get', 'xopc.projects.list_milestones', 'xopc.projects.list_updates', 'xopc.projects.list_context',
       'xopc.projects.create', 'xopc.projects.update', 'xopc.projects.set_pinned',
       'xopc.projects.create_milestone', 'xopc.projects.update_milestone', 'xopc.projects.create_update',
+      'xopc.projects.save_context', 'xopc.projects.remove_context',
       'xopc.notes.list', 'xopc.notes.get', 'xopc.notes.history', 'xopc.notes.snapshot', 'xopc.notes.project_summaries',
       'xopc.notes.create', 'xopc.notes.capture', 'xopc.notes.append', 'xopc.notes.update', 'xopc.notes.restore',
       'xopc.tasks.list', 'xopc.tasks.get', 'xopc.tasks.create', 'xopc.tasks.update', 'xopc.tasks.reorder',

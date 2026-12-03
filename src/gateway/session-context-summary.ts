@@ -1,11 +1,13 @@
 import { realpath, stat } from 'node:fs/promises';
 
-import type { SessionContextSummary } from '@xopcai/gateway-contract';
+import type { SessionContextItem, SessionContextSummary } from '@xopcai/gateway-contract';
 
 import { isSessionSourceBinding } from '../agent/source-context/types.js';
 import type { Config } from '../config/schema.js';
 import { getExecutionEnvironmentForSession } from '../execution-environments/subject.js';
 import { runExec } from '../infra/exec.js';
+import { extractExternalLinksFromMessages, parseGitRemoteToHttpsUrl } from '../projects/context-link-parser.js';
+import { ProjectContextRepository } from '../projects/project-context-repository.js';
 import { ProjectStore } from '../projects/project-store.js';
 import { effectiveWorkspacePathForSession } from '../session/session-workspace.js';
 import { getSessionConfig } from '../storage/sqlite/config-repository.js';
@@ -17,6 +19,7 @@ import { TaskOriginRepository } from '../tasks/task-origin-repository.js';
 import { TaskCollaborationRepository } from '../tasks/task-collaboration-repository.js';
 import { createLogger } from '../utils/logger.js';
 import { hasGatewayScope, type GatewayScope } from './security/gateway-scopes.js';
+import { listSessionContextItems } from './session-context-items.js';
 
 const log = createLogger('SessionContextSummary');
 const SOURCE_LIMIT = 20;
@@ -94,6 +97,95 @@ function readRecentSources(conversationId: string): SessionContextSummary['sourc
   return latest ? [...parseRecentSources(latest.refs), ...parseRecentAttachments(latest.attachments)] : [];
 }
 
+function extractMessageText(payloadJson: string): string {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(payloadJson);
+  } catch {
+    return '';
+  }
+  if (!payload || typeof payload !== 'object') return '';
+  const content = (payload as { content?: unknown }).content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  const parts: string[] = [];
+  for (const block of content) {
+    if (typeof block === 'string') {
+      parts.push(block);
+    } else if (block && typeof block === 'object') {
+      const record = block as { type?: unknown; text?: unknown };
+      if ((record.type === 'text' || record.type === 'input_text' || record.type === 'output_text') && typeof record.text === 'string') {
+        parts.push(record.text);
+      }
+    }
+  }
+  return parts.join('\n');
+}
+
+function readExtractedTranscriptLinks(conversationId: string): SessionContextItem[] {
+  const transcriptId = getCurrentTranscriptId(conversationId);
+  if (!transcriptId) return [];
+  const rows = getSqliteDatabase().prepare(`
+    SELECT entry_id, role, payload_json, created_at
+    FROM transcript_entries
+    WHERE transcript_id = ?
+      AND entry_kind = 'message'
+      AND role IN ('user', 'assistant')
+      AND json_extract(payload_json, '$.metadata.hiddenFromClient') IS NOT 1
+      AND payload_json LIKE '%http%'
+    ORDER BY seq DESC
+    LIMIT 60
+  `).all(transcriptId) as Array<{ entry_id: string; role: string; payload_json: string; created_at: number }>;
+
+  if (rows.length === 0) return [];
+  const messages = rows.map((row) => ({
+    id: row.entry_id,
+    role: row.role,
+    text: extractMessageText(row.payload_json),
+    createdAt: row.created_at,
+  }));
+  return extractExternalLinksFromMessages(messages, 20);
+}
+
+function mergeSessionContextItems(
+  projectItems: readonly SessionContextItem[],
+  sessionItems: readonly SessionContextItem[],
+  extractedLinks: readonly SessionContextItem[],
+): SessionContextItem[] {
+  const byKey = new Map<string, SessionContextItem>();
+  const keyOf = (item: Pick<SessionContextItem, 'kind' | 'target'>) => `${item.kind}:${item.target}`;
+
+  for (const item of projectItems) {
+    byKey.set(keyOf(item), { ...item });
+  }
+  for (const item of sessionItems) {
+    const key = keyOf(item);
+    if (!byKey.has(key)) {
+      byKey.set(key, { ...item });
+    }
+  }
+  for (const link of extractedLinks) {
+    const key = keyOf(link);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.mentionedInSession = true;
+    } else {
+      byKey.set(key, { ...link });
+    }
+  }
+
+  const rank = (item: SessionContextItem): number => {
+    if (item.scope === 'project' && item.pinned) return 0;
+    if (item.origin === 'agent') return 1;
+    if (item.scope === 'project') return 2;
+    if (item.origin === 'pinned') return 3;
+    return 4;
+  };
+  return [...byKey.values()]
+    .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+    .slice(0, 30);
+}
+
 async function readEnvironment(config: Config, conversationId: string, projectId?: string): Promise<SessionContextSummary['environment']> {
   const bound = getExecutionEnvironmentForSession(conversationId);
   const project = projectId ? new ProjectStore().get(projectId) : undefined;
@@ -109,14 +201,19 @@ async function readEnvironment(config: Config, conversationId: string, projectId
   const git = (args: string[]) => runExec('git', args, {
     cwd: rootPath, timeoutMs: 2_000, maxBuffer: 16_384,
   }).then((result) => result.stdout.trim());
-  const [branch, head] = await Promise.allSettled([
+  const [branch, head, remoteOrigin] = await Promise.allSettled([
     git(['symbolic-ref', '--quiet', '--short', 'HEAD']),
     git(['rev-parse', '--verify', 'HEAD^{commit}']),
+    git(['remote', 'get-url', 'origin']),
   ]);
   if (branch.status === 'fulfilled' && branch.value) environment.branch = branch.value;
   if (head.status === 'fulfilled' && head.value) {
     environment.headSha = head.value;
     environment.detached = branch.status === 'rejected' && branch.reason?.code === 1;
+  }
+  if (remoteOrigin.status === 'fulfilled' && remoteOrigin.value) {
+    const repoUrl = parseGitRemoteToHttpsUrl(remoteOrigin.value);
+    if (repoUrl) environment.repoUrl = repoUrl;
   }
   if (bound?.kind === 'managed_worktree') {
     const repositoryRoot = await git(['rev-parse', '--show-toplevel']).catch(() => undefined);
@@ -126,6 +223,7 @@ async function readEnvironment(config: Config, conversationId: string, projectId
       delete environment.branch;
       delete environment.headSha;
       delete environment.detached;
+      delete environment.repoUrl;
     }
   }
   return environment;
@@ -231,6 +329,29 @@ export async function getSessionContextSummary(
         item.origins.some((origin) => origin.kind === 'session') ? 0
           : item.origins.some((origin) => origin.kind === 'recent') ? 1 : 2;
       summary.sources = [...sources.values()].sort((a, b) => priority(a) - priority(b)).slice(0, SOURCE_LIMIT);
+      const projectItems: SessionContextItem[] = metadata.projectId
+        ? new ProjectContextRepository().list(metadata.projectId, 30).map((item) => ({
+            id: item.id,
+            kind: item.kind,
+            category: item.category,
+            scope: 'project',
+            origin: item.origin,
+            title: item.title,
+            ...(item.summary ? { summary: item.summary } : {}),
+            ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+            target: item.target,
+            ...(item.url ? { url: item.url } : {}),
+            ...(item.provider ? { provider: item.provider } : {}),
+            pinned: item.pinned,
+            updatedAt: item.updatedAt,
+          }))
+        : [];
+      const sessionItems = listSessionContextItems(conversationId);
+      const extractedLinks = readExtractedTranscriptLinks(conversationId);
+      const mergedItems = mergeSessionContextItems(projectItems, sessionItems, extractedLinks);
+      if (mergedItems.length > 0) {
+        summary.contextItems = mergedItems;
+      }
     } catch (err) { unavailable('sources', err); }
     try {
       summary.environment = await readEnvironment(config, conversationId, metadata.projectId);

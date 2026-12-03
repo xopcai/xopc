@@ -51,6 +51,7 @@ export async function ensureTaskConversation(taskId: string): Promise<{
   conversationId: string;
   agentId: string;
   created: boolean;
+  conversation: TaskDetail['conversation'];
 }> {
   return fetchJson(apiUrl(`/api/tasks/${encodeURIComponent(taskId)}/conversation`), {
     method: 'POST',

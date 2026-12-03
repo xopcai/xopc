@@ -22,9 +22,18 @@ import {
   ProjectSetPinnedInputSchema,
   ProjectUpdateCreateInputSchema,
   ProjectUpdateOutputSchema,
+  ProjectContextSaveInputSchema,
+  ProjectContextSaveOutputSchema,
+  ProjectContextRemoveInputSchema,
+  ProjectContextRemoveOutputSchema,
 } from '@xopcai/gateway-contract';
 
 import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
+import {
+  listSessionContextItems,
+  removeSessionContextItem,
+  upsertSessionContextItem,
+} from '../../gateway/session-context-items.js';
 import { localAppCapabilities } from '../../local-apps/capabilities/runtime.js';
 import type { NoteKind, NoteStatus } from '../../notes/index.js';
 
@@ -248,11 +257,17 @@ export async function handleDirectWorkspaceCommand(
     });
   }
 
-  if (mode === 'project' && ['get', 'list', 'list_milestones', 'list_updates'].includes(command)) {
-    const id = args.projectId ?? args.id;
+  if (mode === 'project' && ['get', 'list', 'list_milestones', 'list_updates', 'list_context'].includes(command)) {
+    const id = args.projectId ?? args.id ?? (command === 'list_context' ? currentProjectId(args, deps) : undefined);
+    if (command === 'list_context' && (args.scope === 'session' || !id)) {
+      const conversationId = trimString(args.conversationId) ?? deps.getCurrentConversationId?.();
+      if (!conversationId) return errorText('projectId or active conversationId is required', details);
+      const items = listSessionContextItems(conversationId);
+      return okText({ ...details, result: { ok: true, scope: 'session', conversationId, items } });
+    }
     const projectedInput = command === 'list'
       ? Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'conversationId'))
-      : { id, ...(command === 'list_updates' && args.limit !== undefined ? { limit: args.limit } : {}) };
+      : { id, ...((command === 'list_updates' || command === 'list_context') && args.limit !== undefined ? { limit: args.limit } : {}) };
     const context: CapabilityContext = {
       principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
       surface: 'agent',
@@ -423,6 +438,67 @@ export async function handleProject(
       : command === 'delete_milestone'
         ? ProjectMilestoneDeleteOutputSchema
         : ProjectMilestoneOutputSchema).parse(result);
+  }
+
+  if (command === 'save_context' || command === 'remove_context') {
+    const scope = args.scope === 'session' ? 'session' : 'project';
+    const projectId = scope === 'project' ? (trimString(args.projectId) ?? trimString(args.id) ?? currentProjectId(args, deps)) : undefined;
+    const conversationId = trimString(args.conversationId) ?? deps.getCurrentConversationId?.();
+    const actor = { kind: 'agent' as const, id: deps.getCurrentAgentId?.() };
+
+    if (scope === 'session' || !projectId) {
+      if (!conversationId) return { ok: false, error: 'projectId or active conversationId is required' };
+      if (command === 'remove_context') {
+        const itemId = trimString(args.itemId) ?? trimString(args.id);
+        if (!itemId) return { ok: false, error: 'itemId is required' };
+        if (dryRun) return { ok: true, dryRun: true, action: 'remove_session_context', conversationId, itemId };
+        return { ok: true, scope: 'session', deleted: removeSessionContextItem(conversationId, itemId) };
+      }
+      const target = trimString(args.target) ?? trimString(args.url);
+      if (!target) return { ok: false, error: 'target (or url) is required' };
+      const parsed = ProjectContextSaveInputSchema.omit({ projectId: true }).parse({
+        ...pickDefined(args, ['kind', 'title', 'summary', 'category', 'pinned']),
+        target,
+      });
+      if (dryRun) return { ok: true, dryRun: true, action: 'save_session_context', conversationId, input: parsed };
+      const item = upsertSessionContextItem(conversationId, parsed, actor);
+      if (!item) return { ok: false, error: 'Session not found' };
+      return { ok: true, scope: 'session', item };
+    }
+
+    const caller: CapabilityContext = {
+      principalId: `agent:${deps.getCurrentAgentId?.() ?? 'main'}`,
+      surface: 'agent',
+      scopes: ['workspace.write'],
+      actor,
+      authorize: deps.authorizeCapability ?? (() => true),
+    };
+    if (command === 'remove_context') {
+      const itemId = trimString(args.itemId) ?? trimString(args.contextId) ?? (args.projectId ? trimString(args.id) : undefined);
+      if (!itemId) return { ok: false, error: 'itemId is required' };
+      const input = ProjectContextRemoveInputSchema.parse({ projectId, id: itemId });
+      if (dryRun) return { ok: true, dryRun: true, action: 'remove_project_context', input };
+      const result = await capabilities.call('xopc.projects.remove_context', input, caller, {
+        ...capabilities.describe('xopc.projects.remove_context', caller),
+        idempotencyKey: trimString(args.idempotencyKey) ?? randomUUID(),
+      });
+      return ProjectContextRemoveOutputSchema.parse(result);
+    }
+
+    const target = trimString(args.target) ?? trimString(args.url);
+    if (!target) return { ok: false, error: 'target (or url) is required' };
+    const input = ProjectContextSaveInputSchema.parse({
+      projectId,
+      ...pickDefined(args, ['kind', 'title', 'summary', 'category', 'pinned']),
+      target,
+      ...(conversationId ? { conversationId } : {}),
+    });
+    if (dryRun) return { ok: true, dryRun: true, action: 'save_project_context', input };
+    const result = await capabilities.call('xopc.projects.save_context', input, caller, {
+      ...capabilities.describe('xopc.projects.save_context', caller),
+      idempotencyKey: trimString(args.idempotencyKey) ?? randomUUID(),
+    });
+    return ProjectContextSaveOutputSchema.parse(result);
   }
 
   return { ok: false, error: `Unsupported project command: ${command}` };

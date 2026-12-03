@@ -4,6 +4,54 @@ import type { SessionDiscoveryQuery } from './session-identity.js';
 
 export type SessionStatus = 'active' | 'idle' | 'archived' | 'pinned';
 
+export type SessionContextItemKind = 'link' | 'file' | 'note' | 'fact';
+
+export type SessionContextItemCategory =
+  | 'pr'
+  | 'pr_review'
+  | 'issue'
+  | 'repo'
+  | 'discussion'
+  | 'doc'
+  | 'design'
+  | 'alert'
+  | 'env'
+  | 'decision'
+  | 'code'
+  | 'other';
+
+export type ExternalLinkProvider =
+  | 'github'
+  | 'gitlab'
+  | 'slack'
+  | 'linear'
+  | 'jira'
+  | 'notion'
+  | 'figma'
+  | 'feishu'
+  | 'dingtalk'
+  | 'google_docs'
+  | 'confluence'
+  | 'sentry'
+  | 'web';
+
+export interface SessionContextItem {
+  id: string;
+  kind: SessionContextItemKind;
+  category: SessionContextItemCategory;
+  scope: 'project' | 'session';
+  origin: 'pinned' | 'agent' | 'extracted';
+  title: string;
+  summary?: string;
+  subtitle?: string;
+  target: string;
+  url?: string;
+  provider?: ExternalLinkProvider;
+  pinned?: boolean;
+  mentionedInSession?: boolean;
+  updatedAt: number;
+}
+
 /** Current associations and the latest explicit references, not a record of what a model has read. */
 export interface SessionContextSource {
   kind: 'result' | 'note' | 'task' | 'file' | 'session' | 'browser_tab' | 'workbook' | 'mcp_resource' | 'attachment' | 'browser_page' | 'app_context';
@@ -26,6 +74,7 @@ export interface SessionContextSummary {
   };
   sources: SessionContextSource[];
   sourcesHasMore: boolean;
+  contextItems?: SessionContextItem[];
   environment?: {
     kind: 'local_checkout' | 'managed_worktree';
     rootPath: string;
@@ -33,6 +82,7 @@ export interface SessionContextSummary {
     branch?: string;
     headSha?: string;
     detached?: boolean;
+    repoUrl?: string;
   };
   unavailableSections: Array<'work' | 'sources' | 'environment'>;
 }

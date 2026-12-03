@@ -25,6 +25,7 @@ const BUILTIN_WORKSPACE_READ_CAPABILITIES = [
   'xopc.projects.get',
   'xopc.projects.list_milestones',
   'xopc.projects.list_updates',
+  'xopc.projects.list_context',
   'xopc.notes.list',
   'xopc.notes.get',
   'xopc.notes.project_summaries',
@@ -46,6 +47,8 @@ const BUILTIN_WORKSPACE_WRITE_CAPABILITIES = [
   'xopc.tasks.create',
   'xopc.tasks.update',
   'xopc.projects.create_update',
+  'xopc.projects.save_context',
+  'xopc.projects.remove_context',
 ] as const;
 
 export type ExternalMcpServerSpec =
