@@ -1,5 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { MoreHorizontal, Plus, Settings, SlidersHorizontal, Store, Terminal } from 'lucide-react';
+import { MoreHorizontal, Plus, Settings, SlidersHorizontal, Terminal } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import useSWR from 'swr';
@@ -101,15 +101,14 @@ export function AgentsSettingsPanel({
   const [searchParams, setSearchParams] = useSearchParams();
   const storeInstallParam = searchParams.get('storeInstall')?.trim() || null;
   const storeVersionParam = searchParams.get('storeVersion')?.trim() || null;
-  const [viewMode, setViewMode] = useState<'my' | 'store'>(() =>
-    storeInstallParam || searchParams.get('tab') === 'store' ? 'store' : 'my',
+  const [activeTab, setActiveTab] = useState<AgentDirectoryTab>(() =>
+    storeInstallParam || searchParams.get('tab') === 'store' ? 'store' : 'all',
   );
-  const [activeTab, setActiveTab] = useState<AgentDirectoryTab>('all');
   const [search, setSearch] = useState('');
 
   useEffect(() => {
     if (storeInstallParam) {
-      setViewMode('store');
+      setActiveTab('store');
     }
   }, [storeInstallParam]);
 
@@ -351,69 +350,34 @@ export function AgentsSettingsPanel({
     >
       {(error || actionError) && !selected ? <p className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-fg">{actionError ?? String(error)}</p> : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label={zh ? '智能体视图' : 'Agent views'} className="inline-flex rounded-xl border border-edge bg-surface p-1">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'my'}
-            onClick={() => setViewMode('my')}
-            className={cn(
-              'rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
-              viewMode === 'my'
-                ? 'bg-surface-elevated text-fg shadow-xs'
-                : 'text-fg-muted hover:text-fg',
-            )}
-          >
-            {zh ? '我的智能体' : 'My Agents'}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'store'}
-            onClick={() => setViewMode('store')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
-              viewMode === 'store'
-                ? 'bg-surface-elevated text-fg shadow-xs'
-                : 'text-fg-muted hover:text-fg',
-            )}
-          >
-            <Store className="size-3.5" />
-            {zh ? '智能体市场' : 'Agent Store'}
-          </button>
-        </div>
-      </div>
-
-      {viewMode === 'store' ? (
-        <AgentStorePanel
-          search={search}
-          zh={zh}
-          initialInstallSlug={storeInstallParam}
-          initialInstallVersion={storeVersionParam}
-          onClearInitialInstall={clearStoreInstallParams}
-          onCatalogMutated={() => void mutate()}
-          onStartChat={startChat}
-        />
-      ) : (
-        <AgentsListGrid
-          agents={data.agents}
-          externalRuntimes={externalRuntimes}
-          externalRuntimesLoading={externalRuntimesLoading}
-          refreshingRuntimes={refreshingRuntimes}
-          activeTab={activeTab}
-          search={search}
-          tuiDefaultAgentId={tuiDefaultAgentId}
-          busy={busy}
-          zh={zh}
-          messages={agentsMessages}
-          onTabChange={setActiveTab}
-          onOpen={openAgent}
-          onChat={startChat}
-          onAddRuntime={openQuickAddRuntime}
-          onRefreshRuntimes={() => void refreshExternalRuntimes()}
-        />
-      )}
+      <AgentsListGrid
+        agents={data.agents}
+        externalRuntimes={externalRuntimes}
+        externalRuntimesLoading={externalRuntimesLoading}
+        refreshingRuntimes={refreshingRuntimes}
+        activeTab={activeTab}
+        search={search}
+        tuiDefaultAgentId={tuiDefaultAgentId}
+        busy={busy}
+        zh={zh}
+        messages={agentsMessages}
+        onTabChange={setActiveTab}
+        onOpen={openAgent}
+        onChat={startChat}
+        onAddRuntime={openQuickAddRuntime}
+        onRefreshRuntimes={() => void refreshExternalRuntimes()}
+        storeContent={(
+          <AgentStorePanel
+            search={search}
+            zh={zh}
+            initialInstallSlug={storeInstallParam}
+            initialInstallVersion={storeVersionParam}
+            onClearInitialInstall={clearStoreInstallParams}
+            onCatalogMutated={() => void mutate()}
+            onStartChat={startChat}
+          />
+        )}
+      />
 
       {selected ? (
         <AgentsEditorModal

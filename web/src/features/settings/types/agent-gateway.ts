@@ -208,6 +208,8 @@ export type EffectiveAgentConfig = Omit<AgentOverride, 'models' | 'skills' | 'to
   toolAllowlist?: string[];
   runtime: AgentDefaults['runtime'];
 };
+export type StoreAgentLocalizations = Record<string, { displayName?: string; description?: string }>;
+
 export type GatewayAgentRow = {
   id: string;
   revision?: number;
@@ -221,6 +223,11 @@ export type GatewayAgentRow = {
   effective: EffectiveAgentConfig;
   sources: Record<string, 'system' | 'global' | 'agent'>;
   isDefault: boolean;
+  sourceKind?: 'authored' | 'starter' | 'store';
+  storePackageName?: string;
+  storeVersion?: string;
+  storeLocalizations?: StoreAgentLocalizations;
+  customized?: boolean;
 };
 export type GatewayAgentsPayload = { defaultId: string; agents: GatewayAgentRow[]; builtinToolIds: string[] };
 export type GatewayAgentEffectiveConfigPayload = {

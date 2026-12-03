@@ -148,6 +148,7 @@ export async function fetchAgentStoreDetail(packageName: string): Promise<StoreA
 export async function installAgentFromStore(body: {
   packageName: string;
   version?: string;
+  locale?: string;
   remix?: boolean;
   includeRoutines?: boolean;
 }): Promise<StoreAgentInstallPayload> {
@@ -164,13 +165,16 @@ export async function installAgentFromStore(body: {
   return res.payload;
 }
 
-export async function upgradeStoreAgent(agentId: string, version?: string): Promise<void> {
+export async function upgradeStoreAgent(agentId: string, version?: string, locale?: string): Promise<void> {
   const res = await fetchJson<{ ok?: boolean; error?: { message?: string } }>(
     apiUrl(`/api/agents/${encodeURIComponent(agentId)}/upgrade`),
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(version ? { version } : {}),
+      body: JSON.stringify({
+        ...(version ? { version } : {}),
+        ...(locale ? { locale } : {}),
+      }),
     },
   );
   if (res.ok === false) throw new Error(res.error?.message ?? 'Failed to upgrade store agent');

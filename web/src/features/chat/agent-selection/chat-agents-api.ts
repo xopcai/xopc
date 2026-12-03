@@ -4,6 +4,7 @@ import {
   isExternalAgentKind,
   type ExternalAgentKind,
   type ExternalContextAccess,
+  type StoreAgentLocalizations,
 } from '@/features/settings/types/agent-gateway';
 import { apiFetch } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
@@ -26,6 +27,7 @@ export type ChatAgentOption = {
   contextAccess?: ExternalContextAccess;
   responsibilities?: string[];
   skills?: string[];
+  storeLocalizations?: StoreAgentLocalizations;
 };
 
 export type ChatAgentsPayload = {
@@ -79,6 +81,7 @@ async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {
           name?: string;
           description?: string;
           avatar?: string;
+          storeLocalizations?: StoreAgentLocalizations;
           override?: { purpose?: string; execution?: { kind?: string; contextAccess?: string } };
           effective?: { skills?: { mode?: string; include?: string[] } };
         }>;
@@ -101,6 +104,7 @@ async function fetchChatAgentsUncached(): Promise<ChatAgentsPayload> {
             description:
               typeof a.description === 'string' && a.description.trim() ? a.description.trim() : undefined,
             ...(typeof a.avatar === 'string' && a.avatar.trim() ? { avatar: a.avatar.trim() } : {}),
+            ...(a.storeLocalizations ? { storeLocalizations: a.storeLocalizations } : {}),
             skills: (a.effective?.skills?.mode === 'selected' ? a.effective.skills.include ?? [] : []).filter(
               (item): item is string => typeof item === 'string' && Boolean(item.trim()),
             ),

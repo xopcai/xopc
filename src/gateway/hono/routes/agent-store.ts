@@ -10,12 +10,14 @@ const StoreAgentInstallBodySchema = z.object({
   packageName: z.string().trim().min(1).max(64),
   version: z.string().trim().min(1).max(64).optional(),
   agentId: z.string().trim().min(1).max(64).optional(),
+  locale: z.string().trim().min(1).max(32).optional(),
   remix: z.boolean().optional(),
   includeRoutines: z.boolean().optional(),
 }).strict();
 
 const StoreAgentUpgradeBodySchema = z.object({
   version: z.string().trim().min(1).max(64).optional(),
+  locale: z.string().trim().min(1).max(32).optional(),
 }).strict();
 
 function storeErrorResponse(c: { json: (body: unknown, status?: any) => Response }, error: unknown): Response {
@@ -90,10 +92,12 @@ export function registerAgentStoreRoutes(authenticated: Hono, deps: Authenticate
       }
       const principal = getGatewayPrincipal(c);
       const isAdmin = hasGatewayScope(principal.scopes, 'gateway.admin');
+      const locale = parsed.data.locale || c.req.header('Accept-Language')?.split(',')[0]?.trim();
       const result = await storeService.installFromStore({
         packageName: parsed.data.packageName,
         version: parsed.data.version,
         agentId: parsed.data.agentId,
+        locale,
         remix: parsed.data.remix,
         includeRoutines: parsed.data.includeRoutines,
         verifiedOnly: !isAdmin,
@@ -116,8 +120,10 @@ export function registerAgentStoreRoutes(authenticated: Hono, deps: Authenticate
       }
       const principal = getGatewayPrincipal(c);
       const isAdmin = hasGatewayScope(principal.scopes, 'gateway.admin');
+      const locale = parsed.data.locale || c.req.header('Accept-Language')?.split(',')[0]?.trim();
       const updated = await storeService.upgradeFromStore(c.req.param('id'), {
         version: parsed.data.version,
+        locale,
         verifiedOnly: !isAdmin,
       });
       return c.json({ ok: true, payload: { agent: updated } });
