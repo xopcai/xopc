@@ -439,7 +439,6 @@ internal fun MainScreen(
   onCancelPairing: () -> Unit = {},
   onConversationSearchChange: (String) -> Unit = {},
   onConversationScope: (ConversationHistoryScope?) -> Unit = {},
-  onFetchConversationExperts: suspend () -> List<ConversationAgent> = { emptyList() },
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
   onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
@@ -822,7 +821,6 @@ internal fun MainScreen(
     pairingScanning = pairingScannerOpen || pairingPermissionRequesting,
     pairingScanError = pairingScanError, onConversationSearchChange = onConversationSearchChange,
     onConversationScope = onConversationScope,
-    onFetchConversationExperts = onFetchConversationExperts,
     onRefreshConversations = onRefreshConversations,
     onRefreshRecentConversations = onRefreshRecentConversations,
     onRefreshPersonalUnread = onRefreshPersonalUnread,
@@ -1046,7 +1044,6 @@ internal fun MainContent(
   pairingScanError: Boolean = false,
   onConversationSearchChange: (String) -> Unit = {},
   onConversationScope: (ConversationHistoryScope?) -> Unit = {},
-  onFetchConversationExperts: suspend () -> List<ConversationAgent> = { emptyList() },
   onRefreshConversations: () -> Unit = {},
   onRefreshRecentConversations: () -> Unit = {},
   onRefreshPersonalUnread: suspend (String, String?, String?) -> Unit = { _, _, _ -> },
@@ -2745,7 +2742,6 @@ internal fun MainContent(
                 startSearching = false,
                 onScope = onConversationScope,
                 onLoadProjects = onLoadProgressProjects,
-                onFetchExperts = onFetchConversationExperts,
                 onOpenSidebar = openSidebar,
                 bottomChromeInset = tabBottomChromeInset,
                 scrollToTopRevision = navState.scrollToTopRevision(MobileTab.Conversations),
@@ -3051,7 +3047,6 @@ internal fun MainContent(
                 startSearching = route.autoFocusSearch,
                 onScope = onConversationScope,
                 onLoadProjects = onLoadProgressProjects,
-                onFetchExperts = onFetchConversationExperts,
               )
               is MobileRoute.TaskDetail, is MobileRoute.TaskEditor, is MobileRoute.ProjectDetail,
               MobileRoute.Automations, is MobileRoute.AutomationDetail, is MobileRoute.AutomationRun -> {
@@ -6170,7 +6165,6 @@ private fun ConversationsScreen(
   startSearching: Boolean = false,
   onScope: (ConversationHistoryScope?) -> Unit,
   onLoadProjects: () -> Unit,
-  onFetchExperts: suspend () -> List<ConversationAgent>,
   onOpenSidebar: (() -> Unit)? = null,
   bottomChromeInset: Dp = 0.dp,
   scrollToTopRevision: Int = 0,
@@ -6180,20 +6174,15 @@ private fun ConversationsScreen(
   val navigation = rememberNavigationPreferences()
   var mode by rememberSaveable(connection.profile?.gatewayId, startSearching) {
     mutableStateOf(if (startSearching) "recent"
-      else navigation.selection("conversation-history", listOf("recent", "projects", "experts"), "recent"))
+      else navigation.selection("conversation-history", listOf("recent", "projects"), "recent"))
   }
   var groupId by rememberSaveable(connection.profile?.gatewayId, startSearching) { mutableStateOf("") }
   var groupName by rememberSaveable(connection.profile?.gatewayId, startSearching) { mutableStateOf("") }
   var groupQuery by rememberSaveable(connection.profile?.gatewayId, startSearching) { mutableStateOf("") }
-  var experts by remember(connection.profile?.gatewayId) { mutableStateOf(emptyList<ConversationAgent>()) }
-  var expertsLoading by remember { mutableStateOf(false) }
-  var expertsFailed by remember { mutableStateOf(false) }
-  var expertReload by remember { mutableIntStateOf(0) }
   val browsingGroups = mode != "recent" && groupId.isEmpty()
   val scope = when {
     mode == "projects" && groupId == "unassigned" -> ConversationHistoryScope.Unassigned
     mode == "projects" && groupId.isNotEmpty() -> ConversationHistoryScope.Project(groupId)
-    mode == "experts" && groupId.isNotEmpty() -> ConversationHistoryScope.Expert(groupId)
     else -> ConversationHistoryScope.Recent
   }
   val currentScopeSetter by rememberUpdatedState(onScope)
@@ -6203,20 +6192,8 @@ private fun ConversationsScreen(
   LaunchedEffect(connection.profile?.gatewayId, browsingGroups, scope) {
     if (!browsingGroups) onScope(scope)
   }
-  LaunchedEffect(mode, connection.profile?.gatewayId, expertReload) {
+  LaunchedEffect(mode, connection.profile?.gatewayId) {
     if (mode == "projects") onLoadProjects()
-    if (mode == "experts") {
-      expertsLoading = true
-      expertsFailed = false
-      try {
-        experts = onFetchExperts().filter {
-          it.id != "main" && it.id != "task-router" && it.purpose != "task_dispatcher" &&
-            !it.id.matches(Regex("personal-[a-f0-9]{12}", RegexOption.IGNORE_CASE))
-        }
-      } catch (error: kotlinx.coroutines.CancellationException) { throw error }
-      catch (_: Exception) { expertsFailed = true }
-      finally { expertsLoading = false }
-    }
   }
   var menuConversationId by rememberSaveable { mutableStateOf<String?>(null) }
   var searchOpen by remember(startSearching) { mutableStateOf(startSearching) }
@@ -6227,11 +6204,8 @@ private fun ConversationsScreen(
   var confirmBatchDelete by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(false) }
   var expertPickerOpen by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf(false) }
   var expertPickerQuery by rememberSaveable(connection.profile?.gatewayId) { mutableStateOf("") }
-  val agentsById = remember(connection.agents, experts) {
-    buildMap {
-      experts.forEach { put(it.id, it) }
-      connection.agents.forEach { put(it.id, it) }
-    }
+  val agentsById = remember(connection.agents) {
+    connection.agents.associateBy { it.id }
   }
   LaunchedEffect(connection.batchConversationRevision) {
     if (connection.batchConversationRevision > 0) {
@@ -6350,7 +6324,7 @@ private fun ConversationsScreen(
       if (connection.agentError) TextButton(onClick = onReloadAgents) {
         Text(stringResource(R.string.assistant_agent_retry))
       }
-      val pickerAgents = (if (connection.agents.isNotEmpty()) connection.agents else experts).map {
+      val pickerAgents = connection.agents.map {
         Triple(it, agentDisplayName(it), agentDisplayDescription(it))
       }.filter { (agent, name, description) ->
         listOf(name, description, agent.id, agent.name).any { it.contains(expertPickerQuery.trim(), ignoreCase = true) }
@@ -6435,7 +6409,6 @@ private fun ConversationsScreen(
   val historyModes = listOf(
     SegmentOption("recent", stringResource(R.string.conversations_recent), "sessions-mode-recent"),
     SegmentOption("projects", stringResource(R.string.progress_projects), "sessions-mode-projects"),
-    SegmentOption("experts", stringResource(R.string.conversations_experts), "sessions-mode-experts"),
   )
   val sessionsMotionAllowed = rememberMotionAllowed()
   val modePager = androidx.compose.foundation.pager.rememberPagerState(
@@ -6478,10 +6451,10 @@ private fun ConversationsScreen(
   }
   val clearLabel = stringResource(R.string.conversations_clear)
   val newConversationLabel = stringResource(R.string.assistant_new_action)
-  val searchLabel = stringResource(when {
-    browsingGroups && mode == "projects" -> R.string.conversations_search_projects
-    browsingGroups -> R.string.conversations_search_experts
-    else -> R.string.conversations_search
+  val searchLabel = stringResource(if (browsingGroups) {
+    R.string.conversations_search_projects
+  } else {
+    R.string.conversations_search
   })
   val sidebarAction = onOpenSidebar.takeIf { isConversationsRoot && groupId.isEmpty() && !selecting }
   XopcFloatingHeaderScaffold(
@@ -6582,13 +6555,10 @@ private fun ConversationsScreen(
         Box(Modifier.fillMaxSize().padding(top = headerTopPadding)) { XopcListSkeleton(rows = 4) }
       } else Column(Modifier.fillMaxSize()) page@{
       if (browsingGroups) {
-        val projects = mode == "projects"
-        val loading = if (projects) connection.progress.projectsLoading else expertsLoading
-        val failed = if (projects) connection.progress.projectsError else expertsFailed
-        val groups = if (projects) {
-          listOf("unassigned" to stringResource(R.string.conversations_unassigned)) +
-            connection.progress.projects.filter { it.status != "archived" }.map { it.id to it.name }
-        } else experts.map { it.id to agentDisplayName(it) }
+        val loading = connection.progress.projectsLoading
+        val failed = connection.progress.projectsError
+        val groups = listOf("unassigned" to stringResource(R.string.conversations_unassigned)) +
+          connection.progress.projects.filter { it.status != "archived" }.map { it.id to it.name }
         val matches = groups.filter { (_, name) -> name.contains(groupQuery.trim(), ignoreCase = true) }
         when {
           loading -> Box(Modifier.padding(top = headerTopPadding)) { XopcListSkeleton(rows = 4) }
@@ -6596,7 +6566,7 @@ private fun ConversationsScreen(
             XopcErrorState(
               message = stringResource(R.string.chat_load_error),
               retryLabel = stringResource(R.string.progress_refresh),
-              onRetry = { if (projects) onLoadProjects() else expertReload++ },
+              onRetry = onLoadProjects,
             )
           }
           matches.isEmpty() -> Box(Modifier.padding(top = headerTopPadding)) {
@@ -6607,7 +6577,6 @@ private fun ConversationsScreen(
             contentPadding = PaddingValues(top = headerTopPadding, bottom = bottomChromeInset + 80.dp),
           ) {
             items(matches, key = { it.first }) { (id, name) ->
-              val expertAgent = if (!projects) agentsById[id] else null
               Card(onClick = { closeSearch(); groupId = id; groupName = name },
                 modifier = Modifier.fillMaxWidth().testTag("sessions-group-$id"), shape = themedCorners(16)) {
                 Row(
@@ -6615,16 +6584,6 @@ private fun ConversationsScreen(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                  if (!projects) {
-                    AgentAvatar(
-                      avatar = connection.agentAvatars[id],
-                      reference = expertAgent?.avatar.orEmpty(),
-                      agentId = id,
-                      extent = 36.dp,
-                      active = false,
-                      fallbackName = name,
-                    )
-                  }
                   Text(name, modifier = Modifier.weight(1f))
                   ActionIcon(R.drawable.action_chevron_right, size = 16.dp)
                 }
