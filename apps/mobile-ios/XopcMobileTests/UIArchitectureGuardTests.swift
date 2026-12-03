@@ -226,6 +226,12 @@ struct UIArchitectureGuardTests {
             #expect(text.contains("MobilePageTitleMenu("), "\(rel) must use MobilePageTitleMenu for manual header switching")
             #expect(!text.contains(".tabViewStyle(.page"), "\(rel) must disable horizontal swipe switching")
         }
+        let conversations = try String(
+            contentsOf: Self.iosSourceRoot.appendingPathComponent("Features/Conversations/ConversationsView.swift"),
+            encoding: .utf8
+        )
+        #expect(!conversations.contains("case .experts"), "ConversationsView top filter must only expose recent and projects")
+        #expect(!conversations.contains("case recent, projects, experts"), "ConversationsView top filter must not expose experts")
         #expect(spaceLibrary.contains("MobileUndoBar("), "SpaceLibraryView must use MobileUndoBar")
         #expect(spaceLibrary.contains("MobileErrorView("), "SpaceLibraryView must use MobileErrorView")
         #expect(spaceLibrary.contains("MobileEmptyState("), "SpaceLibraryView must use MobileEmptyState")
