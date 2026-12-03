@@ -3770,9 +3770,6 @@ class GatewayViewModel internal constructor(application: Application, private va
     loadConversations("")
   }
 
-  suspend fun fetchConversationHistoryExperts(): List<ConversationAgent> =
-    runInterruptible(Dispatchers.IO) { conversations.agents().agents }
-
   fun loadConversations(search: String = listSearch) {
     if (mutableState.value.profile == null) return
     listSearch = search.trim()

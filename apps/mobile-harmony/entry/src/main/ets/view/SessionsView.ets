@@ -35,7 +35,7 @@ import { XopcChatRepository } from '../repository/chatRepository';
 import { XopcWorkspaceRepository } from '../repository/workspaceRepository';
 import { XopcWorkspaceItem } from '../model/workspace';
 
-interface XopcHistoryGroup { id: string; name: ResourceStr; agent?: XopcChatAgent; }
+interface XopcHistoryGroup { id: string; name: ResourceStr; }
 
 interface XopcSessionDisplayRow {
   key: string;
@@ -309,8 +309,7 @@ export struct XopcSessionsView {
   @Local historyMode: string = 'recent';
   private historyOptions: XopcPageTitleOption[] = [
     { key: 'recent', label: $r('app.string.sessions_recent'), id: 'sessions-mode-recent' },
-    { key: 'projects', label: $r('app.string.projects'), id: 'sessions-mode-projects' },
-    { key: 'experts', label: $r('app.string.capability_experts'), id: 'sessions-mode-experts' }
+    { key: 'projects', label: $r('app.string.projects'), id: 'sessions-mode-projects' }
   ];
   @Local groupId: string = '';
   @Local groupName: ResourceStr = '';
@@ -342,7 +341,7 @@ export struct XopcSessionsView {
 
   aboutToAppear(): void {
     this.historyMode = this.startSearching ? 'recent'
-      : appSettings.pageSelection('conversation-history', ['recent', 'projects', 'experts'], 'recent');
+      : appSettings.pageSelection('conversation-history', ['recent', 'projects'], 'recent');
     this.searchOpen = this.startSearching;
     if (this.rootTab) {
       this.onBackHandler((): boolean => this.back());
@@ -401,25 +400,14 @@ export struct XopcSessionsView {
   }
 
   private async loadGroups(): Promise<void> {
-    const mode = this.historyMode;
+    if (this.historyMode !== 'projects') return;
     const revision = ++this.catalogRevision;
     this.groupsLoading = true; this.groupsError = '';
     try {
-      let groups: XopcHistoryGroup[];
-      if (mode === 'projects') {
-        const page = await new XopcWorkspaceRepository().list('projects', '');
-        groups = page.items.filter((item: XopcWorkspaceItem): boolean => item.status !== 'archived')
-          .map((item: XopcWorkspaceItem): XopcHistoryGroup => ({ id: item.id, name: item.title }));
-        groups.unshift({ id: 'unassigned', name: $r('app.string.sessions_unassigned') });
-      } else {
-        const catalog = await new XopcChatRepository().agents();
-        this.agentsCatalog = catalog.agents;
-        this.defaultAgentId = catalog.defaultId?.trim() || 'main';
-        groups = catalog.agents.filter((agent: XopcChatAgent): boolean =>
-          agent.id !== 'main' && agent.id !== 'task-router' && !/^personal-[a-f0-9]{12}$/i.test(agent.id)
-          && agent.override?.purpose !== 'task_dispatcher')
-          .map((agent: XopcChatAgent): XopcHistoryGroup => ({ id: agent.id, name: agentDisplayName(agent), agent }));
-      }
+      const page = await new XopcWorkspaceRepository().list('projects', '');
+      const groups = page.items.filter((item: XopcWorkspaceItem): boolean => item.status !== 'archived')
+        .map((item: XopcWorkspaceItem): XopcHistoryGroup => ({ id: item.id, name: item.title }));
+      groups.unshift({ id: 'unassigned', name: $r('app.string.sessions_unassigned') });
       if (revision === this.catalogRevision) this.groups = groups;
     } catch (error) {
       if (revision === this.catalogRevision) this.groupsError = (error as Error).message;
@@ -453,8 +441,7 @@ export struct XopcSessionsView {
     this.searchOpen = false;
     this.getUIContext().getFocusController().clearFocus();
     this.groupId = group.id; this.groupName = group.name;
-    if (this.historyMode === 'experts') this.sessions.setScope({ expertId: group.id });
-    else if (group.id === 'unassigned') this.sessions.setScope({ unassigned: true });
+    if (group.id === 'unassigned') this.sessions.setScope({ unassigned: true });
     else this.sessions.setScope({ projectId: group.id });
   }
 
@@ -464,7 +451,7 @@ export struct XopcSessionsView {
 
   private searchLabel(): Resource {
     if (!this.browsingGroups()) return $r('app.string.sessions_search');
-    return this.historyMode === 'projects' ? $r('app.string.sessions_search_projects') : $r('app.string.sessions_search_experts');
+    return $r('app.string.sessions_search_projects');
   }
 
   private groupText(name: ResourceStr): string {
@@ -484,32 +471,8 @@ export struct XopcSessionsView {
           this.groupText(group.name).toLowerCase().includes(this.groupQuery.trim().toLowerCase())),
           (group: XopcHistoryGroup): void => {
             ListItem() {
-              if (this.historyMode === 'experts') {
-                Button({ type: ButtonType.Normal }) {
-                  Row({ space: 12 }) {
-                    XopcPersonalAgentAvatar({
-                      extent: 36,
-                      activePage: false,
-                      agentId: group.id,
-                      appearance: this.agentAppearance(group.agent),
-                      avatarReference: group.agent?.avatar ?? '',
-                      fallbackLabel: this.groupText(group.name),
-                      resolveUnconfigured: false,
-                      compact: true,
-                    })
-                    Text(group.name)
-                      .fontSize(16).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground)
-                      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-                    SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([this.colors.tertiary])
-                  }.width('100%').padding({ left: 16, right: 14, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center)
-                }.width('100%').constraintSize({ minHeight: 60 }).padding(0)
-                  .backgroundColor(this.colors.panel).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-                  .clickEffect(xopcClickEffect())
-                  .onClick((): void => { this.chooseGroup(group); }, SEGMENTED_PAGE_TAP_SLOP_VP)
-              } else {
-                XopcHubRow({ heading: group.name, symbol: $r('sys.symbol.folder'),
-                  onOpen: (): void => { this.chooseGroup(group); } })
-              }
+              XopcHubRow({ heading: group.name, symbol: $r('sys.symbol.folder'),
+                onOpen: (): void => { this.chooseGroup(group); } })
             }
           }, (group: XopcHistoryGroup): string => group.id)
         if (!this.groups.some((group: XopcHistoryGroup): boolean =>
@@ -990,8 +953,7 @@ export struct XopcSessionsView {
       }.width('100%').height('100%')
       Column() {
         XopcPageHeader({
-          heading: this.historyMode === 'projects' ? $r('app.string.projects')
-            : this.historyMode === 'experts' ? $r('app.string.capability_experts') : $r('app.string.sessions_recent'),
+          heading: this.historyMode === 'projects' ? $r('app.string.projects') : $r('app.string.sessions_recent'),
           selectionTitle: this.sessions.selecting ? $r('app.string.sessions_selected', this.sessions.selected.length) : '',
           titleOptions: this.historyOptions,
           selectedTitle: this.historyMode,
