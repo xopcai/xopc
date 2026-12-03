@@ -59,6 +59,7 @@
         "task": "Task",
         "project": "Project",
         "note": "Note",
+        "calendar_event": "Event",
         "automation": "Automation",
         "personal_follow_up": "Follow-up",
         "local_app": "App",
@@ -78,6 +79,9 @@
       "statuses": {
         "active": "Active",
         "completed": "Completed",
+        "confirmed": "Confirmed",
+        "tentative": "Tentative",
+        "cancelled": "Cancelled",
         "disabled": "Disabled",
         "enabled": "Enabled",
         "failed": "Failed",

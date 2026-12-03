@@ -16,6 +16,7 @@ import {
   loadAgentBrowserSettingsPage,
   loadComputerSettingsPage,
   loadAutomationsPage,
+  loadCalendarPage,
   loadHomePage,
   loadTaskDetailPage,
   loadProjectDetailPage,
@@ -46,6 +47,7 @@ const SessionsPage = lazy(() => loadSessionsPage().then((m) => ({ default: m.Ses
 const TracingSettingsPage = lazy(() => import('@/features/tracing/tracing-settings-page').then(m => ({ default: m.TracingSettingsPage })));
 const UsageSettingsPage = lazy(() => loadUsagePage().then((m) => ({ default: m.UsageSettingsPage })));
 const AutomationsPage = lazy(() => loadAutomationsPage().then((m) => ({ default: m.AutomationsPage })));
+const CalendarPage = lazy(() => loadCalendarPage().then((m) => ({ default: m.CalendarPage })));
 const SetupInteractionPage = lazy(() => import('@/features/settings/setup-interaction-page').then(m => ({ default: m.SetupInteractionPage })));
 const McpConversationSetupPage = lazy(() => import('@/features/connectors/mcp/mcp-conversation-setup-page').then(m => ({ default: m.McpConversationSetupPage })));
 const HomePage = lazy(() => loadHomePage().then((m) => ({ default: m.HomePage })));
@@ -215,6 +217,14 @@ const router = createHashRouter([
         element: (
           <Suspense fallback={<SecondaryRouteFallback />}>
             <AutomationsPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'calendar',
+        element: (
+          <Suspense fallback={<SecondaryRouteFallback />}>
+            <CalendarPage />
           </Suspense>
         ),
       },

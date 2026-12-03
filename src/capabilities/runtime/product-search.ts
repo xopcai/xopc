@@ -1,5 +1,6 @@
 import { ProductReadContracts, type ProductReference } from '@xopcai/gateway-contract';
 
+import type { CalendarService } from '../../calendar/index.js';
 import type { NotesService } from '../../notes/service.js';
 import type { ProjectService } from '../../projects/project-service.js';
 import { registerNoteReadCapabilities } from '../../notes/capabilities/read.js';
@@ -7,13 +8,18 @@ import { registerProjectReadCapabilities } from '../../projects/capabilities/rea
 import { registerTaskReadCapabilities } from '../../tasks/capabilities/read.js';
 import { listSessionMetadata } from '../../storage/sqlite/session-repository.js';
 import { readSessionSearchSnippet } from '../../session/search-snippet.js';
+import { formatEventTimeSummary } from '../../agent/tools/calendar-tool-handler.js';
 import { CapabilityDispatcher, CapabilityError, type CapabilityContext } from './dispatcher.js';
 
-export const PRODUCT_SEARCH_KINDS = ['session', 'project', 'task', 'note'] as const;
+export const PRODUCT_SEARCH_KINDS = ['session', 'project', 'task', 'note', 'calendar_event'] as const;
 export type ProductSearchKind = typeof PRODUCT_SEARCH_KINDS[number];
 type SearchReference = ProductReference & { kind: ProductSearchKind };
 
-export function createProductSearch(getNotes?: () => NotesService | undefined, projects?: ProjectService) {
+export function createProductSearch(
+  getNotes?: () => NotesService | undefined,
+  projects?: ProjectService,
+  getCalendar?: () => CalendarService | undefined,
+) {
   const dispatcher = new CapabilityDispatcher();
   registerTaskReadCapabilities(dispatcher);
   if (projects) registerProjectReadCapabilities(dispatcher, projects);
@@ -29,7 +35,7 @@ export function createProductSearch(getNotes?: () => NotesService | undefined, p
       canRead: (id: string) => boolean;
       canReadEntry?: (id: string, entryId: string, text: string) => boolean;
     },
-  ) => searchProducts(dispatcher, context, input, sessions, projects);
+  ) => searchProducts(dispatcher, context, input, sessions, projects, getCalendar);
 }
 
 function excerpt(value: unknown, query: string): string | undefined {
@@ -51,6 +57,7 @@ async function searchProducts(
     canReadEntry?: (id: string, entryId: string, text: string) => boolean;
   } | undefined,
   projects?: ProjectService,
+  getCalendar?: () => CalendarService | undefined,
 ) {
   const { query, limit, projectId } = input;
   const visible = new Set(dispatcher.list(context).map(capability => capability.id));
@@ -95,6 +102,15 @@ async function searchProducts(
           note.snippet, undefined, parent?.id);
       }
       truncated = result.total > result.items.length;
+    } else if (kind === 'calendar_event' && !projectId) {
+      const calendar = getCalendar?.();
+      if (calendar) {
+        const events = calendar.searchEvents({ query, limit: limit + 1 });
+        for (const event of events.slice(0, limit)) {
+          add(event.id, event.title, formatEventTimeSummary(event), event.status, undefined, { event });
+        }
+        truncated = events.length > limit;
+      }
     } else if (kind === 'session' && sessions) {
       for (let offset = 0; hits.length <= limit; offset += 100) {
         const page = listSessionMetadata({
