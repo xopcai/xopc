@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { ConfigSchema } from '../../../config/schema.js';
 import { ManifestRegistry } from '../../../extensions/manifest-registry.js';
 import type { ExtensionMetadataSnapshot } from '../../../extensions/extension-metadata-snapshot.js';
 import { normalizeExtensionManifest } from '../../../extensions/normalize-manifest.js';
@@ -250,6 +251,24 @@ describe('channel catalog service', () => {
       state: 'ready',
       issues: [],
     });
+  });
+
+  it('recognizes the credentials for a named Slack HTTP account', () => {
+    const config = ConfigSchema.parse({ channels: { slack: { enabled: true, accounts: {
+      work: { mode: 'http', botToken: 'xoxb-fixture', signingSecret: 'fixture-signing-secret' },
+    } } } });
+    expect(getChannelSetupStatus(config, 'slack')).toMatchObject({ enabled: true, ready: true });
+  });
+
+  it('recognizes environment credentials for the default WeCom account', () => {
+    vi.stubEnv('WECOM_BOT_ID', 'fixture-bot');
+    vi.stubEnv('WECOM_SECRET', 'fixture-secret');
+    try {
+      const config = ConfigSchema.parse({ channels: { wecom: { enabled: true } } });
+      expect(getChannelSetupStatus(config, 'wecom')).toMatchObject({ enabled: true, ready: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('localizes channel contribution metadata from manifest i18n', () => {
