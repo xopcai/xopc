@@ -114,6 +114,7 @@ export class DiscordChannelPlugin implements ChannelPlugin<ResolvedDiscordAccoun
     docsPath: '/channels/discord',
     blurb: 'Full-featured Discord Gateway, streaming, components, and server tools',
     order: 70,
+    deferConnectUntilAfterListen: true,
   } as const;
 
   readonly capabilities: ChannelCapabilities = {
@@ -623,8 +624,12 @@ export class DiscordChannelPlugin implements ChannelPlugin<ResolvedDiscordAccoun
       if (!nextIds.has(id)) await this.stopAccount(id);
     }
     for (const id of nextIds) {
-      if (!prevIds.has(id) || discordTransportChanged(resolveDiscordAccount(prevCfg, id), resolveDiscordAccount(nextCfg, id))) {
+      const prevAccount = resolveDiscordAccount(prevCfg, id);
+      const nextAccount = resolveDiscordAccount(nextCfg, id);
+      if (!prevIds.has(id) || discordTransportChanged(prevAccount, nextAccount)) {
         await this.stopAccount(id);
+        await this.startAccount(id);
+      } else if (nextAccount.enabled && nextAccount.configured && !this.runtimes.has(id)) {
         await this.startAccount(id);
       }
     }
