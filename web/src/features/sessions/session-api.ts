@@ -169,6 +169,22 @@ export async function unpinSession(key: string): Promise<void> {
   window.dispatchEvent(new CustomEvent('session-updated', { detail: { key, pinned: false } }));
 }
 
+export async function patchSessionProject(key: string, projectId: string | null): Promise<SessionDetail> {
+  const data = parseSessionResponse(
+    await fetchJson<unknown>(apiUrl(`/api/sessions/${encodeURIComponent(key)}`), {
+      method: 'PATCH',
+      body: JSON.stringify({ projectId }),
+    }),
+  );
+  if (!data.session) throw new Error('Session not found');
+  window.dispatchEvent(new CustomEvent('session-updated', { detail: { key, projectId } }));
+  window.dispatchEvent(new CustomEvent('session-model-config-stale', { detail: { conversationId: key } }));
+  if (projectId) {
+    window.dispatchEvent(new CustomEvent('project-updated', { detail: { id: projectId } }));
+  }
+  return data.session;
+}
+
 export async function exportSessionJson(key: string): Promise<string> {
   const data = await fetchJson<{ content: string }>(
     apiUrl(`/api/sessions/${encodeURIComponent(key)}/export?format=json`),
