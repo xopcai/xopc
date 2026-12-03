@@ -50,6 +50,7 @@ export * from './local-app-store.js';
 export * from './mobile-app-creation.js';
 export * from './chat-previews.js';
 export * from './chat-schedules.js';
+export * from './calendar.js';
 export * from './usage.js';
 export * from './task-result-delivery.js';
 export { isSessionCommandRejected } from './session-command-rejection.js';

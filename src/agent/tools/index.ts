@@ -168,6 +168,7 @@ export {
 
 export { createPersonalReadTool } from './personal-read-tool.js';
 export { createPersonalNoteTool } from './personal-note-tool.js';
+export { createPersonalCalendarTool, type PersonalCalendarToolDeps } from './personal-calendar-tool.js';
 export { createPersonalScheduleTool, type PersonalScheduleToolDeps } from './personal-schedule-tool.js';
 
 export { createTaskCollaborationTool } from './task-collaboration-tool.js';

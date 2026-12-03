@@ -5,6 +5,7 @@ import { runWithActivityContext } from '../../activity/index.js';
 import { createProductDispatcher } from '../../capabilities/runtime/product.js';
 
 import { handleAgent, handleAutomation, handleDirectAdminCommand } from './xopc-use-admin.js';
+import { executeCalendarCommand } from './calendar-tool-handler.js';
 import { deliveryForXopcResult, deliveryText } from './xopc-use-delivery.js';
 import {
   ensureArgs,
@@ -36,6 +37,7 @@ const XopcUseToolSchema = Type.Object({
       'project (list|get|create|update|pin|unpin|delete|resolve_workspace|list_milestones|create_milestone|update_milestone|delete_milestone|list_updates|create_update|list_context|save_context|remove_context), ' +
       'automation (list|get|create|update|delete|run|rerun|pause|resume|history|draft|repair_draft|simulate|cancel|read|read_all), ' +
       'note (list|get|project_summaries|history|snapshot|create|append|update|preview_edit|delete), ' +
+      'calendar (agenda|list|search|get|create|upsert|batch_upsert|update|delete|check_conflicts|find_free_slots), ' +
       'task (list|get|create|update_dependencies|add_context|remove_context|command|delete), ' +
       'task_run (list|get|cancel|feedback), ' +
       'agent (list|get|create|update|patch_profile|set_default|disable|delete|purge), ' +
@@ -98,6 +100,26 @@ export function createXopcUseTool(deps: XopcUseToolDeps): AgentTool<typeof XopcU
 
       const taskDirect = await handleDirectTaskRead(details, args, deps, capabilities, signal);
       if (taskDirect) return taskDirect;
+
+      if (mode === 'calendar') {
+        const calendar = deps.getCalendarService?.();
+        if (!calendar) return errorText('Calendar service is unavailable', details);
+        try {
+          const conversationId = deps.getCurrentConversationId?.();
+          const outcome = executeCalendarCommand(calendar, command, args, { dryRun, conversationId });
+          if (outcome.result.ok === false && typeof outcome.result.error === 'string') {
+            return errorText(outcome.result.error, details);
+          }
+          return okText({
+            ...details,
+            result: outcome.result,
+            ...(outcome.delivery ? { delivery: outcome.delivery } : {}),
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return errorText(message, details);
+        }
+      }
 
       try {
         const conversationId = deps.getCurrentConversationId?.();

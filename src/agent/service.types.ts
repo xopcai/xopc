@@ -44,6 +44,7 @@ export interface AgentServiceConfig {
     consumeSecretRef?: (input: { ref: string; conversationId: string }) => Promise<string>;
   };
   getAutomationService?: () => AutomationService | undefined;
+  getCalendarService?: () => import('../calendar/index.js').CalendarService | undefined;
   getChatScheduleService?: () => import('../chat-schedules/index.js').ChatScheduleService | undefined;
   getProactiveHubService?: () => import('../proactive-hub/triage-service.js').ProactiveHubService | undefined;
   getMatterInvestigator?: () => import('../proactive-hub/matter-investigator.js').MatterInvestigatorService | undefined;

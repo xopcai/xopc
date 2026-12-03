@@ -11,7 +11,7 @@ import type { XopcUseToolDeps } from './xopc-use-tool.js';
 import { LOCAL_READ_MAX_CHARS } from './local-read-budget.js';
 
 const schema = Type.Object({
-  kind: Type.Union([Type.Literal('note'), Type.Literal('project'), Type.Literal('automation')]),
+  kind: Type.Union([Type.Literal('note'), Type.Literal('project'), Type.Literal('automation'), Type.Literal('calendar')]),
   command: Type.Union([Type.Literal('list'), Type.Literal('get')]),
   id: Type.Optional(Type.String()),
   search: Type.Optional(Type.String({ maxLength: 500 })),
@@ -23,7 +23,7 @@ const schema = Type.Object({
   { properties: { command: { const: 'get' } }, required: ['id'] },
 ] });
 
-const fields = ['id', 'name', 'title', 'status', 'kind', 'projectId', 'description', 'markdown',
+const fields = ['id', 'name', 'title', 'status', 'kind', 'category', 'source', 'sourceUrl', 'location', 'meetingUrl', 'startAt', 'endAt', 'allDay', 'timezone', 'notes', 'revision', 'projectId', 'description', 'markdown',
   'objective', 'enabled', 'createdAt', 'updatedAt', 'createdAtMs', 'updatedAtMs', 'trigger', 'action', 'state'] as const;
 
 /** Small projections keep local reads from expanding the next model request. */
@@ -63,17 +63,40 @@ export function createPersonalReadTool(deps: XopcUseToolDeps): AgentTool {
   const automations = deps.getAutomationService?.();
   if (automations) registerAutomationReadCapabilities(dispatcher, automations, projects);
   return {
-    name: 'personal_read', label: 'Read notes, projects, and automations',
-    description: 'List local notes, projects, or automations, or get one record by ID. Use for questions such as “What does this note say?”, “What is this project’s status?”, or “Is this automation enabled?” Returns bounded excerpts using local data only.',
+    name: 'personal_read', label: 'Read notes, projects, automations, and calendar',
+    description: 'List local notes, projects, automations, or calendar events, or get one record by ID. Use for questions such as “What does this note say?”, “What is this project’s status?”, “What is on my calendar?”, or “Is this automation enabled?” Returns bounded excerpts using local data only.',
     parameters: schema, supportsParallel: true, idempotent: true,
     async execute(_id, raw, signal) {
       const conversationId = getEmbeddedExecutionSession() ?? deps.getCurrentConversationId?.();
       if (!conversationId || !isPersonalConversation(conversationId)) throw new Error('Personal conversation is unavailable');
       const input = raw as { kind: string; command: string; id?: string; search?: string; projectId?: string; offset?: number; limit?: number };
-      if (!['note', 'project', 'automation'].includes(input.kind) || !['list', 'get'].includes(input.command)) {
-        throw new Error('Only local note/project/automation list/get is supported');
+      if (!['note', 'project', 'automation', 'calendar'].includes(input.kind) || !['list', 'get'].includes(input.command)) {
+        throw new Error('Only local note/project/automation/calendar list/get is supported');
       }
       if (input.command === 'get' && !input.id?.trim()) throw new Error('id is required');
+      if (input.kind === 'calendar') {
+        const calendar = deps.getCalendarService?.();
+        if (!calendar) throw new Error('Calendar service unavailable');
+        const limit = Math.min(10, Math.max(1, input.limit ?? 5));
+        const offset = Math.max(0, input.offset ?? 0);
+        if (input.command === 'get') {
+          const event = calendar.getEvent(input.id!);
+          if (!event) throw new Error(`Calendar event not found: ${input.id}`);
+          const payload = { kind: 'calendar', item: compact(event, 6000), excerpts: true };
+          return { content: [{ type: 'text', text: JSON.stringify(payload) }], details: { localOnly: true, requiresSpecialist: false } };
+        }
+        const matched = calendar.searchEvents({ query: input.search, limit: offset + limit + 1 });
+        const selected = matched.slice(offset, offset + limit);
+        const payload = {
+          kind: 'calendar',
+          items: selected.map(row => compact(row, 200)),
+          offset,
+          total: matched.length,
+          nextOffset: offset + selected.length < matched.length ? offset + selected.length : undefined,
+          excerpts: true,
+        };
+        return { content: [{ type: 'text', text: JSON.stringify(payload) }], details: { localOnly: true, requiresSpecialist: false } };
+      }
       if (input.kind === 'automation' && input.search) throw new Error('Automation search is unsupported; use list');
       const family = input.kind === 'note' ? 'notes' : input.kind === 'project' ? 'projects' : 'automations';
       const operation = `xopc.${family}.${input.command}`;

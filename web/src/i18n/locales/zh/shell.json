@@ -57,6 +57,7 @@
     },
     "sections": {
       "work-overview": "工作台",
+      "work-calendar": "日历",
       "work-tasks": "任务",
       "work-projects": "项目",
       "work-automations": "自动化",

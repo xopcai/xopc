@@ -293,6 +293,7 @@ export class AgentService {
       gatewaySecretRequest: config.gatewaySecretRequest,
       getAutomationService: config.getAutomationService,
       getChatScheduleService: config.getChatScheduleService,
+      getCalendarService: config.getCalendarService,
       getProactiveHubService: config.getProactiveHubService,
       getMatterInvestigator: config.getMatterInvestigator,
       onMatterMutated: config.onMatterMutated,

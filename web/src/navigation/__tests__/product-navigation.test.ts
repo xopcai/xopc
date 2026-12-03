@@ -17,12 +17,13 @@ describe('product navigation', () => {
     ]);
   });
 
-  it('places Automations after Projects in Work', () => {
+  it('places Calendar after Projects in Work', () => {
     const work = PRODUCT_DOMAINS.find((domain) => domain.id === 'work');
     expect(work?.sections.map((section) => section.path)).toEqual([
       '/',
       '/tasks',
       '/projects',
+      '/calendar',
       '/automations',
     ]);
   });
@@ -49,6 +50,7 @@ describe('product navigation', () => {
 
   it.each([
     ['/', 'work'],
+    ['/calendar', 'work'],
     ['/chat/abc', 'work'],
     ['/tasks/task-1', 'work'],
     ['/projects/project-1/notes/note-1', 'work'],

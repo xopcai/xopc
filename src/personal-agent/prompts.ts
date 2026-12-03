@@ -96,6 +96,7 @@ function renderPersonalInstructions(tools?: ReadonlySet<string>, fixedEnglish = 
       tools?.has('personal_schedule') && has('personal_attention') && '- Use personal_schedule for fixed times or cadences and personal_attention for vague follow-ups. Use only one for the same request.',
       tools?.has('personal_note') && '- Notes (personal_note): use for quick notes, memos, appending or light edits. Do not substitute notes for a failed or unavailable memory write.',
       tools?.has('personal_note') && has('personal_read') && '- Use personal_read to find the note ID for an edit.',
+      tools?.has('personal_calendar') && '- Calendar (personal_calendar): use for reading, querying, creating, upserting, or updating the user\'s schedule. Prefer upsert/batch_upsert with source, sourceUrl, and externalKey when importing events from external pages so repeated syncs stay deduplicated. Do not confuse with personal_schedule (automated agent jobs).',
     ]),
     promptSection('### Creative Tools', [
       tools?.has('image_generation') && '- Images (image_generation): use directly for a single image or revision requested in this chat.',

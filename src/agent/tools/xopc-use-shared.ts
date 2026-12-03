@@ -6,6 +6,7 @@ import {
 
 import type { AvailabilityCheck } from '../../agent-matching/service.js';
 import type { AutomationService } from '../../automations/index.js';
+import type { CalendarService } from '../../calendar/index.js';
 import type { BrowserSetupService } from '../../browser/setup/service.js';
 import type { CapabilityContext } from '../../capabilities/runtime/dispatcher.js';
 import type { ChatPreviewService } from '../../chat-previews/index.js';
@@ -25,6 +26,7 @@ export const XOPC_USE_MODES = [
   'project',
   'automation',
   'note',
+  'calendar',
   'task',
   'task_run',
   'local_app',
@@ -61,6 +63,7 @@ export interface XopcUseToolDeps {
   getCurrentAgentId?: () => string | undefined;
   getCurrentConversationId?: () => string | undefined;
   getAutomationService?: () => AutomationService | undefined;
+  getCalendarService?: () => CalendarService | undefined;
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
   getWorkDiscovery?: () => WorkDiscoveryService | undefined;
