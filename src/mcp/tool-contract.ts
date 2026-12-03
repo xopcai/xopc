@@ -17,6 +17,7 @@ const NON_DESTRUCTIVE_WRITES = new Set([
   'xopc.projects.create',
   'xopc.projects.create_milestone',
   'xopc.projects.create_update',
+  'xopc.projects.save_context',
   'xopc.notes.create',
   'xopc.notes.capture',
   'xopc.notes.append',

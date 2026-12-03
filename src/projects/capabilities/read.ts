@@ -1,6 +1,7 @@
 import { ProductReadContracts } from '@xopcai/gateway-contract';
 
 import { CapabilityError, defineReadCapability, type CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
+import { ProjectContextRepository } from '../project-context-repository.js';
 import type { ProjectService } from '../project-service.js';
 import { LocalAppProjectOutputSchema, LocalAppProjectListSchema, LocalAppMilestonesSchema, LocalAppUpdatesSchema } from '../../local-apps/capabilities/projections.js';
 
@@ -51,6 +52,15 @@ export function registerProjectReadCapabilities(dispatcher: CapabilityDispatcher
     execute({ id, limit }) {
       requireProject(id);
       return { ok: true as const, projectId: id, items: projects.listUpdates(id, limit).map(item => ({ ...item })) };
+    },
+  }));
+  const projectContext = new ProjectContextRepository();
+  dispatcher.register(defineReadCapability({
+    ...policy, id: 'xopc.projects.list_context', description: 'List curated project context items (external PR/Slack/doc links, key files, notes, and concise decisions).',
+    ...ProductReadContracts['xopc.projects.list_context'],
+    execute({ id, limit }) {
+      requireProject(id);
+      return { ok: true as const, projectId: id, items: projectContext.list(id, limit) };
     },
   }));
 }

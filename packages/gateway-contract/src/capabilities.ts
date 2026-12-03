@@ -260,6 +260,53 @@ export const ProjectUpdateCreateInputSchema = z.strictObject({
 });
 export const ProjectUpdateOutputSchema = z.object({ ok: z.literal(true), update: ProjectUpdateSchema, project: ProjectRecordSchema });
 
+export const ProjectContextKindSchema = z.enum(['link', 'file', 'note', 'fact']);
+export const ProjectContextCategorySchema = z.enum([
+  'pr', 'pr_review', 'issue', 'repo', 'discussion', 'doc', 'design', 'alert', 'env', 'decision', 'code', 'other',
+]);
+export const ExternalLinkProviderSchema = z.enum([
+  'github', 'gitlab', 'slack', 'linear', 'jira', 'notion', 'figma', 'feishu', 'dingtalk', 'google_docs', 'confluence', 'sentry', 'web',
+]);
+export const ProjectContextItemSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  kind: ProjectContextKindSchema,
+  category: ProjectContextCategorySchema,
+  title: z.string(),
+  summary: z.string().optional(),
+  subtitle: z.string().optional(),
+  target: z.string(),
+  url: z.string().optional(),
+  provider: ExternalLinkProviderSchema.optional(),
+  pinned: z.boolean(),
+  origin: z.enum(['pinned', 'agent']),
+  conversationId: z.string().optional(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export const ProjectContextSaveInputSchema = z.strictObject({
+  projectId: z.string().trim().min(1),
+  kind: ProjectContextKindSchema.default('link'),
+  target: z.string().trim().min(1).max(2048),
+  title: z.string().trim().min(1).max(200).optional(),
+  summary: z.string().trim().max(400).optional(),
+  category: ProjectContextCategorySchema.optional(),
+  pinned: z.boolean().optional(),
+  conversationId: z.string().trim().min(1).max(200).optional(),
+});
+export const ProjectContextSaveOutputSchema = z.object({
+  ok: z.literal(true),
+  item: ProjectContextItemSchema,
+});
+export const ProjectContextRemoveInputSchema = z.strictObject({
+  projectId: z.string().trim().min(1),
+  id: z.string().trim().min(1),
+});
+export const ProjectContextRemoveOutputSchema = z.object({
+  ok: z.literal(true),
+  deleted: z.boolean(),
+});
+
 export const ProductReadContracts = {
   'xopc.context.resolve': { input: AppContextEnvelopeSchema, output: ResolvedAppContextSchema },
   'xopc.notes.preview_edit': {
@@ -325,6 +372,8 @@ export const ProductReadContracts = {
   'xopc.projects.list_milestones': { input: CapabilityResourceInputSchema, output: z.object({ ok: z.literal(true), projectId: z.string(), items: z.array(ProjectMilestoneSchema) }) },
   'xopc.projects.list_updates': { input: CapabilityResourceInputSchema.extend({ limit: z.number().int().min(1).max(500).default(20) }),
     output: z.object({ ok: z.literal(true), projectId: z.string(), items: z.array(ProjectUpdateSchema) }) },
+  'xopc.projects.list_context': { input: CapabilityResourceInputSchema.extend({ limit: z.number().int().min(1).max(100).default(30) }),
+    output: z.object({ ok: z.literal(true), projectId: z.string(), items: z.array(ProjectContextItemSchema) }) },
   'xopc.task_runs.get': { input: CapabilityResourceInputSchema, output: z.object({
     ok: z.literal(true), run: TaskRunSchema, receipt: TaskRunReceiptSchema.optional(),
     events: z.array(TaskRunEventSchema), activeWaits: z.array(TaskWaitSchema),
