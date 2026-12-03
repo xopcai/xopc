@@ -139,7 +139,7 @@ export function ChatPage({
   const location = useLocation();
   const { pathname } = location;
   const usesHeaderOverlay = personal || (!embedded && /^\/chat(?:\/|$)/.test(pathname));
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   const welcomeDraftSeq = useRef(0);
   const [welcomeDraftSeed, setWelcomeDraftSeed] = useState<ComposerDraftSeed | null>(null);
@@ -192,7 +192,7 @@ export function ChatPage({
     };
   }, [automationWorkspace, automationExecution, session.conversationId]);
 
-  const skillDiscovery = !personal && !embedded && !taskId && searchParams.get('scene') === 'find-skills';
+  const skillDiscovery = !embedded && !taskId && searchParams.get('scene') === 'find-skills';
   const automationSetupRequested = automationWorkspace || searchParams.get('setup') === 'automation';
   const agentSetup = !embedded && !taskId && searchParams.get('agentSetup') === '1';
   const chatConversationId = session.decodedKey ?? session.conversationId;
@@ -206,11 +206,9 @@ export function ChatPage({
     launchFile,
   } = useChatRouteComposerHandoff({
     hasToken: auth.hasToken,
-    personal,
     automationWorkspace,
     pathname,
     searchParams,
-    setSearchParams,
     navigate,
     conversationId: session.conversationId,
     chatConversationId,
@@ -1106,7 +1104,7 @@ export function ChatPage({
                 onPendingFollowUpSend: (id) => void followUp.sendQueuedInput(id).catch(() => {}),
                 steeringFollowUpId: followUp.steeringFollowUpId,
                 sessionModel: session.sessionModel,
-                showModelSelector: !personal,
+                showModelSelector: true,
                 onModelChange: session.onSessionModelChange,
                 agentSelector:
                   !embedded && !personal && !automationWorkspace && !agentSetup && !taskId && agents.showChatAgentSelector ? (

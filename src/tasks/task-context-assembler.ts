@@ -6,7 +6,6 @@ import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskRepository, type TaskAggregate } from './task-repository.js';
 import { mcpDelegatedRunPrincipal, TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
-import { personalRequestForTask } from '../personal-agent/request-repository.js';
 import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { getTaskHandoff } from './task-handoff.js';
 import { currentTaskJsonAcceptance } from './task-json-acceptance.js';
@@ -131,16 +130,15 @@ export function buildTaskExecutionDirective(conversationId: string): string {
       const title = edge.title?.trim() ? ` (${edge.title.trim()})` : '';
       return `- [${edge.role}] ${edge.targetKind}: ${edge.targetId.slice(0, 4_000)}${title}`;
     });
-  const connected = personalRequestForTask(task.id);
   const postTool = 'task_collaboration command post';
   const board = new TaskCollaborationRepository();
   const superseded = new Set((getSqliteDatabase().prepare('SELECT supersedes_json FROM task_work_revisions WHERE task_id = ?').all(task.id) as Array<{ supersedes_json: string }>).flatMap(row => JSON.parse(row.supersedes_json) as string[]));
   const collaboration = [...new Map([...board.recent(task.id, undefined, 12), ...board.coordination(task.id).filter(entry => ['answer', 'instruction'].includes(entry.kind))]
     .map(entry => [entry.id, entry])).values()].sort((left, right) => left.sequence - right.sequence);
-  const verifyJson = !connected && !collaboration.some(entry => ['answer', 'instruction'].includes(entry.kind))
+  const verifyJson = !collaboration.some(entry => ['answer', 'instruction'].includes(entry.kind))
     && contract.expectedOutputs.length === 1 && /^[A-Za-z0-9_.-]+\.json$/i.test(contract.expectedOutputs[0] ?? '')
     && currentTaskJsonAcceptance(task, getTaskHandoff(task.id));
-  const lightweight = !connected && !verifyJson && isLightweightDefaultContract(contract);
+  const lightweight = !verifyJson && isLightweightDefaultContract(contract);
   return [
     '<xopc_task_execution>',
     'This conversation is executing a durable task.',
@@ -157,7 +155,7 @@ export function buildTaskExecutionDirective(conversationId: string): string {
     lightweight ? 'Execute this task directly using the smallest necessary set of tools. Verify key facts and outputs, publish user-facing files with publish_artifacts, incorporate all collaboration directions, and return a concise, accurate final answer directly (use publish_task_result only if you need to select specific finalArtifactIds among intermediate files).' : '',
     !lightweight && !verifyJson ? 'Verify key claims against actual reads in this TaskRun, publish required files first with publish_artifacts, and call publish_task_result to select finalArtifactIds (or finalText for chat deliverables) and check explicit acceptance criteria. State actual scope covered and any remaining limitations honestly.' : '',
     'For chat delivery, keep the chat message ultra-concise (1–2 sentences, about 50–100 Chinese characters or 25–55 English words): state only the core conclusion and any material limitation that affects use. When a report, HTML page, or document artifact contains the full details, leave tables, methodology, and repeated sections in the file and never add filler pointers like "see below". Only expand inline when the user explicitly asks for full text, verbatim output, code, or a complete list in chat. For substantial multi-section text reports without a separate HTML file, start with a concise topic H1 (`# <Topic Title>`) followed by a single-sentence conclusion line (`结论：…` / `Conclusion: …`) so the host can package the full report and show only the crisp conclusion in chat.',
-    !connected && !verifyJson ? 'When the request calls for a rich visual comparison, dashboard, research briefing, or an explicit web/HTML report, author a single self-contained `.html` file with a semantic topic filename (never `index.html` or `report.html`), inline CSS/SVG only (no external CDN scripts, stylesheets, or fonts), full readability even without JavaScript, and light/dark responsive styling; publish it with `publish_artifacts` while returning a concise text summary.' : '',
+    !verifyJson ? 'When the request calls for a rich visual comparison, dashboard, research briefing, or an explicit web/HTML report, author a single self-contained `.html` file with a semantic topic filename (never `index.html` or `report.html`), inline CSS/SVG only (no external CDN scripts, stylesheets, or fonts), full readability even without JavaScript, and light/dark responsive styling; publish it with `publish_artifacts` while returning a concise text summary.' : '',
     `Acceptance policy: ${contract.acceptancePolicy}. Automatic tasks close after verified completion. Request user input only for a real missing decision or authorization; do not ask for routine acceptance.`,
     contract.constraints.length ? `Constraints: ${contract.constraints.join('; ')}` : '',
     contract.assumptions.length ? `Assumptions: ${contract.assumptions.join('; ')}` : '',
@@ -175,8 +173,7 @@ export function buildTaskExecutionDirective(conversationId: string): string {
       ? 'If blocked by a missing decision, ask the MCP requester with clarify and stop this execution turn until answered.'
       : 'If blocked, post a question and stop this execution turn until answered.',
     (contract.brief?.length ?? 0) > 12000 ? 'Task details above are an excerpt. Read every page with task_collaboration(command="get", section="brief", offset=0) and nextOffset before execution.' : '',
-    connected ? `Connected request ${connected.requestId}: retain connector ${connected.connectorId} and account ${connected.accountId}. Text answers and instructions do not authorize account changes or writes. Use personal_request_connection for expired access; only the main connection UI can authorize recovery. Save the verified summary, structured items and coverage with personal_request_result after incorporating all answers/instructions. Do not use unavailable artifact tools.` : '',
-    connected ? 'Connected results and structured items return to the originating conversation automatically after this Task completes.' : 'For user-facing files, publish completed outputs with publish_artifacts before finishing. image_generate already publishes its images. Return structured artifact references rather than only local file paths. Published final outcomes are delivered automatically to the originating chat. Keep the final summary short and distinguish generated outputs from verified or accepted results.',
+    'For user-facing files, publish completed outputs with publish_artifacts before finishing. image_generate already publishes its images. Return structured artifact references rather than only local file paths. Published final outcomes are delivered automatically to the originating chat. Keep the final summary short and distinguish generated outputs from verified or accepted results.',
     'Take safe in-scope steps and produce inspectable evidence. Do not claim completion without verification.',
     '</xopc_task_execution>',
   ].filter(Boolean).join('\n');

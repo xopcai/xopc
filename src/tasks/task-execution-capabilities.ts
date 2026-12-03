@@ -1,7 +1,6 @@
 import type { SpecialistTaskRequirements } from '@xopcai/gateway-contract';
 
 import { assessSpecialist, type MatchingContext, type SpecialistAssessment } from '../agent-matching/service.js';
-import { personalCapabilities } from '../personal-agent/capability-service.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { assertTaskHandoffExecutorAccess } from './task-handoff.js';
 import { TaskContextRepository } from './task-context-repository.js';
@@ -66,16 +65,10 @@ export function savedExecutionRequirements(taskId: string): { requirements: Spec
   return row ? JSON.parse(row.selected_items_json)[0] : undefined;
 }
 
-export function assertTaskExecutorReady(taskId: string, originConversationId: string, agentId: string, context: MatchingContext): void {
+export function assertTaskExecutorReady(taskId: string, _originConversationId: string, agentId: string, context: MatchingContext): void {
   const saved = savedExecutionRequirements(taskId);
   if (!saved) return;
   if (new TaskRepository().require(taskId).latestContractVersion !== saved.contractVersion) throw new Error('Task contract changed after capability validation; reallocate before execution');
-  const connector = saved.requirements.connector;
-  if (connector) {
-    const permitted = personalCapabilities(originConversationId, connector.connectorId, connector.accountId)
-      .some(capability => capability.status === 'ready' && capability.accounts.some(account => account.accountId === connector.accountId && account.executorAgentIds.includes(agentId)));
-    context = { ...context, checkConnector: () => ({ condition: 'connector', state: permitted ? 'verified' : 'blocked', reasonCode: permitted ? 'account_authorized' : 'account_unavailable' }) };
-  }
   const fresh = assessTaskExecutor(agentId, saved.requirements, saved.needs, context, taskId);
   if (fresh.eligibility !== 'eligible') throw new Error(`Task executor capability changed: ${JSON.stringify(fresh.checks.filter(check => ['blocked', 'unknown'].includes(check.state)))}`);
 }

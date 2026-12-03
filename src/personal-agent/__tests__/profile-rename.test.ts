@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { Api, Model } from '@earendil-works/pi-ai';
 import { serve } from '@hono/node-server';
 import { expect, it, vi } from 'vitest';
 
@@ -12,6 +13,7 @@ import { resolveEffectiveAgentProfileForSession } from '../../config/agent-profi
 import { ConfigSchema } from '../../config/schema.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
 import type { GatewayService } from '../../gateway/service.js';
+import * as providers from '../../providers/index.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { appendTranscriptEntry, loadLlmMessagesForSession } from '../../storage/sqlite/transcript-repository.js';
 import { createOrResumePersonalAgent } from '../service.js';
@@ -34,11 +36,13 @@ it('uses the renamed personal identity after an authenticated profile update whi
     refreshAgentCatalog,
     agentService: { evictSessionAgent },
   } as unknown as GatewayService;
+  const modelsSpy = vi.spyOn(providers, 'getAvailableModels').mockResolvedValue([
+    { provider: 'test', id: 'fast', name: 'Fast', api: 'openai-responses', reasoning: false } as Model<Api>,
+  ]);
   const server = serve({ fetch: createHonoApp({ service }).fetch, hostname: '127.0.0.1', port: 0 });
   try {
     new AgentCatalogRepository().ensureInitialized();
-    const record = await createOrResumePersonalAgent(service, 'local-owner', 'test/fast',
-      async () => [{ id: 'test/fast', name: 'Fast' }]);
+    const record = await createOrResumePersonalAgent(service, 'local-owner', 'test/fast');
     expect(record.displayName).toBe('Ada');
     appendTranscriptEntry(record.conversationId, { role: 'user', content: '你叫什么名字？' });
     appendTranscriptEntry(record.conversationId, { role: 'assistant', content: '我是 Ada。' });
@@ -49,8 +53,7 @@ it('uses the renamed personal identity after an authenticated profile update whi
     const response = await fetch(`http://127.0.0.1:${address.port}/api/personal-agent/profile`, {
       method: 'PATCH',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ revision: record.revision, displayName: '阿沐', appearance: record.appearance,
-        preferences: record.preferences }),
+      body: JSON.stringify({ revision: record.revision, displayName: '阿沐', appearance: record.appearance }),
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ payload: { displayName: '阿沐', conversationId: record.conversationId } });
@@ -69,6 +72,7 @@ it('uses the renamed personal identity after an authenticated profile update whi
       expect.objectContaining({ role: 'assistant', content: '我是 Ada。' }),
     ]));
   } finally {
+    modelsSpy.mockRestore();
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     closeXopcDatabase();

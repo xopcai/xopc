@@ -4,7 +4,34 @@ import {
   type ProductReference,
 } from '@xopcai/gateway-contract';
 
+import type { SelfConfigChangeReceipt } from '../../self-config/index.js';
 import type { XopcUseMode } from './xopc-use-tool.js';
+
+export function deliveryForSelfConfigReceipt(
+  receipt: SelfConfigChangeReceipt | undefined,
+): ProductDeliveryEnvelope | undefined {
+  if (!receipt) return undefined;
+  return {
+    version: PRODUCT_DELIVERY_VERSION,
+    operation: 'updated',
+    primary: {
+      kind: 'settings',
+      id: receipt.settingsSection,
+      title: receipt.title,
+      summary: receipt.summary,
+      capabilities: receipt.canRollback ? ['open', 'rollback'] : ['open'],
+    },
+    presentation: {
+      kind: 'config_change',
+      changeId: receipt.changeId,
+      tier: receipt.tier,
+      target: receipt.target,
+      title: receipt.title,
+      canRollback: receipt.canRollback,
+      changes: receipt.changes.slice(0, 20),
+    },
+  };
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

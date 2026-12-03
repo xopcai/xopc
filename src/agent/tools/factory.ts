@@ -1,11 +1,9 @@
 import { createWorkbookEditTool, createWorkbookReadTool } from './workbook-tools.js';
 import { createPersonalAttentionTool } from './personal-attention-tool.js';
 import { createPersonalInboxTool } from './personal-inbox-tool.js';
-import { createPersonalMemoryTool } from './personal-memory-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
 import { markCodemodeCoreRead } from './codemode-permissions.js';
-import { LOCAL_READ_MAX_CHARS } from './local-read-budget.js';
-import { filterExecutionTools, PERSONAL_REQUEST_TOOL_IDS, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
+import { filterExecutionTools, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 /**
  * Agent Tools Factory - Creates and configures agent tools
@@ -20,7 +18,6 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 import type { Model, Api } from '@earendil-works/pi-ai';
 import { BROWSER_CONTROL_ENDPOINT_TOOL_NAME } from '@xopcai/browser-control-contract';
 import type { Config } from '../../config/schema.js';
-import { PERSONAL_TOOL_DESCRIPTIONS } from '../../personal-agent/policy.js';
 import type { EndpointToolRuntime } from '../../endpoint-tools/index.js';
 import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import type { ExtensionRegistry } from '../../extensions/types/index.js';
@@ -53,11 +50,9 @@ import {
   createReadMediaTool,
   createCreateShareTool,
   isShareToolAvailable,
-  createUserContextReadTool,
   createUserContextSearchTool,
   createUserContextGetTool,
   createUserContextUpdateTool,
-  createKnowledgeReadTool,
   createKnowledgeSearchTool,
   createKnowledgeGetTool,
   createKnowledgeWriteTool,
@@ -83,10 +78,6 @@ import {
 import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
 import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
-import { createPersonalReadTool } from './personal-read-tool.js';
-import { createPersonalNoteTool } from './personal-note-tool.js';
-import { createPersonalCalendarTool } from './personal-calendar-tool.js';
-import { createPersonalScheduleTool } from './personal-schedule-tool.js';
 import { createPersonalResultTool } from './personal-result-tool.js';
 import { createPersonalTaskTool, type PersonalTaskToolDeps } from './personal-task-tool.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
@@ -94,10 +85,6 @@ import { withTaskEvidenceIdentity } from './task-evidence.js';
 import { withPersonalPerformance } from './personal-performance.js';
 import { createTaskResultTool } from './task-result-tool.js';
 import { createTaskCollaborationTool } from './task-collaboration-tool.js';
-import { createPersonalRequestTools } from './personal-request-tool.js';
-import { createPersonalSelfConfigTool } from './personal-self-config-tool.js';
-import { createPersonalRequestConnectionTool, createPersonalRequestResultTool } from './personal-request-result-tool.js';
-import { personalRequestForExecution } from '../../personal-agent/request-repository.js';
 import { getPendingTranscriptUserText, getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
 import { resolveModelRouteForRole } from '../../config/agent-model-intents.js';
 import { resolveModel } from '../../providers/index.js';
@@ -600,11 +587,10 @@ export class AgentToolsFactory {
     const getPrimary = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
     const getSkillMgr = options?.getSkillManager;
     const disabled = options?.disabledTools;
-    let allowed = options?.toolAllowlist ? new Set(options.toolAllowlist) : undefined;
+    const allowed = options?.toolAllowlist ? new Set(options.toolAllowlist) : undefined;
     const currentConversationId = () => options?.conversationId ?? this.deps.getCurrentContext?.()?.conversationId;
     const executionConversationId = currentConversationId();
     const executionToolPolicy = resolveExecutionToolPolicy(executionConversationId ?? '');
-    const personalToolsConfigured = executionToolPolicy.surface === 'personal_main';
 
     const primary = getPrimary?.();
     const modelHasVision = primary?.input?.includes('image') ?? false;
@@ -631,21 +617,6 @@ export class AgentToolsFactory {
     const resolvedAgentId = agentId
       ?? (executionConversationId ? getSessionMetadata(executionConversationId)?.agentId : undefined)
       ?? (cfg ? resolveDefaultAgentId() : 'main');
-    const personalExecution = executionConversationId ? personalRequestForExecution(executionConversationId) : undefined;
-    const personalExecutionMarker = executionConversationId && isXopcDatabaseOpen()
-      ? getSessionMetadata(executionConversationId)?.customData?.personalReadRequestId : undefined;
-    if (!options?.inspectOnly && personalExecution && executionConversationId && personalExecutionMarker !== personalExecution.requestId) {
-      const metadata = getSessionMetadata(executionConversationId);
-      patchSessionMetadata(executionConversationId, { customData: { ...metadata?.customData, personalReadRequestId: personalExecution.requestId } });
-    }
-    if (personalExecution || personalExecutionMarker) {
-      allowed = new Set(PERSONAL_REQUEST_TOOL_IDS.slice(0, 3)
-        .filter(name => !allowed || allowed.has(name)));
-      allowed.add('publish_task_result');
-      allowed.add('personal_request_result');
-      allowed.add('personal_request_connection');
-      allowed.add('task_collaboration');
-    }
     const deliveryContext = () => {
       if ((currentConversationId() && getSessionMetadata(currentConversationId()!)?.sessionType === 'heartbeat')) {
         throw new Error('Heartbeat notifications must be returned in the final response for policy-controlled delivery.');
@@ -668,7 +639,7 @@ export class AgentToolsFactory {
     const allowOutsideWorkspace = session?.sessionType === 'chat'
       && ['webchat', 'tui', 'cli'].includes(session.sourceChannel)
       && !session.customData?.automationSetup && !session.customData?.systemInternal
-      && executionToolPolicy.surface === 'agent' && !executionToolPolicy.taskExecution && !executionToolPolicy.readOnly
+      && !executionToolPolicy.taskExecution && !executionToolPolicy.readOnly
       && !getExecutionAuthority() && getCommandIsolation()?.mode !== 'docker'
       && getSessionInteractionPolicy(session.key).sandbox !== 'workspace-write'
       && getExecutionEnvironmentForSession(session.key)?.kind !== 'managed_worktree';
@@ -713,7 +684,6 @@ export class AgentToolsFactory {
     const readTool = createReadFileTool(workspace, {
       allowOutsideWorkspace,
       profileMarkdownRoot: options?.profileMarkdownRoot,
-      ...(personalToolsConfigured ? { defaultMaxLines: 150, maxOutputBytes: LOCAL_READ_MAX_CHARS, maxReadBytes: 12000 } : {}),
     });
     const writeTool = createWriteFileTool(workspace, {
       allowOutsideWorkspace,
@@ -931,7 +901,7 @@ export class AgentToolsFactory {
         createTaskResultTool(currentConversationId),
         createTaskCollaborationTool({ ...productToolDeps, getWorkspace: () => workspace, getCurrentConversationId: currentConversationId }),
       ] : []),
-      createReadMediaTool(personalToolsConfigured ? { textOnly: true, maxChars: LOCAL_READ_MAX_CHARS, maxReadBytes: 12000 } : undefined),
+      createReadMediaTool(),
       ...(isShareToolAvailable(cfg)
         ? [
             createCreateShareTool({
@@ -940,50 +910,35 @@ export class AgentToolsFactory {
             }),
           ]
         : []),
-      ...(personalToolsConfigured ? [createPersonalMemoryTool({
-        getConversationId: currentConversationId,
-        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-        getConfig: () => this.deps.getConfig?.(), agentId: resolvedAgentId, workspaceId: workspace, getProjectId: currentProjectId,
-      })] : []),
-      ...(personalToolsConfigured || allowed?.has('user_context_read') ? [createUserContextReadTool({
+      createUserContextSearchTool({
         getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
         agentId: resolvedAgentId,
         workspaceId: workspace,
         getSessionId: currentConversationId,
         getProjectId: currentProjectId,
         canRead: () => currentAccess().userModel,
-      }, command => !disabled?.has(`user_context_${command}`) && (!isXopcDatabaseOpen() || resolveEffectiveAgentConfigForAgent(resolvedAgentId).config.tools[`user_context_${command}`]?.mode !== 'deny'))] : []),
-      ...(!personalToolsConfigured || allowed ? [
-        createUserContextSearchTool({
-          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-          agentId: resolvedAgentId,
-          workspaceId: workspace,
-          getSessionId: currentConversationId,
-          getProjectId: currentProjectId,
-          canRead: () => currentAccess().userModel,
-        }),
-        createUserContextGetTool({
-          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-          agentId: resolvedAgentId,
-          workspaceId: workspace,
-          getSessionId: currentConversationId,
-          getProjectId: currentProjectId,
-          canRead: () => currentAccess().userModel,
-        }),
-        createUserContextUpdateTool({
-          agentId: resolvedAgentId,
-          workspaceId: workspace,
-          getSessionId: currentConversationId,
-          getProjectId: currentProjectId,
-          canRead: () => currentAccess().userModel,
-          canWrite: () => currentAccess().userModel,
-          getCurrentUserText: () => {
-            const conversationId = currentConversationId();
-            return conversationId ? getPendingTranscriptUserText(conversationId) : undefined;
-          },
-        }),
-      ] : []),
-      ...(personalToolsConfigured || allowed?.has('knowledge_read') ? [createKnowledgeReadTool({
+      }),
+      createUserContextGetTool({
+        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
+        agentId: resolvedAgentId,
+        workspaceId: workspace,
+        getSessionId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().userModel,
+      }),
+      createUserContextUpdateTool({
+        agentId: resolvedAgentId,
+        workspaceId: workspace,
+        getSessionId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().userModel,
+        canWrite: () => currentAccess().userModel,
+        getCurrentUserText: () => {
+          const conversationId = currentConversationId();
+          return conversationId ? getPendingTranscriptUserText(conversationId) : undefined;
+        },
+      }),
+      createKnowledgeSearchTool({
         getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
         agentId: resolvedAgentId,
         workspaceId: workspace,
@@ -993,41 +948,28 @@ export class AgentToolsFactory {
         canWrite: () => currentAccess().knowledge,
         getWritePolicy: knowledgeWritePolicy,
         getReadPolicy: () => currentAccess().knowledgePolicy,
-      }, command => !disabled?.has(`knowledge_${command}`) && (!isXopcDatabaseOpen() || resolveEffectiveAgentConfigForAgent(resolvedAgentId).config.tools[`knowledge_${command}`]?.mode !== 'deny'))] : []),
-      ...(!personalToolsConfigured || allowed ? [
-        createKnowledgeSearchTool({
-          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-          agentId: resolvedAgentId,
-          workspaceId: workspace,
-          getSessionId: currentConversationId,
-          getProjectId: currentProjectId,
-          canRead: () => currentAccess().knowledge,
-          canWrite: () => currentAccess().knowledge,
-          getWritePolicy: knowledgeWritePolicy,
-          getReadPolicy: () => currentAccess().knowledgePolicy,
-        }),
-        createKnowledgeGetTool({
-          getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-          agentId: resolvedAgentId,
-          workspaceId: workspace,
-          getSessionId: currentConversationId,
-          getProjectId: currentProjectId,
-          canRead: () => currentAccess().knowledge,
-          canWrite: () => currentAccess().knowledge,
-          getWritePolicy: knowledgeWritePolicy,
-          getReadPolicy: () => currentAccess().knowledgePolicy,
-        }),
-        createKnowledgeWriteTool({
-          agentId: resolvedAgentId,
-          workspaceId: workspace,
-          getSessionId: currentConversationId,
-          getProjectId: currentProjectId,
-          canRead: () => currentAccess().knowledge,
-          canWrite: () => currentAccess().knowledge,
-          getWritePolicy: knowledgeWritePolicy,
-          getReadPolicy: () => currentAccess().knowledgePolicy,
-        }),
-      ] : []),
+      }),
+      createKnowledgeGetTool({
+        getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
+        agentId: resolvedAgentId,
+        workspaceId: workspace,
+        getSessionId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().knowledge,
+        canWrite: () => currentAccess().knowledge,
+        getWritePolicy: knowledgeWritePolicy,
+        getReadPolicy: () => currentAccess().knowledgePolicy,
+      }),
+      createKnowledgeWriteTool({
+        agentId: resolvedAgentId,
+        workspaceId: workspace,
+        getSessionId: currentConversationId,
+        getProjectId: currentProjectId,
+        canRead: () => currentAccess().knowledge,
+        canWrite: () => currentAccess().knowledge,
+        getWritePolicy: knowledgeWritePolicy,
+        getReadPolicy: () => currentAccess().knowledgePolicy,
+      }),
       ...(this.deps.getSessionStore
         ? [
             createSessionRecallTool({
@@ -1035,7 +977,6 @@ export class AgentToolsFactory {
               getCurrentConversationId: currentConversationId,
               getHistoryContext: () => ({ agentId: resolvedAgentId, workspaceId: workspace, conversationId: currentConversationId() ?? '', projectId: currentProjectId() }),
               getCurrentUserText: () => currentConversationId() ? getActiveTranscriptUserText(currentConversationId()!) : undefined,
-              ...(personalToolsConfigured ? { maxOutputChars: LOCAL_READ_MAX_CHARS } : {}),
             }),
           ]
         : []),
@@ -1047,7 +988,7 @@ export class AgentToolsFactory {
       ...(this.deps.getSessionStore && getPrimary
         ? [
             createSessionSearchTool({
-              localOnly: personalToolsConfigured,
+              localOnly: false,
               includePersonalAgent: true,
               historyScope: 'owner_cross_session',
               canRecallConversation: id => canSearchConversation(this.deps.getConfig?.(), {
@@ -1106,31 +1047,9 @@ export class AgentToolsFactory {
         ? [
             createXopcUseTool(productToolDeps),
             ...(this.deps.getMcpSetupService ? [createMcpSetupTool(productToolDeps)] : []),
-            ...(personalToolsConfigured ? [
+            ...(executionToolPolicy.personalConversation ? [
               createPersonalTaskTool(productToolDeps),
-              createPersonalReadTool({ ...productToolDeps, getCurrentConversationId: currentConversationId }),
               createPersonalResultTool(currentConversationId),
-              ...createPersonalRequestTools(productToolDeps),
-              ...(this.deps.getSelfConfigService ? [createPersonalSelfConfigTool({
-                getSelfConfigService: this.deps.getSelfConfigService,
-                getSetupSceneService: this.deps.getSetupSceneService,
-                getCurrentConversationId: currentConversationId,
-                getCurrentAgentId: () => resolvedAgentId,
-                canConfigureFromConversation: productToolDeps.canConfigureFromConversation,
-              })] : []),
-              ...(this.deps.getNotesService ? [createPersonalNoteTool({
-                ...productToolDeps,
-                getCurrentConversationId: currentConversationId,
-              })] : []),
-              ...(this.deps.getCalendarService ? [createPersonalCalendarTool({
-                getCalendarService: this.deps.getCalendarService,
-                getCurrentConversationId: currentConversationId,
-              })] : []),
-              ...(this.deps.getAutomationService ? [createPersonalScheduleTool({
-                getAutomationService: this.deps.getAutomationService,
-                getCurrentConversationId: currentConversationId,
-                getConfig: () => this.deps.getConfig?.(),
-              })] : []),
               createPersonalAttentionTool({
                 getConversationId: () => this.deps.getCurrentContext()?.conversationId,
                 getConfig: () => this.deps.getConfig?.(),
@@ -1250,7 +1169,6 @@ export class AgentToolsFactory {
           ]
         : []),
       ...optionalTools,
-      ...(personalExecution ? [createPersonalRequestResultTool(currentConversationId), createPersonalRequestConnectionTool(currentConversationId)] : []),
     ];
 
     if (['read_file', 'grep', 'exec_command', 'knowledge_search', 'knowledge_get', 'web_search', 'web_fetch', 'xopc_tool_execute'].some(name => !disabled?.has(name))) {
@@ -1270,9 +1188,7 @@ export class AgentToolsFactory {
     }
     const selected = filterToolsByDisabledSet(core.map(markCodemodeCoreRead), disabled)
       .filter(tool => tool.name !== 'xopc_tool_search')
-      .filter(tool => (!allowed || allowed.has(tool.name)) && !(personalToolsConfigured && (tool.name === 'clarify' || tool.name === 'request_secret')))
-      .map(tool => personalToolsConfigured && !tool.name.startsWith('personal_') && PERSONAL_TOOL_DESCRIPTIONS[tool.name]
-        ? { ...tool, description: PERSONAL_TOOL_DESCRIPTIONS[tool.name] } : tool);
+      .filter(tool => !allowed || allowed.has(tool.name));
     return filterExecutionTools(executionToolPolicy, selected)
       .map(tool => executionToolPolicy.discovery && !(executionToolPolicy.mcpDelegation && (tool.name === 'clarify' || tool.name === 'request_secret'))
         ? withCoreToolExposure(tool) : tool);

@@ -10,7 +10,6 @@ import { completeTaskModelCall } from './task-model-call.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
-import { personalRequestReviewSnapshot } from '../personal-agent/request-verification.js';
 import { sanitizePersonalResultFileLinks } from '../personal-agent/result-file-links.js';
 import { createLogger } from '../utils/logger.js';
 import { readMediaReference } from '../media/media-reference.js';
@@ -325,16 +324,12 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
   const task = new TaskRepository().require(link.taskId);
   const criteria = task.contract?.acceptanceCriteria ?? [];
   if (criteria.length > 40) throw new Error('Research acceptance exceeds 40 criteria');
-  const personalSnapshot = personalRequestReviewSnapshot(task.id, run.id);
-  if (personalSnapshot && !personalSnapshot.content) throw new Error('Save the connected-app result with personal_request_result before submitting acceptance evidence.');
-  if (personalSnapshot && submitted.finalText) throw new Error('Save connected-app text with personal_request_result.');
-  const finalText = !personalSnapshot && input.finalText ? sanitizePersonalResultFileLinks(input.finalText) : undefined;
+  const finalText = input.finalText ? sanitizePersonalResultFileLinks(input.finalText) : undefined;
   if (input.finalText && (!finalText || finalText === 'NO_REPLY')) throw new Error('Submit the actual final chat text.');
   const { rows, tools } = taskResearchEvidence(conversationId);
   let result = TaskResearchResultSchema.parse({ version: 1, contractVersion: task.latestContractVersion,
     ...(input.followUp ? {followUp:input.followUp} : {}),
     ...(finalText ? { finalText } : {}),
-    ...(personalSnapshot?.hash ? { personalResultHash: personalSnapshot.hash } : {}),
     instructionSequence: taskInstructionSequence(task.id), sources: bindResearchSources(input, tools),
     claims: input.claims.map(claim => ({ ...claim, support: 'unreviewed' })),
     checks: criteria.map((criterion, criterionIndex) => ({ criterionIndex, criterion, status: 'unverified', claimIds: [], note: 'Review unavailable.' })),
@@ -342,7 +337,7 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
       .map(entry => ({ sequence: entry.sequence, instruction: entry.body, status: 'unverified', claimIds: [], note: 'Review unavailable.' })),
     review: 'unavailable' });
   if ((result.instructionChecks?.length ?? 0) > 40) throw new Error('Instruction review exceeds 40 applicable directions; explicitly supersede obsolete directions before continuing');
-  if (JSON.stringify(result).length + (task.body?.length ?? 0) + (personalSnapshot?.content?.length ?? 0) > 48_000) throw new Error('Research review exceeds context budget; shorten excerpts without dropping required findings');
+  if (JSON.stringify(result).length + (task.body?.length ?? 0) > 48_000) throw new Error('Research review exceeds context budget; shorten excerpts without dropping required findings');
   const successfulReads = new Set(tools.map(tool => tool.toolCallId));
   const retrieval = new Map<string, RetrievalObservation>();
   for (const row of rows) {
@@ -397,8 +392,6 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
     result.finalArtifactIds = finalArtifactIds;
   }
   const artifacts: Array<{ title: string; content?: string; contentReviewed: boolean }> = [];
-  if (personalSnapshot?.content) artifacts.push({ title: 'Saved connected-app result (summary, items and coverage)',
-    content: personalSnapshot.content, contentReviewed: true });
   result.inspectedArtifactIds = [...published.values()].map(artifact => artifact.artifactId);
   const inspectedHashes = new Map<string, string>();
   let contentBudget = 24_000;
@@ -431,7 +424,7 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
     && input.claims.length === 0
     && (isLightweightDefaultContract(task.contract) || criteria.length === 0);
   if (useHostFastVerification) {
-    const hasDeliverable = Boolean(finalText || personalSnapshot?.content || (result.finalArtifactIds?.length ?? 0) > 0 || result.followUp);
+    const hasDeliverable = Boolean(finalText || (result.finalArtifactIds?.length ?? 0) > 0 || result.followUp);
     const note = hasDeliverable
       ? 'Verified by host deliverable and provenance inspection.'
       : 'No final text or published deliverable was supplied.';
@@ -486,20 +479,13 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
       if (cancelReview) reviewSignal.removeEventListener('abort', cancelReview);
     }
   }
-  if (!personalSnapshot) {
-    result = checkTaskDelivery(result, { files: artifacts, publishedFileCount,
-      chatReplyOnly: isChatOnlyDelivery(task.contract?.expectedOutputs ?? []), zh: resolveTaskLocale(task) === 'zh' });
-  }
+  result = checkTaskDelivery(result, { files: artifacts, publishedFileCount,
+    chatReplyOnly: isChatOnlyDelivery(task.contract?.expectedOutputs ?? []), zh: resolveTaskLocale(task) === 'zh' });
   if ((result.review === 'model_reviewed' || result.review === 'host_verified') && inspectedHashes.size > 0) {
     result.reviewedArtifactHashes = [...inspectedHashes].map(([artifactId, sha256]) => ({ artifactId, sha256 }));
     result.reviewScopeSha256 = reviewScopeSha256;
   }
-  if (personalSnapshot && !personalSnapshot.complete) result = { ...result, checks: result.checks.map(check => ({
-    ...check, status: 'unverified', note: 'Connected-app query coverage is incomplete; finish the requested range before automatic acceptance.' })) };
   signal?.throwIfAborted();
-  if (personalSnapshot && personalRequestReviewSnapshot(task.id, run.id)?.hash !== personalSnapshot.hash) {
-    throw new Error('Connected-app result changed during review; resubmit evidence for the current saved result.');
-  }
   const current = new TaskRepository().require(task.id);
   if (current.latestContractVersion !== result.contractVersion || taskInstructionSequence(task.id) !== result.instructionSequence
     || new TaskRunRepository().getActiveRoot(task.id)?.id !== run.id || current.phase === 'closed') throw new Error('Task requirements changed during review; resubmit the current result');

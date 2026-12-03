@@ -11,7 +11,6 @@ import type {
 } from '@/features/chat/messages/messages.types';
 import {
   buildMemoryActivityView,
-  buildMemoryMutationView,
   type MemoryActivityLabels,
 } from '@/features/chat/messages/memory-activity';
 import type {
@@ -1079,7 +1078,7 @@ function StepRow({
 
   const kind = classifyTool(block.name, block.activity);
   const hasCard = KINDS_WITH_CARD.has(kind);
-  const memoryActivity = block.name === 'personal_memory' ? buildMemoryMutationView(block, outputLanguage === 'zh') : kind === 'memorySearch'
+  const memoryActivity = kind === 'memorySearch'
     ? buildMemoryActivityView(block, stepLabels.memoryActivity)
     : null;
 

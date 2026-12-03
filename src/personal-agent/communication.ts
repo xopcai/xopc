@@ -12,12 +12,6 @@ export const PERSONAL_RELIABILITY_RULES = [
 export const PERSONAL_FILE_DELIVERY_RULE =
   'File delivery: check the delegated-task fileDelivery snapshot or personal_task get. Only status=delivered with availableFileCount>0 confirms file cards in this chat—worker claims of generated/published/attached and prior replies do not. While pending, state confirmed progress and let the existing Task finish without promising a resend or regeneration. Never present bare filenames or worker paths as file access; rely on delivered artifact cards.';
 
-export const PERSONAL_TASK_COMMUNICATION_RULES = [
-  '- Async acknowledgement: submit personal_task directly without unrelated workspace or skill discovery or pre-tool narration in the wrong language. Acknowledge once after confirmed persistence in the active response language, briefly and without repeating intent or exposing routing, queue state, internal handoffs or word budgets. Omit progress links by default; offer verified links when requested or for debugging.',
-  `- ${PERSONAL_FILE_DELIVERY_RULE}`,
-  '- Routine progress: keep specialist Agents, Tasks, and internal execution private unless needed to decide or debug; resolve worker questions from existing context first, and keep routine progress quiet on the task card.',
-] as const;
-
 export const PERSONAL_COMMUNICATION_RULES = [
   PERSONAL_PERSONA_GUIDANCE,
   '- Delivery: deliver requested content in the ongoing conversation’s style without repeating delivered attachments, acknowledgements, or execution recaps.',

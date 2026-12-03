@@ -114,13 +114,16 @@ describe('personal slash input', () => {
     expect(await tryRunSlashCommand(deps, personal, text)).toMatchObject({ matched: false });
   });
 
-  it('blocks registered skill and reset commands even when reset-overlap skipping is enabled', async () => {
+  it('runs standard registered slash commands in personal conversations', async () => {
     commandRegistry.register({ id: 'session.new', name: 'new', aliases: ['reset'], category: 'session', scope: ['global'], description: 'Reset', handler: vi.fn() });
     commandRegistry.register({ id: 'system.skill', name: 'skill', category: 'system', scope: ['global'], description: 'Skills', handler: vi.fn() });
-    for (const text of ['/new', '/reset', '/skill weather Paris']) {
-      const result = await tryRunSlashCommand(deps, personal, text, { skipResetCommands: true });
-      expect(result).toMatchObject({ matched: true, aggregatedText: expect.stringContaining('Personal AI does not support') });
-    }
-    expect(deps.commandHandler.executeCommandAndAggregateReply).not.toHaveBeenCalled();
+    deps.commandHandler.executeCommandAndAggregateReply.mockResolvedValue({ handled: true, aggregatedText: 'skill-ok' });
+
+    const skippedNew = await tryRunSlashCommand(deps, personal, '/new', { skipResetCommands: true });
+    expect(skippedNew).toEqual({ matched: false, aggregatedText: '' });
+
+    const skillResult = await tryRunSlashCommand(deps, personal, '/skill weather Paris', { skipResetCommands: true });
+    expect(skillResult).toMatchObject({ matched: true, aggregatedText: 'skill-ok' });
+    expect(deps.commandHandler.executeCommandAndAggregateReply).toHaveBeenCalledOnce();
   });
 });

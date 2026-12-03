@@ -27,8 +27,7 @@ import { patchSessionMetadata } from '../../../storage/sqlite/session-repository
 import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskConversationRepository } from '../../../tasks/task-conversation-repository.js';
 import { personalAgentId } from '../../../personal-agent/repository.js';
-import { PERSONAL_MAIN_TOOL_IDS } from '../../../personal-agent/policy.js';
-import { PERSONAL_REQUEST_TOOL_IDS, resolveExecutionToolPolicy } from '../execution-tool-policy.js';
+import { PERSONAL_ONLY_TOOL_IDS, resolveExecutionToolPolicy } from '../execution-tool-policy.js';
 import { EmbeddedSessionRunnerPool } from '../session-runner.js';
 import { InMemoryTranscriptRuntime } from '../transcript-runtime.js';
 import { deferredToolContract, setXopcToolMetadata } from '../tool-metadata.js';
@@ -67,43 +66,48 @@ async function fixture() {
   pools.push(pool);
   const params = { runtimeId: conversationId, transcriptId: runtime.transcriptId,
     workspaceDir: root, model, modelRef: 'openai/fixture', tools: [
-      ...PERSONAL_MAIN_TOOL_IDS.map(tool), ...PERSONAL_REQUEST_TOOL_IDS.map(tool), deferred,
-      tool('publish_task_result'), tool('exec_command'), tool('list_mcp_resources'), tool('mcp__fixture__write'),
+      ...[...PERSONAL_ONLY_TOOL_IDS].map(tool), deferred,
+      tool('task_collaboration'), tool('publish_task_result'), tool('exec_command'), tool('read_file'),
     ], systemPrompt: 'Personal boundary fixture', thinkingLevel: 'off' as const, transcriptRuntime: runtime, codemode };
   return { params, conversationId, runtime, pool };
 }
 
-it.each(['direct', 'deferred', 'codemode'] as const)('blocks native %s exposure and restored tools in main and request executions', async exposure => {
-  for (const surface of ['personal_main', 'personal_request_worker'] as const) {
-    const f = await fixture();
-    patchSessionMetadata(f.conversationId, { customData: surface === 'personal_main'
-      ? { personalAgent: true } : { personalReadRequestId: 'deleted-request' } });
-    const policy = resolveExecutionToolPolicy(f.conversationId);
-    expect(policy).toMatchObject({ surface, nativeMcp: false, codemode: false, externalMaterialization: false, discovery: false });
-    const acquired = await f.pool.acquire({ ...f.params, mcp: { servers: [{ name: 'must_not_start',
-      config: { command: process.execPath, args: ['-e', 'throw new Error("Forbidden MCP startup")'], exposure },
-      source: 'fixture' }], errors: [], autoEnableCodemode: true } });
-    const allowed = surface === 'personal_main' ? PERSONAL_MAIN_TOOL_IDS : PERSONAL_REQUEST_TOOL_IDS.filter(name => !['task_collaboration', 'publish_task_result'].includes(name));
-    expect(acquired.session.getAllTools().map(t => t.name).toSorted()).toEqual([...allowed].toSorted());
-    expect(acquired.session.agent.state.tools.map(t => t.name).toSorted()).toEqual([...allowed].toSorted());
-    expect(acquired.session.agent.state.systemPrompt).not.toContain('must_not_start');
-    expect(f.runtime.openSessionManager('').getBranch().some(row => row.type === 'custom' && row.customType === TOOL_DISCOVERY_STATE)).toBe(true);
-    acquired.release();
-  }
+it('unlocks unified Agent capabilities (codemode, tool_search, MCP, standard tools) plus the 4 Personal tools on Personal conversations', async () => {
+  const f = await fixture();
+  patchSessionMetadata(f.conversationId, { customData: { personalAgent: true } });
+  const policy = resolveExecutionToolPolicy(f.conversationId);
+  expect(policy).toMatchObject({
+    personalConversation: true,
+    nativeMcp: true,
+    codemode: true,
+    externalMaterialization: true,
+    discovery: true,
+  });
+  const acquired = await f.pool.acquire(f.params);
+  const allNames = acquired.session.getAllTools().map(t => t.name);
+  expect(allNames).toEqual(expect.arrayContaining([
+    'exec_command', 'read_file', 'codemode', 'tool_search', 'extension__fixture__read',
+    ...PERSONAL_ONLY_TOOL_IDS,
+  ]));
+  expect(allNames).not.toContain('task_collaboration');
+  expect(allNames).not.toContain('publish_task_result');
+  acquired.release();
 }, 20000);
 
-it('rebuilds a pooled ordinary runner after scope changes and then reuses the restricted runner', async () => {
+it('rebuilds a pooled runner when scope switches between ordinary and Personal and then reuses the Personal runner', async () => {
   const f = await fixture();
   const ordinary = await f.pool.acquire(f.params);
   expect(ordinary.session.getAllTools().map(t => t.name)).toContain('codemode');
   expect(ordinary.session.getAllTools().map(t => t.name)).toContain('tool_search');
-  expect(ordinary.session.agent.state.tools.map(t => t.name)).toContain('extension__fixture__read');
+  expect(ordinary.session.getAllTools().some(t => PERSONAL_ONLY_TOOL_IDS.has(t.name))).toBe(false);
   ordinary.release();
   patchSessionMetadata(f.conversationId, { customData: { personalAgent: true } });
-  const restricted = await f.pool.acquire(f.params);
-  expect(restricted.reused).toBe(false);
-  expect(restricted.session.getAllTools().map(t => t.name)).not.toContain('codemode');
-  restricted.release();
+  const personal = await f.pool.acquire(f.params);
+  expect(personal.reused).toBe(false);
+  expect(personal.session.getAllTools().map(t => t.name)).toEqual(expect.arrayContaining([
+    'codemode', 'tool_search', 'exec_command', ...PERSONAL_ONLY_TOOL_IDS,
+  ]));
+  personal.release();
   const reused = await f.pool.acquire(f.params);
   expect(reused.reused).toBe(true);
   expect(f.pool.getStats()).toMatchObject({ creates: 2, reuses: 1, evictions: 1 });
@@ -129,17 +133,6 @@ it('filters injected Personal and Task tools from ordinary runners and evicts Ta
   expect(inactive.reused).toBe(false);
   expect(inactive.session.getAllTools().some(tool => taskTools.includes(tool.name))).toBe(false);
   inactive.release();
-}, 15000);
-
-it('preserves collaboration for a Request worker with an active Task execution', async () => {
-  const f = await fixture();
-  patchSessionMetadata(f.conversationId, { customData: { personalReadRequestId: 'request-fixture' } });
-  const task = new TaskRepository().create({ title: 'Request worker', objective: 'Verify scoped collaboration' });
-  new TaskConversationRepository().activateExecutionSession({ taskId: task.id,
-    conversationId: f.conversationId, agentId: personalAgentId('local-owner') });
-  const worker = await f.pool.acquire(f.params);
-  expect(worker.session.getAllTools().map(tool => tool.name).toSorted()).toEqual([...PERSONAL_REQUEST_TOOL_IDS].toSorted());
-  worker.release();
 }, 15000);
 
 it('rebuilds a cached Agent when its ordinary conversation becomes a Task execution and when it is superseded', async () => {
@@ -197,7 +190,6 @@ it('refreshes Browser tool discovery in the same chat after shared configuration
     manager.dispose();
   }
 }, 15000);
-
 
 it('rebuilds the runner when discovery permissions change without changing execution tool schemas', async () => {
   const f = await fixture();

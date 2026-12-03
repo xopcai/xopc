@@ -883,21 +883,18 @@ describe('durable connection recovery', () => {
     expect(getActiveConnectionWait(conversationId)?.reviewRequired).toBe(true);
   });
 
-  it('defers both scheduling owners while a new ordinary message is waiting without discarding intent', () => {
+  it('defers connection continuation while a new ordinary message is waiting without discarding intent', () => {
     const original = requireWait();
     const wait = updateConnectionWait({ ...original, intent: { objectiveRevision: original.objectiveRevision,
       validUntil: Date.now() + 60_000 } }, original.version);
     insertSessionInput({ id: 'new-message', conversationId, clientMessageId: 'new-message', requestedDelivery: 'next',
       effectiveDelivery: 'next', status: 'queued', content: 'An unrelated question', origin });
-    const resolvePersonal = vi.fn(() => ({ requestId: 'personal' }));
-    expect(queueConnectionResolution(wait, 'continued', resolvePersonal)).toEqual(wait);
-    expect(resolvePersonal).not.toHaveBeenCalled();
+    expect(queueConnectionResolution(wait, 'continued')).toEqual(wait);
     expect(getConnectionWait(wait.id)?.intent).toEqual(wait.intent);
     finishSessionInputRun(conversationId, 'run-original', 'suspended');
     claimNextSessionInput(conversationId, 'new-message-run');
     finishSessionInputRun(conversationId, 'new-message-run', 'completed');
-    expect(queueConnectionResolution(wait, 'continued', resolvePersonal).status).toBe('closed');
-    expect(resolvePersonal).toHaveBeenCalledOnce();
+    expect(queueConnectionResolution(wait, 'continued').status).toBe('queued');
   });
 
   it('keeps a deferred ready goal visible and cancellable while another message is being handled', async () => {
