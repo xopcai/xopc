@@ -140,51 +140,11 @@ struct PersonalAgentTests {
         #expect(ConversationRowPresentation.resolvedUnreadCount(live: nil, fallback: 5, hasUnreadSummary: false) == 5)
         #expect(ConversationRowPresentation.resolvedHasActiveRun(live: nil, fallback: true, hasUnreadSummary: false) == true)
 
-        let incomingData = Data(#"""
-        {
-          "kind": "realtime.event",
-          "payload": {
-            "topic": "sessions",
-            "seq": 6,
-            "event": "session.unread.updated",
-            "data": {
-              "conversationId": "c-10",
-              "domain": "conversations",
-              "transcriptId": "tr-10",
-              "lastSeq": 7,
-              "unreadCount": 3,
-              "totalDomainUnread": 3,
-              "unreadConversationCount": 1,
-              "reason": "assistant_reply"
-            }
-          }
-        }
-        """#.utf8)
-        let incomingEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: incomingData).runEvent)
+        let incomingEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: Self.incomingData).runEvent)
         state.applyRealtimeEvent(incomingEvent, using: config, adaConversationID: nil)
         #expect(state.conversationsTotal(using: config) == 3)
 
-        let bulkReadData = Data(#"""
-        {
-          "kind": "realtime.event",
-          "payload": {
-            "topic": "sessions",
-            "seq": 7,
-            "event": "session.unread.updated",
-            "data": {
-              "conversationId": "",
-              "domain": "conversations",
-              "transcriptId": "",
-              "lastSeq": 0,
-              "unreadCount": 0,
-              "totalDomainUnread": 0,
-              "unreadConversationCount": 0,
-              "reason": "marked_read"
-            }
-          }
-        }
-        """#.utf8)
-        let bulkReadEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: bulkReadData).runEvent)
+        let bulkReadEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: Self.bulkReadData).runEvent)
         state.applyRealtimeEvent(bulkReadEvent, using: config, adaConversationID: nil)
 
         #expect(state.conversationsTotal(using: config) == 0)
@@ -203,27 +163,7 @@ struct PersonalAgentTests {
 
         // Single-conversation cross-device marked_read clears the row immediately without bumping listRevision.
         let revisionBeforeRead = state.listRevision
-        let singleReadData = Data(#"""
-        {
-          "kind": "realtime.event",
-          "payload": {
-            "topic": "sessions",
-            "seq": 8,
-            "event": "session.unread.updated",
-            "data": {
-              "conversationId": "c-10",
-              "domain": "conversations",
-              "transcriptId": "tr-10",
-              "lastSeq": 7,
-              "unreadCount": 0,
-              "totalDomainUnread": 0,
-              "unreadConversationCount": 0,
-              "reason": "marked_read"
-            }
-          }
-        }
-        """#.utf8)
-        let singleReadEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: singleReadData).runEvent)
+        let singleReadEvent = try #require(try JSONDecoder().decode(RealtimeServerFrame.self, from: Self.singleReadData).runEvent)
         state.applyRealtimeEvent(singleReadEvent, using: config, adaConversationID: nil)
         #expect(state.listRevision == revisionBeforeRead)
     }
@@ -247,4 +187,69 @@ struct PersonalAgentTests {
         #expect(PersonalChatActivityPresentation.nextSlideID(after: "t-run", items: working) == "t-queue")
         #expect(PersonalChatActivityPresentation.nextSlideID(after: "t-queue", items: working) == "t-run")
     }
+}
+
+private extension PersonalAgentTests {
+    static let incomingData = Data(#"""
+    {
+      "kind": "realtime.event",
+      "payload": {
+        "topic": "sessions",
+        "seq": 6,
+        "event": "session.unread.updated",
+        "data": {
+          "conversationId": "c-10",
+          "domain": "conversations",
+          "transcriptId": "tr-10",
+          "lastSeq": 7,
+          "unreadCount": 3,
+          "totalDomainUnread": 3,
+          "unreadConversationCount": 1,
+          "reason": "assistant_reply"
+        }
+      }
+    }
+    """#.utf8)
+
+    static let bulkReadData = Data(#"""
+    {
+      "kind": "realtime.event",
+      "payload": {
+        "topic": "sessions",
+        "seq": 7,
+        "event": "session.unread.updated",
+        "data": {
+          "conversationId": "",
+          "domain": "conversations",
+          "transcriptId": "",
+          "lastSeq": 0,
+          "unreadCount": 0,
+          "totalDomainUnread": 0,
+          "unreadConversationCount": 0,
+          "reason": "marked_read"
+        }
+      }
+    }
+    """#.utf8)
+
+    static let singleReadData = Data(#"""
+    {
+      "kind": "realtime.event",
+      "payload": {
+        "topic": "sessions",
+        "seq": 8,
+        "event": "session.unread.updated",
+        "data": {
+          "conversationId": "c-10",
+          "domain": "conversations",
+          "transcriptId": "tr-10",
+          "lastSeq": 7,
+          "unreadCount": 0,
+          "totalDomainUnread": 0,
+          "unreadConversationCount": 0,
+          "reason": "marked_read"
+        }
+      }
+    }
+    """#.utf8)
 }
