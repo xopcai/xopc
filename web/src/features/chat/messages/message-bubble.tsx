@@ -15,7 +15,6 @@ import { summarizeToolActivity } from '@/features/chat/messages/assistant-activi
 import { imageBlockToMessageAttachment } from '@/features/chat/messages/assistant-message-images';
 import { useAssistantProcessDisclosure } from '@/features/chat/messages/assistant-process-disclosure';
 import { getPublicToolExecutionTitle } from '@/features/chat/messages/tool-friendly-title';
-import { getPersonalAmbientActivityStatus } from '@/features/chat/messages/tool-public-target';
 import {
   AssistantSpaceDeliverables,
   ClarificationChoiceSummary,
@@ -251,12 +250,6 @@ export const MessageBubble = memo(function MessageBubble({
     : isStreaming;
   const showPersonalThinkingBubble = personal && isAssistant && isStreaming
     && !assistantTurnView?.answer.started && !retainedText && !attachmentsForBubble?.length;
-  const personalAmbientStatus = useMemo(
-    () => (showPersonalThinkingBubble
-      ? getPersonalAmbientActivityStatus(assistantTurnView?.workLog.items ?? [], language === 'zh' ? 'zh' : 'en')
-      : null),
-    [showPersonalThinkingBubble, assistantTurnView?.workLog.items, language],
-  );
 
   const showPendingThinking = isStreaming && !streamingThinking
     && (!isAssistant || (!hasAssistantActivity && !assistantAnswerStarted));
@@ -469,18 +462,8 @@ export const MessageBubble = memo(function MessageBubble({
 
             <div className="flex min-w-0 flex-col gap-2">
               {showPersonalThinkingBubble ? (
-                <div
-                  className={cn('xopc-personal-thinking', personalAmbientStatus && 'xopc-personal-thinking-with-label')}
-                  role="status"
-                  aria-label={personalAmbientStatus?.label ?? m.chat.thinkingLabel}
-                >
+                <div className="xopc-personal-thinking" role="status" aria-label={m.chat.thinkingLabel}>
                   <span className="xopc-personal-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
-                  {personalAmbientStatus ? (
-                    <span data-personal-ambient-status className="inline-flex min-w-0 items-center gap-1.5 truncate text-xs text-fg-muted">
-                      <span aria-hidden="true">{personalAmbientStatus.emoji}</span>
-                      <span className="truncate">{personalAmbientStatus.label}</span>
-                    </span>
-                  ) : null}
                 </div>
               ) : null}
 
@@ -730,8 +713,6 @@ export const MessageBubble = memo(function MessageBubble({
               onForkAssistantTurn={onForkAssistantTurn}
               responseFeedbackEnabled={responseFeedbackEnabled}
               chatLabels={m.chat}
-              processItems={personal ? assistantTurnView?.workLog.items : undefined}
-              processDurationMs={personal && message.completedAt != null ? assistantTurnView?.workLog.durationMs : undefined}
             />
           ) : null}
         </div>

@@ -24,6 +24,11 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
 import { APP_PORTALED_POPOVER_Z } from '@/lib/settings-shell-dialog-layer';
+import { settingsShellPopoverZClass } from '@/lib/settings-shell-layer.utils';
+import {
+  useResolvedPopoverPortalContainer,
+  useSettingsShellPopoverLayer,
+} from '@/lib/settings-shell-layer-context';
 
 export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisabled, onModelChange,
   thinkingLevel, thinkingDisabled, onThinkingChange, externalAgentId,
@@ -60,6 +65,10 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
   const revalidateRegistry = () => (externalAgentId ? externalRegistry.mutate() : builtinRegistry.mutate());
 
   const [view, setView] = useState<'config' | 'models'>('config');
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const settingsShellLayer = useSettingsShellPopoverLayer();
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
+  const popoverZ = settingsShellPopoverZClass(settingsShellLayer, portalContainer !== null);
   const modelButtonRef = useRef<HTMLButtonElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { (view === 'models' ? backButtonRef : modelButtonRef).current?.focus(); }, [view]);
@@ -199,7 +208,7 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
   return (
     <Popover.Root onOpenChange={(open) => { if (!open) { setView('config'); setError(''); } }}>
       <Popover.Trigger asChild>
-        <button type="button" aria-label={`${m.modelConfigLabel}: ${modelIdentity}${effort ? ` · ${effort}` : ''}${isFastActive ? ` · ${fastTier?.label ?? 'Fast'}` : ''}`} title={modelIdentity}
+        <button ref={setTriggerElement} type="button" aria-label={`${m.modelConfigLabel}: ${modelIdentity}${effort ? ` · ${effort}` : ''}${isFastActive ? ` · ${fastTier?.label ?? 'Fast'}` : ''}`} title={modelIdentity}
           className={cn('inline-flex h-8 min-w-0 max-w-[min(18rem,calc(100vw-10rem))] items-center gap-1.5 rounded-lg bg-surface-hover/70 px-2.5 text-[13px] text-fg hover:bg-surface-hover', interaction.focusRingPanel, interaction.transition)}>
           {registryLoading || (!activeModelId && models.length > 0) ? <Skeleton className="h-4 w-28" /> : <>
             {isFastActive && <Zap className="size-3.5 shrink-0 fill-current text-fg-muted" aria-hidden />}
@@ -210,10 +219,10 @@ export function ComposerModelConfigControl({ chat: m, sessionModel, modelDisable
           <ChevronDown className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
         </button>
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content side="top" align="end" sideOffset={8} collisionPadding={12}
           aria-label={m.modelConfigLabel}
-          className={cn(APP_PORTALED_POPOVER_Z, 'xopc-composer-config-popover flex max-h-[min(21rem,calc(100dvh-3rem))] w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-3 shadow-popover')}>
+          className={cn(popoverZ, 'xopc-composer-config-popover flex max-h-[min(21rem,calc(100dvh-3rem))] w-[min(20rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay p-3 shadow-popover')}>
           {view === 'models' ? <>
             <button ref={backButtonRef} type="button" onClick={() => setView('config')} className={cn('mb-2 flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-surface-hover', interaction.focusRingPanel)}>
               <ArrowLeft className="size-4" aria-hidden />{m.modelBack}

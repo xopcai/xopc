@@ -1,4 +1,3 @@
-import type { AssistantWorkLogItem } from '@/features/chat/messages/assistant-turn-view-model';
 import type { ToolUseContent } from '@/features/chat/messages/messages.types';
 import { classifyTool } from '@/features/chat/messages/tool-action-cluster';
 import {
@@ -305,65 +304,4 @@ export function getPublicToolFailureHint(
     return zh ? '网络连接失败，暂时无法访问。' : 'Network connection failed.';
   }
   return null;
-}
-
-export type PersonalAmbientStatus = {
-  emoji: string;
-  label: string;
-};
-
-/**
- * Muse Layer-1 casual status cue for Personal chat while tools are actively running.
- * Intentionally avoids developer jargon (e.g. raw tool names, file paths, or "read_file").
- */
-export function getPersonalAmbientActivityStatus(
-  items: AssistantWorkLogItem[],
-  language: 'zh' | 'en',
-): PersonalAmbientStatus | null {
-  const runningTool = [...items]
-    .reverse()
-    .find(
-      (item): item is ToolUseContent =>
-        item.type === 'tool_use'
-        && (item.status === 'running' || item.activity?.status === 'running'),
-    );
-  if (!runningTool) return null;
-
-  const zh = language === 'zh';
-  const id = normalizedToolId(runningTool.name);
-  if (id === 'computer_use') {
-    return { emoji: '💻', label: zh ? '正在操作电脑…' : 'Working on your computer…' };
-  }
-  if (id === 'browser_use') {
-    return { emoji: '🌐', label: zh ? '正在浏览网页…' : 'Browsing the web…' };
-  }
-  if (id === 'image_generate') {
-    return { emoji: '🎨', label: zh ? '正在绘制图片…' : 'Creating an image…' };
-  }
-  if (id === 'delegate_task' || id === 'personal_task') {
-    return { emoji: '📋', label: zh ? '正在安排任务…' : 'Setting that up…' };
-  }
-
-  const kind = classifyTool(runningTool.name, runningTool.activity);
-  switch (kind) {
-    case 'webSearch':
-      return { emoji: '🔍', label: zh ? '正在查资料…' : 'Looking that up…' };
-    case 'memorySearch':
-      return { emoji: '💭', label: zh ? '正在回忆相关背景…' : 'Recalling context…' };
-    case 'fetchUrl':
-    case 'openUrl':
-      return { emoji: '🌐', label: zh ? '正在看网页…' : 'Checking a webpage…' };
-    case 'readFile':
-    case 'listDir':
-    case 'codeSearch':
-    case 'search':
-      return { emoji: '📄', label: zh ? '正在查看资料…' : 'Checking materials…' };
-    case 'editFile':
-    case 'writeFile':
-      return { emoji: '✏️', label: zh ? '正在整理内容…' : 'Preparing content…' };
-    case 'runCommand':
-      return { emoji: '⚙️', label: zh ? '正在处理中…' : 'Working on it…' };
-    default:
-      return null;
-  }
 }

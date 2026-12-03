@@ -240,7 +240,7 @@ export class TaskCollaborationRepository {
       WHERE main.entry_id = ? AND entry.task_id = ? AND main.status = 'pending'`).get(entryId, taskId));
     return db.prepare(`SELECT main.status FROM task_collaboration_entries entry
       JOIN task_main_update_deliveries main USING (entry_id)
-      WHERE entry.task_id = ? AND entry.author_id = 'task-router' AND entry.kind = 'question'
+      WHERE entry.task_id = ? AND entry.author_id = 'task-allocator' AND entry.kind = 'question'
       ORDER BY entry.sequence DESC LIMIT 1`).get(taskId)?.status === 'pending';
   }
 

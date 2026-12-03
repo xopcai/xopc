@@ -4,6 +4,7 @@ import { AlignLeft, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/cn';
+import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 
 type Heading = { element: HTMLElement; label: string; level: number };
 
@@ -144,11 +145,14 @@ function HeadingList({ label, headings, current, onSelect }: OutlineProps) {
 
 export function NoteOutlinePopover(props: OutlineProps) {
   const [open, setOpen] = useState(false);
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
+          ref={setTriggerElement}
           type="button"
           className="absolute top-5 right-4 z-10 inline-flex size-9 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           aria-label={props.label}
@@ -157,7 +161,7 @@ export function NoteOutlinePopover(props: OutlineProps) {
           <AlignLeft className="size-4" aria-hidden />
         </button>
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content
           aria-label={props.label}
           align="end"

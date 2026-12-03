@@ -191,7 +191,8 @@ describe('task detail stage-adaptive layout', () => {
     await renderView(<TaskDetailModal taskId="task-1" backgroundPath="/projects/project-1/tasks" onClose={vi.fn()} />, '/projects/project-1/tasks?task=task-1');
     const dialog = document.querySelector('[role="dialog"]')!;
     const chatPane = dialog.querySelector<HTMLElement>('aside[aria-label="任务会话"]')!;
-    expect(chatPane.nextElementSibling?.nextElementSibling?.classList.contains('task-detail-scroll')).toBe(true);
+    expect(chatPane.previousElementSibling?.getAttribute('role')).toBe('separator');
+    expect(chatPane.previousElementSibling?.previousElementSibling?.classList.contains('task-detail-scroll')).toBe(true);
     expect(ensureTaskConversation).not.toHaveBeenCalled();
 
     const create = chatPane.querySelector('button')!;

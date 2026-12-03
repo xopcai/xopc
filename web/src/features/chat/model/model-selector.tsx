@@ -206,7 +206,7 @@ export function ModelSelector({
               <button
                 type="button"
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg hover:bg-surface-hover',
+                  'flex w-full shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-fg hover:bg-surface-hover',
                   valueTrimmed === '' && 'bg-surface-hover/90 font-medium dark:bg-surface-hover/70',
                 )}
                 onClick={() => {
@@ -299,7 +299,7 @@ export function ModelPickerList({ models, value, onChange, searchPlaceholder, no
     <div className="flex min-h-0 flex-1 flex-col">
       {showSearch && <input type="search" aria-label={searchPlaceholder} placeholder={searchPlaceholder}
         value={query} onChange={(event) => setQuery(event.target.value)}
-        className={cn('mx-1 mb-2 rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg', formControlBorderFocusClass)} />}
+        className={cn('mx-1 mb-2 shrink-0 rounded-lg border border-edge bg-surface-base px-3 py-2 text-sm text-fg', formControlBorderFocusClass)} />}
       <div data-select-scroll-region className={cn(selectPopoverScrollAreaClass, groupByProvider && 'scroll-pt-8')}>
         {filtered.length === 0 && <p className="px-3 py-4 text-sm text-fg-muted">{noMatches}</p>}
         {[...groups].filter(([, entries]) => entries.length > 0).map(([provider, entries]) => <div key={provider} role={groupByProvider ? 'group' : undefined} aria-label={groupByProvider ? provider : undefined}
@@ -309,7 +309,6 @@ export function ModelPickerList({ models, value, onChange, searchPlaceholder, no
           <button key={model.id} type="button" disabled={disabled} title={model.id}
             ref={model.id === value ? selectedOption : undefined}
             aria-pressed={model.id === value}
-            style={models.length > 50 ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 60px' } : undefined}
             className={cn('flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-fg hover:bg-surface-hover disabled:opacity-50', interaction.focusRingPanel, model.id === value && 'bg-surface-hover')}
             onClick={() => onChange(model.id)}>
             <span className="min-w-0 flex-1">
