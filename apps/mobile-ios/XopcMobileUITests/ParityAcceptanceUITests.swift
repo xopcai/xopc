@@ -2825,11 +2825,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         pager.swipeLeft()
         XCTAssertTrue(title.label.contains("项目"))
         XCTAssertTrue(search.exists)
-        pager.swipeLeft()
-        XCTAssertTrue(title.label.contains("专家"))
-        XCTAssertTrue(search.exists)
         pager.swipeRight()
-        XCTAssertTrue(title.label.contains("项目"))
+        XCTAssertTrue(title.label.contains("最近"))
         XCTAssertTrue(search.exists)
     }
 

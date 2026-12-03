@@ -152,6 +152,8 @@ class UiArchitectureGuardTest {
       assertTrue("$file must not use swipePageSelection", !text.contains("swipePageSelection("))
       assertTrue("$file must disable horizontal swipe switching on its bottom-tab pager", text.contains("userScrollEnabled = false"))
     }
+    val mainScreen = File(uiMainDir(), "MainScreen.kt").readText()
+    assertTrue("Conversations top filter must not expose experts", !mainScreen.contains("sessions-mode-experts"))
     val progress = File(uiMainDir(), "ProgressScreen.kt").readText()
     assertTrue("ProgressScreen workbench pager must disable horizontal swipe switching", progress.contains("userScrollEnabled = false"))
     assertTrue("ProgressScreen tasks must use PageSearchButton in header",

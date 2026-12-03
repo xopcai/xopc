@@ -46,7 +46,6 @@ fun MainNavigation(appearanceMode: String, onAppearanceModeChange: (String) -> U
             language = language, onLanguageChange = onLanguageChange,
             onConversationSearchChange = gateway::updateConversationSearch,
             onConversationScope = gateway::setConversationHistoryScope,
-            onFetchConversationExperts = gateway::fetchConversationHistoryExperts,
             onRefreshConversations = { gateway.loadConversations() },
             onRefreshRecentConversations = gateway::loadRecentConversations,
             onRefreshPersonalUnread = gateway::refreshPersonalUnread,
