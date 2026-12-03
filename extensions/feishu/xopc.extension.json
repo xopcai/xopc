@@ -507,6 +507,15 @@
     "channels": [
       "feishu",
       "lark"
+    ],
+    "tools": [
+      "feishu_list_chats",
+      "feishu_read_messages",
+      "feishu_send_message",
+      "feishu_manage_message",
+      "feishu_get_user",
+      "feishu_list_workspace_resources",
+      "feishu_whoami"
     ]
   }
 }

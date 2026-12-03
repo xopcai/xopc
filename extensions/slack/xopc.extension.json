@@ -14,6 +14,18 @@
   "contracts": {
     "channels": [
       "slack"
+    ],
+    "tools": [
+      "slack_list_channels",
+      "slack_read_messages",
+      "slack_search_messages",
+      "slack_download_file",
+      "slack_member_info",
+      "slack_emoji_list",
+      "slack_list_pins",
+      "slack_send_message",
+      "slack_manage_message",
+      "slack_manage_conversation"
     ]
   },
   "channelContributions": {
