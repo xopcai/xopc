@@ -403,9 +403,9 @@ export function ProjectTaskBoard({ tasks, dependencyEdges, returnTo, copy, onAct
   }, []);
 
   const handleBoardPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || shouldIgnoreBoardPan(event.target)) return;
+    if (event.button !== 0 || event.pointerType === 'touch' || shouldIgnoreBoardPan(event.target)) return;
     const scroller = boardScrollerRef.current;
-    if (!scroller) return;
+    if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
     boardPanRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -512,7 +512,7 @@ export function ProjectTaskBoard({ tasks, dependencyEdges, returnTo, copy, onAct
           }
         }}
       >
-        <div className={cn('grid h-full min-h-0 gap-3', hideClosed ? 'min-w-[56rem] grid-cols-4' : 'min-w-[70rem] grid-cols-5')}>
+        <div className="grid h-full w-max min-h-0 grid-flow-col auto-cols-[20rem] gap-3">
           {visiblePhases.map((phase) => {
             const Icon = LANE_ICONS[phase];
             const items = grouped[phase];

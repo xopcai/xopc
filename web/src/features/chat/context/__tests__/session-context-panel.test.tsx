@@ -205,4 +205,68 @@ describe('session context panel', () => {
     expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="device-picker"]')).toBeNull();
   });
+
+  it('renders external PR/Slack context items with agent summaries and supports pinning to project', async () => {
+    vi.mocked(fetchJson).mockResolvedValue({
+      summary: {
+        ...summary('one'),
+        environment: {
+          kind: 'local_checkout',
+          rootPath: '/Users/alice/today-cloud',
+          available: true,
+          branch: 'dev',
+          repoUrl: 'https://github.com/acme/today-cloud',
+        },
+        contextItems: [
+          {
+            id: 'ctx-1',
+            kind: 'link',
+            category: 'pr_review',
+            scope: 'project',
+            origin: 'agent',
+            title: 'PR #418 Review',
+            summary: 'Fix auth refresh race condition',
+            subtitle: 'acme/today-cloud',
+            target: 'https://github.com/acme/today-cloud/pull/418#discussion_r1',
+            url: 'https://github.com/acme/today-cloud/pull/418#discussion_r1',
+            provider: 'github',
+            pinned: false,
+            updatedAt: 2000,
+          },
+          {
+            id: 'extracted:slack',
+            kind: 'link',
+            category: 'discussion',
+            scope: 'session',
+            origin: 'extracted',
+            title: 'Slack thread',
+            subtitle: 'acme.slack.com',
+            target: 'https://acme.slack.com/archives/C123/p17300',
+            url: 'https://acme.slack.com/archives/C123/p17300',
+            provider: 'slack',
+            updatedAt: 1500,
+          },
+        ],
+      },
+    });
+
+    await render();
+    await toggle();
+
+    expect(document.body.textContent).toContain('Context & links');
+    expect(document.body.textContent).toContain('PR #418 Review');
+    expect(document.body.textContent).toContain('Fix auth refresh race condition');
+    expect(document.body.textContent).toContain('Slack thread');
+    expect(document.querySelector('a[href="https://github.com/acme/today-cloud"]')).not.toBeNull();
+    expect(document.querySelector('a[href="https://github.com/acme/today-cloud/pull/418#discussion_r1"]')).not.toBeNull();
+
+    const pinButton = document.querySelector<HTMLButtonElement>('[aria-label="Pin to project"]');
+    expect(pinButton).not.toBeNull();
+    await act(async () => { pinButton!.click(); });
+
+    const postCall = vi.mocked(fetchJson).mock.calls.find(
+      ([url, init]) => String(url).includes('/api/projects/one/context') && init?.method === 'POST',
+    );
+    expect(postCall).toBeDefined();
+  });
 });

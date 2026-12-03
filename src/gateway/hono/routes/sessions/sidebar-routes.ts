@@ -1,6 +1,8 @@
 import type { Hono } from 'hono';
+import { ProjectContextSaveInputSchema } from '@xopcai/gateway-contract';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
+import { removeSessionContextItem, upsertSessionContextItem } from '../../../session-context-items.js';
 import { getSessionContextSummary } from '../../../session-context-summary.js';
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { SessionStatus } from '../../../../session/types.js';
@@ -28,6 +30,30 @@ export function registerSessionSidebarRoutes(authenticated: Hono, deps: Authenti
     c.header('Cache-Control', 'no-store');
     const summary = await getSessionContextSummary(service.currentConfig, c.req.param('key'), getGatewayPrincipal(c).scopes);
     return summary ? c.json({ summary }) : c.json({ error: 'Session not found' }, 404);
+  });
+
+  authenticated.post('/api/sessions/:key/context-items', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    const raw = await c.req.json().catch(() => null);
+    const parsed = ProjectContextSaveInputSchema.omit({ projectId: true, conversationId: true }).safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid context item' }, 400);
+    }
+    try {
+      const item = upsertSessionContextItem(c.req.param('key'), parsed.data, { kind: 'user' });
+      if (!item) return c.json({ ok: false, error: 'Session not found' }, 404);
+      return c.json({ ok: true, item }, 201);
+    } catch (error) {
+      return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 400);
+    }
+  });
+
+  authenticated.delete('/api/sessions/:key/context-items/:itemId', async (c) => {
+    const blocked = ensureGatewayReadyForSessions(c, service, 'sessions.list');
+    if (blocked) return blocked;
+    const deleted = removeSessionContextItem(c.req.param('key'), c.req.param('itemId'));
+    return c.json({ ok: true, deleted });
   });
 
   authenticated.get('/api/session-runs', (c) => {
