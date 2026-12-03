@@ -280,4 +280,16 @@ describe('single connection action area', () => {
       'composio-outlook',
     );
   });
+
+  it('shows Reopen button and safety microcopy while awaiting authorization', async () => {
+    mocked.state.wait!.needs[0] = {
+      ...mocked.state.wait!.needs[0],
+      phase: 'authorizing',
+    };
+    await render();
+    expect(container.textContent).toContain('Waiting for Gmail authorization…');
+    expect(container.textContent).toContain('Always asks before sending, editing, or deleting anything. Disconnect at any time.');
+    await click('Reopen');
+    expect(mocked.state.act).toHaveBeenCalledExactlyOnceWith('reopen', 'gmail');
+  });
 });
