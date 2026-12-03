@@ -41,6 +41,46 @@ export type BrowserBounds = {
   height: number;
 };
 
+export type EmbeddedBrowserControlStatus =
+  | 'idle'
+  | 'pending'
+  | 'active'
+  | 'paused'
+  | 'needs_user'
+  | 'cross_origin_blocked';
+
+export type EmbeddedBrowserControlState = {
+  tabId: string;
+  workspaceTabId: string;
+  status: EmbeddedBrowserControlStatus;
+  grantId?: string;
+  conversationId?: string;
+  origin?: string;
+  mode?: 'read' | 'act';
+  epoch?: number;
+  reason?: string;
+  assistanceWaitId?: string;
+  blockedUrl?: string;
+  expiresAt?: number;
+};
+
+export type EmbeddedBrowserHandoffView = {
+  available: boolean;
+  providerId?: string;
+  providerLabel?: string;
+  transactionId?: string;
+  status?: 'idle' | 'pending_external_confirm' | 'verifying' | 'completed' | 'cancelled' | 'expired' | 'conflict' | 'failed';
+  accountHint?: string;
+  verifiedAccount?: string;
+  error?: string;
+};
+
+export type EmbeddedBrowserAvailability = {
+  available: boolean;
+  reason?: 'disconnected' | 'remote_gateway' | 'reused_gateway' | 'browser_disabled' | 'unsupported_gateway';
+  detail?: string;
+};
+
 export type EmbeddedBrowserState = {
   id: string;
   workspaceTabId: string;
@@ -53,12 +93,18 @@ export type EmbeddedBrowserState = {
   error?: string;
   notice?: string;
   crashed?: boolean;
+  control?: EmbeddedBrowserControlState;
+  handoff?: EmbeddedBrowserHandoffView;
 };
 
 export type EmbeddedBrowserEvent =
   | { kind: 'state'; state: EmbeddedBrowserState }
   | { kind: 'focus-address'; workspaceTabId: string }
   | { kind: 'popup'; url: string; scope: string; sourceTabId: string };
+
+export type EmbeddedBrowserGrantResult =
+  | { ok: true; grantId: string; tabId: string; origin: string; mode: 'read' | 'act'; conversationId: string; expiresAt: number }
+  | { ok: false; code: string; message: string; cancelled?: boolean };
 
 export type EmbeddedBrowserAPI = {
   ensure(input: { workspaceTabId: string; scope: string; identity: string }): Promise<EmbeddedBrowserState>;
@@ -67,6 +113,15 @@ export type EmbeddedBrowserAPI = {
   present(id: string, bounds: BrowserBounds | null): Promise<void>;
   close(id: string): Promise<boolean>;
   release(): Promise<void>;
+  availability?(): Promise<EmbeddedBrowserAvailability>;
+  requestGrant?(input: { tabId: string; conversationId: string; mode: 'read' | 'act' }): Promise<EmbeddedBrowserGrantResult>;
+  takeover?(input: { tabId: string; reason?: string }): Promise<{ ok: boolean; waitId?: string; error?: string }>;
+  resume?(input: { tabId: string; conversationId: string; waitId?: string; mode?: 'read' | 'act' }): Promise<EmbeddedBrowserGrantResult>;
+  stopGrant?(input: { tabId: string; reason?: string }): Promise<{ ok: boolean }>;
+  approveCrossOrigin?(input: { tabId: string; allowNavigate: boolean; reauthorize?: boolean }): Promise<{ ok: boolean; grantId?: string; error?: string }>;
+  startHandoff?(input: { tabId: string }): Promise<{ ok: boolean; state?: EmbeddedBrowserHandoffView; error?: string }>;
+  confirmHandoffSwitch?(input: { tabId: string; transactionId: string; allow: boolean }): Promise<{ ok: boolean; state?: EmbeddedBrowserHandoffView; error?: string }>;
+  cancelHandoff?(input: { tabId: string }): Promise<{ ok: boolean }>;
   onEvent(listener: (event: EmbeddedBrowserEvent) => void): () => void;
 };
 

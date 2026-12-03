@@ -692,7 +692,7 @@ export class SessionManager {
     if (draft?.materialization) await this.submitMaterialization(draft, signal);
   }
 
-  materialize(conversationId: string, purpose: 'voice' | 'session_resources'): Promise<void> {
+  materialize(conversationId: string, purpose: 'voice' | 'session_resources' | 'embedded_browser'): Promise<void> {
     const key = JSON.stringify([useGatewayStore.getState().conversationId, conversationId]);
     const existing = _materializationInflight.get(key);
     if (existing) return existing;
@@ -703,7 +703,7 @@ export class SessionManager {
     return pending;
   }
 
-  private async prepareResources(conversationId: string, purpose: 'voice' | 'session_resources'): Promise<void> {
+  private async prepareResources(conversationId: string, purpose: 'voice' | 'session_resources' | 'embedded_browser'): Promise<void> {
     const assertScope = captureScope();
     const lifecycle = await this.materializeDraft(conversationId, purpose);
     assertScope();
@@ -734,7 +734,7 @@ export class SessionManager {
     }
   }
 
-  private async materializeDraft(conversationId: string, purpose: 'voice' | 'session_resources'): Promise<string | undefined> {
+  private async materializeDraft(conversationId: string, purpose: 'voice' | 'session_resources' | 'embedded_browser'): Promise<string | undefined> {
     const assertScope = captureScope();
     const existing = await readLocalSessionDraft(conversationId);
     assertScope();

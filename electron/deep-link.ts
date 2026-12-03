@@ -33,6 +33,20 @@ export function xopcDeepLinkTarget(value: string): XopcDeepLinkTarget | null {
       return { route: `/settings${path}${url.search}${url.hash}` };
     }
 
+    if (url.hostname === 'store' && url.pathname === '/install') {
+      if (url.username || url.password || url.port || url.hash) return null;
+      const type = url.searchParams.get('type')?.trim();
+      const name = url.searchParams.get('name')?.trim();
+      const version = url.searchParams.get('version')?.trim();
+      if (type !== 'agent' || !name || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(name)) return null;
+      if (version && !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+        return null;
+      }
+      const params = new URLSearchParams({ storeInstall: name });
+      if (version) params.set('storeVersion', version);
+      return { route: `/capabilities/agents?${params.toString()}` };
+    }
+
     if (url.hostname === 'chat' && url.pathname === '/new') {
       if (url.username || url.password || url.port || url.hash) return null;
       const draft = url.searchParams.get('draft')?.trim();

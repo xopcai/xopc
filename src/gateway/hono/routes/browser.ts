@@ -19,6 +19,7 @@ import {
   getBrowserTabBinding,
   setBrowserTabBinding,
 } from '../../../storage/sqlite/browser-tab-binding-repository.js';
+import { registerEmbeddedBrowserRoutes } from './browser-embedded.js';
 
 interface ExtensionStatusPayload {
   running: boolean;
@@ -208,6 +209,7 @@ function managedErrorResponse(c: Context, error: unknown) {
 
 export function registerBrowserRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   const { service, strictRateLimitMiddleware } = deps;
+  registerEmbeddedBrowserRoutes(authenticated, deps);
 
   authenticated.get('/api/browser/preview/:conversationId', (c) => {
     c.header('Cache-Control', 'no-store');

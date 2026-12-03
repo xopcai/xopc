@@ -15,6 +15,8 @@ import type {
   AgentCatalogSettings,
   AgentCatalogSnapshot,
   AgentProvisioningState,
+  AgentSourceKind,
+  AgentStoreSourceMetadata,
   StoredAgent,
 } from './types.js';
 
@@ -34,6 +36,12 @@ type AgentRow = {
   overrides_json: string;
   provisioning_state: AgentProvisioningState;
   provisioning_error: string | null;
+  source_kind?: AgentSourceKind | null;
+  store_package_name?: string | null;
+  store_version?: string | null;
+  store_source_hash?: string | null;
+  store_manifest_json?: string | null;
+  customized?: number | null;
   revision: number;
   created_at: number;
   updated_at: number;
@@ -70,6 +78,12 @@ function rowToAgent(row: AgentRow): StoredAgent {
     revision: row.revision,
     provisioningState: row.provisioning_state,
     ...(row.provisioning_error ? { provisioningError: row.provisioning_error } : {}),
+    sourceKind: row.source_kind ?? 'authored',
+    ...(row.store_package_name ? { storePackageName: row.store_package_name } : {}),
+    ...(row.store_version ? { storeVersion: row.store_version } : {}),
+    ...(row.store_source_hash ? { storeSourceHash: row.store_source_hash } : {}),
+    ...(row.store_manifest_json ? { storeManifestJson: row.store_manifest_json } : {}),
+    customized: row.customized === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.deleted_at === null ? {} : { deletedAt: row.deleted_at }),
@@ -156,6 +170,54 @@ export class AgentCatalogRepository {
       .map(rowToAgent);
   }
 
+  findByStorePackageName(packageName: string, options: { includeCustomized?: boolean } = {}): StoredAgent[] {
+    const clauses = ['deleted_at IS NULL', 'source_kind = ?', 'store_package_name = ?'];
+    if (options.includeCustomized === false) clauses.push('customized = 0');
+    return (getSqliteDatabase()
+      .prepare(`SELECT * FROM agents WHERE ${clauses.join(' AND ')} ORDER BY created_at ASC`)
+      .all('store', packageName.trim()) as AgentRow[])
+      .map(rowToAgent);
+  }
+
+  setStoreMetadata(id: string, metadata: AgentStoreSourceMetadata): StoredAgent {
+    const agentId = normalizeAgentId(id);
+    return runSqliteWriteTransaction((db) => {
+      const now = Date.now();
+      const result = db.prepare(`UPDATE agents SET
+        source_kind = ?,
+        store_package_name = ?,
+        store_version = ?,
+        store_source_hash = ?,
+        store_manifest_json = ?,
+        customized = ?,
+        updated_at = ?
+        WHERE id = ? AND deleted_at IS NULL`).run(
+        metadata.sourceKind,
+        metadata.storePackageName ?? null,
+        metadata.storeVersion ?? null,
+        metadata.storeSourceHash ?? null,
+        metadata.storeManifestJson ?? null,
+        metadata.customized ? 1 : 0,
+        now,
+        agentId,
+      );
+      if (Number(result.changes) !== 1) throw new Error(`Agent "${agentId}" not found`);
+      bumpCatalogRevision(now);
+      return rowToAgent(db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId) as AgentRow);
+    });
+  }
+
+  markCustomized(id: string): void {
+    const agentId = normalizeAgentId(id);
+    runSqliteWriteTransaction((db) => {
+      const now = Date.now();
+      const result = db.prepare(`UPDATE agents SET customized = 1, updated_at = ?
+        WHERE id = ? AND source_kind = 'store' AND customized = 0 AND deleted_at IS NULL`)
+        .run(now, agentId);
+      if (Number(result.changes) > 0) bumpCatalogRevision(now);
+    });
+  }
+
   get(id: string, options: { includeDeleted?: boolean } = {}): StoredAgent | null {
     const agentId = normalizeAgentId(id);
     const row = getSqliteDatabase().prepare(`SELECT * FROM agents WHERE id = ?${options.includeDeleted ? '' : ' AND deleted_at IS NULL'}`)
@@ -165,8 +227,21 @@ export class AgentCatalogRepository {
 
   snapshot(): AgentCatalogSnapshot {
     const settings = requireSettings();
-    const agents = this.list({ readyOnly: true }).map(({ revision: _revision, provisioningState: _state,
-      provisioningError: _error, createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry }) => entry);
+    const agents = this.list({ readyOnly: true }).map(({
+      revision: _revision,
+      provisioningState: _state,
+      provisioningError: _error,
+      sourceKind: _sourceKind,
+      storePackageName: _storePkg,
+      storeVersion: _storeVer,
+      storeSourceHash: _storeHash,
+      storeManifestJson: _storeManifest,
+      customized: _customized,
+      createdAt: _created,
+      updatedAt: _updated,
+      deletedAt: _deleted,
+      ...entry
+    }) => entry);
     const bindings = (getSqliteDatabase().prepare(`SELECT id, agent_id, position, rule_json
       FROM agent_bindings ORDER BY position, id`).all() as Array<{
         id: string; agent_id: string; position: number; rule_json: string;

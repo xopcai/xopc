@@ -1,10 +1,11 @@
-import { FolderOpen, GitBranch, Laptop, RefreshCw, Shuffle, X } from 'lucide-react';
+import { FolderOpen, GitBranch, Globe, Laptop, RefreshCw, Shuffle, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import useSWR from 'swr';
 import { useDebounce } from 'use-debounce';
 
 import { PopoverSelect } from '@/components/ui/popover-select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
 import { useSessionContext } from '@/features/chat/context/use-session-context';
 import { folderDisplayName } from '@/features/fs/directory-path-utils';
 import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
@@ -38,6 +39,7 @@ export function ComposerContextBar({ conversationId, project, workspacePath, can
   const [search] = useDebounce(query, 200);
   const projects = useSWR(['composer-projects', baseUrl, token, search], () => fetchProjects({ status: 'active', search, sortBy: 'updatedAt', sortOrder: 'desc', limit: 50 }), { keepPreviousData: false, shouldRetryOnError: false });
   const context = useSessionContext(conversationId, false);
+  const pendingBrowserGrant = useEmbeddedBrowserStore((state) => (conversationId ? state.pendingGrants[conversationId] : undefined));
   const environment = context.error ? undefined : context.data?.environment;
   const rootPath = workspacePath?.trim() || environment?.rootPath || '';
   const [directoryError, setDirectoryError] = useState<string | null>(null);
@@ -97,6 +99,27 @@ export function ComposerContextBar({ conversationId, project, workspacePath, can
         {branch ? <span className="inline-flex h-8 min-w-0 max-w-44 items-center gap-1.5 px-2 text-sm text-fg" title={`${branch}${environment?.headSha ? ` · ${environment.headSha.slice(0, 8)}` : ''}`}>
           <GitBranch className="size-4 shrink-0" strokeWidth={1.75} aria-hidden /><span className="truncate">{branch}</span>
         </span> : null}
+        {pendingBrowserGrant ? (
+          <span className="inline-flex h-7 min-w-0 max-w-64 items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 pl-2.5 pr-1 text-xs text-fg" title={pendingBrowserGrant.origin}>
+            <Globe className="size-3.5 shrink-0 text-accent" aria-hidden />
+            <span className="truncate">
+              {language === 'zh'
+                ? `使用右侧标签 · ${(() => { try { return new URL(pendingBrowserGrant.origin).hostname; } catch { return pendingBrowserGrant.origin; } })()}（${pendingBrowserGrant.mode === 'read' ? '只读' : '允许操作'}）`
+                : `Right tab · ${(() => { try { return new URL(pendingBrowserGrant.origin).hostname; } catch { return pendingBrowserGrant.origin; } })()} (${pendingBrowserGrant.mode})`}
+            </span>
+            <button
+              type="button"
+              aria-label={language === 'zh' ? '取消右侧标签授权' : 'Cancel embedded tab authorization'}
+              onClick={() => {
+                useEmbeddedBrowserStore.getState().clearPendingGrant(pendingBrowserGrant.conversationId, pendingBrowserGrant.grantId);
+                void window.electronAPI?.browser?.stopGrant?.({ tabId: pendingBrowserGrant.tabId, reason: 'composer_removed' });
+              }}
+              className="inline-flex size-5 items-center justify-center rounded-full text-fg-muted hover:bg-surface-hover"
+            >
+              <X className="size-3" aria-hidden />
+            </button>
+          </span>
+        ) : null}
         {directoryError ? <p role="alert" className="w-full px-2 py-1 text-xs text-danger">{directoryError}</p> : null}
       </div>
       {!picker.hasNativePicker ? <WorkingDirectoryPickerModal open={picker.modalOpen} onOpenChange={picker.setModalOpen} initialAbsolutePath={rootPath || undefined} onConfirm={picker.confirmPick} wd={m.chat.workingDirectory} /> : null}
