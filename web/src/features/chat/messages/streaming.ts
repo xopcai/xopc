@@ -93,6 +93,7 @@ export function cloneMessageForRender(msg: Message): Message {
       return next;
     }),
     attachments: msg.attachments ? msg.attachments.map((a) => ({ ...a })) : undefined,
+    generatedMediaIds: msg.generatedMediaIds ? [...msg.generatedMediaIds] : undefined,
     contextRefs: msg.contextRefs ? msg.contextRefs.map((ref) => ({ ...ref })) : undefined,
     userTurnDocument: msg.userTurnDocument
       ? { ...msg.userTurnDocument, parts: msg.userTurnDocument.parts.map(part => ({ ...part })) }

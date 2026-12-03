@@ -304,17 +304,63 @@ function toolCallsWithResults(
   return out.length ? out : undefined;
 }
 
+export function extractGeneratedMediaId(
+  call: { name: string; isError?: boolean; details?: unknown; result?: string },
+): string | undefined {
+  if (call.isError || (call.name !== 'music_generation' && call.name !== 'image_generation' && call.name !== 'video_draft')) {
+    return undefined;
+  }
+  const pattern = call.name === 'video_draft'
+    ? /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+    : /^[a-f0-9]{64}$/;
+  const receiptId = (call.details as { id?: unknown } | undefined)?.id;
+  if (typeof receiptId === 'string' && pattern.test(receiptId)) return receiptId;
+  if (!call.result) return undefined;
+  try {
+    const id: unknown = JSON.parse(call.result)?.id;
+    return typeof id === 'string' && pattern.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function collectGeneratedMediaIds(
+  toolCalls: HistoryToolCall[] | undefined,
+  results: Map<string, HistoryToolResult>,
+): string[] | undefined {
+  if (!toolCalls?.length) return undefined;
+  const ids = new Set<string>();
+  for (const call of toolCalls) {
+    const res = call.id ? results.get(call.id) : undefined;
+    if (!res) continue;
+    const id = extractGeneratedMediaId({
+      name: call.name,
+      isError: res.isError,
+      details: res.details,
+      result: res.text,
+    });
+    if (id) ids.add(id);
+  }
+  return ids.size ? [...ids] : undefined;
+}
+
 /**
  * Strips inline tool call result bodies and details from already-projected client history messages,
- * preserving completion status (`hasResult`, `isError`) for UI rendering.
+ * preserving completion status (`hasResult`, `isError`) and generated media IDs for UI rendering.
  */
 export function stripToolDetailsFromClientHistory(
   messages: ClientHistoryMessage[],
 ): ClientHistoryMessage[] {
   return messages.map((message) => {
     if (!message.toolCalls?.length) return message;
+    const mediaIds = new Set<string>(message.generatedMediaIds ?? []);
+    for (const call of message.toolCalls) {
+      const id = extractGeneratedMediaId(call);
+      if (id) mediaIds.add(id);
+    }
     return {
       ...message,
+      ...(mediaIds.size ? { generatedMediaIds: [...mediaIds] } : {}),
       toolCalls: message.toolCalls.map((call) => {
         const hasResult = call.hasResult === true || call.result !== undefined || call.isError !== undefined;
         return {
@@ -388,11 +434,15 @@ export function messagesToClientHistory(
     if (m.role === 'assistant') {
       const stopReason = (m as Message & { stopReason?: string }).stopReason;
       const text = flattenMessageContent(m.content);
+      const rawToolCalls = collectMessageToolCalls(m.content, m.tool_calls);
       const toolCalls = toolCallsWithResults(
-        collectMessageToolCalls(m.content, m.tool_calls),
+        rawToolCalls,
         results,
         includeToolDetails,
       );
+      const generatedMediaIds = !includeToolDetails
+        ? collectGeneratedMediaIds(rawToolCalls, results)
+        : undefined;
       out.push({
         role: 'assistant',
         ...(stopReason === 'aborted' || stopReason === 'error' ? { stopReason } : {}),
@@ -408,6 +458,7 @@ export function messagesToClientHistory(
           ? { startsNewBubble: true } : {}),
         content: text,
         ...(m.media?.length ? { media: m.media } : {}),
+        ...(generatedMediaIds?.length ? { generatedMediaIds } : {}),
         timestamp: parseTimestamp(m.timestamp),
         toolCalls,
       });
@@ -935,6 +986,14 @@ export function transcriptRowsToClientHistory(
 
     const rawContent = rawAssistantContent(messageRow.content);
     const transcriptEntryId = storedTranscriptEntryId(row);
+    const rawToolCalls = collectMessageToolCalls(
+      messageRow.content,
+      messageRow.tool_calls,
+      messageRow.toolCalls,
+    );
+    const generatedMediaIds = !includeToolDetails
+      ? collectGeneratedMediaIds(rawToolCalls, results)
+      : undefined;
     out.push({
       id,
       ...(transcriptEntryId ? { transcriptEntryId } : {}),
@@ -949,14 +1008,11 @@ export function transcriptRowsToClientHistory(
       content: flattenMessageContent(messageRow.content ?? ''),
       ...(messageRow.media?.length ? { media: messageRow.media } : {}),
       ...(rawContent ? { rawContent } : {}),
+      ...(generatedMediaIds?.length ? { generatedMediaIds } : {}),
       ...(displayIndex !== undefined ? { displayIndex } : {}),
       timestamp: parseTimestampValue(messageRow.timestamp),
       toolCalls: toolCallsWithResults(
-        collectMessageToolCalls(
-          messageRow.content,
-          messageRow.tool_calls,
-          messageRow.toolCalls,
-        ),
+        rawToolCalls,
         results,
         includeToolDetails,
       ),
