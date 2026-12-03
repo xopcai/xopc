@@ -70,6 +70,39 @@ export function replaceRange(text: string, start: number, end: number, insert: s
   return text.slice(0, start) + insert + text.slice(end);
 }
 
+/**
+ * Insert an external runtime's leading `/<name> ` token when picked from a `/` or `@` range.
+ * External runtimes only recognize slash commands/skills at offset 0, so mid-sentence picks
+ * strip the active trigger range and prepend the leading token without losing the user's draft.
+ */
+export function applyExternalLeadingToken(
+  wire: string,
+  range: { start: number; end: number },
+  insertText: string,
+): { nextText: string; caretOffset: number } {
+  if (range.start === 0) {
+    const nextText = replaceRange(wire, range.start, range.end, insertText);
+    return { nextText, caretOffset: insertText.length };
+  }
+  const before = wire.slice(0, range.start);
+  const after = wire.slice(range.end);
+  const spliced = before.endsWith(' ') && after.startsWith(' ')
+    ? `${before}${after.slice(1)}`
+    : `${before}${after}`;
+  const trimmed = spliced.trimStart();
+  const tokenLower = insertText.trimEnd().toLowerCase();
+  const alreadyLeading =
+    trimmed.toLowerCase() === tokenLower
+    || trimmed.toLowerCase().startsWith(`${tokenLower} `);
+  if (alreadyLeading) {
+    return { nextText: spliced, caretOffset: Math.min(range.start, spliced.length) };
+  }
+  const nextText = trimmed ? `${insertText}${trimmed}` : insertText;
+  const leadingTrimmedCount = spliced.length - trimmed.length;
+  const adjustedCaret = insertText.length + Math.max(0, range.start - leadingTrimmedCount);
+  return { nextText, caretOffset: Math.min(adjustedCaret, nextText.length) };
+}
+
 const applySkillItem = (
   item: Extract<PaletteItem, { kind: 'skill' }>,
   ctx: PaletteApplyContext,
@@ -78,6 +111,11 @@ const applySkillItem = (
   if (!range) return;
   if (item.availability.status !== 'available') {
     ctx.callbacks.onUnavailableSkill?.(item);
+    return;
+  }
+  if (item.insertText) {
+    const { nextText, caretOffset } = applyExternalLeadingToken(ctx.editor.valueRef.current, range, item.insertText);
+    ctx.editor.resetEditor({ nextText, caretOffset, focus: true });
     return;
   }
   const insert = `/skill:${item.canonicalName} `;

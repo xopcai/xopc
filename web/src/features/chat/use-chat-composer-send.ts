@@ -2,6 +2,7 @@ import { serializeUserTurnDocument } from '@xopcai/gateway-contract';
 import { useCallback, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
 
+import { hasCachedExternalRuntimeCommand } from '@/features/chat/api/registry-api';
 import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import {
   MAX_COMPOSER_CONTEXT_REFS,
@@ -21,10 +22,49 @@ import { startsWithRegisteredSlashCommand } from '@/features/chat/palette/slash-
 import { chatRunManager } from '@/features/chat/session/chat-run-manager';
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
+import { parseLeadingSlashCommand } from '@/features/chat/session/slash-command-semantics';
 import type { useChatSession } from '@/features/chat/session/use-chat-session';
 import { isVideoDraftConfirmation } from '@/features/chat/video/chat-video-generation';
 import type { MessageBundle } from '@/i18n/messages';
 import type { StoredLanguage } from '@/lib/storage';
+
+const EXTERNAL_HOST_SLASH_NAMES = new Set([
+  'new',
+  'reset',
+  'restart',
+  'abort',
+  'stop',
+  'cancel',
+  'watch',
+  'schedule',
+]);
+
+/**
+ * Whether a leading slash command should be treated as a host command incompatible with a
+ * pending page context draft. External runtimes own their native slash commands (and any
+ * non-host fallback slash command), so only active host fallbacks block page context.
+ */
+export function isHostSlashCommandBlockingPageContext(
+  text: string,
+  options?: {
+    isExternalAgent?: boolean;
+    externalAgentId?: string | null;
+    externalSupportsCompact?: boolean;
+  },
+): boolean {
+  if (!options?.isExternalAgent) {
+    return startsWithRegisteredSlashCommand(text);
+  }
+  const parsed = parseLeadingSlashCommand(text);
+  if (!parsed) return false;
+  if (hasCachedExternalRuntimeCommand(options.externalAgentId, parsed.name)) {
+    return false;
+  }
+  if (parsed.name === 'compact') {
+    return options.externalSupportsCompact === true;
+  }
+  return EXTERNAL_HOST_SLASH_NAMES.has(parsed.name);
+}
 
 type ChatSessionSlices = ReturnType<typeof useChatSession>;
 
@@ -38,6 +78,8 @@ export function useChatComposerSend({
   stream,
   followUp,
   displayAgentId,
+  isExternalAgent,
+  externalSupportsCompact,
   chatConversationId,
   isSessionTransitioning,
   canChangeWorkingDirectory,
@@ -58,6 +100,8 @@ export function useChatComposerSend({
   stream: ChatSessionSlices['stream'];
   followUp: ChatSessionSlices['followUp'];
   displayAgentId: string;
+  isExternalAgent?: boolean;
+  externalSupportsCompact?: boolean;
   chatConversationId: string | null;
   isSessionTransitioning: boolean;
   canChangeWorkingDirectory: boolean;
@@ -110,7 +154,17 @@ export function useChatComposerSend({
   const handleComposerSend = useCallback(
     (...[text, attachments, thinkingLevel, refs, sendOptions]: Parameters<ComposerSendHandler>) => {
       const dispatch = (contextRefs: ComposerContextRef[] | undefined) => {
-        if (pageContextDraft && (editingUserTurn || startsWithRegisteredSlashCommand(text))) {
+        if (
+          pageContextDraft
+          && (
+            editingUserTurn
+            || isHostSlashCommandBlockingPageContext(text, {
+              isExternalAgent,
+              externalAgentId: displayAgentId,
+              externalSupportsCompact,
+            })
+          )
+        ) {
           useChatSessionStore.getState().setShellError(m.chat.pageContext.pending);
           return false;
         }
@@ -160,6 +214,9 @@ export function useChatComposerSend({
       beforeSend,
       prepareSendContext,
       prepareContext,
+      displayAgentId,
+      isExternalAgent,
+      externalSupportsCompact,
       editingUserTurn,
       stream.replaceLatestUserTurn,
       stream.sendMessage,

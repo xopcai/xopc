@@ -1052,8 +1052,11 @@ export class AgentService {
   async resetSession(
     key: string,
   ): Promise<{ transcriptId: string; previousTranscriptId: string } | null> {
-    const { abortEmbeddedRun } = await import('./embedded/runs.js');
-    await abortEmbeddedRun(key);
+    const [{ abortEmbeddedRun }, { abortExternalTurn }] = await Promise.all([
+      import('./embedded/runs.js'),
+      import('./external/index.js'),
+    ]);
+    await Promise.all([abortEmbeddedRun(key), abortExternalTurn(key)]);
     await this.cancelConfigurationSetups(key);
     const { cancelBrowserAssistance } = await import('../browser/assistance.js');
     cancelBrowserAssistance(key);

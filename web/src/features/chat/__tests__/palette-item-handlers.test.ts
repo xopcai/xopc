@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { MutableRefObject } from 'react';
 
 import {
+  applyExternalLeadingToken,
   applyPaletteItem,
   type PaletteApplyContext,
 } from '@/features/chat/composer/palette-item-handlers';
@@ -503,5 +504,47 @@ describe('palette-item-handlers / agent', () => {
     applyPaletteItem(agentItem, ctx);
     expect(ctx.resetEditor).not.toHaveBeenCalled();
     expect(ctx.clearAttachments).not.toHaveBeenCalled();
+  });
+});
+
+describe('palette-item-handlers / external skill leading token insertion', () => {
+  const externalSkill: SkillPaletteItem = {
+    kind: 'skill',
+    id: 'ext-skill:codex:review-agent',
+    name: 'review-agent',
+    canonicalName: 'review-agent',
+    description: 'Codex review skill',
+    category: 'skill',
+    source: 'Codex',
+    insertText: '/review-agent ',
+    availability: { status: 'available' },
+  };
+
+  it('inserts /<name> at position 0 when selected at start of composer', () => {
+    const ctx = makeCtx({
+      initialText: '/rev',
+      slashRange: { start: 0, end: 4, query: 'rev' },
+    });
+    applyPaletteItem(externalSkill, ctx);
+    expect(ctx.editor.valueRef.current).toBe('/review-agent ');
+    expect(ctx.resetEditor).toHaveBeenCalledWith({
+      nextText: '/review-agent ',
+      caretOffset: '/review-agent '.length,
+      focus: true,
+    });
+  });
+
+  it('prepends /<name> and removes the inline trigger when selected mid-sentence', () => {
+    const ctx = makeCtx({
+      initialText: '帮我检查 /rev 改动',
+      slashRange: { start: 5, end: 9, query: 'rev' },
+    });
+    applyPaletteItem(externalSkill, ctx);
+    expect(ctx.editor.valueRef.current).toBe('/review-agent 帮我检查 改动');
+  });
+
+  it('does not duplicate the leading external token if already present', () => {
+    const result = applyExternalLeadingToken('/review-agent 帮我 @rev', { start: 17, end: 21 }, '/review-agent ');
+    expect(result.nextText).toBe('/review-agent 帮我 ');
   });
 });

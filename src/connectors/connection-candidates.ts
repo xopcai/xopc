@@ -96,9 +96,10 @@ function matchesCatalogDescription(tokens: readonly string[], definition: Return
   return tokens.some(token => haystack.has(token));
 }
 
-// Explicit non-Composio / Store-plugin services should resolve via Store or MCP discovery
-// rather than falling back to unrelated generic Composio domain aliases.
-const EXPLICIT_EXTERNAL_SERVICE_PATTERN = /\b(?:feishu|lark|dingtalk|yuque|notion|todoist|wecom|wps)\b|飞书|钉钉|语雀|企业微信|企微/i;
+// Explicit non-Composio / Store-plugin / native-channel services should resolve via
+// native channels, Store plugins, or MCP discovery rather than falling back to unrelated
+// generic Composio domain aliases.
+const EXPLICIT_EXTERNAL_SERVICE_PATTERN = /\b(?:feishu|lark|dingtalk|yuque|notion|todoist|wecom|wps|weixin|wechat|telegram)\b|飞书|钉钉|语雀|企业微信|企微|微信|电报/i;
 
 function normalizedIdentity(value: string): string {
   return value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -117,8 +118,12 @@ function matchesConnectorIdentity(query: string, definition: ReturnType<typeof l
     });
 }
 
-function composioCandidate(definition: ReturnType<typeof listConnectorCatalog>[number]) {
+function composioCandidate(
+  definition: ReturnType<typeof listConnectorCatalog>[number],
+  options?: { allowNonPreferred?: boolean },
+) {
   if (definition.runtime.type !== 'composio' || definition.runtime.role !== 'toolkit') return undefined;
+  if (!options?.allowNonPreferred && definition.integrationStrategy?.preferred === false) return undefined;
   const toolkit = definition.runtime.toolkit;
   const profile = CAPABILITY_PROFILES.find(item => item.toolkit === toolkit);
   return {
@@ -128,7 +133,12 @@ function composioCandidate(definition: ReturnType<typeof listConnectorCatalog>[n
   };
 }
 
-export function connectionCandidates(query: string) {
+export interface ConnectionCandidatesOptions {
+  /** Connector IDs to omit (e.g. `composio-slack` when the native Slack channel is active). */
+  suppressedConnectorIds?: ReadonlySet<string>;
+}
+
+export function connectionCandidates(query: string, options?: ConnectionCandidatesOptions) {
   const catalog = listConnectorCatalog();
   const managed = catalog.filter(definition => definition.runtime.type === 'cli' && matchesConnectorIdentity(query, definition)).map(definition => {
     const candidate = resolveConnectionCandidate(definition.id);
@@ -143,10 +153,20 @@ export function connectionCandidates(query: string) {
   const profileAliases = CAPABILITY_PROFILES.filter(item => item.pattern.test(query)).flatMap(item => {
     const connectorId = `composio-${item.toolkit}`;
     const definition = getConnectorDefinition(connectorId);
-    return definition ? [{ candidateRef: connectorId, label: definition.displayName, capabilities: [...item.capabilities] }] : [];
+    if (!definition || definition.integrationStrategy?.preferred === false) return [];
+    return [{ candidateRef: connectorId, label: definition.displayName, capabilities: [...item.capabilities] }];
   });
   const isExplicitExternal = EXPLICIT_EXTERNAL_SERVICE_PATTERN.test(query);
-  const domainAliases = isExplicitExternal
+  const explicitlyRequestedComposio = /\bcomposio\b/i.test(query);
+  const suppressed = !explicitlyRequestedComposio ? options?.suppressedConnectorIds : undefined;
+  const matchedSuppressedExplicitly = Boolean(
+    suppressed?.size && (
+      composio.some(candidate => suppressed.has(candidate.candidateRef))
+      || profileAliases.some(candidate => suppressed.has(candidate.candidateRef))
+    ),
+  );
+  const skipGenericFallbacks = isExplicitExternal || matchedSuppressedExplicitly;
+  const domainAliases = skipGenericFallbacks
     ? []
     : CAPABILITY_DOMAINS.filter(domain => domain.pattern.test(query)).flatMap(domain =>
         domain.toolkits.flatMap(toolkit => {
@@ -157,7 +177,7 @@ export function connectionCandidates(query: string) {
           return candidate ? [candidate] : [];
         }),
       );
-  const catalogTokens = isExplicitExternal ? [] : extractCatalogTokens(query);
+  const catalogTokens = skipGenericFallbacks ? [] : extractCatalogTokens(query);
   const descriptionMatches = catalogTokens.length
     ? catalog
         .filter(definition => matchesCatalogDescription(catalogTokens, definition))
@@ -167,7 +187,8 @@ export function connectionCandidates(query: string) {
         })
     : [];
   return [...managed, ...composio, ...profileAliases, ...domainAliases, ...descriptionMatches]
-    .filter((candidate, index, all) => all.findIndex(item => item.candidateRef === candidate.candidateRef) === index);
+    .filter((candidate, index, all) => all.findIndex(item => item.candidateRef === candidate.candidateRef) === index)
+    .filter(candidate => !suppressed?.has(candidate.candidateRef));
 }
 
 /** Return alternative catalog connectors in the same capability domain(s). */
@@ -194,7 +215,7 @@ export function connectionCandidateAlternatives(
       const siblingId = `composio-${sibling}`;
       if (seen.has(siblingId)) continue;
       const siblingDef = getConnectorDefinition(siblingId);
-      if (!siblingDef) continue;
+      if (!siblingDef || siblingDef.integrationStrategy?.preferred === false) continue;
       seen.add(siblingId);
       alternatives.push({ candidateRef: siblingId, label: siblingDef.displayName });
       if (alternatives.length >= 4) return alternatives;
@@ -226,7 +247,7 @@ export function resolveConnectionCandidate(ref: string) {
   if (definition?.runtime.type === 'cli') return { key: `${ref}:default`, target: { type: 'connector' as const, connectorId: ref }, label: definition.displayName,
     capabilities: Object.entries(getCliAdapter(definition.runtime.adapterId).curatedActions).filter(([, scope]) => scope === 'read').map(([id]) => id) };
 
-  const candidate = definition ? composioCandidate(definition) : undefined;
+  const candidate = definition ? composioCandidate(definition, { allowNonPreferred: true }) : undefined;
   if (!candidate) throw new Error('Unknown connection candidate. Search for a supported app first.');
   return { key: `${ref}:default`, target: { type: 'connector' as const, connectorId: ref }, label: candidate.label, capabilities: candidate.capabilities };
 }

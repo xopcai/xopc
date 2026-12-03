@@ -6,6 +6,7 @@ import { executionTargetPath } from '@/features/endpoint-tools/execution-device-
 import { fetchJson } from '@/lib/fetch';
 
 import {
+  applyExternalLeadingToken,
   applyPaletteItem,
   replaceRange,
   type PaletteApplyContext,
@@ -253,6 +254,11 @@ export function useComposerPickers(opts: UseComposerPickersOptions): UseComposer
 
       if (item.kind === 'skill') {
         if (!capabilities.skills) return;
+        if (item.insertText) {
+          const { nextText, caretOffset } = applyExternalLeadingToken(valueRef.current, range, item.insertText);
+          resetEditor({ nextText, caretOffset, focus: true });
+          return;
+        }
         const insert = `/skill:${item.canonicalName} `;
         const next = replaceRange(valueRef.current, range.start, range.end, insert);
         resetEditor({ nextText: next, caretOffset: range.start + insert.length, focus: true });

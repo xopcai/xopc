@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resolveSkillPresentation } from '@xopcai/composer-core/skill-localization';
 
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
-import { fetchAgentRuntimeModelsCached } from '@/features/chat/api/registry-api';
+import {
+  fetchAgentRuntimeModelsCached,
+  subscribeExternalRuntimeModels,
+} from '@/features/chat/api/registry-api';
 import { listSkillNamesInWire } from '@/features/chat/composer/composer-editor-wire';
 import { CHAT_COMPOSER_CAPABILITIES, type ComposerCapabilities } from '@/features/chat/composer/composer-capabilities';
 import { ABORT_CLASS_NAMES } from '@/features/chat/composer/palette-item-handlers';
@@ -18,6 +21,7 @@ import type {
   PaletteItem,
   PaletteItemKind,
   PaletteSection,
+  SkillPaletteItem,
   SlashRange,
 } from '@/features/chat/palette/command-palette.types';
 import type { ExternalRuntimeCommand } from '@/features/settings/types/agent-gateway';
@@ -29,6 +33,69 @@ import { useAsyncResource } from '@/lib/use-async-resource';
  * when not shadowed by a native command exposed by the external runtime itself.
  */
 const EXTERNAL_HOST_FALLBACK_COMMANDS: ReadonlySet<string> = new Set(['new', 'abort', 'watch']);
+
+export function resolveExternalAgentPaletteItems(options: {
+  agentId: string;
+  runtimeLabel: string;
+  runtimeCommands: ReadonlyArray<ExternalRuntimeCommand> | undefined;
+  supportsCompact?: boolean;
+  hostCommands: ReadonlyArray<CommandPaletteItem>;
+}): Array<SkillPaletteItem | CommandPaletteItem> {
+  const seenExternal = new Set<string>();
+  const externalSkills: SkillPaletteItem[] = [];
+  const externalCommands: CommandPaletteItem[] = [];
+  for (const cmd of options.runtimeCommands ?? []) {
+    const name = cmd.name.trim().replace(/^\/+/, '');
+    const key = name.toLowerCase();
+    if (!name || seenExternal.has(key)) continue;
+    seenExternal.add(key);
+    if (cmd.source === 'skill') {
+      externalSkills.push({
+        kind: 'skill',
+        id: `ext-skill:${options.agentId}:${name}`,
+        name,
+        canonicalName: name,
+        description: cmd.description || `${options.runtimeLabel} skill`,
+        category: 'skill',
+        source: options.runtimeLabel,
+        insertText: `/${name} `,
+        availability: { status: 'available' },
+      });
+      continue;
+    }
+    externalCommands.push({
+      kind: 'command',
+      id: `ext-cmd:${options.agentId}:${name}`,
+      name,
+      description: cmd.description || `${options.runtimeLabel} ${cmd.source}`,
+      category: 'extension',
+      acceptsArgs: true,
+      acceptsContext: true,
+      aliases: [],
+      examples: [],
+    });
+  }
+
+  const allowedHostNames = new Set(EXTERNAL_HOST_FALLBACK_COMMANDS);
+  if (options.supportsCompact) {
+    allowedHostNames.add('compact');
+  }
+
+  const fallbackHostItems: CommandPaletteItem[] = [];
+  for (const cmd of options.hostCommands) {
+    const key = cmd.name.toLowerCase();
+    if (!allowedHostNames.has(key)) continue;
+    if (seenExternal.has(key)) continue;
+    const filteredAliases = (cmd.aliases ?? []).filter((alias) => !seenExternal.has(alias.toLowerCase()));
+    fallbackHostItems.push(
+      filteredAliases.length === (cmd.aliases ?? []).length
+        ? cmd
+        : { ...cmd, aliases: filteredAliases },
+    );
+  }
+
+  return [...externalSkills, ...externalCommands, ...fallbackHostItems];
+}
 
 export function resolveExternalAgentPaletteCommands(options: {
   agentId: string;
@@ -294,7 +361,9 @@ export function useCommandPalette(
 ) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [skillsVersion, setSkillsVersion] = useState(0);
+  const [runtimeModelsVersion, setRuntimeModelsVersion] = useState(0);
   const language = useLocaleStore((s) => s.language);
+  const normalizedCurrentAgentId = options?.currentAgentId?.trim().toLowerCase() || undefined;
 
   const capabilities = options?.capabilities ?? CHAT_COMPOSER_CAPABILITIES;
   const enabled = capabilities.commands || capabilities.skills || capabilities.agentSwitch;
@@ -320,6 +389,13 @@ export function useCommandPalette(
     window.addEventListener('config-reload', onConfigReload);
     return () => window.removeEventListener('config-reload', onConfigReload);
   }, []);
+
+  useEffect(() => {
+    if (!normalizedCurrentAgentId) return;
+    return subscribeExternalRuntimeModels(normalizedCurrentAgentId, () => {
+      setRuntimeModelsVersion((v) => v + 1);
+    });
+  }, [normalizedCurrentAgentId]);
 
   const itemsResource = useAsyncResource(
     async () => {
@@ -365,8 +441,8 @@ export function useCommandPalette(
       // Agents: only when there is more than one (matches header `showChatAgentSelector`).
       const agentsMessages = messages(language).agentsSettings;
       const allAgents = agentsResult.status === 'fulfilled' ? agentsResult.value.items : [];
-      const currentExternalAgent = options?.currentAgentId
-        ? allAgents.find((a) => a.id === options.currentAgentId && Boolean(a.execution))
+      const currentExternalAgent = normalizedCurrentAgentId
+        ? allAgents.find((a) => a.id === normalizedCurrentAgentId && Boolean(a.execution))
         : undefined;
       const selectableAgents = allAgents;
       const agentItems: PaletteItem[] =
@@ -389,18 +465,19 @@ export function useCommandPalette(
         } catch {
           // Best-effort runtime command discovery.
         }
-        const resolvedExternalCommands = resolveExternalAgentPaletteCommands({
+        const resolvedExternalItems = resolveExternalAgentPaletteItems({
           agentId: currentExternalAgent.id,
           runtimeLabel: runtimeData?.runtimeLabel || agentListDisplayName(currentExternalAgent, agentsMessages),
           runtimeCommands: runtimeData?.commands,
           supportsCompact: runtimeData?.supportsCompact,
           hostCommands: commandItems,
         });
-        return { items: [...resolvedExternalCommands, ...agentItems], failedKinds };
+        const externalFailedKinds = failedKinds.filter((kind) => kind !== 'skill');
+        return { items: [...resolvedExternalItems, ...agentItems], failedKinds: externalFailedKinds };
       }
       return { items: [...skillItems, ...commandItems, ...agentItems], failedKinds };
     },
-    [language, options?.currentAgentId, options?.conversationId, skillsVersion],
+    [language, normalizedCurrentAgentId, options?.conversationId, skillsVersion, runtimeModelsVersion],
     {
       enabled: paletteActive,
       initial: { items: [] as PaletteItem[], failedKinds: [] as PaletteItemKind[] },
