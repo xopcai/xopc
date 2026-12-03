@@ -32,6 +32,7 @@ export function registerEndpointCompatibilityRoutes(authenticated: Hono): void {
       deviceFolderConnectionsV1: true,
       deviceFolderGatewayAccessV1: true,
       desktopCapabilityAccessV1: true,
+      embeddedBrowserControlV1: true,
       ...(principal.kind === 'device' ? { deviceId: principal.deviceId } : {}),
       endpointProtocolVersion: ENDPOINT_PROTOCOL_VERSION,
       computerControl: COMPUTER_DESCRIPTOR,

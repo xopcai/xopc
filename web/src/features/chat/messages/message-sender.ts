@@ -3,6 +3,7 @@ import { readClarificationCapabilities } from '@/features/chat/clarification/cla
 import { readClarificationPresentation } from '@xopcai/gateway-contract';
 import { captureTurnEnvironment } from '@/features/endpoint-tools/turn-environment';
 import { useChatSessionStore } from '../session/chat-session-store';
+import { useEmbeddedBrowserStore } from '@/features/browser/browser-store';
 import {
   SESSION_INPUT_REQUEST_TIMEOUT_MS,
   SESSION_INPUT_RETRY_DELAYS_MS,
@@ -468,7 +469,18 @@ export class MessageSender {
       markResponseSubmission(latency, 'endpointClaimMs', claimStartedAt);
       const fingerprint = `${sessionInputFingerprint({ content, attachments: capped, thinking: thinkingLevel, contextRefs, appContext: capturedContext })}:${configVersion ?? ''}${replaceTurnId ? `:replace:${replaceTurnId}` : ''}`;
       let clientMessageId = claimSubmissionId(chatId, fingerprint);
-      const input = { content, attachments: capped, contextRefs, appContext: capturedContext, endpointContext: undefined as import('@xopcai/gateway-contract').EndpointContext | undefined, interactionCapabilities: undefined as import('@xopcai/gateway-contract').InteractionCapabilities | undefined };
+      const pendingBrowserGrant = !taskId && !replaceTurnId
+        ? useEmbeddedBrowserStore.getState().pendingGrants[chatId]
+        : undefined;
+      const input = {
+        content,
+        attachments: capped,
+        contextRefs,
+        appContext: capturedContext,
+        ...(pendingBrowserGrant ? { browserGrantId: pendingBrowserGrant.grantId } : {}),
+        endpointContext: undefined as import('@xopcai/gateway-contract').EndpointContext | undefined,
+        interactionCapabilities: undefined as import('@xopcai/gateway-contract').InteractionCapabilities | undefined,
+      };
       let body: object;
       if (taskId || replaceTurnId) {
         if (!replaceTurnId) input.endpointContext = await captureEnvironment();
@@ -577,6 +589,9 @@ export class MessageSender {
       if (!taskId && !replaceTurnId) {
         const receipt = json.payload?.receipt;
         if (!receipt || receipt.conversationId !== chatId || receipt.clientMessageId !== clientMessageId) throw new Error('Invalid input receipt');
+        if (pendingBrowserGrant) {
+          useEmbeddedBrowserStore.getState().clearPendingGrant(chatId, pendingBrowserGrant.grantId);
+        }
         if (json.payload?.session?.transcriptId !== receipt.transcriptId) throw new Error('Conversation was reset; reload before sending');
         await confirmSessionCommand(chatId, receipt.transcriptId);
         window.dispatchEvent(new CustomEvent('session-input-state', { detail: { ...json.payload?.inputState, conversationId: chatId } }));

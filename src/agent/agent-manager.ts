@@ -215,6 +215,7 @@ export interface AgentManagerConfig {
   getSetupSceneService?: () => import('../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
   getCapabilityChannelState?: () => import('../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
+  embeddedBrowserGrants?: import('../browser/embedded/grant-registry.js').EmbeddedBrowserGrantRegistry;
   /** Gateway: exposes first-class xopc product objects for the `xopc_use` tool. */
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
@@ -529,6 +530,7 @@ export class AgentManager implements AgentInstanceGateway {
       canConfigureEndpoint: this.config.canConfigureEndpoint,
       deliverOutbound: this.config.deliverOutbound,
       emitBrowserEvent: this.config.emitBrowserEvent,
+      embeddedBrowserGrants: this.config.embeddedBrowserGrants,
       getNotesService: this.config.getNotesService,
       getProjectService: this.config.getProjectService,
       getWorkDiscovery: this.config.getWorkDiscovery,

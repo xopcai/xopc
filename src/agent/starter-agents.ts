@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { AgentEntry } from '../agent-config/index.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import { toAgentEntry } from '../agent-catalog/types.js';
 import { WORKSPACE_FILES } from '../config/paths.js';
 import { writeTextAtomicSync } from '../infra/write-file-atomic.js';
 import { createLogger } from '../utils/logger.js';
@@ -290,9 +291,8 @@ export function ensureStarterAgentsInitialized(): { changed: boolean } {
       if ((starter.toolAllowlist && current.toolAllowlist === undefined)
         || legacyConductorToolAllowlist
         || (starter.specialistProfile && current.specialistProfile === undefined)) {
-        const { revision, provisioningState: _state, provisioningError: _error,
-          createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry } = current;
-        repository.update(starter.id, revision, {
+        const entry = toAgentEntry(current);
+        repository.update(starter.id, current.revision, {
           ...entry,
           ...(starter.specialistProfile && entry.specialistProfile === undefined
             ? { specialistProfile: starter.specialistProfile } : {}),

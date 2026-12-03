@@ -1,20 +1,34 @@
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, ExternalLink, Globe, Hand, KeyRound, Play, RotateCw, ShieldAlert, Square, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
+import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
+import { SessionManager } from '@/features/chat/session/session-manager';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useRightWorkspaceStore, type BrowserTab as Tab } from '@/stores/right-workspace-store';
+import type { EmbeddedBrowserAvailability } from '../../../../electron/browser/types';
 import { resolveBrowserInput, type BrowserSearchEngine } from '../../../../electron/browser/url-policy';
 import { useEmbeddedBrowserStore } from './browser-store';
 import { useBrowserLayout } from './use-browser-layout';
 
+function safeHostname(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string; active: boolean }) {
   const treeControl = useContext(WorkspaceTreeControlContext);
-  const zh = useLocaleStore(s => s.language) === 'zh';
-  const identity = useGatewayStore(s => s.conversationId);
-  const state = useEmbeddedBrowserStore(s => s.tabs[tab.id]);
+  const zh = useLocaleStore((s) => s.language) === 'zh';
+  const identity = useGatewayStore((s) => s.conversationId);
+  const focusedConversationId = useChatSessionStore((s) => s.focusedConversationId);
+  const state = useEmbeddedBrowserStore((s) => s.tabs[tab.id]);
   const content = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [address, setAddress] = useState(tab.initialUrl ?? '');
@@ -22,33 +36,65 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
   const [error, setError] = useState('');
   const [engine, setEngine] = useState<BrowserSearchEngine>();
   const [chooseSearch, setChooseSearch] = useState(false);
+  const [grantMode, setGrantMode] = useState<'act' | 'read'>('act');
+  const [busyAction, setBusyAction] = useState(false);
+  const [availability, setAvailability] = useState<EmbeddedBrowserAvailability | null>(null);
   const api = window.electronAPI?.browser;
+
   useEffect(() => {
     if (!api || !identity) return;
     let cancelled = false;
-    void api.ensure({ workspaceTabId: tab.id, scope, identity }).then(async result => {
+    void api.ensure({ workspaceTabId: tab.id, scope, identity }).then(async (result) => {
       if (cancelled) {
-        const exists = Object.values(useRightWorkspaceStore.getState().panes).some(p => p.tabs.some(t => t.id === tab.id));
+        const exists = Object.values(useRightWorkspaceStore.getState().panes).some((p) => p.tabs.some((t) => t.id === tab.id));
         if (!exists) await api.close(result.id);
         return;
       }
       useEmbeddedBrowserStore.getState().update(result);
       if (!result.url && tab.initialUrl) await api.navigate(result.id, tab.initialUrl);
-    }).catch(e => { if (!cancelled) setError(String(e.message ?? e)); });
+    }).catch((e) => { if (!cancelled) setError(String(e.message ?? e)); });
     return () => { cancelled = true; };
   }, [api, identity, scope, tab.id, tab.initialUrl]);
+
+  useEffect(() => {
+    if (!active || !api?.availability) return;
+    let cancelled = false;
+    const refresh = () => {
+      void api.availability?.().then((result) => {
+        if (!cancelled) setAvailability(result);
+      }).catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [active, api]);
+
   useEffect(() => { if (!editing && state?.url) setAddress(state.url); }, [editing, state?.url]);
   useBrowserLayout(content, state?.id, active && Boolean(state?.url) && !state?.error && !state?.crashed && !chooseSearch);
+
   useEffect(() => {
     if (!active) return;
     const keys = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') { event.preventDefault(); input.current?.focus(); input.current?.select(); }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
+        event.preventDefault();
+        input.current?.focus();
+        input.current?.select();
+      }
     };
-    const focusAddress = (event: Event) => { if ((event as CustomEvent).detail === tab.id) { input.current?.focus(); input.current?.select(); } };
+    const focusAddress = (event: Event) => {
+      if ((event as CustomEvent).detail === tab.id) {
+        input.current?.focus();
+        input.current?.select();
+      }
+    };
     window.addEventListener('browser-focus-address', focusAddress);
     window.addEventListener('keydown', keys);
-    return () => { window.removeEventListener('keydown', keys); window.removeEventListener('browser-focus-address', focusAddress); };
+    return () => {
+      window.removeEventListener('keydown', keys);
+      window.removeEventListener('browser-focus-address', focusAddress);
+    };
   }, [active, tab.id]);
+
   async function navigate(selectedEngine = engine) {
     if (!api || !state) return;
     try {
@@ -58,33 +104,298 @@ export function BrowserTabView({ tab, scope, active }: { tab: Tab; scope: string
       await api.navigate(state.id, url);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
+
   function command(action: 'back' | 'forward' | 'reload' | 'stop') {
     if (!api || !state) return;
     setError('');
-    void api.command(state.id, action).catch(e => setError(e instanceof Error ? e.message : String(e)));
+    void api.command(state.id, action).catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }
+
+  async function ensureMaterializedConversation(conversationId: string): Promise<void> {
+    const draft = await readLocalSessionDraft(conversationId).catch(() => null);
+    if (draft) {
+      await new SessionManager().materialize(conversationId, 'embedded_browser');
+    }
+  }
+
+  async function handleHandToAgent() {
+    if (!api?.requestGrant || !state || !focusedConversationId) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      await ensureMaterializedConversation(focusedConversationId);
+      const result = await api.requestGrant({
+        tabId: state.id,
+        conversationId: focusedConversationId,
+        mode: grantMode,
+      });
+      if (!result.ok) {
+        if (!result.cancelled) setError(result.message);
+        return;
+      }
+      useEmbeddedBrowserStore.getState().setPendingGrant({
+        grantId: result.grantId,
+        tabId: result.tabId,
+        workspaceTabId: tab.id,
+        conversationId: result.conversationId,
+        origin: result.origin,
+        mode: result.mode,
+        expiresAt: result.expiresAt,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleTakeover() {
+    if (!api?.takeover || !state) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      const res = await api.takeover({ tabId: state.id });
+      if (!res.ok && res.error) setError(res.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleResume() {
+    if (!api?.resume || !state) return;
+    const targetConversation = state.control?.conversationId ?? focusedConversationId;
+    if (!targetConversation) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      const res = await api.resume({
+        tabId: state.id,
+        conversationId: targetConversation,
+        waitId: state.control?.assistanceWaitId,
+        mode: state.control?.mode ?? grantMode,
+      });
+      if (!res.ok && !res.cancelled) setError(res.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleStopGrant() {
+    if (!api?.stopGrant || !state) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      await api.stopGrant({ tabId: state.id, reason: 'user_stop' });
+      if (state.control?.conversationId) {
+        useEmbeddedBrowserStore.getState().clearPendingGrant(state.control.conversationId, state.control.grantId);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleCrossOriginDecision(allowNavigate: boolean, reauthorize = false) {
+    if (!api?.approveCrossOrigin || !state) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      const res = await api.approveCrossOrigin({ tabId: state.id, allowNavigate, reauthorize });
+      if (!res.ok && res.error) setError(res.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleStartHandoff() {
+    if (!api?.startHandoff || !state) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      const res = await api.startHandoff({ tabId: state.id });
+      if (!res.ok && res.error) setError(res.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleConfirmHandoffSwitch(allow: boolean) {
+    if (!api?.confirmHandoffSwitch || !state?.handoff?.transactionId) return;
+    setError('');
+    setBusyAction(true);
+    try {
+      const res = await api.confirmHandoffSwitch({
+        tabId: state.id,
+        transactionId: state.handoff.transactionId,
+        allow,
+      });
+      if (!res.ok && res.error) setError(res.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
   const control = 'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-30';
+  const controlState = state?.control;
+  const handoffState = state?.handoff;
+  const canGrant = Boolean(
+    api?.requestGrant
+    && state?.url
+    && !state.error
+    && !state.crashed
+    && focusedConversationId
+    && availability?.available !== false
+    && (!controlState || controlState.status === 'idle'),
+  );
+  const unavailableDetail = availability && !availability.available ? availability.detail : undefined;
+
   if (!active) return <div ref={content} hidden />;
-  return <div className="flex min-h-0 flex-1 flex-col" data-browser-tab>
-    <form data-workspace-toolbar className="flex h-14 shrink-0 items-center gap-1 bg-surface-inset px-2" onSubmit={event => { event.preventDefault(); void navigate(); }}>
-      <button type="button" className={control} aria-label={zh ? '网页后退' : 'Browser back'} disabled={!state?.canGoBack} onClick={() => command('back')}><ArrowLeft className="size-4" /></button>
-      <button type="button" className={control} aria-label={zh ? '网页前进' : 'Browser forward'} disabled={!state?.canGoForward} onClick={() => command('forward')}><ArrowRight className="size-4" /></button>
-      <button type="button" className={control} aria-label={state?.loading ? (zh ? '停止加载网页' : 'Stop loading page') : (zh ? '刷新网页' : 'Reload page')} disabled={!state?.url && !state?.loading} onClick={() => command(state?.loading ? 'stop' : 'reload')}>{state?.loading ? <X className="size-4" /> : <RotateCw className="size-4" />}</button>
-      <input ref={input} aria-label={zh ? '搜索或输入网址' : 'Search or enter a URL'} autoComplete="off" spellCheck={false} value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={event => setAddress(event.target.value)} placeholder={zh ? '搜索或输入网址' : 'Search or enter a URL'} className="h-9 min-w-0 flex-1 rounded-full border border-edge-subtle bg-surface-base px-3 text-sm text-fg outline-none focus:border-accent" />
-      {treeControl?.button}
-      <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch(e => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-4" /></button>
-    </form>
-    {error ? <p role="alert" className="border-b border-edge px-3 py-2 text-sm text-fg-muted">{error}</p> : null}
-    {state?.notice ? <p role="status" className="border-b border-edge px-3 py-2 text-xs text-fg-muted">{state.notice}</p> : null}
-    {chooseSearch ? <div role="dialog" aria-label={zh ? '选择搜索引擎' : 'Choose a search engine'} className="border-b border-edge p-4 text-sm"><p>{zh ? '选择搜索引擎后才会提交这次搜索。' : 'Choose where to send this search.'}</p><div className="mt-3 flex gap-3">{(['duckduckgo', 'google', 'bing'] as const).map(value => <button key={value} type="button" className="rounded-lg border border-edge px-3 py-2 hover:bg-surface-hover" onClick={() => { setEngine(value); void navigate(value); }}>{value === 'duckduckgo' ? 'DuckDuckGo' : value === 'google' ? 'Google' : 'Bing'}</button>)}<button type="button" onClick={() => setChooseSearch(false)}>{zh ? '取消' : 'Cancel'}</button></div></div> : null}
-    <div ref={content} className="relative min-h-0 flex-1 overflow-hidden bg-surface-base" data-browser-surface>
-      {!state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div> : null}
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-browser-tab>
+      <form data-workspace-toolbar className="flex h-14 shrink-0 items-center gap-1 bg-surface-inset px-2" onSubmit={(event) => { event.preventDefault(); void navigate(); }}>
+        <button type="button" className={control} aria-label={zh ? '网页后退' : 'Browser back'} disabled={!state?.canGoBack} onClick={() => command('back')}><ArrowLeft className="size-4" /></button>
+        <button type="button" className={control} aria-label={zh ? '网页前进' : 'Browser forward'} disabled={!state?.canGoForward} onClick={() => command('forward')}><ArrowRight className="size-4" /></button>
+        <button type="button" className={control} aria-label={state?.loading ? (zh ? '停止加载网页' : 'Stop loading page') : (zh ? '刷新网页' : 'Reload page')} disabled={!state?.url && !state?.loading} onClick={() => command(state?.loading ? 'stop' : 'reload')}>{state?.loading ? <X className="size-4" /> : <RotateCw className="size-4" />}</button>
+        <input ref={input} aria-label={zh ? '搜索或输入网址' : 'Search or enter a URL'} autoComplete="off" spellCheck={false} value={address} onFocus={() => setEditing(true)} onBlur={() => setEditing(false)} onChange={(event) => setAddress(event.target.value)} placeholder={zh ? '搜索或输入网址' : 'Search or enter a URL'} className="h-9 min-w-0 flex-1 rounded-full border border-edge-subtle bg-surface-base px-3 text-sm text-fg outline-none focus:border-accent" />
+        {api?.requestGrant && state?.url && (!controlState || controlState.status === 'idle') ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setGrantMode((m) => (m === 'act' ? 'read' : 'act'))}
+              disabled={busyAction}
+              title={zh ? '切换 Agent 权限模式' : 'Toggle Agent permission mode'}
+              className="inline-flex h-8 items-center rounded-lg border border-edge-subtle bg-surface-base px-2 text-xs text-fg-muted hover:bg-surface-hover"
+            >
+              {grantMode === 'act' ? (zh ? '允许操作' : 'Act') : (zh ? '只读' : 'Read')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleHandToAgent()}
+              disabled={!canGrant || busyAction}
+              title={unavailableDetail ?? (zh ? '授权当前标签给本轮 Agent' : 'Hand current tab to Agent for this turn')}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              <Bot className="size-3.5" />
+              <span>{zh ? '交给 Agent' : 'Hand to Agent'}</span>
+            </button>
+          </div>
+        ) : null}
+        {handoffState?.available && (!handoffState.status || ['idle', 'cancelled', 'expired', 'failed'].includes(handoffState.status)) ? (
+          <button
+            type="button"
+            onClick={() => void handleStartHandoff()}
+            disabled={busyAction}
+            title={zh ? '在系统浏览器确认已有登录' : 'Use existing login from system browser'}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-edge-subtle bg-surface-base px-2 text-xs text-fg hover:bg-surface-hover disabled:opacity-40"
+          >
+            <KeyRound className="size-3.5" />
+            <span>{zh ? '使用已有登录' : 'Use existing login'}</span>
+          </button>
+        ) : null}
+        {treeControl?.button}
+        <button type="button" className={control} aria-label={zh ? '在系统浏览器打开' : 'Open in system browser'} disabled={!state?.url} onClick={() => { if (state?.url) void window.electronAPI?.shell?.openExternalUrl(state.url).catch((e) => setError(e instanceof Error ? e.message : String(e))); }}><ExternalLink className="size-4" /></button>
+      </form>
+
+      {controlState && controlState.status !== 'idle' ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {controlState.status === 'cross_origin_blocked' ? <ShieldAlert className="size-3.5 shrink-0 text-amber-500" /> : <Bot className="size-3.5 shrink-0 text-accent" />}
+            <span className="truncate">
+              {controlState.status === 'pending'
+                ? (zh ? `已授权本轮${controlState.mode === 'read' ? '只读' : '操作'} ${safeHostname(controlState.origin)}，在聊天中发送任务即可开始` : `Authorized ${controlState.mode} on ${safeHostname(controlState.origin)} — send a message to start`)
+                : controlState.status === 'active'
+                  ? (zh ? `Agent 正在${controlState.mode === 'read' ? '只读观察' : '操作'} ${safeHostname(controlState.origin)}` : `Agent is ${controlState.mode === 'read' ? 'reading' : 'controlling'} ${safeHostname(controlState.origin)}`)
+                  : controlState.status === 'cross_origin_blocked'
+                    ? (zh ? `已拦截跨站跳转至 ${safeHostname(controlState.blockedUrl)}` : `Blocked cross-origin jump to ${safeHostname(controlState.blockedUrl)}`)
+                    : (controlState.reason || (zh ? '已暂停，你可以手动操作此页面' : 'Paused — you are in control of this page'))}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {controlState.status === 'active' ? (
+              <button type="button" disabled={busyAction} onClick={() => void handleTakeover()} className="inline-flex h-7 items-center gap-1 rounded-md border border-edge bg-surface-base px-2 text-xs text-fg hover:bg-surface-hover">
+                <Hand className="size-3" />
+                <span>{zh ? '我来操作' : 'Take over'}</span>
+              </button>
+            ) : null}
+            {controlState.status === 'paused' || controlState.status === 'needs_user' ? (
+              <button type="button" disabled={busyAction} onClick={() => void handleResume()} className="inline-flex h-7 items-center gap-1 rounded-md bg-accent px-2 text-xs font-medium text-white hover:opacity-90">
+                <Play className="size-3" />
+                <span>{zh ? '继续交给 Agent' : 'Resume Agent'}</span>
+              </button>
+            ) : null}
+            {controlState.status === 'cross_origin_blocked' ? (
+              <>
+                <button type="button" disabled={busyAction} onClick={() => void handleCrossOriginDecision(true, true)} className="inline-flex h-7 items-center rounded-md bg-accent px-2 text-xs font-medium text-white hover:opacity-90">
+                  {zh ? '切换站点并授权' : 'Switch & authorize'}
+                </button>
+                <button type="button" disabled={busyAction} onClick={() => void handleCrossOriginDecision(true, false)} className="inline-flex h-7 items-center rounded-md border border-edge bg-surface-base px-2 text-xs text-fg hover:bg-surface-hover">
+                  {zh ? '仅手动打开' : 'Open manually'}
+                </button>
+              </>
+            ) : null}
+            <button type="button" disabled={busyAction} onClick={() => void handleStopGrant()} className="inline-flex h-7 items-center gap-1 rounded-md border border-edge bg-surface-base px-2 text-xs text-fg-muted hover:bg-surface-hover">
+              <Square className="size-3" />
+              <span>{controlState.status === 'pending' ? (zh ? '取消授权' : 'Cancel') : (zh ? '停止授权' : 'Stop')}</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {handoffState && handoffState.status && handoffState.status !== 'idle' ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-edge bg-surface-inset px-3 py-2 text-xs text-fg">
+          <span className="truncate">
+            {handoffState.status === 'pending_external_confirm'
+              ? (zh ? '请在系统浏览器中确认账号以完成登录交接…' : 'Confirm your account in the system browser to complete sign-in…')
+              : handoffState.status === 'verifying'
+                ? (zh ? '正在右侧标签建立并验证登录会话…' : 'Establishing and verifying session in right-hand tab…')
+                : handoffState.status === 'completed'
+                  ? (zh ? `已在右侧确认登录${handoffState.verifiedAccount ? `（${handoffState.verifiedAccount}）` : ''}` : `Signed in on right-hand tab${handoffState.verifiedAccount ? ` (${handoffState.verifiedAccount})` : ''}`)
+                  : handoffState.status === 'conflict'
+                    ? (handoffState.error || (zh ? `检测到账号冲突，是否切换到 ${handoffState.accountHint ?? '新账号'}？` : `Account conflict detected. Switch to ${handoffState.accountHint ?? 'new account'}?`))
+                    : (handoffState.error || (zh ? '登录交接未完成，已保留当前页面。' : 'Login handoff did not complete; current page was preserved.'))}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {handoffState.status === 'conflict' ? (
+              <>
+                <button type="button" disabled={busyAction} onClick={() => void handleConfirmHandoffSwitch(true)} className="inline-flex h-7 items-center rounded-md bg-accent px-2 text-xs font-medium text-white">
+                  {zh ? '确认切换' : 'Switch account'}
+                </button>
+                <button type="button" disabled={busyAction} onClick={() => void handleConfirmHandoffSwitch(false)} className="inline-flex h-7 items-center rounded-md border border-edge bg-surface-base px-2 text-xs text-fg">
+                  {zh ? '保留原账号' : 'Keep current'}
+                </button>
+              </>
+            ) : handoffState.status === 'pending_external_confirm' ? (
+              <button type="button" disabled={busyAction} onClick={() => { if (state) void api?.cancelHandoff?.({ tabId: state.id }); }} className="inline-flex h-7 items-center rounded-md border border-edge bg-surface-base px-2 text-xs text-fg-muted">
+                {zh ? '取消' : 'Cancel'}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {error ? <p role="alert" className="border-b border-edge px-3 py-2 text-sm text-fg-muted">{error}</p> : null}
+      {state?.notice ? <p role="status" className="border-b border-edge px-3 py-2 text-xs text-fg-muted">{state.notice}</p> : null}
+      {chooseSearch ? <div role="dialog" aria-label={zh ? '选择搜索引擎' : 'Choose a search engine'} className="border-b border-edge p-4 text-sm"><p>{zh ? '选择搜索引擎后才会提交这次搜索。' : 'Choose where to send this search.'}</p><div className="mt-3 flex gap-3">{(['duckduckgo', 'google', 'bing'] as const).map((value) => <button key={value} type="button" className="rounded-lg border border-edge px-3 py-2 hover:bg-surface-hover" onClick={() => { setEngine(value); void navigate(value); }}>{value === 'duckduckgo' ? 'DuckDuckGo' : value === 'google' ? 'Google' : 'Bing'}</button>)}<button type="button" onClick={() => setChooseSearch(false)}>{zh ? '取消' : 'Cancel'}</button></div></div> : null}
+      <div ref={content} className="relative min-h-0 flex-1 overflow-hidden bg-surface-base" data-browser-surface>
+        {!state && error ? <div className="p-8 text-sm text-fg-muted">{zh ? '无法创建浏览器标签。关闭其他网页后重试。' : 'Browser tab could not be created. Close another page and try again.'}</div> : !state ? <div className="space-y-4 p-6"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-40 w-full" /></div> : state.error ? <div role="alert" className="p-8"><p className="text-sm text-fg-muted">{state.error}</p><button type="button" className="mt-4 text-accent" onClick={() => command('reload')}>{zh ? '重试' : 'Retry'}</button></div> : !state.url ? <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-fg-muted"><Globe className="size-9" /><h2 className="text-lg text-fg">{zh ? '浏览网页' : 'Browse the web'}</h2><p className="text-sm">{zh ? '输入网址开始。网页内容不会自动发送到聊天。' : 'Enter an address to begin. Pages are not automatically shared with chat.'}</p></div> : null}
+      </div>
     </div>
-  </div>;
+  );
 }
 
 export function useBrowserEvents() {
-  useEffect(() => window.electronAPI?.browser?.onEvent(event => {
+  useEffect(() => window.electronAPI?.browser?.onEvent((event) => {
     if (event.kind === 'state') {
       useEmbeddedBrowserStore.getState().update(event.state);
       useRightWorkspaceStore.getState().updateBrowserTitle(event.state.workspaceTabId, event.state.title);
@@ -92,7 +403,7 @@ export function useBrowserEvents() {
       window.dispatchEvent(new CustomEvent('browser-focus-address', { detail: event.workspaceTabId }));
     } else {
       const store = useRightWorkspaceStore.getState();
-      const count = Object.values(store.panes).flatMap(p => p.tabs).filter(t => t.kind === 'browser').length;
+      const count = Object.values(store.panes).flatMap((p) => p.tabs).filter((t) => t.kind === 'browser').length;
       if (count < 24) store.openBrowser(event.url, event.scope, event.sourceTabId);
     }
   }), []);

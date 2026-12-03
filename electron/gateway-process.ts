@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -5,6 +6,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { EMBEDDED_BROWSER_LAUNCH_ENV } from '@xopcai/browser-control-contract/embedded';
 
 import { app } from 'electron';
 
@@ -35,16 +37,23 @@ type GatewaySupervision = {
   failedProbes: number;
 };
 let embeddedGatewayRuntime: EmbeddedGatewayRuntime | null = null;
+let embeddedGatewayLaunchSecret: string | undefined;
 let gatewaySupervision: GatewaySupervision | undefined;
 let gatewayRestartInProgress = false;
 let gatewayStopEpoch = 0;
 let gatewayStopPromise: Promise<void> | undefined;
 const gatewayConnections = new LocalGatewayConnectionRegistry();
 
+export function getEmbeddedGatewayLaunchSecret(): string | undefined {
+  if (!embeddedGatewayRuntime || !gatewayChild) return undefined;
+  return embeddedGatewayLaunchSecret;
+}
+
 export function registerGatewayConnection(connection: GatewayConnectionCredentials): void {
   gatewayConnections.register(connection);
   cancelGatewaySupervision();
   embeddedGatewayRuntime = null;
+  embeddedGatewayLaunchSecret = undefined;
 }
 
 export function registerEmbeddedGatewayRuntime(runtime: EmbeddedGatewayRuntime, child = gatewayChild): void {
@@ -142,6 +151,7 @@ async function recoverGateway(supervision: GatewaySupervision, code: number | nu
     supervision.readyAt = performance.now();
     supervision.failedProbes = 0;
     console.info('[gateway] Embedded process recovered');
+    runtime.onRecovered?.();
     scheduleGatewayHealthCheck(supervision);
   } catch (error) {
     if (recoverySignal.aborted) return;
@@ -304,6 +314,8 @@ export interface GatewayProcessOptions {
   proxyUrl?: string;
   /** Called when a running embedded Gateway cannot be recovered. */
   onUnexpectedExit?: (code: number | null, signal: string | null) => void;
+  /** Called after an embedded Gateway crash-recovery respawn succeeds (launch secret rotated). */
+  onRecovered?: () => void;
 }
 
 let cachedHydratedUnixPath: string | undefined;
@@ -381,6 +393,8 @@ export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
   const writeDiagnostic = createProcessDiagnosticWriter(join(logDir, 'gateway-supervisor.log'));
   let stderrTail = '';
   let expectedExit = false;
+  const launchSecret = randomBytes(32).toString('base64url');
+  embeddedGatewayLaunchSecret = launchSecret;
   const child = spawn(
     process.execPath,
     [
@@ -406,6 +420,7 @@ export function spawnGatewayProcess(opts: GatewayProcessOptions): ChildProcess {
           : {}),
         ELECTRON_RUN_AS_NODE: '1',
         XOPC_SERVICE_MARKER: 'electron',
+        [EMBEDDED_BROWSER_LAUNCH_ENV]: launchSecret,
         XOPC_STATE_DIR: dirname(opts.configPath),
         XOPC_CONFIG_PATH: opts.configPath,
         XOPC_GATEWAY_DIAGNOSTIC_PATH: join(logDir, 'gateway-process.log'),
@@ -605,6 +620,7 @@ export async function restartEmbeddedGatewayFromSavedConfig(params: {
       bind,
       proxyUrl: runtime.proxyUrl,
       onUnexpectedExit: runtime.onUnexpectedExit,
+      onRecovered: runtime.onRecovered,
     };
     const child = spawnGatewayProcess(opts);
     try {
@@ -681,6 +697,7 @@ function signalOwnedGatewayProcess(): void {
 
   const child = gatewayChild;
   gatewayChild = null;
+  embeddedGatewayLaunchSecret = undefined;
 
   try {
     if (process.platform === 'win32') {

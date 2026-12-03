@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 import { resolveSkillsDir } from '../../config/paths.js';
+import { resolveAgentBundledSkillsDir } from '../agent-scope.js';
 import { resolvePluginCapabilityAccess } from '../../extensions/agent-plugins/capability-access.js';
 import { AgentPluginStore } from '../../extensions/agent-plugins/store.js';
 import { resolveWorkspaceSkillsDir } from './workspace-skills-dir.js';
@@ -19,6 +20,7 @@ const PRIORITY = {
   agentsGlobal: 300,
   xopcGlobalCustom: 390,
   xopcGlobal: 400,
+  agentBundled: 420,
   agentsWorkspace: 450,
   xopcWorkspace: 500,
 } as const;
@@ -165,6 +167,20 @@ export function resolveSkillSources(
     managed: true,
     writable: true,
   }));
+
+  if (options.agentId?.trim()) {
+    const agentSkillsRoot = resolveAgentBundledSkillsDir(options.agentId.trim());
+    if (existsSync(agentSkillsRoot)) {
+      sources.push(descriptor({
+        id: 'agent-bundled',
+        rootDir: agentSkillsRoot,
+        priority: PRIORITY.agentBundled,
+        scope: 'workspace',
+        managed: true,
+        writable: false,
+      }));
+    }
+  }
 
   if (options.workspaceDir) {
     const canonicalWorkspace = canonicalRoot(options.workspaceDir);

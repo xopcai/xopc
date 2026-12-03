@@ -17,7 +17,7 @@ import {
   initAutoUpdater,
   stopAutoUpdater,
 } from './auto-updater.js';
-import { registerBrowserIpc } from './browser/browser-host.js';
+import { EmbeddedBrowserService, registerBrowserIpc } from './browser/browser-host.js';
 import { xopcDeepLinkTarget } from './deep-link.js';
 import { registerDesktopPetIpc } from './desktop-pet/ipc.js';
 import {
@@ -419,11 +419,16 @@ async function loadMainWindowUrl(win: BrowserWindow, href: string): Promise<void
   await win.loadURL(href);
 }
 
+let embeddedBrowserService: EmbeddedBrowserService | undefined;
+
 const gatewayCoordinator = createDesktopGatewayCoordinator({
   getMainWindow: () => mainWindow,
   getPetWindow: () => getDesktopPetWindow(),
   assertMainRenderer,
   loadMainWindowUrl,
+  get embeddedBrowser() {
+    return embeddedBrowserService;
+  },
 });
 
 const startupRecovery = createStartupRecoveryController({
@@ -734,6 +739,10 @@ app.whenReady().then(async () => {
   await initElectronShellPreferences();
   nativeTheme.themeSource = getElectronShellThemePreference();
   nativeTheme.on('updated', syncMainWindowNativeTheme);
+  embeddedBrowserService = new EmbeddedBrowserService({
+    userDataDir: app.getPath('userData'),
+    resolveVerifiedGatewayId: () => gatewayCoordinator.getVerifiedGatewayId(),
+  });
   await gatewayCoordinator.initializeDesktopGateway();
   gatewayCoordinator.ensureEndpointHost();
 
@@ -749,7 +758,7 @@ app.whenReady().then(async () => {
   registerFileIpc(ipcMain, { allowedRoots: fileIpcRoots });
   registerSearchIpc(ipcMain, { allowedRoots: fileIpcRoots });
   registerAgentIpc(ipcMain);
-  registerBrowserIpc(ipcMain, () => mainWindow);
+  registerBrowserIpc(ipcMain, () => mainWindow, embeddedBrowserService);
   registerTerminalIpc(ipcMain);
   registerUnderstandingSourcesIpc(ipcMain);
   registerSystemSettingsIpc(ipcMain, {
