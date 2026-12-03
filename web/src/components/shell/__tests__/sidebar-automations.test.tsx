@@ -26,7 +26,7 @@ vi.mock('@/features/fs/working-directory-picker-modal', () => ({ WorkingDirector
 vi.mock('@/features/sessions/session-filter-projects', () => ({ allProjectOptions: vi.fn(async () => []) }));
 vi.mock('@/features/sessions/session-api', () => ({
   fetchSidebarChatList: vi.fn(), listSessions: vi.fn(), deleteSession: vi.fn(), pinSession: vi.fn(),
-  renameSession: vi.fn(), saveSidebarLayout: vi.fn(), unpinSession: vi.fn(),
+  patchSessionProject: vi.fn(), renameSession: vi.fn(), saveSidebarLayout: vi.fn(), unpinSession: vi.fn(),
 }));
 
 let root: ReturnType<typeof createRoot>;

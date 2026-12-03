@@ -13,7 +13,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
@@ -25,8 +25,13 @@ import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 
 import {
+  canMoveSessionToProject,
+  interpolate,
+  type MoveSessionToProjectHandler,
   PROJECT_PREVIEW_LIMIT,
   type ProjectSidebarGroup,
+  readSidebarDragPayload,
+  SidebarDragContext,
   sidebarSectionButtonClass,
   SidebarSortableItem,
   type SidebarSortSpec,
@@ -193,6 +198,7 @@ export function SidebarProjectSection({
   onRequestProjectRemove,
   onNavigate,
   onRequestRename,
+  onRequestMoveToProject,
   onRequestDelete,
   sb,
   sess,
@@ -201,6 +207,7 @@ export function SidebarProjectSection({
   excludedConversationIds,
   projectSort,
   onReorder,
+  onMoveSessionToProject,
 }: {
   group: ProjectSidebarGroup;
   isExpanded: boolean;
@@ -215,6 +222,7 @@ export function SidebarProjectSection({
   onRequestProjectRemove: (project: Project) => void;
   onNavigate?: () => void;
   onRequestRename: (session: SessionMetadata) => void;
+  onRequestMoveToProject?: (session: SessionMetadata) => void;
   onRequestDelete: (key: string) => void;
   sb: ReturnType<typeof messages>['sidebar'];
   sess: ReturnType<typeof messages>['sessions'];
@@ -224,7 +232,10 @@ export function SidebarProjectSection({
   excludedConversationIds?: ReadonlySet<string>;
   projectSort?: SidebarSortSpec;
   onReorder: (containerId: string, itemIds: string[]) => void;
+  onMoveSessionToProject?: MoveSessionToProjectHandler;
 }) {
+  const { activeDrag, setActiveDrag } = useContext(SidebarDragContext);
+  const [isProjectDropTarget, setIsProjectDropTarget] = useState(false);
   const unpinnedSessions = excludedConversationIds
     ? group.sessions.filter((session) => !excludedConversationIds.has(session.key))
     : group.sessions;
@@ -233,21 +244,54 @@ export function SidebarProjectSection({
   const canToggleSessionLimit = group.sessionHasMore || hasLoadedMore;
   const showLess = isExpanded && !group.sessionHasMore && hasLoadedMore;
   const hasActiveSession = unpinnedSessions.some((session) => session.key === activeConversationId);
+  const acceptsSessionDrop = Boolean(activeDrag?.canMoveToProject && onMoveSessionToProject);
+  const showProjectDropTarget = isProjectDropTarget && acceptsSessionDrop;
 
   return (
     <SidebarSortableItem spec={projectSort}>
-      <section className="flex flex-col gap-0.5" aria-label={group.project.name}>
+      <section
+        className={cn(
+          'flex flex-col gap-0.5 rounded-lg transition-colors duration-150',
+          showProjectDropTarget && 'bg-accent-soft/50 ring-2 ring-accent/70 ring-inset',
+        )}
+        aria-label={group.project.name}
+        data-project-drop-target={showProjectDropTarget ? 'true' : undefined}
+        onDragOver={(event) => {
+          if (!acceptsSessionDrop) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = 'move';
+          setIsProjectDropTarget(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setIsProjectDropTarget(false);
+          }
+        }}
+        onDrop={(event) => {
+          setIsProjectDropTarget(false);
+          if (!onMoveSessionToProject) return;
+          const source = readSidebarDragPayload(event.dataTransfer, activeDrag);
+          if (!source?.canMoveToProject) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setActiveDrag(null);
+          onMoveSessionToProject(source.itemId, group.project.id, undefined, source.sessionPinned);
+        }}
+      >
         <div
           className={cn(
             'group flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[0.9375rem] font-medium leading-[1.375rem]',
-            hasActiveSession ? 'text-fg' : 'text-fg-muted',
+            hasActiveSession || showProjectDropTarget ? 'text-fg' : 'text-fg-muted',
           )}
         >
           <button
             type="button"
             className="flex h-8 min-w-0 flex-1 items-center gap-1 text-left hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base"
             onClick={() => onToggleCollapsed(group.project.id)}
-            title={group.project.name}
+            title={showProjectDropTarget
+              ? interpolate(sb.taskMoveToProjectDropHint, { project: group.project.name })
+              : group.project.name}
             aria-expanded={!isCollapsed}
           >
             {isCollapsed ? (
@@ -290,6 +334,7 @@ export function SidebarProjectSection({
                 isActive={activeConversationId === session.key}
                 onNavigate={onNavigate}
                 onRequestRename={onRequestRename}
+                onRequestMoveToProject={onRequestMoveToProject}
                 onRequestDelete={onRequestDelete}
                 sb={sb}
                 sess={sess}
@@ -300,6 +345,7 @@ export function SidebarProjectSection({
                   itemId: session.key,
                   itemIds: unpinnedSessions.map((item) => item.key),
                   onReorder,
+                  onMoveSessionToProject,
                 }}
               />
             ))}
@@ -345,6 +391,7 @@ export function SidebarInboxSection({
   activeConversationId,
   onNavigate,
   onRequestRename,
+  onRequestMoveToProject,
   onRequestDelete,
   sb,
   sess,
@@ -364,6 +411,7 @@ export function SidebarInboxSection({
   activeConversationId?: string;
   onNavigate?: () => void;
   onRequestRename: (session: SessionMetadata) => void;
+  onRequestMoveToProject?: (session: SessionMetadata) => void;
   onRequestDelete: (key: string) => void;
   sb: ReturnType<typeof messages>['sidebar'];
   sess: ReturnType<typeof messages>['sessions'];
@@ -423,6 +471,7 @@ export function SidebarInboxSection({
             isActive={activeConversationId === session.key}
             onNavigate={onNavigate}
             onRequestRename={onRequestRename}
+            onRequestMoveToProject={onRequestMoveToProject}
             onRequestDelete={onRequestDelete}
             sb={sb}
             sess={sess}
@@ -434,6 +483,8 @@ export function SidebarInboxSection({
                   itemId: session.key,
                   itemIds: unpinnedSessions.map((item) => item.key),
                   onReorder,
+                  canMoveToProject: canMoveSessionToProject(session),
+                  sessionPinned: false,
                 }
               : undefined}
           />
@@ -465,6 +516,7 @@ export function SidebarPinnedSection({
   activeConversationId,
   onNavigate,
   onRequestRename,
+  onRequestMoveToProject,
   onRequestDelete,
   sb,
   sess,
@@ -477,6 +529,7 @@ export function SidebarPinnedSection({
   activeConversationId?: string;
   onNavigate?: () => void;
   onRequestRename: (session: SessionMetadata) => void;
+  onRequestMoveToProject?: (session: SessionMetadata) => void;
   onRequestDelete: (key: string) => void;
   sb: ReturnType<typeof messages>['sidebar'];
   sess: ReturnType<typeof messages>['sessions'];
@@ -501,6 +554,7 @@ export function SidebarPinnedSection({
             isActive={activeConversationId === session.key}
             onNavigate={onNavigate}
             onRequestRename={onRequestRename}
+            onRequestMoveToProject={onRequestMoveToProject}
             onRequestDelete={onRequestDelete}
             sb={sb}
             sess={sess}
@@ -511,6 +565,8 @@ export function SidebarPinnedSection({
               itemId: session.key,
               itemIds: sessions.map((item) => item.key),
               onReorder,
+              canMoveToProject: canMoveSessionToProject(session),
+              sessionPinned: true,
             }}
           />
         ))}

@@ -7,6 +7,7 @@ import {
 import {
   ChevronDown,
   ClipboardCopy,
+  FolderInput,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -41,6 +42,7 @@ import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import {
+  canMoveSessionToProject,
   chatConversationIdFromPath,
   rowShellClass,
   sessionTitle,
@@ -92,6 +94,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   isActive,
   onNavigate,
   onRequestRename,
+  onRequestMoveToProject,
   onRequestDelete,
   sb,
   sess,
@@ -105,6 +108,7 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
   contextLabel?: string;
   onNavigate?: () => void;
   onRequestRename: (session: SessionMetadata) => void;
+  onRequestMoveToProject?: (session: SessionMetadata) => void;
   onRequestDelete: (key: string) => void;
   sb: ReturnType<typeof messages>['sidebar'];
   sess: ReturnType<typeof messages>['sessions'];
@@ -196,8 +200,13 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
     showComposerNotification('warning', clipboard.copyFailed, undefined, { duration: 4000 });
   };
 
+  const canMoveToProject = Boolean(onRequestMoveToProject && canMoveSessionToProject(session));
+  const effectiveSort = sort && sort.canMoveToProject && agentRunActive
+    ? { ...sort, canMoveToProject: false }
+    : sort;
+
   return (
-    <SidebarSortableItem spec={sort}>
+    <SidebarSortableItem spec={effectiveSort}>
       <div>
         <div
           data-actions-visible={menuOpen || pinBusy ? 'true' : undefined}
@@ -356,6 +365,20 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
                     <Pencil className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
                     {sb.taskRename}
                   </button>
+                  {canMoveToProject ? (
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:text-fg-subtle disabled:hover:bg-transparent"
+                      disabled={agentRunActive}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRequestMoveToProject?.(session);
+                      }}
+                    >
+                      <FolderInput className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                      {sb.taskMoveToProject}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm font-medium leading-snug text-fg transition-colors hover:bg-surface-hover"

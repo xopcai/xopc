@@ -8,6 +8,7 @@ import { SidebarCreateSectionHeader, sidebarSectionLabelClass } from '@/componen
 import { Button } from '@/components/ui/button';
 import { SlidingSegmented } from '@/components/ui/sliding-segmented';
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import { showComposerNotification } from '@/features/chat/composer/composer-notifications';
 import { newChatHrefForProject } from '@/features/chat/session/composer-handoff-params';
 import { navigateToNewChat } from '@/features/chat/session/new-chat-navigation';
 import { useDirectoryPicker } from '@/features/fs/use-directory-picker';
@@ -20,7 +21,8 @@ import {
   unpinProject,
   type Project,
 } from '@/features/projects/api';
-import { deleteSession } from '@/features/sessions/session-api';
+import { deleteSession, patchSessionProject, saveSidebarLayout } from '@/features/sessions/session-api';
+import { allProjectOptions } from '@/features/sessions/session-filter-projects';
 import type { SessionMetadata } from '@/features/sessions/session.types';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -35,6 +37,9 @@ import {
 import { SidebarTaskListDialogs } from './sidebar-task-list/sidebar-task-list-dialogs';
 import {
   chatConversationIdFromPath,
+  interpolate,
+  moveSidebarItem,
+  type MoveSessionPlacement,
   readSessionView,
   readSessionViewOrder,
   SESSION_VIEW_ORDER_STORAGE_KEY,
@@ -43,6 +48,8 @@ import {
   sessionTitle,
   SIDEBAR_LOAD_MORE_THRESHOLD_PX,
   SidebarAgentsContext,
+  SidebarDragContext,
+  type SidebarDragPayload,
   SidebarSessionSkeletonRow,
   SidebarTaskListSkeleton,
   TaskGroupsContext,
@@ -100,6 +107,11 @@ function SidebarTaskListContent({
   const activeConversationId = chatConversationIdFromPath(pathname);
 
   const [renameTarget, setRenameTarget] = useState<{ key: string; name: string } | null>(null);
+  const [moveTarget, setMoveTarget] = useState<{ key: string; name: string; pinned: boolean } | null>(null);
+  const [selectedMoveProjectId, setSelectedMoveProjectId] = useState<string | null>(null);
+  const [movingSession, setMovingSession] = useState(false);
+  const [moveSessionError, setMoveSessionError] = useState<string | null>(null);
+  const [activeDrag, setActiveDrag] = useState<SidebarDragPayload | null>(null);
   const [deleteKey, setDeleteKey] = useState<string | null>(null);
   const [renameProjectId, setRenameProjectId] = useState<string | null>(null);
   const [renameProjectDraft, setRenameProjectDraft] = useState('');
@@ -118,6 +130,8 @@ function SidebarTaskListContent({
   const [collapsedProjectIds, setCollapsedProjectIds] = useState<Set<string>>(() => new Set());
   const scrollRegionRef = useRef<HTMLDivElement>(null);
   const previousScrollTop = useRef(0);
+  const movingSessionKeysRef = useRef(new Set<string>());
+  const sidebarDragCtx = useMemo(() => ({ activeDrag, setActiveDrag }), [activeDrag]);
 
   const workspacePicker = useDirectoryPicker({
     initialPath: createProjectWorkspace,
@@ -189,6 +203,136 @@ function SidebarTaskListContent({
   const openRename = useCallback((session: SessionMetadata) => {
     setRenameTarget({ key: session.key, name: sessionTitle(session, m.chat.newSession) });
   }, [m.chat.newSession]);
+
+  const { data: fetchedMoveProjects, isValidating: loadingMoveProjects } = useSWR(
+    token && moveTarget ? (['sidebar-move-project-options', gateway, token] as const) : null,
+    allProjectOptions,
+    { revalidateOnFocus: false },
+  );
+
+  const moveProjects = useMemo(() => {
+    const byId = new Map<string, Project>();
+    for (const group of projectGroups) {
+      if (group.project.status !== 'archived') byId.set(group.project.id, group.project);
+    }
+    for (const project of fetchedMoveProjects ?? []) {
+      if (project.status !== 'archived') byId.set(project.id, project);
+    }
+    return [...byId.values()];
+  }, [fetchedMoveProjects, projectGroups]);
+
+  const openMoveToProject = useCallback((session: SessionMetadata) => {
+    setMoveSessionError(null);
+    setSelectedMoveProjectId(null);
+    setMoveTarget({
+      key: session.key,
+      name: sessionTitle(session, m.chat.newSession),
+      pinned: session.status === 'pinned',
+    });
+  }, [m.chat.newSession]);
+
+  const performMoveSessionToProject = useCallback(async (
+    sessionKey: string,
+    projectId: string,
+    options?: {
+      placement?: MoveSessionPlacement;
+      sourcePinned?: boolean;
+      showErrorToast?: boolean;
+    },
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (movingSessionKeysRef.current.has(sessionKey)) {
+      return { ok: false, error: sb.taskMoveToProjectFailed };
+    }
+    movingSessionKeysRef.current.add(sessionKey);
+    try {
+      await patchSessionProject(sessionKey, projectId);
+      if (options?.placement && !options.sourcePinned) {
+        const containerId = `project:${projectId}`;
+        const group = projectGroups.find((entry) => entry.project.id === projectId);
+        const existingIds = (group?.sessions ?? [])
+          .filter((session) => !pinnedConversationIds.has(session.key) && session.key !== sessionKey)
+          .map((session) => session.key);
+        const orderedIds = moveSidebarItem(
+          [...existingIds, sessionKey],
+          sessionKey,
+          options.placement.targetSessionKey,
+          options.placement.after,
+        );
+        const expectedRevision = data?.[0]?.layouts[containerId]?.revision ?? 0;
+        await saveSidebarLayout({ containerId, itemIds: orderedIds, expectedRevision }).catch(() => undefined);
+      }
+      if (!options?.sourcePinned) {
+        setCollapsedProjectIds((current) => {
+          if (!current.has(projectId)) return current;
+          const next = new Set(current);
+          next.delete(projectId);
+          return next;
+        });
+      }
+      refreshSidebar();
+      const projectName = projectNames.get(projectId)
+        ?? moveProjects.find((project) => project.id === projectId)?.name
+        ?? projectId;
+      showComposerNotification(
+        'success',
+        interpolate(sb.taskMoveToProjectSuccess, { project: projectName }),
+        undefined,
+        { duration: 2500 },
+      );
+      return { ok: true };
+    } catch (cause) {
+      const errorMessage = cause instanceof Error && cause.message.trim()
+        ? cause.message
+        : sb.taskMoveToProjectFailed;
+      if (options?.showErrorToast !== false) {
+        showComposerNotification('warning', errorMessage, undefined, { duration: 4000 });
+      }
+      return { ok: false, error: errorMessage };
+    } finally {
+      movingSessionKeysRef.current.delete(sessionKey);
+    }
+  }, [
+    data,
+    moveProjects,
+    pinnedConversationIds,
+    projectGroups,
+    projectNames,
+    refreshSidebar,
+    sb.taskMoveToProjectFailed,
+    sb.taskMoveToProjectSuccess,
+  ]);
+
+  const handleDropMoveSessionToProject = useCallback((
+    sessionKey: string,
+    projectId: string,
+    placement?: MoveSessionPlacement,
+    sourcePinned?: boolean,
+  ) => {
+    void performMoveSessionToProject(sessionKey, projectId, {
+      placement,
+      sourcePinned,
+      showErrorToast: true,
+    });
+  }, [performMoveSessionToProject]);
+
+  const confirmMoveSessionFromDialog = useCallback(async (explicitProjectId?: string) => {
+    if (!moveTarget || movingSession) return;
+    const targetProjectId = explicitProjectId ?? selectedMoveProjectId;
+    if (!targetProjectId) return;
+    setMovingSession(true);
+    setMoveSessionError(null);
+    const result = await performMoveSessionToProject(moveTarget.key, targetProjectId, {
+      sourcePinned: moveTarget.pinned,
+      showErrorToast: false,
+    });
+    setMovingSession(false);
+    if (result.ok) {
+      setMoveTarget(null);
+      setSelectedMoveProjectId(null);
+    } else {
+      setMoveSessionError(result.error);
+    }
+  }, [moveTarget, movingSession, performMoveSessionToProject, selectedMoveProjectId]);
 
   const runDelete = async (key: string) => {
     try {
@@ -341,6 +485,7 @@ function SidebarTaskListContent({
   const sessionRowProps = {
     onNavigate,
     onRequestRename: openRename,
+    onRequestMoveToProject: openMoveToProject,
     onRequestDelete: setDeleteKey,
     sb,
     sess,
@@ -441,7 +586,8 @@ function SidebarTaskListContent({
   return (
     <TaskGroupsContext value={taskGroups}>
       <SidebarAgentsContext value={sidebarAgentsCtx}>
-        <div className="flex min-h-0 flex-1 flex-col">
+        <SidebarDragContext value={sidebarDragCtx}>
+          <div className="flex min-h-0 flex-1 flex-col">
           <div
             ref={scrollRegionRef}
             className="app-sidebar-nav-scroll min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-2"
@@ -537,6 +683,7 @@ function SidebarTaskListContent({
                             onRequestProjectRemove={(project) => setRemoveProjectId(project.id)}
                             onNavigate={onNavigate}
                             onRequestRename={openRename}
+                            onRequestMoveToProject={openMoveToProject}
                             onRequestDelete={setDeleteKey}
                             sb={sb}
                             sess={sess}
@@ -550,6 +697,7 @@ function SidebarTaskListContent({
                               onReorder: reorderSidebar,
                             }}
                             onReorder={reorderSidebar}
+                            onMoveSessionToProject={handleDropMoveSessionToProject}
                           />
                         ))}
                       </div>
@@ -568,6 +716,7 @@ function SidebarTaskListContent({
                       activeConversationId={activeConversationId}
                       onNavigate={onNavigate}
                       onRequestRename={openRename}
+                      onRequestMoveToProject={openMoveToProject}
                       onRequestDelete={setDeleteKey}
                       sb={sb}
                       sess={sess}
@@ -651,6 +800,22 @@ function SidebarTaskListContent({
             workspacePicker={workspacePicker}
             renameTarget={renameTarget}
             onCloseRenameTarget={() => setRenameTarget(null)}
+            moveTarget={moveTarget}
+            moveProjects={moveProjects}
+            moveProjectsLoading={loadingMoveProjects}
+            selectedMoveProjectId={selectedMoveProjectId}
+            movingSession={movingSession}
+            moveSessionError={moveSessionError}
+            onSelectMoveProjectId={(projectId) => {
+              setSelectedMoveProjectId(projectId);
+              setMoveSessionError(null);
+            }}
+            onCloseMoveTarget={() => {
+              setMoveTarget(null);
+              setSelectedMoveProjectId(null);
+              setMoveSessionError(null);
+            }}
+            onConfirmMoveSession={(projectId) => void confirmMoveSessionFromDialog(projectId)}
             deleteKey={deleteKey}
             onCloseDeleteKey={() => setDeleteKey(null)}
             onConfirmDeleteKey={(key) => void runDelete(key)}
@@ -668,6 +833,7 @@ function SidebarTaskListContent({
             m={m}
           />
         </div>
+        </SidebarDragContext>
       </SidebarAgentsContext>
     </TaskGroupsContext>
   );

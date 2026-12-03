@@ -1,6 +1,6 @@
 import type { SidebarTaskGroup } from '@xopcai/gateway-contract';
-import { resolveSessionIdentity } from '@xopcai/gateway-contract';
-import { createContext, useState, type ReactNode } from 'react';
+import { isAutomationConfigurationSession, resolveSessionIdentity } from '@xopcai/gateway-contract';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 
 import { sidebarSectionLabelClass } from '@/components/shell/sidebar-create-section-header';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -22,6 +22,54 @@ export const SidebarAgentsContext = createContext<{
 
 export function isSidebarConversation(session: SessionMetadata): boolean {
   return resolveSessionIdentity(session).source !== 'automation';
+}
+
+export function canMoveSessionToProject(session: SessionMetadata): boolean {
+  if (session.projectId) return false;
+  if (session.status === 'archived') return false;
+  if (isAutomationConfigurationSession(session)) return false;
+  const identity = resolveSessionIdentity(session);
+  if (identity.source === 'system' || identity.source === 'automation') return false;
+  if (identity.purpose !== 'chat') return false;
+  return true;
+}
+
+export type SidebarDragPayload = {
+  containerId: string;
+  itemId: string;
+  canMoveToProject?: boolean;
+  sessionPinned?: boolean;
+};
+
+export const SidebarDragContext = createContext<{
+  activeDrag: SidebarDragPayload | null;
+  setActiveDrag: (payload: SidebarDragPayload | null) => void;
+}>({
+  activeDrag: null,
+  setActiveDrag: () => undefined,
+});
+
+export function readSidebarDragPayload(
+  dataTransfer: DataTransfer | null | undefined,
+  fallback: SidebarDragPayload | null,
+): SidebarDragPayload | null {
+  try {
+    const raw = dataTransfer?.getData(SIDEBAR_DRAG_MIME);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SidebarDragPayload>;
+      if (typeof parsed.containerId === 'string' && typeof parsed.itemId === 'string') {
+        return {
+          containerId: parsed.containerId,
+          itemId: parsed.itemId,
+          canMoveToProject: parsed.canMoveToProject === true,
+          sessionPinned: parsed.sessionPinned === true,
+        };
+      }
+    }
+  } catch {
+    // Ignore malformed or external drag payloads.
+  }
+  return fallback;
 }
 
 export const PAGE_SIZE = 20;
@@ -62,11 +110,26 @@ export function readSessionView(): SessionView {
 
 export type RecentPeriod = 'today' | 'yesterday' | 'older';
 
+export type MoveSessionPlacement = {
+  targetSessionKey: string;
+  after: boolean;
+};
+
+export type MoveSessionToProjectHandler = (
+  sessionKey: string,
+  projectId: string,
+  placement?: MoveSessionPlacement,
+  sourcePinned?: boolean,
+) => void;
+
 export type SidebarSortSpec = {
   containerId: string;
   itemId: string;
   itemIds: string[];
   onReorder: (containerId: string, itemIds: string[]) => void;
+  canMoveToProject?: boolean;
+  sessionPinned?: boolean;
+  onMoveSessionToProject?: MoveSessionToProjectHandler;
 };
 
 export function moveSidebarItem(itemIds: string[], itemId: string, targetId: string, after: boolean): string[] {
@@ -92,9 +155,22 @@ export function orderSidebarItems<T>(items: T[], order: string[] | undefined, id
 }
 
 export function SidebarSortableItem({ spec, children }: { spec?: SidebarSortSpec; children: ReactNode }) {
+  const { activeDrag, setActiveDrag } = useContext(SidebarDragContext);
   const [dragging, setDragging] = useState(false);
   const [dropEdge, setDropEdge] = useState<'before' | 'after' | null>(null);
   if (!spec) return children;
+
+  const isSameContainerDrag = activeDrag?.containerId === spec.containerId;
+  const isCrossContainerProjectInsert = Boolean(
+    activeDrag?.canMoveToProject
+    && !activeDrag.sessionPinned
+    && spec.containerId.startsWith('project:')
+    && spec.onMoveSessionToProject,
+  );
+  // Allow same-container reorder even when a synthetic drop event omits dragStart context,
+  // but never show project-sort bars while dragging an unbound session over a project container.
+  const acceptsEdgeDrop = isCrossContainerProjectInsert
+    || (activeDrag ? isSameContainerDrag && activeDrag.itemId !== spec.itemId : true);
 
   return (
     <div
@@ -104,16 +180,29 @@ export function SidebarSortableItem({ spec, children }: { spec?: SidebarSortSpec
         dragging && 'opacity-50',
       )}
       onDragStart={(event) => {
+        event.stopPropagation();
+        const payload: SidebarDragPayload = {
+          containerId: spec.containerId,
+          itemId: spec.itemId,
+          ...(spec.canMoveToProject ? { canMoveToProject: true } : {}),
+          ...(spec.sessionPinned ? { sessionPinned: true } : {}),
+        };
         setDragging(true);
+        setActiveDrag(payload);
         event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData(SIDEBAR_DRAG_MIME, JSON.stringify({ containerId: spec.containerId, itemId: spec.itemId }));
+        event.dataTransfer.setData(SIDEBAR_DRAG_MIME, JSON.stringify(payload));
       }}
-      onDragEnd={() => {
+      onDragEnd={(event) => {
+        event.stopPropagation();
         setDragging(false);
         setDropEdge(null);
+        setActiveDrag(null);
       }}
       onDragOver={(event) => {
+        if (!acceptsEdgeDrop) return;
         event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'move';
         const rect = event.currentTarget.getBoundingClientRect();
         setDropEdge(event.clientY >= rect.top + rect.height / 2 ? 'after' : 'before');
       }}
@@ -121,19 +210,37 @@ export function SidebarSortableItem({ spec, children }: { spec?: SidebarSortSpec
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropEdge(null);
       }}
       onDrop={(event) => {
-        event.preventDefault();
+        const source = readSidebarDragPayload(event.dataTransfer, activeDrag);
+        if (!source) return;
         const rect = event.currentTarget.getBoundingClientRect();
         const after = event.clientY >= rect.top + rect.height / 2;
         setDropEdge(null);
-        try {
-          const source = JSON.parse(event.dataTransfer.getData(SIDEBAR_DRAG_MIME)) as { containerId: string; itemId: string };
-          if (source.containerId !== spec.containerId || source.itemId === spec.itemId) return;
+        if (source.containerId === spec.containerId) {
+          event.preventDefault();
+          event.stopPropagation();
+          setActiveDrag(null);
+          if (source.itemId === spec.itemId) return;
           spec.onReorder(
             spec.containerId,
             moveSidebarItem(spec.itemIds, source.itemId, spec.itemId, after),
           );
-        } catch {
-          // Ignore drags from outside the sidebar.
+          return;
+        }
+        if (
+          source.canMoveToProject
+          && !source.sessionPinned
+          && spec.containerId.startsWith('project:')
+          && spec.onMoveSessionToProject
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          setActiveDrag(null);
+          spec.onMoveSessionToProject(
+            source.itemId,
+            spec.containerId.slice('project:'.length),
+            { targetSessionKey: spec.itemId, after },
+            source.sessionPinned,
+          );
         }
       }}
     >
