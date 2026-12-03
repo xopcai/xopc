@@ -464,7 +464,7 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
 
     this.cfg = cfg;
 
-    if (isDeepStrictEqual(prev, next) && this.channelIsRunning(cfg)) {
+    if (isDeepStrictEqual(prev, next) && (this.channelIsRunning(cfg) || this.channelIsConnecting(cfg))) {
       return;
     }
 

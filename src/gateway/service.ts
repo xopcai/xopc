@@ -1127,7 +1127,12 @@ export class GatewayService {
     await this.applyStartupReadyDelayForTesting();
     this.markGatewayReady();
     setActiveExternalMcpGatewayPort(this.getEffectiveListenPort());
-    await this.runExposureAutoStartIfConfigured();
+    // Run remote exposure auto-start concurrently so a slow/unreachable tunnel
+    // (e.g. frpc login timeout) never blocks deferred channel connects or outbound delivery.
+    void this.runExposureAutoStartIfConfigured().catch((err) => {
+      const em = err instanceof Error ? err.message : String(err);
+      log.warn({ err, errorMessage: em, phase: 'exposure_autostart' }, `Exposure auto-start failed: ${em}`);
+    });
 
     if (this.serviceConfig.deferChannelConnectUntilAfterHttp !== true) {
       return;

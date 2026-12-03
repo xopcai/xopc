@@ -103,6 +103,7 @@ export class SlackChannelPlugin implements ChannelPlugin<ResolvedSlackAccount> {
     docsPath: '/channels/slack',
     blurb: 'Full-featured Slack workspace bot, streaming, search, and collaboration channel',
     order: 60,
+    deferConnectUntilAfterListen: true,
   } as const;
 
   readonly capabilities: ChannelCapabilities = {
@@ -562,6 +563,8 @@ export class SlackChannelPlugin implements ChannelPlugin<ResolvedSlackAccount> {
       const nextAccount = resolveSlackAccount(nextCfg, id);
       if (!prevIds.has(id) || slackTransportChanged(prevAccount, nextAccount)) {
         await this.stopAccount(id);
+        await this.startAccount(id);
+      } else if (nextAccount.enabled && nextAccount.configured && !this.runtimes.has(id)) {
         await this.startAccount(id);
       }
     }
