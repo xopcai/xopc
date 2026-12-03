@@ -1,8 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { FolderOpen, Loader2 } from 'lucide-react';
+import { Check, Folder, FolderOpen, Loader2 } from 'lucide-react';
 import { lazy, Suspense, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import type { useDirectoryPicker } from '@/features/fs/use-directory-picker';
 import type { Project } from '@/features/projects/api';
 import { ProjectUnderstandingCheckbox } from '@/features/projects/project-understanding';
@@ -34,6 +35,15 @@ export function SidebarTaskListDialogs({
   workspacePicker,
   renameTarget,
   onCloseRenameTarget,
+  moveTarget,
+  moveProjects,
+  moveProjectsLoading,
+  selectedMoveProjectId,
+  movingSession,
+  moveSessionError,
+  onSelectMoveProjectId,
+  onCloseMoveTarget,
+  onConfirmMoveSession,
   deleteKey,
   onCloseDeleteKey,
   onConfirmDeleteKey,
@@ -63,6 +73,15 @@ export function SidebarTaskListDialogs({
   workspacePicker: ReturnType<typeof useDirectoryPicker>;
   renameTarget: { key: string; name: string } | null;
   onCloseRenameTarget: () => void;
+  moveTarget: { key: string; name: string; pinned: boolean } | null;
+  moveProjects: Project[];
+  moveProjectsLoading: boolean;
+  selectedMoveProjectId: string | null;
+  movingSession: boolean;
+  moveSessionError: string | null;
+  onSelectMoveProjectId: (projectId: string) => void;
+  onCloseMoveTarget: () => void;
+  onConfirmMoveSession: (projectId?: string) => void;
   deleteKey: string | null;
   onCloseDeleteKey: () => void;
   onConfirmDeleteKey: (key: string) => void;
@@ -187,6 +206,96 @@ export function SidebarTaskListDialogs({
           onClose={onCloseRenameTarget}
         />
       ) : null}
+
+      <Dialog.Root
+        open={moveTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !movingSession) onCloseMoveTarget();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="xopc-dialog-overlay fixed inset-0 z-[70] bg-scrim" />
+          <Dialog.Content className="xopc-dialog-content fixed left-1/2 top-1/2 z-[80] flex h-[min(28rem,calc(100vh-2rem))] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-surface-overlay shadow-float focus:outline-none">
+            <div className="shrink-0 border-b border-edge px-5 py-4">
+              <Dialog.Title className="text-base font-semibold text-fg">{sb.taskMoveToProjectTitle}</Dialog.Title>
+              <Dialog.Description className="mt-1 text-sm text-fg-muted">
+                {moveTarget ? interpolate(sb.taskMoveToProjectDescription, { name: moveTarget.name }) : ''}
+              </Dialog.Description>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+              {moveProjectsLoading && moveProjects.length === 0 ? (
+                <div className="space-y-2 px-2 py-1" aria-busy="true">
+                  <Skeleton className="h-10 w-full rounded-lg" />
+                  <Skeleton className="h-10 w-full rounded-lg" />
+                  <Skeleton className="h-10 w-full rounded-lg" />
+                </div>
+              ) : moveProjects.length === 0 ? (
+                <p className="px-2 py-6 text-center text-sm text-fg-muted">{sb.taskMoveToProjectEmpty}</p>
+              ) : (
+                <div className="flex flex-col gap-1" role="listbox" aria-label={sb.taskMoveToProjectTitle}>
+                  {moveProjects.map((project) => {
+                    const selected = selectedMoveProjectId === project.id;
+                    const workspace = project.effectiveWorkspaceRoot?.trim() || project.workspaceRoot?.trim() || '';
+                    return (
+                      <button
+                        key={project.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        disabled={movingSession}
+                        className={cn(
+                          'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-colors',
+                          selected
+                            ? 'bg-accent-soft text-fg ring-1 ring-accent'
+                            : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
+                          'disabled:cursor-not-allowed disabled:opacity-60',
+                        )}
+                        onClick={() => onSelectMoveProjectId(project.id)}
+                        onDoubleClick={() => {
+                          onSelectMoveProjectId(project.id);
+                          onConfirmMoveSession(project.id);
+                        }}
+                      >
+                        <Folder className="size-4 shrink-0 text-fg-subtle" strokeWidth={1.75} aria-hidden />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-fg">{project.name}</span>
+                          {workspace ? (
+                            <span className="block truncate font-mono text-xs text-fg-subtle" title={workspace}>
+                              {workspace}
+                            </span>
+                          ) : null}
+                        </span>
+                        {selected ? (
+                          <Check className="size-4 shrink-0 text-accent" strokeWidth={2} aria-hidden />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {moveSessionError ? (
+                <p className="mx-2 mt-3 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">
+                  {moveSessionError}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-edge px-5 py-4">
+              <Button type="button" variant="secondary" disabled={movingSession} onClick={onCloseMoveTarget}>
+                {sb.taskRenameCancel}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={movingSession || !selectedMoveProjectId}
+                onClick={() => onConfirmMoveSession()}
+              >
+                {movingSession ? <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden /> : null}
+                {sb.taskMoveToProject}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <Dialog.Root open={deleteKey !== null} onOpenChange={(open) => !open && onCloseDeleteKey()}>
         <Dialog.Portal>

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import useSWR from 'swr';
 
 import { readLocalSessionDraft } from '@/features/chat/session/local-session-drafts';
@@ -16,11 +17,25 @@ export function chatSessionAgentContextKey(gatewaySession: string | undefined, c
 export function useChatSessionAgentContext(conversationId?: string | null) {
   const gatewaySession = useGatewayStore(state => state.conversationId);
   const key = conversationId?.trim();
-  return useSWR(
+  const result = useSWR(
     gatewaySession && key ? chatSessionAgentContextKey(gatewaySession, key) : null,
     ([, , sessionId]) => resolveChatSessionAgentContext(sessionId),
     { revalidateOnFocus: false },
   );
+  const { mutate } = result;
+  useEffect(() => {
+    if (!key) return;
+    const onSessionUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string; projectId?: string | null; handoffUpdated?: boolean }>).detail;
+      if (detail?.key !== key) return;
+      if ('projectId' in detail || detail.handoffUpdated) {
+        void mutate();
+      }
+    };
+    window.addEventListener('session-updated', onSessionUpdated);
+    return () => window.removeEventListener('session-updated', onSessionUpdated);
+  }, [key, mutate]);
+  return result;
 }
 
 /** Local drafts do not exist in the Gateway yet, so their creation identity is authoritative. */
