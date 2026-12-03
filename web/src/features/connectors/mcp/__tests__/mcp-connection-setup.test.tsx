@@ -329,3 +329,13 @@ it('keeps a legacy service fetch failure distinct from browser-to-Gateway connec
   expect(document.body.textContent).toContain(t.setupServiceNetworkFailed);
   expect(document.body.textContent).not.toContain(t.setupGatewayNetworkFailed);
 });
+
+it.each([
+  ['unreachable', '无法获取该服务的 OAuth 认证信息'],
+  ['invalid', '服务返回的 OAuth 认证元数据格式无效或与地址不匹配'],
+  ['absent', '未检测到 OAuth 配置，认证方式尚未确定'],
+] as const)('shows distinct guidance when auth_unknown metadata is %s', async (metadata, expected) => {
+  api.probeMcpDraft.mockResolvedValueOnce({ state: 'auth_unknown', auth: { method: 'unknown', metadata, credential: 'missing' } });
+  await render(); await connect();
+  expect(document.body.textContent).toContain(expected);
+});
