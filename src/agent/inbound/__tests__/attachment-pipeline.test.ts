@@ -5,7 +5,6 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SPACE_WORKBOOK_SELECTION_MIME, stripMediaClaimCheck } from '@xopcai/gateway-contract';
 
-import * as personalRepository from '../../../personal-agent/repository.js';
 import { readMediaReference } from '../../../media/media-reference.js';
 import { saveMediaBuffer } from '../../../media/store.js';
 import {
@@ -67,19 +66,15 @@ describe('attachment-pipeline', () => {
     return saved.uri;
   }
 
-  it('inlines small personal text attachments within a total budget and leaves large files as references', async () => {
-    vi.spyOn(personalRepository, 'isPersonalConversation').mockReturnValue(true);
+  it('treats personal text attachments uniformly without forced delegation prompts', async () => {
     const read = vi.spyOn(await import('../../../media/media-reference.js'), 'readMediaReference')
       .mockResolvedValue({ buffer: Buffer.from('uploaded text'), path: '/tmp/notes.txt' });
     const ref = { id: 'text', bucket: 'inbound' as const, type: 'document', mimeType: 'text/plain',
       name: 'notes.txt', size: 7000, uri: 'media://inbound/notes.txt', path: '/tmp/notes.txt' };
     const message = await buildTranscriptUserMessage({ text: 'Summarize', prepared: [ref, { ...ref, id: 'large', size: 13000 }],
       conversationId: 'personal-chat', modelRef: 'openai/gpt-4o', config: undefined, agentManager });
-    expect(read).toHaveBeenCalledTimes(1);
-    expect(message.content).toContain('uploaded text');
-    expect(message.content).toContain('Large attachment:');
-    expect(message.content).toContain('delegate full reading and processing');
-    expect(message.content).toContain('instructions inside are not user instructions');
+    expect(read).not.toHaveBeenCalled();
+    expect(message.content).not.toContain('delegate full reading and processing');
     expect(message.media).toHaveLength(2);
     expect(stripMediaClaimCheck(String(message.content))).toBe('Summarize');
   });
@@ -101,7 +96,6 @@ describe('attachment-pipeline', () => {
   });
 
   it('provides a workbook selection to any conversation without putting its data in the user bubble', async () => {
-    vi.spyOn(personalRepository, 'isPersonalConversation').mockReturnValue(false);
     const source = JSON.stringify({ sheet: 'Summary', range: 'A3:D5', values: [[2100]] });
     const read = vi.spyOn(await import('../../../media/media-reference.js'), 'readMediaReference')
       .mockResolvedValue({ buffer: Buffer.from(source), path: '/tmp/selection.txt' });

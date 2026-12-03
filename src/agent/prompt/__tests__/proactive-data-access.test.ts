@@ -69,6 +69,9 @@ describe('Proactive data-access & connector resolution guidance', () => {
       promptRole: 'personal',
       toolNames: ['tool_search', 'browser_use'],
     });
-    expect(personal).toBe('');
+    expect(personal).toContain('## Proactive Problem Solving & Capability Judgment');
+    expect(personal).toContain('tool_search');
+    expect(personal).toContain('browser_use');
+    expect(personal).not.toContain('mcp_setup');
   });
 });

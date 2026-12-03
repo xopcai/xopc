@@ -34,14 +34,12 @@ export {
 
 // Memory tools
 export {
-  createUserContextReadTool,
   createUserContextSearchTool,
   createUserContextGetTool,
   createUserContextUpdateTool,
   type UserContextToolOptions,
 } from './user-context-tool.js';
 export {
-  createKnowledgeReadTool,
   createKnowledgeSearchTool,
   createKnowledgeGetTool,
   createKnowledgeWriteTool,
@@ -165,10 +163,5 @@ export {
   generateDiffString,
   type FuzzyMatchResult,
 } from './edit-diff.js';
-
-export { createPersonalReadTool } from './personal-read-tool.js';
-export { createPersonalNoteTool } from './personal-note-tool.js';
-export { createPersonalCalendarTool, type PersonalCalendarToolDeps } from './personal-calendar-tool.js';
-export { createPersonalScheduleTool, type PersonalScheduleToolDeps } from './personal-schedule-tool.js';
 
 export { createTaskCollaborationTool } from './task-collaboration-tool.js';

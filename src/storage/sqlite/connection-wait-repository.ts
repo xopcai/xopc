@@ -4,7 +4,6 @@ import type { ConnectionCheckpoint, ConnectionNeed, ConnectionWait } from '@xopc
 
 import { createLogger } from '../../utils/logger.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
-import { personalRequestForExecution, personalRequestForWait, updatePersonalRequest } from '../../personal-agent/request-repository.js';
 import { isXopcDatabaseOpen } from './connection.js';
 import { getConnectorAccount } from './connector-account-repository.js';
 import { getConnectorConnection } from './connector-repository.js';
@@ -115,16 +114,12 @@ export function hasPendingConnectionMessages(wait: ConnectionWait, includeContro
 }
 
 /** The input and the wait transition commit together, using the existing queue's unique key. */
-export function queueConnectionResolution(wait: ConnectionWait, resolution: 'continued' | 'skipped',
-  resolvePersonal?: (wait: ConnectionWait, resolution: 'continued' | 'skipped') => unknown): ConnectionWait {
+export function queueConnectionResolution(wait: ConnectionWait, resolution: 'continued' | 'skipped'): ConnectionWait {
   return runSqliteWriteTransaction(() => {
     const current = getConnectionWait(wait.id);
     if (!current || current.version !== wait.version || current.status !== 'open') throw new Error('WAIT_CHANGED');
     // Let accepted messages update/cancel the objective before either scheduling owner resumes it.
     if (resolution === 'continued' && hasPendingConnectionMessages(wait)) return current;
-    if (resolvePersonal?.(wait, resolution)) {
-      return updateConnectionWait({ ...wait, status: 'closed', resolution, intent: undefined }, wait.version);
-    }
     const origin = getSessionInputById(wait.conversationId, wait.originInputId);
     if (!origin) throw new Error('Original input is unavailable.');
     const id = randomUUID();
@@ -171,16 +166,6 @@ export function consumeConnectionResume(input: SessionInput): boolean {
 
 export function connectionBindings(conversationId: string): ConnectionNeed[] {
   if (!isXopcDatabaseOpen()) return [];
-  const personalRequest = personalRequestForExecution(conversationId);
-  if (personalRequest?.accountId) {
-    const account = getConnectorAccount(personalRequest.accountId);
-    return [{ key: `${personalRequest.connectorId}:${personalRequest.accountId}`,
-      target: { type: 'connector', connectorId: personalRequest.connectorId },
-      label: personalRequest.connectorId, capabilities: [], accountId: personalRequest.accountId,
-      connectionId: account?.currentConnectionId }];
-  }
-
-
   const state = getSessionInputState(conversationId);
   const input = state.activeInputId ? getSessionInputById(conversationId, state.activeInputId) : undefined;
   if (!input) return [];
@@ -274,12 +259,8 @@ export function cancelConnectionObjective(conversationId: string, expectedWaitId
   if (expectedObjectiveRevision !== undefined && wait.objectiveRevision !== expectedObjectiveRevision) return;
   runSqliteWriteTransaction(() => {
     if (wait.queuedInputId) setSessionInputStatus(wait.queuedInputId, 'cancelled');
-    const personalRequest = personalRequestForWait(wait.id);
     const runs = new TaskRunRepository();
-    const personalTaskWait = personalRequest?.taskId ? getSqliteDatabase().prepare(`SELECT task_run_id FROM task_waits
-      WHERE task_id = ? AND json_extract(condition_json, '$.connectionWaitId') = ? LIMIT 1`)
-      .get(personalRequest.taskId, wait.id) as { task_run_id: string | null } | undefined : undefined;
-    const taskRunId = wait.taskRunId ?? personalRequest?.parameters.taskRunId ?? personalTaskWait?.task_run_id;
+    const taskRunId = wait.taskRunId;
     if (taskRunId) {
       const run = runs.get(taskRunId);
       if (run && ['queued', 'running', 'waiting', 'verifying', 'cancelled'].includes(run.status)) {
@@ -291,7 +272,6 @@ export function cancelConnectionObjective(conversationId: string, expectedWaitId
       }
     }
     updateConnectionWait({ ...wait, status: 'closed', resolution: 'cancelled', intent: undefined, checking: undefined }, wait.version);
-    if (personalRequest && personalRequest.state !== 'cancelled') updatePersonalRequest(personalRequest, { state: 'cancelled' });
   });
   publishConnectionWait(conversationId);
 }

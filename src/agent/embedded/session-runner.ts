@@ -260,7 +260,7 @@ export class EmbeddedSessionRunnerPool {
       entry.lastUsedAt = Date.now();
       reused = true;
       this.stats.reuses += 1;
-      log.debug({ runtimeId: params.runtimeId, surface: executionToolPolicy.surface,
+      log.debug({ runtimeId: params.runtimeId, personalConversation: executionToolPolicy.personalConversation,
         policyRevision: executionToolPolicy.revision }, 'Reusing pooled embedded session runner');
     } else {
       if (existing) {
@@ -269,7 +269,7 @@ export class EmbeddedSessionRunnerPool {
       entry = await this.createPooledRunner(params);
       this.pool.set(params.runtimeId, entry);
       this.stats.creates += 1;
-      log.debug({ runtimeId: params.runtimeId, surface: executionToolPolicy.surface,
+      log.debug({ runtimeId: params.runtimeId, personalConversation: executionToolPolicy.personalConversation,
         policyRevision: executionToolPolicy.revision }, 'Created embedded session runner');
     }
 
@@ -380,7 +380,7 @@ export class EmbeddedSessionRunnerPool {
     toolNames.push(...tools.filter(tool => params.executionToolPolicy?.discovery !== false
       && getXopcToolMetadata(tool)?.exposure === 'deferred'
       && restored.get(tool.name) === deferredToolContract(tool)).map(tool => tool.name));
-    if (params.executionToolPolicy?.discovery !== false && params.executionToolPolicy?.surface !== 'personal_request_worker') {
+    if (params.executionToolPolicy?.discovery !== false) {
       const autoActiveDeviceTools = tools.filter(tool => {
         const meta = getXopcToolMetadata(tool);
         return meta?.exposure === 'deferred'
@@ -402,8 +402,7 @@ export class EmbeddedSessionRunnerPool {
     const registry = getExternalToolRegistry(tools);
     const nativeDiscovery = params.executionToolPolicy?.discovery !== false && registry?.discovery?.native !== false;
     const externalDiscovery = registry?.discovery?.connectors !== false;
-    const discovery = (nativeDiscovery && (hasMcp || (externalDiscovery && Boolean(registry)) || tools.some(tool => getXopcToolMetadata(tool)?.exposure === 'deferred')))
-      || (externalDiscovery && params.executionToolPolicy?.surface === 'personal_request_worker');
+    const discovery = nativeDiscovery && (hasMcp || (externalDiscovery && Boolean(registry)) || tools.some(tool => getXopcToolMetadata(tool)?.exposure === 'deferred'));
     if (discovery) toolNames.push('tool_search');
 
     const modelRuntime = await createEmbeddedModelRuntime(model.provider);
@@ -474,7 +473,6 @@ export class EmbeddedSessionRunnerPool {
       modelRuntime,
       resourceLoader,
       noTools: 'builtin',
-      ...(params.executionToolPolicy?.surface !== 'agent' ? { tools: toolNames } : {}),
       customTools: toolDefs,
 
     });

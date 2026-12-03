@@ -22,6 +22,7 @@ vi.mock('@/features/personal-agent/personal-avatar', () => ({
   PersonalAvatar: ({ appearance }: { appearance: string }) => <span data-testid="personal-avatar" data-appearance={appearance} />,
 }));
 vi.mock('@/lib/fetch', () => ({ fetchJson: vi.fn() }));
+vi.mock('@/features/chat/api/registry-api', () => ({ fetchConfiguredModelsCached: vi.fn(async () => []) }));
 
 describe('PersonalWorkStatusTicker', () => {
   let container: HTMLDivElement;

@@ -10,7 +10,6 @@ import { taskRunResultKind } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
-import { personalRequestForTask } from '../personal-agent/request-repository.js';
 
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { TaskRepository, type TaskAggregate } from './task-repository.js';
@@ -126,8 +125,7 @@ export class TaskReadModelProjector {
     const result = resultRow ? JSON.parse(resultRow.payload_json) : undefined;
     const revisionBaseline = result ? { resultId: String(result.deliveryId), baselineVersion: `${result.taskRunId}:${result.assignmentEpoch}:${result.outcome.outcomeId}`,
       resultRevision: Number(result.resultRevision ?? 1), expectedVersion: task.version } : undefined;
-    if (revisionBaseline && !activeRun && !waits.length && ['closed', 'review'].includes(task.phase) && (!task.resolution || task.resolution === 'done')
-      && !getSqliteDatabase().prepare('SELECT 1 FROM personal_requests WHERE task_id = ?').get(task.id)) allowedCommands.push('revise');
+    if (revisionBaseline && !activeRun && !waits.length && ['closed', 'review'].includes(task.phase) && (!task.resolution || task.resolution === 'done')) allowedCommands.push('revise');
     const unverifiedPersonalResult = personal && task.contract?.acceptancePolicy === 'verified_auto'
       && task.phase === 'review' && executionState === 'idle' && latestRun?.status === 'succeeded'
       && latestRun.contractVersion === task.latestContractVersion && this.#tasks.runPhaseUnchanged(task.id, latestRun.id);
@@ -188,11 +186,10 @@ export class TaskReadModelProjector {
     const failure = attention.find(item => item.kind === 'run_failed' || item.kind === 'verification_failed' || item.kind === 'verification_unverified');
     const decision = attention.find(item => item.kind === 'run_decision_required');
     if (decision?.sourceId) {
-      const connected = Boolean(personalRequestForTask(task.id));
       if (latestRun?.id === decision.sourceId && latestRun.status === 'failed' && latestRun.contractVersion === task.latestContractVersion
         && latestRun.executorKind === 'agent' && typeof latestRun.executorRef.agentId === 'string'
-        && waits.every(wait => wait.taskRunId === latestRun.id && isReadOnlyRetryDecision(wait.condition, connected))
-        && (connected || isReadOnlyTaskRetry(task, latestRun))) {
+        && waits.every(wait => wait.taskRunId === latestRun.id && isReadOnlyRetryDecision(wait.condition, false))
+        && isReadOnlyTaskRetry(task, latestRun)) {
         return { status: 'failed', reason: decision.summary, primaryAction: { type: 'retry_run', runId: latestRun.id } };
       }
       return { status: 'needsUser', reason: decision.summary, primaryAction: { type: 'inspect_run', runId: decision.sourceId } };

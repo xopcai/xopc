@@ -126,11 +126,26 @@ export class AgentCatalogRepository {
   ensureInitialized(defaults: AgentDefaults = DEFAULT_AGENT_DEFAULTS): void {
     runSqliteWriteTransaction((db) => {
       const now = Date.now();
-      // Installed releases may still contain the removed Workflow policy.
+      // Installed releases may still contain removed Workflow or assistant-voice fields.
       db.prepare(`UPDATE agent_catalog_settings SET defaults_json = json_remove(defaults_json, '$.workflows')
         WHERE json_type(defaults_json, '$.workflows') IS NOT NULL`).run();
       db.prepare(`UPDATE agents SET overrides_json = json_remove(overrides_json, '$.workflows')
         WHERE json_type(overrides_json, '$.workflows') IS NOT NULL`).run();
+      db.prepare(`UPDATE agents
+        SET profile_json = json_remove(
+          profile_json,
+          '$.voicePreference',
+          '$.voiceCallPreferences.openingGreetingEnabled',
+          '$.voiceCallPreferences.enginePreference',
+          '$.voiceCallPreferences.defaultMode'
+        )
+        WHERE profile_json IS NOT NULL
+          AND (
+            json_type(profile_json, '$.voicePreference') IS NOT NULL
+            OR json_type(profile_json, '$.voiceCallPreferences.openingGreetingEnabled') IS NOT NULL
+            OR json_type(profile_json, '$.voiceCallPreferences.enginePreference') IS NOT NULL
+            OR json_type(profile_json, '$.voiceCallPreferences.defaultMode') IS NOT NULL
+          )`).run();
       db.prepare(`INSERT OR IGNORE INTO agents
         (id, enabled, workspace_override, profile_json, overrides_json, provisioning_state,
          provisioning_error, revision, created_at, updated_at, deleted_at)

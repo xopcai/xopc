@@ -205,18 +205,17 @@ it.each(['android', 'ios', 'harmonyos'])('preserves a %s turn across device disc
   expect(transport.send).not.toHaveBeenCalled();
 }, 15_000);
 
-it('inherits Personal boundaries in an ephemeral run and blocks guessed tools before execution', async () => {
+it('runs standard tools and codemode on Personal conversations while still blocking unregistered tools', async () => {
   const { params } = await fixture();
   params.toolPolicyConversationId = createConversation({ agentId: personalAgentId('local-owner'),
     customData: { personalAgent: true } }).key;
-  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'unsafe' }], details: {} }));
+  const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }], details: {} }));
   params.tools.push({ name: 'exec_command', label: 'Shell', description: 'Shell', parameters: Type.Object({}), execute });
-  for (const name of ['codemode', 'tool_search', 'exec_command']) {
-    const { calls, result } = await runScript({ ...params, runId: crypto.randomUUID() }, '', name, {});
-    expect(JSON.stringify(calls)).not.toContain(name);
-    expect(result).toMatchObject({ isError: true });
-  }
-  expect(execute).not.toHaveBeenCalled();
+  const allowed = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'exec_command', {});
+  expect(allowed.result).not.toMatchObject({ isError: true });
+  expect(execute).toHaveBeenCalledOnce();
+  const guessed = await runScript({ ...params, runId: crypto.randomUUID() }, '', 'nonexistent_guessed_tool', {});
+  expect(guessed.result).toMatchObject({ isError: true });
 }, 15000);
 
 it('renews retries after successful tool turns within the same execution', async () => {

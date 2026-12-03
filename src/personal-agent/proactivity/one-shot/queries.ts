@@ -14,7 +14,7 @@ import {
   getAttentionSources,
   type AttentionThread,
   type Outreach,
-} from '../attention-sources.js';
+} from '../attention-repository.js';
 import { isActionableOneShotWait } from '../one-shot-coverage.js';
 import {
   findLatestOutreachForThread,

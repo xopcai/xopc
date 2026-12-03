@@ -652,7 +652,7 @@ export function buildSessionContextForLlm(rows: TranscriptStoredRow[]): AgentMes
         continue;
       }
       if (r.customType === 'task_allocation_status' && isRoutineTaskAllocationStatus(r.details)) continue;
-      if (r.customType === 'personal_request_status' || r.customType === 'connection_control_status') continue;
+      if (r.customType === 'connection_control_status') continue;
       if (r.customType === PERSONAL_PROACTIVE_MESSAGE_TYPE) {
         const message = parsePersonalProactiveMessage(r.details);
         if (message) {
@@ -708,7 +708,7 @@ export function buildSessionDisplayMessages(rows: TranscriptStoredRow[]): AgentM
         continue;
       }
       if (r.customType === 'task_allocation_status' && isRoutineTaskAllocationStatus(r.details)) continue;
-      if (r.customType === 'personal_request_status' || r.customType === 'connection_control_status' || r.customType === 'device_interaction_result') {
+      if (r.customType === 'connection_control_status' || r.customType === 'device_interaction_result') {
         out.push({ role: 'assistant', content: [{ type: 'text', text: typeof r.content === 'string' ? r.content : '' }],
           timestamp: typeof r.timestamp === 'number' ? r.timestamp : 0 } as AgentMessage);
         continue;

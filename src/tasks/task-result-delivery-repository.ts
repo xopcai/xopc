@@ -8,7 +8,6 @@ import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { createLogger } from '../utils/logger.js';
-import { personalRequestForTask } from '../personal-agent/request-repository.js';
 import { hasPersonalResultFileLinks, sanitizePersonalResultFileLinks } from '../personal-agent/result-file-links.js';
 import { TaskRepository } from './task-repository.js';
 import { isLightweightDefaultContract } from './task-contract-definition.js';
@@ -156,8 +155,6 @@ export class TaskResultDeliveryRepository {
     const text = replyTooLong ? undefined : candidate
       || (unpublishedFile ? 'The file has not been published for download.' : undefined);
     if (!deliverables.length && (!text || (status !== 'succeeded' && !finalText))) return false;
-    // Connected-app requests have their own structured text delivery.
-    if (!deliverables.length && personalRequestForTask(run.taskId)) return false;
     const outcome: TurnOutcome = { ...latest, research: validResearch, deliverables, evidence: [], changeSet: undefined,
       summary: replyTooLong ? undefined : summary,
       status: incompleteWorkspace ? 'partial' : selectedManifest

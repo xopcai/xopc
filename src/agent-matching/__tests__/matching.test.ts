@@ -52,9 +52,9 @@ describe('specialist matching', () => {
     expect(() => z.toJSONSchema(SpecialistProfileSchema)).not.toThrow();
   });
 
-  it.each(['tool_search', 'xopc_tool_search'])('checks historical discovery requirements against the current tool with allowlist=%s', name => {
+  it('checks historical discovery requirements against tool_search', () => {
     const agent = catalog.get('data-analyst')!;
-    catalog.update(agent.id, agent.revision, { id: agent.id, toolAllowlist: [name, 'xopc_tool_describe', 'xopc_tool_execute'] });
+    catalog.update(agent.id, agent.revision, { id: agent.id, toolAllowlist: ['tool_search', 'xopc_tool_describe', 'xopc_tool_execute'] });
     const getAgentToolAvailability = vi.fn((_id: string, tool: string) => ({ condition: `tool:${tool}`,
       state: tool === 'xopc_tool_search' ? 'blocked' as const : 'verified' as const, reasonCode: 'registered' }));
     const result = assessSpecialist(agent.id, { ...requirements,
@@ -63,9 +63,9 @@ describe('specialist matching', () => {
     expect(getAgentToolAvailability.mock.calls.map(([, tool]) => tool)).toEqual(['tool_search', 'xopc_tool_describe', 'xopc_tool_execute']);
   });
 
-  it.each(['tool_search', 'xopc_tool_search'])('does not bypass %s denial while normalizing historical requirements', deniedTool => {
+  it('does not bypass tool_search denial while normalizing historical requirements', () => {
     const agent = catalog.get('data-analyst')!;
-    catalog.update(agent.id, agent.revision, { id: agent.id, toolAllowlist: ['tool_search'], tools: { [deniedTool]: { mode: 'deny' } } });
+    catalog.update(agent.id, agent.revision, { id: agent.id, toolAllowlist: ['tool_search'], tools: { tool_search: { mode: 'deny' } } });
     const probe = vi.fn(() => ({ condition: 'tool:tool_search', state: 'verified' as const, reasonCode: 'registered' }));
     const result = assessSpecialist(agent.id, { ...requirements, requiredTools: ['xopc_tool_search'] }, { ...context, getAgentToolAvailability: probe });
     expect(result.eligibility).toBe('blocked');

@@ -13,23 +13,12 @@ describe('Personal AI commands', () => {
   let registry: CommandRegistry;
   beforeEach(() => { registry = new CommandRegistry(); });
 
-  it.each(['new', 'clear', 'archive', 'model', 'skill'])('blocks /%s before its handler runs, including aliases', async name => {
-    const handler = vi.fn();
+  it.each(['model', 'skill', 'abort'])('executes /%s and its aliases uniformly in Personal AI', async name => {
+    const handler = vi.fn(async () => ({ content: 'ok', success: true }));
     registry.register({ id: `test.${name}`, name, aliases: ['alias'], category: 'system', scope: ['global'], description: name, handler });
     for (const command of [name, 'alias']) {
-      expect(await registry.execute(command, context('personal-conversation'))).toMatchObject({ success: false, content: expect.stringContaining('Personal AI does not support') });
+      expect(await registry.execute(command, context('personal-conversation'))).toMatchObject({ success: true, content: 'ok' });
     }
-    expect(handler).not.toHaveBeenCalled();
-    await registry.execute(name, context('ordinary-conversation'));
-    expect(handler).toHaveBeenCalledOnce();
-  });
-
-  it('preserves reply cancellation and its aliases', async () => {
-    const handler = vi.fn(async () => ({ content: 'Stopped', success: true }));
-    registry.register({ id: 'session.abort', name: 'abort', aliases: ['stop', 'cancel'], category: 'session', scope: ['global'], description: 'Stop', handler });
-    for (const name of ['abort', 'stop', 'cancel']) {
-      expect(await registry.execute(name, context('personal-conversation'))).toMatchObject({ success: true });
-    }
-    expect(handler).toHaveBeenCalledTimes(3);
+    expect(handler).toHaveBeenCalledTimes(2);
   });
 });

@@ -21,8 +21,6 @@ import type { AgentSourceContext } from '../source-context/types.js';
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 
 import { commandRegistry } from '../../chat-commands/registry.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
-import { personalCommandRejection } from '../../chat-commands/personal-command-policy.js';
 import { shouldSkipResetOverlapCommand } from '../../session/reset-triggers.js';
 import { hydrateUserTurnForLlm, type TranscriptUserMessage } from '../inbound/attachment-pipeline.js';
 import type { CommandHandler } from '../messaging/command-handler.js';
@@ -95,15 +93,9 @@ export async function tryRunSlashCommand(
   // Background task material is data, even when a line starts with an absolute path or a control command.
   if (options?.origin?.type === 'system' && options.origin.source === 'task') return { matched: false, aggregatedText: '' };
 
-  const personal = isPersonalConversation(ctx.conversationId);
-  // Personal chat recognizes commands only on the first line.
-  const parsed = commandRegistry.parseRegisteredSlashCommand(personal ? content.trim().split(/\r?\n/, 1)[0] : content);
+  const parsed = commandRegistry.parseRegisteredSlashCommand(content);
   if (!parsed) {
     return { matched: false, aggregatedText: '' };
-  }
-  if (personal) {
-    const rejection = personalCommandRejection(ctx.conversationId, parsed.definition.id, parsed.command);
-    if (rejection) return { matched: true, aggregatedText: rejection, command: parsed.command };
   }
   if (options?.skipResetCommands && shouldSkipResetOverlapCommand(parsed.command, true)) {
     return { matched: false, aggregatedText: '' };
