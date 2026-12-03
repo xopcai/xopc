@@ -17,6 +17,7 @@ import { getSessionInteractionPolicy } from '../session/interaction-policy-state
 import { injectSourceContextsIntoUserMessage } from '../source-context/injector.js';
 import { summarizeSourceContext, type AgentSourceContext } from '../source-context/types.js';
 import { AsyncQueue } from '../service/async-queue.js';
+import { activeRuns, type SteerExternalTurnOptions } from './active-turns.js';
 import { clearExternalSessionApprovals } from './approval-memory.js';
 import { prepareExternalAttachments } from './attachments.js';
 import { captureTurnCheckpoint, computeTurnCheckpointDiff } from './checkpoint.js';
@@ -50,7 +51,7 @@ import {
   disposePooledExternalSession,
 } from './session-pool.js';
 import { compactExternalSession } from './control.js';
-import { isExternalLeadingSlashCommand } from './slash-commands.js';
+import { isExternalLeadingSlashCommand } from './slash-command-parser.js';
 import { ensureExternalSessionWorkspaceCwd } from './workspace.js';
 import type {
   ExternalRuntimeEvent,
@@ -62,13 +63,7 @@ import type {
   RunExternalProjectTurnInput,
 } from './types.js';
 
-export type SteerExternalTurnOptions = {
-  attachments?: UserTurnAttachment[];
-  sourceContexts?: AgentSourceContext[];
-  clientMessageId?: string;
-  userTurnDocument?: UserTurnDocument;
-  onHandled?: () => void;
-};
+export { hasActiveExternalTurn, type SteerExternalTurnOptions } from './active-turns.js';
 
 function resolveInitialExternalHandoffPrompt(conversationId: string): string | undefined {
   const rows = loadTranscriptRowsForSession(conversationId);
@@ -145,19 +140,6 @@ function mergeSourceContextPayload(
     attachments: combinedAttachments,
     summaryMetadata: relevant.map(summarizeSourceContext),
   };
-}
-
-type ActiveExternalRun = {
-  runId: string;
-  stop: AbortController;
-  finished: Promise<void>;
-  steer: (content: string, options?: SteerExternalTurnOptions) => Promise<boolean>;
-};
-
-const activeRuns = new Map<string, ActiveExternalRun>();
-
-export function hasActiveExternalTurn(conversationId: string): boolean {
-  return activeRuns.has(conversationId);
 }
 
 export async function steerExternalTurn(
