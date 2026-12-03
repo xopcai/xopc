@@ -119,9 +119,12 @@ export class ChannelManager {
     return this.registry.runningChannelIds(this.config, (id) => this.lifecycle.isInitialized(id));
   }
 
-  /** Channel IDs whose runtime is actively connecting. */
+  /** Channel IDs whose runtime is actively connecting (or queued for post-listen connect). */
   getConnectingChannels(): string[] {
-    return this.registry.connectingChannelIds(this.config, (id) => this.lifecycle.isInitialized(id));
+    const active = this.registry.connectingChannelIds(this.config, (id) => this.lifecycle.isInitialized(id));
+    const deferred = this.lifecycle.getDeferredConnectPendingIds();
+    if (deferred.length === 0) return active;
+    return [...new Set([...active, ...deferred])];
   }
 
   // ── Lifecycle pass-throughs ────────────────────────────────────────────

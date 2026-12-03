@@ -86,6 +86,7 @@ export class WeComChannelPlugin implements ChannelPlugin<ResolvedWeComAccount> {
     docsPath: '/channels/wecom',
     blurb: 'Full-featured WeCom AI Bot over WebSocket with native streaming, rich media, and agent tools',
     order: 50,
+    deferConnectUntilAfterListen: true,
   } as const;
 
   readonly capabilities: ChannelCapabilities = {
@@ -291,7 +292,7 @@ export class WeComChannelPlugin implements ChannelPlugin<ResolvedWeComAccount> {
     }
   }
 
-  async reloadConfig(newConfig: Config): Promise<void> {
+  async onConfigUpdated(newConfig: Config): Promise<void> {
     const prevCfg = this.cfg;
     this.cfg = newConfig;
     setWeComPairingConfig(newConfig);
@@ -317,6 +318,10 @@ export class WeComChannelPlugin implements ChannelPlugin<ResolvedWeComAccount> {
         await this.startAccount(id);
       }
     }
+  }
+
+  async reloadConfig(newConfig: Config): Promise<void> {
+    await this.onConfigUpdated(newConfig);
   }
 
   channelIsRunning(_cfg: Config): boolean {

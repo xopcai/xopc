@@ -121,6 +121,7 @@ export class DingTalkChannelPlugin implements ChannelPlugin<ResolvedDingTalkAcco
     docsPath: '/channels/dingtalk',
     blurb: 'Full-featured DingTalk Stream bot with rich media, AI Card streaming, and workspace tools',
     order: 40,
+    deferConnectUntilAfterListen: true,
   } as const;
 
   readonly capabilities: ChannelCapabilities = {
@@ -379,7 +380,7 @@ export class DingTalkChannelPlugin implements ChannelPlugin<ResolvedDingTalkAcco
     this.clients.clear();
   }
 
-  async reloadConfig(newConfig: Config): Promise<void> {
+  async onConfigUpdated(newConfig: Config): Promise<void> {
     const prevCfg = this.cfg;
     this.cfg = newConfig;
     setDingTalkPairingConfig(newConfig);
@@ -407,6 +408,10 @@ export class DingTalkChannelPlugin implements ChannelPlugin<ResolvedDingTalkAcco
         await this.startAccount(id);
       }
     }
+  }
+
+  async reloadConfig(newConfig: Config): Promise<void> {
+    await this.onConfigUpdated(newConfig);
   }
 
   channelIsRunning(_cfg: Config): boolean {
