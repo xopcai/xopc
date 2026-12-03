@@ -35,6 +35,19 @@ describe('xopcDeepLinkToRoute', () => {
     );
   });
 
+  it('maps store agent install deep links to the capabilities agents confirmation route', () => {
+    expect(xopcDeepLinkToRoute('xopc://store/install?type=agent&name=pr-reviewer')).toBe(
+      '/capabilities/agents?storeInstall=pr-reviewer',
+    );
+    expect(xopcDeepLinkToRoute('xopc://store/install?type=agent&name=pr-reviewer&version=1.2.3')).toBe(
+      '/capabilities/agents?storeInstall=pr-reviewer&storeVersion=1.2.3',
+    );
+    expect(xopcDeepLinkToRoute('xopc://store/install?type=agent&name=../escape')).toBeNull();
+    expect(xopcDeepLinkToRoute('xopc://store/install?type=unknown&name=pr-reviewer')).toBeNull();
+    expect(xopcDeepLinkToRoute('xopc://store/install?type=agent&name=pr-reviewer&version=bad')).toBeNull();
+    expect(xopcDeepLinkToRoute('xopc://user:pass@store/install?type=agent&name=pr-reviewer')).toBeNull();
+  });
+
   it('rejects malformed and unsupported links', () => {
     expect(xopcDeepLinkToRoute('xopc://open?kind=local_app')).toBeNull();
     expect(xopcDeepLinkToRoute('xopc://open?kind=unknown&id=item-1')).toBeNull();

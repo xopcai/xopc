@@ -32,6 +32,7 @@ import { hasGatewayScope } from '../../security/gateway-scopes.js';
 import { CapabilityError } from '../../../capabilities/runtime/dispatcher.js';
 import { createLogger } from '../../../utils/logger.js';
 import { recordDeviceExecutionActor } from '../../../endpoint-tools/execution-actor.js';
+import { EmbeddedBrowserGrantError } from '../../../browser/embedded/grant-registry.js';
 
 const MAX_TURN_CONTEXTS = 5;
 const log = createLogger('Gateway:SessionInput');
@@ -124,6 +125,34 @@ export async function submitSessionInput(
   if (body.expectedTranscriptId !== undefined && (typeof body.expectedTranscriptId !== 'string' || !body.expectedTranscriptId || body.expectedTranscriptId.length > 128)) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid session identity' } }, 400);
   }
+  const browserGrantId = typeof body.browserGrantId === 'string' && body.browserGrantId.trim()
+    ? body.browserGrantId.trim()
+    : undefined;
+  if (body.browserGrantId !== undefined && !browserGrantId) {
+    return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Invalid browserGrantId' } }, 400);
+  }
+  if (browserGrantId) {
+    if (delivery === 'steer') {
+      return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Embedded browser authorization cannot be attached to a steer input.' } }, 400);
+    }
+    if (deps.service.agentRunner.hasActiveRun(conversationId)) {
+      return c.json({ ok: false, error: { code: 'SESSION_BUSY', message: 'Wait for the current run to finish before starting an embedded browser task.' } }, 409);
+    }
+    try {
+      deps.service.embeddedBrowserGrants.reserveForClientMessage({
+        grantId: browserGrantId,
+        conversationId,
+        transcriptId: typeof body.expectedTranscriptId === 'string' ? body.expectedTranscriptId : undefined,
+        endpointId: origin.data.endpointId,
+        clientMessageId: typeof body.clientMessageId === 'string' ? body.clientMessageId : '',
+      });
+    } catch (error) {
+      if (error instanceof EmbeddedBrowserGrantError) {
+        return c.json({ ok: false, error: { code: error.code, message: error.message } }, error.status);
+      }
+      throw error;
+    }
+  }
   return withModelConfigLock(conversationId, async () => {
     if (deps.service.voiceRealtime?.hasConversation(conversationId)) {
       return c.json({ ok: false, error: { code: 'SESSION_BUSY', message: 'End the voice call before sending text' } }, 409);
@@ -213,6 +242,9 @@ export async function replaceLatestSessionTurn(
   }
   if (body.appContext !== undefined) {
     return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Send application context in a new input; turn replacement does not support it.' } }, 400);
+  }
+  if (body.browserGrantId !== undefined) {
+    return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Send embedded browser authorization in a new input; turn replacement does not support it.' } }, 400);
   }
   const attachments = Array.isArray(body.attachments) ? body.attachments : undefined;
   const contextRefs = parseTurnContextRefs(body.contextRefs, MAX_TURN_CONTEXTS);

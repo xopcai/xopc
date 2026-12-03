@@ -1962,8 +1962,16 @@ CREATE TABLE agents (
   revision INTEGER NOT NULL CHECK(revision > 0),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  deleted_at INTEGER
+  deleted_at INTEGER,
+  source_kind TEXT NOT NULL DEFAULT 'authored' CHECK (source_kind IN ('authored', 'starter', 'store')),
+  store_package_name TEXT,
+  store_version TEXT,
+  store_source_hash TEXT,
+  store_manifest_json TEXT CHECK (store_manifest_json IS NULL OR json_valid(store_manifest_json)),
+  customized INTEGER NOT NULL DEFAULT 0 CHECK (customized IN (0, 1))
 );
+
+CREATE INDEX idx_agents_store_package ON agents(store_package_name);
 
 CREATE TABLE agent_bindings (
   id TEXT PRIMARY KEY,

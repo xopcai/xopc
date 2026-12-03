@@ -11,7 +11,10 @@ import { desktopCapabilitySigningPayload, desktopCapabilityTitles, desktopDevice
 import { RealtimeClient, RealtimeConnectionError, type RealtimeWebSocket } from '@xopcai/realtime-client';
 import { REALTIME_PROTOCOL_VERSION } from '@xopcai/realtime-protocol';
 import { COMPUTER_DESCRIPTOR, ComputerCommandSchema } from '@xopcai/computer-control-contract';
+import { EMBEDDED_BROWSER_DESCRIPTOR, type EmbeddedBrowserCommand } from '@xopcai/browser-control-contract/embedded';
 import { ComputerBroker, type ComputerApproval } from '../../src/computer/broker.js';
+import type { EmbeddedBrowserService } from '../browser/browser-host.js';
+import { DesktopEmbeddedBrowserControlBridge, type DesktopEmbeddedBrowserSessionInfo } from '../browser/desktop-control-bridge.js';
 import { CuaComputerDriver } from './cua-driver.js';
 import { getElectronShellLanguage, showEndpointNotification } from '../ipc/system-settings-ipc.js';
 import { getComputerMessages } from './messages.js';
@@ -72,6 +75,9 @@ export class DesktopEndpointHost {
   private capabilityStore?: DesktopCapabilityStore;
   private changeCapability?: (value: unknown) => Promise<DesktopCapabilitySnapshot | undefined>;
   private screenLocked = false;
+  private verifiedGatewayId?: string;
+  private embeddedBrowserSession?: DesktopEmbeddedBrowserSessionInfo;
+  private readonly embeddedBridge?: DesktopEmbeddedBrowserControlBridge;
   private readonly accessPolicy = new ComputerAccessPolicy();
   private readonly workspaceVisibility = new ComputerWorkspaceVisibility();
   private stopBrokerInBackground(errorCode?: 'COMPUTER_LOCAL_UI_REQUIRED'): void {
@@ -80,7 +86,23 @@ export class DesktopEndpointHost {
       log.warn({ phase: 'cleanup' }, 'Computer driver stop could not be confirmed');
     });
   }
-  constructor(private readonly options: { connection(): (DesktopGatewayTarget | { port: number; token: string }) | undefined; window(): BrowserWindow | null }) {
+  constructor(private readonly options: {
+    connection(): (DesktopGatewayTarget | { port: number; token: string }) | undefined;
+    window(): BrowserWindow | null;
+    embeddedBrowser?: EmbeddedBrowserService;
+    launchSecret?: () => string | undefined;
+  }) {
+    if (options.embeddedBrowser) {
+      this.embeddedBridge = new DesktopEmbeddedBrowserControlBridge({
+        embeddedBrowser: options.embeddedBrowser,
+        window: options.window,
+        connection: options.connection,
+        launchSecret: () => options.launchSecret?.(),
+        session: () => this.embeddedBrowserSession,
+        signal: this.lifetime.signal,
+      });
+      options.embeddedBrowser.setControlBridge(this.embeddedBridge);
+    }
     // Dev launches out/main/index.js directly, so app.getAppPath() is not the repository root.
     const binary = resolveComputerDriverPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDir: import.meta.dirname });
     const sdkUrl = resolveComputerDriverSdkUrl({ packaged: app.isPackaged, resourcesPath: process.resourcesPath });
@@ -184,9 +206,14 @@ export class DesktopEndpointHost {
     return this.changeCapability(value);
   }
 
+  getVerifiedGatewayId(): string | undefined {
+    return this.verifiedGatewayId;
+  }
+
   setScreenLocked(locked: boolean): void {
     this.screenLocked = locked;
     this.controller?.publishAvailability();
+    this.options.embeddedBrowser?.setScreenLocked(locked);
     if (locked) this.stopBrokerInBackground();
   }
 
@@ -270,6 +297,9 @@ export class DesktopEndpointHost {
     this.reenrollmentRequired = true;
     clearTimeout(this.retry);
     this.claim = undefined;
+    this.embeddedBrowserSession = undefined;
+    this.embeddedBridge?.stopAllLeases();
+    this.options.embeddedBrowser?.revokeAllGrants('principal_revoked');
     this.changeCapability = undefined;
     this.client?.disconnect(); this.client = undefined;
     this.controller?.disconnect(); this.controller = undefined;
@@ -324,11 +354,13 @@ export class DesktopEndpointHost {
     if (!compatibilityResponse.ok) throw new Error('Gateway compatibility is unavailable');
     const compatibility = await compatibilityResponse.json() as { payload?: {
       gatewayId?: string; deviceStateToolsV1?: boolean; deviceFolderConnectionsV1?: boolean; deviceFolderGatewayAccessV1?: boolean;
-      desktopCapabilityAccessV1?: boolean;
+      desktopCapabilityAccessV1?: boolean; embeddedBrowserControlV1?: boolean;
     } };
     const endpointId = `${identity.data.principalId}:${randomUUID()}`;
     const foldersSupported = compatibility.payload?.deviceFolderConnectionsV1 === true;
+    const embeddedBrowserSupported = compatibility.payload?.embeddedBrowserControlV1 === true;
     const gatewayId = compatibility.payload?.gatewayId;
+    if (gatewayId) this.verifiedGatewayId = gatewayId;
     const gatewayScope = gatewayId && createHash('sha256').update(gatewayId).digest('hex');
     const capabilityStore = gatewayScope && compatibility.payload?.desktopCapabilityAccessV1 === true
       ? new DesktopCapabilityStore(join(identityDirectory, 'desktop-capability-grants', identity.data.principalId, gatewayScope + '.json'))
@@ -373,6 +405,28 @@ export class DesktopEndpointHost {
         descriptor: structuredClone(COMPUTER_DESCRIPTOR) as any, execute: async (args, context) => {
           const command = ComputerCommandSchema.parse(args);
           return executeComputerCommand(this.broker, command, context);
+        },
+      }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),
+      ...(embeddedBrowserSupported && this.options.embeddedBrowser && this.options.launchSecret?.() ? [{
+        descriptor: structuredClone(EMBEDDED_BROWSER_DESCRIPTOR) as any,
+        execute: async (args, context) => {
+          const host = this.options.embeddedBrowser?.getActiveHost();
+          if (!host) {
+            return {
+              content: [{
+                type: 'json' as const,
+                value: {
+                  version: 1,
+                  dispatch: 'notStarted',
+                  epoch: 0,
+                  documentGeneration: 0,
+                  result: { ok: false, error: { code: 'DRIVER_UNAVAILABLE', message: 'Embedded browser host is unavailable.' } },
+                },
+              }],
+            };
+          }
+          const reply = await host.executeEmbeddedCommand(args as unknown as EmbeddedBrowserCommand, context.signal);
+          return { content: [{ type: 'json' as const, value: reply }] };
         },
       }] satisfies import('@xopcai/endpoint-tools-client').EndpointToolDefinition[] : []),
     ]);
@@ -436,11 +490,14 @@ export class DesktopEndpointHost {
       getWebSocketUrl: () => base.replace(/^http/, 'ws') + '/api/realtime/v1/ws',
       createWebSocket: (url) => new WebSocket(url) as unknown as RealtimeWebSocket,
     });
+    let latestConnectionInstanceId = '';
     realtime.setEndpoint({ createHello: async () => {
       // Recheck on reconnect too: an established principal can be revoked while running.
       await registerIdentity();
       if (this.stopped || this.reenrollmentRequired) throw new Error('Desktop endpoint is unavailable');
-      const hello: EndpointHelloPayload = { principalId: identity.data.principalId, endpointId, connectionInstanceId: randomUUID(),
+      const connectionInstanceId = randomUUID();
+      latestConnectionInstanceId = connectionInstanceId;
+      const hello: EndpointHelloPayload = { principalId: identity.data.principalId, endpointId, connectionInstanceId,
         kind: 'desktop', platform: process.platform, displayName, appVersion: app.getVersion(),
         availability: getAvailability(), nonce: randomUUID(), signedAt: Date.now(), signature: 'pending', tools: registry.descriptors() };
       hello.signature = sign('sha256', Buffer.from(endpointHelloSigningPayload(hello)), { key: identity.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
@@ -449,6 +506,16 @@ export class DesktopEndpointHost {
       if (this.stopped || this.reenrollmentRequired || this.client !== realtime) return;
       const claim: EndpointTurnClaim = { type: 'endpoint', endpointId, token: turnToken };
       this.claim = claim;
+      if (gatewayId && latestConnectionInstanceId) {
+        this.embeddedBrowserSession = {
+          gatewayId,
+          principalId: identity.data.principalId,
+          privateKey: identity.privateKey,
+          claim,
+          connectionInstanceId: latestConnectionInstanceId,
+          supported: embeddedBrowserSupported,
+        };
+      }
       controller.connect(message => realtime.sendEndpointMessage(message));
       if (capabilityStore) {
         const publish = async (snapshot: DesktopCapabilitySnapshot) => {
@@ -493,10 +560,33 @@ export class DesktopEndpointHost {
       }
     },
       onMessage: message => { void controller.handleMessage(message); },
-      onDisconnected: () => { this.claim = undefined; this.publishFolders = undefined; this.changeCapability = undefined; controller.disconnect(); this.stopBrokerInBackground(); },
+      onDisconnected: () => {
+        this.claim = undefined;
+        this.embeddedBrowserSession = undefined;
+        this.embeddedBridge?.stopAllLeases();
+        this.options.embeddedBrowser?.revokeAllGrants('endpoint_disconnected');
+        this.publishFolders = undefined;
+        this.changeCapability = undefined;
+        controller.disconnect();
+        this.stopBrokerInBackground();
+      },
     });
     this.client = realtime; this.controller = controller; realtime.connect();
   }
   visibilityChanged(): void { this.controller?.publishAvailability(); if (!this.visible()) this.stopBrokerInBackground('COMPUTER_LOCAL_UI_REQUIRED'); }
-  async close(): Promise<void> { this.stopped = true; this.lifetime.abort(); clearTimeout(this.retry); this.client?.disconnect(); this.controller?.disconnect(); this.preview.dispose(); try { await this.broker.dispose(); } finally { this.workspaceVisibility.close(); } }
+  async close(): Promise<void> {
+    this.stopped = true;
+    this.lifetime.abort();
+    clearTimeout(this.retry);
+    this.embeddedBrowserSession = undefined;
+    this.embeddedBridge?.stopAllLeases();
+    this.options.embeddedBrowser?.revokeAllGrants('host_closed');
+    if (this.embeddedBridge && this.options.embeddedBrowser?.getControlBridge() === this.embeddedBridge) {
+      this.options.embeddedBrowser.setControlBridge(undefined);
+    }
+    this.client?.disconnect();
+    this.controller?.disconnect();
+    this.preview.dispose();
+    try { await this.broker.dispose(); } finally { this.workspaceVisibility.close(); }
+  }
 }

@@ -31,6 +31,7 @@ export interface EndpointConnectionSnapshot {
   principalId: string;
   endpointId: string;
   connectionId: string;
+  connectionInstanceId?: string;
   displayName: string;
   kind: EndpointKind;
   platform: string;
@@ -154,6 +155,7 @@ export class EndpointRegistry {
       principalId: hello.principalId,
       endpointId: hello.endpointId,
       connectionId,
+      connectionInstanceId: hello.connectionInstanceId,
       displayName: hello.displayName,
       kind: hello.kind,
       platform: hello.platform,

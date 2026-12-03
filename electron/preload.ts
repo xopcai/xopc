@@ -171,6 +171,23 @@ const electronApi = {
       ipcRenderer.invoke('browser:present', id, bounds),
     close: (id: string) => ipcRenderer.invoke('browser:close', id),
     release: () => ipcRenderer.invoke('browser:release'),
+    availability: () => ipcRenderer.invoke('browser:availability'),
+    requestGrant: (input: { tabId: string; conversationId: string; mode: 'read' | 'act' }) =>
+      ipcRenderer.invoke('browser:request-grant', input),
+    takeover: (input: { tabId: string; reason?: string }) =>
+      ipcRenderer.invoke('browser:takeover', input),
+    resume: (input: { tabId: string; conversationId: string; waitId?: string; mode?: 'read' | 'act' }) =>
+      ipcRenderer.invoke('browser:resume', input),
+    stopGrant: (input: { tabId: string; reason?: string }) =>
+      ipcRenderer.invoke('browser:stop-grant', input),
+    approveCrossOrigin: (input: { tabId: string; allowNavigate: boolean; reauthorize?: boolean }) =>
+      ipcRenderer.invoke('browser:approve-cross-origin', input),
+    startHandoff: (input: { tabId: string }) =>
+      ipcRenderer.invoke('browser:start-handoff', input),
+    confirmHandoffSwitch: (input: { tabId: string; transactionId: string; allow: boolean }) =>
+      ipcRenderer.invoke('browser:confirm-handoff-switch', input),
+    cancelHandoff: (input: { tabId: string }) =>
+      ipcRenderer.invoke('browser:cancel-handoff', input),
     onEvent: (callback: (event: EmbeddedBrowserEvent) => void) => {
       const listener = (_event: unknown, value: EmbeddedBrowserEvent) => callback(value);
       ipcRenderer.on('browser:event', listener);
