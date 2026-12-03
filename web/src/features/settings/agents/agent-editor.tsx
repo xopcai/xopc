@@ -352,7 +352,7 @@ export function AgentEditor({
           {panel === 'overview' && isExternal && externalExecution ? (
             <div className="space-y-6">
               <SectionTitle
-                title={agentListDisplayName({ id: agent.id, name: profileName }, messages)}
+                title={agentListDisplayName({ id: agent.id, name: profileName, storeLocalizations: agent.storeLocalizations }, messages)}
                 description={externalRuntimeShortDescription(externalExecution.kind, zh)}
                 action={<Button onClick={onChat}><MessageSquarePlus className="size-4" />{zh ? '开始对话' : 'Start chat'}</Button>}
               />
@@ -575,12 +575,12 @@ export function AgentEditor({
           {panel === 'overview' && !isExternal ? (
             <div className="space-y-6">
               <SectionTitle
-                title={agentListDisplayName({ id: agent.id, name: profileName }, messages)}
+                title={agentListDisplayName({ id: agent.id, name: profileName, storeLocalizations: agent.storeLocalizations }, messages)}
                 description={zh ? '查看当前真正生效的配置。未覆盖的部分会持续跟随全局默认值。' : 'Review what actually takes effect. Anything not overridden keeps following global defaults.'}
                 action={<Button onClick={onChat}><MessageSquarePlus className="size-4" />{zh ? '开始对话' : 'Start chat'}</Button>}
               />
               <section className="space-y-3 rounded-2xl border border-edge bg-surface-base p-4">
-                <p className="text-sm leading-6 text-fg-muted">{agentListDisplayDescription({ id: agent.id, description: draft.profile?.description }, messages) || (zh ? '添加介绍，让这个智能体的定位更清晰。' : 'Add a description to explain this agent’s role.')}</p>
+                <p className="text-sm leading-6 text-fg-muted">{agentListDisplayDescription({ id: agent.id, description: draft.profile?.description, storeLocalizations: agent.storeLocalizations }, messages) || (zh ? '添加介绍，让这个智能体的定位更清晰。' : 'Add a description to explain this agent’s role.')}</p>
                 <div className="flex flex-wrap items-center gap-2">
                   {(draft.specialistProfile?.specialties ?? []).map(item => <span key={item} className="rounded-lg bg-surface-hover px-2 py-1 text-xs text-fg-muted">{item}</span>)}
                   <Button variant="ghost" onClick={() => switchPanel('capabilities', 'specialties')}>{zh ? '查看专长' : 'View specialties'}</Button>
