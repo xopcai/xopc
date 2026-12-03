@@ -54,8 +54,50 @@ describe('ChannelManager deferred connect', () => {
     await manager.start({ deferConnectPluginIds: new Set(['telegram']) });
 
     expect(startSpy).not.toHaveBeenCalled();
+    expect(manager.getConnectingChannels()).toContain('telegram');
 
     await manager.startDeferredConnects();
     expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(manager.getConnectingChannels()).not.toContain('telegram');
+  });
+
+  it('updateConfig isolates plugin errors and updates remaining plugins', async () => {
+    const bus = new MessageBus();
+    const cfg = {
+      channels: {
+        broken: { enabled: true },
+        healthy: { enabled: true },
+      },
+    } as unknown as Config;
+    const manager = new ChannelManager(cfg, bus);
+
+    const healthyUpdated = vi.fn().mockResolvedValue(undefined);
+    const makePlugin = (id: string, onConfigUpdated: ChannelPlugin['onConfigUpdated']): ChannelPlugin => ({
+      id,
+      meta: { id, label: id, selectionLabel: id, docsPath: `/${id}`, blurb: id },
+      capabilities: {
+        chatTypes: ['direct'],
+        reactions: false,
+        threads: false,
+        media: false,
+        nativeCommands: false,
+        blockStreaming: false,
+      },
+      config: {
+        listAccountIds: () => ['default'],
+        resolveAccount: () => ({ accountId: 'default', enabled: true }),
+      },
+      init: vi.fn().mockResolvedValue(undefined),
+      start: vi.fn().mockResolvedValue(undefined),
+      stop: vi.fn().mockResolvedValue(undefined),
+      onConfigUpdated,
+    });
+
+    manager.registerPlugin(makePlugin('broken', vi.fn().mockRejectedValue(new Error('boom'))));
+    manager.registerPlugin(makePlugin('healthy', healthyUpdated));
+    await manager.initialize();
+
+    await expect(manager.updateConfig(cfg)).resolves.toBeUndefined();
+    expect(healthyUpdated).toHaveBeenCalledTimes(1);
   });
 });

@@ -415,7 +415,11 @@ export class WeixinChannelPlugin implements ChannelPlugin<ResolvedWeixinAccount>
 
     this.cfg = cfg;
 
-    if (!routingConfigChanged && isDeepStrictEqual(prevWx, nextWx) && this.channelIsRunning(cfg)) {
+    if (
+      !routingConfigChanged
+      && isDeepStrictEqual(prevWx, nextWx)
+      && (this.channelIsRunning(cfg) || this.channelIsConnecting(cfg))
+    ) {
       return;
     }
 

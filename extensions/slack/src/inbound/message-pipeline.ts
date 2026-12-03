@@ -155,8 +155,8 @@ export function createSlackInboundPipeline(deps: SlackInboundPipelineDeps) {
     // Always keep Slack DMs isolated to Slack (per-account-channel-peer unless per-channel-peer is chosen)
     // so Slack DMs never collide with another channel's shared 'main' conversation (e.g. WeChat).
     const routeThreadId = primary.replyThreadTs;
-    const dmScope =
-      cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
+    const dmScope: 'per-channel-peer' | 'per-account-channel-peer' =
+      cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : 'per-account-channel-peer';
     const routingConfig = { ...cfg, session: { ...cfg.session, dmScope } };
     const { conversationId } = host.resolveRoute({
       config: routingConfig,
