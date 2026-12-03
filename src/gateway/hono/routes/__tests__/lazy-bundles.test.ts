@@ -40,6 +40,25 @@ describe('lazy route bundles', () => {
     }
   });
 
+  it('loads calendar endpoints without capturing neighboring routes', () => {
+    for (const path of [
+      '/api/calendar/occurrences',
+      '/api/calendar/agenda',
+      '/api/calendar/sources',
+      '/api/calendar/events',
+      '/api/calendar/events/upsert',
+      '/api/calendar/events/batch-upsert',
+      '/api/calendar/events/cal_123',
+      '/api/calendar/conflicts',
+      '/api/calendar/free-slots',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('calendar');
+    }
+    for (const path of ['/api/calendar', '/api/calendar/events/cal_123/extra', '/api/notes/calendar']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('calendar');
+    }
+  });
+
   it('loads chat-schedules endpoints without capturing neighboring session routes', () => {
     for (const path of [
       '/api/sessions/session-1/schedules',
