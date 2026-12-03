@@ -1,6 +1,7 @@
 import { readCurrentTranscriptId } from '../../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
 import type { CompactionResult } from '../memory/compaction.js';
+import { hasActiveExternalTurn } from './active-turns.js';
 import {
   computeTurnCheckpointDiff,
   hasTurnCheckpoint,
@@ -15,7 +16,6 @@ import {
   readExternalSessionBinding,
   readExternalSessionLastInputEntryId,
 } from './session-binding.js';
-import { hasActiveExternalTurn } from './turn-runner.js';
 import { ensureExternalSessionWorkspaceCwd } from './workspace.js';
 import {
   ExternalRollbackNotAppliedError,

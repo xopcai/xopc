@@ -23,7 +23,7 @@ import {
   unwrapShellCommand,
 } from '../presentation.js';
 import { projectMcpServersForAcp } from '../mcp-bridge.js';
-import { isExternalLeadingSlashCommand } from '../slash-commands.js';
+import { isExternalLeadingSlashCommand } from '../slash-command-parser.js';
 import {
   checkinPooledExternalSession,
   checkoutPooledExternalSession,

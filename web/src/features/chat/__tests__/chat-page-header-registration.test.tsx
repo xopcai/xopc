@@ -393,9 +393,10 @@ describe('ChatPageHeaderRegistration', () => {
     const trigger = container.querySelector<HTMLButtonElement>('[aria-label="Conversation actions"]')!;
     await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    expect(items.slice(0, -2).map(item => item.textContent)).toEqual(actions);
-    expect(items.at(-2)?.textContent).toContain('Find in conversation');
-    expect(items.at(-1)?.textContent).toBe('Share conversation');
+    expect(items.slice(0, -3).map(item => item.textContent)).toEqual(actions);
+    expect(items.at(-3)?.textContent).toContain('Find in conversation');
+    expect(items.at(-2)?.textContent).toBe('Share conversation');
+    expect(items.at(-1)?.textContent).toBe('Scheduled follow-up');
   });
 
   it('places conversation actions just before session info while retaining the side chat shortcut', () => {

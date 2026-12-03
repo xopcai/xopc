@@ -487,7 +487,7 @@ export function ChatScheduleDialog({
                         value={stopCondition}
                         onChange={(e) => setStopCondition(e.target.value)}
                         placeholder={zh ? '满足什么条件后自动结束监听' : 'Condition to automatically stop watching'}
-                        className="w-full resize-none rounded-xl border border-edge bg-surface-panel px-3.5 py-2 text-[13px] leading-[1.6] text-fg placeholder:text-fg-subtle transition-all focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15"
+                        className="w-full resize-none rounded-xl border border-edge bg-surface-panel px-3.5 py-2 text-[13px] leading-[1.6] text-fg placeholder:text-fg-subtle transition-[border-color,box-shadow] focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15"
                       />
                       {!stopCondition.trim() ? (
                         <div className="mt-2 flex flex-wrap gap-1.5">

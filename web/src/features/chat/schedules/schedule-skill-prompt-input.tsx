@@ -414,7 +414,7 @@ export function ScheduleSkillPromptInput({
               setAnchorEl(node);
             }}
             className={cn(
-              'rounded-xl border border-edge bg-surface-panel transition-all focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15',
+              'rounded-xl border border-edge bg-surface-panel transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15',
               disabled && 'opacity-50',
             )}
           >
