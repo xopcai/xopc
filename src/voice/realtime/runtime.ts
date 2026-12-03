@@ -34,18 +34,12 @@ import { getPersonalAgentByConversation } from '../../personal-agent/repository.
 import { onUserContextChange } from '../../user-context/changes.js';
 import { mergeSttConfigFromAppConfig } from '../stt/config.js';
 import { resolveSTTProviderChain, resolveSTTProviderConfig } from '../stt/factory.js';
-import { getModelCatalogStore } from '../../providers/model-catalog-store.js';
-import { mergeTtsConfigFromAppConfig } from '../tts/merge-config.js';
-import { resolveSpeechProviderChain, type ResolvedSpeechProvider } from '../tts/factory.js';
-import type { TTSConfig } from '../tts/types.js';
-import { ALIBABA_REALTIME_TTS_MODEL } from '../tts/providers/alibaba-speech.js';
-import { claimOpeningGreeting, finishOpeningGreeting, openingGreetingText, type OpeningGreetingIdentity, type OpeningGreetingResult } from './opening-greeting.js';
 import { buildVoiceResumeHistory, voiceConversationInstructions, type VoiceConversationContext } from './conversation-context.js';
 import type { VoiceEngine, VoiceEventSink } from './engine.js';
 import { resolveOmniRoute, selectedNaturalModel, type OmniRoute } from './omniRoute.js';
 import { applyVoiceOutputGain } from './pcm-output-gain.js';
 import { PcmPlaybackEcho } from './pcmPlaybackEcho.js';
-import type { ResolvedStreamingStt, ResolvedStreamingTts, VoiceTicketClaim, VoiceRealtimeRuntimeOptions } from './runtime.types.js';
+import type { ResolvedStreamingStt, VoiceTicketClaim, VoiceRealtimeRuntimeOptions } from './runtime.types.js';
 
 export type { VoiceTicketClaim, VoiceRealtimeRuntimeOptions } from './runtime.types.js';
 
@@ -113,76 +107,6 @@ export function resolveStreamingStt(config: Config, language?: string): Resolved
   return undefined;
 }
 
-export function resolveStreamingTts(config: Config): ResolvedStreamingTts | undefined {
-  let effective = mergeTtsConfigFromAppConfig(config.messages?.tts);
-  const selection = config.voice?.realtime?.tts;
-  if (selection) {
-    const slice = effective.providers?.[selection.provider] ?? {};
-    const input = config.tools?.media?.audio?.providers?.[selection.provider];
-    const apiKey = input?.apiKey || (selection.provider === 'alibaba' ? process.env.DASHSCOPE_API_KEY : undefined) || slice.apiKey;
-    effective = {
-      ...effective,
-      enabled: true,
-      provider: selection.provider,
-      managedAuto: false,
-      fallback: { enabled: false, order: [] },
-      providers: {
-        [selection.provider]: {
-          // Explicit conversation setup reuses the input credential on the server only.
-          ...(apiKey ? { apiKey } : {}),
-          ...(slice.baseUrl ? { baseUrl: slice.baseUrl } : {}),
-          ...(selection.model ? { model: selection.model } : {}),
-          ...(selection.voice ? { voice: selection.voice } : selection.provider === 'alibaba' ? { voice: 'Cherry' } : {}),
-        },
-      },
-    };
-  }
-  if (!effective.enabled) return undefined;
-  let chain: ResolvedSpeechProvider[];
-  try {
-    chain = resolveSpeechProviderChain(effective);
-  } catch {
-    return undefined;
-  }
-  for (const provider of chain) {
-    if (typeof provider.plugin.synthesizeStream !== 'function') continue;
-    let model: string | undefined;
-    if (provider.plugin.id === 'alibaba') {
-      model = ALIBABA_REALTIME_TTS_MODEL;
-    } else if (provider.plugin.id === 'xopc-cloud') {
-      const candidate = typeof provider.providerConfig.model === 'string'
-        ? provider.providerConfig.model
-        : undefined;
-      const catalogModel = getModelCatalogStore().getSource('xopc-cloud')?.models.find(
-        (entry) => entry.id === candidate,
-      );
-      if (catalogModel?.availability !== 'available' || !catalogModel.voice?.modes.includes('speech.stream')) continue;
-      model = candidate;
-    } else {
-      continue;
-    }
-    if (!model) continue;
-    const rawSlice = effective.providers?.[provider.plugin.id] ?? {};
-    const frozen: TTSConfig = {
-      ...effective,
-      enabled: true,
-      provider: provider.plugin.id,
-      managedAuto: false,
-      trigger: 'always',
-      fallback: { enabled: false, order: [] },
-      summarization: { enabled: false },
-      modelOverrides: { enabled: false },
-      providers: { [provider.plugin.id]: { ...rawSlice, model } },
-    };
-    return {
-      provider,
-      config: frozen,
-      route: { provider: provider.plugin.id, model, managed: provider.plugin.id === 'xopc-cloud' },
-    };
-  }
-  return undefined;
-}
-
 function rawText(data: RawData): string {
   if (typeof data === 'string') return data;
   if (data instanceof ArrayBuffer) return Buffer.from(data).toString('utf8');
@@ -221,31 +145,25 @@ export class VoiceRealtimeRuntime {
     const testVoice = request.testHiggsVoice;
     const personal = request.conversationId ? getPersonalAgentByConversation(request.conversationId) : null;
     const preferences = personal?.voiceCallPreferences;
-    const preferred = preferences?.enginePreference ?? (config.voice?.realtime?.defaultEngine === 'omni' ? 'natural'
-      : config.voice?.realtime?.defaultEngine === 'agent' ? 'assistant' : 'auto');
-    const automatic = request.purpose === 'conversation' && request.mode === undefined && preferred === 'auto';
-    const wantsNatural = request.purpose === 'conversation' && (automatic || (request.mode ?? preferred) === 'natural');
-    const model = wantsNatural
-      ? testVoice || request.naturalBackend === 'higgs' ? HIGGS_REALTIME_REF : selectedNaturalModel(config, preferences)
-      : undefined;
     let omni: OmniRoute | undefined;
-    if (wantsNatural) {
+    let model: string | undefined;
+    if (request.purpose === 'conversation') {
+      model = testVoice || request.naturalBackend === 'higgs' ? HIGGS_REALTIME_REF : selectedNaturalModel(config, preferences);
       try {
         omni = await resolveOmniRoute(config, model, testVoice ?? preferences?.higgsVoice);
-        // Automatic calls must retain the same action capability as the fallback Agent.
-        if (automatic && !omni.tools) omni = undefined;
-        if (testVoice && omni) omni = { ...omni, tools: false,
-          instructions: `This standalone voice preview has no tools and cannot perform actions.\n\n${omni.instructions}` };
+        if (testVoice) {
+          omni = { ...omni, tools: false,
+            instructions: `This standalone voice preview has no tools and cannot perform actions.\n\n${omni.instructions}` };
+        }
       } catch {
-        if (!automatic) throw new VoiceSessionCreationError('PROVIDER_UNAVAILABLE', 'Natural conversation is unavailable. Check its model, endpoint and credentials.', 503);
+        throw new VoiceSessionCreationError('PROVIDER_UNAVAILABLE', 'Realtime voice is unavailable. Check its model, endpoint and credentials.', 503);
       }
     }
-    if (request.purpose === 'conversation') request = { ...request, mode: omni ? 'natural' : 'assistant' };
     if (!config.voice?.realtime?.enabled && !(omni && model === HIGGS_REALTIME_REF)) {
       throw new VoiceSessionCreationError('VOICE_DISABLED', 'Realtime voice is disabled', 503);
     }
     if (omni && !testVoice && (!this.options.recordOmniTranscript || !this.options.getConversationContext)) {
-      throw new VoiceSessionCreationError('PROVIDER_UNAVAILABLE', 'Natural conversation storage is unavailable', 503);
+      throw new VoiceSessionCreationError('PROVIDER_UNAVAILABLE', 'Realtime voice storage is unavailable', 503);
     }
     const conversationSessionId = request.purpose === 'conversation' && request.conversationId ? await this.options.getSessionIdentity?.(request.conversationId) : undefined;
     if (request.purpose === 'conversation' && !testVoice && !conversationSessionId) throw new VoiceSessionCreationError('SESSION_NOT_FOUND', 'Conversation session was not found', 404);
@@ -265,45 +183,22 @@ export class VoiceRealtimeRuntime {
         503,
       );
     }
-    const baseTts = request.mode === 'assistant' ? resolveStreamingTts(config) : undefined;
-    const personalVoice = personal?.voicePreference;
-    const tts = baseTts && personalVoice && baseTts.route.provider === personalVoice.provider
-      && baseTts.route.model === personalVoice.model ? {
-      ...baseTts,
-      config: {
-        ...baseTts.config,
-        providers: {
-          ...baseTts.config.providers,
-          [baseTts.route.provider]: {
-            ...baseTts.config.providers?.[baseTts.route.provider],
-            voice: personalVoice.voice,
-          },
-        },
-      },
-    } : baseTts;
     if (request.purpose === 'conversation' && !testVoice) {
       if (!request.conversationId || !await this.options.sessionExists(request.conversationId)) {
         throw new VoiceSessionCreationError('SESSION_NOT_FOUND', 'Conversation session was not found', 404);
       }
-      if (request.mode === 'natural' && this.options.sessionBusy(request.conversationId) && !this.options.agentBroker.restore) {
+      if (this.options.sessionBusy(request.conversationId) && !this.options.agentBroker.restore) {
         throw new VoiceSessionCreationError('SESSION_CONFLICT', 'Conversation session already has an active response', 409);
       }
       if (this.conversationReservations.has(request.conversationId)) {
         throw new VoiceSessionCreationError('SESSION_CONFLICT', 'Conversation session already has a voice connection', 409);
-      }
-      if (!omni && !tts) {
-        throw new VoiceSessionCreationError(
-          'PROVIDER_UNAVAILABLE',
-          'No configured PCM streaming text-to-speech provider is available',
-          503,
-        );
       }
     }
     if (this.tickets.size >= MAX_OUTSTANDING_TICKETS) {
       throw new VoiceSessionCreationError('SESSION_LIMIT', 'Too many outstanding realtime voice tickets', 429);
     }
 
-    return { request, config, omni, conversationSessionId, stt, tts, inputMode, personal };
+    return { request, config, omni, conversationSessionId, stt, inputMode };
   }
 
   async preflight(request: CreateVoiceSessionRequest): Promise<void> {
@@ -315,12 +210,8 @@ export class VoiceRealtimeRuntime {
     principalId: string,
     now = Date.now(),
   ): Promise<CreateVoiceSessionResponse> {
-    const { request: resolvedRequest, config, omni, conversationSessionId, stt, tts, inputMode, personal } = await this.prepareSession(request, now);
+    const { request: resolvedRequest, config, omni, conversationSessionId, stt, inputMode } = await this.prepareSession(request, now);
     request = resolvedRequest;
-    const openingGreeting = request.openingGreeting && request.openingGreeting.initiation === 'user'
-      && request.purpose === 'conversation' && request.mode === 'assistant' && personal?.state === 'ready'
-      && personal.voiceCallPreferences.openingGreetingEnabled
-      ? { responseId: `greeting_${crypto.randomUUID()}`, text: openingGreetingText(personal.userCallName, request.language ?? 'zh') } : undefined;
     const sessionId = crypto.randomUUID();
     const ticket = crypto.randomBytes(32).toString('base64url');
     const connectionEpoch = crypto.randomInt(1, 0x1_0000_0000);
@@ -330,11 +221,9 @@ export class VoiceRealtimeRuntime {
       : realtime.maxDictationMs;
     const claim: VoiceTicketClaim = {
       conversationSessionId,
-      openingGreeting,
       sessionId,
       connectionEpoch,
       principalId,
-      ...(request.purpose === 'conversation' && request.mode ? { mode: request.mode } : {}),
       request,
       inputMode,
       idleTimeoutMs: realtime.idleTimeoutMs,
@@ -342,7 +231,6 @@ export class VoiceRealtimeRuntime {
       silenceDurationMs: realtime.silenceDurationMs,
       stt,
       omni,
-      ...(tts ? { tts } : {}),
       config,
       createdAt: now,
       expiresAt: now + TICKET_TTL_MS,
@@ -352,8 +240,6 @@ export class VoiceRealtimeRuntime {
       this.conversationReservations.set(request.conversationId, sessionId);
     }
     return {
-      ...(request.openingGreeting ? { openingGreeting: { accepted: Boolean(openingGreeting),
-        ...(openingGreeting ? { greetingResponseId: openingGreeting.responseId } : {}) } } : {}),
       sessionId,
       ticket,
       ticketExpiresAt: new Date(claim.expiresAt).toISOString(),
@@ -361,7 +247,6 @@ export class VoiceRealtimeRuntime {
       protocolVersion: VOICE_REALTIME_PROTOCOL_VERSION,
       connectionEpoch,
       purpose: request.purpose,
-      ...(request.purpose === 'conversation' && request.mode ? { mode: request.mode } : {}),
       inputMode,
       bargeIn: omni?.route.provider === 'boson' || realtime.bargeIn,
       inputFormat: { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 },
@@ -371,7 +256,7 @@ export class VoiceRealtimeRuntime {
         maxSessionMs,
         idleTimeoutMs: claim.idleTimeoutMs,
       },
-      route: omni ? { engine: 'omni', omni: omni.route } : tts ? { engine: 'agent', stt: stt!.route, tts: tts.route } : { engine: 'dictation', stt: stt!.route },
+      route: omni ? { engine: 'omni', omni: omni.route } : { engine: 'dictation', stt: stt!.route },
     };
   }
 
@@ -413,23 +298,10 @@ export class VoiceRealtimeRuntime {
     if (id) void this.activeSessions.get(id)?.refreshContext?.();
   }
 
-  canOfferTaskUpdate(conversationId: string): boolean {
-    const sessionId = this.conversationReservations.get(conversationId);
-    const session = sessionId ? this.activeSessions.get(sessionId) : undefined;
-    return session?.engine?.canOfferTaskUpdate?.() === true;
-  }
-
   async offerReply(input: { conversationId: string; deliveryId: string; text: string }): Promise<boolean> {
     const sessionId = this.conversationReservations.get(input.conversationId);
     const session = sessionId ? this.activeSessions.get(sessionId) : undefined;
     return session?.engine?.offerReply?.(input) ?? false;
-  }
-
-  async offerTaskUpdate(input: { conversationId: string; clientMessageId: string; content: string }): Promise<boolean> {
-    const sessionId = this.conversationReservations.get(input.conversationId);
-    const session = sessionId ? this.activeSessions.get(sessionId) : undefined;
-    if (!session?.engine?.canOfferTaskUpdate?.()) return false;
-    return session.engine.offerTaskUpdate?.(input) ?? false;
   }
 
   async cancelSession(sessionId: string, ticket: string, principalId: string): Promise<boolean> {
@@ -509,13 +381,6 @@ export class VoiceRealtimeRuntime {
     let contextRefreshPending = false;
     let unsubscribeMemory: (() => void) | undefined;
     let unsubscribeSession: (() => void) | undefined;
-    let openingTimer: ReturnType<typeof setTimeout> | undefined;
-    let outputReady = false;
-    let pendingGreeting: OpeningGreetingIdentity | undefined;
-    const finishGreeting = (identity: OpeningGreetingIdentity, result: OpeningGreetingResult, reason?: string) => {
-      try { finishOpeningGreeting(identity, result, reason); }
-      catch (err) { log.warn({ err, ...identity, phase: 'opening_greeting_audit' }, 'Opening greeting audit failed'); }
-    };
     let inputMutationTail: Promise<void> = Promise.resolve();
 
     const send: VoiceEventSink = (type, payload) => {
@@ -544,8 +409,6 @@ export class VoiceRealtimeRuntime {
       if (shutdownCompletion) return shutdownCompletion;
       if (closed) return Promise.resolve();
       closed = true;
-      clearTimeout(openingTimer);
-      if (pendingGreeting) { finishGreeting(pendingGreeting, 'skipped', 'session_closed'); pendingGreeting = undefined; }
       shutdownCompletion = (async () => {
         unsubscribeMemory?.(); unsubscribeSession?.();
         clearTimeout(startTimer);
@@ -680,7 +543,7 @@ export class VoiceRealtimeRuntime {
           }
         }
         setupStage = 'engine';
-        if (consumed.request.purpose === 'conversation' && (!engineOmni || engineOmni.route.provider === 'boson')) {
+        if (consumed.request.purpose === 'conversation' && engineOmni?.route.provider === 'boson') {
           playbackEcho = new PcmPlaybackEcho();
         }
         const sendAudio = (responseId: string, bytes: Uint8Array) => {
@@ -721,13 +584,12 @@ export class VoiceRealtimeRuntime {
             onClose: shutdown,
           });
         } else {
-          const { createAgentVoiceEngine } = await import('./agentEngine.js');
+          const { createDictationVoiceEngine } = await import('./dictationEngine.js');
           if (closed) return;
-          engine = createAgentVoiceEngine({
-            claim: consumed, runtime: this.options, signal: abortController.signal, send, sendAudio, onClose: shutdown,
+          engine = createDictationVoiceEngine({
+            claim: consumed, signal: abortController.signal, send, onClose: shutdown,
           });
         }
-        if (consumed.openingGreeting) engine.prepareOpeningGreeting?.(consumed.openingGreeting);
         await engine.start();
         if (closed) return;
         if (context?.isCurrent?.() === false || context?.memory?.isCurrent() === false) {
@@ -746,12 +608,11 @@ export class VoiceRealtimeRuntime {
         }, 'Realtime voice session ready');
         send('session.ready', {
           purpose: consumed.request.purpose,
-          ...(consumed.mode ? { mode: consumed.mode } : {}),
           connectionEpoch: consumed.connectionEpoch,
           inputMode: consumed.inputMode,
           inputFormat: { encoding: 'pcm_s16le', sampleRate: 16_000, channels: 1 },
           media: { transport: 'websocket-pcm', codec: 'pcm_s16le', frameDurationMs: 20 },
-          route: consumed.omni ? { engine: 'omni', omni: consumed.omni.route } : consumed.tts ? { engine: 'agent', stt: consumed.stt!.route, tts: consumed.tts.route } : { engine: 'dictation', stt: consumed.stt!.route },
+          route: consumed.omni ? { engine: 'omni', omni: consumed.omni.route } : { engine: 'dictation', stt: consumed.stt!.route },
           heartbeatIntervalMs: VOICE_REALTIME_HEARTBEAT_INTERVAL_MS,
         });
         const readySession = this.activeSessions.get(consumed.sessionId);
@@ -835,35 +696,6 @@ export class VoiceRealtimeRuntime {
       }
       if (message.type === 'session.ping') {
         send('session.pong', {});
-      } else if (message.type === 'session.output_ready') {
-        if (!ready || !claim.request.openingGreeting || message.payload.connectionEpoch !== claim.connectionEpoch) {
-          socket.close(4400, 'Invalid output readiness'); return;
-        }
-        if (outputReady) return;
-        outputReady = true;
-        const greeting = claim.openingGreeting;
-        if (!greeting || !engine?.offerOpeningGreeting) return;
-        const identity = { principalId: claim.principalId, conversationId: claim.request.conversationId!,
-          logicalCallId: claim.request.openingGreeting.logicalCallId, responseId: greeting.responseId };
-        try {
-          if (!claimOpeningGreeting(identity)) return;
-        } catch (err) { log.warn({ err, sessionId: claim.sessionId }, 'Opening greeting claim failed'); return; }
-        // Cold cloud synthesis can take longer than two seconds. Keep a bounded
-        // startup window without cancelling the greeting before its first audio.
-        const deadlineAt = Date.now() + 10_000;
-        pendingGreeting = identity;
-        openingTimer = setTimeout(() => {
-          openingTimer = undefined;
-          pendingGreeting = undefined;
-          if (closed) { finishGreeting(identity, 'skipped', 'session_closed'); return; }
-          void engine!.offerOpeningGreeting!({ ...greeting, deadlineAt }).then(result => {
-            finishGreeting(identity, result);
-            log.info({ ...identity, sessionId: claim?.sessionId, phase: 'opening_greeting', result }, 'Opening greeting finished');
-          }).catch(err => {
-            finishGreeting(identity, 'failed');
-            log.warn({ err, ...identity, phase: 'opening_greeting' }, 'Opening greeting failed');
-          });
-        }, 0);
       } else if (message.type === 'session.stop') {
         void shutdown(message.payload.reason, true);
       } else if (message.type === 'session.metric') {
@@ -871,7 +703,7 @@ export class VoiceRealtimeRuntime {
         const key = `${responseId}:${metric}`;
         if (!clientMetrics.has(key) && clientMetrics.size < 512) {
           clientMetrics.add(key);
-          log.info({ sessionId: claim.sessionId, responseId, metric, durationMs, source: 'client', mode: claim.mode }, 'Voice client timing sample');
+          log.info({ sessionId: claim.sessionId, responseId, metric, durationMs, source: 'client' }, 'Voice client timing sample');
         }
       } else if (message.type === 'response.stop_playback') {
         if (!engine?.cancel(message.payload.responseId, 'client_cancelled')) {

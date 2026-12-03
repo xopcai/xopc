@@ -4,16 +4,16 @@ import { assertProviderUsage, getModelUsageOrigin } from '../../providers/model-
 import type { ModelManager } from './manager.js';
 
 export function resolveTurnModelRefs(modelManager: ModelManager, conversationId: string,
-  effective?: EffectiveAgentConfig, voiceModelRef?: string, checkCredentials = false) {
+  effective?: EffectiveAgentConfig, checkCredentials = false) {
   const configured = modelManager.getModelForSession(conversationId);
-  const background = !voiceModelRef && getModelUsageOrigin() === 'background'
+  const background = getModelUsageOrigin() === 'background'
     && !modelManager.hasSessionModelOverride?.(conversationId) && configured === effective?.models.chat.primary
     ? effective.models.background : undefined;
   const candidates = modelManager.getFallbackCandidatesForSession?.(conversationId, checkCredentials);
-  const selected = voiceModelRef ?? background?.primary ?? configured;
-  const refs = voiceModelRef ? [voiceModelRef] : background ? [background.primary, ...background.fallbacks]
+  const selected = background?.primary ?? configured;
+  const refs = background ? [background.primary, ...background.fallbacks]
     : candidates?.length ? candidates.map(candidate => `${candidate.provider}/${candidate.model}`) : [configured];
-  return { configured, selected, refs, useSessionModel: !voiceModelRef && !background };
+  return { configured, selected, refs, useSessionModel: !background };
 }
 
 export class TaskModelPreflightError extends Error {

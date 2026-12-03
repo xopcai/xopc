@@ -49,7 +49,7 @@ it('executes a generated native voice instruction through the real AgentSession 
       return stream;
     });
     const result = await runXopcEmbeddedTurn({ conversationId, runId: input.runId!, workspaceDir: root,
-      transcriptRuntime: runtime, voiceHistoryTokens: 4000, userMessage: { role: 'user', content: input.content, timestamp: Date.now() },
+      transcriptRuntime: runtime, userMessage: { role: 'user', content: input.content, timestamp: Date.now() },
       systemPrompt: 'Summarize briefly.', modelRef: 'openai/gpt-4.1', timeoutMs: 10000, tools: [],
       model: { id: 'gpt-4.1', name: 'Test', provider: 'openai', api: 'openai-completions', baseUrl: 'https://example.invalid',
         reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } });
