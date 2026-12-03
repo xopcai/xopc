@@ -4,10 +4,24 @@ export type ClarificationChannelRuntime = {
   answerText(conversationId: string, text: string, idempotencyKey: string): boolean;
 };
 
-let runtime: ClarificationChannelRuntime | null = null;
+interface ClarifyRuntimeState {
+  runtime: ClarificationChannelRuntime | null;
+}
+
+const CLARIFY_RUNTIME_KEY = Symbol.for('xopc.clarifyRuntime');
+
+function getState(): ClarifyRuntimeState {
+  const g = globalThis as Record<symbol, unknown>;
+  let state = g[CLARIFY_RUNTIME_KEY] as ClarifyRuntimeState | undefined;
+  if (!state) {
+    state = { runtime: null };
+    g[CLARIFY_RUNTIME_KEY] = state;
+  }
+  return state;
+}
 
 export function registerClarificationChannelRuntime(next: ClarificationChannelRuntime | null): void {
-  runtime = next;
+  getState().runtime = next;
 }
 
 export function answerClarificationChoiceFromChannel(
@@ -15,7 +29,7 @@ export function answerClarificationChoiceFromChannel(
   choiceIndex: number,
   idempotencyKey: string,
 ): boolean {
-  return runtime?.answerChoice(requestId, choiceIndex, idempotencyKey) ?? false;
+  return getState().runtime?.answerChoice(requestId, choiceIndex, idempotencyKey) ?? false;
 }
 
 export function answerClarificationTextFromChannel(
@@ -23,9 +37,9 @@ export function answerClarificationTextFromChannel(
   text: string,
   idempotencyKey: string,
 ): boolean {
-  return runtime?.answerText(conversationId, text, idempotencyKey) ?? false;
+  return getState().runtime?.answerText(conversationId, text, idempotencyKey) ?? false;
 }
 
 export function answerClarificationDecisionFromChannel(requestId: string, decision: 'approve' | 'deny', idempotencyKey: string): boolean {
-  return runtime?.answerDecision(requestId, decision, idempotencyKey) ?? false;
+  return getState().runtime?.answerDecision(requestId, decision, idempotencyKey) ?? false;
 }

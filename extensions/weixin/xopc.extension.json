@@ -104,6 +104,12 @@
   "contracts": {
     "channels": [
       "weixin"
+    ],
+    "tools": [
+      "weixin_list_targets",
+      "weixin_send_message",
+      "weixin_read_observed_messages",
+      "weixin_account_status"
     ]
   }
 }

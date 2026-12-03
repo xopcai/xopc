@@ -461,6 +461,12 @@
   "contracts": {
     "channels": [
       "telegram"
+    ],
+    "tools": [
+      "telegram_send_message",
+      "telegram_manage_message",
+      "telegram_get_chat",
+      "telegram_read_observed_messages"
     ]
   }
 }

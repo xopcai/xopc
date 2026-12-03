@@ -242,8 +242,10 @@ export async function handleSlackSlashCommand(params: {
     isEnterpriseInstall: params.identity.isEnterpriseInstall,
   });
 
+  const dmScope =
+    cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
   const { conversationId } = params.host.resolveRoute({
-    config: cfg,
+    config: { ...cfg, session: { ...cfg.session, dmScope } },
     channel: 'slack',
     accountId: account.accountId,
     peerKind: isDirect ? 'direct' : 'group',

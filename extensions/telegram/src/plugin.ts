@@ -192,6 +192,14 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
 
   commands!: ChannelCommandAdapter;
 
+  getCurrentConfig(): Config | undefined {
+    return this.cfg;
+  }
+
+  getBot(accountId = 'default'): Bot | undefined {
+    return this.accountManager?.getBot(accountId);
+  }
+
   async init(options: ChannelPluginInitOptions): Promise<void> {
     this.bus = options.bus;
     this.cfg = options.config;

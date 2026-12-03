@@ -1,5 +1,7 @@
 /**
  * Channel exec-approval gate — plugins register handlers; agent runtime invokes before risky tools.
+ * Backed by a `globalThis[Symbol.for(...)]` map so standalone Electron extension bundles
+ * share approval handlers with `out/server/gateway.js`.
  */
 
 import type { Config } from '../config/schema.js';
@@ -19,9 +21,20 @@ export interface ExecApprovalHandler {
   requestApproval(cfg: Config, payload: ExecApprovalRequestPayload): Promise<boolean>;
 }
 
-const handlers = new Map<string, ExecApprovalHandler>();
+const EXEC_APPROVAL_HANDLERS_KEY = Symbol.for('xopc.execApprovalRuntime');
+
+function getHandlers(): Map<string, ExecApprovalHandler> {
+  const g = globalThis as Record<symbol, unknown>;
+  let map = g[EXEC_APPROVAL_HANDLERS_KEY] as Map<string, ExecApprovalHandler> | undefined;
+  if (!map) {
+    map = new Map<string, ExecApprovalHandler>();
+    g[EXEC_APPROVAL_HANDLERS_KEY] = map;
+  }
+  return map;
+}
 
 export function registerChannelExecApprovalHandler(channelId: string, handler: ExecApprovalHandler): () => void {
+  const handlers = getHandlers();
   handlers.set(channelId, handler);
   return () => handlers.delete(channelId);
 }
@@ -30,7 +43,7 @@ export async function maybeRequestChannelExecApproval(params: {
   cfg: Config;
   payload: ExecApprovalRequestPayload;
 }): Promise<{ required: boolean; approved: boolean; reason?: string }> {
-  const handler = handlers.get(params.payload.channel);
+  const handler = getHandlers().get(params.payload.channel);
   if (!handler) {
     return { required: false, approved: true };
   }

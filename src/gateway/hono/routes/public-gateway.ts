@@ -26,6 +26,7 @@ import {
   setSlackRealtimeEventPublisher,
 } from '../../../channels/slack-runtime-bridge.js';
 import { setChannelRealtimeEventPublisher } from '../../../channels/channel-event-bridge.js';
+import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
 import type { GatewayService } from '../../service.js';
 import { serveStaticFile } from '../lib/static-ui.js';
 
@@ -59,17 +60,76 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     service.emit(eventName, event);
   });
 
+  const handlePluginWebhook = async (c: import('hono').Context) => {
+    const rawBody = c.req.method === 'GET' || c.req.method === 'HEAD' ? '' : await c.req.text();
+    const headers: Record<string, string> = {};
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key.toLowerCase()] = value;
+    });
+    const query: Record<string, string> = {};
+    const url = new URL(c.req.url);
+    url.searchParams.forEach((value, key) => {
+      query[key] = value;
+    });
+    const result = await dispatchChannelWebhook({
+      method: c.req.method,
+      path: c.req.path,
+      rawBody,
+      headers,
+      query,
+    });
+    if (!result) return null;
+    if (result.headers) {
+      for (const [k, v] of Object.entries(result.headers)) {
+        c.header(k, v);
+      }
+    }
+    if (result.status === 204) {
+      return c.body(null, 204);
+    }
+    const status = result.status as 200 | 201 | 202 | 400 | 401 | 403 | 404 | 405 | 500;
+    if (result.body !== undefined) {
+      return c.json(result.body, status);
+    }
+    return c.text(result.text ?? '', status);
+  };
+
+  // Generic public webhook ingress for channel plugins and extensions (e.g. /webhooks/<channel>/*).
+  // Cryptographic verification is enforced by each registered webhook handler.
+  app.all('/webhooks/*', async (c) => {
+    const res = await handlePluginWebhook(c);
+    if (res) return res;
+    return c.json({ ok: false, error: 'Webhook route is not registered.' }, 404);
+  });
+
   // Public Slack HTTP Request URLs ingress (Events API, Interactivity, Slash Commands).
   // Verified via Slack HMAC-SHA256 signingSecret inside the registered Slack webhook handler.
   app.post('/slack/*', async (c) => {
     const rawBody = await c.req.text();
-    const result = await dispatchSlackWebhookViaBridge({
+    const headers: Record<string, string> = {};
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key.toLowerCase()] = value;
+    });
+    const query: Record<string, string> = {};
+    new URL(c.req.url).searchParams.forEach((value, key) => {
+      query[key] = value;
+    });
+    const genericResult = await dispatchChannelWebhook({
+      method: c.req.method,
       path: c.req.path,
       rawBody,
-      contentType: c.req.header('content-type') ?? '',
-      signature: c.req.header('x-slack-signature') ?? '',
-      timestamp: c.req.header('x-slack-request-timestamp') ?? '',
+      headers,
+      query,
     });
+    const result =
+      genericResult ??
+      (await dispatchSlackWebhookViaBridge({
+        path: c.req.path,
+        rawBody,
+        contentType: c.req.header('content-type') ?? '',
+        signature: c.req.header('x-slack-signature') ?? '',
+        timestamp: c.req.header('x-slack-request-timestamp') ?? '',
+      }));
     if (!result) {
       return c.json({ ok: false, error: 'Slack HTTP webhook route is not active.' }, 404);
     }

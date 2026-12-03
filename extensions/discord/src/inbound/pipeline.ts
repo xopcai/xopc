@@ -189,9 +189,9 @@ export function createDiscordInboundPipeline(deps: {
     const isGroup = Boolean(primary.guildId);
     const chatId = `${isGroup ? 'group' : 'user'}:${primary.channelId}`;
 
-    const routingConfig = !cfg.session?.dmScope
-      ? { ...cfg, session: { ...cfg.session, dmScope: 'per-account-channel-peer' as const } }
-      : cfg;
+    const dmScope =
+      cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
+    const routingConfig = { ...cfg, session: { ...cfg.session, dmScope } };
     const { conversationId } = host.resolveRoute({
       config: routingConfig,
       channel: 'discord',
@@ -545,8 +545,10 @@ export function createDiscordInboundPipeline(deps: {
           await replyInteraction('Action received.', true);
           const isGroup = Boolean(guildId);
           const chatId = `${isGroup ? 'group' : 'user'}:${channelId}`;
+          const dmScope =
+            cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
           const { conversationId } = host.resolveRoute({
-            config: cfg,
+            config: { ...cfg, session: { ...cfg.session, dmScope } },
             channel: 'discord',
             accountId,
             peerKind: isGroup ? 'group' : 'direct',
@@ -577,8 +579,10 @@ export function createDiscordInboundPipeline(deps: {
         await replyInteraction(`Running \`/${cmdName}\`…`, true);
         const isGroup = Boolean(guildId);
         const chatId = `${isGroup ? 'group' : 'user'}:${channelId}`;
+        const dmScope =
+          cfg.session?.dmScope === 'per-channel-peer' ? 'per-channel-peer' : ('per-account-channel-peer' as const);
         const { conversationId } = host.resolveRoute({
-          config: cfg,
+          config: { ...cfg, session: { ...cfg.session, dmScope } },
           channel: 'discord',
           accountId,
           peerKind: isGroup ? 'group' : 'direct',

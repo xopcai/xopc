@@ -5,6 +5,8 @@ import { randomBytes } from 'node:crypto';
 import { persistInboundAttachments } from '@xopcai/xopc/channels/attachments/inbound-persist.js';
 import { handleChannelConnectionProbe } from '@xopcai/xopc/channels/connection-probe.js';
 import { commandRegistry } from '@xopcai/xopc/chat-commands/registry.js';
+import { publishChannelRealtimeEvent } from '@xopcai/xopc/channels/channel-event-bridge.js';
+import { weixinObservedCache } from './observed-cache.js';
 import type { Config } from '@xopcai/xopc/config/schema.js';
 import type { MessageBus } from '@xopcai/xopc/infra/bus/index.js';
 import { issuePairingChallenge, resolveWeixinPairingPath } from '@xopcai/xopc/channels/pairing/index.js';
@@ -242,6 +244,24 @@ export async function processWeixinInboundMessage(
 
   deps.abortSignal?.throwIfAborted();
   if (!body && !attachments.length) return;
+  const messageId = full.message_id != null ? String(full.message_id) : undefined;
+  weixinObservedCache.record({
+    accountId: deps.accountId,
+    chatId: senderId,
+    senderId,
+    messageId,
+    text: body,
+    timestamp: Date.now(),
+  });
+  publishChannelRealtimeEvent('weixin.event', {
+    type: 'message',
+    accountId: deps.accountId,
+    chatId: senderId,
+    senderId,
+    messageId,
+    textPreview: body.slice(0, 200),
+  });
+
   await deps.bus.publishInbound({
     channel: 'weixin',
     sender_id: senderId,
@@ -250,7 +270,7 @@ export async function processWeixinInboundMessage(
     metadata: {
       accountId: deps.accountId,
       conversationId,
-      messageId: full.message_id != null ? String(full.message_id) : undefined,
+      messageId,
       isGroup: false,
       isCommand: Boolean(commandRegistry.parseRegisteredSlashCommand(body)),
       contextToken: ctx.context_token,
