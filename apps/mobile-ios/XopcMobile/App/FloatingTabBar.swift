@@ -249,7 +249,9 @@ struct FloatingTabBar: View {
             BottomTabLayoutEditor.tabDisplayLabel(space(for: spaceID)?.name ?? spaceLabels[spaceID], fallback: spaceID)
         }
     }
+}
 
+private extension FloatingTabBar {
     private func accessibilityValue(for tab: MobileTab) -> Text {
         switch tab {
         case .ada:
