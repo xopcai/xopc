@@ -1,4 +1,5 @@
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import { toAgentEntry } from '../agent-catalog/types.js';
 import { resolveEffectiveAgentConfig } from '../agent-config/index.js';
 import type { Config } from '../config/schema.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
@@ -56,8 +57,7 @@ export class PersonalPromptContext {
         && !agent.specialistProfile?.domains?.includes('coordination'))
       .sort((a, b) => Number(STARTER_SPECIALIST_IDS.has(a.id)) - Number(STARTER_SPECIALIST_IDS.has(b.id)) || a.id.localeCompare(b.id))
       .map(agent => {
-        const { revision: _rev, provisioningState: _state, provisioningError: _err,
-          createdAt: _c, updatedAt: _u, deletedAt: _d, ...entry } = agent;
+        const entry = toAgentEntry(agent);
         const effective = resolveEffectiveAgentConfig({ defaults, agent: entry }).config;
         const caps: string[] = [];
         if (allowsPersonalAgentTool(effective, 'xopc_tool_execute')) caps.push('connected_apps');

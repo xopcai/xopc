@@ -5,6 +5,7 @@
 import { Command } from 'commander';
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
 import { AgentCatalogService } from '../../agent-catalog/service.js';
+import { AgentStoreService } from '../../agent-catalog/store-service.js';
 import {
   normalizeAgentId,
   resolveAgentDir,
@@ -12,7 +13,9 @@ import {
   resolveDefaultAgentId,
   validateAgentIdForNewAgent,
 } from '../../agent/agent-scope.js';
+import { AutomationService } from '../../automations/index.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
+import { loadConfig } from '../../config/index.js';
 import { colors } from '../utils/colors.js';
 
 export function registerAgentsCli(program: Command): void {
@@ -133,6 +136,114 @@ export function registerAgentsCli(program: Command): void {
         if (purged) {
           console.log('  On-disk workspace/state removed.');
         }
+      }
+    });
+
+  agents
+    .command('search')
+    .description('Browse and search Agent blueprints on xopc-store')
+    .argument('[query]', 'Search query')
+    .option('--category <category>', 'Filter by team/category id')
+    .option('--sort <sort>', 'Sort order: downloads | newest', 'downloads')
+    .option('--json', 'Output JSON')
+    .action(async (query: string | undefined, opts: { category?: string; sort?: string; json?: boolean }) => {
+      try {
+        const store = new AgentStoreService({ getConfig: () => loadConfig() });
+        const result = await store.listStoreAgents({
+          q: query,
+          category: opts.category,
+          sort: opts.sort === 'newest' ? 'newest' : 'downloads',
+          pageSize: 50,
+        });
+        if (opts.json) {
+          console.log(JSON.stringify(result, null, 2));
+          return;
+        }
+        console.log(colors.cyan(`xopc-store Agents (${result.meta.total}) — ${result.storeBaseUrl}`));
+        if (result.items.length === 0) {
+          console.log('No matching Agents found.');
+          return;
+        }
+        for (const item of result.items) {
+          const title = item.localizations?.['zh-CN']?.displayName ?? item.localizations?.en?.displayName ?? item.name;
+          const badge = item.installed ? colors.green(' [installed]') : '';
+          const cat = item.category ? colors.gray(` [${item.category}]`) : '';
+          console.log(`- ${colors.bold(item.name)} (${title})${cat}${badge}`);
+          console.log(`  ${item.description}`);
+        }
+      } catch (error) {
+        console.error(colors.red('Error:'), error instanceof Error ? error.message : String(error));
+        process.exit(1);
+      }
+    });
+
+  agents
+    .command('install')
+    .description('Install an Agent blueprint from xopc-store')
+    .argument('<slug>', 'Agent package slug on xopc-store')
+    .option('--version <semver>', 'Install a specific version')
+    .option('--id <agentId>', 'Custom local Agent id')
+    .option('--remix', 'Install a fresh editable copy even if already installed', false)
+    .option('--no-routines', 'Skip creating bundled disabled-by-default automations')
+    .option('--json', 'Output JSON summary')
+    .action(
+      async (
+        slug: string,
+        opts: { version?: string; id?: string; remix?: boolean; routines?: boolean; json?: boolean },
+      ) => {
+        try {
+          const store = new AgentStoreService({
+            getConfig: () => loadConfig(),
+            automationService: new AutomationService(),
+          });
+          const result = await store.installFromStore({
+            packageName: slug,
+            version: opts.version,
+            agentId: opts.id,
+            remix: opts.remix,
+            includeRoutines: opts.routines !== false,
+          });
+          if (opts.json) {
+            console.log(JSON.stringify(result, null, 2));
+            return;
+          }
+          const verb = result.alreadyInstalled ? 'Already installed' : 'Installed';
+          console.log(colors.green('✓'), `${verb} Agent "${result.agent.id}" (${result.agent.profile?.name ?? slug}) v${result.agent.storeVersion ?? '1.0.0'}`);
+          if (result.createdRoutineIds.length > 0) {
+            console.log(`  Created ${result.createdRoutineIds.length} routine(s) (disabled by default — enable in Automations).`);
+          }
+          const missingDeps = result.dependencyStatus.filter((d) => d.status !== 'installed');
+          if (missingDeps.length > 0) {
+            console.log(colors.yellow('  Optional / recommended capabilities to connect:'));
+            for (const dep of missingDeps) {
+              console.log(`    - [${dep.kind}] ${dep.displayName ?? dep.name} (${dep.status})`);
+            }
+          }
+        } catch (error) {
+          console.error(colors.red('Error:'), error instanceof Error ? error.message : String(error));
+          process.exit(1);
+        }
+      },
+    );
+
+  agents
+    .command('upgrade')
+    .description('Upgrade an uncustomized Store Agent to the latest version')
+    .argument('<id>', 'Local Agent id')
+    .option('--version <semver>', 'Target version')
+    .option('--json', 'Output JSON summary')
+    .action(async (id: string, opts: { version?: string; json?: boolean }) => {
+      try {
+        const store = new AgentStoreService({ getConfig: () => loadConfig() });
+        const updated = await store.upgradeFromStore(id, { version: opts.version });
+        if (opts.json) {
+          console.log(JSON.stringify({ agent: updated }, null, 2));
+          return;
+        }
+        console.log(colors.green('✓'), `Upgraded Agent "${updated.id}" to v${updated.storeVersion ?? 'latest'}`);
+      } catch (error) {
+        console.error(colors.red('Error:'), error instanceof Error ? error.message : String(error));
+        process.exit(1);
       }
     });
 }

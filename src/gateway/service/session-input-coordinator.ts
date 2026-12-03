@@ -270,8 +270,8 @@ export class SessionInputCoordinator {
   snapshot(conversationId: string): SessionInputState {
     return getSessionInputState(conversationId);
   }
-  resumeBrowser(conversationId: string, waitId: string): void {
-    queueBrowserAssistance(conversationId, waitId);
+  resumeBrowser(conversationId: string, waitId: string, options?: { embeddedBrowserGrantId?: string }): void {
+    queueBrowserAssistance(conversationId, waitId, options);
     this.publish(conversationId);
     void this.drain(conversationId);
   }

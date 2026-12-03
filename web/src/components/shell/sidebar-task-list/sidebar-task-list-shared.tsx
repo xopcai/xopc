@@ -298,8 +298,7 @@ export function groupRecentSessions(sessions: SessionMetadata[]): Record<RecentP
 
 export function rowShellClass(isActive: boolean): string {
   return cn(
-    'sidebar-hover-row group relative flex min-h-[2.125rem] w-full min-w-0 items-center rounded-lg pr-1 text-left text-[0.9375rem] leading-[1.375rem] transition-colors duration-200 ease-out',
-    'pl-6',
+    'sidebar-hover-row group relative flex min-h-[2.125rem] w-full min-w-0 items-center gap-1 rounded-lg pr-1 text-left text-[0.9375rem] leading-[1.375rem] transition-colors duration-200 ease-out',
     'focus-within:outline-none',
     isActive
       ? 'bg-accent-soft font-medium text-fg before:pointer-events-none before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-accent'

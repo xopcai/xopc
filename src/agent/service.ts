@@ -305,6 +305,7 @@ export class AgentService {
       canConfigureEndpoint: config.canConfigureEndpoint,
       deliverOutbound: config.deliverOutbound,
       emitBrowserEvent: config.emitBrowserEvent,
+      embeddedBrowserGrants: config.embeddedBrowserGrants,
       getNotesService: config.getNotesService,
       getProjectService: config.getProjectService,
       getWorkDiscovery: config.getWorkDiscovery,

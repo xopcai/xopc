@@ -16,7 +16,7 @@ import {
 import { resolveAgentWorkspaceDir } from '../agent/agent-scope.js';
 import { AgentCatalogRepository } from './repository.js';
 import { AgentCatalogService } from './service.js';
-import type { StoredAgent } from './types.js';
+import { toAgentEntry, type StoredAgent } from './types.js';
 
 const AgentIdInputSchema = z.strictObject({ id: AgentEntrySchema.shape.id });
 const EmptyInputSchema = z.strictObject({});
@@ -24,6 +24,12 @@ const StoredAgentSchema = AgentEntrySchema.extend({
   revision: z.number().int().positive(),
   provisioningState: z.enum(['pending', 'ready', 'error']),
   provisioningError: z.string().optional(),
+  sourceKind: z.enum(['authored', 'starter', 'store']).optional(),
+  storePackageName: z.string().optional(),
+  storeVersion: z.string().optional(),
+  storeSourceHash: z.string().optional(),
+  storeManifestJson: z.string().optional(),
+  customized: z.boolean().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   deletedAt: z.number().int().nonnegative().optional(),
@@ -56,9 +62,7 @@ const AgentDeleteOutputSchema = z.object({
 });
 
 function effective(repository: AgentCatalogRepository, agent: AgentEntry) {
-  const stored = agent as StoredAgent;
-  const { revision: _revision, provisioningState: _state, provisioningError: _error,
-    createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry } = stored;
+  const entry = toAgentEntry(agent as StoredAgent);
   return resolveEffectiveAgentConfig({
     defaults: repository.getSettings().defaults,
     agent: entry,
@@ -153,8 +157,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     output: AgentMutationOutputSchema,
     execute({ id, expectedRevision, patch }) {
       const current = requireAgent(repository, id);
-      const { revision: _revision, provisioningState: _state, provisioningError: _error,
-        createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry } = current;
+      const entry = toAgentEntry(current);
       const agent = translateMutationError(() => repository.update(
         id,
         expectedRevision,
@@ -177,8 +180,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     output: AgentMutationOutputSchema,
     execute({ id, expectedRevision, patch }) {
       const current = requireAgent(repository, id);
-      const { revision: _revision, provisioningState: _state, provisioningError: _error,
-        createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry } = current;
+      const entry = toAgentEntry(current);
       const profile = AgentProfileSchema.parse({ ...entry.profile, ...patch });
       const agent = translateMutationError(() => repository.update(
         id, expectedRevision, { ...entry, profile }, { reprovision: true },
@@ -206,8 +208,7 @@ export function registerAgentCapabilities(dispatcher: CapabilityDispatcher): voi
     output: AgentMutationOutputSchema,
     execute({ id, expectedRevision }) {
       const current = requireAgent(repository, id);
-      const { revision: _revision, provisioningState: _state, provisioningError: _error,
-        createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry } = current;
+      const entry = toAgentEntry(current);
       const agent = translateMutationError(() => repository.update(id, expectedRevision, { ...entry, enabled: false, id }));
       return { ok: true as const, ...view(repository, agent) };
     },

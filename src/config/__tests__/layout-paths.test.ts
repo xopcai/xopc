@@ -14,6 +14,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { initializeTestAgentCatalog } from '../../agent-catalog/test-support.js';
@@ -143,6 +144,11 @@ describe('Layout alignment: state root and workspace paths', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('prefers source extensions/ over dist/extensions/ when running from TypeScript sources', () => {
+    const repoExtensions = fileURLToPath(new URL('../../../extensions', import.meta.url));
+    expect(resolveBundledExtensionsDir()).toBe(repoExtensions);
   });
 });
 

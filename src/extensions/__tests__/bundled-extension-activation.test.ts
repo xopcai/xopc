@@ -93,4 +93,30 @@ describe('ExtensionLoader slot claims', () => {
     expect(claimExtensionSlots('dashscope', manifest)).toBe(true);
     expect(claimExtensionSlots('minimax', { ...manifest, id: 'minimax', name: 'MiniMax' })).toBe(true);
   });
+
+  it('prefers TypeScript source entry over dist fallback for bundled extensions when running from src/', () => {
+    const loader = new ExtensionLoader();
+    const moduleEntryCandidates = (
+      loader as unknown as {
+        moduleEntryCandidates(
+          extensionPath: string,
+          manifest: ExtensionManifest,
+          source: 'bundled' | 'global' | 'workspace' | 'config',
+        ): string[];
+      }
+    ).moduleEntryCandidates.bind(loader);
+
+    const extensionPath = join(process.cwd(), 'extensions', 'weixin');
+    const candidates = moduleEntryCandidates(
+      extensionPath,
+      { id: 'weixin', name: 'Weixin', version: '0.1.0', main: 'src/index.js' } as ExtensionManifest,
+      'bundled',
+    );
+
+    const tsEntry = join(extensionPath, 'src', 'index.ts');
+    const distEntry = join(process.cwd(), 'dist', 'extensions', 'weixin', 'src', 'index.js');
+    expect(candidates.indexOf(tsEntry)).toBeGreaterThan(-1);
+    expect(candidates.indexOf(distEntry)).toBeGreaterThan(-1);
+    expect(candidates.indexOf(tsEntry)).toBeLessThan(candidates.indexOf(distEntry));
+  });
 });

@@ -57,6 +57,7 @@ export const sessionInputContentSchema = z.strictObject({
   })).max(5).optional(),
   browserContexts: browserPageContextsInputSchema.optional(),
   appContext: AppContextEnvelopeSchema.optional(),
+  browserGrantId: z.string().trim().min(1).max(128).optional(),
 });
 
 const originSchema = z.discriminatedUnion('type', [
@@ -80,7 +81,7 @@ export const sessionInputCommandSchema = z.discriminatedUnion('kind', [
 
 export const sessionMaterializeCommandSchema = z.strictObject({
   commandId: z.string().min(1).max(128), creation: sessionCreationSchema,
-  purpose: z.enum(['voice', 'session_resources']),
+  purpose: z.enum(['voice', 'session_resources', 'embedded_browser']),
 });
 
 export type SessionCreation = z.infer<typeof sessionCreationSchema>;

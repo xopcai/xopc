@@ -324,7 +324,7 @@ export function resolveSkillsCachePath(agentId: string): string {
  * Layout-dependent candidates (first existing wins):
  * - `XOPC_BUNDLED_EXTENSIONS_ROOT` (Electron packaged gateway override)
  * - `dist/src/config` → `dist/extensions` (npm / gateway)
- * - `src/config` → `dist/extensions` when built, else `extensions/` (dev, tsx)
+ * - `src/config` → `extensions/` first, else `dist/extensions` (dev, tsx — avoids stale `dist/` split graphs)
  * - `dist/gateway/server` → `dist/extensions` (bundled CLI)
  * - `out/server` → `dist/electron/extensions` (Electron extension bundles)
  */
@@ -352,17 +352,26 @@ export function resolveBundledExtensionsDir(): string | null {
     const srcDir = dirname(currentFile);
     const isElectronServerBundle = srcDir.endsWith(`${sep}out${sep}server`);
     const isCliServerBundle = srcDir.endsWith(`${sep}dist${sep}gateway${sep}server`);
+    const isTsSource = /\.(m|c)?ts$/i.test(currentFile);
     const candidates = isCliServerBundle
       ? [join(srcDir, '..', '..', 'extensions')]
       : isElectronServerBundle
         ? [join(srcDir, '..', '..', 'dist', 'electron', 'extensions')]
-        : [
-            // Prefer compiled extensions in dev because manifests point at built JS.
-            join(srcDir, '..', '..', 'dist', 'extensions'),
-            join(srcDir, '..', '..', 'extensions'),
-            join(srcDir, '..', '..', '..', 'dist', 'extensions'),
-            join(srcDir, '..', '..', '..', 'extensions'),
-          ];
+        : isTsSource
+          ? [
+              // Running from TypeScript sources (tsx/vitest): prefer source extensions so
+              // bundled plugins share the live src/ module graph instead of stale dist/ builds.
+              join(srcDir, '..', '..', 'extensions'),
+              join(srcDir, '..', '..', 'dist', 'extensions'),
+              join(srcDir, '..', '..', '..', 'extensions'),
+              join(srcDir, '..', '..', '..', 'dist', 'extensions'),
+            ]
+          : [
+              join(srcDir, '..', '..', 'dist', 'extensions'),
+              join(srcDir, '..', '..', 'extensions'),
+              join(srcDir, '..', '..', '..', 'dist', 'extensions'),
+              join(srcDir, '..', '..', '..', 'extensions'),
+            ];
     for (const dir of candidates) {
       // A partial direct tsdown build can create dist/extensions without copying manifests.
       // Ignore that incomplete directory so source-tree development falls back to extensions/.

@@ -75,8 +75,21 @@ export class AgentCatalogService {
     const current = this.repository.get(agentId);
     if (!current) throw new Error(`Agent "${agentId}" not found`);
     if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new Error('Agent revision conflict');
-    const { revision, provisioningState: _state, provisioningError: _error,
-      createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...entry } = current;
+    const {
+      revision,
+      provisioningState: _state,
+      provisioningError: _error,
+      sourceKind: _sourceKind,
+      storePackageName: _storePkg,
+      storeVersion: _storeVer,
+      storeSourceHash: _storeHash,
+      storeManifestJson: _storeManifest,
+      customized: _customized,
+      createdAt: _created,
+      updatedAt: _updated,
+      deletedAt: _deleted,
+      ...entry
+    } = current;
     const next = { ...entry, ...patch, id: agentId } as AgentEntry;
     await this.provision(next);
     beforeCommit?.();

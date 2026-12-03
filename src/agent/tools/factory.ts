@@ -117,6 +117,8 @@ import { RemoteDeviceBrowserDriver } from '../../browser/remote/device-driver.js
 import { RemoteDeviceBrowserRuntime } from '../../browser/remote/device-runtime.js';
 import { remoteBrowserEndpoint } from '../../browser/remote/device-target.js';
 import { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
+import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-registry.js';
+import { EmbeddedTabBrowserRuntime } from '../../browser/embedded/runtime.js';
 import { getBrowserTabBinding } from '../../storage/sqlite/browser-tab-binding-repository.js';
 import { createBrowserUseTool } from './browser/tool/browser-use-tool.js';
 import { ComputerRuntime } from '../../computer/runtime.js';
@@ -206,6 +208,7 @@ export interface ToolFactoryDeps {
   getSetupSceneService?: () => import('../../self-config/setup-engine.js').UnifiedSetupSceneService | undefined;
   getCapabilityChannelState?: () => import('../../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
+  embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
   /** Gateway: enables the `xopc_use` product-object tool. */
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
@@ -324,6 +327,7 @@ export class AgentToolsFactory {
 
   private browserRuntime: BrowserRuntime | null = null;
   private readonly deviceBrowserRuntimes = new Map<string, { owner: string; runtime: RemoteDeviceBrowserRuntime; driver?: RemoteDeviceBrowserDriver; releaseTarget?: () => void }>();
+  private readonly embeddedTabRuntimes = new Map<string, { conversationId: string; runtime: EmbeddedTabBrowserRuntime }>();
   /** Cached readiness probe keyed by the active driver configuration. */
   private browserReadinessCache: {
     key: string;
@@ -471,7 +475,47 @@ export class AgentToolsFactory {
       && key !== JSON.stringify([owner, selected]))) throw new Error('BROWSER_REMOTE_PREVIOUS_SESSION_UNRELEASED');
     return selected;
   }
+  private embeddedBrowserGrantForCurrentRun(conversationId: string | undefined) {
+    if (!conversationId || !this.deps.embeddedBrowserGrants) return undefined;
+    const runId = getEmbeddedExecutionRunId();
+    if (!runId) return undefined;
+    return this.deps.embeddedBrowserGrants.getActiveForRun(conversationId, runId);
+  }
+
+  private embeddedTabRuntimeForCurrentRun(conversationId: string | undefined): EmbeddedTabBrowserRuntime | undefined {
+    const grant = this.embeddedBrowserGrantForCurrentRun(conversationId);
+    const runId = getEmbeddedExecutionRunId();
+    if (!grant || !conversationId || !runId || !this.deps.endpointTools || !this.deps.embeddedBrowserGrants) return undefined;
+    const key = `${conversationId}:${runId}:${grant.grantId}`;
+    const existing = this.embeddedTabRuntimes.get(key);
+    if (existing) return existing.runtime;
+    const runtime = new EmbeddedTabBrowserRuntime({
+      endpoints: this.deps.endpointTools,
+      grants: this.deps.embeddedBrowserGrants,
+      grantId: grant.grantId,
+      conversationId,
+      runId,
+      origin: grant.origin,
+      getConfig: () => {
+        const config = this.deps.getConfig?.();
+        if (!config) throw new Error('Browser configuration is unavailable');
+        return config.browser;
+      },
+      emitSafeEvent: (type, payload) => this.deps.emitBrowserEvent?.(type, payload),
+    });
+    this.embeddedTabRuntimes.set(key, { conversationId, runtime });
+    return runtime;
+  }
+
+  private async closeEmbeddedTabRuntimes(conversationId?: string): Promise<void> {
+    const entries = [...this.embeddedTabRuntimes].filter(([, entry]) => conversationId === undefined || entry.conversationId === conversationId);
+    await Promise.allSettled(entries.map(([, entry]) => entry.runtime.shutdown()));
+    for (const [key] of entries) this.embeddedTabRuntimes.delete(key);
+  }
+
   private browserRuntimeForTurn(owner: string | undefined): BrowserRuntime {
+    const embeddedRuntime = this.embeddedTabRuntimeForCurrentRun(owner);
+    if (embeddedRuntime) return embeddedRuntime;
     const endpointId = this.deviceBrowserTarget(owner);
     if (!endpointId || !owner) return this.ensureBrowserRuntime();
     const key = JSON.stringify([owner, endpointId]), existing = this.deviceBrowserRuntimes.get(key);
@@ -517,7 +561,13 @@ export class AgentToolsFactory {
     });
   }
 
-  hasBrowserSessions(): boolean { return Boolean(this.browserRuntime?.hasSessions() || [...this.deviceBrowserRuntimes.values()].some(entry => entry.runtime.hasSessions())); }
+  hasBrowserSessions(): boolean {
+    return Boolean(
+      this.browserRuntime?.hasSessions()
+      || [...this.deviceBrowserRuntimes.values()].some(entry => entry.runtime.hasSessions())
+      || [...this.embeddedTabRuntimes.values()].some(entry => entry.runtime.hasSessions()),
+    );
+  }
 
   private async closeBrowserResources(resources: Array<() => Promise<unknown>>): Promise<void> {
     const failures: unknown[] = [];
@@ -527,6 +577,7 @@ export class AgentToolsFactory {
   /** Close every independent resource even when one device cannot confirm stop. Failed runtimes remain quarantined. */
   async shutdownBrowser(): Promise<void> {
     await this.closeBrowserResources([
+      ...(this.embeddedTabRuntimes.size ? [() => this.closeEmbeddedTabRuntimes()] : []),
       ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes()] : []),
       async () => { await this.computerRuntime?.shutdown(); this.computerRuntime = undefined; },
       async () => { this.browserReadinessCache = null; await this.browserRuntime?.shutdown(); this.browserRuntime = null; },
@@ -536,6 +587,7 @@ export class AgentToolsFactory {
   /** Drop the tab for a session when its agent instance is removed. */
   async closeBrowserPageForSession(conversationId: string): Promise<void> {
     await this.closeBrowserResources([
+      ...(this.embeddedTabRuntimes.size ? [() => this.closeEmbeddedTabRuntimes(conversationId)] : []),
       ...(this.deviceBrowserRuntimes.size ? [() => this.closeDeviceBrowserRuntimes(conversationId)] : []),
       async () => { await this.computerRuntime?.close(conversationId); },
       async () => { await this.browserRuntime?.closeTaskSession(conversationId); },
@@ -1129,11 +1181,16 @@ export class AgentToolsFactory {
         ? [
             createBrowserUseTool({
               getRuntime: () => this.browserRuntimeForTurn(currentConversationId()),
-              getSetupService: () => this.deviceBrowserTarget(currentConversationId()) ? undefined : this.deps.getBrowserSetupService?.(),
+              getSetupService: () => (this.embeddedBrowserGrantForCurrentRun(currentConversationId()) || this.deviceBrowserTarget(currentConversationId()))
+                ? undefined
+                : this.deps.getBrowserSetupService?.(),
               getAgentId: () => resolvedAgentId,
               getTaskId: () => options?.conversationId ?? this.deps.getCurrentContext()?.conversationId ?? 'default',
-              getReadiness: async () => { await this.reconcileStoppedDeviceBrowsers(currentConversationId());
-                return this.deviceBrowserTarget(currentConversationId()) ? null : this.checkBrowserReadinessCached(); },
+              getReadiness: async () => {
+                if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;
+                await this.reconcileStoppedDeviceBrowsers(currentConversationId());
+                return this.deviceBrowserTarget(currentConversationId()) ? null : this.checkBrowserReadinessCached();
+              },
             }),
           ]
         : []),
