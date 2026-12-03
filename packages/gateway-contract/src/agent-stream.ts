@@ -234,6 +234,7 @@ export type ToolEndEvent = ChatStreamEnvelope<
     status: ChatStreamStatus;
     activity: ToolActivity;
     result?: { content?: unknown[]; details?: unknown; text?: string };
+    generatedMediaId?: string;
     deliveries?: ProductDeliveryEnvelope[];
     errorMessage?: string;
   } & AgentStreamToolExecutionMetadata
