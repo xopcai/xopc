@@ -218,7 +218,7 @@ describe('ordered assistant conversation', () => {
     expect(container.querySelectorAll('.xopc-personal-thinking-dots i')).toHaveLength(3);
     expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
     expect(container.textContent).not.toMatch(/先核对文件|分析文件|读取文件/);
-    render({ role: 'assistant', content: complete() }, false, { personal: true });
+    render({ role: 'assistant', runStatus: 'success', content: complete() }, false, { personal: true });
     expect(container.textContent).toContain('核对结果。');
     expect(container.textContent).not.toMatch(/先核对文件|分析文件|读取文件/);
     expect(container.querySelector('.xopc-personal-thinking-dots')).toBeNull();

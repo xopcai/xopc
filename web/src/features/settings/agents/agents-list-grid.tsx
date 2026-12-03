@@ -1,4 +1,4 @@
-import { ChevronRight, MessageSquarePlus, Plus, Settings2, Store } from 'lucide-react';
+import { MessageSquarePlus, Plus, Settings2, Store } from 'lucide-react';
 import { useId, type ReactNode } from 'react';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
@@ -38,7 +38,6 @@ type DirectoryBuckets = {
   assistants: DirectoryItem[];
   external: DirectoryItem[];
   experts: DirectoryItem[];
-  system: DirectoryItem[];
 };
 
 function SectionHeading({
@@ -108,8 +107,8 @@ export function AgentsListGrid({
     (externalRuntimes ?? []).map((probe) => [probe.kind, probe]),
   );
 
-  const allBuckets: DirectoryBuckets = { assistants: [], external: [], experts: [], system: [] };
-  const filteredBuckets: DirectoryBuckets = { assistants: [], external: [], experts: [], system: [] };
+  const allBuckets: DirectoryBuckets = { assistants: [], external: [], experts: [] };
+  const filteredBuckets: DirectoryBuckets = { assistants: [], external: [], experts: [] };
   const configuredExternalKinds = new Set<ExternalAgentKind>();
 
   for (const agent of agents) {
@@ -123,13 +122,11 @@ export function AgentsListGrid({
     const item = { agent, name, description };
 
     const targetKey: keyof DirectoryBuckets =
-      agent.id === 'task-router' || agent.override.purpose === 'task_dispatcher'
-        ? 'system'
-        : isPersonalAgentId(agent.id) || agent.id === 'main'
-          ? 'assistants'
-          : executionKind
-            ? 'external'
-            : 'experts';
+      isPersonalAgentId(agent.id) || agent.id === 'main'
+        ? 'assistants'
+        : executionKind
+          ? 'external'
+          : 'experts';
 
     if (targetKey === 'assistants' && isPersonalAgentId(agent.id)) {
       allBuckets.assistants.unshift(item);
@@ -314,8 +311,8 @@ export function AgentsListGrid({
   const hasVisibleContent = activeTab === 'external'
     ? filteredBuckets.external.length > 0 || hasMatchingRuntimeInCatalog
     : activeTab === 'standard'
-      ? filteredBuckets.assistants.length > 0 || filteredBuckets.experts.length > 0 || filteredBuckets.system.length > 0
-      : filteredBuckets.assistants.length > 0 || showExternalSectionInAll || filteredBuckets.experts.length > 0 || filteredBuckets.system.length > 0;
+      ? filteredBuckets.assistants.length > 0 || filteredBuckets.experts.length > 0
+      : filteredBuckets.assistants.length > 0 || showExternalSectionInAll || filteredBuckets.experts.length > 0;
 
   return (
     <div className="@container/agent-directory flex min-w-0 flex-col gap-5">
@@ -412,21 +409,6 @@ export function AgentsListGrid({
             onOpenAgent={onOpen}
           />
         </>
-      ) : null}
-
-      {activeTab !== 'external' && filteredBuckets.system.length > 0 ? (
-        <div className="border-t border-edge-subtle pt-3">
-          <details open={query ? true : undefined} className="group">
-            <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-2 rounded-lg px-2 text-sm font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-              <ChevronRight className="size-4 transition-transform group-open:rotate-90 motion-reduce:transition-none" aria-hidden />
-              <span>{messages.listSystemHeading}</span>
-              <span className="rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-fg-subtle">
-                {filteredBuckets.system.length}
-              </span>
-            </summary>
-            <div className="mt-2.5">{renderCardsList(filteredBuckets.system, false)}</div>
-          </details>
-        </div>
       ) : null}
         </>
       )}

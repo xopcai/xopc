@@ -464,6 +464,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   const f = copy.flow;
   const [started, setStarted] = useState(targetKind === 'mobile');
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [dialogContentEl, setDialogContentEl] = useState<HTMLDivElement | null>(null);
   const readiness = useSWR(started ? DEVICE_PAIRING_READINESS_KEY : null, fetchDevicePairingReadiness, { refreshInterval: 1500 });
   const [setup, setSetup] = useState<DevicePairingSetup>();
   const [error, setError] = useState<'create' | 'decision' | 'background' | 'download' | null>(null);
@@ -573,7 +574,7 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
   };
   return <Dialog.Portal>
     <Dialog.Overlay className={cn('xopc-dialog-overlay fixed inset-0 bg-scrim', SETTINGS_SHELL_OVERLAY_Z)} />
-    <Dialog.Content className={cn(WIZARD_DIALOG_CLASS, SETTINGS_SHELL_CONTENT_Z)}>
+    <Dialog.Content ref={setDialogContentEl} className={cn(WIZARD_DIALOG_CLASS, SETTINGS_SHELL_CONTENT_Z)}>
       <header className="flex shrink-0 items-center justify-between border-b border-edge-subtle px-6 py-3">
         {onBack && !connected ? (
           <button
@@ -594,8 +595,8 @@ function DevicePairingWizardContent({ targetKind, onBack, onClose, onPaired }: {
                 <Download className="size-4" aria-hidden="true" />{copy.mobileDownloadAction}
               </Button>
             </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content align="end" sideOffset={8} aria-label={copy.mobileDownloadAction} className={cn('w-[min(26rem,calc(100vw-2rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl border border-edge bg-surface-overlay p-6 sm:p-7 shadow-elevated', SETTINGS_SHELL_MODAL_POPOVER_Z)}>
+            <Popover.Portal container={dialogContentEl ?? undefined}>
+              <Popover.Content align="end" sideOffset={8} aria-label={copy.mobileDownloadAction} className={cn('w-[min(26rem,calc(100vw-2rem))] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto overscroll-y-contain touch-pan-y rounded-xl border border-edge bg-surface-overlay p-6 sm:p-7 shadow-elevated', SETTINGS_SHELL_MODAL_POPOVER_Z)}>
                 <p className="text-base font-semibold text-fg">{copy.mobileDownloadAction}</p>
                 <div className="my-6 flex justify-center">
                   {appDownloadQr.data ? <img src={appDownloadQr.data} alt={copy.mobileDownloadQrAlt} width={216} height={216} className="size-[216px] max-w-full rounded-lg bg-white" /> : appDownloadQr.error ? <p role="status" className="text-sm text-warning">{f.qrFailed}</p> : <Skeleton className="size-[216px] max-w-full" />}

@@ -657,15 +657,20 @@ export class AgentToolsFactory {
       toolExecutorConfig: this.executorConfigFor(options?.conversationId),
       requestClarification: this.deps.gatewayClarify?.requestClarification,
     });
+    const isWebMediaSession = (id: string | undefined): string | undefined => {
+      if (!id) return undefined;
+      const sessionMeta = isXopcDatabaseOpen() ? getSessionMetadata(id) : null;
+      return sessionMeta?.sourceChannel === 'webchat' && sessionMeta.sessionType === 'chat' && !sessionMeta.customData?.automationSetup
+        ? id : undefined;
+    };
     const webMediaConversation = () => {
       const id = currentConversationId();
       const current = this.deps.getCurrentContext();
       if (!id || (current && (current.conversationId !== id || current.channel !== 'webchat'))) return undefined;
-      const session = isXopcDatabaseOpen() ? getSessionMetadata(id) : null;
-      return session?.sourceChannel === 'webchat' && session.sessionType === 'chat' && !session.customData?.automationSetup
-        ? id : undefined;
+      return isWebMediaSession(id);
     };
-    const webMediaTools = webMediaConversation()
+    const registerWebMediaTools = Boolean(isWebMediaSession(executionConversationId));
+    const webMediaTools = registerWebMediaTools
       ? [
           createVideoDraftTool(webMediaConversation),
           createMusicGenerationTool(webMediaConversation),
@@ -677,7 +682,7 @@ export class AgentToolsFactory {
         ]
       : [];
     const optionalTools = [imageTool, imageGenerateTool, ...webMediaTools].filter((t) => t != null) as any[];
-    if (webMediaConversation() && !executionToolPolicy.taskExecution) {
+    if (registerWebMediaTools && !executionToolPolicy.taskExecution) {
       optionalTools.push(createWorkbookReadTool(webMediaConversation), createWorkbookEditTool(webMediaConversation));
     }
 

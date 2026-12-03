@@ -1006,12 +1006,10 @@ export const ChatComposer = memo(function ChatComposer({
         {personal ? <PersonalComposerActions
           disabled={disabled || sendDisabled || editNeedsPause}
           voiceActive={voice.voiceActive}
-          runBusy={runBusyState}
           hasDraft={hasDraft}
           chat={actionChat}
           onStartVoiceInput={voice.startVoiceInput}
           onSend={actions.send}
-          onAbort={onAbort}
         /> : <ComposerToolbar
           disabled={disabled}
           sendDisabled={sendDisabled || editNeedsPause}

@@ -2,7 +2,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { assessPersonalLatency } from './personal-latency.js';
 import { queueTiming } from './performance.js';
 import { assessVerification } from './verification.js';
 import { assessCycle } from './reconciliation.js';
@@ -17,7 +16,7 @@ const { values } = parseArgs({ args, options: {
   index: { type: 'string', default: '.xopc-evals/control/index.db' }, sources: { type: 'string', default: 'evals/control/sources.json' },
   'validation-output': { type: 'string' }, 'candidate-root': { type: 'string' },
   plan: { type: 'string' }, output: { type: 'string' }, file: { type: 'string' }, id: { type: 'string' }, action: { type: 'string' },
-  model: { type: 'string' }, origins: { type: 'string' }, 'include-personal': { type: 'boolean', default: false },
+  model: { type: 'string' }, origins: { type: 'string' },
   'pool-endpoint': { type: 'string' }, generation: { type: 'string', default: '4' }, judge: { type: 'string', default: '2' }, parent: { type: 'string', default: '4' },
   left: { type: 'string' }, right: { type: 'string' }, resume: { type: 'boolean', default: false },
 } });
@@ -53,10 +52,9 @@ try {
   else if (command === 'improvement') {
     if (!values.file) throw new Error('--file required');
     console.log(store.improvement(record(JSON.parse(readFileSync(values.file, 'utf8')))));
-  } else if (['assess-cycle', 'assess-verification', 'assess-personal-latency'].includes(command ?? '')) {
+  } else if (['assess-cycle', 'assess-verification'].includes(command ?? '')) {
     if (!values.file || !values.output || !values.id) throw new Error('--file registration, --output campaign directory and --id improvement required');
-    if (command === 'assess-personal-latency' && !values['candidate-root']) throw new Error('--candidate-root frozen source directory required');
-    const result = command === 'assess-personal-latency' ? assessPersonalLatency(resolve(values.output), resolve(values.file), resolve(values['candidate-root']!)) : command === 'assess-verification' ? assessVerification(resolve(values.output), resolve(values.file)) : assessCycle(resolve(values.output), resolve(values.file), values['validation-output'] ? resolve(values['validation-output']) : undefined);
+    const result = command === 'assess-verification' ? assessVerification(resolve(values.output), resolve(values.file)) : assessCycle(resolve(values.output), resolve(values.file), values['validation-output'] ? resolve(values['validation-output']) : undefined);
     const directories = [resolve(values.output), ...(values['validation-output'] ? [resolve(values['validation-output'])] : [])];
     const evidence = store.list({limit:100}).items.filter(e => directories.some(d => e.source.startsWith(d + '/')));
     const targetCampaign = store.campaigns().find(c => c.output === resolve(values.output!));
@@ -76,9 +74,9 @@ try {
     console.log('Control request recorded; wait for campaign acknowledgement.');
   } else if (command === 'prepare-live') {
     if (!values.model || !values.origins || !values.output) throw new Error('--model, --origins and fresh --output required');
-    const plan = livePilotPlan(values.model, values.origins.split(','), values['include-personal']);
+    const plan = livePilotPlan(values.model, values.origins.split(','));
     writeFileSync(values.output, JSON.stringify(plan, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    console.log('Prepared live plan; no model calls. Review the model origins, quota, cases and Personal configured models before running.');
+    console.log('Prepared live plan; no model calls. Review the model origins, quota and cases before running.');
   } else if (command === 'run') {
     if (!values.plan || !values.output) throw new Error('--plan and fresh --output required');
     const plan = validatePlan(JSON.parse(readFileSync(values.plan, 'utf8')));

@@ -41,16 +41,4 @@ Use an actually configured provider/model reference to compare GPT or another Qw
 
 The final 2026-11-10 comparison and remaining failure are recorded in [the implementation and benchmark note](../../docs/design/technical/memory-evidence-review-2026-11-10.md).
 
-## Existing authenticated Gateway acceptance
-
-```sh
-XOPC_MEMORY_LIVE=1 \
-XOPC_MEMORY_LIVE_MODEL=qwen-token-plan-cn/qwen3.8-flash \
-XOPC_MEMORY_LIVE_CASES=learning \
-XOPC_MEMORY_REPORT=reports/memory/memory-learning-qwen.json \
-pnpm exec tsx scripts/personal-memory-live-smoke.mts
-```
-
-This route uses authenticated HTTP, a signed browser endpoint and the actual persistent learning worker. The harness chooses a supported thinking level from model capabilities. `learning-cases.json` version 5 accepts “title” as a synonym for “heading” in the short-heading case; provenance, observed authority, scope, privacy and replay checks are unchanged.
-
 Raw reports live under ignored `reports/memory/`; no real personal memory is copied into fixtures.

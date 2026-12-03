@@ -40,6 +40,7 @@ const CORE_TOOL_ORDER = [
   'request_secret',
   'text_to_speech',
   'image',
+  'image_generation',
   'image_generate',
   'video_draft',
   'music_generation',
@@ -86,9 +87,10 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   request_secret: 'Request credentials securely via a Secret Request Card (never ask for secrets in plain chat; use delivery="file" for shell commands)',
   text_to_speech: 'Send a standalone voice message',
   image: 'Analyze an image with the configured vision model',
+  image_generation: 'Generate or revise images asynchronously as a chat card and inspect existing image jobs in this chat',
   image_generate: 'Generate images with the configured image model',
-  music_generation: 'Create songs or instrumental music and inspect existing jobs in the current chat',
-  video_draft: 'Prepare or revise a text-to-video or image-to-video draft for confirmation in the current chat',
+  music_generation: 'Create songs or instrumental music asynchronously as a chat card and inspect existing jobs in this chat',
+  video_draft: 'Prepare or revise a text-to-video or image-to-video draft card for confirmation in this chat',
   create_share: 'Create a shareable link for workspace files',
   sandbox_list_dir: 'List files and directories inside the isolated cloud sandbox workspace',
   sandbox_read_file: 'Read a UTF-8 file from the isolated cloud sandbox workspace',
@@ -160,6 +162,8 @@ export function buildToolingSection(params: {
   const hasPublishArtifacts = availableTools.has('publish_artifacts');
   const hasSendMedia = availableTools.has('send_media');
   const hasImageGenerate = availableTools.has('image_generate');
+  const mediaCardTools = (['image_generation', 'music_generation', 'video_draft'] as const)
+    .filter((name) => availableTools.has(name));
   const hasXopcUse = availableTools.has('xopc_use');
   const hasDeviceUse = availableTools.has('device_use');
   const hasToolSearch = availableTools.has('tool_search');
@@ -182,6 +186,9 @@ export function buildToolingSection(params: {
       ? 'Use only case-sensitive names in current schemas; never probe invented names. On policy denial or missing prerequisites, state the blocker (unconnected external apps are recoverable via discovery, setup, or browser_use).'
       : 'Use only case-sensitive names in current schemas; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
     (availableTools.has('tool_search') || availableTools.has('xopc_tool_execute')) ? 'Use tool_search for tool discovery; externalTools require xopc_tool_describe then xopc_tool_execute.' : '',
+    mediaCardTools.length > 0
+      ? `For user-requested image, music, or video creation in this chat, always prefer the built-in async card tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}) directly instead of external MCP media tools or synchronous image fallbacks, so the chat displays interactive progress and media cards.`
+      : '',
     (hasDeviceEndpointTools || hasDeviceUse || hasToolSearch)
       ? [
           'For requests about the user\'s current device (location/weather/nearby, battery, device info, local calendar, contacts, recent photos, camera, or file picking), check the source device context and call the matching `[CURRENT SOURCE DEVICE]` `device__*` tool directly'

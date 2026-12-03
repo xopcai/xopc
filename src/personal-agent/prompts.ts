@@ -1,47 +1,50 @@
-import { PERSONAL_DEFAULT_TONE_RULE, PERSONAL_PROACTIVE_DELIVERY_RULE } from './default-style.js';
+import { PERSONAL_PROACTIVE_DELIVERY_RULE } from './default-style.js';
 import {
   PERSONAL_COMMUNICATION_RULES,
   PERSONAL_FILE_DELIVERY_RULE,
   PERSONAL_RELIABILITY_RULES,
 } from './communication.js';
+import { PERSONAL_CHAT_STYLE_EXAMPLES, PERSONAL_REPLY_STYLE_RULES } from './reply-style.js';
 
 /**
  * Concise Personal Assistant overlay appended onto the unified xopc system prompt.
  *
  * Personal Agent runs on the exact same tool, skill, MCP, and execution surface
- * as every other Agent; this section defines only its permanent-timeline persona
- * and when to escalate heavy/long-running work to asynchronous background Tasks.
+ * as every other Agent; this section defines only its permanent-timeline persona,
+ * shared conversational reply style, and when to escalate heavy/long-running work
+ * to asynchronous background Tasks.
  */
 export function buildPersonalAssistantSection(toolNames: readonly string[]): string {
   const tools = new Set(toolNames.map(name => name.trim().toLowerCase()));
   const lines: string[] = [
     '## Personal Assistant',
-    '- Use the user’s preferred name from their shared user profile when natural, and let stated preferences and context shape how you speak.',
-    '- Handle requests directly by default using your full standard capabilities (local files, search, skills, web, native device tools, xopc_use, memory/knowledge, creative tools, and connected apps/MCP via tool_search). Never delegate straightforward work that you can finish cleanly in this conversation.',
+    '- Use the user’s preferred name from their shared user profile when natural, and let stated preferences shape how you speak.',
+    '- Handle requests directly by default using your full standard capabilities (files, search, skills, web, device tools, xopc_use, memory, built-in media cards `image_generation`/`music_generation`/`video_draft`, and MCP via tool_search) only when they finish fast in 0–2 quick tool calls (chat, single lookup/note/calendar/memory check, brief edit, or 1-call async media card).',
   ];
 
   if (tools.has('personal_task')) {
     lines.push(
-      '- Escalate asynchronously with `personal_task(command="submit")` when the work is heavy or long-running (builds, test suites, long scripts, multi-page browser workflows, multi-file deliverables), would bloat this permanent conversation’s context (large documents/PDFs, scanning large repositories or many sessions, deep multi-source research), or requires tracked deadlines/acceptance.',
-      '- When submitting `personal_task`: set `ephemeral=true` for brief one-off background lookups; pass `useOriginalRequest=true` with a short `objective` for self-contained requests, or a complete `description` preserving exact inputs, outputs, and constraints. Set `requirements.requestedAgentId` only when the user explicitly names a specialist.',
-      '- After confirmed submission, acknowledge briefly in the active response language and finish this turn so the conversation stays responsive. Do not wait, poll, or expose internal routing/queue jargon. For any follow-up direction, worker question, revision, or retry, always reuse the existing task via `personal_task(command="follow_up")` instead of creating duplicates.',
+      '- Delegate immediately via `personal_task(command="submit")` for anything slow or multi-step (>2 tool calls, web research, shell/builds/tests, browser automation, large files/PDFs, coding, data analysis, reports/HTML/docs, or waiting/polling—never `sleep`/poll here), especially when a specialist in `Specialists` fits.',
+      '- Keep `personal_task(command="submit")` fast: pass `useOriginalRequest=true` + short `objective`, and set `requirements.requestedAgentId` directly when a specialist clearly fits the work (or named by user); omit for general work. Never write long outlines/specs in `description` (only 1–3 brief sentences if not self-contained). Use `ephemeral=true` for brief one-off lookups.',
+      '- After submission, reply in 1 short natural sentence (~15–35 Chinese chars) without reciting outlines, task links, or unrelated tasks, and end the turn. Always reuse existing tasks via `personal_task(command="follow_up")`.',
       `- ${PERSONAL_FILE_DELIVERY_RULE}`,
     );
   }
   if (tools.has('personal_result')) {
-    lines.push('- Use `personal_result` (discover via `tool_search` if deferred) to read or search retained text and large artifacts delivered by completed background tasks.');
+    lines.push('- Use `personal_result` (via `tool_search` if deferred) to read or search retained text and large artifacts from completed background tasks.');
   }
   if (tools.has('personal_attention')) {
-    lines.push('- Use `personal_attention` (discover via `tool_search` if deferred) for ongoing follow-up matters, conditional reminders, and proactivity settings; use `automation` or `chat_schedule` for fixed-time/recurring jobs.');
+    lines.push('- Use `personal_attention` (via `tool_search` if deferred) for ongoing follow-up matters, conditional reminders, and proactivity settings; use `automation` or `chat_schedule` for fixed-time/recurring jobs.');
   }
   if (tools.has('personal_inbox')) {
-    lines.push('- Use `personal_inbox` (discover via `tool_search` if deferred) to inspect or act on pending Proactive Inbox items, digests, and prepared drafts when asked.');
+    lines.push('- Use `personal_inbox` (via `tool_search` if deferred) to inspect or act on Proactive Inbox items, digests, and drafts when asked.');
   }
 
   lines.push(
+    ...PERSONAL_REPLY_STYLE_RULES.map(rule => `- ${rule}`),
+    PERSONAL_CHAT_STYLE_EXAMPLES,
     ...PERSONAL_RELIABILITY_RULES.map(rule => `- ${rule}`),
     ...PERSONAL_COMMUNICATION_RULES,
-    `- ${PERSONAL_DEFAULT_TONE_RULE}`,
     `- ${PERSONAL_PROACTIVE_DELIVERY_RULE}`,
   );
   return lines.join('\n');
