@@ -2,10 +2,11 @@ import { resolveMcpSetupConfig } from './effective-server.js';
 import { hasMcpAuthorizationHeader } from './authentication.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns';
-import { Agent } from 'undici';
+import { Agent, fetch as undiciFetch, ProxyAgent, type Dispatcher } from 'undici';
 
 import type { Config } from '../../config/schema.js';
 import { isManagedConnectorServer } from '../../connectors/materialize.js';
+import { resolveGatewayHttpProxySettings, resolveProxyUrlForTarget, type ResolvedHttpProxySettings } from '../../infra/http-proxy-env.js';
 import { createLogger } from '../../utils/logger.js';
 import { classifyMcpConnectionError, type McpConnectionErrorCode } from './connection-errors.js';
 import { prepareNativeMcpConfig } from './native-mcp.js';
@@ -14,6 +15,7 @@ import type { McpObservation } from './transport.js';
 import { isPrivateMcpIp, isPrivateMcpTarget, isPublicMcpIp, isPublicMcpTarget } from './network-policy.js';
 
 const log = createLogger('McpConnectionSetup');
+const MAX_METADATA_REDIRECTS = 3;
 export type McpMetadataState = 'valid' | 'absent' | 'unreachable' | 'invalid' | 'not_checked';
 export type McpRecovery = { kind: 'choose_auth' | 'enter_secret' | 'authorize' | 'verify_documented_endpoint' | 'report_blocker' | 'wait'; retryAt?: number; reason?: string };
 export type McpConnectionProbe = {
@@ -27,13 +29,20 @@ function httpUrl(value: string): URL {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP or HTTPS MCP address without embedded credentials.');
   return url;
 }
-async function metadata(url: URL, endpoint: URL, signal?: AbortSignal, publicOnly = false, privateNetwork = false): Promise<{ state: McpMetadataState; data?: Record<string, unknown>; retryAt?: number }> {
+function isSafeMetadataTarget(url: URL, endpoint: URL, publicOnly: boolean, privateNetwork: boolean): boolean {
+  if (url.hash) return false;
   const local = endpoint.origin === url.origin && !publicOnly;
   const privateOrigin = local && privateNetwork;
-  if (privateOrigin ? !isPrivateMcpTarget(url) : !local && !isPublicMcpTarget(url)) return { state: 'invalid' };
-  const { retryAfter } = await import('./transport.js');
-  signal?.throwIfAborted();
-  const dispatcher = new Agent({ connect: { lookup(host, options, callback) {
+  if (privateOrigin) return isPrivateMcpTarget(url);
+  if (local) return true;
+  return url.protocol === 'https:' && isPublicMcpTarget(url);
+}
+function createMetadataDispatcher(url: URL, endpoint: URL, publicOnly: boolean, privateNetwork: boolean, proxySettings?: ResolvedHttpProxySettings): Dispatcher {
+  const local = endpoint.origin === url.origin && !publicOnly;
+  const privateOrigin = local && privateNetwork;
+  const proxyUrl = !privateOrigin ? resolveProxyUrlForTarget(url, proxySettings) : undefined;
+  if (proxyUrl) return new ProxyAgent(proxyUrl);
+  return new Agent({ connect: { lookup(host, options, callback) {
     lookup(host, { all: true }, (error, addresses) => {
       if (error) { callback(error, '', 4); return; }
       const allowed = privateOrigin ? isPrivateMcpIp : isPublicMcpIp;
@@ -43,20 +52,54 @@ async function metadata(url: URL, endpoint: URL, signal?: AbortSignal, publicOnl
       if (options.all) callback(null, addresses); else if (addresses[0]) callback(null, addresses[0].address, addresses[0].family); else callback(new Error('No metadata address'), '', 4);
     });
   } } });
-  try {
-    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000), redirect: 'error', headers: { Accept: 'application/json' }, dispatcher } as RequestInit);
-    if (!response.ok) { await response.body?.cancel(); return { retryAt: response.status === 429 || response.status === 503 ? retryAfter(response.headers.get('Retry-After')) ?? Date.now() + 2000 : undefined, state: response.status === 404 || response.status === 410 ? 'absent' : response.status >= 500 || response.status === 429 ? 'unreachable' : 'invalid' }; }
-    const reader = response.body?.getReader(); if (!reader) return { state: 'invalid' };
-    const decoder = new TextDecoder(); let text = '', bytes = 0;
+}
+async function metadata(url: URL, endpoint: URL, signal?: AbortSignal, publicOnly = false, privateNetwork = false, proxySettings?: ResolvedHttpProxySettings): Promise<{ state: McpMetadataState; data?: Record<string, unknown>; retryAt?: number }> {
+  const { retryAfter } = await import('./transport.js');
+  let current = url;
+  for (let redirects = 0; redirects <= MAX_METADATA_REDIRECTS; redirects++) {
+    if (!isSafeMetadataTarget(current, endpoint, publicOnly, privateNetwork)) return { state: 'invalid' };
+    signal?.throwIfAborted();
+    const dispatcher = createMetadataDispatcher(current, endpoint, publicOnly, privateNetwork, proxySettings);
     try {
-      for (;;) { const chunk = await reader.read(); if (chunk.done) break; bytes += chunk.value.byteLength;
-        if (bytes > 100_000) return { state: 'invalid' }; text += decoder.decode(chunk.value, { stream: true }); }
-      text += decoder.decode();
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-    const data = JSON.parse(text);
-    return data && typeof data === 'object' && !Array.isArray(data) ? { state: 'valid', data } : { state: 'invalid' };
-  } catch (error) { signal?.throwIfAborted(); return { state: error instanceof SyntaxError ? 'invalid' : 'unreachable' }; }
-  finally { await dispatcher.close(); }
+      const response = await undiciFetch(current, {
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
+        redirect: 'manual',
+        headers: { Accept: 'application/json' },
+        dispatcher,
+      } as Parameters<typeof undiciFetch>[1]) as unknown as Response;
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        const location = response.headers.get('location');
+        if (!location || redirects >= MAX_METADATA_REDIRECTS) {
+          log.warn({ host: current.host, path: current.pathname, status: response.status, redirects, phase: 'oauth_metadata_redirect' }, 'MCP OAuth metadata redirect rejected');
+          return { state: 'invalid' };
+        }
+        try {
+          current = httpUrl(new URL(location, current).href);
+        } catch {
+          log.warn({ host: current.host, path: current.pathname, status: response.status, phase: 'oauth_metadata_redirect' }, 'MCP OAuth metadata redirect target invalid');
+          return { state: 'invalid' };
+        }
+        continue;
+      }
+      if (!response.ok) { await response.body?.cancel(); return { retryAt: response.status === 429 || response.status === 503 ? retryAfter(response.headers.get('Retry-After')) ?? Date.now() + 2000 : undefined, state: response.status === 404 || response.status === 410 ? 'absent' : response.status >= 500 || response.status === 429 ? 'unreachable' : 'invalid' }; }
+      const reader = response.body?.getReader(); if (!reader) return { state: 'invalid' };
+      const decoder = new TextDecoder(); let text = '', bytes = 0;
+      try {
+        for (;;) { const chunk = await reader.read(); if (chunk.done) break; bytes += chunk.value.byteLength;
+          if (bytes > 100_000) return { state: 'invalid' }; text += decoder.decode(chunk.value, { stream: true }); }
+        text += decoder.decode();
+      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+      const data = JSON.parse(text);
+      return data && typeof data === 'object' && !Array.isArray(data) ? { state: 'valid', data } : { state: 'invalid' };
+    } catch (error) {
+      signal?.throwIfAborted();
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      log.warn({ err: error instanceof Error ? error : undefined, errorMessage, host: current.host, path: current.pathname, phase: 'oauth_metadata_fetch' }, `MCP OAuth metadata request failed: ${errorMessage}`);
+      return { state: error instanceof SyntaxError ? 'invalid' : 'unreachable' };
+    } finally { await dispatcher.close(); }
+  }
+  return { state: 'invalid' };
 }
 async function authentication(config: Config, workspace: string, serverId: string, failure: McpObservation | undefined, options?: McpSessionOptions): Promise<{ method: 'oauth' | 'unknown'; metadata: McpMetadataState; retryAt?: number }> {
   const loaded = await prepareNativeMcpConfig(config, workspace);
@@ -67,6 +110,7 @@ async function authentication(config: Config, workspace: string, serverId: strin
   const url = httpUrl(entry.config.url);
   const publicOnly = config.mcp?.servers?.[serverId]?.xopcPublicOnly === true;
   const privateNetwork = config.mcp?.servers?.[serverId]?.xopcPrivateNetwork === true;
+  const proxySettings = resolveGatewayHttpProxySettings(config.gateway?.outboundProxy);
   const allowedIssuer = (value: unknown) => {
     try { if (typeof value !== 'string') return false; const issuer = httpUrl(value);
       return !issuer.hash && (issuer.protocol === 'https:' && isPublicMcpTarget(issuer) ||
@@ -87,7 +131,7 @@ async function authentication(config: Config, workspace: string, serverId: strin
   const read = async (target: URL) => {
     options?.signal?.throwIfAborted();
     options?.diagnostics?.beforeRequest?.({ method: 'GET', stage: 'authorization_metadata' });
-    return metadata(target, url, options?.signal, publicOnly, privateNetwork);
+    return metadata(target, url, options?.signal, publicOnly, privateNetwork, proxySettings);
   };
   let issuer: string | undefined;
   for (const candidate of new Map(candidates.map(c => [c.href, c])).values()) {
@@ -108,8 +152,9 @@ async function authentication(config: Config, workspace: string, serverId: strin
     }
     state = 'invalid';
   }
-  // Only use legacy origin discovery when the server has not advertised resource metadata.
-  if (!issuer && failure?.status === 401 && !resourceMetadataUrl && state === 'absent' && /^\s*Bearer(?:\s|$)/i.test(challenge ?? '') && allowedIssuer(url.origin)) issuer = url.origin;
+  // Only use legacy origin discovery when the server has not advertised resource metadata and did not advertise a non-Bearer scheme.
+  const challengeAllowsLegacyOAuth = !challenge?.trim() || /^\s*Bearer(?:\s|$)/i.test(challenge);
+  if (!issuer && failure?.status === 401 && !resourceMetadataUrl && state === 'absent' && challengeAllowsLegacyOAuth && allowedIssuer(url.origin)) issuer = url.origin;
   if (!issuer) return unknown(resourceMetadataUrl && state === 'absent' ? 'invalid' : state);
   const fromResource = state === 'valid';
   state = 'absent';
@@ -123,7 +168,11 @@ async function authentication(config: Config, workspace: string, serverId: strin
       && (!Array.isArray(data.code_challenge_methods_supported) || data.code_challenge_methods_supported.includes('S256'))) {
       return { method: 'oauth' as const, metadata: 'valid' as McpMetadataState };
     }
-    if (data) return unknown('invalid');
+    if (data) {
+      state = 'invalid';
+      // An explicit issuer mismatch or invalid OAuth document stops discovery; non-OAuth 200 JSON falls through to OIDC candidates.
+      if (typeof data.issuer === 'string') return unknown('invalid');
+    }
   }
   return unknown(fromResource && state === 'absent' ? 'invalid' : state);
 }
@@ -155,9 +204,17 @@ export async function probeMcpConnection(config: Config, workspace: string, serv
       }
       try {
         const auth = await authentication(config, workspace, serverId, failed, options);
+        if (auth.method !== 'oauth') {
+          log.info({ serverId, metadata: auth.metadata, status: failed?.status, phase: 'oauth_discovery' }, `MCP authentication undetermined: metadata ${auth.metadata}`);
+        }
         return { state: auth.method === 'oauth' ? 'oauth_required' : 'auth_unknown', auth: { method: auth.method, metadata: auth.metadata, credential: 'missing' }, observation,
           recovery: { kind: auth.retryAt ? 'wait' : auth.method === 'oauth' ? 'authorize' : 'choose_auth', ...(auth.retryAt ? { retryAt: auth.retryAt } : {}), reason: auth.metadata } };
-      } catch { options?.signal?.throwIfAborted(); return { state: 'auth_unknown', auth: { method: 'unknown', metadata: 'unreachable', credential: 'missing' }, observation, recovery: { kind: 'choose_auth', reason: 'metadata_unreachable' } }; }
+      } catch (authError) {
+        options?.signal?.throwIfAborted();
+        const errorMessage = authError instanceof Error ? authError.message : String(authError);
+        log.warn({ err: authError instanceof Error ? authError : undefined, errorMessage, serverId, phase: 'oauth_discovery' }, `MCP authentication discovery failed: ${errorMessage}`);
+        return { state: 'auth_unknown', auth: { method: 'unknown', metadata: 'unreachable', credential: 'missing' }, observation, recovery: { kind: 'choose_auth', reason: 'metadata_unreachable' } };
+      }
     }
     if (category === 'rate_limited' || failed?.status === 503) return { state: 'error', errorCode: category === 'rate_limited' ? category : 'network', observation, recovery: { kind: 'wait', retryAt: cooldown || Date.now() + 2000 } };
     const errorCode = /html/i.test(observation?.contentType ?? '') ? 'invalid_response' : category;

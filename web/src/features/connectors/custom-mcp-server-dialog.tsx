@@ -344,7 +344,11 @@ export function CustomMcpServerDialog(props: { open: boolean; mode: 'add' | 'edi
             <ConnectionUsageGuide preview target={{ kind: 'mcp', id: row.id, name: row.displayName || row.id }} />
             <Button ref={toolsTrigger} variant="secondary" onClick={() => setShowTools(true)}>{t.viewTools}</Button></div> : null}
           {probe?.state === 'token_required' ? <p role="status" className="text-sm text-fg-muted">{t.setupNeedsAuth}</p> : null}
-          {probe?.state === 'auth_unknown' ? <p role="status" className="text-sm text-fg-muted">{language === 'zh' ? '认证方式尚未确定。请核实服务接入说明，选择 Token 或已确认支持的 OAuth。' : 'Authentication is undetermined. Check the integration guide and select a Token or verified OAuth method.'}</p> : null}
+          {probe?.state === 'auth_unknown' ? <p role="status" className="text-sm text-fg-muted">{probe.auth?.metadata === 'unreachable'
+            ? (language === 'zh' ? '无法获取该服务的 OAuth 认证信息（网络或元数据请求失败）。请检查网络或代理设置后重试，或按服务接入说明手动选择认证方式。' : 'Could not reach the service OAuth metadata. Check your network or proxy settings and retry, or select the authentication method specified by the service.')
+            : probe.auth?.metadata === 'invalid'
+              ? (language === 'zh' ? '服务返回的 OAuth 认证元数据格式无效或与地址不匹配。请核实服务地址与接入说明，或手动选择 Token / OAuth。' : 'The service returned invalid or mismatched OAuth metadata. Verify the endpoint and integration guide, or select Token or OAuth manually.')
+              : (language === 'zh' ? '未检测到 OAuth 配置，认证方式尚未确定。请核实服务接入说明，选择 Token、API Key 或已确认支持的 OAuth。' : 'No OAuth configuration was detected. Check the integration guide and select Token, API Key, or a verified OAuth method.')}</p> : null}
           {probe?.state === 'oauth_required' && !authorizing ? <p className="text-sm text-fg-muted">{t.setupOAuthRequired}</p> : null}
           {authorizing ? <div className="space-y-3 rounded-lg border border-edge p-4">
             <p role="status" className="flex items-center gap-2 text-sm text-fg-muted"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />{t.setupAuthorizing}</p>

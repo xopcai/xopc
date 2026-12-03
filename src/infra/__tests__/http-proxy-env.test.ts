@@ -93,4 +93,14 @@ describe('configured Gateway HTTP proxy', () => {
     f.mod.configureGatewayHttpProxy(undefined, { HTTP_PROXY: 'http://env.test', NO_PROXY: '*' });
     expect(f.EnvHttpProxyAgent).toHaveBeenCalledWith({ httpProxy: 'http://env.test', httpsProxy: 'http://env.test', noProxy: '*' });
   });
+  it('resolves proxy targets honoring custom, direct, loopback and noProxy rules', async () => {
+    const f = await setup();
+    const custom = f.mod.resolveGatewayHttpProxySettings({ mode: 'custom', url: 'http://127.0.0.1:7897', noProxy: '.internal.test,exact.test:8443' }, {});
+    expect(f.mod.resolveProxyUrlForTarget(new URL('https://mcp.example.com/mcp'), custom)).toBe('http://127.0.0.1:7897');
+    expect(f.mod.resolveProxyUrlForTarget(new URL('http://127.0.0.1:8080/mcp'), custom)).toBeUndefined();
+    expect(f.mod.resolveProxyUrlForTarget(new URL('https://api.internal.test/mcp'), custom)).toBeUndefined();
+    expect(f.mod.resolveProxyUrlForTarget(new URL('https://exact.test:8443/mcp'), custom)).toBeUndefined();
+    expect(f.mod.resolveProxyUrlForTarget(new URL('https://exact.test:443/mcp'), custom)).toBe('http://127.0.0.1:7897');
+    expect(f.mod.resolveGatewayHttpProxySettings({ mode: 'direct', url: '', noProxy: '' }, { HTTPS_PROXY: 'http://127.0.0.1:7897' })).toBeUndefined();
+  });
 });
