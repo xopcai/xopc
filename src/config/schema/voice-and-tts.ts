@@ -95,28 +95,16 @@ export const VoiceConfigSchema = z
     realtime: z
       .object({
         enabled: z.boolean().default(false),
-        defaultEngine: z.enum(['auto', 'agent', 'omni']).default('auto'),
         silenceDurationMs: z.number().int().min(300).max(2_000).default(1200),
         idleTimeoutMs: z.number().int().min(10_000).max(300_000).default(60_000),
         maxDictationMs: z.number().int().min(10_000).max(3_600_000).default(600_000),
         maxConversationMs: z.number().int().min(10_000).max(7_200_000).default(3_600_000),
         bargeIn: z.boolean().default(true),
-        assistant: z.object({
-          model: z.string().trim().min(1).max(200).optional(),
-          historyTokens: z.number().int().min(1000).max(16000).optional(),
-          thinkingLevel: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).default('off'),
-        }).strict().prefault({}),
         boson: z.strictObject({ defaultForNatural: z.boolean(), voice: higgsVoiceSchema }).optional(),
         stt: z.object({
           provider: z.enum(['alibaba', 'xopc-cloud']),
           model: z.string().min(1).max(200),
           speechNoiseThreshold: z.number().min(-1).max(1).optional(),
-        }).strict().optional(),
-        /** Conversation output selection; credentials stay in the provider configuration. */
-        tts: z.object({
-          provider: z.enum(['alibaba', 'xopc-cloud']),
-          model: z.string().min(1).max(200).optional(),
-          voice: z.string().trim().min(1).max(200).optional(),
         }).strict().optional(),
         omni: z.object({
           provider: z.enum(['alibaba', 'xopc-cloud', 'qwen-token-plan-cn']),

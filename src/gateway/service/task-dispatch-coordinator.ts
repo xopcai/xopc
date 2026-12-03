@@ -28,8 +28,7 @@ import { assertTaskExecutorReady } from '../../tasks/task-execution-capabilities
 import { assertTaskHandoffAccess, getTaskHandoff } from '../../tasks/task-handoff.js';
 import { TaskMainUpdateDecisionService } from '../../tasks/task-main-update-decision-service.js';
 import { TaskMainUpdateDelivery } from '../../tasks/task-main-update-delivery.js';
-import { selectTaskMainUpdateAttempt, submitAndConfirmTaskMainUpdate } from '../../tasks/task-main-update-input.js';
-import { TaskMainUpdateExhaustedError } from '../../tasks/task-main-update-retry.js';
+import { submitAndConfirmTaskMainUpdate } from '../../tasks/task-main-update-input.js';
 import { TaskResultDeliveryService } from '../../tasks/task-result-delivery-service.js';
 import { TaskRunDispatcher } from '../../tasks/task-run-dispatcher.js';
 import { TaskRunRepository } from '../../tasks/task-run-repository.js';
@@ -256,33 +255,23 @@ export function createTaskMainUpdateDispatchTask(deps: TaskMainUpdateBackgroundD
         return !deps.agentRunner.inputs.isAcceptingInput(conversationId)
           && !state.activeRunId
           && state.inputs.every((item) => item.status === 'interrupted')
-          && (!deps.voiceRealtime.hasConversation(conversationId)
-            || deps.voiceRealtime.canOfferTaskUpdate(conversationId));
+          && !deps.voiceRealtime.hasConversation(conversationId);
       },
       decide: (input) => new TaskMainUpdateDecisionService().decide(input),
-      submitAndConfirm: (input) => {
-        if (deps.voiceRealtime.hasConversation(input.conversationId)) {
-          const attempt = selectTaskMainUpdateAttempt(input.conversationId, input.clientMessageId, findSessionInput);
-          if (attempt.kind === 'completed') return Promise.resolve(true);
-          if (attempt.kind === 'exhausted') throw new TaskMainUpdateExhaustedError();
-          if (attempt.kind !== 'new' || !attempt.clientMessageId) return Promise.resolve(false);
-          return deps.voiceRealtime.offerTaskUpdate({ ...input, clientMessageId: attempt.clientMessageId });
-        }
-        return submitAndConfirmTaskMainUpdate(input, {
-          findInput: findSessionInput,
-          hasVisibleReply: hasVisibleAssistantReplyForRun,
-          submit: async (message) => {
-            const result = await deps.agentRunner.submitSessionInput({
-              ...message,
-              delivery: 'next',
-              origin: { type: 'system', source: 'task_update' },
-            });
-            return result.ok;
-          },
-          waitForCompletion: (conversationId, clientMessageId) =>
-            deps.agentRunner.inputs.waitForCompletion(conversationId, clientMessageId),
-        });
-      },
+      submitAndConfirm: (input) => submitAndConfirmTaskMainUpdate(input, {
+        findInput: findSessionInput,
+        hasVisibleReply: hasVisibleAssistantReplyForRun,
+        submit: async (message) => {
+          const result = await deps.agentRunner.submitSessionInput({
+            ...message,
+            delivery: 'next',
+            origin: { type: 'system', source: 'task_update' },
+          });
+          return result.ok;
+        },
+        waitForCompletion: (conversationId, clientMessageId) =>
+          deps.agentRunner.inputs.waitForCompletion(conversationId, clientMessageId),
+      }),
     });
   }, (err) => {
     const errorMessage = err instanceof Error ? err.message : String(err);

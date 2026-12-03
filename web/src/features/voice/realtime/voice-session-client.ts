@@ -8,7 +8,6 @@ import {
   type CreateVoiceSessionResponse,
   type NaturalVoiceBackend,
   type HiggsVoice,
-  type VoiceMode,
   type VoiceClientMessage,
   type VoiceServerEvent,
 } from '@xopcai/realtime-protocol/voice';
@@ -21,13 +20,10 @@ interface VoiceSessionClientOptions {
   signal?: AbortSignal;
   timingMetrics?: readonly string[];
   purpose: 'dictation' | 'conversation';
-  mode?: VoiceMode;
   naturalBackend?: NaturalVoiceBackend;
   testHiggsVoice?: HiggsVoice;
   conversationId?: string;
   language?: 'zh' | 'en';
-  logicalCallId?: string;
-  recovery?: boolean;
   onEvent: (event: VoiceServerEvent) => void;
   onAudio?: (audio: ArrayBuffer, responseId: string) => void;
   onClose?: (reason: string) => void;
@@ -65,11 +61,11 @@ export class VoiceSessionClient {
     private readonly timingMetrics: readonly string[] = [],
   ) { this.receive = new VoiceReceiveState(session); }
 
-  static async preflight(options: Pick<VoiceSessionClientOptions, 'purpose' | 'mode' | 'naturalBackend' | 'testHiggsVoice' | 'conversationId' | 'signal'>): Promise<string[]> {
+  static async preflight(options: Pick<VoiceSessionClientOptions, 'purpose' | 'naturalBackend' | 'testHiggsVoice' | 'conversationId' | 'signal'>): Promise<string[]> {
     if (options.purpose === 'conversation' && options.conversationId) await new SessionManager().materialize(options.conversationId, 'voice');
     const result = await fetchJson<{ timingMetrics?: string[] }>(apiUrl('/api/voice/realtime/preflight'), {
       method: 'POST', signal: options.signal,
-      body: JSON.stringify({ purpose: options.purpose, mode: options.mode, naturalBackend: options.naturalBackend, testHiggsVoice: options.testHiggsVoice, conversationId: options.conversationId,
+      body: JSON.stringify({ purpose: options.purpose, naturalBackend: options.naturalBackend, testHiggsVoice: options.testHiggsVoice, conversationId: options.conversationId,
         supportedProtocolVersions: [VOICE_REALTIME_PROTOCOL_VERSION], mediaPreferences: ['websocket-pcm'] }),
     });
     return result.timingMetrics ?? [];
@@ -85,10 +81,6 @@ export class VoiceSessionClient {
         body: JSON.stringify({
           purpose: options.purpose,
           ...(options.language ? { language: options.language } : {}),
-          ...(options.purpose === 'conversation' && options.mode !== 'natural' && options.logicalCallId ? { openingGreeting: {
-            logicalCallId: options.logicalCallId, initiation: options.recovery ? 'recovery' : 'user', supportsOutputReady: true,
-          } } : {}),
-          ...(options.mode ? { mode: options.mode } : {}),
           ...(options.naturalBackend ? { naturalBackend: options.naturalBackend } : {}),
           ...(options.testHiggsVoice ? { testHiggsVoice: options.testHiggsVoice } : {}),
           ...(options.conversationId ? { conversationId: options.conversationId } : {}),
@@ -145,7 +137,7 @@ export class VoiceSessionClient {
           client.receive.event(event);
           options.onEvent(event);
           if (event.type === 'session.ready' && !settled) {
-            if (event.payload.connectionEpoch !== session.connectionEpoch || event.payload.mode !== session.mode) throw new Error('Voice session mismatch');
+            if (event.payload.connectionEpoch !== session.connectionEpoch) throw new Error('Voice session mismatch');
             settled = true;
             window.clearTimeout(timeout);
             client.startHeartbeat(event.payload.heartbeatIntervalMs);
@@ -160,10 +152,6 @@ export class VoiceSessionClient {
       };
     });
     return client;
-  }
-
-  outputReady(): void {
-    if (this.session.openingGreeting?.accepted) this.sendControl('session.output_ready', { connectionEpoch: this.session.connectionEpoch });
   }
 
   sendAudio(audio: ArrayBuffer): void {

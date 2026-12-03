@@ -32,7 +32,6 @@ export interface PersonalAgentRecord {
   displayName: string;
   userCallName: string | null;
   appearance: PersonalAppearance;
-  voicePreference: { provider: string; model: string; voice: string } | null;
   voiceCallPreferences: VoiceCallPreferences;
   messageReactionsEnabled?: boolean;
   revision: number;
@@ -78,8 +77,7 @@ function toRecord(ownerId: string, agent: StoredAgent, session: PersonalSession 
     displayName: agent.profile?.name ?? 'Ada',
     userCallName: getUserProfileSnapshot().callName ?? null,
     appearance: appearanceFrom(agent),
-    voicePreference: agent.profile?.voicePreference ?? null,
-    voiceCallPreferences: agent.profile?.voiceCallPreferences ?? { openingGreetingEnabled: true },
+    voiceCallPreferences: agent.profile?.voiceCallPreferences ?? {},
     messageReactionsEnabled: agent.profile?.messageReactionsEnabled,
     revision: agent.revision,
     errorMessage: agent.provisioningError ?? null,

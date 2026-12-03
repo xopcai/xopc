@@ -125,7 +125,6 @@ export type PersonalAgent = {
   userCallName?: string | null;
   appearance: PersonalAppearance;
   voiceCallPreferences?: VoiceCallPreferences;
-  voicePreference: { provider: string; model: string; voice: string } | null;
   messageReactionsEnabled?: boolean;
   revision: number;
   errorMessage: string | null;

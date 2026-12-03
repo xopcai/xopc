@@ -25,15 +25,11 @@ export interface TtsTestInput {
 }
 
 export interface RealtimeVoiceStatus {
-  openingGreeting?: boolean;
   enabled: boolean;
-  defaultMode: 'assistant' | 'natural';
   omni: { provider: string; model: string; managed: boolean } | null;
   stt: { provider: string; model: string; managed: boolean } | null;
-  tts: { provider: string; model: string; managed: boolean; voice?: string } | null;
   capabilities: {
     dictation: { available: boolean; reasonCode?: 'VOICE_DISABLED' | 'PROVIDER_UNAVAILABLE' };
-    assistant: { available: boolean; reasonCode?: 'VOICE_DISABLED' | 'PROVIDER_UNAVAILABLE' };
     natural: { available: boolean; reasonCode?: 'VOICE_DISABLED' | 'PROVIDER_UNAVAILABLE' };
     languages: Array<'zh' | 'en'>;
     bargeIn: boolean;
@@ -71,17 +67,8 @@ export async function fetchRealtimeVoiceStatus(): Promise<RealtimeVoiceStatus> {
   return result.payload;
 }
 
-export async function previewRealtimeVoice(signal: AbortSignal, voice?: string): Promise<ArrayBuffer> {
-  const result = await fetchJson<{ payload: { audio: string; sampleRate: number } }>(
-    apiUrl('/api/voice/realtime/preview'), { method: 'POST', signal, body: JSON.stringify(voice ? { voice } : {}) },
-  );
-  if (result.payload.sampleRate !== 24_000) throw new Error('Unsupported preview sample rate');
-  return Uint8Array.from(atob(result.payload.audio), (c) => c.charCodeAt(0)).buffer;
-}
-
-export async function fetchTtsVoices(provider: string, model: string, purpose?: 'realtime'): Promise<VoiceModelsPayload['ttsVoices'][string]> {
+export async function fetchTtsVoices(provider: string, model: string): Promise<VoiceModelsPayload['ttsVoices'][string]> {
   const params = new URLSearchParams({ provider, model });
-  if (purpose) params.set('purpose', purpose);
   const res = await fetchJson<{ ok?: boolean; payload?: { voices?: VoiceModelsPayload['ttsVoices'][string] } }>(
     apiUrl(`/api/voice/tts-voices?${params.toString()}`),
   );
@@ -217,9 +204,6 @@ export function normalizeVoiceSettings(config: unknown): VoiceSettingsState {
   const input = isRecord(voice.input) ? voice.input : {};
   const refinement = isRecord(input.refinement) ? input.refinement : {};
   const realtime = isRecord(voice.realtime) ? voice.realtime : {};
-  const assistant = isRecord(realtime.assistant) ? realtime.assistant : {};
-  const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
-  const thinkingLevel = thinkingLevels.find(level => level === assistant.thinkingLevel);
   const boson = isRecord(realtime.boson) ? higgsVoiceSchema.safeParse(realtime.boson.voice) : undefined;
   const refinementMode =
     refinement.mode === 'punctuation' ||
@@ -246,30 +230,16 @@ export function normalizeVoiceSettings(config: unknown): VoiceSettingsState {
       },
       realtime: {
         enabled: realtime.enabled === true,
-        defaultEngine: realtime.defaultEngine === 'omni' ? 'omni' : realtime.defaultEngine === 'agent' ? 'agent' : 'auto',
         silenceDurationMs: typeof realtime.silenceDurationMs === 'number' ? realtime.silenceDurationMs : 1200,
         idleTimeoutMs: typeof realtime.idleTimeoutMs === 'number' ? realtime.idleTimeoutMs : 60_000,
         maxDictationMs: typeof realtime.maxDictationMs === 'number' ? realtime.maxDictationMs : 600_000,
         maxConversationMs: typeof realtime.maxConversationMs === 'number' ? realtime.maxConversationMs : 3_600_000,
         bargeIn: realtime.bargeIn !== false,
-        ...(isRecord(realtime.assistant) ? { assistant: {
-          ...(typeof assistant.model === 'string' ? { model: assistant.model } : {}),
-          ...(typeof assistant.historyTokens === 'number' && Number.isFinite(assistant.historyTokens)
-            ? { historyTokens: assistant.historyTokens } : {}),
-          ...(thinkingLevel ? { thinkingLevel } : {}),
-        } } : {}),
         ...(boson?.success && isRecord(realtime.boson) ? {
           boson: { defaultForNatural: realtime.boson.defaultForNatural === true, voice: boson.data },
         } : {}),
         ...(isRecord(realtime.stt) && (realtime.stt.provider === 'xopc-cloud' || realtime.stt.provider === 'alibaba') && typeof realtime.stt.model === 'string'
           ? { stt: { provider: realtime.stt.provider, model: realtime.stt.model } } : {}),
-        ...(isRecord(realtime.tts) && (realtime.tts.provider === 'alibaba' || realtime.tts.provider === 'xopc-cloud')
-          ? { tts: {
-              provider: realtime.tts.provider,
-              ...(typeof realtime.tts.model === 'string' ? { model: realtime.tts.model } : {}),
-              ...(typeof realtime.tts.voice === 'string' ? { voice: realtime.tts.voice } : {}),
-            } }
-          : {}),
         ...(isRecord(realtime.omni) ? { omni: { ...realtime.omni } as NonNullable<VoiceSettingsState['voice']['realtime']['omni']> } : {}),
       },
     },

@@ -179,7 +179,6 @@ describe('XOPC Cloud capability setup', () => {
     expect(config.voice?.realtime).toMatchObject({
       enabled: true,
       stt: { provider: 'xopc-cloud', model: 'stt-live' },
-      tts: { provider: 'xopc-cloud', model: 'tts-recommended', voice: 'voice-a' },
       omni: { provider: 'xopc-cloud', model: 'omni-live', voice: 'voice-a' },
     });
     const first = structuredClone(config);
@@ -216,19 +215,18 @@ describe('XOPC Cloud capability setup', () => {
     await applyXopcCloudCapabilitySetup({ currentConfig: saved, saveConfig: async next => { saved = ConfigSchema.parse(next); return { saved: true }; } }, { enableAvailable: true });
     expect(saved.tools.media?.audio).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
     expect(saved.messages?.tts).toMatchObject({ enabled: true, provider: 'xopc-cloud' });
-    expect(saved.voice?.realtime).toMatchObject({ enabled: true, stt: { model: 'stt-live' }, tts: { model: 'tts-recommended' }, omni: { model: 'omni-live' } });
+    expect(saved.voice?.realtime).toMatchObject({ enabled: true, stt: { model: 'stt-live' }, omni: { model: 'omni-live' } });
     expect(saved.computer.enabled).toBe(false);
   });
 
   it('keeps explicit voice choices while filling missing modes on enabled realtime', async () => {
     initializeTestAgentCatalog();
     getModelCatalogStore().saveSource('xopc-cloud', completeCatalog);
-    const config = ConfigSchema.parse({ voice: { realtime: { enabled: true, tts: { provider: 'alibaba', model: 'my-model', voice: 'my-voice' } } } });
+    const config = ConfigSchema.parse({ voice: { realtime: { enabled: true, omni: { provider: 'alibaba', model: 'my-model', voice: 'my-voice' } } } });
     let saved = config;
     await applyXopcCloudCapabilitySetup({ currentConfig: config, saveConfig: async (next) => { saved = next; return { saved: true }; } });
-    expect(saved.voice?.realtime.tts).toEqual(config.voice?.realtime.tts);
+    expect(saved.voice?.realtime.omni).toEqual(config.voice?.realtime.omni);
     expect(saved.voice?.realtime.stt?.model).toBe('stt-live');
-    expect(saved.voice?.realtime.omni?.model).toBe('omni-live');
   });
 
   it('does not enable realtime when the catalog offers no realtime models', async () => {
@@ -260,18 +258,17 @@ describe('XOPC Cloud capability setup', () => {
         tts: 'tts-recommended',
         ttsVoice: 'Chelsie',
         realtimeStt: 'stt-live',
-        realtimeTts: { model: 'tts-recommended', voice: 'voice-a' },
         realtimeOmni: { model: 'omni-live', voice: 'voice-a' },
       },
     });
   });
 
-  it('starts realtime speech with a general voice when the catalog offers Cherry', () => {
-    const tts = completeCatalog.models.find((entry) => entry.id === 'tts-recommended')!;
-    const catalog = source(completeCatalog.models.map((entry) => entry.id === tts.id ? {
+  it('starts realtime conversation with a general voice when the catalog offers Cherry', () => {
+    const omni = completeCatalog.models.find((entry) => entry.id === 'omni-live')!;
+    const catalog = source(completeCatalog.models.map((entry) => entry.id === omni.id ? {
       ...entry,
       voice: voiceManifestSchema.parse({
-        ...tts.voice,
+        ...omni.voice,
         voices: [
           { id: 'Chelsie', name: 'Chelsie', languages: ['zh'] },
           { id: 'Cherry', name: 'Cherry', languages: ['zh'] },
@@ -279,8 +276,8 @@ describe('XOPC Cloud capability setup', () => {
         defaultVoice: 'Chelsie',
       }),
     } : entry));
-    expect(selectXopcCloudCapabilities(catalog).selection?.realtimeTts).toEqual({
-      model: 'tts-recommended', voice: 'Cherry',
+    expect(selectXopcCloudCapabilities(catalog).selection?.realtimeOmni).toEqual({
+      model: 'omni-live', voice: 'Cherry',
     });
   });
 
@@ -326,7 +323,6 @@ describe('XOPC Cloud capability setup', () => {
     expect(prepared.config.voice?.realtime).toMatchObject({
       enabled: true,
       stt: { provider: 'xopc-cloud', model: 'stt-live' },
-      tts: { provider: 'xopc-cloud', model: 'tts-recommended', voice: 'voice-a' },
       omni: { provider: 'xopc-cloud', model: 'omni-live', voice: 'voice-a' },
     });
     expect(ConfigSchema.safeParse(prepared.config).success).toBe(true);

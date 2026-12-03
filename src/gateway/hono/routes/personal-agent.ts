@@ -34,7 +34,6 @@ const CreateSchema = z.object({
   model: z.string().trim().min(3).optional(),
   displayName: z.string().trim().min(1).max(60).optional(),
   appearance: z.enum(['loopi', 'loopi-curious', 'loopi-care']).optional(),
-  voicePreference: z.object({ provider: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(200), voice: z.string().trim().min(1).max(200) }).strict().optional(),
 }).strict();
 const OnboardingSchema = z.object({
   step: PersonalOnboardingStepSchema,
@@ -46,7 +45,6 @@ const ProfileSchema = z.object({
   revision: z.number().int().positive(),
   displayName: z.string().trim().min(1).max(60),
   appearance: PersonalAppearanceSchema,
-  voicePreference: z.object({ provider: z.string().trim().min(1).max(100), model: z.string().trim().min(1).max(200), voice: z.string().trim().min(1).max(200) }).strict().nullable().optional(),
 }).strict();
 const ActivityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(20).default(5),
@@ -282,17 +280,9 @@ export function registerPersonalAgentRoutes(authenticated: Hono, deps: Authentic
     const parsed = CreateSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid create request' }, 400);
     try {
-      const selected = parsed.data.voicePreference;
-      if (selected) {
-        const { resolveStreamingTts } = await import('../../../voice/realtime/runtime.js');
-        const route = resolveStreamingTts(deps.service.currentConfig);
-        if (!route?.provider.plugin.listVoices || route.route.provider !== selected.provider || route.route.model !== selected.model) return c.json({ ok: false, error: 'Selected voice is unavailable' }, 400);
-        const voices = await route.provider.plugin.listVoices({ cfg: deps.service.currentConfig, providerConfig: route.provider.providerConfig, mode: 'speech.stream' });
-        if (!voices.some(voice => voice.id === selected.voice)) return c.json({ ok: false, error: 'Selected voice is unavailable' }, 400);
-      }
       const record = await createOrResumePersonalAgent(deps.service, ownerId, parsed.data.model, listPersonalModels,
         parsed.data.displayName && parsed.data.appearance
-          ? { displayName: parsed.data.displayName, appearance: parsed.data.appearance, ...(selected ? { voicePreference: selected } : {}) }
+          ? { displayName: parsed.data.displayName, appearance: parsed.data.appearance }
           : undefined);
       return c.json({ ok: true, payload: profilePayload(record) });
     } catch (error) {
@@ -305,20 +295,13 @@ export function registerPersonalAgentRoutes(authenticated: Hono, deps: Authentic
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     const parsed = ProfileSchema.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return c.json({ ok: false, error: 'Invalid profile' }, 400);
-    const { revision, displayName, appearance, voicePreference, voiceCallPreferences, messageReactionsEnabled } = parsed.data;
+    const { revision, displayName, appearance, voiceCallPreferences, messageReactionsEnabled } = parsed.data;
     const naturalModel = voiceCallPreferences?.naturalModel;
     if (naturalModel && naturalModel !== HIGGS_REALTIME_REF && naturalModel !== legacyNaturalModel(deps.service.currentConfig)
       && naturalModel !== getPersonalAgent(ownerId)?.voiceCallPreferences.naturalModel) {
       return c.json({ ok: false, error: 'Selected natural voice model is unavailable' }, 400);
     }
-    if (voicePreference && JSON.stringify(voicePreference) !== JSON.stringify(getPersonalAgent(ownerId)?.voicePreference)) {
-      const { resolveStreamingTts } = await import('../../../voice/realtime/runtime.js');
-      const route = resolveStreamingTts(deps.service.currentConfig);
-      if (!route?.provider.plugin.listVoices || route.route.provider !== voicePreference.provider || route.route.model !== voicePreference.model) return c.json({ ok: false, error: 'Selected voice is unavailable' }, 400);
-      const voices = await route.provider.plugin.listVoices({ cfg: deps.service.currentConfig, providerConfig: route.provider.providerConfig, mode: 'speech.stream' });
-      if (!voices.some(voice => voice.id === voicePreference.voice)) return c.json({ ok: false, error: 'Selected voice is unavailable' }, 400);
-    }
-    const updated = await patchPersonalProfile(deps.service, ownerId, revision, displayName, appearance, voicePreference, voiceCallPreferences, messageReactionsEnabled);
+    const updated = await patchPersonalProfile(deps.service, ownerId, revision, displayName, appearance, voiceCallPreferences, messageReactionsEnabled);
     if (updated && messageReactionsEnabled !== undefined) {
       deps.service.realtime.broker.publish('sessions', 'session.agent-reaction.preference', {
         conversationId: updated.conversationId, enabled: messageReactionsEnabled,

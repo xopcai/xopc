@@ -13,13 +13,11 @@ describe('VoiceConfigSchema', () => {
     const parsed = VoiceConfigSchema.parse({ realtime: {} });
     expect(parsed?.realtime).toEqual({
       enabled: false,
-      defaultEngine: 'auto',
       silenceDurationMs: 1200,
       idleTimeoutMs: 60_000,
       maxDictationMs: 600_000,
       maxConversationMs: 3_600_000,
       bargeIn: true,
-      assistant: { thinkingLevel: 'off' },
     });
     expect(VoiceConfigSchema.safeParse({ realtime: { silenceDurationMs: 100 } }).success).toBe(false);
     expect(VoiceConfigSchema.safeParse({ realtime: { prefixPaddingMs: 300 } }).success).toBe(false);

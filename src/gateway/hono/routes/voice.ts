@@ -32,10 +32,8 @@ import { resolveSpeechProvider } from '../../../voice/tts/factory.js';
 import { listSttProvidersForApi } from '../../../voice/stt/list-providers.js';
 import { resolveSttProviderConfigSlice } from '../../../voice/stt/config-slice.js';
 import { resolveTtsProviderConfigSlice } from '../../../voice/tts/config-slice.js';
-import { resolveStreamingStt, resolveStreamingTts, VoiceSessionCreationError } from '../../../voice/realtime/runtime.js';
+import { resolveStreamingStt, VoiceSessionCreationError } from '../../../voice/realtime/runtime.js';
 import { legacyNaturalModel, resolveOmniRoute, selectedNaturalModel } from '../../../voice/realtime/omniRoute.js';
-import { speakStream } from '../../../voice/tts/speak-core.js';
-import { PlatformVoiceError } from '../../../voice/platform-streams.js';
 import { createGatewayRouteLogger } from '../lib/route-logger.js';
 import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
@@ -282,7 +280,6 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
   authenticated.get('/api/voice/realtime/status', async (c) => {
     const config = service.currentConfig as Config;
     const stt = resolveStreamingStt(config);
-    const tts = resolveStreamingTts(config);
     const omni = await resolveOmniRoute(config).catch(() => null);
     const enabled = config.voice?.realtime?.enabled === true;
     const availability = (configured: boolean) => ({
@@ -291,10 +288,8 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
     });
     return c.json({ ok: true, payload: {
       enabled,
-      openingGreeting: true,
       capabilities: {
         dictation: availability(Boolean(stt)),
-        assistant: availability(Boolean(stt && tts)),
         natural: selectedNaturalModel(config) === HIGGS_REALTIME_REF
           ? omni ? { available: true } : { available: false, reasonCode: 'PROVIDER_UNAVAILABLE' }
           : availability(Boolean(omni)),
@@ -302,66 +297,9 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
         bargeIn: config.voice?.realtime?.bargeIn ?? true,
         mediaTransports: ['websocket-pcm'],
       },
-      defaultMode: config.voice?.realtime?.defaultEngine === 'agent' ? 'assistant' : omni?.tools ? 'natural' : 'assistant',
       omni: omni?.route ?? null,
       stt: stt?.route ?? null,
-      tts: tts ? {
-        ...tts.route,
-        voice: tts.config.providers?.[tts.route.provider]?.voice ?? tts.provider.providerConfig.voice,
-      } : null,
     } });
-  });
-
-  authenticated.post('/api/voice/realtime/preview', strictRateLimitMiddleware, async (c) => {
-    const config = service.currentConfig as Config;
-    const route = resolveStreamingTts(config);
-    if (!route) return c.json({ ok: false, error: { message: 'Realtime voice output is not configured' } }, 503);
-    const body = await c.req.json().catch(() => ({})) as { voice?: unknown };
-    const selectedVoice = typeof body.voice === 'string' ? body.voice.trim() : '';
-    if (selectedVoice) {
-      if (selectedVoice.length > 200 || !route.provider.plugin.listVoices) return c.json({ ok: false, error: { message: 'Voice is unavailable' } }, 400);
-      const voices = await route.provider.plugin.listVoices({ cfg: config, providerConfig: route.provider.providerConfig, mode: 'speech.stream' });
-      if (!voices.some(voice => voice.id === selectedVoice)) return c.json({ ok: false, error: { message: 'Voice is unavailable' } }, 400);
-    }
-    const previewConfig = selectedVoice ? { ...route.config, providers: {
-      ...route.config.providers,
-      [route.route.provider]: { ...route.config.providers?.[route.route.provider], voice: selectedVoice },
-    } } : route.config;
-    const controller = new AbortController();
-    const signal = AbortSignal.any([c.req.raw.signal, controller.signal, AbortSignal.timeout(20_000)]);
-    let result: Awaited<ReturnType<typeof speakStream>> | undefined;
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    try {
-      const text = config.voice?.language === 'en'
-        ? 'Hello, I am your assistant. You can talk to me naturally.'
-        : '你好，我是你的助手。现在可以和我自然对话了。';
-      result = await withModelUsageOrigin('interactive', () => speakStream(text, previewConfig, { signal, appConfig: config, allowFallback: false, parseDirectives: false }));
-      if (result.outputFormat !== 'pcm') throw new Error('Realtime preview requires PCM audio');
-      reader = result.audioStream.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      while (true) {
-        signal.throwIfAborted();
-        const { value, done } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 960_000) throw new Error('Realtime preview audio exceeds the limit');
-        chunks.push(value);
-      }
-      if (size === 0 || size % 2 !== 0) throw new Error('Realtime preview returned invalid audio');
-      return c.json({ ok: true, payload: { audio: Buffer.concat(chunks).toString('base64'), sampleRate: 24_000 } });
-    } catch (error) {
-      log.warn({ err: error, provider: route.route.provider, modelId: route.route.model, voice: selectedVoice || route.provider.providerConfig.voice }, 'Realtime voice preview failed');
-      return c.json({ ok: false, error: {
-        code: error instanceof PlatformVoiceError ? error.code ?? 'CLOUD_VOICE_UNAVAILABLE' : 'VOICE_PREVIEW_FAILED',
-        message: error instanceof PlatformVoiceError ? error.clientMessage : 'Voice preview failed. Try again or check the voice service settings.',
-      } }, 502);
-    } finally {
-      controller.abort();
-      await reader?.cancel().catch(() => undefined);
-      reader?.releaseLock();
-      await result?.release();
-    }
   });
 
   for (const action of ['preflight', 'sessions'] as const) authenticated.post(`/api/voice/realtime/${action}`, strictRateLimitMiddleware, async (c) => {
@@ -439,10 +377,7 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
     }
 
     const config = service.currentConfig as Config;
-    const baseConfig = c.req.query('purpose') === 'realtime'
-      ? resolveStreamingTts(config)?.config
-      : mergeTtsConfigFromAppConfig(config.messages?.tts);
-    if (!baseConfig) return c.json({ ok: true, payload: { voices: [] } });
+    const baseConfig = mergeTtsConfigFromAppConfig(config.messages?.tts);
     const resolved = resolveSpeechProvider(provider, {
       ...baseConfig,
       provider,
@@ -458,7 +393,7 @@ export function registerVoiceRoutes(authenticated: Hono, deps: AuthenticatedRout
       const voices = await resolved.plugin.listVoices({
         cfg: config,
         providerConfig: resolved.providerConfig,
-        mode: c.req.query('purpose') === 'realtime' ? 'speech.stream' : 'speech',
+        mode: 'speech',
       });
       return c.json({ ok: true, payload: { voices } });
     } catch (error) {

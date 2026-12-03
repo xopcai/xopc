@@ -1,11 +1,10 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { NaturalVoiceBackend, VoiceMode } from '@xopcai/realtime-protocol/voice';
+import type { NaturalVoiceBackend } from '@xopcai/realtime-protocol/voice';
 
 export interface VoiceCallTarget {
   conversationId: string;
   name: string;
   taskId?: string;
-  mode?: VoiceMode;
   naturalBackend?: NaturalVoiceBackend;
 }
 

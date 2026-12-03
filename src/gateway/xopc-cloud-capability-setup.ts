@@ -27,7 +27,6 @@ export interface XopcCloudCapabilitySelection {
   musicGeneration?: string;
   videoGeneration?: string;
   realtimeStt?: string;
-  realtimeTts?: { model: string; voice: string };
   realtimeOmni?: { model: string; voice: string };
 }
 
@@ -77,7 +76,7 @@ function recommendedVoiceModel(
 ): CatalogModel | undefined {
   const recommendation = mode === 'transcription.stream'
     ? source.recommended?.stt
-    : mode === 'speech.stream' ? source.recommended?.tts : undefined;
+    : undefined;
   return source.models
     .filter((model) => model.availability === 'available'
       && model.voice?.modes.includes(mode)
@@ -101,7 +100,6 @@ export function selectXopcCloudCapabilities(
   const stt = recommendedModel(source, 'stt');
   const tts = recommendedModel(source, 'tts');
   const realtimeStt = recommendedVoiceModel(source, 'transcription.stream');
-  const realtimeTts = recommendedVoiceModel(source, 'speech.stream');
   const realtimeOmni = recommendedVoiceModel(source, 'conversation');
   const missing: CloudCapability[] = [];
   if (!chat) missing.push('chat');
@@ -122,7 +120,6 @@ export function selectXopcCloudCapabilities(
       tts: tts.id,
       ttsVoice: tts.tts.defaultVoice,
       ...(realtimeStt ? { realtimeStt: realtimeStt.id } : {}),
-      ...(realtimeTts ? { realtimeTts: { model: realtimeTts.id, voice: selectedVoice(realtimeTts, 'speech.stream') } } : {}),
       ...(realtimeOmni ? { realtimeOmni: { model: realtimeOmni.id, voice: selectedVoice(realtimeOmni, 'conversation') } } : {}),
     },
   };
@@ -239,21 +236,18 @@ export function prepareXopcCloudCapabilitySetup(
           },
         },
       },
-      ...(selection.realtimeStt || selection.realtimeTts || selection.realtimeOmni ? {
+      ...(selection.realtimeStt || selection.realtimeOmni ? {
         voice: {
           ...config.voice,
           realtime: {
-            defaultEngine: 'auto',
             silenceDurationMs: 1200,
             idleTimeoutMs: 60_000,
             maxDictationMs: 600_000,
             maxConversationMs: 3_600_000,
             bargeIn: true,
-            assistant: { thinkingLevel: 'off' },
             ...config.voice?.realtime,
             enabled: true,
             ...(selection.realtimeStt ? { stt: { provider: 'xopc-cloud' as const, model: selection.realtimeStt } } : {}),
-            ...(selection.realtimeTts ? { tts: { provider: 'xopc-cloud' as const, ...selection.realtimeTts } } : {}),
             ...(selection.realtimeOmni ? {
               omni: {
                 provider: 'xopc-cloud' as const,
@@ -293,7 +287,6 @@ export async function applyXopcCloudCapabilitySetup(service: {
   const tts = recommendedModel(source, 'tts');
 
   const realtimeStt = recommendedVoiceModel(source, 'transcription.stream');
-  const realtimeTts = recommendedVoiceModel(source, 'speech.stream');
   const realtimeOmni = recommendedVoiceModel(source, 'conversation');
 
   if (chat && currentDefaults.models.chat.primary === DEFAULT_AGENT_MODEL_REF
@@ -334,21 +327,20 @@ export async function applyXopcCloudCapabilitySetup(service: {
     };
   }
   // A missing voice section is a fresh setup; an existing disabled section is a user choice.
-  if ((options.enableAvailable || !nextConfig.voice) && (realtimeStt || realtimeTts || realtimeOmni)) {
+  if ((options.enableAvailable || !nextConfig.voice) && (realtimeStt || realtimeOmni)) {
     nextConfig.voice = ConfigSchema.parse({ voice: { ...nextConfig.voice, realtime: { ...nextConfig.voice?.realtime, enabled: true } } }).voice;
   }
   const realtime = nextConfig.voice?.realtime;
   if (realtime?.enabled) {
     // Existing voice settings are user choices; fill only a missing mode on an enabled setup.
     if (realtimeStt && (options.enableAvailable || !realtime.stt)) realtime.stt = { provider: 'xopc-cloud', model: realtimeStt.id };
-    if (realtimeTts && (options.enableAvailable || !realtime.tts)) realtime.tts = { provider: 'xopc-cloud', model: realtimeTts.id, voice: selectedVoice(realtimeTts, 'speech.stream') };
     if (realtimeOmni && (options.enableAvailable || !realtime.omni)) realtime.omni = {
       provider: 'xopc-cloud', model: realtimeOmni.id, voice: selectedVoice(realtimeOmni, 'conversation'),
-      instructions: 'Keep replies conversational and concise. You cannot execute tools.',
+      instructions: 'Keep replies conversational and concise.',
     };
   }
 
-  if (!chat && !vision && !imageGeneration && !stt && !tts && !realtimeStt && !realtimeTts && !realtimeOmni && !musicGeneration && !videoGeneration) {
+  if (!chat && !vision && !imageGeneration && !stt && !tts && !realtimeStt && !realtimeOmni && !musicGeneration && !videoGeneration) {
     return { configured: false, error: 'XOPC Cloud published no usable models', missing: selection.missing };
   }
   nextDefaults.models = completeXopcCloudModelRoutes(nextDefaults.models, source);
@@ -377,7 +369,6 @@ export async function applyXopcCloudCapabilitySetup(service: {
       ...(stt ? { stt: stt.id } : {}),
       ...(tts ? { tts: tts.id, ttsVoice: tts.tts?.defaultVoice } : {}),
       ...(realtimeStt ? { realtimeStt: realtimeStt.id } : {}),
-      ...(realtimeTts ? { realtimeTts: { model: realtimeTts.id, voice: selectedVoice(realtimeTts, 'speech.stream') } } : {}),
       ...(realtimeOmni ? { realtimeOmni: { model: realtimeOmni.id, voice: selectedVoice(realtimeOmni, 'conversation') } } : {}),
     },
   };
