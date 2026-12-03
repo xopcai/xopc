@@ -72,6 +72,43 @@ describe('GatewayService startup readiness', () => {
       setActiveExternalMcpGatewayPort(previousPort);
     }
   });
+
+  it('starts deferred channels without waiting for slow exposure auto-start', async () => {
+    let finishExposure!: () => void;
+    const hungExposure = new Promise<void>((resolve) => {
+      finishExposure = resolve;
+    });
+    const service = Object.create(GatewayService.prototype) as any;
+
+    service.serviceConfig = { deferChannelConnectUntilAfterHttp: true };
+    service.readiness = new GatewayReadiness();
+    service.readiness.markStarting(Date.now());
+    service.startupTrace = null;
+    service.channelManager = {
+      startDeferredConnects: vi.fn(async () => {}),
+      replayPendingOutboundMessages: vi.fn(async () => {}),
+    };
+    service.startOutboundProcessor = vi.fn(async () => {});
+    service.emit = vi.fn();
+    service.getChannelsStatus = vi.fn(() => ({}));
+    service.getEffectiveListenPort = vi.fn(() => 3210);
+    service.runExposureAutoStartIfConfigured = vi.fn(() => hungExposure);
+    service.applyStartupReadyDelayForTesting = vi.fn(async () => {});
+    service.schedulePostReadySidecars = vi.fn();
+    service.lastChannelConnectDeferMode = 'auto';
+    service.lastChannelConnectDeferSource = 'meta';
+    service.lastDeferredChannelConnectIds = ['telegram', 'weixin', 'feishu'];
+
+    const previousPort = getActiveExternalMcpGatewayPort();
+    try {
+      await service.onHttpListening();
+      expect(service.channelManager.startDeferredConnects).toHaveBeenCalledTimes(1);
+      expect(service.startOutboundProcessor).toHaveBeenCalledTimes(1);
+    } finally {
+      finishExposure();
+      setActiveExternalMcpGatewayPort(previousPort);
+    }
+  });
 });
 
 describe('buildStartupUnavailablePayload', () => {

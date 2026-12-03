@@ -327,7 +327,8 @@ export class TelegramChannelPlugin implements ChannelPlugin<TelegramResolvedAcco
       this.cfg = cfg;
       this.bindOutboundComponents();
       // Config unchanged but runners may be stopped (e.g. disable → enable with identical JSON shape after normalize).
-      if (!this.channelIsRunning(cfg)) {
+      // Do not tear down an in-progress connection when an unrelated channel's config changed.
+      if (!this.channelIsRunning(cfg) && !this.channelIsConnecting(cfg)) {
         await this.reapplyFromConfig(cfg);
       }
       return;
