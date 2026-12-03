@@ -129,7 +129,7 @@ describe('Personal AI message styling', () => {
     expect(container.querySelector('.chat-user-message [role="img"]')).toBeNull();
   });
 
-  it('shows the waiting bubble until an assistant answer starts', () => {
+  it('shows the pure three-dot waiting bubble until an assistant answer starts', () => {
     render({ role: 'assistant', content: [], pendingResponseStatus: 'waiting' }, true, true);
     expect(container.querySelector('[data-status-phase="waiting"]')).toBeNull();
     expect(container.querySelectorAll('.xopc-personal-thinking-dots i')).toHaveLength(3);

@@ -19,7 +19,6 @@ const log = createLogger('StarterAgents');
 
 type StarterAgent = {
   id: string;
-  purpose?: AgentEntry['purpose'];
   toolAllowlist?: AgentEntry['toolAllowlist'];
   profile?: AgentEntry['profile'];
   specialistProfile?: AgentEntry['specialistProfile'];
@@ -44,12 +43,6 @@ const LEGACY_TOOL_GUIDANCE: Record<string, string> = {
 const CONDUCTOR_TOOL_GUIDANCE = 'Use conversation search, knowledge reads, and workspace tools to resolve focused questions. Delegate independently verifiable work when a specialist is a good fit.';
 
 export const STARTER_AGENTS: readonly StarterAgent[] = [
-  {
-    id: 'task-router', purpose: 'task_dispatcher', toolAllowlist: [],
-    profile: { name: 'Task Router', description: 'Selects one suitable specialist for a delegated task.',
-      instructions: 'Compare the task brief with candidate expertise, examples, limitations and verified execution conditions. Select only a displayed eligible candidate. Preserve requested Agents, Skills and task boundaries. Return the requested structured decision.' },
-    profileFiles: {},
-  },
   {
     id: 'main',
     specialistProfile: {
@@ -307,7 +300,6 @@ export function ensureStarterAgentsInitialized(): { changed: boolean } {
     repository.create({
       id: starter.id,
       enabled: true,
-      ...(starter.purpose ? { purpose: starter.purpose } : {}),
       ...(starter.specialistProfile ? { specialistProfile: starter.specialistProfile } : {}),
       ...(starter.profile ? { profile: starter.profile } : {}),
       ...(starter.toolAllowlist ? { toolAllowlist: starter.toolAllowlist } : {}),

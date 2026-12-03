@@ -19,10 +19,10 @@ export function productDeliveries(result: unknown): ProductDeliveryEnvelope[] {
 }
 
 function generatedMediaId(call: NonNullable<ClientHistoryMessage['toolCalls']>[number]): string | undefined {
-  if (call.isError || (call.name !== 'music_generation' && call.name !== 'video_draft')) return;
-  const pattern = call.name === 'music_generation'
-    ? /^[a-f0-9]{64}$/
-    : /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  if (call.isError || (call.name !== 'music_generation' && call.name !== 'image_generation' && call.name !== 'video_draft')) return;
+  const pattern = call.name === 'video_draft'
+    ? /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+    : /^[a-f0-9]{64}$/;
   const receiptId = (call.details as { id?: unknown } | undefined)?.id;
   if (typeof receiptId === 'string' && pattern.test(receiptId)) return receiptId;
   if (!call.result) return;

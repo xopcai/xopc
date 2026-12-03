@@ -204,7 +204,7 @@ try {
     const createProject = getSqliteDatabase().prepare('INSERT INTO projects (project_id, name, slug, created_at, updated_at) VALUES (?, ?, ?, 1, 1)');
     for (const project of [projectId, otherProjectId]) createProject.run(project, project, project);
     const source = session(workspace, projectId);
-    const evidence = [];
+    const evidence: string[] = [];
     for (const turn of fixture.turns) evidence.push((await learn(source, turn, workspace)).entry_id);
     const match = new RegExp(fixture.match, 'iu');
     const workMatch = fixture.workMatch && new RegExp(fixture.workMatch, 'iu');
