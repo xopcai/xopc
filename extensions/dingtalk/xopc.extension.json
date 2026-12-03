@@ -11,7 +11,17 @@
   "engines": {
     "xopc": ">=0.0.465"
   },
-  "contracts": { "channels": ["dingtalk"] },
+  "contracts": {
+    "channels": ["dingtalk"],
+    "tools": [
+      "dingtalk_send_message",
+      "dingtalk_recall_message",
+      "dingtalk_read_observed_messages",
+      "dingtalk_download_file",
+      "dingtalk_get_user",
+      "dingtalk_list_departments"
+    ]
+  },
   "channelContributions": {
     "dingtalk": {
       "label": "DingTalk",

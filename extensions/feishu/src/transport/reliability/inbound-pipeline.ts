@@ -1,6 +1,9 @@
 import type { MessageBus } from '@xopcai/xopc/infra/bus/index.js';
 import type { InboundMessage } from '@xopcai/xopc/channels/transport-types.js';
 import { createInboundDebouncer, hasControlCommand } from '@xopcai/xopc/infra/debounce.js';
+import { publishChannelRealtimeEvent } from '@xopcai/xopc/channels/channel-event-bridge.js';
+
+import { feishuObservedCache } from '../../state/observed-cache.js';
 
 export type FeishuInboundWorkKind = 'text' | 'card_action' | 'reaction' | 'recall';
 
@@ -65,6 +68,29 @@ export function createFeishuInboundPipeline(options: FeishuInboundPipelineOption
     onFlush: async (items) => {
       const messages = worksToInboundMessages(items);
       for (const [index, message] of messages.entries()) {
+        const workItem = items[index] ?? items[items.length - 1];
+        if (workItem) {
+          const messageId = typeof message.metadata?.messageId === 'string' ? message.metadata.messageId : undefined;
+          const threadId = typeof message.metadata?.threadId === 'string' ? message.metadata.threadId : undefined;
+          feishuObservedCache.record({
+            accountId: workItem.accountId,
+            chatId: workItem.chatId,
+            messageId,
+            senderId: message.sender_id,
+            threadId,
+            text: message.content ?? '',
+            timestamp: Date.now(),
+          });
+          publishChannelRealtimeEvent('feishu.event', {
+            type: workItem.kind === 'text' ? 'message' : workItem.kind,
+            accountId: workItem.accountId,
+            chatId: workItem.chatId,
+            senderId: message.sender_id,
+            messageId,
+            threadId,
+            textPreview: (message.content ?? '').slice(0, 200),
+          });
+        }
         const delivery = messages.length === 1 ? items.at(-1)?.delivery : items[index]?.delivery;
         await bus.publishInbound(message, delivery);
       }

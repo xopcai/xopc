@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import { setSlackWebhookDispatcher } from '@xopcai/xopc/channels/slack-runtime-bridge.js';
+import { registerChannelWebhookRoute } from '@xopcai/xopc/channels/channel-webhook-bridge.js';
 import { createLogger } from '@xopcai/xopc/utils/logger.js';
 
 const log = createLogger('SlackHttpWebhook');
@@ -50,8 +51,21 @@ export function registerSlackWebhookHandler(params: {
   }
   registeredWebhooks.set(normalized, { accountId: params.accountId, handler: params.handler });
   setSlackWebhookDispatcher(dispatchSlackWebhookRequest);
+  const unregisterGeneric = registerChannelWebhookRoute({
+    path: normalized,
+    ownerId: `slack:${params.accountId}`,
+    handler: async (genericReq) =>
+      params.handler({
+        path: genericReq.path,
+        rawBody: genericReq.rawBody,
+        contentType: genericReq.headers['content-type'] ?? '',
+        signature: genericReq.headers['x-slack-signature'] ?? '',
+        timestamp: genericReq.headers['x-slack-request-timestamp'] ?? '',
+      }),
+  });
   log.info({ path: normalized, accountId: params.accountId }, `Registered Slack HTTP webhook at ${normalized}`);
   return () => {
+    unregisterGeneric();
     const current = registeredWebhooks.get(normalized);
     if (current?.accountId === params.accountId) {
       registeredWebhooks.delete(normalized);

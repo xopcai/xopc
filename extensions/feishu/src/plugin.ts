@@ -312,6 +312,10 @@ export class FeishuChannelPlugin implements ChannelPlugin<ResolvedFeishuAccount>
     },
   ];
 
+  getCurrentConfig(): Config | undefined {
+    return this.cfg;
+  }
+
   async init(options: ChannelPluginInitOptions): Promise<void> {
     this.bus = options.bus;
     this.cfg = options.config;
