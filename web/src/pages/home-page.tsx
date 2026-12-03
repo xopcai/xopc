@@ -25,6 +25,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TodayAgendaCard } from '@/features/calendar/today-agenda-card';
 import { MAX_CHAT_ATTACHMENTS } from '@/features/chat/attachments/attachment-utils';
 import { collectClipboardFiles } from '@/features/chat/composer/composer-clipboard';
 import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcript-to-draft';
@@ -1141,6 +1142,8 @@ export function HomePage() {
           ) : null}
 
           {proactiveCompactStrip}
+
+          <TodayAgendaCard />
 
           {visibleCards.length > 0 ? (
             <HomeWorkbenchLayout cards={visibleCards} editing={editingLayout} language={language} />
