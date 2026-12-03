@@ -70,8 +70,6 @@ export function enqueueTaskDelayNotices(now = Date.now()): number {
           WHERE edge.owner_kind = 'task' AND edge.owner_id = d.task_id AND edge.target_kind = 'source'
             AND edge.target_id = 'task-notifications:' || d.conversation_id AND edge.role = 'reference'
             AND json_extract(edge.metadata_json, '$.kind') = 'task_notification_preference'),
-        (SELECT json_extract(request.parameters_json, '$.notificationPreference') FROM personal_requests request
-          WHERE request.task_id = d.task_id),
         'default') = 'updates'
       ORDER BY d.due_at IS NULL, d.due_at, d.created_at LIMIT 20`)
       .all({ ...delayParameters(now), author: AUTHOR }, personalAgentId('local-owner')) as unknown as Delay[];

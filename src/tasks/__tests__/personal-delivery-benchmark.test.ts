@@ -17,7 +17,7 @@ import { getMediaBucketDir } from '../../media/paths.js';
 import { saveMediaBuffer } from '../../media/store.js';
 import { PersonalReplyComposer, parsePersonalReplyDraft, type PersonalReplyPacket } from '../../personal-agent/reply-composer.js';
 import { personalAgentId } from '../../personal-agent/repository.js';
-import { personalInstructions } from '../../personal-agent/prompts.js';
+import { buildPersonalAssistantSection } from '../../personal-agent/prompts.js';
 import { SessionStore } from '../../session/store.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
@@ -237,12 +237,10 @@ describe('personal delivery benchmark v1', () => {
     expect(messages[0]?.content).toBe(report);
   });
 
-  it('H03-policy: concise default and artifact fallback preserve explicit detail requests', async () => {
-    const instructions = personalInstructions();
-    expect(instructions).toContain('default to one or two short plain-prose paragraphs');
-    expect(instructions).toContain('Honor explicit length limits');
-    expect(instructions).toContain('Requests for detail, exact text, code, tables, reports, or complete lists take precedence');
-    expect(instructions).toContain('with room for essential facts, figures, and deadlines');
+  it('H03-policy: concise delivery guidance and artifact fallback preserve explicit detail requests', async () => {
+    const instructions = buildPersonalAssistantSection(['personal_task', 'personal_result']);
+    expect(instructions).toContain('deliver requested content in the ongoing conversation’s style without repeating delivered attachments');
+    expect(instructions).toContain('rely on delivered artifact cards');
     const { main, coordinator, outcome } = execution();
     const file = await saveMediaBuffer(Buffer.from('# 完整报告'), { bucket: 'outbound', contentType: 'text/markdown' });
     outcome.deliverables = [{ artifactId: file.id, title: 'report.md', kind: 'document', availability: 'available',

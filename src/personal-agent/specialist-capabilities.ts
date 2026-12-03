@@ -10,16 +10,13 @@ const DISCOVERY_TOOLS = [
   'tool_search', 'xopc_tool_describe', 'xopc_tool_execute', 'computer_use', 'send_message', 'text_to_speech',
 ] as const;
 
-/** Legacy allowlists keep their discovery permission; explicit denies still win. */
 export function allowsPersonalAgentTool(config: EffectiveAgentConfig, name: string): boolean {
-  const alias = name === 'tool_search' ? 'xopc_tool_search' : name;
-  return config.tools[name]?.mode !== 'deny' && config.tools[alias]?.mode !== 'deny'
-    && (!config.toolAllowlist || config.toolAllowlist.includes(name) || config.toolAllowlist.includes(alias));
+  return config.tools[name]?.mode !== 'deny'
+    && (!config.toolAllowlist || config.toolAllowlist.includes(name));
 }
 
 export function getAvailablePersonalAgentTools(config: EffectiveAgentConfig, deps: { getConfig?: () => Config | undefined }): string[] {
-  const allowlist = config.toolAllowlist?.map(name => name === 'xopc_tool_search' ? 'tool_search' : name);
-  const names = allowlist ? [...new Set([...DISCOVERY_TOOLS, ...allowlist])] : DISCOVERY_TOOLS;
+  const names = config.toolAllowlist ? [...new Set([...DISCOVERY_TOOLS, ...config.toolAllowlist])] : DISCOVERY_TOOLS;
   return names.filter(name => (name !== 'browser_use' || deps.getConfig?.()?.browser?.enabled !== false)
     && allowsPersonalAgentTool(config, name));
 }
@@ -34,4 +31,3 @@ export function personalAgentModelAvailability(config: EffectiveAgentConfig): { 
   }
   return { available: false, reason: 'No configured task model resolves to an available provider' };
 }
-

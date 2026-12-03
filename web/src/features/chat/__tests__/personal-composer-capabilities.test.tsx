@@ -15,7 +15,14 @@ vi.mock('@/features/chat/palette/command-palette-api', () => ({
   fetchCommandsCached: vi.fn(async () => []),
   getChatSkillsCached: vi.fn(async () => ({ skills: [] })),
 }));
-vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: vi.fn(async () => ({ items: [] })) }));
+vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({
+  fetchChatAgents: vi.fn(async () => ({
+    items: [
+      { id: 'main', name: 'Main', enabled: true },
+      { id: 'specialist', name: 'Specialist', enabled: true },
+    ],
+  })),
+}));
 vi.mock('@/features/chat/palette/at-mention-api', () => ({
   atMentionProviders: ['file', 'note', 'session', 'browser_tab', 'skill', 'agent', 'mcp_server', 'mcp_resource'].map(kind => ({
     kind, search: vi.fn(async () => [{ kind, id: kind, name: kind }]),
@@ -39,34 +46,40 @@ describe('Personal composer capabilities', () => {
     const capabilities = personal ? PERSONAL_COMPOSER_CAPABILITIES : CHAT_COMPOSER_CAPABILITIES;
     const palette = useCommandPalette(text, text.length, { capabilities });
     const mentions = useAtMentionPicker(text, text.length, { capabilities, conversationId: 'conversation', slashPaletteOpen: palette.open });
-    return <output data-palette={palette.open} data-slash-range={Boolean(palette.slashRange)}>{mentions.items.map(item => item.kind).join(',')}</output>;
+    return (
+      <output
+        data-palette={palette.open}
+        data-slash-range={Boolean(palette.slashRange)}
+        data-palette-kinds={palette.flatItems.map(item => item.kind).join(',')}
+      >
+        {mentions.items.map(item => item.kind).join(',')}
+      </output>
+    );
   }
 
-  it('does not load or intercept slash input in Personal AI, preserving the ordinary chat palette', async () => {
-    for (const text of ['/', '/abort', '/skill:weather']) {
-      await act(async () => root.render(<Harness text={text} personal />));
-      expect(container.querySelector('output')?.dataset.palette).toBe('false');
-      expect(container.querySelector('output')?.dataset.slashRange).toBe('false');
-    }
-    expect(fetchCommandsCached).not.toHaveBeenCalled();
-    expect(getChatSkillsCached).not.toHaveBeenCalled();
-    expect(fetchChatAgents).not.toHaveBeenCalled();
-    await act(async () => root.render(<Harness text="/" personal={false} />));
-    expect(container.querySelector('output')?.dataset.palette).toBe('true');
+  it('supports slash commands and skills in Personal AI while keeping agent switching disabled', async () => {
+    await act(async () => root.render(<Harness text="/" personal />));
+    const output = container.querySelector('output');
+    expect(output?.dataset.palette).toBe('true');
+    expect(output?.dataset.slashRange).toBe('true');
+    expect(output?.dataset.paletteKinds).not.toContain('agent');
     expect(fetchCommandsCached).toHaveBeenCalledOnce();
     expect(getChatSkillsCached).toHaveBeenCalledOnce();
-    expect(fetchChatAgents).toHaveBeenCalledOnce();
+
+    await act(async () => root.render(<Harness text="/" personal={false} />));
+    expect(container.querySelector('output')?.dataset.palette).toBe('true');
+    expect(container.querySelector('output')?.dataset.paletteKinds).toContain('agent');
+    expect(fetchChatAgents).toHaveBeenCalled();
   });
 
-  it('keeps reference providers while excluding Skills and Agent switches from @', async () => {
+  it('keeps reference and skill providers while excluding Agent switches from @', async () => {
     await act(async () => root.render(<Harness text="@" personal />));
     expect(container.textContent).toContain('note');
     expect(container.textContent).toContain('file');
     expect(container.textContent).toContain('session');
-    expect(container.textContent).not.toContain('skill');
+    expect(container.textContent).toContain('skill');
     expect(container.textContent).not.toContain('agent');
-    for (const kind of ['skill', 'agent']) {
-      expect(atMentionProviders.find(provider => provider.kind === kind)?.search).not.toHaveBeenCalled();
-    }
+    expect(atMentionProviders.find(provider => provider.kind === 'skill')?.search).toHaveBeenCalled();
+    expect(atMentionProviders.find(provider => provider.kind === 'agent')?.search).not.toHaveBeenCalled();
   });
 });

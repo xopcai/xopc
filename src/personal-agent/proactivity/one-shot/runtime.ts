@@ -15,7 +15,7 @@ import { TaskRepository } from '../../../tasks/task-repository.js';
 import { TaskRunRepository } from '../../../tasks/task-run-repository.js';
 import { createLogger } from '../../../utils/logger.js';
 import { personalConversationState } from '../../conversation-state.js';
-import { sourceFingerprint } from '../attention-sources.js';
+import { sourceFingerprint } from '../attention-repository.js';
 import {
   cancelOneShotWakeup,
   clearOneShotOutreachWithState,

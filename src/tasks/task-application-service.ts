@@ -29,8 +29,6 @@ import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-pr
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { captureExecutionRequirements, savedExecutionRequirements } from './task-execution-capabilities.js';
 import { resolvePersonalResultReference } from '../personal-agent/result-reader.js';
-import { personalRequestForTask, resetPersonalRequestDeliveryState, updatePersonalRequest } from '../personal-agent/request-repository.js';
-import { waitForPersonalRequestConnection } from '../personal-agent/request-connection-wait.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 import type { TurnContextRef } from '../agent/source-context/types.js';
 import { captureTaskHandoff, captureWorkspaceFileHandoff, replaceUnresolvedTaskHandoffReferences, type WorkspaceFileInput } from './task-handoff.js';
@@ -243,7 +241,6 @@ export class TaskApplicationService {
     expectedVersion: number; instruction: string; idempotencyKey: string; sourceRefs?: TurnContextRef[]; supersedesEntryIds?: string[] }): TaskRevisionApplicationResult {
     const task = this.#tasks.get(input.taskId);
     if (!task || !this.#origins.owns(task.id, input.conversationId)) return { ok: false, reason: 'not_found' };
-    if (personalRequestForTask(task.id)) throw new Error('Connected requests require a new authorized Request; completed Task revision cannot repeat external account actions');
     const hash = requestHash(input);
     const duplicateHash = this.#commands.findRevisionRequestHash(input.idempotencyKey);
     if (duplicateHash) {
@@ -347,8 +344,7 @@ export class TaskApplicationService {
       };
     }
 
-    const request = personalRequestForTask(task.id);
-    if ((task.phase === 'closed' && task.resolution === 'cancelled') || request?.state === 'cancelled') {
+    if (task.phase === 'closed' && task.resolution === 'cancelled') {
       return { ok: false, reason: 'cancelled', model: this.#projector.project(task) };
     }
 
@@ -394,9 +390,6 @@ export class TaskApplicationService {
             deliverToWorker: true,
             idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
           });
-          if (request && input.timeRange) {
-            updatePersonalRequest(request, { parameters: { ...request.parameters, timeRange: input.timeRange } });
-          }
           return recordOutcome('saved_while_waiting_authorization', activeRun?.id, activeRun?.conversationId);
         }
 
@@ -439,9 +432,6 @@ export class TaskApplicationService {
           });
         }
 
-        if (request && input.timeRange) {
-          updatePersonalRequest(request, { parameters: { ...request.parameters, timeRange: input.timeRange } });
-        }
         if (gateWaits.length > 0) {
           return recordOutcome('saved_while_waiting_authorization', activeRun?.id, activeRun?.conversationId);
         }
@@ -463,9 +453,6 @@ export class TaskApplicationService {
           deliverToWorker: true,
           idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
         });
-        if (request && input.timeRange) {
-          updatePersonalRequest(request, { parameters: { ...request.parameters, timeRange: input.timeRange } });
-        }
         return recordOutcome('steered_running', activeRun.id, activeRun.conversationId);
       }
 
@@ -632,25 +619,6 @@ export class TaskApplicationService {
           agentId: priorAgentId!,
           runId: newRun.id,
         });
-        if (request) {
-          const updatedReq = updatePersonalRequest(request, {
-            objective: `${request.objective}\n\nFollow-up:\n${instruction}`,
-            state: 'queued',
-            connectionWaitId: undefined,
-            parameters: {
-              ...request.parameters,
-              ...(input.timeRange ? { timeRange: input.timeRange } : {}),
-              taskRunId: newRun.id,
-            },
-          });
-          resetPersonalRequestDeliveryState(request.requestId, db);
-          const account = updatedReq.accountId ? getConnectorAccount(updatedReq.accountId) : undefined;
-          const conn = account?.currentConnectionId ? getConnectorConnection(account.currentConnectionId) : undefined;
-          const activeConn = conn?.status === 'active' && (!conn.expiresAt || Date.parse(conn.expiresAt) > Date.now());
-          if (!activeConn) {
-            waitForPersonalRequestConnection(updatedReq, newRun);
-          }
-        }
         enqueueTaskChangedEvent(db, {
           taskId: task.id,
           projectId: current.projectId,
@@ -1082,10 +1050,9 @@ export class TaskApplicationService {
         }
       }
       if (personal && current && receipt.status === 'failed' && receipt.needsUser && unconfirmedEffect) {
-        const connected = Boolean(personalRequestForTask(task.id));
         const reasonCode = receipt.failure?.code ?? 'tool_outcome_unconfirmed';
-        if (isReadOnlyRetryDecision({ type: 'run_decision', reasonCode, operation: unconfirmedEffect }, connected)
-          && (connected || isReadOnlyTaskRetry(task, run))) {
+        if (isReadOnlyRetryDecision({ type: 'run_decision', reasonCode, operation: unconfirmedEffect }, false)
+          && isReadOnlyTaskRetry(task, run)) {
           receipt = { ...receipt, needsUser: false, nextAction: undefined, failure: {
             code: reasonCode, phase: receipt.failure?.phase ?? 'execution',
             recoveryAction: zh ? '可从原任务重试只读操作。' : 'Read-only execution can be retried from the original task.',

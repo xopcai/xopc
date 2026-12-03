@@ -23,16 +23,13 @@ import { getCurrentPersonalTranscriptId, getPersonalAgentByConversation } from '
 import {
   acquireReplyLease,
   extendReplyLease,
-  getPersonalRequestValidationStateForReply,
   getReplyLeaseState,
   getTaskValidationStateForReply,
   getTaskVersionForReply,
   isReplyStillEligibleForFallback,
-  linkPersonalRequestDeliveryEntry,
   listCandidateReplyRows,
   listClaimedGeneratingReplyConversations,
   listOverduePendingReplies,
-  markPersonalRequestReplyNotified,
   markReplyDeliveredWithEntry,
   markReplyNotified,
   markReplyStale,
@@ -72,7 +69,6 @@ const PacketSchema = z.object({
   report: z.string().min(1),
   objective: z.string(),
   preservedText: z.string().optional(),
-  requestId: z.string().optional(),
   taskVersion: z.number().int(),
   verificationStatus: z.enum(['passed', 'failed', 'unverified']).optional(),
 });
@@ -85,7 +81,6 @@ export interface PersonalReplyPacket {
   preservedText?: string;
   /** Rendered as a complete report by the host alongside this reply. */
   fullReportAttached?: boolean;
-  requestId?: string;
   taskVersion: number;
   verificationStatus?: 'passed' | 'failed' | 'unverified';
 }
@@ -121,10 +116,6 @@ function valid(packet: PersonalReplyPacket): boolean {
     || !run || !['succeeded', 'failed'].includes(run.status)
     || new TaskRunRepository().getLatestRoot(d.taskId)?.id !== run.id
     || state?.assignmentEpoch !== d.assignmentEpoch || state.activeConversationId !== run.conversationId) return false;
-  if (packet.requestId) {
-    const request = getPersonalRequestValidationStateForReply(packet.requestId);
-    if (!request || request.state === 'cancelled' || request.transcript_id !== activeTranscriptId) return false;
-  }
   return true;
 }
 
@@ -444,7 +435,6 @@ export class PersonalReplyComposer {
               : packet.delivery.outcome,
             text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text),
           }, entry.entry_id);
-          if (packet.requestId) linkPersonalRequestDeliveryEntry(packet.requestId, entry.entry_id, db);
           recordPersonalPerformance({
             phase: 'busy_fallback',
             conversationId: delivery.conversationId,
@@ -578,7 +568,6 @@ export class PersonalReplyComposer {
                 : packet.delivery.outcome,
               text: packet.delivery.text ?? (result ? sanitizePersonalResultFileLinks(packet.report) : text!),
             }, entry.entry_id);
-            if (packet.requestId) linkPersonalRequestDeliveryEntry(packet.requestId, entry.entry_id, db);
             return true;
           });
           if (!persisted) return;
@@ -610,9 +599,6 @@ export class PersonalReplyComposer {
         try { await notify(packet.delivery.conversationId, `reply:${packet.delivery.deliveryId}`); }
         finally { clearInterval(notificationLease); }
         markReplyNotified(row.delivery_id);
-        if (packet.requestId) {
-          markPersonalRequestReplyNotified(packet.requestId, packet.delivery.taskRunId);
-        }
       } catch (err) {
         recordReplyFailure(
           row.delivery_id,

@@ -16,7 +16,7 @@ import { EndpointToolRuntime } from '../../../endpoint-tools/runtime.js';
 import { setMobileCapabilityAllowed } from '../../../endpoint-tools/device-capability-grants.js';
 import { recordDeviceExecutionActor } from '../../../endpoint-tools/execution-actor.js';
 import { deviceTurnSourceContext } from '../../../endpoint-tools/turn-context.js';
-import { personalInstructions } from '../../../personal-agent/prompts.js';
+import { buildPersonalAssistantSection } from '../../../personal-agent/prompts.js';
 import { requireXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { claimNextSessionInput, insertSessionInput } from '../../../storage/sqlite/session-input-repository.js';
@@ -381,9 +381,9 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     expect(minimal).not.toContain('device_use');
     expect(minimal).not.toContain('tool_search');
 
-    const personal = personalInstructions();
-    expect(personal).toContain('current device\'s native capabilities');
-    expect(personal).toContain('instead of delegating them to a background task');
+    const personal = buildPersonalAssistantSection(['personal_task', 'device_use']);
+    expect(personal).toContain('native device tools');
+    expect(personal).toContain('Handle requests directly by default');
   });
 
   it('Scenario 5 & 6: returns actionable validation, foreground, and permission diagnostics before bad dispatches', async () => {

@@ -4,7 +4,7 @@ import { openXopcDatabase, closeXopcDatabase, resetXopcDatabaseSingletonForTest 
 import { createCollaborationRule } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { createSessionSearchTool } from '../../agent/tools/session-search-tool.js';
 import { createSessionRecallTool } from '../../agent/tools/session-recall-tool.js';
-import { createKnowledgeReadTool } from '../../agent/tools/knowledge-memory-tool.js';
+import { createKnowledgeGetTool, createKnowledgeSearchTool } from '../../agent/tools/knowledge-memory-tool.js';
 import { writeKnowledgeItem, getKnowledgeItem, deleteKnowledgeItem } from '../../knowledge-memory/index.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { ensureSessionRecord } from '../../storage/sqlite/session-repository.js';
@@ -158,7 +158,7 @@ describe('forgotten original-history boundary', () => {
     expect(projectForgottenEvidence({ source: 'unrelated', quote: '主持人沈宁' }, liveContext)).toEqual({ source: 'unrelated', quote: '主持人沈宁' });
   });
 
-  it('filters actual knowledge_read content and details while preserving facts, scope and source audit', async () => {
+  it('filters actual knowledge_get and knowledge_search content and details while preserving facts, scope and source audit', async () => {
     seed();
     let userText = '概括松岭安排';
     const source = { evidenceRefs: ['source-user'], evidenceQuotes: [{ ref: 'source-user', quote: entry.content }] };
@@ -167,22 +167,26 @@ describe('forgotten original-history boundary', () => {
       status: 'active', originClass: 'owner', confidence: 0.9, importance: 0.7 }).item;
     const item = create({ type: 'workspace', id: '/workspace' }, 'visible');
     const hidden = create({ type: 'project', id: 'other-project' }, 'hidden');
-    const tool = createKnowledgeReadTool({ agentId: 'main', workspaceId: '/workspace',
-      getSessionId: () => 'current', canRead: () => true, canWrite: () => true, getWritePolicy: () => 'allow',
-      getReadPolicy: () => ({ scopes: ['workspace', 'project'], contentSources: ['memory'] }),
-      getCurrentUserText: () => userText });
-    for (const params of [{ command: 'get', id: item.id }, { command: 'search', query: '松岭' }]) {
-      const response = JSON.stringify(await tool.execute('read', params));
+    const deps = { agentId: 'main', workspaceId: '/workspace',
+      getSessionId: () => 'current', canRead: () => true, canWrite: () => true, getWritePolicy: () => 'allow' as const,
+      getReadPolicy: () => ({ scopes: ['workspace', 'project'] as const, contentSources: ['memory'] as const }),
+      getCurrentUserText: () => userText };
+    const getTool = createKnowledgeGetTool(deps);
+    const searchTool = createKnowledgeSearchTool(deps);
+    for (const response of [
+      JSON.stringify(await getTool.execute('read-get', { id: item.id })),
+      JSON.stringify(await searchTool.execute('read-search', { query: '松岭' })),
+    ]) {
       expect(response).toContain('沈宁');
       expect(response).not.toContain('10月8日');
       expect(response).toContain('withheld');
     }
     expect(getKnowledgeItem(item.id)?.source).toEqual(source);
-    expect(JSON.stringify(await tool.execute('hidden', { command: 'get', id: hidden.id }))).toContain('knowledge_not_found');
+    expect(JSON.stringify(await getTool.execute('hidden', { id: hidden.id }))).toContain('knowledge_not_found');
     userText = '请从原始记录查阅松岭日期，本次使用不要重新保存。';
-    expect(JSON.stringify(await tool.execute('authorized', { command: 'get', id: item.id }))).toContain('10月8日');
+    expect(JSON.stringify(await getTool.execute('authorized', { id: item.id }))).toContain('10月8日');
     userText = '概括松岭安排';
-    expect(JSON.stringify(await tool.execute('expired', { command: 'get', id: item.id }))).not.toContain('10月8日');
+    expect(JSON.stringify(await getTool.execute('expired', { id: item.id }))).not.toContain('10月8日');
   });
 
   it('makes the current-conversation scope explicit during a source reread', async () => {

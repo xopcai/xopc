@@ -7,16 +7,11 @@ import { Worker } from 'node:worker_threads';
 
 import { TaskResultDeliverySchema, type TaskResultDelivery } from '@xopcai/gateway-contract';
 
-import { canAccessConnectorAccount } from '../connectors/account-access.js';
-import { connectorPrincipalForSession } from '../connectors/principal.js';
 import { resolveMediaReference } from '../media/media-reference.js';
-import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
-import { getConnectorConnection, getConnectorInstallation } from '../storage/sqlite/connector-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
-import { personalRequestForTask } from './request-repository.js';
 import { getCurrentPersonalTranscriptId, isPersonalConversation } from './repository.js';
-import type { ResultPreparation, ResultSection } from './result-extraction.js';
+import { RESULT_PARSER_VERSION, type ResultPreparation, type ResultSection } from './result-extraction.js';
 import {
   claimResultDocumentPreparation,
   clearDeadOwnerDocumentLease,
@@ -43,7 +38,7 @@ import {
   type PersonalResultDocumentRow,
 } from './result-reader-repository.js';
 
-const PARSER_VERSION = 1;
+const PARSER_VERSION = RESULT_PARSER_VERSION;
 const workers = new Map<string, Worker>();
 const shuttingDownWorkers = new WeakSet<Worker>();
 const log = createLogger('PersonalResultRead');
@@ -75,25 +70,6 @@ function assertAccess(conversationId: string, delivery: Pick<TaskResultDelivery,
   ) {
     throw new Error('Result is unavailable in this conversation');
   }
-  const request = personalRequestForTask(delivery.taskId);
-  if (!request) return;
-  const principal = connectorPrincipalForSession(conversationId);
-  const account = request.accountId ? getConnectorAccount(request.accountId) : undefined;
-  const connection = account?.currentConnectionId ? getConnectorConnection(account.currentConnectionId) : undefined;
-  const installation = getConnectorInstallation(`${request.connectorId}-${principal.principalId}`);
-  if (
-    request.state === 'cancelled'
-    || request.transcriptId !== activeTranscriptId
-    || !principal.isLocalOwner
-    || !installation
-    || !connection
-    || connection.status !== 'active'
-    || account?.connectorId !== request.connectorId
-    || !canAccessConnectorAccount(connection, installation, principal.agentId)
-    || !canAccessConnectorAccount(connection, installation, request.executorAgentId)
-  ) {
-    throw new Error('Result account access is no longer available');
-  }
 }
 
 function resolve(conversationId: string, resultId: string) {
@@ -104,18 +80,8 @@ function resolve(conversationId: string, resultId: string) {
   return { row, delivery };
 }
 
-/** A delegated reader must retain the source account's current Agent access restrictions. */
-export function assertPersonalResultDelegateAccess(conversationId: string, delivery: TaskResultDelivery, agentId: string): void {
+export function assertPersonalResultDelegateAccess(conversationId: string, delivery: TaskResultDelivery, _agentId: string): void {
   assertAccess(conversationId, delivery);
-  const request = personalRequestForTask(delivery.taskId);
-  if (!request) return;
-  const principal = connectorPrincipalForSession(conversationId);
-  const account = request.accountId ? getConnectorAccount(request.accountId) : undefined;
-  const connection = account?.currentConnectionId ? getConnectorConnection(account.currentConnectionId) : undefined;
-  const installation = getConnectorInstallation(`${request.connectorId}-${principal.principalId}`);
-  if (!connection || !installation || !canAccessConnectorAccount(connection, installation, agentId)) {
-    throw new Error('Result account access does not permit this Task executor');
-  }
 }
 
 export function resolvePersonalResultReference(conversationId: string, resultId: string): TaskResultDelivery {

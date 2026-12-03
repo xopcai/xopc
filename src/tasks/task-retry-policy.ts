@@ -6,7 +6,7 @@ import type { TaskAggregate } from './task-repository.js';
 
 const READ_TOOLS = new Set([
   'read_file', 'list_dir', 'list_directory', 'find', 'grep', 'read_media',
-  'web_search', 'web_fetch', 'web_extract', 'knowledge_search', 'knowledge_get', 'knowledge_read',
+  'web_search', 'web_fetch', 'web_extract', 'knowledge_search', 'knowledge_get',
   'session_status', 'session_search', 'session_recall', 'user_context_search', 'user_context_get',
   'skills_list', 'skill_view', 'tool_manual', 'tool_search', 'workbook_read',
 ]);

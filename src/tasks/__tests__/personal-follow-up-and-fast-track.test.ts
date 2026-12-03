@@ -11,11 +11,9 @@ import { ConfigSchema } from '../../config/schema.js';
 import { PersonalPromptContext } from '../../personal-agent/prompt-context.js';
 import { enqueuePersonalReply, PersonalReplyComposer } from '../../personal-agent/reply-composer.js';
 import { personalAgentId, personalConversationId } from '../../personal-agent/repository.js';
-import { personalRequestForTask } from '../../personal-agent/request-repository.js';
 import * as resultReader from '../../personal-agent/result-reader.js';
 import * as modelCalls from '../../providers/model-call.js';
 import * as providers from '../../providers/index.js';
-import { upsertConnectorConnection, upsertConnectorInstallation } from '../../storage/sqlite/connector-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { claimNextSessionInput, finishSessionInputRun, insertSessionInput } from '../../storage/sqlite/session-input-repository.js';
@@ -130,67 +128,6 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
     });
     claimNextSessionInput(conversationId, `run:${id}`);
   }
-
-  it('supports unified connected-app capabilities and composite submission via personal_task', async () => {
-    upsertConnectorInstallation({
-      id: 'composio-gmail-local-owner',
-      connectorId: 'composio-gmail',
-      principalId: 'local-owner',
-      enabled: true,
-      allowedAgentIds: [],
-      maxScope: 'write',
-      confirmationPolicy: 'writes',
-      selectedAccountIds: null,
-    });
-    upsertConnectorConnection({
-      id: 'gmail-work',
-      connectorId: 'composio-gmail',
-      provider: 'composio',
-      principalId: 'local-owner',
-      providerConnectionId: 'gmail-work',
-      status: 'active',
-      identity: { email: 'work@example.test' },
-      isDefault: true,
-      metadata: {},
-    });
-
-    const dispatchTaskRuns = vi.fn();
-    const tool = createPersonalTaskTool({
-      getCurrentConversationId: () => conversationId,
-      getCurrentAgentId: () => ownerAgentId,
-      dispatchTaskRuns,
-    });
-
-    const capabilities = await tool.execute('caps', { command: 'capabilities', query: 'gmail' });
-    const parsedCaps = parseToolJson<{ items: Array<{ connectorId: string }> }>(capabilities);
-    expect(parsedCaps.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ connectorId: 'composio-gmail' }),
-    ]));
-
-    activateOriginInput('mail-origin', '读取最近一周的重要邮件，并整理成 Markdown 报告保存。');
-    const submitted = await tool.execute('submit-composite', {
-      command: 'submit',
-      connectorId: 'Gmail',
-      objective: '读取最近一周的重要邮件并生成汇总报告',
-      useOriginalRequest: true,
-      timeRange: {
-        from: '2026-11-15T00:00:00+08:00',
-        to: '2026-11-22T00:00:00+08:00',
-        timezone: 'Asia/Shanghai',
-        expression: '最近一周',
-      },
-    });
-    const receipt = parseToolJson(submitted);
-    expect(receipt).toMatchObject({
-      ok: true,
-      connectorId: 'composio-gmail',
-      state: 'queued',
-    });
-    expect(receipt.taskId).toBeTruthy();
-    expect(receipt.requestId).toBeTruthy();
-    createdTaskIds.push(receipt.taskId);
-    expect(personalRequestForTask(receipt.taskId)?.requestId).toBe(receipt.requestId);
-  });
 
   it('routes explicit requestedAgentId in 0ms and delegates unassigned multi-candidate selection to TaskRouter while keeping single-pass lightweight execution', async () => {
     const modelSpy = vi.spyOn(modelCalls, 'completeWithResolvedCredentials');

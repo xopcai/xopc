@@ -48,6 +48,44 @@ describe('AgentCatalogRepository', () => {
     expect(repository.getSettings()).toEqual(before);
   });
 
+  it('discards retired persisted assistant-voice profile fields before parsing existing Agents', () => {
+    const repository = new AgentCatalogRepository();
+    repository.ensureInitialized();
+    repository.create({
+      id: 'coder',
+      enabled: true,
+      profile: {
+        name: 'Coder',
+        voiceCallPreferences: { naturalModel: 'alibaba/qwen-omni', higgsVoice: 'chloe' },
+      },
+    }, { ready: true });
+    const expected = repository.get('coder');
+    const db = getSqliteDatabase();
+    db.prepare(`UPDATE agents SET profile_json = json_set(
+      profile_json,
+      '$.voicePreference', json(?),
+      '$.voiceCallPreferences.openingGreetingEnabled', json('true'),
+      '$.voiceCallPreferences.enginePreference', 'assistant',
+      '$.voiceCallPreferences.defaultMode', 'assistant'
+    ) WHERE id = 'coder'`)
+      .run('{"provider":"alibaba","model":"qwen-tts","voice":"longxiaochun"}');
+    expect(() => repository.get('coder')).toThrow();
+
+    repository.ensureInitialized();
+    expect(repository.get('coder')).toEqual(expected);
+    expect(db.prepare(`SELECT
+      json_type(profile_json, '$.voicePreference') AS voicePreference,
+      json_type(profile_json, '$.voiceCallPreferences.openingGreetingEnabled') AS openingGreetingEnabled,
+      json_type(profile_json, '$.voiceCallPreferences.enginePreference') AS enginePreference,
+      json_type(profile_json, '$.voiceCallPreferences.defaultMode') AS defaultMode
+      FROM agents WHERE id = 'coder'`).get()).toEqual({
+      voicePreference: null,
+      openingGreetingEnabled: null,
+      enginePreference: null,
+      defaultMode: null,
+    });
+  });
+
   it('creates ready Agents and returns a validated snapshot', () => {
     const repository = new AgentCatalogRepository();
     repository.ensureInitialized();
