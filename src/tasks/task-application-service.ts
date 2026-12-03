@@ -462,14 +462,14 @@ export class TaskApplicationService {
         if (instruction) {
           if (!appendedBoardEntry) {
             const latestEntry = board.latest(task.id);
-            const routerQuestion = latestEntry?.kind === 'question' && latestEntry.authorId === 'task-router' ? latestEntry : undefined;
+            const allocatorQuestion = latestEntry?.kind === 'question' && latestEntry.authorId === 'task-allocator' ? latestEntry : undefined;
             board.append({
               taskId: task.id,
               authorKind: 'main_agent',
               authorId: input.conversationId,
-              kind: routerQuestion ? 'answer' : 'instruction',
+              kind: allocatorQuestion ? 'answer' : 'instruction',
               body: instruction,
-              ...(routerQuestion ? { causationId: routerQuestion.id } : {}),
+              ...(allocatorQuestion ? { causationId: allocatorQuestion.id } : {}),
               deliverToWorker: false,
               idempotencyKey: `follow-up-board:${input.idempotencyKey}`,
             });
@@ -1203,7 +1203,7 @@ export class TaskApplicationService {
       return { ok: false, reason: 'blocked', model: this.#projector.project(task) };
     }
     const allocation = this.#allocations.get(taskId);
-    if (allocation && allocation.status !== 'assigned' && !(options.actor.kind === 'system' && options.actor.id === 'task-router')) {
+    if (allocation && allocation.status !== 'assigned' && !(options.actor.kind === 'system' && options.actor.id === 'task-allocator')) {
       return { ok: false, reason: 'blocked', model: this.#projector.project(task) };
     }
     if (task.phase === 'closed' || this.#runs.getActiveRoot(taskId)) {

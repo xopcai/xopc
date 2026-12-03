@@ -131,4 +131,35 @@ describe('ChatAgentSelector in ComposerToolbar', () => {
     });
     expect(onChange).toHaveBeenCalledWith('codex-1');
   });
+
+  it('portals its scrollable agent list inside an enclosing modal dialog', async () => {
+    const chat = messages('zh').chat;
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <div role="dialog" data-testid="enclosing-dialog">
+            <ChatAgentSelector
+              items={AGENTS}
+              value="researcher"
+              placeholder={chat.agentPlaceholder}
+              searchPlaceholder={chat.agentSearchPlaceholder}
+              noMatches={chat.agentNoMatches}
+              onChange={vi.fn()}
+            />
+          </div>
+        </MemoryRouter>,
+      );
+    });
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="enclosing-dialog"]');
+    const trigger = dialog?.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]');
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger?.click();
+    });
+
+    const scrollRegion = dialog?.querySelector<HTMLElement>('[data-select-scroll-region]');
+    expect(scrollRegion).not.toBeNull();
+    expect(scrollRegion?.className).toContain('overflow-y-auto');
+  });
 });

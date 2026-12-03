@@ -152,6 +152,9 @@ export function mergeConsecutiveAssistantMessages(messages: Message[]): Message[
       if (m.attachments?.length) {
         prev.attachments = dedupeAttachments([...(prev.attachments ?? []), ...m.attachments]);
       }
+      if (m.generatedMediaIds?.length) {
+        prev.generatedMediaIds = [...new Set([...(prev.generatedMediaIds ?? []), ...m.generatedMediaIds])];
+      }
     } else {
       out.push(m);
     }
@@ -466,6 +469,9 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
   const outcome = parseTurnOutcome(asRecord(m.metadata)?.turnOutcome);
   const personalProvenance = PersonalProvenanceSchema.safeParse(asRecord(m.metadata)?.personalProvenance);
   const taskResultDelivery = parseTaskResultDelivery(asRecord(m.metadata)?.taskResultDelivery);
+  const generatedMediaIds = Array.isArray(m.generatedMediaIds)
+    ? m.generatedMediaIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
   return {
     role: 'assistant',
     fromHistory: true,
@@ -475,6 +481,7 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
     ...(m.startsNewBubble ? { startsNewBubble: true } : {}),
     content,
     attachments: wireAttachmentsFromMessage(m),
+    ...(generatedMediaIds.length > 0 ? { generatedMediaIds } : {}),
     ...(outcome ? { outcome } : {}),
     ...(taskResultDelivery ? { taskResultDelivery } : {}),
     ...(personalProvenance.success ? { personalProvenance: personalProvenance.data, startsNewBubble: true } : {}),

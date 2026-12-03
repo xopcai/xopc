@@ -189,7 +189,7 @@ export function isExternalAgentKind(value: unknown): value is ExternalAgentKind 
 export type AgentOverride = {
   id: string;
   enabled: boolean;
-  purpose?: 'specialist' | 'task_dispatcher';
+  purpose?: 'specialist';
   workspace?: string;
   profile?: AgentProfile;
   specialistProfile?: SpecialistProfile;

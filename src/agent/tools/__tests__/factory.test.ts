@@ -506,4 +506,22 @@ describe('AgentToolsFactory', () => {
     expect(coderReadAda.messages[0].content).toContain('Coordinated weekly review with Ada');
   });
 
+  it('registers image_generation, music_generation, and video_draft for webchat chats even when getCurrentContext points elsewhere', () => {
+    const personalConv = createConversation({
+      agentId: personalAgentId('local-owner'),
+      sourceChannel: 'webchat',
+      customData: { personalAgent: true },
+    }, '/tmp').key;
+    const otherFactory = new AgentToolsFactory({
+      workspace: '/tmp',
+      bus: {} as MessageBus,
+      getCurrentContext: () => ({ channel: 'telegram', chatId: 'other', conversationId: 'other-conv' }),
+      getConfig: () => ConfigSchema.parse({}),
+      getPrimaryModel: () => ({ provider: 'test', id: 'fast', input: ['text'] }) as never,
+    });
+    const names = otherFactory.createCoreTools({ conversationId: personalConv, agentId: personalAgentId('local-owner') })
+      .map(tool => tool.name);
+    expect(names).toEqual(expect.arrayContaining(['image_generation', 'music_generation', 'video_draft']));
+  });
+
 });

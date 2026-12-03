@@ -69,25 +69,25 @@ describe('reply-result dual-engine HTML report generation', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
-  it('uses ultra-compact short-bubble thresholds so brief replies stay inline while long or structured reports become HTML pages', () => {
-    expect(INLINE_REPORT_LIMIT).toBe(140);
-    expect(STRUCTURED_REPORT_LIMIT).toBe(100);
+  it('keeps short and medium replies inline while packaging genuine long or multi-section reports into HTML pages', () => {
+    expect(INLINE_REPORT_LIMIT).toBe(400);
+    expect(STRUCTURED_REPORT_LIMIT).toBe(260);
 
-    const shortPlain = '这是一段简短结论说明。'.repeat(8); // 88 chars, no sections/tables
+    const shortPlain = '这是一段简短结论说明。'.repeat(15); // 150 chars, stays inline
     expect(isLongPersonalReport(shortPlain)).toBe(false);
 
     const structured = [
       '# 发布核对',
       '## 指标',
-      '核心指标达标，崩溃率保持在阈值以下。'.repeat(2),
+      '核心指标达标，崩溃率保持在阈值以下，各核心接口 P99 延迟平稳，灰度用户留存无明显波动。'.repeat(4),
       '## 风险',
-      'Android 离线恢复队列偶发超时，需要继续观察。'.repeat(2),
+      'Android 离线恢复队列偶发超时，需要继续观察并补充弱网重试压测数据。'.repeat(4),
     ].join('\n\n');
     expect(structured.length).toBeGreaterThan(STRUCTURED_REPORT_LIMIT);
     expect(structured.length).toBeLessThan(INLINE_REPORT_LIMIT);
     expect(isLongPersonalReport(structured)).toBe(true);
 
-    const longPlain = '长文本明细。'.repeat(30); // 180 chars > 140
+    const longPlain = '长文本明细与完整分析结论。'.repeat(40); // 480 chars > 400
     expect(isLongPersonalReport(longPlain)).toBe(true);
 
     expect(hasAvailableReportDeliverable([{

@@ -15,10 +15,10 @@ import { sanitizePersonalResultFileLinks } from './result-file-links.js';
 
 const log = createLogger('PersonalReplyComposer');
 
-/** Plain prose above this length is packaged into a standalone HTML report page. */
-export const INLINE_REPORT_LIMIT = 140;
-/** Structured multi-section or tabular reports above this length are also packaged. */
-export const STRUCTURED_REPORT_LIMIT = 100;
+/** Plain prose above this length is packaged into a standalone HTML report page so chat stays brief. */
+export const INLINE_REPORT_LIMIT = 400;
+/** Structured multi-section or tabular reports above this length are also packaged into HTML. */
+export const STRUCTURED_REPORT_LIMIT = 260;
 
 const EXTERNAL_ASSET_RE = /<(?:script|link)\b[^>]+(?:src|href)\s*=\s*["']https?:\/\//i;
 const LOCAL_FILE_URL_RE = /\b(?:file:\/\/|media:\/\/|xopc:\/\/workspace\/file)/i;

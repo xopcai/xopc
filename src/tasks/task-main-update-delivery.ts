@@ -52,9 +52,9 @@ export class TaskMainUpdateDelivery {
       }
       const allocation = new TaskAllocationRepository().get(entry.taskId);
       const run = runs.getLatestRoot(entry.taskId);
-      // An old router failure is obsolete after confirmed allocation and execution admission.
+      // An old allocation failure is obsolete after confirmed allocation and execution admission.
       if (personal && entry.kind === 'failure'
-        && entry.authorKind === 'system' && entry.authorId === 'task-router'
+        && entry.authorKind === 'system' && entry.authorId === 'task-allocator'
         && allocation?.status === 'assigned' && allocation.updated_at >= entry.createdAt
         && run && ['queued', 'running', 'succeeded'].includes(run.status)
         && !runs.listActiveWaits(entry.taskId).length

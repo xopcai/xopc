@@ -71,8 +71,7 @@ beforeEach(() => {
   stateDirectory = mkdtempSync(join(tmpdir(), 'xopc-allocation-'));
   process.env.XOPC_STATE_DIR = stateDirectory;
   catalog = initializeTestAgentCatalog({ agents: [{ id: personalAgentId('local-owner') }, { id: 'general' },
-    { id: 'analyst', profile: { name: 'Data Analyst' }, specialistProfile: profile },
-    { id: 'task-router', purpose: 'task_dispatcher', toolAllowlist: [] }] });
+    { id: 'analyst', profile: { name: 'Data Analyst' }, specialistProfile: profile }] });
   conversationId = createConversation({ agentId: personalAgentId('local-owner'), customData: { personalAgent: true } }, '/tmp').key;
 });
 afterEach(() => {
@@ -95,8 +94,7 @@ function addSecondAnalyst() {
   catalog.create({ id: 'second-analyst', profile: { name: 'Second Analyst' }, specialistProfile: profile }, { ready: true });
 }
 
-const decide = vi.fn(async () => ({ kind: 'select' as const, agentId: 'analyst', reason: 'Sales expertise and verified tools' }));
-const dispatcher = () => new TaskAllocationDispatcher({ context, decide, wake: vi.fn() });
+const dispatcher = () => new TaskAllocationDispatcher({ context, wake: vi.fn() });
 
 describe('background task allocation', () => {
   it('routes an evidence-based weekly report with registered history and knowledge tools', async () => {
@@ -120,7 +118,7 @@ describe('background task allocation', () => {
     const created = new TaskApplicationService().create(TaskCreateRequestSchema.parse({
       idempotencyKey: 'weekly-report', title: 'Weekly report', body: objective, projectId: project.id, originConversationId: conversationId,
       contract: { ...defineTaskContract(objective), outputDestinations: [] },
-      activation: { mode: 'allocate', requirements: { version: 1, summary: objective } },
+      activation: { mode: 'allocate', requirements: { version: 1, summary: objective, domain: 'research' } },
     }));
     if (!created.ok) throw new Error('Expected a submitted weekly report');
     const task = created.model.task;
@@ -128,14 +126,6 @@ describe('background task allocation', () => {
       context: () => ({ ...context(), getConfig: () => config,
         getAgentRegisteredToolNames: id => factory.getAgentRegisteredToolNames(id),
         getAgentToolAvailability: (id, name) => factory.getAgentToolAvailability(id, name) }),
-      decide: async ({ candidates }) => {
-        expect(candidates.find(candidate => candidate.id === 'researcher')).toMatchObject({
-          toolEvidence: 'registration',
-          availableTools: expect.arrayContaining(['session_search', 'knowledge_search', 'knowledge_get']),
-        });
-        expect(candidates.find(candidate => candidate.id === 'general')?.availableTools).not.toContain('knowledge_get');
-        return { kind: 'select', agentId: 'researcher', reason: 'Research expertise and registered evidence readers' };
-      },
       wake: vi.fn(),
     }).drain();
     const run = new TaskRunRepository().getActiveRoot(task.id)!;
@@ -191,7 +181,7 @@ describe('background task allocation', () => {
     const planner = { plan: vi.fn(async () => ({ ...defineTaskContract('Analyze sales'),
       expectedOutputs: ['monthly.csv'], acceptanceCriteria: ['All source rows are aggregated', 'Growth is calculated with stated units'],
       constraints: ['Write only within the supplied output directory'] })) };
-    await new TaskAllocationDispatcher({ context, decide, planner, wake: vi.fn() }).drain();
+    await new TaskAllocationDispatcher({ context, planner, wake: vi.fn() }).drain();
     const updated = new TaskRepository().require(task.id);
     expect(planner.plan).toHaveBeenCalledOnce();
     expect(updated.contract!.acceptanceCriteria).toHaveLength(2);
@@ -212,9 +202,7 @@ describe('background task allocation', () => {
     expect(task.locale).toBe('zh');
     const planner = { plan: vi.fn(async () => ({ ...defineTaskContract(objective, 'zh'),
       acceptanceCriteria: ['报告中的月度合计与源数据一致。'] })) };
-    await new TaskAllocationDispatcher({ context, planner, wake: vi.fn(),
-      decide: async () => ({ kind: 'select', agentId: 'analyst', reason: '擅长销售数据核对。' }),
-    }).drain();
+    await new TaskAllocationDispatcher({ context, planner, wake: vi.fn() }).drain();
     expect(planner.plan).toHaveBeenCalledWith(expect.objectContaining({ locale: 'zh' }));
     const run = new TaskRunRepository().getActiveRoot(task.id)!;
     const worker = createConversation({ agentId: 'analyst' }, '/tmp');
@@ -241,7 +229,7 @@ describe('background task allocation', () => {
 
   it('retains the human acceptance requirement discovered in the original brief during planning', async () => {
     const task = submit('planned-manual', 'verified_auto');
-    await new TaskAllocationDispatcher({ context, decide, wake: vi.fn(), planner: { plan: async () => ({
+    await new TaskAllocationDispatcher({ context, wake: vi.fn(), planner: { plan: async () => ({
       ...defineTaskContract('Analyze sales'), acceptancePolicy: 'manual',
     }) } }).drain();
     expect(new TaskRepository().require(task.id).contract?.acceptancePolicy).toBe('manual');
@@ -250,7 +238,7 @@ describe('background task allocation', () => {
 
   it('retries Personal capability planning in the background and blocks if it stays unavailable', async () => {
     const task = submit('planner-unavailable');
-    const allocator = new TaskAllocationDispatcher({ context, decide, wake: vi.fn(), planner: { plan: async () => ({
+    const allocator = new TaskAllocationDispatcher({ context, wake: vi.fn(), planner: { plan: async () => ({
       ...defineTaskContract('Analyze sales'), capabilityPlanning: 'unavailable' }) } });
     await allocator.drain();
     expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'pending', attempts: 1 });
@@ -290,7 +278,7 @@ describe('background task allocation', () => {
   it('defers candidate checks until after the submission wake callback returns', async () => {
     const task = submit();
     const probe = vi.fn(context);
-    const worker = new TaskAllocationDispatcher({ context: probe, decide, wake: vi.fn() });
+    const worker = new TaskAllocationDispatcher({ context: probe, wake: vi.fn() });
     worker.dispatch();
     expect(probe).not.toHaveBeenCalled();
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('pending');
@@ -349,7 +337,7 @@ describe('background task allocation', () => {
     expect(getTaskNotificationPreference(task.id, conversationId)).toBe('final_only');
     expect(task.dueAt).toBeGreaterThan(Date.now());
     const planner = { plan: vi.fn() };
-    await new TaskAllocationDispatcher({ context, decide, planner, wake: vi.fn() }).drain();
+    await new TaskAllocationDispatcher({ context, planner, wake: vi.fn() }).drain();
     expect(planner.plan).not.toHaveBeenCalled();
     const run = new TaskRunRepository().getLatestRoot(task.id)!;
     const worker = createConversation({ agentId: 'analyst' });
@@ -404,7 +392,7 @@ describe('background task allocation', () => {
     expect(JSON.stringify(handoff)).not.toContain(quote);
     expect(readTaskConversationExcerpts(handoff)).toEqual([{ entryId: visible.entry_id, role: 'user', text: quote }]);
     const started = new TaskApplicationService().execute({ taskId: task.id, expectedVersion: task.version, idempotencyKey: 'start-excerpt',
-      actor: { kind: 'system', id: 'task-router' }, command: { type: 'start', executor: { kind: 'agent', agentId: 'analyst' } } });
+      actor: { kind: 'system', id: 'task-allocator' }, command: { type: 'start', executor: { kind: 'agent', agentId: 'analyst' } } });
     if (!started.ok || !started.runId) throw new Error('Expected a TaskRun');
     const worker = createConversation({ agentId: 'analyst' });
     new TaskConversationRepository().activateExecutionSession({ taskId: task.id, conversationId: worker.key, agentId: 'analyst', runId: started.runId });
@@ -445,7 +433,7 @@ describe('background task allocation', () => {
       sourceRefs: [{ kind: 'file', sourceId: fileResourceId(fileSpaceId(realpathSync(root)), 'input.csv') }, { kind: 'file', sourceId: 'input.csv' }] });
     const task = new TaskRepository().list()[0]!;
     expect(getTaskHandoff(task.id)?.sources).toEqual([]);
-    await new TaskAllocationDispatcher({ context: () => ({ ...context(), getConfig: () => ConfigSchema.parse({}) }), decide, wake: vi.fn() }).drain();
+    await new TaskAllocationDispatcher({ context: () => ({ ...context(), getConfig: () => ConfigSchema.parse({}) }), wake: vi.fn() }).drain();
     const selected = getTaskHandoff(task.id)!;
     expect(selected.sources).toHaveLength(1);
     expect(selected.sources[0].sourceId).toBe(fileResourceId(fileSpaceId(realpathSync(root)), 'input.csv'));
@@ -556,13 +544,13 @@ describe('background task allocation', () => {
     let ready = false;
     const executionContext = () => ({ ...context(), getAgentToolAvailability: (id: string, tool: string) => ({ condition: `tool:${tool}`,
       state: tool === 'exec_command' && !ready ? 'blocked' as const : 'verified' as const, reasonCode: 'registered' }) });
-    await new TaskAllocationDispatcher({ context: executionContext, decide, planner, wake: vi.fn() }).drain();
+    await new TaskAllocationDispatcher({ context: executionContext, planner, wake: vi.fn() }).drain();
     expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'blocked', reasonCode: 'no_eligible_candidate' });
     expect(new TaskRunRepository().getActiveRoot(task.id)).toBeUndefined();
     ready = true;
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId, getCurrentAgentId: () => personalAgentId('local-owner') });
     await tool.execute('retry', { command: 'follow_up', taskId: task.id, retry: true });
-    await new TaskAllocationDispatcher({ context: executionContext, decide, planner, wake: vi.fn() }).drain();
+    await new TaskAllocationDispatcher({ context: executionContext, planner, wake: vi.fn() }).drain();
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('assigned');
     ready = false;
     expect(() => assertTaskExecutorReady(task.id, conversationId, 'analyst', executionContext())).toThrow('capability changed');
@@ -605,22 +593,28 @@ describe('background task allocation', () => {
     expect(validate({ command: 'cancel', taskId: 'task' })).toBe(true);
   });
 
-  it('reserves requestedAgentId in the model-facing contract for an explicit user choice', () => {
+  it('guides the personal agent to select the best-fit specialist from the Specialists snapshot', () => {
     const tool = createPersonalTaskTool({});
-    expect(tool.description).toContain('requirements.requestedAgentId only when the user explicitly names the specialist');
-    expect(tool.parameters.properties.requirements.properties.requestedAgentId.description).toContain('the user explicitly named');
+    expect(tool.description).toContain('best-fit specialist from your Specialists snapshot');
+    expect(tool.parameters.properties.requirements.properties.requestedAgentId.description).toContain('Specialists snapshot');
   });
 
-  it('cancels through the personal tool during router selection without starting an executor', async () => {
+  it('cancels through the personal tool during allocation planning without starting an executor', async () => {
     addSecondAnalyst();
     const task = submit();
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
-    await new TaskAllocationDispatcher({ context, wake: vi.fn(), decide: async () => {
-      const result = await tool.execute('cancel-during-selection', { command: 'cancel', taskId: task.id });
-      expect(JSON.parse((result.content[0] as { text: string }).text)).toMatchObject({ status: 'cancelled', executionStopConfirmed: true });
-      return { kind: 'select', agentId: 'analyst', reason: 'fit' };
-    } }).drain();
+    await new TaskAllocationDispatcher({
+      context,
+      wake: vi.fn(),
+      planner: {
+        async plan() {
+          const result = await tool.execute('cancel-during-selection', { command: 'cancel', taskId: task.id });
+          expect(JSON.parse((result.content[0] as { text: string }).text)).toMatchObject({ status: 'cancelled', executionStopConfirmed: true });
+          return { contract: defineTaskContract(task.objective), requiredCapabilities: [], capabilityPlanning: 'inferred' as const };
+        },
+      },
+    }).drain();
     expect(new TaskRepository().require(task.id)).toMatchObject({ phase: 'closed', resolution: 'cancelled' });
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('cancelled');
     expect(new TaskRunRepository().listByTask(task.id)).toHaveLength(0);
@@ -653,9 +647,8 @@ describe('background task allocation', () => {
     } finally { lease.release(); }
   });
 
-  it('uses a separate router inheriting the global model and excludes it from specialists', () => {
-    const router = resolveEffectiveAgentConfig({ agent: catalog.snapshot().agents.find(agent => agent.id === 'task-router')!, defaults: catalog.getSettings().defaults }).config;
-    expect(router.models).toEqual(catalog.getSettings().defaults.models);
+  it('does not seed a hidden task-router starter agent', () => {
+    expect(catalog.snapshot().agents.find(agent => agent.id === 'task-router')).toBeUndefined();
     expect(matchSpecialists(requirements, context()).candidates.map(candidate => candidate.id)).not.toContain('task-router');
   });
 
@@ -687,14 +680,20 @@ describe('background task allocation', () => {
       command: { type: 'start', executor: { kind: 'agent', agentId: 'general' } } }).ok).toBe(false);
   });
 
-  it('ignores a router result when the user cancels during selection', async () => {
+  it('ignores allocation completion when the user cancels during planning', async () => {
     addSecondAnalyst();
     const task = submit();
-    const worker = new TaskAllocationDispatcher({ context, wake: vi.fn(), decide: async () => {
-      new TaskApplicationService().execute({ taskId: task.id, expectedVersion: task.version, idempotencyKey: 'cancel',
-        command: { type: 'close', resolution: 'cancelled' } });
-      return { kind: 'select', agentId: 'analyst', reason: 'fit' };
-    } });
+    const worker = new TaskAllocationDispatcher({
+      context,
+      wake: vi.fn(),
+      planner: {
+        async plan() {
+          new TaskApplicationService().execute({ taskId: task.id, expectedVersion: task.version, idempotencyKey: 'cancel',
+            command: { type: 'close', resolution: 'cancelled' } });
+          return { contract: defineTaskContract(task.objective), requiredCapabilities: [], capabilityPlanning: 'inferred' as const };
+        },
+      },
+    });
     await worker.drain();
     expect(new TaskRunRepository().listByTask(task.id)).toHaveLength(0);
     expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('cancelled');
@@ -733,38 +732,41 @@ describe('background task allocation', () => {
     await tool.execute('named', input);
     const [task] = new TaskRepository().list();
     if (!task) throw new Error('Expected task');
-    const router = vi.fn();
-    await new TaskAllocationDispatcher({ context, decide: router, wake: vi.fn() }).drain();
+    await dispatcher().drain();
     expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'assigned', selectedAgentId: 'analyst' });
     expect(savedExecutionRequirements(task.id)?.requirements).toMatchObject({ summary: 'Analyze', requestedAgentId: 'analyst' });
     expect(() => assertTaskExecutorReady(task.id, conversationId, 'analyst', context())).not.toThrow();
-    expect(router).not.toHaveBeenCalled();
   });
 
   it('assigns a unique eligible specialty without treating it as a user selection', async () => {
     const task = submit('unique-specialty');
-    const router = vi.fn();
-    await new TaskAllocationDispatcher({ context, decide: router, wake: vi.fn() }).drain();
-    expect(router).not.toHaveBeenCalled();
+    await dispatcher().drain();
     expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'assigned', selectedAgentId: 'analyst' });
     expect(savedExecutionRequirements(task.id)?.requirements.requestedAgentId).toBeUndefined();
     expect(getSqliteDatabase().prepare('SELECT selection_source, reason_source FROM agent_selection_records WHERE task_id = ?').get(task.id))
       .toMatchObject({ selection_source: 'match', reason_source: 'system' });
   });
 
-  it('asks the model router when a second eligible specialist matches the same requirements', async () => {
+  it('deterministically ranks matching specialists when multiple eligible specialists match', async () => {
     addSecondAnalyst();
     const task = submit('ambiguous-specialty');
-    const router = vi.fn(async () => ({ kind: 'select' as const, agentId: 'second-analyst', reason: 'Also qualified' }));
-    await new TaskAllocationDispatcher({ context, decide: router, wake: vi.fn() }).drain();
-    expect(router).toHaveBeenCalledOnce();
-    expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'assigned', selectedAgentId: 'second-analyst' });
+    await dispatcher().drain();
+    expect(new TaskAllocationRepository().summary(task.id)).toMatchObject({ status: 'assigned', selectedAgentId: 'analyst' });
   });
 
-  it('retries allocation on the same Task after answering the router question', async () => {
-    addSecondAnalyst();
-    const task = submit();
-    await new TaskAllocationDispatcher({ context, wake: vi.fn(), decide: async () => ({ kind: 'needs_input', question: 'Which period?' }) }).drain();
+  it('retries allocation on the same Task after follow_up on a blocked allocation', async () => {
+    const analyst = catalog.get('analyst')!;
+    catalog.update('analyst', analyst.revision, { id: 'analyst', enabled: false, profile: analyst.profile, specialistProfile: analyst.specialistProfile });
+    const input = TaskCreateRequestSchema.parse({ idempotencyKey: 'blocked-retry', title: 'Analyze', originConversationId: conversationId,
+      contract: { ...defineTaskContract('Analyze'), acceptancePolicy: 'manual', outputDestinations: [] },
+      activation: { mode: 'allocate', requirements: { ...requirements, requestedAgentId: 'analyst' } } });
+    const created = new TaskApplicationService().create(input);
+    if (!created.ok) throw new Error('Expected task');
+    const task = created.model.task;
+    await dispatcher().drain();
+    expect(new TaskAllocationRepository().summary(task.id)?.status).toBe('blocked');
+    const disabled = catalog.get('analyst')!;
+    catalog.update('analyst', disabled.revision, { id: 'analyst', enabled: true, profile: disabled.profile, specialistProfile: disabled.specialistProfile });
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     await tool.execute('answer-period', { command: 'follow_up', taskId: task.id, instruction: 'January through March' });
@@ -825,9 +827,8 @@ describe('background task allocation', () => {
       const detail = await (await fetch(`${base}/api/tasks/${taskId}`, { headers })).json();
       expect(detail).toMatchObject({ allocation: { status: 'assigned', selectedAgentId: 'analyst' }, operationalState: 'queued' });
       const history = await (await fetch(`${base}/api/sessions/${conversationId}/history?view=compact`, { headers })).json();
-      expect(JSON.stringify(history)).not.toContain('Sales expertise');
       expect(JSON.stringify(history)).not.toContain('Task submitted;');
-      expect(detail.allocation.selectionReason).toBe('Sales expertise and verified tools');
+      expect(detail.allocation.selectionReason).toBe('Matched the best eligible specialist for the declared domain.');
 
       const runs = new TaskRunRepository();
       let run = runs.getActiveRoot(taskId)!;

@@ -14,7 +14,7 @@ import * as providers from '../../providers/index.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { closeXopcDatabase, getSqliteDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { claimNextSessionInput, insertSessionInput } from '../../storage/sqlite/session-input-repository.js';
-import { canUseGeneralAllocationFastPath, TaskAllocationDispatcher } from '../task-allocation-service.js';
+import { selectDeterministicExecutor, TaskAllocationDispatcher } from '../task-allocation-service.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { clearTaskLiveActivity } from '../task-live-activity.js';
@@ -72,9 +72,6 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
         limitations: [],
       },
     }, { ready: true });
-    if (!catalog.get('task-router')) {
-      catalog.create({ id: 'task-router', purpose: 'task_dispatcher', toolAllowlist: [] }, { ready: true });
-    }
     createConversation({ agentId: ownerAgentId, sourceChannel: 'webchat', customData: { personalAgent: true } }, '/tmp', conversationId);
   });
 
@@ -114,12 +111,14 @@ describe('Ephemeral task visibility, auto-promotion, and zero-LLM Router fast pa
     expect(resolvePersonalSubmitVisibility({ ephemeral: true, requestedAgentId: 'coder' })).toBe('durable');
   });
 
-  it('evaluates zero-LLM general allocation fast path accurately', () => {
-    expect(canUseGeneralAllocationFastPath({ version: 1, summary: 'Quick web lookup' }, [{ capability: 'web_research' }])).toBe(true);
-    expect(canUseGeneralAllocationFastPath({ version: 1, summary: 'Run python script' }, [{ capability: 'execute_code' }])).toBe(false);
-    expect(canUseGeneralAllocationFastPath({ version: 1, summary: 'Open browser' }, [{ capability: 'browser' }])).toBe(false);
-    expect(canUseGeneralAllocationFastPath({ version: 1, domain: 'code', summary: 'Fix bug' }, [])).toBe(false);
-    expect(canUseGeneralAllocationFastPath({ version: 1, requiredSkills: ['deep-dive'], summary: 'Deep dive' }, [])).toBe(false);
+  it('selects executors deterministically without any Router LLM round-trip', () => {
+    const mainCandidate = { id: 'main', name: 'General', eligibility: 'eligible' as const, profileSource: 'declared' as const, matched: [], missing: [], checks: [], availableTools: [], specialistProfile: { version: 1 as const, domains: ['general'], taskTypes: ['general_assistance'], inputKinds: [], outputKinds: [], specialties: [], examples: [], limitations: [] }, matcherVersion: 1, catalogRevision: 1 };
+    const coderCandidate = { id: 'coder', name: 'Coder', eligibility: 'eligible' as const, profileSource: 'declared' as const, matched: [], missing: [], checks: [], availableTools: [], specialistProfile: { version: 1 as const, domains: ['code'], taskTypes: ['coding'], inputKinds: [], outputKinds: [], specialties: [], examples: [], limitations: [] }, matcherVersion: 1, catalogRevision: 1 };
+
+    expect(selectDeterministicExecutor([mainCandidate, coderCandidate], { version: 1, summary: 'Quick web lookup' }, [{ capability: 'web_research' }], false)?.agent.id).toBe('main');
+    expect(selectDeterministicExecutor([mainCandidate, coderCandidate], { version: 1, summary: 'Run python script' }, [{ capability: 'execute_code' }], false)?.agent.id).toBe('coder');
+    expect(selectDeterministicExecutor([mainCandidate, coderCandidate], { version: 1, domain: 'code', summary: 'Fix bug' }, [], false)?.agent.id).toBe('coder');
+    expect(selectDeterministicExecutor([coderCandidate], { version: 1, requestedAgentId: 'coder', summary: 'Fix bug' }, [], false)?.agent.id).toBe('coder');
   });
 
   it('runs ephemeral personal submits quietly without task card, routine allocation noise, or Router LLM', async () => {

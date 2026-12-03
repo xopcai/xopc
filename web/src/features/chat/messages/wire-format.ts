@@ -40,6 +40,8 @@ export interface WireMessage {
   }>;
   /** Persisted media refs (`media://…`) on user/assistant turns. */
   media?: unknown;
+  /** Compact-history media generation job/draft IDs anchored to this assistant reply. */
+  generatedMediaIds?: unknown;
   /** Inline media and attachment payloads on user/assistant turns. */
   attachments?: unknown;
   usage?: unknown;

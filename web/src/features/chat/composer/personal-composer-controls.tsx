@@ -1,4 +1,4 @@
-import { Mic, Plus, Square, ArrowUp } from 'lucide-react';
+import { Mic, Plus, ArrowUp } from 'lucide-react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
 import { cn } from '@/lib/cn';
@@ -25,30 +25,26 @@ export function PersonalComposerAttachButton({ disabled, attachmentCount, maxAtt
     onPickFiles={onPickFiles} actions={addActions} /> : trigger;
 }
 
-export function PersonalComposerActions({ disabled, voiceActive, runBusy, hasDraft, chat, onStartVoiceInput,
-  onSend, onAbort }: {
+export function PersonalComposerActions({ disabled, voiceActive, hasDraft, chat, onStartVoiceInput,
+  onSend }: {
   disabled: boolean;
   voiceActive: boolean;
-  runBusy: boolean;
   hasDraft: boolean;
   chat: ChatMessages;
   onStartVoiceInput: () => void;
   onSend: () => void;
-  onAbort: () => void;
 }) {
   if (voiceActive) return null;
-  const stop = runBusy && !hasDraft;
-  const actionLabel = stop ? chat.abort : chat.sendMessage;
   return <div className="flex shrink-0 items-center gap-0.5">
     <button type="button" className={controlClass} disabled={disabled} title={chat.voiceInput}
       aria-label={chat.voiceInput} onClick={onStartVoiceInput}>
       <Mic className="size-[1.125rem]" aria-hidden />
     </button>
     <button type="button" className={cn(controlClass, 'bg-accent text-on-accent hover:bg-accent-hover hover:text-on-accent disabled:bg-surface-hover disabled:text-fg-disabled')}
-      disabled={!stop && (disabled || !hasDraft)}
-      aria-label={actionLabel} title={actionLabel}
-      onClick={stop ? onAbort : onSend}>
-      {stop ? <Square className="size-4 fill-current" aria-hidden /> : <ArrowUp className="size-5" aria-hidden />}
+      disabled={disabled || !hasDraft}
+      aria-label={chat.sendMessage} title={chat.sendMessage}
+      onClick={onSend}>
+      <ArrowUp className="size-5" aria-hidden />
     </button>
   </div>;
 }

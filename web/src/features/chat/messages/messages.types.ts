@@ -169,6 +169,8 @@ export interface Message {
   /** Client-only hint: reveal this live response progressively even if the transport already ended. */
   progressiveRender?: boolean;
   attachments?: MessageAttachment[];
+  /** Generated media job/draft IDs anchored to this assistant reply (preserved in compact history). */
+  generatedMediaIds?: string[];
   /** Structured completion result for this run. */
   outcome?: TurnOutcome;
   taskResultDelivery?: TaskResultDelivery;
