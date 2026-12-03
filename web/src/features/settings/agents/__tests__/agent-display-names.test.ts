@@ -122,4 +122,47 @@ describe('agent display names', () => {
     expect(agentListDisplayName({ id: 'ops' }, en)).toBe('ops');
     expect(agentListDisplayDescription({ id: 'ops' }, en)).toBe('');
   });
+
+  it('localizes store-installed agent defaults dynamically while preserving custom edits', () => {
+    const en = messages('en').agentsSettings;
+    const zh = messages('zh').agentsSettings;
+    const storeLocalizations = {
+      en: {
+        displayName: 'Data Analyst Pro',
+        description: 'Audits schemas and data quality first.',
+      },
+      'zh-CN': {
+        displayName: '数据分析专家',
+        description: '先审计字段、口径、缺失值与异常值。',
+      },
+    };
+    const installedInEn = {
+      id: 'data-analyst-pro',
+      name: 'Data Analyst Pro',
+      description: 'Audits schemas and data quality first.',
+      storeLocalizations,
+    };
+
+    expect(agentListDisplayName(installedInEn, zh)).toBe('数据分析专家');
+    expect(agentListDisplayDescription(installedInEn, zh)).toBe('先审计字段、口径、缺失值与异常值。');
+    expect(agentListDisplayName(installedInEn, en)).toBe('Data Analyst Pro');
+    expect(agentListDisplayDescription(installedInEn, en)).toBe('Audits schemas and data quality first.');
+
+    const installedInZh = {
+      id: 'data-analyst-pro',
+      name: '数据分析专家',
+      description: '先审计字段、口径、缺失值与异常值。',
+      storeLocalizations,
+    };
+    expect(agentListDisplayName(installedInZh, en)).toBe('Data Analyst Pro');
+    expect(agentListDisplayDescription(installedInZh, en)).toBe('Audits schemas and data quality first.');
+
+    const customized = {
+      ...installedInZh,
+      name: '我的增长分析助手',
+      description: '专注分析留存漏斗。',
+    };
+    expect(agentListDisplayName(customized, en)).toBe('我的增长分析助手');
+    expect(agentListDisplayDescription(customized, en)).toBe('专注分析留存漏斗。');
+  });
 });
