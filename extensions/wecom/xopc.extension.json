@@ -11,7 +11,14 @@
   "engines": {
     "xopc": ">=0.0.465"
   },
-  "contracts": { "channels": ["wecom"] },
+  "contracts": {
+    "channels": ["wecom"],
+    "tools": [
+      "wecom_send_message",
+      "wecom_read_observed_messages",
+      "wecom_connection_status"
+    ]
+  },
   "channelContributions": {
     "wecom": {
       "label": "WeCom",

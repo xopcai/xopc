@@ -516,13 +516,14 @@ describe('Slack full-featured channel capabilities', () => {
     const bus = new MessageBus();
     const admitted: InboundMessage[] = [];
     bus.on('inbound', (m) => admitted.push(m));
+    const resolveRouteSpy = vi.fn(() => ({ conversationId: 'conv-http-1', agentId: 'main' }) as never);
     const plugin = new SlackChannelPlugin();
     await plugin.init({
       bus,
-      config: httpCfg,
+      config: { ...httpCfg, session: { ...httpCfg.session, dmScope: 'main' } } as Config,
       channelConfig: httpCfg.channels.slack as Record<string, unknown>,
       host: {
-        resolveRoute: () => ({ conversationId: 'conv-http-1', agentId: 'main' }) as never,
+        resolveRoute: resolveRouteSpy,
         issuePairingChallenge: vi.fn() as never,
         registerPairingChannelResolver: vi.fn() as never,
         warn: vi.fn(),
@@ -557,6 +558,15 @@ describe('Slack full-featured channel capabilities', () => {
       expect(res?.status).toBe(200);
       await expect.poll(() => admitted.length).toBe(1);
       expect(admitted[0]?.content).toBe('Hello via HTTP webhook');
+      expect(resolveRouteSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'slack',
+          peerKind: 'direct',
+          config: expect.objectContaining({
+            session: expect.objectContaining({ dmScope: 'per-account-channel-peer' }),
+          }),
+        }),
+      );
     } finally {
       await plugin.stop();
       bus.shutdown();

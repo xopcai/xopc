@@ -14,6 +14,17 @@
   "contracts": {
     "channels": [
       "discord"
+    ],
+    "tools": [
+      "discord_list_guilds",
+      "discord_list_channels",
+      "discord_read_messages",
+      "discord_list_threads",
+      "discord_list_pins",
+      "discord_member_info",
+      "discord_send_message",
+      "discord_manage_message",
+      "discord_manage_thread"
     ]
   },
   "channelContributions": {

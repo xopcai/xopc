@@ -46,7 +46,16 @@ export type PairingChannelConfigResolver = {
   resolveAccountIds?: (config: Config | undefined, channel: PairingCliChannel) => string[];
 };
 
-const pairingResolvers = new Map<string, PairingChannelConfigResolver>();
+const PAIRING_RESOLVERS_KEY = Symbol.for('xopc.pairingChannelResolvers');
+const pairingResolvers: Map<string, PairingChannelConfigResolver> = (() => {
+  const g = globalThis as Record<symbol, unknown>;
+  let map = g[PAIRING_RESOLVERS_KEY] as Map<string, PairingChannelConfigResolver> | undefined;
+  if (!map) {
+    map = new Map<string, PairingChannelConfigResolver>();
+    g[PAIRING_RESOLVERS_KEY] = map;
+  }
+  return map;
+})();
 
 export function registerPairingChannelResolver(
   channel: PairingCliChannel,
