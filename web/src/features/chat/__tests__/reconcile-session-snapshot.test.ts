@@ -69,6 +69,15 @@ describe('reconcileSessionSnapshot', () => {
     expect(reconcileSessionSnapshot(prev, loaded)).toBe(loaded);
   });
 
+  it('copies generatedMediaIds from loaded history onto a visually equivalent assistant message', () => {
+    const prev = [user, localAssistant];
+    const loaded = [user, { ...localAssistant, timestamp: 1999, generatedMediaIds: ['img-1'] }];
+    const out = reconcileSessionSnapshot(prev, loaded);
+    expect(out).not.toBe(prev);
+    expect(out[1]?.generatedMediaIds).toEqual(['img-1']);
+    expect(out[1]?.timestamp).toBe(localAssistant.timestamp);
+  });
+
   it('returns loaded when prev is empty', () => {
     const loaded = [user, serverAssistant];
     expect(reconcileSessionSnapshot([], loaded)).toBe(loaded);

@@ -221,10 +221,13 @@ export function createAgentStreamMessagingCallbacks(opts: {
       });
       store().setSessionFlags(chatId, { streaming: true });
     },
-    onToolEnd: (toolName, isErr, result, toolCallId, completedAt, activity, metadata) => {
+    onToolEnd: (toolName, isErr, result, toolCallId, completedAt, activity, metadata, generatedMediaId) => {
       beforeAssistantDelta();
       store().mutateSessionStreaming(chatId, (msg) => {
         completeTool(msg.content, toolName, isErr, result, toolCallId, completedAt, activity, metadata);
+        if (!isErr && generatedMediaId && !msg.generatedMediaIds?.includes(generatedMediaId)) {
+          msg.generatedMediaIds = [...(msg.generatedMediaIds ?? []), generatedMediaId];
+        }
       });
     },
     onToolUpdate: (toolName, toolCallId, details) => {

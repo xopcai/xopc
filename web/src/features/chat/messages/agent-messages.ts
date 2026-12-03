@@ -261,7 +261,8 @@ export function reconcileSessionSnapshot(prev: Message[], loaded: Message[]): Me
   const usageChanged = !usageEquivalent(prevLast.usage, loadedLast.usage);
   const attachmentsChanged = !attachmentsEquivalent(prevLast.attachments, loadedLast.attachments);
   const outcomeChanged = JSON.stringify(prevLast.outcome ?? null) !== JSON.stringify(loadedLast.outcome ?? null);
-  if (!usageChanged && !attachmentsChanged && !outcomeChanged) {
+  const generatedMediaIdsChanged = JSON.stringify(prevLast.generatedMediaIds ?? []) !== JSON.stringify(loadedLast.generatedMediaIds ?? []);
+  if (!usageChanged && !attachmentsChanged && !outcomeChanged && !generatedMediaIdsChanged) {
     return prev;
   }
 
@@ -273,6 +274,9 @@ export function reconcileSessionSnapshot(prev: Message[], loaded: Message[]): Me
       ? { attachments: loadedLast.attachments }
       : {}),
     ...(outcomeChanged && loadedLast.outcome ? { outcome: loadedLast.outcome } : {}),
+    ...(generatedMediaIdsChanged
+      ? { generatedMediaIds: loadedLast.generatedMediaIds?.length ? [...loadedLast.generatedMediaIds] : undefined }
+      : {}),
   };
   return next;
 }

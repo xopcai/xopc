@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../messages.types';
+import { sessionWireToUiMessages } from '../agent-messages';
 import { useChatImageGeneration } from '../../image/chat-image-generation';
 import { useChatMusicGeneration } from '../../music/chat-music-generation';
 import { useChatVideoGeneration } from '../../video/chat-video-generation';
@@ -89,6 +90,51 @@ describe('conversation timeline', () => {
     expect([...container.querySelectorAll('[data-chat-message-index], [data-chat-timeline-entry]')]
       .map(node => node.getAttribute('data-chat-message-index') ?? node.getAttribute('data-chat-timeline-entry')))
       .toEqual(['0', '1', 'music-generation:song', '2', '3']);
+    expect(container.querySelector('[data-chat-timeline-entry]')?.classList.contains('-mt-5')).toBe(true);
+  });
+
+  it.each(['live', 'history', 'compact', 'running-race', 'stripped-wire'])('puts an image card after its originating %s reply', (source) => {
+    const imageId = 'e5a68f14618a99ab15460805fa291506cff3eec0268507b74ee7e483b28eda10';
+    const receipt = { id: imageId, workId: imageId, versionNumber: 1, state: 'queued' };
+    const toolResult = source === 'compact' || source === 'running-race'
+      ? undefined
+      : JSON.stringify(source === 'live' ? { details: receipt } : receipt);
+    const list: Message[] = source === 'stripped-wire'
+      ? sessionWireToUiMessages([
+          { id: 'u1', role: 'user', turnId: 'turn-1', timestamp: 10, content: '画一张图' },
+          { id: 'a1', role: 'assistant', turnId: 'turn-1', timestamp: 15, content: '',
+            toolCalls: [{ id: 'tc1', name: 'skills_list', hasResult: true, isError: false }] },
+          { id: 'a2', role: 'assistant', turnId: 'turn-1', timestamp: 19, content: '',
+            generatedMediaIds: [imageId],
+            toolCalls: [{ id: 'tc2', name: 'image_generation', hasResult: true, isError: false }] },
+          { id: 'a3', role: 'assistant', turnId: 'turn-1', timestamp: 30, content: '已提交生成' },
+          { id: 'a4', role: 'assistant', turnId: 'turn-1', timestamp: 35, content: '' },
+        ])
+      : [
+          { role: 'user', timestamp: 10, content: [{ type: 'text', text: 'Draw a portrait' }] },
+          { role: 'assistant', startedAt: 15, timestamp: 30,
+            ...(source === 'compact' ? { generatedMediaIds: [imageId] } : {}),
+            content: [
+              { type: 'tool_use', id: 'create', name: 'image_generation',
+                status: source === 'running-race' ? 'running' : 'done',
+                ...(toolResult ? { result: toolResult } : {}) },
+              { type: 'text', text: 'Image is queued' },
+            ] },
+        ];
+    mediaCache.data = { configured: true, jobs: [{
+      id: imageId, workId: imageId, parentId: null, versionNumber: 1, modelRef: 'image/model',
+      title: 'Portrait', prompt: 'Cinematic portrait', aspectRatio: '4:5', resolution: null, quality: null, count: 1,
+      state: 'running', error: null, createdAt: 20, images: [],
+    }] };
+    function ImageConversation() {
+      const entries = useChatImageGeneration('conversation', 'zh', source === 'running-race', list);
+      return <MessageList messages={list} timelineEntries={entries}
+        streaming={source === 'running-race'} progress={null} reasoningLevel="off" registerListContentRef={() => {}} />;
+    }
+    renderTimeline(<ImageConversation />);
+    expect([...container.querySelectorAll('[data-chat-message-index], [data-chat-timeline-entry]')]
+      .map(node => node.getAttribute('data-chat-message-index') ?? node.getAttribute('data-chat-timeline-entry')))
+      .toEqual(['0', '1', `image-generation:${imageId}`]);
     expect(container.querySelector('[data-chat-timeline-entry]')?.classList.contains('-mt-5')).toBe(true);
   });
 
