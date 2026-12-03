@@ -79,13 +79,11 @@ export function applySetupVoice(config: Config, assignments: Array<{ use: VoiceS
   for (const { use, model } of assignments) {
     if (model.provider === 'xopc-cloud') {
       next = selectPlatformVoice(next, { mode: use, model: model.model, ...(model.voice ? { voice: model.voice } : {}) });
-      const streamMode = use === 'speech' ? 'speech.stream' : use === 'transcription' ? 'transcription.stream' : undefined;
-      if (streamMode) {
+      if (use === 'transcription') {
         const source = getModelCatalogStore().getSource('xopc-cloud');
-        const stream = source?.models.filter(entry => entry.availability === 'available' && entry.voice?.modes.includes(streamMode)
-          && (use === 'transcription' || entry.voice.voices.some(voice => voiceSupportsMode(voice, streamMode))))
+        const stream = source?.models.filter(entry => entry.availability === 'available' && entry.voice?.modes.includes('transcription.stream'))
           .sort((left, right) => compareCatalogModels(left, right, model.model))[0];
-        if (stream) next = selectPlatformVoice(next, { mode: streamMode, model: stream.id });
+        if (stream) next = selectPlatformVoice(next, { mode: 'transcription.stream', model: stream.id });
       }
     }
     else if (model.provider === BAILIAN_PLAN_PROVIDER) {
@@ -124,10 +122,8 @@ export function applySetupVoice(config: Config, assignments: Array<{ use: VoiceS
         providers: { ...current?.providers, [model.provider]: { ...current?.providers?.[model.provider], model: model.model } } };
     } else throw new Error('No realtime voice configuration binding for this provider');
     if (use === 'speech' && next.messages?.tts) next.messages.tts.fallback = { enabled: false, order: [] };
-    if (use === 'conversation' && next.voice) {
-      const realtime = next.voice.realtime;
-      if (realtime.boson?.defaultForNatural) realtime.boson.defaultForNatural = false;
-      else realtime.defaultEngine = 'omni';
+    if (use === 'conversation' && next.voice?.realtime.boson?.defaultForNatural) {
+      next.voice.realtime.boson.defaultForNatural = false;
     }
     if (use === 'transcription' && next.tools.media?.audio) {
       next.tools.media.audio.fallback = { enabled: false, order: [] };

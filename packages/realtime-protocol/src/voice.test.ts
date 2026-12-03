@@ -17,22 +17,12 @@ describe('voice realtime protocol', () => {
     mediaPreferences: ['websocket-pcm'] as const,
   };
 
-  it('validates optional greeting negotiation and output readiness without changing legacy requests', () => {
-    const legacy = { purpose: 'conversation', mode: 'assistant', conversationId: 'chat', ...negotiation };
-    expect(createVoiceSessionRequestSchema.parse(legacy).openingGreeting).toBeUndefined();
-    const greeting = { logicalCallId: crypto.randomUUID(), initiation: 'recovery', supportsOutputReady: true };
-    expect(createVoiceSessionRequestSchema.parse({ ...legacy, openingGreeting: greeting }).openingGreeting).toEqual(greeting);
-    expect(createVoiceSessionRequestSchema.safeParse({ ...legacy, openingGreeting: { ...greeting, logicalCallId: 'bad' } }).success).toBe(false);
-    expect(parseVoiceClientMessage({ protocolVersion: 3, messageId: crypto.randomUUID(), sentAt: 1,
-      type: 'session.output_ready', payload: { connectionEpoch: 7 } }).type).toBe('session.output_ready');
-  });
-
-  it('accepts conversation modes and rejects them for dictation', () => {
+  it('accepts naturalBackend for conversation and rejects removed legacy fields', () => {
     expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'conversation', conversationId: 'test', ...negotiation }).success).toBe(true);
-    for (const mode of ['assistant', 'natural']) {
-      expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'conversation', conversationId: 'test', mode, ...negotiation }).success).toBe(true);
-      expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'dictation', mode, ...negotiation }).success).toBe(false);
-    }
+    expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'conversation', conversationId: 'test', naturalBackend: 'higgs', ...negotiation }).success).toBe(true);
+    expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'dictation', naturalBackend: 'higgs', ...negotiation }).success).toBe(false);
+    expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'conversation', conversationId: 'test', mode: 'assistant', ...negotiation }).success).toBe(false);
+    expect(createVoiceSessionRequestSchema.safeParse({ purpose: 'conversation', conversationId: 'test', openingGreeting: { logicalCallId: crypto.randomUUID(), initiation: 'user', supportsOutputReady: true }, ...negotiation }).success).toBe(false);
   });
 
   it('round trips tagged audio and rejects old or malformed frames', () => {

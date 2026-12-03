@@ -103,16 +103,6 @@ export function createGatewayVoiceRealtimeRuntime(deps: GatewayVoiceRealtimeDeps
       return Boolean(runner.getActiveRunId(conversationId))
         || runner.inputs.snapshot(conversationId).inputs.some((input) => input.status === 'queued');
     },
-    recordInterruption: (entry) => deps.getSessionIndex().appendTranscriptContextEntry(entry.conversationId, {
-      text: 'Voice response was interrupted before playback completed.',
-      data: {
-        type: 'voice_response_interrupted',
-        responseId: entry.responseId,
-        reason: entry.reason,
-        generatedCharacters: entry.generatedCharacters,
-        interruptedDuring: entry.interruptedDuring,
-      },
-    }),
     agentBroker: new DurableVoiceAgentBroker({
       submit: (input) => deps.getAgentRunner().submitSessionInput(input),
       find: findSessionInput,

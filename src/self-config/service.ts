@@ -85,11 +85,6 @@ const VoiceSttPatchSchema = z.strictObject({
 const PersonalProfilePatchSchema = z.strictObject({
   displayName: z.string().trim().min(1).max(60).optional(),
   appearance: PersonalAppearanceSchema.optional(),
-  voicePreference: z.strictObject({
-    provider: z.string().trim().min(1).max(100),
-    model: z.string().trim().min(1).max(200),
-    voice: z.string().trim().min(1).max(200),
-  }).nullable().optional(),
   voiceCallPreferences: voiceCallPreferencesPatchSchema.optional(),
   messageReactionsEnabled: z.boolean().optional(),
 }).refine((value) => Object.keys(value).length > 0, 'Provide at least one Personal AI profile field.');
@@ -411,13 +406,6 @@ export class SelfConfigService {
     if (patch.appearance !== undefined && patch.appearance !== current.appearance) {
       changes.push({ field: 'appearance', before: current.appearance, after: patch.appearance });
     }
-    if (patch.voicePreference !== undefined) {
-      changes.push({
-        field: 'voicePreference',
-        before: formatValue(current.voicePreference?.voice ?? null),
-        after: formatValue(patch.voicePreference?.voice ?? null),
-      });
-    }
     if (patch.voiceCallPreferences !== undefined) {
       changes.push({
         field: 'voiceCallPreferences',
@@ -447,7 +435,6 @@ export class SelfConfigService {
     const previousSnapshot = {
       displayName: current.displayName,
       appearance: current.appearance,
-      voicePreference: current.voicePreference ?? null,
       voiceCallPreferences: current.voiceCallPreferences,
       messageReactionsEnabled: current.messageReactionsEnabled,
     };
@@ -463,7 +450,6 @@ export class SelfConfigService {
       current.revision,
       nextDisplayName,
       nextAppearance,
-      patch.voicePreference,
       patch.voiceCallPreferences,
       patch.messageReactionsEnabled,
     );
@@ -493,7 +479,6 @@ export class SelfConfigService {
         updated.revision,
         previousSnapshot.displayName,
         previousSnapshot.appearance,
-        previousSnapshot.voicePreference,
         previousSnapshot.voiceCallPreferences,
         previousSnapshot.messageReactionsEnabled,
       );

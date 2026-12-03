@@ -46,14 +46,6 @@ const PersonalSelfConfigSchema = Type.Object({
     Type.Literal('loopi-care'),
   ])),
   messageReactionsEnabled: Type.Optional(Type.Boolean()),
-  voicePreference: Type.Optional(Type.Union([
-    Type.Null(),
-    Type.Object({
-      provider: Type.String({ minLength: 1, maxLength: 100 }),
-      model: Type.String({ minLength: 1, maxLength: 200 }),
-      voice: Type.String({ minLength: 1, maxLength: 200 }),
-    }),
-  ])),
   changeId: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
   scene: Type.Optional(Type.Union([
     Type.Literal('models'),
@@ -123,7 +115,7 @@ export function createPersonalSelfConfigTool(deps: PersonalSelfConfigToolDeps): 
     name: 'personal_self_config',
     label: 'Personal self-configuration',
     description:
-      'Inspect xopc readiness, customize your own Personal AI profile (displayName, appearance, voicePreference, messageReactionsEnabled), ' +
+      'Inspect xopc readiness, customize your own Personal AI profile (displayName, appearance, messageReactionsEnabled), ' +
       'set or remove user or Personal AI avatars from media:// attachments or generated images, roll back recent changes, ' +
       'or start guided setup scenes (models, web_search, voice, channels, computer) when configuration or secrets are needed. ' +
       'Never ask users to type API keys or tokens in chat; return the secure interactionPath from start_setup.',
@@ -153,9 +145,8 @@ export function createPersonalSelfConfigTool(deps: PersonalSelfConfigToolDeps): 
           if (input.displayName !== undefined) patch.displayName = input.displayName;
           if (input.appearance !== undefined) patch.appearance = input.appearance;
           if (input.messageReactionsEnabled !== undefined) patch.messageReactionsEnabled = input.messageReactionsEnabled;
-          if (input.voicePreference !== undefined) patch.voicePreference = input.voicePreference;
           if (Object.keys(patch).length === 0) {
-            return errorResult('Provide at least one profile field: displayName, appearance, voicePreference, or messageReactionsEnabled.');
+            return errorResult('Provide at least one profile field: displayName, appearance, or messageReactionsEnabled.');
           }
           const result = await selfConfig.patch({
             target: 'personal_agent.profile',

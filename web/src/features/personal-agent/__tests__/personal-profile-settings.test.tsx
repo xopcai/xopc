@@ -10,7 +10,6 @@ import { PersonalProfileSettings } from '../personal-profile-settings';
 
 vi.mock('@/lib/fetch', () => ({ fetchJson: vi.fn() }));
 vi.mock('../personal-model-setting', () => ({ PersonalModelSetting: () => <div data-testid="chat-model" /> }));
-vi.mock('../personal-voice-setting', () => ({ PersonalVoiceSetting: () => <div data-testid="assistant-voice" /> }));
 vi.mock('../personal-avatar', () => ({ PersonalAvatar: ({ appearance }: { appearance: string }) => <span data-appearance={appearance} /> }));
 vi.mock('@/components/ui/popover-select', () => ({
   Select: ({ children, ...props }: import('react').SelectHTMLAttributes<HTMLSelectElement>) => <select {...props}>{children}</select>,
@@ -22,7 +21,7 @@ let root: ReturnType<typeof createRoot>;
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let profile = { agentId: 'personal', conversationId: 'conversation-1', state: 'ready', displayName: 'Ada',
-    appearance: 'loopi', voicePreference: null, voiceCallPreferences: { openingGreetingEnabled: true, enginePreference: 'natural' },
+    appearance: 'loopi', voiceCallPreferences: {},
     messageReactionsEnabled: false, revision: 1 };
   vi.mocked(fetchJson).mockImplementation(async (url, options) => {
     if (String(url).includes('/api/voice/boson')) return { payload: { credentialSource: 'env', defaultForNatural: true, voice: 'default', legacyModel: null } };
@@ -70,23 +69,23 @@ it('saves the assistant name on blur and keeps the call preferences available', 
   const patch = vi.mocked(fetchJson).mock.calls.find(([, options]) => options?.method === 'PATCH');
   expect(JSON.parse(String(patch?.[1]?.body)).displayName).toBe('Nova');
   expect(container.querySelector('[data-testid="chat-model"]')).not.toBeNull();
-  const engine = container.querySelector<HTMLSelectElement>('[aria-label="Call engine"]')!;
-  expect(engine.closest('details')).toBeNull();
-  await act(async () => { engine.value = 'assistant'; engine.dispatchEvent(new Event('change', { bubbles: true })); });
+  const model = container.querySelector<HTMLSelectElement>('[aria-label="Natural voice model"]')!;
+  expect(model.closest('details')).toBeNull();
+  await act(async () => { model.value = 'boson/higgs-realtime'; model.dispatchEvent(new Event('change', { bubbles: true })); });
   const lastPatch = vi.mocked(fetchJson).mock.calls.filter(([, options]) => options?.method === 'PATCH').at(-1);
-  expect(JSON.parse(String(lastPatch?.[1]?.body)).voiceCallPreferences).toEqual({ enginePreference: 'assistant' });
+  expect(JSON.parse(String(lastPatch?.[1]?.body)).voiceCallPreferences).toEqual({ naturalModel: 'boson/higgs-realtime' });
   expect(container.textContent).not.toContain('Privacy');
 });
 
 it('uses the latest profile revision when an earlier quick-setting save completes after navigation', async () => {
   await act(async () => window.dispatchEvent(new CustomEvent('personal-agent-updated', { detail: {
     agentId: 'personal', conversationId: 'conversation-1', state: 'ready', displayName: 'Nova', appearance: 'loopi',
-    voicePreference: null, voiceCallPreferences: { openingGreetingEnabled: true, enginePreference: 'assistant' }, revision: 7,
+    voiceCallPreferences: { naturalModel: 'boson/higgs-realtime' }, revision: 7,
   } })));
   expect(container.querySelector<HTMLInputElement>('[aria-label="Agent name"]')?.value).toBe('Nova');
-  const engine = container.querySelector<HTMLSelectElement>('[aria-label="Call engine"]')!;
-  expect(engine.value).toBe('assistant');
-  await act(async () => { engine.value = 'auto'; engine.dispatchEvent(new Event('change', { bubbles: true })); });
+  const model = container.querySelector<HTMLSelectElement>('[aria-label="Natural voice model"]')!;
+  expect(model.value).toBe('boson/higgs-realtime');
+  await act(async () => { model.value = 'inherit'; model.dispatchEvent(new Event('change', { bubbles: true })); });
   const patch = vi.mocked(fetchJson).mock.calls.find(([, options]) => options?.method === 'PATCH');
   expect(JSON.parse(String(patch?.[1]?.body)).revision).toBe(7);
 });

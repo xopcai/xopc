@@ -48,22 +48,13 @@ describe('voice-config-api', () => {
     expect(state.stt.providers).not.toHaveProperty('groq');
   });
 
-  it('preserves independent Agent output and Omni configuration when saving voice settings', async () => {
+  it('preserves Omni configuration and direct realtime recognition when saving voice settings', async () => {
     fetchJson.mockResolvedValue({ ok: true });
-    const omni = { provider: 'alibaba', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', apiKey: '••••••', instructions: 'Chat without tools' };
-    const tts = { provider: 'alibaba', voice: 'Ethan' };
-    const state = normalizeVoiceSettings({ voice: { realtime: { enabled: true, tts, omni } } });
-    await patchVoiceSettings(state, 'conversation');
-    expect(JSON.parse(String(fetchJson.mock.calls[0]?.[1].body)).voice.realtime.omni).toEqual(omni);
-    expect(JSON.parse(String(fetchJson.mock.calls[0]?.[1].body)).voice.realtime.tts).toEqual(tts);
-  });
-
-  it('preserves the voice execution budget and direct realtime recognition when saving', async () => {
-    fetchJson.mockResolvedValue({ ok: true });
-    const assistant = { model: 'deepseek/deepseek-flash', thinkingLevel: 'off', historyTokens: 4000 };
+    const omni = { provider: 'alibaba', model: 'qwen3-omni-flash-realtime', voice: 'Cherry', apiKey: '••••••', instructions: 'Chat naturally' };
     const stt = { provider: 'alibaba', model: 'qwen-audio-3.1-asr-flash-streaming' };
-    await patchVoiceSettings(normalizeVoiceSettings({ voice: { realtime: { assistant, stt } } }), 'conversation');
-    expect(JSON.parse(fetchJson.mock.calls[0][1].body).voice.realtime).toMatchObject({ assistant, stt });
+    const state = normalizeVoiceSettings({ voice: { realtime: { enabled: true, stt, omni } } });
+    await patchVoiceSettings(state, 'conversation');
+    expect(JSON.parse(String(fetchJson.mock.calls[0]?.[1].body)).voice.realtime).toMatchObject({ stt, omni });
   });
 
   it('round-trips explicit refinement in the safe config patch', async () => {

@@ -15,13 +15,11 @@ import { PersonalAvatar, type PersonalAppearance } from './personal-avatar';
 import { PersonalCallSettings } from './personal-call-settings';
 import { PersonalModelSetting } from './personal-model-setting';
 import type { PersonalAgent } from './personal-page';
-import { PersonalVoiceSetting } from './personal-voice-setting';
 
 type ApiResult<T> = { ok: boolean; payload: T };
 type ProfileChanges = {
   displayName?: string;
   appearance?: PersonalAppearance;
-  voicePreference?: PersonalAgent['voicePreference'];
   voiceCallPreferences?: VoiceCallPreferencesPatch;
   messageReactionsEnabled?: boolean;
 };
@@ -99,16 +97,13 @@ export function PersonalProfileSettings({ zh, onOpenVoiceServices, showMessageRe
       if (!current) return false;
       const displayName = changes.displayName?.trim() || current.displayName;
       const appearance = changes.appearance ?? current.appearance;
-      const voicePreference = changes.voicePreference === undefined ? current.voicePreference : changes.voicePreference;
       if (displayName === current.displayName && appearance === current.appearance
-        && JSON.stringify(voicePreference) === JSON.stringify(current.voicePreference)
         && (changes.messageReactionsEnabled === undefined || changes.messageReactionsEnabled === current.messageReactionsEnabled)
         && !changes.voiceCallPreferences) return true;
       try {
         const response = await fetchJson<ApiResult<PersonalAgent>>(apiUrl('/api/personal-agent/profile'), {
           method: 'PATCH',
           body: JSON.stringify({ revision: current.revision, displayName, appearance,
-            ...(changes.voicePreference !== undefined ? { voicePreference } : {}),
             ...(changes.messageReactionsEnabled !== undefined ? { messageReactionsEnabled: changes.messageReactionsEnabled } : {}),
             ...(changes.voiceCallPreferences ? { voiceCallPreferences: changes.voiceCallPreferences } : {}) }),
         });
@@ -232,9 +227,7 @@ export function PersonalProfileSettings({ zh, onOpenVoiceServices, showMessageRe
           </button>
         </div>}
         <PersonalCallSettings preferences={record.voiceCallPreferences} settings={boson} failed={Boolean(bosonError)} disabled={savingCount > 0} zh={zh} onOpenServices={onOpenVoiceServices}
-          onChange={voiceCallPreferences => queueProfileUpdate({ voiceCallPreferences }, voiceCallPreferences.enginePreference === undefined)}>
-          {active => <PersonalVoiceSetting active={active} onOpenServices={onOpenVoiceServices} onGreetingChange={openingGreetingEnabled => queueProfileUpdate({ voiceCallPreferences: { openingGreetingEnabled } }, false)} record={record} zh={zh} onSelectVoice={voicePreference => queueProfileUpdate({ voicePreference })} />}
-        </PersonalCallSettings>
+          onChange={voiceCallPreferences => queueProfileUpdate({ voiceCallPreferences })} />
       </div>
   </section>;
 }

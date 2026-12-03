@@ -23,7 +23,7 @@ describe('scoped voice capability patches', () => {
 });
 
 it('saves recognition text processing without changing the selected conversation route', async () => {
-  const config = ConfigSchema.parse({ voice: { realtime: { defaultEngine: 'agent', silenceDurationMs: 2000 } } });
+  const config = ConfigSchema.parse({ voice: { realtime: { silenceDurationMs: 2000, omni: { provider: 'alibaba', model: 'qwen3.5-omni-flash-realtime', voice: 'Cherry' } } } });
   const conversation = structuredClone(config.voice!.realtime);
   await applyMiscPatch(config, { voice: { input: { refinement: { mode: 'punctuation' } } } });
   expect(config.voice!.input.refinement.mode).toBe('punctuation');

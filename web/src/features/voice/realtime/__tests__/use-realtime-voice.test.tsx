@@ -129,7 +129,6 @@ describe('useRealtimeVoice', () => {
           inputFormat: { sampleRate: 16_000 },
           limits: { maxSessionMs: 600_000 },
         },
-        outputReady: vi.fn(),
         sendAudio,
         setInputMuted,
         reportMetric: vi.fn(),
@@ -153,7 +152,7 @@ describe('useRealtimeVoice', () => {
 
   it('keeps a natural voice task cancellable after its originating response ends or is interrupted', async () => {
     render();
-    await act(async () => voice.startVoiceConversation('conversation', 'natural'));
+    await act(async () => voice.startVoiceConversation('conversation'));
     act(() => {
       onEvent({ type: 'response.created', payload: { responseId: 'r1' } });
       onEvent({ type: 'response.done', payload: { responseId: 'r1', audio: false } });
@@ -363,7 +362,7 @@ describe('useRealtimeVoice', () => {
 
   it('streams assistant text and audio in conversation mode', async () => {
     render();
-    await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice', 'assistant'));
+    await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice'));
 
     expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({
       purpose: 'conversation',
@@ -403,7 +402,7 @@ describe('useRealtimeVoice', () => {
     render();
     let pending!: Promise<void>;
     await act(async () => {
-      pending = voice.startVoiceConversation('voice-conversation', 'assistant');
+      pending = voice.startVoiceConversation('voice-conversation');
       await Promise.resolve();
     });
     expect(voice.callConnectionStage).toBe('preparing');
@@ -419,72 +418,10 @@ describe('useRealtimeVoice', () => {
     expect(voice.phase).toBe('idle');
   });
 
-  it('waits for capture and resumed output before playing an opening without a user turn', async () => {
-    let releaseCapture!: () => void;
-    const captureGate = new Promise<void>((resolve) => { releaseCapture = resolve; });
-    const capture = mocks.startCapture.getMockImplementation()!;
-    mocks.startCapture.mockImplementationOnce(async (...args) => { await captureGate; return capture(...args); });
-    const outputReady = vi.fn();
-    let releaseOutput!: () => void;
-    const outputGate = new Promise<void>((resolve) => { releaseOutput = resolve; });
-    mocks.playerStart.mockImplementationOnce(async () => undefined)
-      .mockImplementationOnce(async () => { await outputGate; });
-    const connect = mocks.connect.getMockImplementation()!;
-    mocks.connect.mockImplementationOnce(async (options) => ({ ...await connect(options), outputReady }));
+  it('ignores cancelled-response audio and text', async () => {
     render();
-    let pending!: Promise<void>;
-    await act(async () => {
-      pending = voice.startVoiceConversation('personal-call', 'assistant');
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(mocks.startCapture).toHaveBeenCalledOnce());
-    expect(outputReady).not.toHaveBeenCalled();
-    expect(voice.phase).toBe('starting');
-    expect(sendAudio).not.toHaveBeenCalled();
-    expect(commit).not.toHaveBeenCalled();
-    await act(async () => { releaseCapture(); await Promise.resolve(); });
-    await vi.waitFor(() => expect(mocks.playerStart).toHaveBeenCalledTimes(2));
-    expect(outputReady).not.toHaveBeenCalled();
-    expect(sendAudio).not.toHaveBeenCalled();
-    await act(async () => { releaseOutput(); await pending; });
-    expect(voice.phase).toBe('recording');
-    expect(outputReady).toHaveBeenCalledOnce();
-    expect(commit).not.toHaveBeenCalled();
-    act(() => {
-      onEvent({ type: 'response.created', payload: { responseId: 'opening' } });
-      onAudio(new ArrayBuffer(960), 'opening');
-    });
-    expect(mocks.playerEnqueue).toHaveBeenCalledOnce();
-  });
-
-  it('does not start an opening when cancelled while output is resuming', async () => {
-    let releaseOutput!: () => void;
-    const outputGate = new Promise<void>((resolve) => { releaseOutput = resolve; });
-    mocks.playerStart.mockImplementationOnce(async () => undefined)
-      .mockImplementationOnce(async () => { await outputGate; });
-    const outputReady = vi.fn();
-    const connect = mocks.connect.getMockImplementation()!;
-    mocks.connect.mockImplementationOnce(async (options) => ({ ...await connect(options), outputReady }));
-    render();
-    let pending!: Promise<void>;
-    await act(async () => {
-      pending = voice.startVoiceConversation('personal-call', 'assistant');
-      await Promise.resolve();
-    });
-    await vi.waitFor(() => expect(mocks.playerStart).toHaveBeenCalledTimes(2));
-    act(() => voice.cancelVoiceInput());
-    await act(async () => { releaseOutput(); await pending; });
-    expect(outputReady).not.toHaveBeenCalled();
-    expect(sendAudio).not.toHaveBeenCalled();
-    expect(cancelCapture).toHaveBeenCalledOnce();
-    expect(mocks.playerClose).toHaveBeenCalledOnce();
-    expect(voice.phase).toBe('idle');
-  });
-
-  it('selects Omni explicitly and ignores cancelled-response audio and text', async () => {
-    render();
-    await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice', 'natural'));
-    expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'conversation', mode: 'natural' }));
+    await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice'));
+    expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'conversation' }));
     act(() => onEvent({ type: 'response.created', payload: { responseId: 'r1' } }));
     act(() => voice.interruptResponse());
     act(() => onEvent({ type: 'response.created', payload: { responseId: 'r2' } }));
@@ -500,7 +437,7 @@ describe('useRealtimeVoice', () => {
 
   async function startResponse() {
     render();
-    await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice', 'assistant'));
+    await act(async () => voice.startVoiceConversation('agent:main:webchat:default:direct:voice'));
     act(() => {
       onEvent({ type: 'response.created', payload: { responseId: 'r1' } });
       onEvent({ type: 'response.audio.started', payload: { responseId: 'r1' } });
@@ -640,7 +577,7 @@ describe('useRealtimeVoice', () => {
   });
   it('mutes capture and upload without muting assistant playback', async () => {
     render();
-    await act(async () => voice.startVoiceConversation('same-session', 'assistant'));
+    await act(async () => voice.startVoiceConversation('same-session'));
     sendAudio.mockClear();
     act(() => voice.toggleMute());
     expect(track.enabled).toBe(false);
@@ -658,9 +595,9 @@ describe('useRealtimeVoice', () => {
 
   it('reuses the same conversation key after ending and reconnecting', async () => {
     render();
-    await act(async () => voice.startVoiceConversation('same-session', 'natural'));
+    await act(async () => voice.startVoiceConversation('same-session'));
     act(() => voice.cancelVoiceInput());
-    await act(async () => voice.startVoiceConversation('same-session', 'natural'));
+    await act(async () => voice.startVoiceConversation('same-session'));
     expect(mocks.connect.mock.calls.map(([options]) => options.conversationId)).toEqual(['same-session', 'same-session']);
   });
 
@@ -669,7 +606,7 @@ describe('useRealtimeVoice', () => {
     vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceConversation('same-session', 'natural'); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     act(() => voice.cancelVoiceInput());
     await act(async () => { resolve({ getTracks: () => [track] } as unknown as MediaStream); await pending; });
     expect(track.stop).toHaveBeenCalled();
@@ -685,7 +622,7 @@ describe('useRealtimeVoice', () => {
     });
     render();
     let pending!: Promise<void>;
-    await act(async () => { pending = voice.startVoiceConversation('same-session', 'natural'); });
+    await act(async () => { pending = voice.startVoiceConversation('same-session'); });
     act(() => voice.cancelVoiceInput());
     await act(async () => { resolve({ sampleRate: 48_000, cancel: cancelCapture }); await pending; });
     expect(sendAudio).not.toHaveBeenCalled();
@@ -774,7 +711,7 @@ describe('useRealtimeVoice', () => {
   it('rejects unavailable capabilities before asking for the microphone', async () => {
     mocks.preflight.mockRejectedValueOnce(new Error('Natural voice requires sign-in'));
     render();
-    await act(async () => voice.startVoiceConversation('same-session', 'natural'));
+    await act(async () => voice.startVoiceConversation('same-session'));
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
     expect(mocks.connect).not.toHaveBeenCalled();
     expect(voice.error).toBe('Natural voice requires sign-in');
@@ -929,7 +866,7 @@ describe('useRealtimeVoice', () => {
 
   it('keeps muted native calls connected after a recoverable reply failure', async () => {
     render();
-    await act(async () => voice.startVoiceConversation('same-session', 'natural'));
+    await act(async () => voice.startVoiceConversation('same-session'));
     act(() => voice.toggleMute());
     act(() => {
       onEvent({ type: 'response.created', payload: { responseId: 'slow' } });

@@ -14,7 +14,7 @@ export class VoiceReceiveState {
     if (event.sessionId !== this.session.sessionId || event.seq !== this.eventSeq + 1) throw new Error('Invalid voice event sequence');
     this.eventSeq = event.seq;
     if (event.type === 'session.ready') {
-      if (this.ready || event.payload.connectionEpoch !== this.session.connectionEpoch || event.payload.purpose !== this.session.purpose || event.payload.inputMode !== this.session.inputMode || event.payload.inputFormat.sampleRate !== this.session.inputFormat.sampleRate || event.payload.mode !== this.session.mode || event.payload.route.engine !== this.session.route.engine) throw new Error('Voice session mismatch');
+      if (this.ready || event.payload.connectionEpoch !== this.session.connectionEpoch || event.payload.purpose !== this.session.purpose || event.payload.inputMode !== this.session.inputMode || event.payload.inputFormat.sampleRate !== this.session.inputFormat.sampleRate || event.payload.route.engine !== this.session.route.engine) throw new Error('Voice session mismatch');
       this.ready = true;
     }
     if (event.type === 'response.cancelled') this.cancel(event.payload.responseId);
