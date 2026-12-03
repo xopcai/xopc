@@ -1,7 +1,7 @@
 import Ajv from 'ajv';
 
 import type { Config } from './schema.js';
-import { buildChannelCatalogForConfig } from '../channels/catalog/channel-catalog-service.js';
+import { buildChannelCatalogForConfig, getChannelSetupStatus } from '../channels/catalog/channel-catalog-service.js';
 
 let ajv: Ajv | undefined;
 
@@ -34,6 +34,13 @@ export function validateChannelPluginConfigs(config: Config): string[] {
     if (!validate(raw)) {
       for (const err of validate.errors ?? []) {
         errors.push(formatAjvError(channelId, err));
+      }
+      continue;
+    }
+    const status = getChannelSetupStatus(config, channelId, entry);
+    if (status.enabled) {
+      for (const issue of status.issues) {
+        if (issue.code === 'channel.missing_credentials') errors.push(`channels.${channelId}: ${issue.message}`);
       }
     }
   }

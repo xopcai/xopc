@@ -157,7 +157,9 @@ it('controls built-in channel connections exclusively through Channels settings'
         }
         if (id === 'slack') {
           expect(JSON.parse(result.payload.setupTemplate.content)).toMatchObject({
-            settings: { socket_mode_enabled: true, event_subscriptions: { bot_events: ['app_mention', 'message.im'] } },
+            settings: { socket_mode_enabled: true, event_subscriptions: {
+              bot_events: expect.arrayContaining(['app_mention', 'message.im', 'reaction_added', 'reaction_removed']),
+            } },
           });
         }
       }
