@@ -346,6 +346,7 @@ describe('HarmonyOS multi-stack mobile tab navigation', () => {
     expect(sessions).toContain('@Param bottomChromeInset: number = 0;');
     expect(sessions).toContain('@Param scrollTopRevision: number = 0;');
     expect(sessions).toContain("drawerId: 'sessions-header-sidebar'");
+    expect(sessions).not.toContain('sessions-mode-experts');
 
     // Bottom tabs (Conversations, Workbench, Notes, Library) switch via top header menu only (no horizontal swipe)
     expect(sessions).toContain('.disableSwipe(true)');

@@ -3,13 +3,12 @@ import SwiftUI
 // swiftlint:disable file_length
 
 private enum ConversationHistoryMode: String, CaseIterable {
-    case recent, projects, experts
+    case recent, projects
 
     var title: LocalizedStringResource {
         switch self {
         case .recent: "最近"
         case .projects: "projects_tab"
-        case .experts: "专家"
         }
     }
 }
@@ -49,7 +48,6 @@ struct ConversationsView: View {
     @State private var projects: [ProjectRecord] = []
     @State private var allAgents: [AgentSummary] = []
     @State private var defaultAgentID = "main"
-    @State private var experts: [AgentSummary] = []
     @State private var catalogLoading = false
     @State private var catalogFailed = false
     @State private var showingAgentPicker = false
@@ -328,7 +326,7 @@ struct ConversationsView: View {
 
     private var searchLabel: LocalizedStringKey {
         if browsingGroups {
-            return mode == .projects ? "搜索项目" : "搜索专家"
+            return "搜索项目"
         }
         return "搜索对话"
     }
@@ -364,31 +362,23 @@ struct ConversationsView: View {
             let query = page == mode ? state.searchText.trimmingCharacters(in: .whitespacesAndNewlines) : ""
             let unassigned = AppLocalization.string("未分配", locale: locale)
             let projectRows = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
-            let expertRows = experts.filter { query.isEmpty || $0.displayName.localizedCaseInsensitiveContains(query) }
             let showUnassigned = query.isEmpty || unassigned.localizedCaseInsensitiveContains(query)
-            if page == .projects ? (projectRows.isEmpty && !showUnassigned) : expertRows.isEmpty {
+            if projectRows.isEmpty && !showUnassigned {
                 if query.isEmpty {
-                    ContentUnavailableView(page == .projects ? "暂无项目" : "暂无专家",
-                                           systemImage: page == .projects ? "folder" : "person.2")
+                    ContentUnavailableView("暂无项目", systemImage: "folder")
                 } else {
                     ContentUnavailableView.search(text: query)
                 }
             } else {
                 List {
-                    if page == .projects {
-                        if showUnassigned {
-                            Button { choose(.unassigned, name: unassigned) } label: {
-                                Label(unassigned, systemImage: "tray")
-                            }
+                    if showUnassigned {
+                        Button { choose(.unassigned, name: unassigned) } label: {
+                            Label(unassigned, systemImage: "tray")
                         }
-                        ForEach(projectRows) { project in
-                            Button { choose(.project(project.id), name: project.name) } label: {
-                                Label(project.name, systemImage: "folder")
-                            }
-                        }
-                    } else {
-                        ForEach(expertRows) { expert in
-                            expertRow(expert)
+                    }
+                    ForEach(projectRows) { project in
+                        Button { choose(.project(project.id), name: project.name) } label: {
+                            Label(project.name, systemImage: "folder")
                         }
                     }
                 }
@@ -399,28 +389,6 @@ struct ConversationsView: View {
         }
     }
 
-    private func expertRow(_ expert: AgentSummary) -> some View {
-        Button { choose(.expert(expert.id), name: expert.localizedName(locale)) } label: {
-            HStack(spacing: 12) {
-                ConfiguredAgentAvatar(
-                    configuration: configuration,
-                    agent: expert,
-                    size: 36,
-                    active: false,
-                    resolveUnconfigured: false
-                )
-                Text(expert.localizedName(locale))
-                    .mobileTextStyle(.rowTitle)
-                    .foregroundStyle(mobileTheme.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-            }
-            .padding(.vertical, 6)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-
     private func loadAgentsCatalog() async {
         do {
             let catalog = try await GatewayClient(configuration: configuration).fetchAgents()
@@ -428,35 +396,20 @@ struct ConversationsView: View {
             allAgents = catalog.agents
             let trimmedDefault = catalog.defaultId.trimmingCharacters(in: .whitespacesAndNewlines)
             defaultAgentID = trimmedDefault.isEmpty ? "main" : trimmedDefault
-            experts = catalog.agents.filter {
-                $0.id != "main" && $0.id != "task-router" && $0.override?.purpose != "task_dispatcher"
-                    && $0.id.range(of: "^personal-[a-f0-9]{12}$", options: [.regularExpression, .caseInsensitive]) == nil
-            }
         } catch {
             // Keep built-in avatar fallback when catalog loading fails.
         }
     }
 
     private func loadCatalog(_ requestedMode: ConversationHistoryMode) async {
+        guard requestedMode == .projects else { return }
         catalogLoading = true
         catalogFailed = false
         let client = GatewayClient(configuration: configuration)
         do {
-            if requestedMode == .projects {
-                let page = try await client.fetchProjects()
-                guard !Task.isCancelled, mode == requestedMode else { return }
-                projects = page.items.filter { $0.status != "archived" }
-            } else {
-                let catalog = try await client.fetchAgents()
-                guard !Task.isCancelled, mode == requestedMode else { return }
-                allAgents = catalog.agents
-                let trimmedDefault = catalog.defaultId.trimmingCharacters(in: .whitespacesAndNewlines)
-                defaultAgentID = trimmedDefault.isEmpty ? "main" : trimmedDefault
-                experts = catalog.agents.filter {
-                    $0.id != "main" && $0.id != "task-router" && $0.override?.purpose != "task_dispatcher"
-                        && $0.id.range(of: "^personal-[a-f0-9]{12}$", options: [.regularExpression, .caseInsensitive]) == nil
-                }
-            }
+            let page = try await client.fetchProjects()
+            guard !Task.isCancelled, mode == requestedMode else { return }
+            projects = page.items.filter { $0.status != "archived" }
         } catch {
             if !Task.isCancelled, mode == requestedMode {
                 catalogFailed = true
