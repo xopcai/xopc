@@ -4,9 +4,10 @@ import {
   getExternalAgentDriver,
   probeExternalAgentRuntimeCached,
 } from './registry.js';
+import { parseExternalLeadingSlashCommand } from './slash-command-parser.js';
 import type { ExternalRuntimeCommand } from './types.js';
 
-const LEADING_SLASH_COMMAND_RE = /^\/([^/\s@]+)(?:@[^/\s]+)?(?:\s+([\s\S]*))?$/;
+export { isExternalLeadingSlashCommand, parseExternalLeadingSlashCommand } from './slash-command-parser.js';
 
 const HOST_RESET_NAMES = new Set(['new', 'reset', 'restart']);
 const HOST_ABORT_NAMES = new Set(['abort', 'stop', 'cancel']);
@@ -18,29 +19,6 @@ export type ExternalSlashCommandDisposition =
   | { owner: 'none' }
   | { owner: 'external'; commandName: string; args: string; nativeDeclared: boolean }
   | { owner: 'host'; action: ExternalHostSlashAction; commandName: string; args: string };
-
-/**
- * Parse a leading `/command` token from user input, ignoring filesystem paths like `/Users/...`.
- */
-export function parseExternalLeadingSlashCommand(
-  content: string,
-): { name: string; args: string } | null {
-  const trimmed = content.trim();
-  const match = LEADING_SLASH_COMMAND_RE.exec(trimmed);
-  if (!match) return null;
-  return {
-    name: match[1]!.toLowerCase(),
-    args: match[2]?.trim() ?? '',
-  };
-}
-
-/**
- * True when `content` begins with a slash command token (not a filesystem path).
- * External drivers must preserve leading slash commands at offset 0 so native runtimes parse them.
- */
-export function isExternalLeadingSlashCommand(content: string): boolean {
-  return parseExternalLeadingSlashCommand(content) !== null;
-}
 
 function collectNativeCommandNames(
   commands: ReadonlyArray<ExternalRuntimeCommand> | undefined,

@@ -20,7 +20,7 @@ import {
   waitWithAbort,
 } from '../../core/driver-primitives.js';
 import { projectMcpServersForCodex } from '../../mcp-bridge.js';
-import { isExternalLeadingSlashCommand } from '../../slash-commands.js';
+import { isExternalLeadingSlashCommand } from '../../slash-command-parser.js';
 import {
   buildNormalizedApplyPatchResult,
   buildNormalizedExecCommandResult,
