@@ -2,38 +2,26 @@
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TaskDetailPage } from '../task-detail-page';
 import { TaskDetailModal } from '@/features/tasks/task-detail-modal';
-import { commandTask, reviewTaskCriterion, type TaskDetail } from '@/features/tasks/home-api';
+import { commandTask, ensureTaskConversation, fetchTask, reviewTaskCriterion, type TaskDetail } from '@/features/tasks/home-api';
 import { automationApi, type Automation } from '@/features/automations/automation-api';
 import { taskCopy } from '@/features/tasks/task-copy';
 
-const state = vi.hoisted(() => ({ detail: {} as TaskDetail, mutate: vi.fn(), automations: [] as Automation[], schedulesLoading: false }));
+const state = { detail: {} as TaskDetail, automations: [] as Automation[], schedulesLoading: false };
 vi.mock('@/components/ui/date-time-picker', () => ({
   DateTimePicker: ({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) =>
     <input aria-label={label} data-test-date-time-picker value={value} onChange={event => onChange(event.target.value)} />,
 }));
-vi.mock('@/features/tasks/use-task-detail', () => ({
-  useTaskDetail: () => ({ data: state.detail, mutate: state.mutate }),
-  useTaskDetailQuery: vi.fn(),
-}));
-vi.mock('swr', async () => {
-  const { useState } = await import('react');
-  return { default: function useMockAutomationList() {
-    const [automations, setAutomations] = useState(state.automations);
-    return { data: state.schedulesLoading ? undefined : { automations }, mutate: (update: (current: { automations: Automation[] }) => { automations: Automation[] }) => {
-      if (typeof update === 'function') setAutomations((current) => update({ automations: current }).automations);
-    } };
-  } };
-});
-vi.mock('@/features/automations/automation-api', () => ({ automationApi: { create: vi.fn(), update: vi.fn() } }));
-vi.mock('@/features/chat/chat-page', () => ({ ChatPage: () => <div>Execution chat</div> }));
+vi.mock('@/features/automations/automation-api', () => ({ automationApi: { list: vi.fn(), create: vi.fn(), update: vi.fn() } }));
+vi.mock('@/features/chat/chat-page', () => ({ ChatPage: ({ conversationId, taskId, embedded }: { conversationId: string; taskId: string; embedded: boolean }) => <div data-conversation={conversationId} data-task={taskId} data-embedded={embedded}>Execution chat</div> }));
 vi.mock('@/features/chat/context/page-context-capture-button', () => ({ PageContextCaptureButton: () => <button>Capture context</button> }));
 vi.mock('@/features/tasks/task-expandable-content', () => ({ TaskExpandableContent: ({ content, children }: { content: string; children?: ReactNode }) => <div>{children ?? content}</div> }));
 vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({ fetchChatAgents: async () => ({ items: [{ id: 'main', name: 'Main' }] }) }));
-vi.mock('@/features/tasks/home-api', () => ({ commandTask: vi.fn(), deleteTask: vi.fn(), handoffTask: vi.fn(), reviewTaskCriterion: vi.fn(), submitTaskFeedback: vi.fn(), updateTask: vi.fn(), updateTaskDependencies: vi.fn(), cancelTaskRun: vi.fn() }));
+vi.mock('@/features/tasks/home-api', () => ({ commandTask: vi.fn(), ensureTaskConversation: vi.fn(), fetchTask: vi.fn(), deleteTask: vi.fn(), handoffTask: vi.fn(), reviewTaskCriterion: vi.fn(), submitTaskFeedback: vi.fn(), updateTask: vi.fn(), updateTaskDependencies: vi.fn(), cancelTaskRun: vi.fn() }));
 vi.mock('@/stores/activity-store', () => ({ showActivity: vi.fn() }));
 vi.mock('@/stores/locale-store', () => ({ useLocaleStore: (selector: (value: { language: string }) => unknown) => selector({ language: 'zh' }) }));
 
@@ -45,7 +33,7 @@ function detail(): TaskDetail {
     presentation: { status: 'ready', primaryAction: { type: 'start' } },
     acceptanceTarget: { id: 'run-1', runId: 'run-1', canSignOff: false },
     waits: [], attention: [], runs: [], receipts: [], sessions: [], context: [], dependencies: [], dependents: [], phaseChanges: [], criterionReviews: [],
-    conversation: { activeConversationId: 'conversation-1', currentExecutorAgentId: 'main' },
+    conversation: { taskId: 'task-1', activeConversationId: 'conversation-1', currentExecutorAgentId: 'main', assignmentEpoch: 1, status: 'active', updatedAt: 1 },
   } as unknown as TaskDetail;
 }
 
@@ -55,16 +43,24 @@ describe('task detail stage-adaptive layout', () => {
   const copy = taskCopy('zh');
   const button = (label: string) => [...container.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)!;
   const checkbox = () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!;
-  const render = async () => { await act(async () => root.render(<MemoryRouter initialEntries={['/tasks/task-1']}><Routes><Route path="/tasks/:taskId" element={<TaskDetailPage />} /></Routes></MemoryRouter>)); };
+  const swrOptions = { provider: () => new Map(), shouldRetryOnError: false };
+  const renderView = async (view: ReactNode, path = '/tasks/task-1') => {
+    await act(async () => root.render(<SWRConfig value={swrOptions}><MemoryRouter initialEntries={[path]}>{view}</MemoryRouter></SWRConfig>));
+  };
+  const render = () => renderView(<Routes><Route path="/tasks/:taskId" element={<TaskDetailPage />} /></Routes>);
 
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     vi.clearAllMocks();
-    state.mutate.mockResolvedValue(undefined);
     vi.mocked(reviewTaskCriterion).mockReset();
+    vi.mocked(ensureTaskConversation).mockReset();
     state.detail = detail();
     state.automations = [];
     state.schedulesLoading = false;
+    vi.mocked(fetchTask).mockImplementation(async () => state.detail);
+    vi.mocked(automationApi.list).mockImplementation(async () => state.schedulesLoading
+      ? new Promise(() => {})
+      : { automations: state.automations });
     vi.mocked(commandTask).mockResolvedValue(state.detail);
     container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   });
@@ -144,7 +140,7 @@ describe('task detail stage-adaptive layout', () => {
       disconnect() {}
     });
     try {
-      await act(async () => root.render(<MemoryRouter><TaskDetailModal taskId="task-1" backgroundPath="/tasks" onClose={vi.fn()} /></MemoryRouter>));
+      await renderView(<TaskDetailModal taskId="task-1" backgroundPath="/tasks" onClose={vi.fn()} />, '/tasks?task=task-1');
       const header = document.querySelector('[data-task-header-compact]')!;
       expect(header.getAttribute('data-task-header-compact')).toBe('false');
       act(() => update!(false, 80));
@@ -168,7 +164,7 @@ describe('task detail stage-adaptive layout', () => {
       value: () => [{ animationName: 'task-detail-enter', finished }],
     });
     try {
-      await act(async () => root.render(<MemoryRouter><TaskDetailModal taskId="task-1" initialTitle="Prepare report" backgroundPath="/personal" onClose={vi.fn()} /></MemoryRouter>));
+      await renderView(<TaskDetailModal taskId="task-1" initialTitle="Prepare report" backgroundPath="/personal" onClose={vi.fn()} />, '/personal?task=task-1');
       const dialog = document.querySelector('[role="dialog"]')!;
       expect(dialog.querySelector('[data-task-header-compact]')?.textContent).toBe('Prepare report');
       expect(dialog.querySelector('[aria-busy="true"]')).not.toBeNull();
@@ -179,6 +175,50 @@ describe('task detail stage-adaptive layout', () => {
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations');
     }
+  });
+
+  it('creates the task conversation on demand and opens it inside the project task dialog', async () => {
+    const conversation = state.detail.conversation;
+    state.detail.conversation = { taskId: 'task-1', assignmentEpoch: 0, status: 'idle', updatedAt: 1 };
+    let completeCreation!: () => void;
+    vi.mocked(ensureTaskConversation).mockImplementationOnce(() => new Promise((resolve) => {
+      completeCreation = () => {
+        state.detail = { ...state.detail, conversation };
+        resolve({ ok: true, conversationId: 'conversation-1', agentId: 'main', created: true, conversation });
+      };
+    }));
+
+    await renderView(<TaskDetailModal taskId="task-1" backgroundPath="/projects/project-1/tasks" onClose={vi.fn()} />, '/projects/project-1/tasks?task=task-1');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const chatPane = dialog.querySelector<HTMLElement>('aside[aria-label="任务会话"]')!;
+    expect(chatPane.nextElementSibling?.nextElementSibling?.classList.contains('task-detail-scroll')).toBe(true);
+    expect(ensureTaskConversation).not.toHaveBeenCalled();
+
+    const create = chatPane.querySelector('button')!;
+    expect(create.textContent).toBe('创建会话');
+    await act(async () => create.click());
+    expect(create.disabled).toBe(true);
+    expect(ensureTaskConversation).toHaveBeenCalledExactlyOnceWith('task-1');
+    await act(async () => completeCreation());
+    expect(chatPane.querySelector('[data-conversation="conversation-1"][data-task="task-1"][data-embedded="true"]')).not.toBeNull();
+    expect(commandTask).not.toHaveBeenCalled();
+  });
+
+  it('lets the user retry creation in the detail page after an error', async () => {
+    const conversation = state.detail.conversation;
+    state.detail.conversation = { taskId: 'task-1', assignmentEpoch: 0, status: 'idle', updatedAt: 1 };
+    vi.mocked(ensureTaskConversation)
+      .mockRejectedValueOnce(new Error('Connection lost'))
+      .mockImplementationOnce(async () => {
+        state.detail = { ...state.detail, conversation };
+        return { ok: true, conversationId: 'conversation-1', agentId: 'main', created: true, conversation };
+      });
+    await render();
+    expect(ensureTaskConversation).not.toHaveBeenCalled();
+    await act(async () => button('创建会话').click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('任务会话创建失败');
+    await act(async () => button('重试创建').click());
+    expect(container.querySelector('[data-conversation="conversation-1"]')).not.toBeNull();
   });
 
   it('focuses on inline user input without a duplicate toolbar CTA, competing discuss button, or empty deliverables card', async () => {

@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { AppWindow, Bot, Check, Copy, Database, FileText, Folder, FolderKanban, GitBranch, Info, MessagesSquare, Paperclip, RefreshCw, Target } from 'lucide-react';
+import { AppWindow, Bot, Check, Copy, Database, ExternalLink, FileText, Folder, FolderKanban, GitBranch, Info, MessagesSquare, Paperclip, RefreshCw, Target } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
@@ -20,6 +20,7 @@ import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
 import { useLocaleStore } from '@/stores/locale-store';
 
+import { ContextItemsSection } from './context-item-list';
 import { mergeContextSources } from './merge-context-sources';
 import { sessionContextCopy } from './session-context-copy';
 import { useSessionContext } from './use-session-context';
@@ -43,8 +44,8 @@ export interface SessionContextPanelProps {
   draftSourceNoteLabel?: string;
 }
 
-const rowClass = 'flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-sm text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
-const actionClass = 'rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+const rowClass = 'flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-fg transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+const actionClass = 'rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 /** Shorten home directory prefix for compact display while preserving full path for tooltips and copying. */
 export function formatDisplayPath(rootPath: string): string {
@@ -68,16 +69,19 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
   const currentProject = data?.work.project ?? (!conversationId && project ? { id: project.id, title: project.name } : undefined);
   const task = data?.work.task;
   const delegatedTasks = data?.work.delegatedTasks ?? [];
+  const contextItems = data?.contextItems ?? [];
   const sources = mergeContextSources(data?.sources ?? [], draftRefs, draftAttachments, draftPage);
   const environment = data?.environment;
   const hasWork = Boolean(currentProject || task || delegatedTasks.length);
   const workUnavailable = Boolean(data?.unavailableSections.includes('work'));
   const sourcesUnavailable = Boolean(data?.unavailableSections.includes('sources'));
   const environmentUnavailable = Boolean(data?.unavailableSections.includes('environment'));
+  const showContextItemsSection = contextItems.length > 0 || Boolean(conversationId && !sourcesUnavailable);
   const summary = [
     props.externalRuntime ? externalRuntimeLabel(props.externalRuntime, 'full') : null,
     currentProject?.title,
     task?.title,
+    contextItems.length ? `${copy.contextTitle} ${contextItems.length}` : null,
     sources.length ? `${copy.sources} ${sources.length}${data?.sourcesHasMore ? '+' : ''}` : null,
     environment?.kind === 'managed_worktree' ? 'Worktree' : null,
   ].filter(Boolean).join(' · ') || copy.title;
@@ -111,10 +115,10 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
           onCloseAutoFocus={event => {
             if (document.activeElement?.closest('[data-primary-chat-composer]')) event.preventDefault();
           }}
-          className="xopc-session-context-popover z-50 w-[min(23rem,calc(100vw-1.5rem))] rounded-xl border border-edge bg-surface-overlay shadow-popover">
-          <div className="max-h-[min(30rem,var(--radix-popover-content-available-height))] overflow-y-auto rounded-xl p-3">
+          className="xopc-session-context-popover z-50 w-[min(25rem,calc(100vw-1.5rem))] rounded-xl border border-edge bg-surface-overlay shadow-popover">
+          <div className="max-h-[min(34rem,var(--radix-popover-content-available-height))] overflow-y-auto rounded-xl p-3">
             <div className="mb-2.5 flex items-center justify-between gap-2 px-2">
-              <h2 className="text-sm font-medium text-fg">{copy.title}</h2>
+              <h2 className="text-sm font-semibold text-fg">{copy.title}</h2>
               <div className="flex shrink-0 items-center gap-1.5">
                 {props.temporary ? (
                   <span className="rounded-full bg-surface-inset px-2 py-0.5 text-[11px] font-medium text-fg-muted">
@@ -154,18 +158,35 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                 </section>
               ) : null}
 
-              {hasWork || workUnavailable ? <section aria-label={copy.work}>
-                {currentProject ? <Link className={rowClass} to={chatProductHref(returnTo, `/projects/${encodeURIComponent(currentProject.id)}`)} onClick={close}>
-                  <FolderKanban className="size-4 shrink-0 text-fg-muted" aria-hidden /><span className="min-w-0 flex-1 truncate" title={currentProject.title}>{currentProject.title}</span>
-                </Link> : null}
+              {hasWork || workUnavailable ? <section aria-label={copy.work} className="space-y-0.5">
+                {currentProject ? (
+                  <div className="flex min-w-0 items-center gap-1">
+                    <Link className={`${rowClass} flex-1`} to={chatProductHref(returnTo, `/projects/${encodeURIComponent(currentProject.id)}`)} onClick={close}>
+                      <FolderKanban className="size-4 shrink-0 text-fg-muted" aria-hidden />
+                      <span className="min-w-0 flex-1 truncate font-medium" title={currentProject.title}>{currentProject.title}</span>
+                    </Link>
+                    {environment?.repoUrl ? (
+                      <a
+                        href={environment.repoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={copy.openRepo}
+                        title={environment.repoUrl}
+                        className="shrink-0 rounded-md p-1.5 text-fg-muted transition-colors hover:bg-surface-hover hover:text-accent-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        <ExternalLink className="size-3.5" aria-hidden />
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
                 {task ? <Link className={rowClass} to={taskDetailModalHref(returnTo, task.id)} onClick={close}>
                   <Target className="size-4 shrink-0 text-fg-muted" aria-hidden /><span className="min-w-0 flex-1 truncate" title={task.title}>{task.title}</span><span className="shrink-0 text-xs text-fg-muted">{formatTaskRawStatus(task.phase, language)}</span>
                 </Link> : null}
                 {delegatedTasks.length ? <>
                   {delegatedTasks.length > 2 ? <button type="button" className={`${rowClass} w-full text-left`} onClick={() => setShowAllTasks(!showAllTasks)} aria-expanded={showAllTasks}>
                     <Target className="size-4 shrink-0 text-fg-muted" aria-hidden /><span className="flex-1">{copy.delegatedTasks} · {data?.work.delegatedTaskCount ?? delegatedTasks.length}</span><span className="text-xs text-fg-muted">{showAllTasks ? copy.collapse : copy.expand}</span>
-                  </button> : <p className="px-2 pt-2 text-xs text-fg-subtle">{copy.delegatedTasks} · {data?.work.delegatedTaskCount ?? delegatedTasks.length}</p>}
-                  {(showAllTasks ? delegatedTasks : delegatedTasks.slice(0, 2)).map((delegated) => <Link key={delegated.id} className={`${rowClass} pl-9`}
+                  </button> : <p className="px-2 pt-1.5 text-xs text-fg-subtle">{copy.delegatedTasks} · {data?.work.delegatedTaskCount ?? delegatedTasks.length}</p>}
+                  {(showAllTasks ? delegatedTasks : delegatedTasks.slice(0, 2)).map((delegated) => <Link key={delegated.id} className={`${rowClass} pl-8`}
                     to={taskDetailModalHref(returnTo, delegated.id)} onClick={close}>
                     <span className="min-w-0 flex-1 truncate" title={delegated.title}>{delegated.title}</span>
                     <span className="shrink-0 text-xs text-fg-muted">{formatTaskRawStatus(delegated.runStatus ?? delegated.phase, language)}</span>
@@ -175,6 +196,21 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                 {workUnavailable ? <div className="flex items-center justify-between px-2 text-xs text-fg-muted">{hasWork ? copy.partialUnavailable : null}{retry()}</div> : null}
                 {currentProject && props.onLeaveProject ? <button type="button" className={actionClass} onClick={() => { close(); props.onLeaveProject?.(); }}>{props.leaveProjectLabel}</button> : null}
               </section> : null}
+
+              {showContextItemsSection ? (
+                <section className="border-t border-edge-subtle pt-3" aria-label={copy.contextTitle}>
+                  <ContextItemsSection
+                    items={contextItems}
+                    language={language}
+                    projectId={currentProject?.id}
+                    conversationId={conversationId}
+                    returnTo={returnTo}
+                    onNavigate={close}
+                    onMutate={() => void mutate()}
+                    showEmptyHint={Boolean(currentProject && contextItems.length === 0 && sources.length === 0)}
+                  />
+                </section>
+              ) : null}
 
               {sources.length || sourcesUnavailable ? <section className="border-t border-edge-subtle pt-3">
                 <div className="mb-1 flex items-center justify-between px-2">
@@ -200,7 +236,7 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                       : source.kind === 'session' ? `/chat/${encodeURIComponent(source.id)}` : null;
                   const key = `${source.kind}:${source.id}`;
                   return !source.unavailable && target ? <Link key={key} className={rowClass} to={target} onClick={close}>{body}</Link>
-                    : <div key={key} className="flex min-w-0 items-center gap-3 px-2 py-2 text-sm text-fg-muted">{body}</div>;
+                    : <div key={key} className="flex min-w-0 items-center gap-2.5 px-2 py-1.5 text-sm text-fg-muted">{body}</div>;
                 })}
                 {!sources.length ? <p className="px-2 py-2 text-xs text-fg-muted">{copy.unavailable}</p> : null}
                 {sources.length > 0 && sourcesUnavailable ? <p className="px-2 py-1 text-xs text-fg-muted">{copy.partialUnavailable}</p> : null}
@@ -216,12 +252,12 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
                 </div>
                 {!environment ? props.environmentAction : null}
                 {environment ? <>
-                  <div className="flex min-w-0 items-center gap-3 px-2 py-1.5 text-sm text-fg">
+                  <div className="flex min-w-0 items-center gap-2.5 px-2 py-1 text-sm text-fg">
                     <EnvironmentIcon className="size-4 shrink-0 text-fg-muted" strokeWidth={1.75} aria-hidden />
                     <span className="min-w-0 flex-1 truncate">{environment.kind === 'managed_worktree' ? copy.worktree : copy.local}</span>
-                    {environment.branch || environment.headSha ? <span className="inline-flex min-w-0 max-w-40 items-center gap-1 text-xs text-fg-muted"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{environment.branch || (environment.detached ? `${copy.detached} · ${environment.headSha?.slice(0, 8)}` : environment.headSha?.slice(0, 8))}</span></span> : null}
+                    {environment.branch || environment.headSha ? <span className="inline-flex min-w-0 max-w-44 items-center gap-1 text-xs text-fg-muted"><GitBranch className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{environment.branch || (environment.detached ? `${copy.detached} · ${environment.headSha?.slice(0, 8)}` : environment.headSha?.slice(0, 8))}</span></span> : null}
                   </div>
-                  <div className="flex min-w-0 items-center gap-2 pl-9 pr-1">
+                  <div className="flex min-w-0 items-center gap-2 pl-8 pr-1">
                     <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={environment.rootPath}>{displayEnvironmentPath}</span>
                     <button type="button" className={actionClass} aria-label={environmentPathCopied ? copy.copied : copy.copyEnvironmentPath} title={environmentPathCopied ? copy.copied : copy.copyEnvironmentPath} onClick={copyEnvironmentPath}>
                       {environmentPathCopied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}

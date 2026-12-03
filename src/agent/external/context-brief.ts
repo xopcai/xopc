@@ -1,6 +1,7 @@
 import type { ExternalContextAccess } from '../../agent-config/schema.js';
 import { loadConfig } from '../../config/loader.js';
 import type { Config } from '../../config/schema.js';
+import { ProjectContextRepository } from '../../projects/project-context-repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { listCollaborationRules } from '../../storage/sqlite/collaboration-rule-repository.js';
 import { resolveUserContextSessionAccess } from '../../user-context/access-policy.js';
@@ -105,6 +106,15 @@ export function buildExternalWarmContextBrief(params: {
           const items = project.nonGoals.slice(0, 3).map((s) => clip(s, 100)).filter(Boolean);
           if (items.length > 0) projectLines.push(`Non-goals: ${items.join('; ')}`);
         }
+        const pinnedContext = new ProjectContextRepository().list(project.id, 6).slice(0, 4);
+        if (pinnedContext.length > 0) {
+          projectLines.push('Key context & links:');
+          for (const item of pinnedContext) {
+            const detail = item.summary ? ` — ${clip(item.summary, 90)}` : '';
+            const ref = item.url || (item.target !== item.title ? item.target : '');
+            projectLines.push(`- ${clip(item.title, 80)}${ref ? ` (${clip(ref, 120)})` : ''}${detail}`);
+          }
+        }
         sections.push(`## Active Project\n${projectLines.join('\n')}`);
       }
     } catch (error) {
@@ -114,12 +124,16 @@ export function buildExternalWarmContextBrief(params: {
 
   if (params.builtInMcpMounted && (accessTier === 'read_only' || accessTier === 'read_write')) {
     const modeLabel = accessTier === 'read_write' ? 'read/write' : 'read-only';
+    const writeHint = accessTier === 'read_write'
+      ? ' Use xopc_projects_save_context to record high-value external links (GitHub PR/review, Slack threads, docs), key code entry files, or concise decisions for the user.'
+      : '';
     sections.push(
       `## xopc MCP Tools (${modeLabel})\n`
       + 'The built-in "xopc" MCP server is attached for on-demand lookup when needed: '
       + 'use xopc_user_context_profile and xopc_knowledge_search for user memory/decisions, '
       + 'xopc_sessions_list / xopc_sessions_search / xopc_sessions_read for past conversations, '
-      + 'and xopc_notes_* / xopc_tasks_* / xopc_projects_* for workspace notes and tasks.',
+      + 'and xopc_notes_* / xopc_tasks_* / xopc_projects_* for workspace notes and tasks.'
+      + writeHint,
     );
   }
 
