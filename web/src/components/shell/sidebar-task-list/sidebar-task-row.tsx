@@ -72,18 +72,18 @@ const SidebarTaskChildRow = memo(function SidebarTaskChildRow({
     <Link
       to={child.activeConversationId ? `/chat/task/${encodeURIComponent(child.taskId)}` : taskDetailHref(`${location.pathname}${location.search}`, child.taskId)}
       className={cn(
-        'ml-8 flex min-h-8 items-center gap-2 rounded-lg px-2 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg',
+        'ml-8 flex min-h-8 items-center gap-2 rounded-lg px-3 text-sm text-fg-muted hover:bg-surface-hover hover:text-fg',
         activeTaskId === child.taskId && 'bg-surface-active text-fg',
       )}
       onClick={() => onNavigate?.()}
     >
+      <span className="min-w-0 flex-1 truncate">{child.title}</span>
       {runPresence?.unread ? (
         <span
           className="size-1.5 shrink-0 rounded-full bg-accent"
           aria-label={runPresence.status === 'failed' ? sb.taskSessionAgentFailed : sb.taskSessionAgentCompleted}
         />
       ) : null}
-      <span className="min-w-0 flex-1 truncate">{child.title}</span>
       <span className="shrink-0 text-xs text-fg-subtle">{formatTaskRawStatus(child.runStatus ?? child.phase, language)}</span>
     </Link>
   );
@@ -215,21 +215,20 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
           {hasExpandableContent ? (
             <button
               type="button"
-              className="absolute left-0 flex size-6 items-center justify-center text-fg-subtle hover:text-fg"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-active/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
               aria-label={automationId
                 ? (tasksExpanded ? sb.automationRunsCollapse : sb.automationRunsExpand)
                 : (tasksExpanded ? sb.delegatedTasksCollapse : sb.delegatedTasksExpand)}
               aria-expanded={tasksExpanded}
               onClick={() => setTasksExpanded((value) => !value)}
             >
-              <ChevronDown className={cn('size-3.5 transition-transform', !tasksExpanded && '-rotate-90')} aria-hidden />
+              <ChevronDown className={cn('size-3.5 motion-safe:transition-transform', !tasksExpanded && '-rotate-90')} aria-hidden />
             </button>
-          ) : null}
+          ) : <span className="w-6 shrink-0" aria-hidden />}
           <Link
             to={`/chat/${encodeURIComponent(session.key)}`}
             className={cn(
-              'min-w-0 flex-1 self-stretch rounded-lg py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
-              'flex min-w-0 items-center gap-2',
+              'flex min-w-0 flex-1 items-center self-stretch rounded-lg py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
               hasRunPresence ? 'pr-7' : 'pr-2',
             )}
             title={rowTooltip}
@@ -242,39 +241,41 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
               onRequestRename(session);
             }}
           >
-            {showChannelIcon && externalRuntime ? (
-              <span
-                className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted"
-                title={iconTooltip}
-                data-session-runtime={externalRuntime}
-              >
-                <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
-                <ExternalRuntimeCornerBadge kind={externalRuntime} size={9} ringClassName="ring-surface-rail" />
-              </span>
-            ) : showChannelIcon ? (
-              <span className="flex size-4 shrink-0 items-center justify-center text-fg-muted" title={iconTooltip}>
-                <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
-              </span>
-            ) : externalRuntime ? (
-              <span
-                className="flex size-4 shrink-0 items-center justify-center"
-                title={iconTooltip}
-                data-session-runtime={externalRuntime}
-              >
-                {sessionAgent?.avatar && !parseExternalRuntimeAvatar(sessionAgent.avatar) ? (
-                  <AgentAvatarDisplay
-                    agentId={sessionAgentId}
-                    avatar={sessionAgent.avatar}
-                    runtimeBadge={externalRuntime}
-                    size={16}
-                    className="size-4 shrink-0"
-                  />
-                ) : (
-                  <ExternalRuntimeAvatar kind={externalRuntime} size={14} />
-                )}
-              </span>
-            ) : null}
-            <span className="sidebar-hover-fade min-w-0 flex-1 truncate">{title}</span>
+            <span className="sidebar-hover-fade flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="min-w-0 truncate">{title}</span>
+              {showChannelIcon && externalRuntime ? (
+                <span
+                  className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted"
+                  title={iconTooltip}
+                  data-session-runtime={externalRuntime}
+                >
+                  <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
+                  <ExternalRuntimeCornerBadge kind={externalRuntime} size={9} ringClassName="ring-surface-rail" />
+                </span>
+              ) : showChannelIcon ? (
+                <span className="flex size-4 shrink-0 items-center justify-center text-fg-muted" title={iconTooltip}>
+                  <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
+                </span>
+              ) : externalRuntime ? (
+                <span
+                  className="flex size-4 shrink-0 items-center justify-center"
+                  title={iconTooltip}
+                  data-session-runtime={externalRuntime}
+                >
+                  {sessionAgent?.avatar && !parseExternalRuntimeAvatar(sessionAgent.avatar) ? (
+                    <AgentAvatarDisplay
+                      agentId={sessionAgentId}
+                      avatar={sessionAgent.avatar}
+                      runtimeBadge={externalRuntime}
+                      size={16}
+                      className="size-4 shrink-0"
+                    />
+                  ) : (
+                    <ExternalRuntimeAvatar kind={externalRuntime} size={14} />
+                  )}
+                </span>
+              ) : null}
+            </span>
           </Link>
           {agentRunActive ? (
             <span
@@ -403,22 +404,26 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
             </Popover.Root>
           </div>
         </div>
-        {tasksExpanded && taskGroup?.items.map((child) => (
-          <SidebarTaskChildRow key={child.taskId} child={child} activeTaskId={activeTaskId} onNavigate={onNavigate} sb={sb} />
-        ))}
-        {tasksExpanded && automationId ? (
-          <AutomationRunList
-            automationId={automationId}
-            projectId={session.projectId}
-            language={language}
-            selectedRunId={selectedRunId}
-            runHref={(run) => {
-              const params = new URLSearchParams({ automation: automationId, view: 'execution', run: run.id });
-              if (session.projectId) params.set('projectId', session.projectId);
-              return `/automations?${params}`;
-            }}
-            onSelectRun={() => onNavigate?.()}
-          />
+        {tasksExpanded && hasExpandableContent ? (
+          <div className="relative before:pointer-events-none before:absolute before:inset-y-0 before:left-3 before:w-px before:bg-edge-subtle">
+            {taskGroup?.items.map((child) => (
+              <SidebarTaskChildRow key={child.taskId} child={child} activeTaskId={activeTaskId} onNavigate={onNavigate} sb={sb} />
+            ))}
+            {automationId ? (
+              <AutomationRunList
+                automationId={automationId}
+                projectId={session.projectId}
+                language={language}
+                selectedRunId={selectedRunId}
+                runHref={(run) => {
+                  const params = new URLSearchParams({ automation: automationId, view: 'execution', run: run.id });
+                  if (session.projectId) params.set('projectId', session.projectId);
+                  return `/automations?${params}`;
+                }}
+                onSelectRun={() => onNavigate?.()}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </SidebarSortableItem>

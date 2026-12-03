@@ -66,6 +66,10 @@ export class BrowserRuntime {
     return this.sessionsByTask.get(taskKey)?.id;
   }
 
+  getLastObservationForTask(taskKey: string): BrowserObservation | undefined {
+    return this.sessionsByTask.get(taskKey)?.observation;
+  }
+
   getLiveHandle(taskKey: string): ManagedBrowserLiveHandle | undefined {
     const session = this.sessionsByTask.get(taskKey);
     if (!session || session.closing) return undefined;
@@ -264,7 +268,15 @@ export class BrowserRuntime {
       const invalidPath = this.invalidUploadPath(input.paths);
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
     }
-    if (this.actionDenied(input, risk)) return failure('INVALID_INPUT', `Browser action is denied by policy (${risk}).`);
+    if (this.actionDenied(input, risk)) {
+      if (input.target?.kind === 'embedded_tab') {
+        return failure(
+          'POLICY_REQUIRES_USER',
+          `Browser action is denied by embedded tab safety policy (${risk}). Call request_user so the user can review and complete this step manually.`,
+        );
+      }
+      return failure('INVALID_INPUT', `Browser action is denied by policy (${risk}).`);
+    }
     if (input.action === 'click' && target?.href) {
       const blocked = this.validateUrl(target.href, session.taskKey);
       if (blocked) return failure('BLOCKED_URL', blocked);

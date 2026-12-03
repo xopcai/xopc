@@ -1,4 +1,5 @@
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
+import { toAgentEntry } from '../agent-catalog/types.js';
 import { resolveEffectiveAgentConfig, type EffectiveAgentConfig } from '../agent-config/index.js';
 import type { Config } from '../config/schema.js';
 import { allowsPersonalAgentTool, getAvailablePersonalAgentTools, personalAgentModelAvailability } from '../personal-agent/specialist-capabilities.js';
@@ -51,8 +52,7 @@ export function assessSpecialist(agentId: string, input: SpecialistTaskRequireme
     && agent.purpose !== 'task_dispatcher' && agent.id !== context.ownAgentId && !agent.id.startsWith('personal-');
   add('identity', identityValid ? 'verified' : 'blocked', identityValid ? 'agent_ready' : 'agent_unavailable');
   if (requirements.requestedAgentId && requirements.requestedAgentId !== agentId) add('requestedAgent', 'blocked', 'requested_agent_mismatch');
-  const entry = agent ? (({ revision: _revision, provisioningState: _state, provisioningError: _error,
-    createdAt: _created, updatedAt: _updated, deletedAt: _deleted, ...value }) => value)(agent) : undefined;
+  const entry = agent ? toAgentEntry(agent) : undefined;
   const config = entry ? resolveEffectiveAgentConfig({ defaults: repository.getSettings().defaults, agent: entry }).config : undefined;
   const model = config ? personalAgentModelAvailability(config) : { available: false, reason: 'Agent unavailable' };
   add('model', model.available ? 'configured' : 'blocked', model.available ? 'provider_configured_network_unverified' : 'model_unavailable', model.reason);

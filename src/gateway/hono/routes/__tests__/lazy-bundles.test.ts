@@ -100,6 +100,27 @@ describe('lazy route bundles', () => {
     }
   });
 
+  it('routes agent store endpoints without capturing standard agents CRUD or external runtime routes', () => {
+    for (const path of [
+      '/api/agents/store',
+      '/api/agents/store/install',
+      '/api/agents/store/pr-reviewer',
+      '/api/agents/pr-reviewer/upgrade',
+      '/api/agents/pr-reviewer/store',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('agent-store');
+    }
+    for (const path of [
+      '/api/agents',
+      '/api/agents/main',
+      '/api/agents/pr-reviewer/files',
+      '/api/agents/external-runtimes',
+      '/api/agents/store/pr-reviewer/extra',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('agents');
+    }
+  });
+
   it('loads custom spaces bundle, records, layout, and mobile-refine routes without overlapping space library or local-app development routes', () => {
     for (const path of [
       '/api/spaces/layout',
@@ -682,6 +703,12 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browserish/preview/session-1')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/tab-bindings/session-1')?.id).toBe('browser');
     expect(findAuthenticatedLazyRouteBundle('/api/browserish/tab-bindings/session-1')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/grants')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/grants/grant-1')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/grants/grant-1/lease')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/assistance/session-1/takeover')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser/embedded/assistance/session-1/resume')?.id).toBe('browser');
+    expect(findAuthenticatedLazyRouteBundle('/api/browserish/embedded/grants')).toBeUndefined();
   });
 
   it('routes MCP resources through the MCP bundle without capturing nearby paths', () => {

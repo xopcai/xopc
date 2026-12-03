@@ -135,6 +135,7 @@ export type SkillOriginId =
   | 'agents-workspace'
   | 'custom-global'
   | 'xopc-global'
+  | 'agent-bundled'
   | 'xopc-workspace';
 
 export interface SkillSourceDescriptor {

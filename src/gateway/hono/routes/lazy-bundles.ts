@@ -816,6 +816,26 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
+    id: 'agent-store',
+    samplePaths: [
+      '/api/agents/store',
+      '/api/agents/store/install',
+      '/api/agents/store/pr-reviewer',
+      '/api/agents/pr-reviewer/upgrade',
+      '/api/agents/pr-reviewer/store',
+    ],
+    match: routeTemplates(
+      '/api/agents/store',
+      '/api/agents/store/:name',
+      '/api/agents/:agentId/upgrade',
+      '/api/agents/:agentId/store',
+    ),
+    load: async () => {
+      const { registerAgentStoreRoutes } = await import('./agent-store.js');
+      return { register: registerAgentStoreRoutes };
+    },
+  },
+  {
     id: 'agents',
     samplePaths: ['/api/agents', '/api/agents/external-runtimes', '/api/voice/models'],
     match: prefixPaths('/api/agents', '/api/voice/models'),

@@ -5,6 +5,7 @@ import type { AutomationService } from '../../automations/index.js';
 import type { ManagedBrowserLiveHandle } from '../../browser/drivers/browser-driver.js';
 import type { ManagedBrowserLiveRuntime } from '../../browser/managed-live-runtime.js';
 import type { BrowserRuntime } from '../../browser/runtime/browser-runtime.js';
+import type { EmbeddedBrowserGrantRegistry } from '../../browser/embedded/grant-registry.js';
 import type { BrowserSetupService } from '../../browser/setup/service.js';
 import type { ChannelManager } from '../../channels/manager.js';
 import type { ChatPreviewService } from '../../chat-previews/index.js';
@@ -41,6 +42,7 @@ export interface GatewayAgentServiceFactoryDeps {
   browserPreviews: BrowserPreviewRuntime;
   managedBrowserLive: ManagedBrowserLiveRuntime;
   managedBrowserRuntimes: Map<string, BrowserRuntime>;
+  embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
   automationService: AutomationService;
   calendarService?: import('../../calendar/index.js').CalendarService;
   chatSchedules?: import('../../chat-schedules/index.js').ChatScheduleService;
@@ -88,6 +90,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     },
     extensionRegistry: deps.getExtensionLoader()?.getRegistry(),
     endpointTools: deps.endpointTools,
+    embeddedBrowserGrants: deps.embeddedBrowserGrants,
     getAutomationService: () => deps.automationService,
     getCalendarService: () => deps.calendarService,
     getChatScheduleService: () => deps.chatSchedules,

@@ -11,6 +11,7 @@ import {
 } from 'electron';
 
 import { getProviderAuthService } from '../../src/providers/provider-auth-service.js';
+import type { EmbeddedBrowserService } from '../browser/browser-host.js';
 import { DesktopEndpointHost } from '../computer/desktop-host.js';
 import {
   ensureGatewayConfigForElectron,
@@ -18,6 +19,7 @@ import {
 } from '../ensure-gateway-config.js';
 import { assertGatewayCompatibility } from '../gateway-compatibility.js';
 import {
+  getEmbeddedGatewayLaunchSecret,
   getGatewayConnection,
   getGatewayCredential,
   isCliBundlePresent,
@@ -101,6 +103,7 @@ export interface DesktopGatewayCoordinatorDeps {
   getPetWindow: () => BrowserWindow | null;
   assertMainRenderer: (event: IpcMainInvokeEvent) => void;
   loadMainWindowUrl: (win: BrowserWindow, href: string) => Promise<void>;
+  embeddedBrowser?: EmbeddedBrowserService;
 }
 
 export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorDeps) {
@@ -109,11 +112,27 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
   let desktopGatewayData: DesktopGatewaySettingsData | undefined;
   let activeGateway: DesktopGatewayTarget | undefined;
   let desktopEndpointHost: DesktopEndpointHost | undefined;
+  let cachedVerifiedGatewayId: string | undefined;
   let gatewayConnectionError: string | undefined;
   let gatewaySwitching = false;
   let gatewayRevision = 0;
   let gatewayExitedUnexpectedly = false;
   const desktopFileRoots: string[] = [];
+
+  function createEndpointHostInstance(): DesktopEndpointHost {
+    return new DesktopEndpointHost({
+      connection: () => activeGateway,
+      window: deps.getMainWindow,
+      embeddedBrowser: deps.embeddedBrowser,
+      launchSecret: () => (activeGateway?.scope === 'local' ? getEmbeddedGatewayLaunchSecret() : undefined),
+    });
+  }
+
+  function getVerifiedGatewayId(): string | undefined {
+    const live = desktopEndpointHost?.getVerifiedGatewayId();
+    if (live) cachedVerifiedGatewayId = live;
+    return cachedVerifiedGatewayId;
+  }
 
   async function initializeDesktopGateway(): Promise<void> {
     if (desktopTransport) return;
@@ -146,10 +165,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
 
   function ensureEndpointHost(): DesktopEndpointHost {
     if (!desktopEndpointHost) {
-      desktopEndpointHost = new DesktopEndpointHost({
-        connection: () => activeGateway,
-        window: deps.getMainWindow,
-      });
+      desktopEndpointHost = createEndpointHostInstance();
     }
     return desktopEndpointHost;
   }
@@ -198,6 +214,13 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
                   'Restart the application.',
               );
             }
+          },
+          onRecovered: () => {
+            deps.embeddedBrowser?.revokeAllGrants('gateway_recovered');
+            const previous = desktopEndpointHost;
+            desktopEndpointHost = createEndpointHostInstance();
+            void previous?.close().catch(() => {});
+            void desktopEndpointHost.start();
           },
         };
         reportProgress({ phase: 'checking-core' });
@@ -266,6 +289,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
       target = { origin: localGatewayOrigin(local), token: local.token, scope: 'local' };
     }
     // Stop every native invocation and old realtime connection before changing authority.
+    deps.embeddedBrowser?.revokeAllGrants('gateway_switched');
     await desktopEndpointHost?.close();
     if (data.mode === 'remote') {
       stopTunnelStatusPolling();
@@ -279,10 +303,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     desktopGatewayData = data;
     gatewayRevision += 1;
     await desktopSettings.write(data);
-    desktopEndpointHost = new DesktopEndpointHost({
-      connection: () => activeGateway,
-      window: deps.getMainWindow,
-    });
+    desktopEndpointHost = createEndpointHostInstance();
     void desktopEndpointHost.start();
     gatewayConnectionError = undefined;
   }
@@ -332,14 +353,12 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
           resolveCredentials: () => ensureGatewayConfigForElectron(paths),
         });
         setEmbeddedGatewayCredentials(port, token);
+        deps.embeddedBrowser?.revokeAllGrants('gateway_restarted');
         await desktopEndpointHost?.close();
         activeGateway = { origin: localGatewayOrigin({ port }), token, scope: 'local' };
         setSelectedDesktopGateway(activeGateway);
         desktopTransport?.select(activeGateway);
-        desktopEndpointHost = new DesktopEndpointHost({
-          connection: () => activeGateway,
-          window: deps.getMainWindow,
-        });
+        desktopEndpointHost = createEndpointHostInstance();
         void desktopEndpointHost.start();
         return { ok: true, token: desktopTransport?.credential ?? token, port };
       } catch (err) {
@@ -510,6 +529,7 @@ export function createDesktopGatewayCoordinator(deps: DesktopGatewayCoordinatorD
     resolveWindowLoad,
     getActiveGateway: () => activeGateway,
     getDesktopEndpointHost: () => desktopEndpointHost,
+    getVerifiedGatewayId,
     getDesktopFileRoots: () => desktopFileRoots,
     hasGatewayExitedUnexpectedly: () => gatewayExitedUnexpectedly,
     registerGatewayIpc,

@@ -68,6 +68,11 @@ export function resolveAgentProfileDir(agentId: string): string {
   return join(resolveAgentHomeDir(agentId), 'profile');
 }
 
+/** Agent-scoped bundled Playbooks/Skills installed with a store Agent: `<stateDir>/agents/<id>/skills/`. */
+export function resolveAgentBundledSkillsDir(agentId: string): string {
+  return join(resolveAgentHomeDir(agentId), 'skills');
+}
+
 /** Resolved path for a single profile Markdown basename (e.g. `SOUL.md`). */
 export function resolveAgentProfileMarkdownPath(agentId: string, filename: string): string {
   const base = basename(filename.trim().replace(/\\/g, '/'));
