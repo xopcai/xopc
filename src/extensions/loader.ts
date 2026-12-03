@@ -9,7 +9,7 @@
 
 import { existsSync, lstatSync, readFileSync } from 'fs';
 import { basename, isAbsolute, join, resolve, sep } from 'path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCAL_APP_RUNTIME_ENTRY, LOCAL_APP_RUNTIME_SOURCE } from '../local-apps/runtime-entry.js';
 import { resolveDefaultAgentId } from '../agent/agent-scope.js';
 import {
@@ -798,7 +798,10 @@ export class ExtensionLoader {
     const extDirName = basename(extensionPath);
     const distFallback = resolve(extensionPath, '..', '..', 'dist', 'extensions', extDirName, manifest.main);
     const tsFallback = join(extensionPath, manifest.main.replace(/\.(m|c)?js$/i, '.$1ts'));
-    return [...new Set([primary, distFallback, tsFallback])];
+    const isTsSource = /\.(m|c)?ts$/i.test(fileURLToPath(import.meta.url));
+    return isTsSource
+      ? [...new Set([primary, tsFallback, distFallback])]
+      : [...new Set([primary, distFallback, tsFallback])];
   }
 
   private async loadModule(

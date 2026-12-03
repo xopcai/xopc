@@ -44,8 +44,9 @@ export function createBrowserUseTool(
           };
         }
         runtime.pinSession(conversationId);
-        const url = liveHandle?.getUrl() ?? '';
-        const title = liveHandle ? await liveHandle.getTitle().catch(() => '') : '';
+        const lastObservation = runtime.getLastObservationForTask?.(conversationId);
+        const url = liveHandle?.getUrl() || lastObservation?.url || '';
+        const title = (liveHandle ? await liveHandle.getTitle().catch(() => '') : '') || lastObservation?.title || '';
         const wait = requireBrowserAssistance(conversationId, runId, toolCallId, {
           browserSessionId,
           reason,
@@ -108,7 +109,9 @@ function presentResult(result: BrowserControlResult) {
   const observation = result.error.observation;
   const recovery = result.error.code === 'SESSION_NOT_FOUND'
     ? 'Call observe without sessionId to get the current session. If it opens a blank page, navigate to the intended page before retrying. Use the new observation’s revision and refs.'
-    : '';
+    : result.error.code === 'POLICY_REQUIRES_USER'
+      ? 'Call browser_use with action="request_user" and a short reason so the user can review and complete this step in the live browser tab.'
+      : '';
   const text = [
     `[${result.error.code}] ${result.error.message}`,
     recovery,

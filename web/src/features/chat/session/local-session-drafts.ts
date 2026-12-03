@@ -7,7 +7,7 @@ export type LocalSessionDraft = {
   creation: SessionCreation;
   createdAt: string;
   submission?: Omit<Extract<SessionInputCommand, { kind: 'start' }>, 'origin'>;
-  materialization?: { commandId: string; purpose: 'voice' | 'session_resources' };
+  materialization?: { commandId: string; purpose: 'voice' | 'session_resources' | 'embedded_browser' };
 };
 export type PendingSessionCommand = Omit<Extract<SessionInputCommand, { kind: 'start' }>, 'origin'>
   | Omit<Extract<SessionInputCommand, { kind: 'append' }>, 'origin'>;

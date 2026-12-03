@@ -86,6 +86,14 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (path === '/api/agent' || path.startsWith('/api/agent/')) return 'agents.run';
   if (path === '/api/observability' || path.startsWith('/api/observability/')) return 'gateway.admin';
   if (path.startsWith('/api/usage')) return 'gateway.admin';
+  if (path === '/api/agents/store' || /^\/api\/agents\/store\/[^/]+$/.test(path)) {
+    if (method === 'GET') return 'agents.read';
+    if (method === 'POST' && path === '/api/agents/store/install') return 'workspace.write';
+    return 'gateway.admin';
+  }
+  if (/^\/api\/agents\/[^/]+\/(?:upgrade|store)$/.test(path)) {
+    return 'gateway.admin';
+  }
   if (path.startsWith('/api/agents') || path.startsWith('/api/models')) {
     return methodScope(method, 'agents.read', 'gateway.admin');
   }

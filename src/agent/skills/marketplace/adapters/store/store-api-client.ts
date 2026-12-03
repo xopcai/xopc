@@ -63,6 +63,11 @@ export interface SkillsStorePackageListItem {
   branding?: { iconUrl: string; iconSha256: string };
   /** Published Connector V1 manifest, present for Store connector listings. */
   connectorManifest?: unknown;
+  /** Published Agent metadata, present for Store agent listings. */
+  agentMeta?: StoreAgentPackageMeta;
+  /** Publisher trust metadata. */
+  publisher?: { verification: 'community' | 'verified'; sourceRepository: string | null };
+  origin?: 'community' | 'xopc_official' | 'catalog';
 }
 
 /** Unified marketplace package list item (works for all adapters). */
@@ -326,6 +331,189 @@ export async function downloadAppStoreZipBuffer(
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > MAX_APP_STORE_ZIP_BYTES) {
     throw new Error(`App archive exceeds maximum size (${MAX_APP_STORE_ZIP_BYTES} bytes)`);
+  }
+  if (expectedSha256 !== undefined) {
+    verifyStoreArtifactSha256(buf, expectedSha256);
+  }
+  return buf;
+}
+
+export const MAX_AGENT_STORE_ZIP_BYTES = 2 * 1024 * 1024;
+
+export interface StoreAgentPlaybookSummary {
+  name: string;
+  title: string;
+  summary: string;
+}
+
+export interface StoreAgentRoutineSummary {
+  id: string;
+  name: string;
+  scheduleSummary: string;
+  defaultEnabled: false;
+}
+
+export interface StoreAgentDependencyRef {
+  name: string;
+  displayName?: string;
+  required: boolean;
+  reason?: string;
+}
+
+export interface StoreAgentDependencies {
+  skills?: StoreAgentDependencyRef[];
+  plugins?: StoreAgentDependencyRef[];
+  apps?: StoreAgentDependencyRef[];
+}
+
+export interface StoreAgentPackageMeta {
+  role?: string;
+  emoji?: string;
+  language?: string;
+  oneJob?: string;
+  antiJobs?: string[];
+  playbooks?: StoreAgentPlaybookSummary[];
+  routines?: StoreAgentRoutineSummary[];
+  dependencies?: StoreAgentDependencies;
+  specialties?: string[];
+  starterPrompts?: string[];
+  onboardingPrompt?: string;
+  riskTier: 'prompt-only' | 'tools' | 'automations';
+}
+
+export interface StoreAgentPackageDetail extends MarketplacePackageDetail {
+  type: 'agent';
+  origin?: 'community' | 'xopc_official' | 'catalog';
+  category?: string | null;
+  categories?: string[];
+  tags?: string[];
+  agentMeta?: StoreAgentPackageMeta;
+}
+
+/** Public agent (`type=agent`) catalog exposed by xopc-store. */
+export async function listAgentPackages(
+  storeBaseUrl: string,
+  params: SkillsStoreListParams,
+  options?: { signal?: AbortSignal },
+): Promise<SkillsStoreListResponse> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const sp = new URLSearchParams();
+  sp.set('type', 'agent');
+  if (params.q?.trim()) sp.set('q', params.q.trim());
+  if (params.page != null) sp.set('page', String(params.page));
+  if (params.pageSize != null) sp.set('pageSize', String(params.pageSize));
+  if (params.sort) sp.set('sort', params.sort);
+  if (params.category?.trim()) sp.set('category', params.category.trim());
+  return fetchJson<SkillsStoreListResponse>(`${base}/api/v1/packages?${sp.toString()}`, {
+    signal: options?.signal ?? AbortSignal.timeout(15_000),
+  });
+}
+
+export async function listAgentCategories(
+  storeBaseUrl: string,
+  locale?: string,
+  options?: { signal?: AbortSignal },
+): Promise<MarketplaceCategoryOption[]> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const sp = new URLSearchParams({ type: 'agent' });
+  if (locale?.trim()) sp.set('locale', locale.trim());
+  const response = await fetchJson<{ items: MarketplaceCategoryOption[] }>(
+    `${base}/api/v1/packages/categories?${sp.toString()}`,
+    { signal: options?.signal ?? AbortSignal.timeout(15_000) },
+  );
+  return response.items;
+}
+
+export async function fetchStoreAgentPackageDetail(
+  storeBaseUrl: string,
+  packageName: string,
+  signal?: AbortSignal,
+): Promise<StoreAgentPackageDetail> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const enc = encodeURIComponent(packageName.trim());
+  const pkg = await fetchJson<StoreAgentPackageDetail>(`${base}/api/v1/packages/${enc}`, {
+    signal: signal ?? AbortSignal.timeout(15_000),
+  });
+  if (pkg.type !== 'agent') {
+    throw new Error(`Package "${packageName}" has type "${pkg.type}" (expected agent).`);
+  }
+  return pkg;
+}
+
+export async function resolveAgentZipDownloadUrl(
+  storeBaseUrl: string,
+  packageName: string,
+  version?: string,
+): Promise<{
+  downloadUrl: string;
+  version: string;
+  sha256?: string;
+  verified: boolean;
+  pkg: StoreAgentPackageDetail;
+}> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  const pkg = await fetchStoreAgentPackageDetail(base, packageName);
+  const verified =
+    pkg.origin === 'xopc_official' ||
+    pkg.publisher?.verification === 'verified' ||
+    pkg.author?.username === 'xopcai';
+  if (version?.trim() && version.trim() !== pkg.latestVersion.version) {
+    const enc = encodeURIComponent(packageName.trim());
+    const v = encodeURIComponent(version.trim());
+    const detail = await fetchJson<{
+      downloadUrl: string;
+      version: string;
+      sha256?: string | null;
+    }>(`${base}/api/v1/packages/${enc}/versions/${v}`, {
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!detail.downloadUrl) {
+      throw new Error('Store agent version has no download URL');
+    }
+    assertDownloadUrlAllowed(detail.downloadUrl, base);
+    return {
+      downloadUrl: detail.downloadUrl,
+      version: detail.version,
+      ...(detail.sha256 ? { sha256: detail.sha256 } : {}),
+      verified,
+      pkg,
+    };
+  }
+  const lv = pkg.latestVersion;
+  if (!lv?.downloadUrl) {
+    throw new Error('Store agent package has no published version');
+  }
+  assertDownloadUrlAllowed(lv.downloadUrl, base);
+  return {
+    downloadUrl: lv.downloadUrl,
+    version: lv.version,
+    ...(lv.sha256 ? { sha256: lv.sha256 } : {}),
+    verified,
+    pkg,
+  };
+}
+
+export async function downloadAgentStoreZipBuffer(
+  storeBaseUrl: string,
+  downloadUrl: string,
+  expectedSha256?: string,
+): Promise<Buffer> {
+  const base = normalizeBaseUrl(storeBaseUrl);
+  assertDownloadUrlAllowed(downloadUrl, base);
+  const res = await fetch(downloadUrl, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) {
+    throw new Error(`Failed to download agent archive (${res.status})`);
+  }
+  const len = res.headers.get('content-length');
+  if (len) {
+    const n = Number(len);
+    if (Number.isFinite(n) && n > MAX_AGENT_STORE_ZIP_BYTES) {
+      throw new Error(`Agent archive exceeds maximum size (${MAX_AGENT_STORE_ZIP_BYTES} bytes)`);
+    }
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_AGENT_STORE_ZIP_BYTES) {
+    throw new Error(`Agent archive exceeds maximum size (${MAX_AGENT_STORE_ZIP_BYTES} bytes)`);
   }
   if (expectedSha256 !== undefined) {
     verifyStoreArtifactSha256(buf, expectedSha256);

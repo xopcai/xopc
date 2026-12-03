@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./remote": "./src/remote.ts"
+    "./remote": "./src/remote.ts",
+    "./embedded": "./src/embedded.ts",
+    "./observe-script": "./src/observe-script.ts"
   }
 }

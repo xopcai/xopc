@@ -181,6 +181,16 @@ describe('gateway scopes', () => {
     expect(hasGatewayScope(['gateway.admin'], 'sessions.write')).toBe(true);
   });
 
+  it('scopes agent store endpoints while isolating browser extensions from installing agents', () => {
+    expect(requiredGatewayScope('GET', '/api/agents/store')).toBe('agents.read');
+    expect(requiredGatewayScope('GET', '/api/agents/store/pr-reviewer')).toBe('agents.read');
+    expect(requiredGatewayScope('POST', '/api/agents/store/install')).toBe('workspace.write');
+    expect(requiredGatewayScope('POST', '/api/agents/pr-reviewer/upgrade')).toBe('gateway.admin');
+    expect(requiredGatewayScope('DELETE', '/api/agents/pr-reviewer/store')).toBe('gateway.admin');
+    expect(hasGatewayScope(DEFAULT_MOBILE_SCOPES, 'workspace.write')).toBe(true);
+    expect(hasGatewayScope(DEFAULT_BROWSER_EXTENSION_SCOPES, 'workspace.write')).toBe(false);
+  });
+
   it('limits browser extensions to chat, device, and automation capabilities', () => {
     expect(DEFAULT_BROWSER_EXTENSION_SCOPES).toEqual([
       'gateway.status',

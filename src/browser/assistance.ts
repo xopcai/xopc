@@ -12,6 +12,11 @@ export interface BrowserAssistanceCheckpoint {
   reason: string;
   url: string;
   title: string;
+  embeddedTab?: {
+    tabId: string;
+    origin: string;
+    grantId?: string;
+  };
 }
 
 export interface BrowserAssistance {
@@ -27,6 +32,7 @@ export interface BrowserAssistance {
   queuedInputId?: string;
   taskRunId?: string;
   objectiveInputId?: string;
+  embeddedBrowserGrantId?: string;
 }
 
 export class BrowserAssistanceError extends Error {
@@ -142,7 +148,19 @@ export function cancelBrowserAssistance(conversationId: string): void {
   });
 }
 
-export function queueBrowserAssistance(conversationId: string, waitId: string): BrowserAssistance {
+export function suspendEmbeddedBrowserAssistance(
+  conversationId: string,
+  runId: string,
+  checkpoint: BrowserAssistanceCheckpoint,
+): BrowserAssistance {
+  return requireBrowserAssistance(conversationId, runId, `embedded-takeover:${runId}`, checkpoint);
+}
+
+export function queueBrowserAssistance(
+  conversationId: string,
+  waitId: string,
+  options?: { embeddedBrowserGrantId?: string },
+): BrowserAssistance {
   return runSqliteWriteTransaction(() => {
     const wait = browserAssistance(conversationId);
     if (!wait || wait.id !== waitId || wait.status === 'cancelled') {
@@ -151,6 +169,10 @@ export function queueBrowserAssistance(conversationId: string, waitId: string): 
     if (wait.status !== 'open') return wait;
     const original = (wait.objectiveInputId ? getSessionInputById(conversationId, wait.objectiveInputId) : undefined)
       ?? findSessionInputByRunId(conversationId, wait.originRunId);
+    const isEmbedded = Boolean(options?.embeddedBrowserGrantId || wait.checkpoint.embeddedTab);
+    const observeHint = isEmbedded
+      ? '请先调用 browser_use 的 observe（无需传 sessionId）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。'
+      : `请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`;
     const input = insertSessionInput({
       id: randomUUID(),
       conversationId,
@@ -159,7 +181,7 @@ export function queueBrowserAssistance(conversationId: string, waitId: string): 
       requestedDelivery: 'next',
       effectiveDelivery: 'next',
       status: 'queued',
-      content: `用户已完成浏览器上的人工操作并交还控制权，请继续原任务。原请求时间：${new Date(original?.createdAtMs ?? wait.createdAt).toISOString()}；原目标：${original?.content ?? wait.checkpoint.reason}。请先调用 browser_use 的 observe（sessionId: "${wait.checkpoint.browserSessionId}"）读取当前最新页面状态，不要重复用户已经完成的登录或表单操作，然后继续完成原任务。`,
+      content: `用户已完成浏览器上的人工操作并交还控制权，请继续原任务。原请求时间：${new Date(original?.createdAtMs ?? wait.createdAt).toISOString()}；原目标：${original?.content ?? wait.checkpoint.reason}。${observeHint}`,
       origin: { type: 'system', source: 'internal' },
       thinking: original?.thinking,
       taskRunId: original?.taskRunId,
@@ -169,7 +191,13 @@ export function queueBrowserAssistance(conversationId: string, waitId: string): 
     if (input.origin.type !== 'system' || input.origin.source !== 'internal' || input.status !== 'queued') {
       throw new BrowserAssistanceError('BROWSER_ASSISTANCE_CHANGED', 'The continuation request changed. Refresh before continuing.', 409);
     }
-    const next: BrowserAssistance = { ...wait, status: 'queued', queuedInputId: input.id, version: wait.version + 1 };
+    const next: BrowserAssistance = {
+      ...wait,
+      status: 'queued',
+      queuedInputId: input.id,
+      ...(options?.embeddedBrowserGrantId ? { embeddedBrowserGrantId: options.embeddedBrowserGrantId } : {}),
+      version: wait.version + 1,
+    };
     waits.set(conversationId, next);
     return next;
   });

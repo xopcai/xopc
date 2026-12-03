@@ -57,6 +57,10 @@ export type GatewayAgentRow = {
   effective: EffectiveAgentConfig;
   sources: Record<string, 'system' | 'global' | 'agent'>;
   isDefault: boolean;
+  sourceKind?: 'authored' | 'starter' | 'store';
+  storePackageName?: string;
+  storeVersion?: string;
+  customized?: boolean;
 };
 
 export type GatewayAgentsListResponse = {
@@ -97,6 +101,7 @@ export async function listGatewayAgents(
     const resolvedAvatar =
       identity?.avatar?.trim()
       || (entry.execution ? externalRuntimeDefaultAvatar(entry.execution.kind) : undefined);
+    const storedRow = new AgentCatalogRepository().get(entry.id);
     agents.push({
       id,
       name: identity?.name ?? id,
@@ -105,11 +110,17 @@ export async function listGatewayAgents(
       ...(resolvedAvatar ? { avatar: resolvedAvatar } : {}),
       workspace: profile.resolvedWorkspacePath,
       profileDir: resolveAgentProfileDir(id),
-      revision: new AgentCatalogRepository().get(entry.id)?.revision,
+      revision: storedRow?.revision,
       override: structuredClone(entry),
       effective: structuredClone(profile.config),
       sources: { ...profile.sources },
       isDefault: id === defaultId,
+      ...(storedRow ? {
+        sourceKind: storedRow.sourceKind,
+        ...(storedRow.storePackageName ? { storePackageName: storedRow.storePackageName } : {}),
+        ...(storedRow.storeVersion ? { storeVersion: storedRow.storeVersion } : {}),
+        customized: storedRow.customized,
+      } : {}),
     });
   }
   agents.sort((a, b) => a.id.localeCompare(b.id));
@@ -358,6 +369,9 @@ export async function updateGatewayAgent(
   try {
     const service = new AgentCatalogService();
     await service.update(agentId, patch, body.expectedRevision);
+    if (Object.keys(patch).length > 0) {
+      new AgentCatalogRepository().markCustomized(agentId);
+    }
     if (body.setDefault === true) service.setDefault(agentId);
     return { ok: true, data: undefined };
   } catch (error) {
@@ -490,6 +504,7 @@ export async function writeAgentProfileFile(
     return { ok: false, error: 'path escapes profile markdown root', status: 400 };
   }
   await writeFile(abs, content, 'utf-8');
+  new AgentCatalogRepository().markCustomized(id);
   return { ok: true, data: { agentId: id, path: abs } };
 }
 

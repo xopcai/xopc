@@ -21,6 +21,7 @@ import { CalendarService } from '../calendar/index.js';
 import { bootstrapApplicationStateSync } from '../bootstrap/application-state.js';
 import { ManagedBrowserLiveRuntime } from '../browser/managed-live-runtime.js';
 import type { BrowserRuntime } from '../browser/runtime/browser-runtime.js';
+import { EmbeddedBrowserGrantRegistry } from '../browser/embedded/grant-registry.js';
 import type { BrowserSetupService } from '../browser/setup/service.js';
 import { ChannelManager } from '../channels/manager.js';
 import { setPairingBroadcastSink } from '../channels/pairing/pairing-events.js';
@@ -212,6 +213,7 @@ export class GatewayService {
     try { return isBrowserSessionActive(principalId.slice('browser:'.length), this.auth); } catch { return false; }
   };
   private readonly managedBrowserRuntimes = new Map<string, BrowserRuntime>();
+  readonly embeddedBrowserGrants = new EmbeddedBrowserGrantRegistry();
   readonly browserPreviews = new BrowserPreviewRuntime((conversationId) => this.agentRunner?.getActiveRunId(conversationId));
   readonly managedBrowserLive = new ManagedBrowserLiveRuntime({
     isRunActive: (conversationId) => Boolean(this.agentRunner?.getActiveRunId(conversationId)),
@@ -440,7 +442,11 @@ export class GatewayService {
             : '连接已保存，但后续读取未完成。请在原微信私聊查看状态或重试；尚未验证业务结果。',
         ),
       onSessionInputSettled: (settled) => {
+        this.embeddedBrowserGrants.releaseForRun(settled.agentRunId, 'run_settled');
         this.chatSchedules.onAgentRunSettled(settled);
+      },
+      bindEmbeddedBrowserGrant: (params) => {
+        this.embeddedBrowserGrants.bindToRun(params);
       },
       continueConnection: (wait, idempotencyKey) => this.connectionRecovery.continueObjective(wait, idempotencyKey),
       cancelConnection: (wait) => this.connectionRecovery.cancelObjective(wait),
@@ -705,6 +711,7 @@ export class GatewayService {
       browserPreviews: this.browserPreviews,
       managedBrowserLive: this.managedBrowserLive,
       managedBrowserRuntimes: this.managedBrowserRuntimes,
+      embeddedBrowserGrants: this.embeddedBrowserGrants,
       automationService: this.automationService,
       calendarService: this.calendarService,
       chatSchedules: this.chatSchedules,
@@ -821,6 +828,9 @@ export class GatewayService {
   }
   resumeBrowserAssistance(conversationId: string, waitId: string): void {
     this.agentRunner.inputs.resumeBrowser(conversationId, waitId);
+  }
+  resumeEmbeddedBrowserAssistance(conversationId: string, waitId: string, grantId: string): void {
+    this.agentRunner.inputs.resumeBrowser(conversationId, waitId, { embeddedBrowserGrantId: grantId });
   }
   withSessionInputSubmission<T>(conversationId: string, operation: () => Promise<T>): Promise<T> {
     return this.agentRunner.inputs.withSubmission(conversationId, operation);
