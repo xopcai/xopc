@@ -1,4 +1,5 @@
 import type { Hono } from 'hono';
+import { isAutomationConfigurationSession, resolveSessionIdentity } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import type { AuthenticatedRouteDeps } from '../deps.js';
@@ -26,6 +27,8 @@ import { loadTranscriptRowsForSession } from '../../../../storage/sqlite/transcr
 import { classifyConversationUnreadDomain } from '../../../../storage/sqlite/conversation-unread-repository.js';
 import { SessionEnvironmentService } from '../../../../execution-environments/session-environment-service.js';
 import { deleteBrowserTabBinding } from '../../../../storage/sqlite/browser-tab-binding-repository.js';
+import { isXopcDatabaseOpen } from '../../../../storage/sqlite/index.js';
+import { TaskConversationRepository } from '../../../../tasks/task-conversation-repository.js';
 import { ensureGatewayReadyForSessions, sessionsRouteLog } from './shared.js';
 
 export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
@@ -114,13 +117,41 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       patch.customData = body.customData as Record<string, unknown>;
     }
     let requestedProjectId: string | null | undefined;
+    let projectChanged = false;
     if ('projectId' in body) {
       requestedProjectId = typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : null;
-      if (requestedProjectId && !service.projects.get(requestedProjectId)) {
+      const targetProject = requestedProjectId ? service.projects.get(requestedProjectId) : null;
+      if (requestedProjectId && !targetProject) {
         return c.json({ ok: false, error: 'Project not found' }, 404);
       }
-      const currentProjectId = (await service.sessions.getSession(key))?.projectId ?? null;
-      if (requestedProjectId !== currentProjectId) {
+      if (targetProject && targetProject.status !== undefined && targetProject.status !== 'active') {
+        return c.json({ ok: false, error: 'Cannot move a session into an archived project' }, 409);
+      }
+      const existingSession = await service.sessions.getSession(key);
+      const currentProjectId = existingSession?.projectId ?? null;
+      if (existingSession && requestedProjectId !== currentProjectId) {
+        projectChanged = true;
+        if (isXopcDatabaseOpen() && isPersonalConversation(key)) {
+          return c.json({ ok: false, error: 'Personal assistant conversations cannot change projects' }, 409);
+        }
+        if (isAutomationConfigurationSession(existingSession)) {
+          return c.json({ ok: false, error: 'Automation configuration sessions cannot change projects' }, 409);
+        }
+        const identity = resolveSessionIdentity(existingSession);
+        if (identity.source === 'system' || identity.source === 'automation' || identity.purpose !== 'chat') {
+          return c.json({ ok: false, error: 'This session type cannot change projects' }, 409);
+        }
+        if (isXopcDatabaseOpen() && new TaskConversationRepository().resolveActiveExecutionSession(key)) {
+          return c.json({ ok: false, error: 'Task execution sessions cannot change projects' }, 409);
+        }
+        if (
+          activeExternalTurnReplacements.has(key)
+          || hasActiveExternalTurn(key)
+          || service.getActiveWebchatRunId?.(key)
+          || service.voiceRealtime?.hasConversation(key)
+        ) {
+          return c.json({ ok: false, error: 'Wait for the active run to finish before changing its project' }, 409);
+        }
         const external = getExternalConversationAgent(key);
         if (external) {
           const driver = getExternalAgentDriver(external.execution.kind);
@@ -146,11 +177,17 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       try {
         if (requestedProjectId) {
           service.projects.attachSession(key, requestedProjectId);
+          service.projects.flushCommittedEffects?.(requestedProjectId);
         } else {
           service.projects.detachSession(key);
         }
       } catch (error) {
         return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, 404);
+      }
+      if (projectChanged) {
+        evictEmbeddedSessionRunner(key, 'project_changed');
+        service.agentService?.evictSessionAgent?.(key);
+        service.emit?.('session.updated', { key, projectId: requestedProjectId });
       }
     }
 

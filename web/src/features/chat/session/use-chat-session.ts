@@ -124,9 +124,19 @@ export function useChatSession(options?: { fixedConversationId?: string; taskId?
       const key = (event as CustomEvent<{ conversationId: string }>).detail.conversationId;
       void sessionMgrRef.current.loadSessionAgentConfig(key).then((cfg) => patchSessionAgentConfigView(key, cfg)).catch(() => undefined);
     };
+    const refreshOnProjectChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string; projectId?: string | null }>).detail;
+      const sessionKey = detail?.key;
+      if (!sessionKey || !('projectId' in detail) || sessionKey !== visibleConversationId) return;
+      void sessionMgrRef.current.loadSessionAgentConfig(sessionKey).then((cfg) => patchSessionAgentConfigView(sessionKey, cfg)).catch(() => undefined);
+    };
     window.addEventListener('session-model-config-stale', refresh);
-    return () => window.removeEventListener('session-model-config-stale', refresh);
-  }, []);
+    window.addEventListener('session-updated', refreshOnProjectChange);
+    return () => {
+      window.removeEventListener('session-model-config-stale', refresh);
+      window.removeEventListener('session-updated', refreshOnProjectChange);
+    };
+  }, [visibleConversationId]);
 
   useEffect(() => {
     messagesLenRef.current = sessionSlice?.messages.length ?? 0;
