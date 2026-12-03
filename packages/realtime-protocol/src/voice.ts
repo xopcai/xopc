@@ -14,15 +14,11 @@ const idSchema = z.uuid();
 const timestampSchema = z.number().int().nonnegative();
 
 export const voicePurposeSchema = z.enum(['dictation', 'conversation']);
-export const voiceModeSchema = z.enum(['natural', 'assistant']);
 export const HIGGS_REALTIME_REF = 'boson/higgs-realtime';
 export const HIGGS_REALTIME_VOICES = ['default', 'chloe', 'oliver'] as const;
 export const higgsVoiceSchema = z.enum(HIGGS_REALTIME_VOICES);
 export type HiggsVoice = z.infer<typeof higgsVoiceSchema>;
 export const voiceCallPreferencesSchema = z.strictObject({
-  openingGreetingEnabled: z.boolean(),
-  enginePreference: z.enum(['auto', 'natural', 'assistant']).optional(),
-  defaultMode: voiceModeSchema.optional(),
   naturalModel: z.string().trim().min(1).max(300).optional(),
   higgsVoice: higgsVoiceSchema.optional(),
 });
@@ -52,7 +48,6 @@ export const voiceProviderRouteSchema = z.strictObject({
 
 export const voiceRouteSchema = z.discriminatedUnion('engine', [
   z.strictObject({ engine: z.literal('dictation'), stt: voiceProviderRouteSchema }),
-  z.strictObject({ engine: z.literal('agent'), stt: voiceProviderRouteSchema, tts: voiceProviderRouteSchema }),
   z.strictObject({ engine: z.literal('omni'), omni: voiceProviderRouteSchema }),
 ]);
 
@@ -63,14 +58,10 @@ const availabilitySchema = z.strictObject({
 
 export const realtimeVoiceStatusSchema = z.object({
   enabled: z.boolean(),
-  openingGreeting: z.boolean().optional(),
-  defaultMode: voiceModeSchema,
   omni: voiceProviderRouteSchema.nullable(),
   stt: voiceProviderRouteSchema.nullable(),
-  tts: voiceProviderRouteSchema.extend({ voice: z.string().optional() }).nullable(),
   capabilities: z.strictObject({
     dictation: availabilitySchema,
-    assistant: availabilitySchema,
     natural: availabilitySchema,
     languages: z.array(voiceLanguageSchema),
     bargeIn: z.boolean(),
@@ -81,35 +72,25 @@ export type RealtimeVoiceStatus = z.infer<typeof realtimeVoiceStatusSchema>;
 
 export const createVoiceSessionRequestSchema = z.strictObject({
   purpose: voicePurposeSchema,
-  mode: voiceModeSchema.optional(),
   naturalBackend: z.literal('higgs').optional(),
   testHiggsVoice: higgsVoiceSchema.optional(),
   conversationId: z.string().min(1).max(512).optional(),
   language: voiceLanguageSchema.optional(),
-  openingGreeting: z.strictObject({
-    logicalCallId: idSchema,
-    initiation: z.enum(['user', 'recovery']),
-    supportsOutputReady: z.literal(true),
-  }).optional(),
   supportedProtocolVersions: z.tuple([z.literal(VOICE_REALTIME_PROTOCOL_VERSION)]),
   mediaPreferences: z.tuple([z.literal('websocket-pcm')]),
 }).superRefine((value, context) => {
   if (value.purpose === 'conversation' && !value.conversationId && !value.testHiggsVoice) {
     context.addIssue({ code: 'custom', path: ['conversationId'], message: 'conversationId is required for conversation' });
   }
-  if (value.purpose !== 'conversation' && value.mode !== undefined) {
-    context.addIssue({ code: 'custom', path: ['mode'], message: 'mode is only supported for conversation' });
+  if (value.naturalBackend && value.purpose !== 'conversation') {
+    context.addIssue({ code: 'custom', path: ['naturalBackend'], message: 'naturalBackend requires conversation purpose' });
   }
-  if (value.naturalBackend && value.mode !== 'natural') {
-    context.addIssue({ code: 'custom', path: ['naturalBackend'], message: 'naturalBackend requires natural mode' });
-  }
-  if (value.testHiggsVoice && (value.purpose !== 'conversation' || value.mode !== 'natural' || value.conversationId || value.naturalBackend || value.openingGreeting)) {
+  if (value.testHiggsVoice && (value.purpose !== 'conversation' || value.conversationId || value.naturalBackend)) {
     context.addIssue({ code: 'custom', path: ['testHiggsVoice'], message: 'A Higgs test call requires a standalone natural voice session' });
   }
 });
 
 export const createVoiceSessionResponseSchema = z.strictObject({
-  openingGreeting: z.strictObject({ accepted: z.boolean(), greetingResponseId: z.string().max(160).optional() }).optional(),
   timingMetrics: z.array(z.enum(VOICE_TIMING_METRICS)).optional(),
   sessionId: idSchema,
   ticket: z.string().min(32).max(512),
@@ -118,7 +99,6 @@ export const createVoiceSessionResponseSchema = z.strictObject({
   protocolVersion: z.literal(VOICE_REALTIME_PROTOCOL_VERSION),
   connectionEpoch: z.number().int().positive(),
   purpose: voicePurposeSchema,
-  mode: voiceModeSchema.optional(),
   inputMode: voiceInputModeSchema,
   bargeIn: z.boolean(),
   inputFormat: voicePcmFormatSchema,
@@ -152,7 +132,6 @@ export const voiceClientMessageSchema = z.discriminatedUnion('type', [
     metric: z.enum(VOICE_TIMING_METRICS),
     durationMs: z.number().finite().min(0).max(600_000),
   })),
-  clientEnvelope('session.output_ready', z.strictObject({ connectionEpoch: z.number().int().positive() })),
   clientEnvelope('input.mute', z.strictObject({ muted: z.boolean() })),
   clientEnvelope('input.commit', z.strictObject({})),
   clientEnvelope('response.stop_playback', z.strictObject({ responseId: z.string().min(1).max(160) })),
@@ -190,7 +169,6 @@ const serverEnvelope = <TType extends string, TPayload extends z.ZodType>(
 export const voiceServerEventSchema = z.discriminatedUnion('type', [
   serverEnvelope('session.ready', z.strictObject({
     purpose: voicePurposeSchema,
-    mode: voiceModeSchema.optional(),
     connectionEpoch: z.number().int().positive(),
     inputMode: voiceInputModeSchema,
     inputFormat: voicePcmFormatSchema,
@@ -260,7 +238,6 @@ export const voiceServerEventSchema = z.discriminatedUnion('type', [
 ]);
 
 export type VoicePurpose = z.infer<typeof voicePurposeSchema>;
-export type VoiceMode = z.infer<typeof voiceModeSchema>;
 export type VoiceInputMode = z.infer<typeof voiceInputModeSchema>;
 export type VoiceLanguage = z.infer<typeof voiceLanguageSchema>;
 export type VoicePcmFormat = z.infer<typeof voicePcmFormatSchema>;

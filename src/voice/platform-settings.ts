@@ -15,7 +15,6 @@ export function voiceSettingsCatalog(config: Config): VoiceSettingsCatalog {
   add('transcription', { ...audio?.providers?.['xopc-cloud'], provider: audio?.provider } as Parameters<typeof add>[1]);
   add('speech', { ...tts?.providers?.['xopc-cloud'], provider: tts?.provider } as Parameters<typeof add>[1]);
   add('transcription.stream', config.voice?.realtime?.stt);
-  add('speech.stream', config.voice?.realtime?.tts);
   add('conversation', config.voice?.realtime?.omni);
   const revision = createHash('sha256').update(JSON.stringify([config.voice, audio, tts])).digest('hex');
   return { revision, catalogVersion: source?.etag ?? null, selections,
@@ -35,7 +34,7 @@ export function naturalVoiceModelOptions(config: Config): Array<{ id: string; na
 
 export function selectPlatformVoice(config: Config, selection: VoiceSelection): Config {
   const model = requirePlatformVoiceModel(selection.model, selection.mode);
-  const output = selection.mode === 'speech' || selection.mode === 'speech.stream' || selection.mode === 'conversation';
+  const output = selection.mode === 'speech' || selection.mode === 'conversation';
   const voices = model.voice.voices.filter(item => voiceSupportsMode(item, selection.mode));
   const voice = selection.voice ?? voices.find(item => item.id === model.voice.defaultVoice)?.id ?? voices[0]?.id;
   if (output && (!voice || !voices.some(item => item.id === voice))) throw new Error('Choose an available model voice');
@@ -55,7 +54,6 @@ export function selectPlatformVoice(config: Config, selection: VoiceSelection): 
     next.voice = voiceCfg;
     voiceCfg.realtime.enabled = true;
     if (selection.mode === 'transcription.stream') voiceCfg.realtime.stt = selected;
-    if (selection.mode === 'speech.stream') voiceCfg.realtime.tts = selected;
     if (selection.mode === 'conversation') voiceCfg.realtime.omni = { ...selected, voice: voice!, instructions: voiceCfg.realtime.omni?.instructions ?? 'Keep replies conversational and concise.' };
   }
   return ConfigSchema.parse(next);

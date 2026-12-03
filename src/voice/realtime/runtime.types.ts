@@ -1,9 +1,7 @@
-import type { CreateVoiceSessionRequest, VoiceMode, VoiceProviderRoute } from '@xopcai/realtime-protocol/voice';
+import type { CreateVoiceSessionRequest, VoiceProviderRoute } from '@xopcai/realtime-protocol/voice';
 
 import type { Config } from '../../config/schema.js';
 import type { MediaUnderstandingProvider } from '../../media-understanding/types.js';
-import type { ResolvedSpeechProvider } from '../tts/factory.js';
-import type { TTSConfig } from '../tts/types.js';
 import type { VoiceConversationContext } from './conversation-context.js';
 import type { OmniTranscript } from './omniEngine.js';
 import type { OmniRoute } from './omniRoute.js';
@@ -22,11 +20,9 @@ export interface ResolvedStreamingStt {
 }
 
 export interface VoiceTicketClaim {
-  openingGreeting?: { responseId: string; text: string };
   sessionId: string;
   connectionEpoch: number;
   principalId: string;
-  mode?: VoiceMode;
   request: CreateVoiceSessionRequest;
   inputMode: 'server_vad';
   idleTimeoutMs: number;
@@ -35,16 +31,9 @@ export interface VoiceTicketClaim {
   stt?: ResolvedStreamingStt;
   omni?: OmniRoute;
   conversationSessionId?: string;
-  tts?: ResolvedStreamingTts;
   config: Config;
   createdAt: number;
   expiresAt: number;
-}
-
-export interface ResolvedStreamingTts {
-  provider: ResolvedSpeechProvider;
-  config: TTSConfig;
-  route: VoiceProviderRoute;
 }
 
 export interface VoiceRealtimeRuntimeOptions {
@@ -59,11 +48,4 @@ export interface VoiceRealtimeRuntimeOptions {
   sessionExists: (conversationId: string) => Promise<boolean>;
   sessionBusy: (conversationId: string) => boolean;
   agentBroker: VoiceAgentBroker;
-  recordInterruption: (entry: {
-    conversationId: string;
-    responseId: string;
-    reason: 'barge_in' | 'client_cancelled';
-    generatedCharacters: number;
-    interruptedDuring: 'thinking' | 'speaking';
-  }) => Promise<void>;
 }

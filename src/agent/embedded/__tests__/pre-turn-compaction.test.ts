@@ -166,27 +166,6 @@ describe('pre-turn auto-compaction', () => {
     runEmbeddedTurnForSession = mod.runEmbeddedTurnForSession;
   });
 
-  it.each(['smalltalk', 'task', 'published'] as const)('keeps fallback voice %s on the correct Chat boundary', async kind => {
-    const conversationId = crypto.randomUUID();
-    resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: ':memory:' }); seedTestAgentCatalog();
-    ensureSessionRecord(conversationId, '/tmp', { agentId: 'main' });
-    const store = { ...createMockSessionStore({ needsCompaction: false }), appendTranscriptCustomMessageEntry: vi.fn(async () => {}) };
-    mockRunXopcEmbeddedTurn.mockImplementationOnce(async input => {
-      if (kind !== 'smalltalk') input.onEvent({ type: 'tool_execution_end', toolName: 'lookup', toolCallId: 'lookup', result: { content: [] }, isError: false });
-      if (kind === 'published') await input.tools.find((tool: { name: string }) => tool.name === 'chat_publish')
-        .execute('publication', { text: 'Verified result.' });
-      return { ok: true, lastAssistantText: kind === 'smalltalk' ? 'Hello there.' : 'Verified result.' };
-    });
-    try {
-      await runEmbeddedTurnForSession({ conversationId, runId: 'voice-fallback', presentation: 'voice',
-        userMessage: { role: 'user', content: 'Hello', timestamp: Date.now() }, sessionStore: store as any,
-        agentManager: createMockAgentManager() as any, modelManager: createMockModelManager() as any });
-      expect(store.appendTranscriptCustomMessageEntry).toHaveBeenCalledTimes(kind === 'smalltalk' ? 0 : 1);
-      if (kind !== 'smalltalk') expect(store.appendTranscriptCustomMessageEntry).toHaveBeenCalledWith(conversationId,
-        expect.objectContaining({ customType: 'voice_chat_message', content: 'Verified result.', display: true }));
-    } finally { closeXopcDatabase(); resetXopcDatabaseSingletonForTest(); }
-  });
-
   it('passes the live workspace trust policy to embedded execution', async () => {
     const manager = { ...createMockAgentManager(),
       isProjectWorkspaceTrusted: vi.fn(function (this: unknown, path: string) {
@@ -317,57 +296,24 @@ describe('pre-turn auto-compaction', () => {
     expect(mockRunXopcEmbeddedTurn).toHaveBeenCalled();
   });
 
-  it('applies voice presentation to this turn without mutating the Agent prompt', async () => {
-    const agentManager = createMockAgentManager();
-    const input = {
-      conversationId: 'agent:main:test-session',
-      userMessage: { role: 'user', content: 'test' } as AgentMessage,
-      sessionStore: createMockSessionStore({ needsCompaction: false }) as any,
-      agentManager: agentManager as any,
-      modelManager: createMockModelManager() as any,
-    };
-    await runEmbeddedTurnForSession({ ...input, presentation: 'voice' });
-    expect(mockRunXopcEmbeddedTurn.mock.calls.at(-1)?.[0].systemPrompt).toContain('live voice conversation');
-    await runEmbeddedTurnForSession(input);
-    expect(mockRunXopcEmbeddedTurn.mock.calls.at(-1)?.[0].systemPrompt).not.toContain('live voice conversation');
-  });
-
-  it('uses the configured voice model and thinking budget only for voice turns', async () => {
+  it('keeps the normal Agent prompt, model, and thinking level for voice-origin delegated turns', async () => {
     const agentManager = createMockAgentManager();
     const modelManager = createMockModelManager();
-    const input = {
-      conversationId: 'voice-model-test',
+    await runEmbeddedTurnForSession({
+      conversationId: 'agent:main:test-session',
+      presentation: 'voice',
       userMessage: { role: 'user', content: 'Hello' } as AgentMessage,
       sessionStore: createMockSessionStore({ needsCompaction: false }) as any,
       agentManager: agentManager as any,
       modelManager: modelManager as any,
-      getConfig: () => ({ ...configWithCompaction(false), voice: { realtime: {
-        assistant: { model: 'fast/voice-model', thinkingLevel: 'off' },
-      } } }) as any,
-    };
-    await runEmbeddedTurnForSession({ ...input, presentation: 'voice' });
-    expect(mockRunXopcEmbeddedTurn.mock.calls.at(-1)?.[0]).toMatchObject({
-      model: { provider: 'fast', id: 'voice-model' }, thinkingLevel: 'off',
+      getConfig: () => configWithCompaction(false) as any,
     });
-    expect(modelManager.getModelForSession()).toBe('test-model');
-    expect(agentManager.getOrCreateAgent().state.thinkingLevel).toBe('medium');
-    await runEmbeddedTurnForSession(input);
-    expect(mockRunXopcEmbeddedTurn.mock.calls.at(-1)?.[0]).toMatchObject({
-      model: { id: 'test-model' }, thinkingLevel: 'medium',
+    const call = mockRunXopcEmbeddedTurn.mock.calls.at(-1)?.[0];
+    expect(call).toMatchObject({
+      model: { id: 'test-model' },
+      thinkingLevel: 'medium',
     });
-  });
-
-  it('does not block a bounded voice request on compacting the entire stored history', async () => {
-    const sessionStore = createMockSessionStore({ needsCompaction: true });
-    await runEmbeddedTurnForSession({
-      conversationId: 'long-voice-history', presentation: 'voice',
-      userMessage: { role: 'user', content: 'Hello', timestamp: 123 } as AgentMessage,
-      sessionStore: sessionStore as any, agentManager: createMockAgentManager() as any,
-      modelManager: createMockModelManager() as any, getConfig: () => configWithCompaction(true) as any,
-    });
-    expect(sessionStore.compact).not.toHaveBeenCalled();
-    expect(mockRunXopcEmbeddedTurn.mock.calls.at(-1)?.[0].voiceHistoryTokens).toBe(4000);
-    expect(JSON.stringify(await sessionStore.load())).toContain('x'.repeat(1000));
+    expect(call?.systemPrompt).not.toContain('live voice conversation');
   });
 
   it('does NOT trigger compaction when below threshold', async () => {

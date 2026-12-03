@@ -1,8 +1,5 @@
 import { createHash } from 'node:crypto';
 
-import type { AgentTool } from '@earendil-works/pi-agent-core';
-import { Type } from '@sinclair/typebox';
-
 import type { SessionStore } from '../../session/store.js';
 import { VOICE_CHAT_MESSAGE_TYPE } from '../../session/voice-transcript.js';
 import { emitSessionTranscriptUpdate } from '../../session/transcript-events.js';
@@ -28,28 +25,4 @@ export async function publishVoiceChatMessage(store: Pick<SessionStore, 'appendT
       ...(publication.callId ? { callId: publication.callId } : {}), ...(publication.turnId ? { turnId: publication.turnId } : {}) },
   });
   emitSessionTranscriptUpdate({ conversationId, messageId: entryId });
-}
-
-const schema = Type.Object({ text: Type.String({ minLength: 1, maxLength: 16_000 }) }, { additionalProperties: false });
-
-export function createVoiceChatPublicationTool(input: {
-  store: Pick<SessionStore, 'appendTranscriptCustomMessageEntry'>;
-  conversationId: string;
-  transcriptId: string;
-  runId: string;
-  onPublished?: () => void;
-}): AgentTool<typeof schema, { published: boolean }> {
-  return {
-    name: 'chat_publish', label: 'Share useful content in Chat',
-    description: 'Place useful, settled content in the main Chat as an assistant message. Use sparingly; ordinary conversation stays in voice. Do not publish progress or unverified success.',
-    parameters: schema,
-    async execute(_id, params, signal) {
-      signal?.throwIfAborted();
-      await publishVoiceChatMessage(input.store, input.conversationId, input.transcriptId, {
-        text: (params as { text: string }).text, publicationId: `voice-content:${input.runId}`, source: 'conversation', turnId: input.runId,
-      });
-      input.onPublished?.();
-      return { content: [{ type: 'text', text: 'Shared in Chat. Do not repeat the publication.' }], details: { published: true } };
-    },
-  };
 }

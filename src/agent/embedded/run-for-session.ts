@@ -3,9 +3,7 @@ import { assertProviderUsage, isProviderUsageScopeError } from '../../providers/
 import crypto from 'node:crypto';
 import { connectionObjectiveContext } from '../context/connection-objective-context.js';
 import { traceRun, startObservation, traceOperation, setTraceIdentity } from '../../observability/runtime.js';
-import { voicePresentationPrompt } from '../prompt/voice-presentation.js';
-import { projectVoiceHistory } from '../prompt/voice-history.js';
-import { createVoiceChatPublicationTool, publishVoiceChatMessage, voiceChatPublicationInstructions } from '../../voice/realtime/chat-publication.js';
+import { publishVoiceChatMessage } from '../../voice/realtime/chat-publication.js';
 import { isNaturalVoiceDelegation } from '../../session/voice-transcript.js';
 import { isXopcDatabaseOpen, getSessionMetadata } from '../../storage/sqlite/index.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
@@ -93,8 +91,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
   let turnCompleted = false;
   const runId = params.runId ?? crypto.randomUUID();
   const voiceTranscriptId = params.presentation === 'voice' && isXopcDatabaseOpen() ? getSessionMetadata(conversationId)?.transcriptId : undefined;
-  let voiceToolExecuted = false;
-  let voiceContentPublished = false;
   const taskContinuation = getTaskContinuation(conversationId, runId);
   const config = params.getConfig?.();
   if (config) setTraceIdentity({ agentId: resolveEffectiveAgentProfileForSession(conversationId).agentId });
@@ -117,8 +113,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       deadlineAtMs: supervisor.deadlineAtMs,
     }, result.ok ? 'Agent run completed' : `Agent run ended: ${result.errorMessage ?? 'unknown failure'}`);
     turnCompleted = result.ok && result.stopReason !== 'connection_required' && result.stopReason !== 'clarification_required' && result.stopReason !== 'secret_request_required' && result.stopReason !== 'browser_assistance_required';
-    if (voiceTranscriptId && (isNaturalVoiceDelegation(findSessionInputByRunId(conversationId, runId))
-      || (voiceToolExecuted && !voiceContentPublished))) {
+    if (voiceTranscriptId && isNaturalVoiceDelegation(findSessionInputByRunId(conversationId, runId))) {
       const text = result.ok ? result.lastAssistantText
         : result.terminationReason === 'user_cancelled' || result.terminationReason === 'parent_cancelled'
           ? (config?.voice?.language === 'en' ? 'The task was cancelled. Actions already completed remain in effect.' : '刚才的任务已取消，已完成的操作不会撤销。')
@@ -192,13 +187,10 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       applyModelForSession: (target: typeof agent, sessionKey: string) => Promise<void> | void;
       getResolvedModelForSession: (sessionKey: string) => RunXopcEmbeddedTurnParams['model'];
     }>;
-    const voiceOptions = params.presentation === 'voice' ? config?.voice?.realtime?.assistant : undefined;
-    const voiceModelRef = voiceOptions?.model;
-    const voiceHistoryTokens = params.presentation === 'voice' ? voiceOptions?.historyTokens ?? 4000 : undefined;
     const effective = config ? resolveEffectiveAgentProfileForSession(conversationId).config : undefined;
     const dispatchedTask = config && isXopcDatabaseOpen() && Boolean(findSessionInputByRunId(conversationId, runId)?.taskRunId);
     const { configured: configuredModelRef, selected: selectedRef, refs, useSessionModel } =
-      resolveTurnModelRefs(modelManager, conversationId, effective, voiceModelRef, dispatchedTask);
+      resolveTurnModelRefs(modelManager, conversationId, effective, dispatchedTask);
     const resolvedCandidates: Array<{
       ref: string;
       model: RunXopcEmbeddedTurnParams['model'];
@@ -240,16 +232,9 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     const executionToolPolicy = source ? { ...baseToolPolicy, codemode: false, externalMaterialization: false,
       revision: `${baseToolPolicy.revision}:${source.id}` } : baseToolPolicy;
     const tools = source ? [] : filterExecutionTools(executionToolPolicy, agent.state.tools);
-    if (voiceTranscriptId && !isNaturalVoiceDelegation(findSessionInputByRunId(conversationId, runId))) {
-      tools.push(createVoiceChatPublicationTool({ store: sessionStore, conversationId, transcriptId: voiceTranscriptId, runId,
-        onPublished: () => { voiceContentPublished = true; } }));
-    }
     const turnPolicy = agentManager.createAgentTurnPolicy(conversationId);
-    const thinkingLevel = voiceOptions?.thinkingLevel ?? (params.thinkingOverride as ThinkingLevel | undefined) ?? agent.state.thinkingLevel;
-    const spokenPrompt = params.presentation === 'voice' && personal
-      ? agentManager.buildVoiceSystemPrompt?.(conversationId, modelRef, thinkingLevel) : undefined;
-    const baseSystemPrompt = [spokenPrompt ?? agent.state.systemPrompt ?? '', params.presentation === 'voice' ? `${voicePresentationPrompt}\n\n${voiceChatPublicationInstructions}` : '']
-      .filter(Boolean).join('\n\n');
+    const thinkingLevel = (params.thinkingOverride as ThinkingLevel | undefined) ?? agent.state.thinkingLevel;
+    const baseSystemPrompt = agent.state.systemPrompt ?? '';
     const systemPrompt = appendDynamicPromptSection(baseSystemPrompt,
       [params.dynamicSystemContext, connectionObjectiveContext(conversationId), source
         ? `The host pinned this automation to MCP server ${source.serverId} and tools ${JSON.stringify(source.tools.map(tool => tool.name))}. Use these exact tools for the requested read. No other external source, configuration change or local file/shell fallback is permitted. An answer without a successful pinned tool call will fail verification.` : ''].filter(Boolean).join('\n\n'));
@@ -310,7 +295,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
 
     try {
       await maybeAutoCompactBeforeTurn({
-        voiceHistoryTokens,
         conversationId,
         sessionStore,
         agentManager,
@@ -404,7 +388,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
             tools,
             systemPrompt,
             thinkingLevel,
-            voiceHistoryTokens,
             codemode: config && executionToolPolicy.codemode
               ? resolveEffectiveAgentProfileForSession(conversationId).config.runtime.codemode : undefined,
             mcp,
@@ -417,7 +400,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
             turnPolicy,
             abortSignal: supervisor.signal,
             onEvent: event => {
-              if (event.type === 'tool_execution_end' && event.toolName !== 'chat_publish') voiceToolExecuted = true;
               if (event.type === 'error') {
                 log.warn({ conversationId, runId, modelRef: candidateModelRef, errorMessage: event.content }, 'Model attempt failed');
                 return;
@@ -530,7 +512,6 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
 // ---------------------------------------------------------------------------
 
 async function maybeAutoCompactBeforeTurn(opts: {
-  voiceHistoryTokens?: number;
   conversationId: string;
   sessionStore: SessionStore;
   agentManager: AgentInstanceGateway;
@@ -559,15 +540,6 @@ async function maybeAutoCompactBeforeTurn(opts: {
     onEvent,
   } = opts;
   const policy = resolveCompactionPolicy(config);
-
-  if (opts.voiceHistoryTokens) {
-    const messages = await sessionStore.load(conversationId);
-    const projected = projectVoiceHistory([...messages, userMessage], opts.voiceHistoryTokens, userMessage.timestamp);
-    const assessed = assessContext({ messages: projected.messages, contextWindow: model.contextWindow ?? 128_000,
-      systemPrompt, tools, imageCount, reserveTokens: policy.reserveTokens,
-      minToolResultKeepChars: policy.minToolResultKeepChars }, policy.maxActiveTranscriptBytes);
-    if (assessed.fits) return;
-  }
 
   if (policy.enabled && policy.personalIdle.enabled && isPersonalConversation(conversationId)) {
     const messages = await sessionStore.load(conversationId);
