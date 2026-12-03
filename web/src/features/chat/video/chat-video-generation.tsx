@@ -7,7 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationCard, MediaGenerationDetails, MediaGenerationPreview } from '@/features/chat/media-generation-card';
-import { findMediaGenerationReplyIndexes } from '@/features/chat/media-generation-replies';
+import { findMediaGenerationReplyIndexes, resolveMediaGenerationReplyIndex } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { GeneratedVideo } from '@/features/media-playback/generated-video';
@@ -132,13 +132,17 @@ export function useChatVideoGeneration(conversationId: string | null, language: 
     const entries: ChatTimelineEntry[] = active.map(job => ({
       id: `video-generation:${job.id}`,
       timestamp: job.draftCreatedAt ?? job.createdAt,
-      afterMessageIndex: replyIndexes?.get(job.id),
+      afterMessageIndex: replyIndexes
+        ? resolveMediaGenerationReplyIndex(messages, 'video_draft', replyIndexes, job.id, job.draftCreatedAt ?? job.createdAt)
+        : undefined,
       content: renderJob(job),
     }));
     if (draft) entries.push({
       id: `video-generation:${draft.id}`,
       timestamp: draft.createdAt,
-      afterMessageIndex: replyIndexes?.get(draft.id),
+      afterMessageIndex: replyIndexes
+        ? resolveMediaGenerationReplyIndex(messages, 'video_draft', replyIndexes, draft.id, draft.createdAt)
+        : undefined,
       content: <VideoDraftCard draft={draft} conversationId={conversationId} language={language}
         configured={configured} modelChanged={draft.modelRef !== data.modelRef}
         readOnly={readOnly} disabled={chatBusy || Boolean(submitting)} submitting={submitting === draftKey}

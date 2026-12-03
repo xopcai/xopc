@@ -1,6 +1,6 @@
 import { parseProductDeliveryEnvelope, parseProductDeliveryText, type ProductDeliveryEnvelope } from '@xopcai/gateway-contract';
 import { stripLeadingAssistantReasoning } from './assistant-reasoning-text.js';
-import type { ClientHistoryMessage } from './client-history.js';
+import { extractGeneratedMediaId, type ClientHistoryMessage } from './client-history.js';
 
 export function conciseProgress(text: string): string {
   const plain = text.replace(/\s+/g, ' ').trim();
@@ -16,20 +16,6 @@ export function productDeliveries(result: unknown): ProductDeliveryEnvelope[] {
   const delivery = parseProductDeliveryEnvelope(details?.delivery) ?? parseProductDeliveryEnvelope(details)
     ?? parseProductDeliveryText(text);
   return delivery ? [delivery] : [];
-}
-
-function generatedMediaId(call: NonNullable<ClientHistoryMessage['toolCalls']>[number]): string | undefined {
-  if (call.isError || (call.name !== 'music_generation' && call.name !== 'image_generation' && call.name !== 'video_draft')) return;
-  const pattern = call.name === 'video_draft'
-    ? /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
-    : /^[a-f0-9]{64}$/;
-  const receiptId = (call.details as { id?: unknown } | undefined)?.id;
-  if (typeof receiptId === 'string' && pattern.test(receiptId)) return receiptId;
-  if (!call.result) return;
-  try {
-    const id: unknown = JSON.parse(call.result)?.id;
-    return typeof id === 'string' && pattern.test(id) ? id : undefined;
-  } catch { return undefined; }
 }
 
 function personalReplyText(message: ClientHistoryMessage): string {
@@ -62,7 +48,7 @@ export function compactHistory(messages: ClientHistoryMessage[], personal = fals
   });
   messages.forEach((message, index) => {
     for (const call of message.toolCalls ?? []) {
-      const id = generatedMediaId(call);
+      const id = extractGeneratedMediaId(call);
       if (!id || seenMedia.has(id)) continue;
       seenMedia.add(id);
       const target = (message.turnId ? replyIndex.get(message.turnId) : undefined) ?? index;

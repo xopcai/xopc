@@ -312,6 +312,7 @@ export type MessagingCallbacks = {
     completedAt: number,
     activity: ToolActivity | undefined,
     metadata?: AgentStreamToolExecutionMetadata,
+    generatedMediaId?: string,
   ) => void;
   /**
    * Mid-execution structured update for a tool whose `partialResult` carried
@@ -1039,6 +1040,7 @@ export class MessageSender {
           protocolTimestamp(parsed.timestamp),
           payload.activity as ToolActivity | undefined,
           toolExecutionMetadata(payload),
+          typeof payload.generatedMediaId === 'string' && payload.generatedMediaId ? payload.generatedMediaId : undefined,
         );
         break;
       case 'review_start':
