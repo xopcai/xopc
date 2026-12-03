@@ -5,8 +5,9 @@ import { resolve } from 'node:path';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StdioTransport, StreamableHttpTransport, type AuthProvider, type JsonRpcMessage, type McpTransport, type McpTransportSendOptions } from '@earendil-works/pi-mcp';
 import type { McpTransportFactory } from '@earendil-works/pi-coding-agent';
-import { Agent, fetch as safeFetch } from 'undici';
+import { Agent, fetch as safeFetch, ProxyAgent } from 'undici';
 
+import { resolveGatewayHttpProxySettings, resolveProxyUrlForTarget } from '../../infra/http-proxy-env.js';
 import { mcpStdioSupervisor } from '../../process/mcp-stdio-supervisor.js';
 import { isPrivateMcpIp, isPrivateMcpTarget, isPublicMcpIp, isPublicMcpTarget, mcpHostname } from './network-policy.js';
 
@@ -62,6 +63,19 @@ export function createXopcMcpTransport(diagnostics: McpTransportDiagnostics = {}
     } } });
     const dispatcher = makeDispatcher(privateNetwork ? 'private' : publicOnly ? 'public' : 'legacy');
     const externalDispatcher = privateNetwork ? makeDispatcher('public') : undefined;
+    const proxySettings = resolveGatewayHttpProxySettings();
+    const proxyDispatchers = new Map<string, ProxyAgent>();
+    const proxyDispatcherFor = (target: URL, sameOrigin: boolean): ProxyAgent | undefined => {
+      if (privateNetwork && sameOrigin) return undefined;
+      const proxyUrl = resolveProxyUrlForTarget(target, proxySettings);
+      if (!proxyUrl) return undefined;
+      let existing = proxyDispatchers.get(proxyUrl);
+      if (!existing) {
+        existing = new ProxyAgent(proxyUrl);
+        proxyDispatchers.set(proxyUrl, existing);
+      }
+      return existing;
+    };
     const fetcher = async (input: string | URL, init?: RequestInit): Promise<Response> => {
       const method = init?.method ?? 'GET';
       let stage = method === 'GET' ? 'stream' : 'request';
@@ -73,8 +87,9 @@ export function createXopcMcpTransport(diagnostics: McpTransportDiagnostics = {}
         : !sameOrigin || publicOnly ? isPublicMcpTarget(target) && (!privateNetwork || target.protocol === 'https:')
         : true;
       if (!approved) throw new Error('MCP network policy refused this destination');
+      const selectedDispatcher = proxyDispatcherFor(target, sameOrigin) ?? (sameOrigin ? dispatcher : externalDispatcher ?? dispatcher);
       const response = await safeFetch(input, { ...init, redirect: 'error',
-        dispatcher: sameOrigin ? dispatcher : externalDispatcher ?? dispatcher } as Parameters<typeof safeFetch>[1]) as unknown as Response;
+        dispatcher: selectedDispatcher } as Parameters<typeof safeFetch>[1]) as unknown as Response;
       const media = (response.headers.get('content-type') ?? '').split(';')[0].toLowerCase();
       diagnostics.observe?.({ method, stage, status: response.status, contentType: ['application/json', 'text/event-stream', 'text/html'].includes(media) ? media : 'unknown', retryAt: retryAfter(response.headers.get('retry-after')), challenge: response.headers.get('www-authenticate') ?? undefined });
       return response;
@@ -83,7 +98,7 @@ export function createXopcMcpTransport(diagnostics: McpTransportDiagnostics = {}
     if (config.xopcLegacySse) transport = legacySse(url, headers, authProvider, fetcher);
     else transport = new StreamableHttpTransport({ url, headers, authProvider, fetch: fetcher, openGetStream: !diagnostics.probe, reconnect: diagnostics.probe ? { maxRetries: 0 } : undefined });
     const close = transport.close.bind(transport);
-    transport.close = async () => { try { await close(); } finally { await Promise.all([dispatcher.close(), externalDispatcher?.close()]); } };
+    transport.close = async () => { try { await close(); } finally { await Promise.all([dispatcher.close(), externalDispatcher?.close(), ...[...proxyDispatchers.values()].map(agent => agent.close())]); } };
     return guard(transport);
   };
 }

@@ -7,8 +7,9 @@ import { readLocalSessionDraft } from '@/features/chat/session/local-session-dra
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { closeOAuthAuthorizationWindow, openOAuthAuthorizationUrl, reserveOAuthAuthorizationWindow } from '@/features/settings/oauth-authorization-window';
+import { dispatchFirstConnectionCompleted } from './first-connect-event';
 
-export type ConnectionActionName = 'install_complete' | 'connect' | 'check' | 'skip' | 'cancel' | 'select_account' | 'confirm_scope' | 'replace_source';
+export type ConnectionActionName = 'install_complete' | 'connect' | 'reopen' | 'check' | 'skip' | 'cancel' | 'select_account' | 'confirm_scope' | 'replace_source';
 export function useConnectionWait(conversationId: string) {
   const path = `/api/sessions/${encodeURIComponent(conversationId)}/connection-wait`;
   const localDraft = useChatSessionStore((s) => s.sessions[conversationId]?.localDraft);
@@ -23,6 +24,8 @@ export function useConnectionWait(conversationId: string) {
   const cancelling = useRef(false);
   const pending = useRef(0);
   const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const firstTimeNeedsRef = useRef<Map<string, { connectorId: string; label: string }>>(new Map());
+  const dismissedByUserRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [cancellationError, setCancellationError] = useState<string>();
@@ -36,8 +39,9 @@ export function useConnectionWait(conversationId: string) {
     setBusy(true);
     setError(undefined);
     if (action === 'cancel') setCancellationError(undefined);
+    if (action === 'cancel' || action === 'skip') dismissedByUserRef.current = true;
     const need = wait.needs.find(item => item.key === needKey);
-    const popup = action === 'connect' && need?.target.type !== 'plugin' ? reserveOAuthAuthorizationWindow() : null;
+    const popup = (action === 'connect' || action === 'reopen') && need?.target.type !== 'plugin' ? reserveOAuthAuthorizationWindow() : null;
     const signature = JSON.stringify([wait.id, wait.objectiveRevision, action, needKey, accountId, candidateRef, instanceId]);
     if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
     const idempotencyKey = attempt.current.key;
@@ -87,6 +91,29 @@ export function useConnectionWait(conversationId: string) {
       setBusy(pending.current > 0);
     }
   }, [path, mutate]);
+  useEffect(() => {
+    const wait = data?.wait;
+    if (!wait) {
+      if (!dismissedByUserRef.current && firstTimeNeedsRef.current.size > 0) {
+        const first = [...firstTimeNeedsRef.current.values()][0];
+        firstTimeNeedsRef.current.clear();
+        if (first) dispatchFirstConnectionCompleted({ conversationId, connectorId: first.connectorId, label: first.label });
+      }
+      dismissedByUserRef.current = false;
+      return;
+    }
+    dismissedByUserRef.current = false;
+    for (const need of wait.needs) {
+      if (need.target.type !== 'connector') continue;
+      if ((need.phase === 'connect' || need.phase === 'authorizing') && need.accounts.length === 0) {
+        firstTimeNeedsRef.current.set(need.key, { connectorId: need.target.connectorId, label: need.label });
+      } else if (need.phase === 'ready' && firstTimeNeedsRef.current.has(need.key)) {
+        const matched = firstTimeNeedsRef.current.get(need.key)!;
+        firstTimeNeedsRef.current.delete(need.key);
+        dispatchFirstConnectionCompleted({ conversationId, connectorId: matched.connectorId, label: matched.label });
+      }
+    }
+  }, [conversationId, data?.wait]);
   useEffect(() => {
     const refresh = (event: Event) => {
       const detail = (event as CustomEvent<{ conversationId?: string; revision?: number }>).detail;

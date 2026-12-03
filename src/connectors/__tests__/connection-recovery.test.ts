@@ -1134,4 +1134,16 @@ describe('durable connection recovery', () => {
     expect(view.needs[0].reason).toContain('permissions');
   });
 
+  it('reopens an active authorization attempt without starting a duplicate OAuth session or persisting URLs in SQLite', async () => {
+    requireWait();
+    const started = await recovery.act(conversationId, action('connect', { needKey: need.key }));
+    expect(started.authorizationUrl).toBe('https://example.test/oauth');
+    expect(started.snapshot.wait?.needs[0].phase).toBe('authorizing');
+    expect(JSON.stringify(getActiveConnectionWait(conversationId))).not.toContain('https:');
+
+    const reopened = await recovery.act(conversationId, action('reopen', { needKey: need.key }));
+    expect(reopened.authorizationUrl).toBe('https://example.test/oauth');
+    expect(authorize).toHaveBeenCalledTimes(1);
+  });
+
 });

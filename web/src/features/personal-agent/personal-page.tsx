@@ -146,6 +146,7 @@ export function PersonalPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [avatarUploadFailed, setAvatarUploadFailed] = useState(false);
+  const [initialAutoSendSeed, setInitialAutoSendSeed] = useState<{ id: number; text: string } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null!);
   const headerActionsRef = useRef<HTMLDivElement>(null!);
@@ -336,7 +337,7 @@ export function PersonalPage() {
         <button type="button" onClick={() => { setAvatarUploadFailed(false); openSettings(); }} className="shrink-0 text-accent hover:underline">{zh ? '打开设置' : 'Open settings'}</button>
       </div>}
       <div className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1"><ChatPage embedded personal personalWelcome={{ name: record.displayName, addressAs: record.userCallName ?? undefined, opening: zh ? '有什么想讨论或推进的事？直接告诉我就好。' : 'What would you like to discuss or move forward? Just tell me what is on your mind.' }} conversationId={record.conversationId} /></div>
+        <div className="min-w-0 flex-1"><ChatPage embedded personal autoSendSeed={initialAutoSendSeed} personalWelcome={{ name: record.displayName, addressAs: record.userCallName ?? undefined, opening: zh ? '有什么想讨论或推进的事？直接告诉我就好。' : 'What would you like to discuss or move forward? Just tell me what is on your mind.' }} conversationId={record.conversationId} /></div>
       </div>
       <Popover.Root open={showSettings} onOpenChange={setShowSettings}>
         <Popover.Anchor virtualRef={headerActionsRef} />
@@ -371,7 +372,8 @@ export function PersonalPage() {
     </div>
   );
 
-  return <PersonalOnboarding modelsAvailable={models.length > 0} onCreated={(created, avatarFailed) => {
+  return <PersonalOnboarding modelsAvailable={models.length > 0} onCreated={(created, avatarFailed, initialPrompt) => {
+    if (initialPrompt) setInitialAutoSendSeed({ id: Date.now(), text: initialPrompt });
     setRecord(created);
     setAvatarUploadFailed(avatarFailed);
     window.dispatchEvent(new CustomEvent('personal-agent-updated', { detail: created }));
