@@ -830,6 +830,53 @@ describe('stripToolDetailsFromClientHistory and tool call detail lookups', () =>
     expect(findToolCallDetailInTranscriptRows(rows, 'missing')).toBeNull();
   });
 
+  it('preserves generatedMediaIds for image, music, and video tools when stripping tool details', () => {
+    const imageId = 'a'.repeat(64);
+    const musicId = 'b'.repeat(64);
+    const videoId = '7c3ed84c-9a9b-4ac8-8479-738197a2816a';
+    const rows = [
+      {
+        role: 'assistant',
+        turnId: 'turn-1',
+        content: [
+          { type: 'toolCall', id: 'tc-img', name: 'image_generation', arguments: { action: 'generate', title: 'Portrait' } },
+          { type: 'toolCall', id: 'tc-mus', name: 'music_generation', arguments: { action: 'generate', title: 'Morning' } },
+          { type: 'toolCall', id: 'tc-vid', name: 'video_draft', arguments: { action: 'create' } },
+        ],
+      },
+      {
+        role: 'toolResult',
+        turnId: 'turn-1',
+        toolCallId: 'tc-img',
+        content: [{ type: 'text', text: JSON.stringify({ id: imageId, state: 'queued' }) }],
+        details: { id: imageId, state: 'queued' },
+      },
+      {
+        role: 'toolResult',
+        turnId: 'turn-1',
+        toolCallId: 'tc-mus',
+        content: [{ type: 'text', text: JSON.stringify({ id: musicId, state: 'queued' }) }],
+        details: { id: musicId, state: 'queued' },
+      },
+      {
+        role: 'toolResult',
+        turnId: 'turn-1',
+        toolCallId: 'tc-vid',
+        content: [{ type: 'text', text: JSON.stringify({ id: videoId, revision: 1 }) }],
+        details: { id: videoId, revision: 1 },
+      },
+    ] as unknown as TranscriptStoredRow[];
+
+    const full = transcriptRowsToClientHistory(rows);
+    const stripped = stripToolDetailsFromClientHistory(full);
+    expect(stripped[0]!.generatedMediaIds).toEqual([imageId, musicId, videoId]);
+    expect(stripped[0]!.toolCalls?.every((call) => call.result === undefined && call.details === undefined && call.hasResult === true)).toBe(true);
+
+    const viaOpt = transcriptRowsToClientHistory(rows, { includeToolDetails: false });
+    expect(viaOpt[0]!.generatedMediaIds).toEqual([imageId, musicId, videoId]);
+    expect(viaOpt[0]!.toolCalls?.every((call) => call.result === undefined && call.details === undefined && call.hasResult === true)).toBe(true);
+  });
+
   it('finds tool call detail in Message[]', () => {
     const messages: Message[] = [
       {
