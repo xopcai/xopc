@@ -310,7 +310,7 @@ export function createPersonalTaskTool(deps: PersonalTaskToolDeps): AgentTool<ty
       if (input.command === 'capabilities') {
         const query = input.query?.trim();
         if (!query) throw new Error('query is required for capabilities');
-        const items = personalCapabilities(conversationId, query, input.accountId).map(
+        const items = personalCapabilities(conversationId, query, input.accountId, deps.getConfig?.()).map(
           ({ executorProfiles: _profiles, executorAgentIds, accounts, ...capability }) => ({
             ...capability,
             eligibleExecutorCount: executorAgentIds.length,

@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  getExternalAgentDriver,
+  invalidateExternalRuntimeProbeCache,
+} from '../registry.js';
 import {
   isExternalLeadingSlashCommand,
   parseExternalLeadingSlashCommand,
+  resolveExternalSlashCommandDispositionAsync,
   resolveExternalSlashCommandDispositionFromCommands,
 } from '../slash-commands.js';
 
@@ -117,6 +122,53 @@ describe('external slash commands policy', () => {
     }
     expect(resolveExternalSlashCommandDispositionFromCommands('plain text', opts)).toEqual({
       owner: 'none',
+    });
+  });
+
+  describe('resolveExternalSlashCommandDispositionAsync', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+      invalidateExternalRuntimeProbeCache();
+    });
+
+    it('probes on cold cache for candidate host commands so native external overrides win', async () => {
+      invalidateExternalRuntimeProbeCache();
+      const execution = { kind: 'agy' as const, binaryPath: '/fake/agy-async-test' };
+      const driver = getExternalAgentDriver('agy');
+      const probeSpy = vi.spyOn(driver, 'probe').mockResolvedValue({
+        kind: 'agy',
+        label: 'Antigravity',
+        installed: true,
+        status: 'ready',
+        models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', isDefault: true }],
+        commands: [{ name: 'schedule', description: 'Native schedule', source: 'command' }],
+        checkedAt: Date.now(),
+      });
+
+      const disposition = await resolveExternalSlashCommandDispositionAsync(execution, '/schedule every 1h check CI');
+      expect(probeSpy).toHaveBeenCalledTimes(1);
+      expect(disposition).toEqual({
+        owner: 'external',
+        commandName: 'schedule',
+        args: 'every 1h check CI',
+        nativeDeclared: true,
+      });
+    });
+
+    it('skips cold probes for non-host slash commands like /goal or /review', async () => {
+      invalidateExternalRuntimeProbeCache();
+      const execution = { kind: 'agy' as const, binaryPath: '/fake/agy-no-probe' };
+      const driver = getExternalAgentDriver('agy');
+      const probeSpy = vi.spyOn(driver, 'probe');
+
+      const disposition = await resolveExternalSlashCommandDispositionAsync(execution, '/goal finish refactor');
+      expect(probeSpy).not.toHaveBeenCalled();
+      expect(disposition).toEqual({
+        owner: 'external',
+        commandName: 'goal',
+        args: 'finish refactor',
+        nativeDeclared: false,
+      });
     });
   });
 });

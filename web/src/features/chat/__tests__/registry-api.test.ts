@@ -22,6 +22,7 @@ import {
   invalidateAgentRuntimeModelsCache,
   invalidateConfiguredModelsCache,
   prefetchAgentRuntimeModels,
+  subscribeExternalRuntimeModels,
 } from '../api/registry-api';
 
 function modelsResponse(models: Array<{ id: string; name: string; provider: string }>): Response {
@@ -142,5 +143,52 @@ describe('external runtime models persistent SWR cache', () => {
       expect.objectContaining({ defaultModel: 'gpt-6.1-sol' }),
       { revalidate: false },
     );
+  });
+
+  it('notifies subscribers when background revalidation populates external runtime commands', async () => {
+    const stalePayload = {
+      runtimeKind: 'agy',
+      runtimeLabel: 'Antigravity',
+      status: 'ready',
+      defaultModel: 'gemini-4-neon-high',
+      models: [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)', provider: 'Antigravity' }],
+    };
+    localStorage.setItem(
+      'xopc.webchat.externalRuntimeModels.v1:antigravity',
+      JSON.stringify({ savedAt: Date.now() - 60_000, payload: stalePayload }),
+    );
+
+    const listener = vi.fn();
+    const unsubscribe = subscribeExternalRuntimeModels('Antigravity', listener);
+
+    let resolveRefresh!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    }));
+
+    const immediate = await fetchAgentRuntimeModelsCached('antigravity');
+    expect(immediate.commands).toBeUndefined();
+    expect(listener).not.toHaveBeenCalled();
+
+    resolveRefresh(new Response(
+      JSON.stringify({
+        payload: {
+          ...stalePayload,
+          commands: [{ name: 'goal', description: 'Run until finished', source: 'command' }],
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ));
+
+    await vi.waitFor(() => {
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+    expect(getCachedAgentRuntimeModelsSync('antigravity')?.commands).toEqual([
+      { name: 'goal', description: 'Run until finished', source: 'command' },
+    ]);
+
+    unsubscribe();
+    await invalidateAgentRuntimeModelsCache('antigravity');
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

@@ -208,6 +208,14 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
 
   const { data: configData, mutate: mutateConfig } = useGatewayConfigSwr(hasToken);
   const config = configData?.payload?.config;
+  const enabledNativeChannelServices = useMemo(() => {
+    const channels = (config as { channels?: Record<string, { enabled?: boolean } | undefined> } | undefined)?.channels;
+    const enabled = new Set<string>();
+    for (const id of ['slack', 'discord', 'telegram'] as const) {
+      if (channels?.[id]?.enabled === true) enabled.add(id);
+    }
+    return enabled;
+  }, [config]);
   const mcpSettings = useMemo(
     () => (config !== undefined ? normalizeMcpSettingsFromConfig(config) : null),
     [config],
@@ -544,14 +552,27 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
         : state.registryCatalog
   ), [builtinCatalog, discoverSource, state.registryCatalog]);
   const discoveryCatalog = useMemo(() => {
+    const explicitlyRequestedComposio = /\bcomposio\b/i.test(discoverSearchQuery);
     const sourceCatalog = understandingIntent
       ? discoverySourceCatalog.filter((connector) => connector.understanding?.mode === 'activity')
-      : uniqueConnectors(discoverySourceCatalog).filter(connector => !preferredPluginServices.has(canonicalServiceId(connector.id)));
+      : uniqueConnectors(discoverySourceCatalog).filter((connector) => {
+          const serviceId = canonicalServiceId(connector.id);
+          if (preferredPluginServices.has(serviceId)) return false;
+          if (
+            !explicitlyRequestedComposio
+            && connector.runtime.type === 'composio'
+            && enabledNativeChannelServices.has(serviceId)
+            && !connectorIsInstalled(connector, state.instances)
+          ) {
+            return false;
+          }
+          return true;
+        });
     const filtered = selectedTask === 'all'
       ? sourceCatalog
       : sourceCatalog.filter((connector) => connectorBenefitsFor(connector).includes(selectedTask));
     return filterAndSortConnectors(filtered, discoverSearchQuery, connectorSort);
-  }, [connectorSort, discoverSearchQuery, discoverySourceCatalog, understandingIntent, selectedTask, preferredPluginServices]);
+  }, [connectorSort, discoverSearchQuery, discoverySourceCatalog, understandingIntent, selectedTask, preferredPluginServices, enabledNativeChannelServices, state.instances]);
   const availableTasks = useMemo(() => CONNECTOR_BENEFIT_ORDER.filter((benefit) => (
     discoverySourceCatalog.some((connector) => connectorBenefitsFor(connector).includes(benefit))
   )), [discoverySourceCatalog]);
@@ -762,7 +783,13 @@ export function ConnectorsPage({ embedded = false, onHeaderActionChange }: { emb
               </div>
 
               {discoverSource === DISCOVERY_SOURCE_RECOMMENDED ? (
-                <ServiceRecommendationList layout="cards" showAll query={discoverSearchQuery} onChanged={async () => { await load(); await mutateConfig(); }} />
+                <ServiceRecommendationList
+                  layout="cards"
+                  showAll
+                  query={discoverSearchQuery}
+                  suppressedServices={!/\bcomposio\b/i.test(discoverSearchQuery) ? enabledNativeChannelServices : undefined}
+                  onChanged={async () => { await load(); await mutateConfig(); }}
+                />
               ) : (state.loading || registryLoading) && discoveryCatalog.length === 0 ? (
                 <div className={CONNECTION_CARD_GRID_CLASS} aria-busy="true" aria-label={cs.loading}>
                   {CONNECTOR_SKELETON_KEYS.map((key) => <ConnectorCardSkeleton key={key} />)}

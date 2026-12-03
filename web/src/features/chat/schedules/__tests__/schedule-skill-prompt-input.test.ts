@@ -5,6 +5,7 @@ import {
   filterScheduleSkills,
   insertSkillTokenInWire,
   mapAvailableScheduleSkills,
+  mapExternalScheduleSkills,
 } from '../schedule-skill-prompt-input';
 
 const SAMPLE_SKILLS: ChatSkillEntry[] = [
@@ -93,5 +94,39 @@ describe('schedule-skill-prompt-input helpers', () => {
     });
     expect(result.nextWire).toBe('/skill:pr-followup 检查状态 /skill:ci-monitor ');
     expect(result.nextCaret).toBe(result.nextWire.length);
+  });
+
+  it('maps and inserts external runtime skills with leading /<name> prefix instead of /skill:', () => {
+    const options = mapExternalScheduleSkills(
+      [
+        { name: 'review-agent', description: 'Review diff', source: 'skill' },
+        { name: '/goal', description: 'Run until done', source: 'command' },
+      ],
+      'Codex',
+    );
+    expect(options.map((o) => ({ name: o.canonicalName, prefix: o.wirePrefix }))).toEqual([
+      { name: 'review-agent', prefix: '/' },
+      { name: 'goal', prefix: '/' },
+    ]);
+
+    expect(
+      filterScheduleSkills(options, '', '/review-agent 检查 PR').map((o) => o.canonicalName),
+    ).toEqual(['goal']);
+
+    const inline = insertSkillTokenInWire({
+      wire: '每天检查 /rev 改动',
+      skillName: 'review-agent',
+      slashRange: { start: 5, end: 9 },
+      wirePrefix: '/',
+    });
+    expect(inline.nextWire).toBe('/review-agent 每天检查 改动');
+
+    const viaButton = insertSkillTokenInWire({
+      wire: '检查 PR #418',
+      skillName: 'review-agent',
+      wirePrefix: '/',
+    });
+    expect(viaButton.nextWire).toBe('/review-agent 检查 PR #418');
+    expect(viaButton.nextCaret).toBe('/review-agent '.length);
   });
 });

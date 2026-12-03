@@ -553,6 +553,8 @@ export function ChatPage({
     stream,
     followUp,
     displayAgentId: agents.displayAgentId,
+    isExternalAgent: Boolean(welcomeAgent.execution),
+    externalSupportsCompact: externalRuntimeMeta?.supportsCompact === true,
     chatConversationId,
     isSessionTransitioning,
     canChangeWorkingDirectory,

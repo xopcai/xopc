@@ -10,7 +10,7 @@ import {
   getExternalAgent,
   getExternalAgentDriver,
   getExternalConversationAgent,
-  resolveExternalSlashCommandDisposition,
+  resolveExternalSlashCommandDispositionAsync,
 } from '../../../agent/external/index.js';
 import { getGatewayPrincipal } from '../../security/gateway-principal.js';
 import { externalAgentAccessError } from '../../security/external-agent-access.js';
@@ -75,11 +75,15 @@ export async function handleSessionCommand(c: Context, deps: AuthenticatedRouteD
     if (document && !userTurnDocumentRefIds(document).every(ref => refs.has(ref))) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Input contains an unknown context reference' } }, 400);
     }
-    const hostSlashBlocksAttachments = externalAgent
-      ? resolveExternalSlashCommandDisposition(externalAgent.execution, command.input.content).owner === 'host'
-      : Boolean(commandRegistry.parseRegisteredSlashCommand(command.input.content));
-    if (hostSlashBlocksAttachments
-      && command.input.attachments?.some(attachment => !isVoiceLikeAttachment(attachment))) {
+    const hasNonVoiceAttachments = Boolean(
+      command.input.attachments?.some(attachment => !isVoiceLikeAttachment(attachment)),
+    );
+    const hostSlashBlocksAttachments = hasNonVoiceAttachments && (
+      externalAgent
+        ? (await resolveExternalSlashCommandDispositionAsync(externalAgent.execution, command.input.content)).owner === 'host'
+        : Boolean(commandRegistry.parseRegisteredSlashCommand(command.input.content))
+    );
+    if (hostSlashBlocksAttachments) {
       return c.json({ ok: false, error: { code: 'BAD_REQUEST', message: 'Slash commands do not accept file or image attachments.' } }, 400);
     }
     if (!command.input.content.trim() && !command.input.attachments?.length && !command.input.contextRefs?.length && !command.input.browserContexts?.length && !command.input.appContext) {

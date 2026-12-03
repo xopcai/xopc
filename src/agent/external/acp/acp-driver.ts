@@ -12,8 +12,11 @@ import { PLAN_MODE_INSTRUCTIONS, type SessionInteractionPolicy } from '../../ses
 import { formatFileAttachmentsContext } from '../attachments.js';
 import {
   buildThinkingCapabilitiesFromOptions,
+  createDeferred,
   createExternalTurnStreamSequencer,
   mapEffortToThinkingValue,
+  truncateExternalCommandDescription,
+  waitWithAbort,
 } from '../core/driver-primitives.js';
 import {
   buildNormalizedApplyPatchResult,
@@ -43,7 +46,8 @@ import type {
 import { AcpJsonRpcClient, AcpRpcError, asRecord, type AcpRecord } from './json-rpc-client.js';
 
 const STOP_TIMEOUT_MS = 5_000;
-const PROBE_TIMEOUT_MS = 10_000;
+const PROBE_TIMEOUT_MS = 15_000;
+const AVAILABLE_COMMANDS_SETTLE_MS = 1_000;
 
 export interface AcpSpawnConfig {
   command: string;
@@ -1250,6 +1254,19 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
       let version: string | undefined;
       const discoveredCommands: ExternalRuntimeCommand[] = [];
       const seenCommandNames = new Set<string>();
+      let commandsUpdateReceived = false;
+      const commandsSettled = createDeferred<void>();
+      const collectAvailableCommands = (rawList: unknown) => {
+        const available = Array.isArray(rawList) ? rawList : [];
+        for (const entry of available) {
+          const rec = asRecord(entry);
+          const name = str(rec?.name).trim().replace(/^\/+/, '');
+          if (!name || seenCommandNames.has(name)) continue;
+          seenCommandNames.add(name);
+          const description = truncateExternalCommandDescription(str(rec?.description));
+          discoveredCommands.push({ name, ...(description ? { description } : {}), source: 'command' });
+        }
+      };
       try {
         client = new AcpJsonRpcClient({
           command: spawnConfig.command,
@@ -1262,19 +1279,16 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
             if (method !== 'session/update') return;
             const update = asRecord(params.update);
             if (str(update?.sessionUpdate) !== 'available_commands_update') return;
-            const available = Array.isArray(update?.availableCommands) ? update.availableCommands : [];
-            for (const entry of available) {
-              const rec = asRecord(entry);
-              const name = str(rec?.name).trim().replace(/^\/+/, '');
-              if (!name || seenCommandNames.has(name)) continue;
-              seenCommandNames.add(name);
-              const description = str(rec?.description).trim() || undefined;
-              discoveredCommands.push({ name, ...(description ? { description } : {}), source: 'command' });
-            }
+            collectAvailableCommands(update?.availableCommands);
+            commandsUpdateReceived = true;
+            commandsSettled.resolve();
           },
           onRequest: (method) => {
             if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
             throw new AcpRpcError(-32601, `xopc does not implement ACP client method ${method}.`);
+          },
+          onFailure: () => {
+            commandsSettled.resolve();
           },
           onNonJsonLine: config.onNonJsonLine,
           onStderrLine: config.onStderrLine,
@@ -1309,6 +1323,19 @@ export function createAcpExternalDriver(config: AcpDriverConfig): ExternalAgentD
           if (!authMethodId) throw error;
           await client.request('authenticate', { methodId: authMethodId }, abortController.signal, PROBE_TIMEOUT_MS);
           created = await client.request('session/new', { cwd, mcpServers: [] }, abortController.signal, PROBE_TIMEOUT_MS);
+        }
+
+        if (Array.isArray(created.availableCommands)) {
+          collectAvailableCommands(created.availableCommands);
+          commandsUpdateReceived = true;
+        }
+        if (!commandsUpdateReceived && client.isAlive() && !abortController.signal.aborted) {
+          // ACP servers commonly emit `available_commands_update` as an asynchronous
+          // `session/update` notification right after `session/new` responds.
+          await Promise.race([
+            commandsSettled.promise,
+            waitWithAbort(AVAILABLE_COMMANDS_SETTLE_MS, abortController.signal).catch(() => undefined),
+          ]);
         }
 
         const models = extractAvailableModels(created);

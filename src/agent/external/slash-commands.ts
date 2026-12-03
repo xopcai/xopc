@@ -117,6 +117,15 @@ export function resolveExternalSlashCommandDisposition(
   });
 }
 
+function isCandidateHostSlashCommand(name: string, supportsCompact: boolean): boolean {
+  return (
+    HOST_RESET_NAMES.has(name)
+    || HOST_ABORT_NAMES.has(name)
+    || HOST_WATCH_NAMES.has(name)
+    || (name === 'compact' && supportsCompact)
+  );
+}
+
 export async function resolveExternalSlashCommandDispositionAsync(
   execution: ExternalAgentExecution,
   content: string,
@@ -125,8 +134,9 @@ export async function resolveExternalSlashCommandDispositionAsync(
   if (!parsed) return { owner: 'none' };
 
   const driver = getExternalAgentDriver(execution.kind);
+  const supportsCompact = Boolean(driver.compactSession);
   let probe = getCachedExternalRuntimeProbe(execution);
-  if (!probe) {
+  if (!probe && isCandidateHostSlashCommand(parsed.name, supportsCompact)) {
     try {
       probe = await probeExternalAgentRuntimeCached(execution);
     } catch {
@@ -135,6 +145,6 @@ export async function resolveExternalSlashCommandDispositionAsync(
   }
   return resolveExternalSlashCommandDispositionFromCommands(content, {
     nativeCommands: probe?.commands,
-    supportsCompact: Boolean(driver.compactSession),
+    supportsCompact,
   });
 }
