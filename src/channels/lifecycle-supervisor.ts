@@ -77,6 +77,11 @@ export class ChannelLifecycleSupervisor {
     return this.initializedPluginIds.has(pluginId);
   }
 
+  /** Plugin ids queued for Phase-2 connect right after HTTP listen. */
+  getDeferredConnectPendingIds(): string[] {
+    return [...this.deferredConnectPending];
+  }
+
   snapshot(): {
     initialized: boolean;
     running: boolean;
@@ -289,25 +294,36 @@ export class ChannelLifecycleSupervisor {
 
   /** Forward a config snapshot to every initialised plugin's `onConfigUpdated` hook. */
   async forwardConfigUpdate(cfg: Config): Promise<void> {
-    for (const [id, plugin] of this.opts.registry.entries()) {
-      const channelConfig = asChannelConfig(cfg.channels?.[id]);
-      const shouldRun = this.shouldRunChannelPlugin(plugin, channelConfig);
-      if (shouldRun) {
-        this.manuallyStopped.delete(id);
-        if (!this.initializedPluginIds.has(id)) {
-          await this.initializePlugin(plugin, channelConfig ?? {});
+    const entries = [...this.opts.registry.entries()];
+    await Promise.allSettled(
+      entries.map(async ([id, plugin]) => {
+        try {
+          const channelConfig = asChannelConfig(cfg.channels?.[id]);
+          const shouldRun = this.shouldRunChannelPlugin(plugin, channelConfig);
+          if (shouldRun) {
+            this.manuallyStopped.delete(id);
+            if (!this.initializedPluginIds.has(id)) {
+              await this.initializePlugin(plugin, channelConfig ?? {});
+            }
+          } else {
+            this.deferredConnectPending.delete(id);
+          }
+          if (!this.initializedPluginIds.has(id)) return;
+          if (plugin.onConfigUpdated) {
+            this.deferredConnectPending.delete(id);
+            await Promise.resolve(plugin.onConfigUpdated(cfg));
+          }
+          if (shouldRun) {
+            this.opts.onPluginStarted?.(plugin);
+          } else {
+            this.opts.onPluginStopped?.(id);
+          }
+        } catch (err) {
+          const em = err instanceof Error ? err.message : String(err);
+          log.error({ channel: id, err, errorMessage: em }, `Channel config update failed: ${em}`);
         }
-      }
-      if (!this.initializedPluginIds.has(id)) continue;
-      if (plugin.onConfigUpdated) {
-        await Promise.resolve(plugin.onConfigUpdated(cfg));
-      }
-      if (shouldRun) {
-        this.opts.onPluginStarted?.(plugin);
-      } else {
-        this.opts.onPluginStopped?.(id);
-      }
-    }
+      }),
+    );
     this.opts.onStatusChanged?.();
   }
 
