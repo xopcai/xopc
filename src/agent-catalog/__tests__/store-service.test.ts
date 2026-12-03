@@ -134,4 +134,24 @@ describe('extractAndValidateAgentBlueprint', () => {
       ),
     ).toThrow(/safety validation/i);
   });
+
+  it('extracts localizations from xopc.agent.json', () => {
+    const bp = extractAndValidateAgentBlueprint(
+      makeZip({
+        'xopc.agent.json': JSON.stringify({
+          ...baseManifest,
+          localizations: {
+            en: { displayName: 'PR Reviewer', description: 'Reviews pull requests' },
+            'zh-CN': { displayName: 'PR 审查专家', description: '围绕正确性与回归风险审查 PR' },
+          },
+        }),
+        'profile/SOUL.md': '# SOUL\nok',
+      }),
+      'pr-reviewer',
+    );
+    expect(bp.localizations).toEqual({
+      en: { displayName: 'PR Reviewer', description: 'Reviews pull requests' },
+      'zh-CN': { displayName: 'PR 审查专家', description: '围绕正确性与回归风险审查 PR' },
+    });
+  });
 });

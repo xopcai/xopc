@@ -1,5 +1,5 @@
-import { ChevronRight, MessageSquarePlus, Plus, Settings2 } from 'lucide-react';
-import { useId } from 'react';
+import { ChevronRight, MessageSquarePlus, Plus, Settings2, Store } from 'lucide-react';
+import { useId, type ReactNode } from 'react';
 
 import { ExternalRuntimeAvatar } from '@/components/brand/external-runtime-avatar';
 import { Button } from '@/components/ui/button';
@@ -30,7 +30,7 @@ import { cn } from '@/lib/cn';
 
 export const agentDirectoryGrid = 'grid grid-cols-1 gap-2.5 @min-[42rem]/agent-directory:grid-cols-2 @min-[68rem]/agent-directory:grid-cols-3';
 
-export type AgentDirectoryTab = 'all' | 'standard' | 'external';
+export type AgentDirectoryTab = 'all' | 'standard' | 'external' | 'store';
 
 type DirectoryItem = { agent: GatewayAgentRow; name: string; description: string };
 
@@ -83,6 +83,7 @@ export function AgentsListGrid({
   onChat,
   onAddRuntime,
   onRefreshRuntimes,
+  storeContent,
 }: {
   agents: GatewayAgentRow[];
   externalRuntimes?: ExternalRuntimeProbeResult[];
@@ -99,6 +100,7 @@ export function AgentsListGrid({
   onChat: (agentId: string) => void;
   onAddRuntime: (kind: ExternalAgentKind) => void;
   onRefreshRuntimes: () => void;
+  storeContent?: ReactNode;
 }) {
   const headingId = useId();
   const query = search.trim().toLowerCase();
@@ -173,6 +175,9 @@ export function AgentsListGrid({
         <span className="inline-block size-1.5 rounded-full bg-warning-solid" aria-hidden />
       ) : undefined,
     },
+    ...(storeContent !== undefined
+      ? [{ id: 'store' as const, label: zh ? '智能体市场' : 'Agent Store', icon: Store }]
+      : []),
   ];
 
   const renderAgentCard = ({ agent, name, description }: DirectoryItem, canChat = true) => {
@@ -314,7 +319,7 @@ export function AgentsListGrid({
 
   return (
     <div className="@container/agent-directory flex min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <PageTabs
           items={tabs}
           activeTab={activeTab}
@@ -324,11 +329,15 @@ export function AgentsListGrid({
         />
       </div>
 
-      {!hasVisibleContent ? (
-        <p role="status" className="rounded-xl bg-surface-panel p-4 text-sm text-fg-muted">
-          {agents.length > 0 || query ? messages.listEmpty : messages.listNoAgentsYet}
-        </p>
-      ) : null}
+      {activeTab === 'store' && storeContent !== undefined ? (
+        storeContent
+      ) : (
+        <>
+          {!hasVisibleContent ? (
+            <p role="status" className="rounded-xl bg-surface-panel p-4 text-sm text-fg-muted">
+              {agents.length > 0 || query ? messages.listEmpty : messages.listNoAgentsYet}
+            </p>
+          ) : null}
 
       {activeTab !== 'external' && filteredBuckets.assistants.length > 0 ? (
         <section aria-labelledby={`${headingId}-assistants`}>
@@ -419,6 +428,8 @@ export function AgentsListGrid({
           </details>
         </div>
       ) : null}
+        </>
+      )}
     </div>
   );
 }
