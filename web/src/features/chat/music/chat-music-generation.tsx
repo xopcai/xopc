@@ -7,7 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationPreview } from '@/features/chat/media-generation-card';
-import { findMediaGenerationReplyIndexes } from '@/features/chat/media-generation-replies';
+import { findMediaGenerationReplyIndexes, resolveMediaGenerationReplyIndex } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { fetchJson } from '@/lib/fetch';
@@ -93,7 +93,7 @@ export function useChatMusicGeneration(
     return data.jobs.map(job => ({
       id: `music-generation:${job.id}`,
       timestamp: job.createdAt,
-      afterMessageIndex: replyIndexes.get(job.id),
+      afterMessageIndex: resolveMediaGenerationReplyIndex(messages, 'music_generation', replyIndexes, job.id, job.createdAt),
       content: <MusicJobCard key={job.id} job={job} audioUrl={`${url}/${encodeURIComponent(job.id)}/audio`} language={language} />,
     }));
   }, [data, language, messages, url]);

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationPreview } from '@/features/chat/media-generation-card';
-import { findMediaGenerationReplyIndexes } from '@/features/chat/media-generation-replies';
+import { findMediaGenerationReplyIndexes, resolveMediaGenerationReplyIndex } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { cn } from '@/lib/cn';
@@ -112,7 +112,7 @@ export function useChatImageGeneration(
     return data.jobs.map(job => ({
       id: `image-generation:${job.id}`,
       timestamp: job.createdAt,
-      afterMessageIndex: replyIndexes.get(job.id),
+      afterMessageIndex: resolveMediaGenerationReplyIndex(messages, 'image_generation', replyIndexes, job.id, job.createdAt),
       content: <ImageJobCard key={job.id} job={job} baseUrl={`${url}/${encodeURIComponent(job.id)}/images`} language={language} />,
     }));
   }, [data, language, messages, url]);
