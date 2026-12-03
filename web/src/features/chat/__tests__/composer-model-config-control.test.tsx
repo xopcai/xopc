@@ -312,4 +312,59 @@ describe('composer model configuration', () => {
     await click(activeFastBtn!);
     expect(onServiceTierChange).toHaveBeenLastCalledWith('default');
   });
+
+  it('portals its model picker inside an enclosing modal dialog so scroll-lock treats it as in-scope', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <div role="dialog" data-testid="enclosing-dialog">
+            <ComposerModelConfigControl
+              chat={messages('en').chat}
+              sessionModel="test/one"
+              thinkingLevel="high"
+              modelDisabled={false}
+              thinkingDisabled={false}
+              onModelChange={vi.fn()}
+              onThinkingChange={vi.fn()}
+            />
+          </div>
+        </MemoryRouter>,
+      );
+    });
+
+    const dialog = container.querySelector<HTMLElement>('[data-testid="enclosing-dialog"]');
+    await click(dialog!.querySelector('button')!);
+    await click(button('Model One · test'));
+
+    const scrollRegion = dialog?.querySelector<HTMLElement>('[data-select-scroll-region]');
+    expect(scrollRegion).not.toBeNull();
+    expect(scrollRegion?.className).toContain('overflow-y-auto');
+  });
+
+  it('does not portal inside a non-modal parent popover that has data-side', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <div role="dialog" data-side="bottom" data-testid="parent-popover">
+            <ComposerModelConfigControl
+              chat={messages('en').chat}
+              sessionModel="test/one"
+              thinkingLevel="high"
+              modelDisabled={false}
+              thinkingDisabled={false}
+              onModelChange={vi.fn()}
+              onThinkingChange={vi.fn()}
+            />
+          </div>
+        </MemoryRouter>,
+      );
+    });
+
+    const parentPopover = container.querySelector<HTMLElement>('[data-testid="parent-popover"]');
+    await click(parentPopover!.querySelector('button')!);
+    await click(button('Model One · test'));
+
+    expect(parentPopover?.querySelector('[data-select-scroll-region]')).toBeNull();
+    expect(document.body.querySelector('[data-select-scroll-region]')).not.toBeNull();
+  });
 });

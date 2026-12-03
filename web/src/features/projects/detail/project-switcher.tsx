@@ -15,6 +15,7 @@ import {
 import { ProjectUnderstandingCheckbox } from '@/features/projects/project-understanding';
 import type { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
+import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 
 import {
   directoryName,
@@ -38,6 +39,8 @@ export function ProjectSwitcher({
 }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const [projects, setProjects] = useState<Project[]>([currentProject]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -191,6 +194,7 @@ export function ProjectSwitcher({
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button
+            ref={setTriggerElement}
             type="button"
             className="group flex max-w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
             aria-label={pm.projectSwitcher.switchProject}
@@ -208,7 +212,7 @@ export function ProjectSwitcher({
             <ChevronDown className="size-4 shrink-0 text-fg-subtle transition-transform group-data-[state=open]:rotate-180" aria-hidden />
           </button>
         </Popover.Trigger>
-        <Popover.Portal>
+        <Popover.Portal container={portalContainer ?? undefined}>
           <Popover.Content
             side="bottom"
             align="start"
@@ -228,7 +232,7 @@ export function ProjectSwitcher({
               />
             </label>
 
-            <div className="mt-1 max-h-[min(54vh,24rem)] overflow-y-auto pr-0.5 [scrollbar-gutter:stable]">
+            <div className="mt-1 max-h-[min(54vh,24rem)] overflow-y-auto overscroll-y-contain touch-pan-y pr-0.5 [scrollbar-gutter:stable]">
               <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">
                 {pm.projectSwitcher.current}
               </div>

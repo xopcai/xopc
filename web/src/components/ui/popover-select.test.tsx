@@ -126,4 +126,36 @@ describe('PopoverSelect', () => {
     expect(scrollRegion).not.toBeNull();
     expect(scrollRegion?.className).toContain('overflow-y-auto');
   });
+
+  it('skips non-modal parent popovers (data-side) when resolving its portal container', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <div role="dialog" data-testid="outer-modal">
+          <div role="dialog" data-side="bottom" data-testid="inner-popover">
+            <PopoverSelect
+              value="option-0"
+              options={[{ value: 'option-0', label: 'Option 0' }]}
+              placeholder="Choose an option"
+              onChange={() => {}}
+            />
+          </div>
+        </div>,
+      );
+    });
+    mounted.push({ container, unmount: () => root.unmount() });
+
+    await act(async () => {
+      container.querySelector('button')?.click();
+      await Promise.resolve();
+    });
+
+    const outerModal = container.querySelector<HTMLElement>('[data-testid="outer-modal"]');
+    const innerPopover = container.querySelector<HTMLElement>('[data-testid="inner-popover"]');
+    expect(innerPopover?.querySelector('[data-select-scroll-region]')).toBeNull();
+    expect(outerModal?.querySelector('[data-select-scroll-region]')).not.toBeNull();
+  });
 });

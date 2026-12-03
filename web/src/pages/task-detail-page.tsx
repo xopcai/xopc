@@ -542,7 +542,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     const width = splitPaneRef.current?.clientWidth ?? 0;
     const next = event.key === 'Home'
       ? DEFAULT_TASK_CHAT_PANEL_PERCENT
-      : chatPanelPercent + (event.key === 'ArrowRight' ? 2 : -2);
+      : chatPanelPercent + (event.key === 'ArrowLeft' ? 2 : -2);
     commitChatPanelPercent(clampTaskChatPanelPercent(next, width));
   }, [chatPanelPercent, commitChatPanelPercent]);
 
@@ -563,7 +563,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     };
     const onMove = (moveEvent: PointerEvent) => {
       const bounds = container.getBoundingClientRect();
-      nextPercent = clampTaskChatPanelPercent(((moveEvent.clientX - bounds.left) / bounds.width) * 100, bounds.width);
+      nextPercent = clampTaskChatPanelPercent(((bounds.right - moveEvent.clientX) / bounds.width) * 100, bounds.width);
       if (rafId === 0) rafId = window.requestAnimationFrame(apply);
     };
     const onDone = () => {
@@ -1083,60 +1083,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     >
       <div className="shrink-0 border-b border-edge-subtle bg-surface-panel px-4 py-2 @min-[52.5rem]/task-detail:hidden">{mobilePaneSwitcher}</div>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden @min-[52.5rem]/task-detail:flex-row">
-      <aside aria-label={taskChatLabel} className={cn('min-h-0 min-w-0 flex-col bg-surface-panel @min-[52.5rem]/task-detail:flex @min-[52.5rem]/task-detail:flex-none @min-[52.5rem]/task-detail:w-[clamp(22rem,var(--task-chat-panel-width),calc(100%-30.5rem))]', mobilePane === 'chat' ? 'flex flex-1' : 'hidden')}>
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle px-4 py-3">
-          <h2 className="text-sm font-medium text-fg">{taskChatLabel}</h2>
-          <div className="flex items-center gap-1">
-          {linkedSessions.length > 1 ? <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" className="h-8 px-2 text-xs">{language === 'zh' ? `${linkedSessions.length} 段对话` : `${linkedSessions.length} conversations`}</Button></DropdownMenu.Trigger>
-            <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-[100] min-w-52 rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover">
-              {linkedSessions.map((session) => <DropdownMenu.Item key={session.id} asChild><Link className="block rounded-md px-3 py-2 text-sm text-fg outline-none hover:bg-surface-hover focus:bg-surface-hover" to={session.conversationId === conversationConversationId ? taskChatHref(taskId) : `/chat/${encodeURIComponent(session.conversationId)}`}>{session.conversationId === conversationConversationId ? (language === 'zh' ? '当前执行对话' : 'Current execution chat') : session.role === 'discussion' ? (language === 'zh' ? '关联讨论' : 'Linked discussion') : (language === 'zh' ? '历史执行对话' : 'Earlier execution chat')}</Link></DropdownMenu.Item>)}
-            </DropdownMenu.Content></DropdownMenu.Portal>
-          </DropdownMenu.Root> : null}
-          {conversationConversationId ? <>
-            <Button type="button" variant="ghost" className={cn('size-8 p-0', taskWorkspaceOpen && 'bg-surface-hover text-fg')} aria-label={language === 'zh' ? '项目文件' : 'Project files'} aria-pressed={taskWorkspaceOpen} onClick={() => { useRightWorkspaceStore.getState().openFiles(conversationConversationId); openWorkspacePanelForSession(conversationConversationId); }}><FolderOpen className="size-4" aria-hidden /></Button>
-            <Button asChild variant="ghost" className="size-8 p-0"><Link to={taskChatHref(taskId)} aria-label={language === 'zh' ? '全屏打开对话' : 'Open chat full screen'}><ExternalLink className="size-4" aria-hidden /></Link></Button>
-          </> : null}
-          </div>
-        </div>
-        {conversationConversationId ? (
-          <div className="min-h-0 flex-1"><ChatPage embedded conversationId={conversationConversationId} taskId={taskId} /></div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-            {awaitingAssignment ? (
-              <p className="text-sm text-fg-muted">{language === 'zh' ? '分配执行者后即可创建会话。' : 'Assign an executor to create a conversation.'}</p>
-            ) : (
-              <>
-                {conversationError ? (
-                  <p className="text-sm text-danger" role="alert">{language === 'zh' ? '任务会话创建失败' : 'Could not create task conversation'}</p>
-                ) : null}
-                <Button variant="primary" disabled={conversationLoading} onClick={() => void createConversation()}>
-                  {conversationLoading ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <MessageSquare className="size-4" aria-hidden />}
-                  {conversationLoading
-                    ? (language === 'zh' ? '正在创建会话' : 'Creating conversation')
-                    : conversationError
-                      ? (language === 'zh' ? '重试创建' : 'Retry creation')
-                      : (language === 'zh' ? '创建会话' : 'Create conversation')}
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-      </aside>
-
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={language === 'zh' ? '调整任务信息和 Agent 对话的宽度' : 'Resize task details and Agent chat'}
-        aria-valuemin={30}
-        aria-valuemax={60}
-        aria-valuenow={Math.round(chatPanelPercent)}
-        tabIndex={0}
-        onPointerDown={beginPanelResize}
-        onKeyDown={resizePanelsWithKeyboard}
-        onDoubleClick={() => commitChatPanelPercent(DEFAULT_TASK_CHAT_PANEL_PERCENT)}
-        className="hidden w-2 shrink-0 cursor-col-resize touch-none bg-surface-panel outline-none focus-visible:bg-accent-soft @min-[52.5rem]/task-detail:block"
-      />
       <div className={cn('task-detail-scroll min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-surface-base @min-[52.5rem]/task-detail:flex', mobilePane === 'overview' ? 'flex' : 'hidden')}>
       <header ref={heroRef} className={cn('shrink-0 px-4 pt-4 pb-2.5 sm:px-6 sm:pt-5 sm:pb-3', recentlyChanged('title') && 'task-detail-live-update')}>
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
@@ -1402,6 +1348,61 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
         </section>
       )}
       </div>
+
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={language === 'zh' ? '调整任务信息和 Agent 对话的宽度' : 'Resize task details and Agent chat'}
+        aria-valuemin={30}
+        aria-valuemax={60}
+        aria-valuenow={Math.round(chatPanelPercent)}
+        tabIndex={0}
+        onPointerDown={beginPanelResize}
+        onKeyDown={resizePanelsWithKeyboard}
+        onDoubleClick={() => commitChatPanelPercent(DEFAULT_TASK_CHAT_PANEL_PERCENT)}
+        className="hidden w-2 shrink-0 cursor-col-resize touch-none bg-surface-panel outline-none focus-visible:bg-accent-soft @min-[52.5rem]/task-detail:block"
+      />
+
+      <aside aria-label={taskChatLabel} className={cn('min-h-0 min-w-0 flex-col bg-surface-panel @min-[52.5rem]/task-detail:flex @min-[52.5rem]/task-detail:flex-none @min-[52.5rem]/task-detail:w-[clamp(22rem,var(--task-chat-panel-width),calc(100%-30.5rem))]', mobilePane === 'chat' ? 'flex flex-1' : 'hidden')}>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-subtle px-4 py-3">
+          <h2 className="text-sm font-medium text-fg">{taskChatLabel}</h2>
+          <div className="flex items-center gap-1">
+          {linkedSessions.length > 1 ? <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" className="h-8 px-2 text-xs">{language === 'zh' ? `${linkedSessions.length} 段对话` : `${linkedSessions.length} conversations`}</Button></DropdownMenu.Trigger>
+            <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-[100] min-w-52 rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover">
+              {linkedSessions.map((session) => <DropdownMenu.Item key={session.id} asChild><Link className="block rounded-md px-3 py-2 text-sm text-fg outline-none hover:bg-surface-hover focus:bg-surface-hover" to={session.conversationId === conversationConversationId ? taskChatHref(taskId) : `/chat/${encodeURIComponent(session.conversationId)}`}>{session.conversationId === conversationConversationId ? (language === 'zh' ? '当前执行对话' : 'Current execution chat') : session.role === 'discussion' ? (language === 'zh' ? '关联讨论' : 'Linked discussion') : (language === 'zh' ? '历史执行对话' : 'Earlier execution chat')}</Link></DropdownMenu.Item>)}
+            </DropdownMenu.Content></DropdownMenu.Portal>
+          </DropdownMenu.Root> : null}
+          {conversationConversationId ? <>
+            <Button type="button" variant="ghost" className={cn('size-8 p-0', taskWorkspaceOpen && 'bg-surface-hover text-fg')} aria-label={language === 'zh' ? '项目文件' : 'Project files'} aria-pressed={taskWorkspaceOpen} onClick={() => { useRightWorkspaceStore.getState().openFiles(conversationConversationId); openWorkspacePanelForSession(conversationConversationId); }}><FolderOpen className="size-4" aria-hidden /></Button>
+            <Button asChild variant="ghost" className="size-8 p-0"><Link to={taskChatHref(taskId)} aria-label={language === 'zh' ? '全屏打开对话' : 'Open chat full screen'}><ExternalLink className="size-4" aria-hidden /></Link></Button>
+          </> : null}
+          </div>
+        </div>
+        {conversationConversationId ? (
+          <div className="min-h-0 flex-1"><ChatPage embedded conversationId={conversationConversationId} taskId={taskId} /></div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+            {awaitingAssignment ? (
+              <p className="text-sm text-fg-muted">{language === 'zh' ? '分配执行者后即可创建会话。' : 'Assign an executor to create a conversation.'}</p>
+            ) : (
+              <>
+                {conversationError ? (
+                  <p className="text-sm text-danger" role="alert">{language === 'zh' ? '任务会话创建失败' : 'Could not create task conversation'}</p>
+                ) : null}
+                <Button variant="primary" disabled={conversationLoading} onClick={() => void createConversation()}>
+                  {conversationLoading ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <MessageSquare className="size-4" aria-hidden />}
+                  {conversationLoading
+                    ? (language === 'zh' ? '正在创建会话' : 'Creating conversation')
+                    : conversationError
+                      ? (language === 'zh' ? '重试创建' : 'Retry creation')
+                      : (language === 'zh' ? '创建会话' : 'Create conversation')}
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </aside>
       </div>
       {scheduleDialogOpen ? <TaskScheduleDialog key={`${taskId}:${editingSchedule?.id ?? 'new'}`} automation={editingSchedule ?? undefined} taskId={taskId} taskTitle={detail.task.title} projectId={detail.task.projectId} executorAgentId={conversationAgentId} language={language} onClose={() => setScheduleDialogOpen(false)} onCreated={saveScheduledAutomation} /> : null}
       <ConfirmDialog

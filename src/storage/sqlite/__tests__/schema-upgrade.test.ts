@@ -289,8 +289,22 @@ describe('supported installed database upgrades', () => {
         JSON.stringify({ name: 'Coder', instructions: 'Custom coder instructions' }),
         JSON.stringify({ toolAllowlist: ['read_file', 'exec_command'], skills: { mode: 'replace', include: ['code-review'] } }),
       );
+      db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES (?, 1, ?, ?, 'ready', 1, 1, 2)`).run(
+        'task-router',
+        JSON.stringify({ name: 'Task Router' }),
+        JSON.stringify({ purpose: 'task_dispatcher', toolAllowlist: [] }),
+      );
       ensureXopcDatabaseSchema(db);
       expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+      const retiredRouter = db.prepare('SELECT enabled, deleted_at, overrides_json FROM agents WHERE id = ?').get('task-router') as {
+        enabled: number;
+        deleted_at: number | null;
+        overrides_json: string;
+      };
+      expect(retiredRouter.enabled).toBe(0);
+      expect(retiredRouter.deleted_at).not.toBeNull();
+      expect(JSON.parse(retiredRouter.overrides_json).purpose).toBeUndefined();
 
       const personalRow = db.prepare('SELECT profile_json, overrides_json, revision FROM agents WHERE id = ?').get(personalId) as {
         profile_json: string;
@@ -317,6 +331,44 @@ describe('supported installed database upgrades', () => {
       expect(coderOverrides.skills).toEqual({ mode: 'replace', include: ['code-review'] });
       expect(coderProfile.instructions).toBe('Custom coder instructions');
       expect(coderRow.revision).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('v300 retires task-router and strips task_dispatcher purpose from v299 databases', () => {
+    const db = historicalDatabase(299, ':memory:', true);
+    try {
+      db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES (?, 1, ?, ?, 'ready', 1, 1, 2)`).run(
+        'task-router',
+        JSON.stringify({ name: 'Task Router' }),
+        JSON.stringify({ purpose: 'task_dispatcher', toolAllowlist: [] }),
+      );
+      db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES (?, 1, ?, ?, 'ready', 1, 1, 2)`).run(
+        'custom-dispatcher',
+        JSON.stringify({ name: 'Custom' }),
+        JSON.stringify({ purpose: 'task_dispatcher' }),
+      );
+      ensureXopcDatabaseSchema(db);
+      expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+      const retiredRouter = db.prepare('SELECT enabled, deleted_at, overrides_json FROM agents WHERE id = ?').get('task-router') as {
+        enabled: number;
+        deleted_at: number | null;
+        overrides_json: string;
+      };
+      expect(retiredRouter.enabled).toBe(0);
+      expect(retiredRouter.deleted_at).not.toBeNull();
+      expect(JSON.parse(retiredRouter.overrides_json).purpose).toBeUndefined();
+      const custom = db.prepare('SELECT enabled, deleted_at, overrides_json FROM agents WHERE id = ?').get('custom-dispatcher') as {
+        enabled: number;
+        deleted_at: number | null;
+        overrides_json: string;
+      };
+      expect(custom.enabled).toBe(1);
+      expect(custom.deleted_at).toBeNull();
+      expect(JSON.parse(custom.overrides_json).purpose).toBeUndefined();
     } finally {
       db.close();
     }

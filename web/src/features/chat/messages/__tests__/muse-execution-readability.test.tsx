@@ -11,7 +11,6 @@ import { getActivityTiming } from '../activity-timing';
 import { findSelfHealedRetryIds, summarizeToolActivity } from '../assistant-activity-groups';
 import { summarizeThinkingForHuman } from '../thinking-summary';
 import {
-  getPersonalAmbientActivityStatus,
   getPublicToolFailureHint,
   getPublicToolTarget,
   redactPublicText,
@@ -53,18 +52,6 @@ describe('Muse execution readability helpers', () => {
     expect(getPublicToolFailureHint({
       type: 'tool_use', id: '4', name: 'exec_command', status: 'error', result: 'PRIVATE_INTERNAL_ERROR',
     }, 'zh', labels)).toBeNull();
-  });
-
-  it('maps active Personal tools to casual Muse Layer-1 ambient statuses', () => {
-    expect(getPersonalAmbientActivityStatus([
-      { type: 'tool_use', id: 's', name: 'web_search', status: 'running', input: { query: 'weather' } },
-    ], 'zh')).toEqual({ emoji: '🔍', label: '正在查资料…' });
-    expect(getPersonalAmbientActivityStatus([
-      { type: 'tool_use', id: 'c', name: 'computer_use', status: 'running' },
-    ], 'en')).toEqual({ emoji: '💻', label: 'Working on your computer…' });
-    expect(getPersonalAmbientActivityStatus([
-      { type: 'tool_use', id: 'done', name: 'web_search', status: 'done' },
-    ], 'zh')).toBeNull();
   });
 });
 
@@ -126,7 +113,7 @@ describe('Muse 3-layer progressive disclosure UI', () => {
     expect(narration?.className).toContain('text-fg-muted');
   });
 
-  it('shows Muse Layer-1 ambient status during Personal tool execution while keeping completed chat clean', () => {
+  it('shows pure three-dot loading during Personal tool execution without emoji status labels or step logs', () => {
     const runningMessage: Message = {
       role: 'assistant',
       content: [
@@ -141,7 +128,8 @@ describe('Muse 3-layer progressive disclosure UI', () => {
     ));
 
     expect(container.querySelectorAll('.xopc-personal-thinking-dots i')).toHaveLength(3);
-    expect(container.querySelector('[data-personal-ambient-status]')?.textContent).toContain('正在查资料…');
+    expect(container.querySelector('[data-personal-ambient-status]')).toBeNull();
+    expect(container.querySelector('[data-assistant-work-log]')).toBeNull();
   });
 
   it('fixes FetchUrlCard character unit badge and adds Show all toggle for >12 line previews', () => {

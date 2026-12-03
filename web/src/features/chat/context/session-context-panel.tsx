@@ -18,6 +18,7 @@ import { formatTaskRawStatus } from '@/features/tasks/task-status';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { noteDetailHref } from '@/features/notes/note-detail-route';
 import { chatProductHref } from '@/features/chat/product-preview/product-preview-route';
+import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 import { useLocaleStore } from '@/stores/locale-store';
 
 import { ContextItemsSection } from './context-item-list';
@@ -58,6 +59,8 @@ export function formatDisplayPath(rootPath: string): string {
 export function SessionContextPanel({ conversationId, draftRefs = [], draftAttachments = [], draftPage, project, ...props }: SessionContextPanelProps) {
   const [open, setOpen] = useState(false);
   const [showAllTasks, setShowAllTasks] = useState(false);
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const [showAllSources, setShowAllSources] = useState(false);
   const [environmentPathCopied, setEnvironmentPathCopied] = useState(false);
   const language = useLocaleStore((state) => state.language);
@@ -105,18 +108,18 @@ export function SessionContextPanel({ conversationId, draftRefs = [], draftAttac
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button type="button" aria-label={copy.title} title={summary}
+        <button ref={setTriggerElement} type="button" aria-label={copy.title} title={summary}
           className="group inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-muted transition-[background-color,color,transform] duration-150 hover:bg-surface-hover hover:text-fg active:scale-95 data-[state=open]:bg-surface-hover data-[state=open]:text-fg motion-reduce:transition-none motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
           <Info className="size-4 transition-transform duration-200 group-data-[state=open]:scale-110 motion-reduce:transform-none motion-reduce:transition-none" strokeWidth={1.75} aria-hidden />
         </button>
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content align="end" sideOffset={8} collisionPadding={12} aria-label={copy.title}
           onCloseAutoFocus={event => {
             if (document.activeElement?.closest('[data-primary-chat-composer]')) event.preventDefault();
           }}
           className="xopc-session-context-popover z-50 w-[min(25rem,calc(100vw-1.5rem))] rounded-xl border border-edge bg-surface-overlay shadow-popover">
-          <div className="max-h-[min(34rem,var(--radix-popover-content-available-height))] overflow-y-auto rounded-xl p-3">
+          <div className="max-h-[min(34rem,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-y-contain touch-pan-y rounded-xl p-3">
             <div className="mb-2.5 flex items-center justify-between gap-2 px-2">
               <h2 className="text-sm font-semibold text-fg">{copy.title}</h2>
               <div className="flex shrink-0 items-center gap-1.5">

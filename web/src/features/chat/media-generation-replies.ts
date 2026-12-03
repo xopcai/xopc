@@ -26,6 +26,9 @@ export function findMediaGenerationReplyIndexes(messages: readonly Message[], to
       // Video draft updates reuse the ID and move the card to the reply that updated it.
       if (id && (toolName === 'video_draft' || !indexes.has(id))) indexes.set(id, index);
     }
+    for (const id of message.generatedMediaIds ?? []) {
+      if (id && (toolName === 'video_draft' || !indexes.has(id))) indexes.set(id, index);
+    }
   });
   return indexes;
 }

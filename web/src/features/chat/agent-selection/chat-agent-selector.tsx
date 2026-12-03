@@ -13,7 +13,11 @@ import {
 } from '@/components/ui/popover-select';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
-import { APP_PORTALED_POPOVER_Z } from '@/lib/settings-shell-dialog-layer';
+import { settingsShellPopoverZClass } from '@/lib/settings-shell-layer.utils';
+import {
+  useResolvedPopoverPortalContainer,
+  useSettingsShellPopoverLayer,
+} from '@/lib/settings-shell-layer-context';
 
 import {
   ExternalRuntimePill,
@@ -88,6 +92,10 @@ export function ChatAgentSelector({
   const agentsMessages = messages(language).agentsSettings;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const settingsShellLayer = useSettingsShellPopoverLayer();
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
+  const popoverZ = settingsShellPopoverZClass(settingsShellLayer, portalContainer !== null);
 
   const filtered = useMemo(
     () => agentsMatchingQuery(items, query, agentsMessages),
@@ -121,6 +129,7 @@ export function ChatAgentSelector({
     <Popover.Root open={open} onOpenChange={handleOpenChange}>
       <Popover.Trigger asChild>
         <button
+          ref={setTriggerElement}
           type="button"
           disabled={disabled}
           data-chat-agent-selector-trigger
@@ -173,14 +182,14 @@ export function ChatAgentSelector({
           )}
         </button>
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={portalContainer ?? undefined}>
         <Popover.Content
           side={contentSide}
           align={contentAlign}
           sideOffset={8}
           collisionPadding={12}
           className={cn(
-            APP_PORTALED_POPOVER_Z,
+            popoverZ,
             selectPopoverContentLayoutClass,
             'xopc-composer-config-popover flex max-h-[min(24rem,calc(100dvh-4rem))] w-[min(22rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-popover',
             interaction,

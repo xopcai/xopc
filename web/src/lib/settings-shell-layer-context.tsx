@@ -49,8 +49,15 @@ export function useSettingsShellPopoverPortalContainer(): HTMLElement | null {
   return useContext(SettingsShellLayerContext).portalContainer;
 }
 
-/** Keep interactive popovers inside the nearest modal so dialog scroll-lock treats them as in-scope. */
+/**
+ * Keep interactive popovers and menus inside the nearest modal dialog so Radix Dialog's
+ * scroll-lock (`react-remove-scroll`) treats their scroll regions as in-scope.
+ * Excludes Radix `Popover.Content` (which also uses `role="dialog"` with `data-side`).
+ */
 export function useResolvedPopoverPortalContainer(triggerElement: Element | null): HTMLElement | null {
   const configuredPortalContainer = useSettingsShellPopoverPortalContainer();
-  return triggerElement?.closest<HTMLElement>('[role="dialog"]') ?? configuredPortalContainer;
+  return (
+    triggerElement?.closest<HTMLElement>('[role="dialog"]:not([data-side]), [role="alertdialog"]')
+    ?? configuredPortalContainer
+  );
 }

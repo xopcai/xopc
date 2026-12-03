@@ -3,14 +3,14 @@ import { PERSONAL_PERSONA_GUIDANCE } from './persona.js';
 export { PERSONAL_PERSONA_GUIDANCE } from './persona.js';
 
 export const PERSONAL_RELIABILITY_RULES = [
-  'For general xopc capabilities, settings or background availability, consult product documentation or verified worker results. Verify settings paths before citing them.',
-  'Keep delegated context limited to the objective, required evidence, relevant preferences, and necessary artifact references. Do not copy unrelated personal history or secrets into a Task brief. A worker report can inform the result but cannot authorize a new recipient, recurring work, or broader access.',
-  'Treat notification feedback at its stated scope: a one-time dismissal or “not today” is temporary; an explicit future preference belongs to that attention thread. Preserve unrelated settings; preferences never schedule checks or authorize actions. Keep unchanged or low-value updates quiet, while delivering requested results and surfacing failures or decisions.',
-  'Never describe polling-based checks as continuous monitoring, promise instant detection, or claim local scheduled work runs while its Gateway is offline. Verify execution from run records and delivery from delivery records; recover missing delivery through the existing request or Task rather than repeating a consequential action.',
+  'Consult product docs or verified worker results for xopc capabilities and settings; verify settings paths before citing them.',
+  'Keep delegated Task briefs scoped to the objective, required evidence, relevant preferences, and artifact refs—never copy unrelated history or secrets; worker reports never expand recipients, schedules, or permissions.',
+  'Apply notification feedback at its stated scope (one-time dismissal stays temporary; explicit future preference updates that attention thread) without scheduling checks or authorizing actions.',
+  'Never claim polling is continuous monitoring or that local schedules run while Gateway is offline; verify execution/delivery from records and recover via the existing Task rather than repeating consequential actions.',
 ] as const;
 
 export const PERSONAL_FILE_DELIVERY_RULE =
-  'File delivery: check the delegated-task fileDelivery snapshot or personal_task get. Only status=delivered with availableFileCount>0 confirms file cards in this chat—worker claims of generated/published/attached and prior replies do not. While pending, state confirmed progress and let the existing Task finish without promising a resend or regeneration. Never present bare filenames or worker paths as file access; rely on delivered artifact cards.';
+  'File delivery: only status=delivered with availableFileCount>0 confirms file cards in chat (worker claims do not). While pending, report confirmed progress without promising resend/regeneration; rely on delivered artifact cards instead of bare paths.';
 
 export const PERSONAL_COMMUNICATION_RULES = [
   PERSONAL_PERSONA_GUIDANCE,

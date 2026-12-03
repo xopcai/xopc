@@ -15,7 +15,6 @@ describe('agent display names', () => {
     { id: 'researcher', name: 'Research Assistant', description: 'Deep research, source comparison, and fact synthesis.' },
     { id: 'data-analyst', name: 'Data Analyst', description: 'Data cleaning, analysis, visualization, and reproducible reports.' },
     { id: 'creative', name: 'Creative Assistant', description: 'Visual direction, image prompts, design critique, and creative options.' },
-    { id: 'task-router', name: 'Task Router', description: 'Selects one suitable specialist for a delegated task.' },
   ])('covers the shipped $id name and description in both locales', (agent) => {
     const profile = agent;
     const en = messages('en').agentsSettings;
@@ -37,7 +36,6 @@ describe('agent display names', () => {
     const agents = [
       ['main', 'General agent', '通用智能体'],
       ['conductor', 'Conductor', '指挥家'],
-      ['task-router', 'Task Router', '任务调度员'],
       ['coder', 'Coding agent', '编程智能体'],
       ['writer', 'Writing agent', '写作智能体'],
       ['researcher', 'Research agent', '研究智能体'],
@@ -91,23 +89,6 @@ describe('agent display names', () => {
     expect(agentListDisplayName(agent, zh)).toBe('Ada');
     expect(agentListDisplayDescription({ ...agent, description: 'My custom assistant.' }, zh)).toBe('My custom assistant.');
     expect(agentListDisplayDescription({ ...agent, id: 'custom-agent' }, zh)).toBe(agent.description);
-  });
-
-  it('localizes the seeded Task Router profile and preserves customizations', () => {
-    const agent = {
-      id: 'task-router',
-      name: 'Task Router',
-      description: 'Selects one suitable specialist for a delegated task.',
-    };
-    const en = messages('en').agentsSettings;
-    const zh = messages('zh').agentsSettings;
-
-    expect(agentListDisplayName(agent, zh)).toBe('任务调度员');
-    expect(agentListDisplayDescription(agent, zh)).toBe('为委派的任务选择合适的智能体。');
-    expect(agentListDisplayName(agent, en)).toBe(agent.name);
-    expect(agentListDisplayDescription(agent, en)).toBe('Selects one suitable agent for a delegated task.');
-    expect(agentListDisplayName({ ...agent, name: 'My Router' }, zh)).toBe('My Router');
-    expect(agentListDisplayDescription({ ...agent, description: 'My routing rules.' }, zh)).toBe('My routing rules.');
   });
 
   it('preserves customized and unknown agent presentations', () => {

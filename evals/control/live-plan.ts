@@ -1,7 +1,7 @@
 import type { CampaignPlan } from './campaign.js';
 
 /** Prepare a bounded plan only; credentials are resolved by the existing isolated launcher at run time. */
-export function livePilotPlan(model: string, origins: string[], includePersonal = false): CampaignPlan {
+export function livePilotPlan(model: string, origins: string[]): CampaignPlan {
   if (!/^[a-z][a-z0-9-]*\/[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(model)) throw new Error('Expected a registered provider/model');
   if (!origins.length || origins.some(origin => new URL(origin).origin !== origin)) throw new Error('Declare exact model HTTP origins');
   const selections = [
@@ -16,9 +16,5 @@ export function livePilotPlan(model: string, origins: string[], includePersonal 
       evidence: [{ path: `{output}/${s.id}/benchmark/evals.db`, manifest: `{output}/${s.id}/benchmark/manifest.json`,
         kind: 'coder-db', benchmark: s.suite, evidenceClass: 'live_controlled', expected: s.cases.length }],
     })) };
-  if (includePersonal) plan.jobs.push({ id: 'personal-live-mixed', timeoutMs: 900000,
-    args: ['--import', 'tsx', 'scripts/personal-repair-live-benchmark.mts', '--rounds', '1', '--scenarios', 'mixed', '--output-dir', '{output}/personal-live'],
-    evidence: [{ path: '{output}/personal-live/summary.json', kind: 'delivery', benchmark: 'personal-delivery', evidenceClass: 'live_product', expected: 1 }],
-  });
   return plan;
 }

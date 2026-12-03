@@ -13,7 +13,7 @@ const option = (name: string, fallback: string) => {
 };
 const root = resolve(option('--root', sourceRoot));
 const suite = option('--suite', 'p0');
-const suiteContract = { p0: { version: 2, count: 10 }, p1: { version: 3, count: 33 }, p2: { version: 4, count: 73 } } as const;
+const suiteContract = { p0: { version: 2, count: 11 }, p1: { version: 3, count: 35 }, p2: { version: 4, count: 71 } } as const;
 if (suite !== 'p0' && suite !== 'p1' && suite !== 'p2') throw new Error('Expected --suite p0, p1 or p2');
 const { version, count } = suiteContract[suite];
 const output = resolve(option('--output', join(sourceRoot, `.xopc-evals/personal/${suite}-current.json`)));
