@@ -1,6 +1,8 @@
+import type { Config } from '../config/schema.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { assessSpecialist, type SpecialistAssessment } from '../agent-matching/service.js';
 import { canAccessConnectorAccount, currentAccountConnections } from '../connectors/account-access.js';
+import { suppressedComposioConnectorIdsForChannels } from '../connectors/channel-overlap.js';
 import { connectionCandidates, rankConnectionCandidatesByEcosystem, resolveConnectionCandidate } from '../connectors/connection-candidates.js';
 import { connectorPrincipalForSession } from '../connectors/principal.js';
 import { getConnectorInstallation, listConnectorConnections } from '../storage/sqlite/connector-repository.js';
@@ -16,7 +18,12 @@ export interface PersonalCapability {
   accounts: { accountId: string; label: string; executorAgentIds: string[] }[];
   reason?: string;
 }
-export function personalCapabilities(conversationId: string, query: string, accountId?: string): PersonalCapability[] {
+export function personalCapabilities(
+  conversationId: string,
+  query: string,
+  accountId?: string,
+  config?: Config,
+): PersonalCapability[] {
   if (!isPersonalConversation(conversationId)) throw new Error('Personal conversation is required');
   const principal = connectorPrincipalForSession(conversationId);
   if (!principal.isLocalOwner) throw new Error('Owner access is required');
@@ -28,7 +35,14 @@ export function personalCapabilities(conversationId: string, query: string, acco
         && (!connection.expiresAt || Date.parse(connection.expiresAt) > Date.now()))
       .map(connection => connection.connectorId),
   );
-  return rankConnectionCandidatesByEcosystem(connectionCandidates(query), activeConnectorIds).map(candidate => {
+  const suppressedConnectorIds = suppressedComposioConnectorIdsForChannels({
+    config,
+    activeConnectorIds,
+  });
+  return rankConnectionCandidatesByEcosystem(
+    connectionCandidates(query, suppressedConnectorIds.size > 0 ? { suppressedConnectorIds } : undefined),
+    activeConnectorIds,
+  ).map(candidate => {
     resolveConnectionCandidate(candidate.candidateRef);
     const installation = getConnectorInstallation(`${candidate.candidateRef}-${principal.principalId}`);
     const executorProfiles: NonNullable<PersonalCapability['executorProfiles']> = [];

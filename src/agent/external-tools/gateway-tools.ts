@@ -14,6 +14,11 @@ import { createPersonalRequestExecutionAuthorizer } from '../../personal-agent/r
 import { personalRequestForExecution } from '../../personal-agent/request-repository.js';
 import { parseExternalToolRef } from './refs.js';
 import { listConnectorInstances } from '../../connectors/instances.js';
+import {
+  buildNativeChannelCoverageResult,
+  resolveNativeChannelIdForConnector,
+  suppressedComposioConnectorIdsForChannels,
+} from '../../connectors/channel-overlap.js';
 import { resolvePluginConnectionCandidate } from '../../connectors/plugin-connection.js';
 import { resolveConnectionCandidate } from '../../connectors/connection-candidates.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
@@ -205,11 +210,29 @@ export function createExternalToolGatewayTools(
         return textResult({ status: 'already_connected', selectedConnections: selected,
           instruction: 'These accounts were already checked for this objective. Missing tool contracts are a tool availability problem. Do not request authorization again or invent a revision. Explain the unavailable capability and stop retrying the same tools.' });
       }
+      const config = getConfig?.();
+      const explicitlyRequestedComposio = /\bcomposio\b/i.test(params.purpose);
+      const activeConnectorIds = new Set(
+        listConnectorConnections({ principalId: principal.principalId })
+          .filter(connection => connection.status === 'active'
+            && (!connection.expiresAt || Date.parse(connection.expiresAt) > Date.now()))
+          .map(connection => connection.connectorId),
+      );
+      const suppressedByChannel = !explicitlyRequestedComposio
+        ? suppressedComposioConnectorIdsForChannels({ config, activeConnectorIds })
+        : new Set<string>();
+      const coveredRequirements = params.requirements.filter(item => suppressedByChannel.has(item.candidateRef));
+      const remainingRequirements = params.requirements.filter(item => !suppressedByChannel.has(item.candidateRef));
+      if (coveredRequirements.length > 0 && remainingRequirements.length === 0) {
+        const firstCovered = coveredRequirements[0]!;
+        const channelId = resolveNativeChannelIdForConnector(firstCovered.candidateRef) ?? firstCovered.candidateRef;
+        return textResult(buildNativeChannelCoverageResult(channelId, firstCovered.candidateRef, config));
+      }
+      const effectiveRequirements = remainingRequirements.length > 0 ? remainingRequirements : params.requirements;
       const result = requireSessionConnection({ conversationId: context.conversationId,
         principalId: principal.principalId, agentId: principal.agentId ?? 'main', summary: params.purpose, checkpoint: params.checkpoint,
-        needs: await Promise.all(params.requirements.map(async item => {
+        needs: await Promise.all(effectiveRequirements.map(async item => {
           const storeRef = parseStoreConnectorCandidateRef(item.candidateRef);
-          const config = getConfig?.();
           const plugin = await resolvePluginConnectionCandidate(item.candidateRef, config);
           if (plugin) {
             if (item.accountId || item.accountSelector) throw new Error('Choose the plugin account in its connection form.');

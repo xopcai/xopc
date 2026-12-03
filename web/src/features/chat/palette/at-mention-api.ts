@@ -2,6 +2,7 @@ import { resolveSkillPresentation } from '@xopcai/composer-core/skill-localizati
 import type { EndpointKind } from '@xopcai/endpoint-tools-protocol';
 
 import { fetchChatAgents } from '@/features/chat/agent-selection/chat-agents-api';
+import { fetchAgentRuntimeModelsCached } from '@/features/chat/api/registry-api';
 import { getChatSkillsCached } from '@/features/chat/palette/command-palette-api';
 import { fetchManagedDevices } from '@/features/endpoint-tools/management-api';
 import {
@@ -62,6 +63,8 @@ export interface AtMentionSessionItem extends AtMentionItemBase {
 export interface AtMentionSkillItem extends AtMentionItemBase {
   kind: 'skill';
   canonicalName: string;
+  /** Custom wire text inserted on selection (e.g. external runtime `/${name} ` instead of `/skill:${name} `). */
+  insertText?: string;
 }
 
 export interface AtMentionAgentItem extends AtMentionItemBase {
@@ -348,6 +351,37 @@ export const atMentionProviders: readonly AtMentionProvider[] = [
   {
     kind: 'skill',
     async search(query, context) {
+      const normalizedAgentId = context.currentAgentId?.trim().toLowerCase();
+      if (normalizedAgentId) {
+        const agentsPayload = await fetchChatAgents().catch(() => null);
+        const externalAgent = agentsPayload?.items.find(
+          (agent) => agent.id === normalizedAgentId && Boolean(agent.execution),
+        );
+        if (externalAgent) {
+          const runtimeData = await fetchAgentRuntimeModelsCached(externalAgent.id).catch(() => undefined);
+          const runtimeLabel = runtimeData?.runtimeLabel || externalAgent.name || externalAgent.id;
+          const seen = new Set<string>();
+          const items: AtMentionSkillItem[] = [];
+          for (const cmd of runtimeData?.commands ?? []) {
+            const name = cmd.name.trim().replace(/^\/+/, '');
+            const key = name.toLowerCase();
+            if (!name || seen.has(key)) continue;
+            seen.add(key);
+            const description = cmd.description || `${runtimeLabel} ${cmd.source}`;
+            if (!includesQuery(query, name, description, cmd.source)) continue;
+            items.push({
+              id: `ext-skill:${externalAgent.id}:${name}`,
+              kind: 'skill',
+              name,
+              description,
+              canonicalName: name,
+              insertText: `/${name} `,
+            });
+            if (items.length >= 5) break;
+          }
+          return items;
+        }
+      }
       const payload = await getChatSkillsCached(context.currentAgentId, context.conversationId);
       return payload.skills.flatMap((skill): AtMentionSkillItem[] => {
         if (!skill.availableForCurrentAgent) return [];
