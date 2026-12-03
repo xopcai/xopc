@@ -1,9 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import {
-  ArrowUpCircle,
   BadgeCheck,
   BookOpen,
   Check,
+  CheckCircle2,
   Clock,
   CopyPlus,
   Download,
@@ -14,7 +14,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useSWR from 'swr';
 
@@ -31,6 +31,8 @@ import {
   type StoreAgentInstallPayload,
 } from './agent-store-api';
 
+const STORE_CARD_GRID_CLASS = 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3';
+
 function localizedDisplay(item: StoreAgentCatalogItem, zh: boolean): { title: string; description: string } {
   const loc = item.localizations?.[zh ? 'zh-CN' : 'en'] ?? item.localizations?.en ?? item.localizations?.['zh-CN'];
   return {
@@ -41,21 +43,27 @@ function localizedDisplay(item: StoreAgentCatalogItem, zh: boolean): { title: st
 
 function StoreAgentIcon({ item, size = 'md' }: { item: Pick<StoreAgentCatalogItem, 'branding' | 'name' | 'agentMeta'>; size?: 'md' | 'lg' }) {
   const [failed, setFailed] = useState(false);
+  const iconUrl = item.branding?.iconUrl;
+  useEffect(() => {
+    setFailed(false);
+  }, [iconUrl]);
+
   const frame = size === 'lg' ? 'size-12 rounded-2xl' : 'size-10 rounded-xl';
-  const imgSize = size === 'lg' ? 'size-10' : 'size-8';
   return (
-    <span className={cn('flex shrink-0 items-center justify-center overflow-hidden border border-edge bg-surface-elevated', frame)}>
-      {item.branding?.iconUrl && !failed ? (
+    <span className={cn('flex shrink-0 items-center justify-center overflow-hidden', frame)}>
+      {iconUrl && !failed ? (
         <img
-          src={item.branding.iconUrl}
+          src={iconUrl}
           alt=""
           loading="lazy"
           draggable={false}
-          className={cn(imgSize, 'object-contain')}
+          className="size-full object-contain"
           onError={() => setFailed(true)}
         />
       ) : (
-        <span className="text-base">{item.agentMeta?.emoji ?? '🤖'}</span>
+        <span className="flex size-full items-center justify-center bg-surface-base text-base">
+          {item.agentMeta?.emoji ?? '🤖'}
+        </span>
       )}
     </span>
   );
@@ -64,14 +72,14 @@ function StoreAgentIcon({ item, size = 'md' }: { item: Pick<StoreAgentCatalogIte
 function AgentStoreSkeleton() {
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1.5">
         {Array.from({ length: 7 }, (_, i) => (
-          <Skeleton key={i} className="h-8 w-20 rounded-full" />
+          <Skeleton key={i} className="h-7 w-16 rounded-full" />
         ))}
       </div>
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+      <div className={STORE_CARD_GRID_CLASS}>
         {Array.from({ length: 6 }, (_, i) => (
-          <Skeleton key={i} className="h-40 rounded-xl" />
+          <Skeleton key={i} className="h-[8.25rem] rounded-xl" />
         ))}
       </div>
     </div>
@@ -119,6 +127,7 @@ export function AgentStoreDetailModal({
       const result = await installAgentFromStore({
         packageName,
         ...(version ? { version } : {}),
+        locale: zh ? 'zh-CN' : 'en',
         remix,
         includeRoutines,
       });
@@ -138,11 +147,11 @@ export function AgentStoreDetailModal({
   return (
     <Dialog.Root open={Boolean(packageName)} onOpenChange={(open) => { if (!open && !installing) onClose(); }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px]" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-50 flex h-[min(82vh,740px)] w-[min(94vw,720px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-elevated shadow-xl focus:outline-none"
+          className="fixed left-1/2 top-1/2 z-50 flex h-[min(82vh,740px)] w-[min(94vw,720px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-edge bg-surface-overlay shadow-float focus:outline-none"
         >
-          <div className="flex shrink-0 items-start justify-between gap-4 border-b border-edge px-6 py-4">
+          <div className="flex shrink-0 items-start justify-between gap-4 border-b border-edge-subtle px-6 py-4">
             <div className="flex min-w-0 items-center gap-3.5">
               {detail ? <StoreAgentIcon item={detail} size="lg" /> : <Skeleton className="size-12 rounded-2xl" />}
               <div className="min-w-0">
@@ -223,7 +232,7 @@ export function AgentStoreDetailModal({
                 <p className="text-sm leading-relaxed text-fg">{titleAndDesc?.description}</p>
 
                 {meta?.oneJob || meta?.antiJobs?.length ? (
-                  <div className="rounded-xl border border-edge bg-surface p-4 space-y-3">
+                  <div className="rounded-xl bg-surface-panel p-4 space-y-3">
                     {meta.oneJob ? (
                       <div>
                         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-fg-muted">
@@ -255,9 +264,9 @@ export function AgentStoreDetailModal({
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
                       {meta.playbooks.map((pb) => (
-                        <div key={pb.name} className="rounded-xl border border-edge bg-surface p-3">
+                        <div key={pb.name} className="rounded-xl bg-surface-panel p-3">
                           <div className="text-sm font-medium text-fg">{pb.title}</div>
-                          <div className="font-mono text-[11px] text-fg-muted">{pb.name}</div>
+                          <div className="font-mono text-[11px] text-fg-subtle">{pb.name}</div>
                           {pb.summary ? <p className="mt-1 text-xs text-fg-muted">{pb.summary}</p> : null}
                         </div>
                       ))}
@@ -284,7 +293,7 @@ export function AgentStoreDetailModal({
                     </div>
                     <div className="space-y-2">
                       {meta.routines.map((rt) => (
-                        <div key={rt.id} className="flex items-center justify-between gap-3 rounded-xl border border-edge bg-surface px-3.5 py-2.5 text-xs">
+                        <div key={rt.id} className="flex items-center justify-between gap-3 rounded-xl bg-surface-panel px-3.5 py-2.5 text-xs">
                           <span className="font-medium text-fg">{rt.name}</span>
                           <span className="font-mono text-fg-muted">{rt.scheduleSummary}</span>
                         </div>
@@ -303,7 +312,7 @@ export function AgentStoreDetailModal({
                       {detail.dependencyStatus.map((dep) => (
                         <span
                           key={`${dep.kind}:${dep.name}`}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-edge bg-surface px-3 py-1 text-xs text-fg"
+                          className="inline-flex items-center gap-1.5 rounded-full bg-surface-panel px-3 py-1 text-xs text-fg"
                           title={dep.reason}
                         >
                           <span className="font-medium">{dep.displayName ?? dep.name}</span>
@@ -330,7 +339,7 @@ export function AgentStoreDetailModal({
                     </div>
                     <ul className="space-y-1.5">
                       {meta.starterPrompts.map((prompt, idx) => (
-                        <li key={idx} className="rounded-lg bg-surface px-3 py-2 text-xs text-fg-muted">
+                        <li key={idx} className="rounded-xl bg-surface-panel px-3.5 py-2 text-xs text-fg-muted">
                           “{prompt}”
                         </li>
                       ))}
@@ -341,7 +350,7 @@ export function AgentStoreDetailModal({
             )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-edge bg-surface px-6 py-3.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-edge-subtle bg-surface-grouped px-6 py-3.5">
             <span className="text-xs text-fg-muted">
               {zh ? '克隆为本地可编辑副本 · 继承你的默认模型与安全护栏' : 'Clones as an editable local copy · inherits your default model & guardrails'}
             </span>
@@ -431,7 +440,7 @@ export function AgentStorePanel({
     setUpgradingId(item.installedAgentId);
     setActionError(null);
     try {
-      await upgradeStoreAgent(item.installedAgentId);
+      await upgradeStoreAgent(item.installedAgentId, undefined, locale);
       await mutate();
       onCatalogMutated();
     } catch (cause) {
@@ -441,26 +450,30 @@ export function AgentStorePanel({
     }
   };
 
+  const items = data?.items ?? [];
+  const categories = data?.categories ?? [];
+  const categoryLabels = useMemo(
+    () => new Map(categories.map((cat) => [cat.id, cat.label])),
+    [categories],
+  );
+
   if (isLoading && !data) {
     return <AgentStoreSkeleton />;
   }
 
   if (error && !data) {
     return (
-      <div className="rounded-xl border border-edge bg-surface-elevated p-6 space-y-3">
+      <div className="rounded-xl bg-surface-panel p-6 space-y-3">
         <p className="text-sm text-danger-fg">
           {zh ? '无法连接到 Agent 商店：' : 'Unable to reach Agent Store: '}
           {error instanceof Error ? error.message : String(error)}
         </p>
-        <Button variant="secondary" className="px-3 py-1.5 text-xs" onClick={() => void mutate()}>
+        <Button variant="secondary" className="h-8 px-3 text-xs" onClick={() => void mutate()}>
           {zh ? '重试' : 'Retry'}
         </Button>
       </div>
     );
   }
-
-  const items = data?.items ?? [];
-  const categories = data?.categories ?? [];
 
   return (
     <div className="space-y-4">
@@ -469,7 +482,7 @@ export function AgentStorePanel({
       ) : null}
 
       {categories.length > 0 ? (
-        <div role="group" aria-label={zh ? '智能体分类' : 'Agent categories'} className="flex flex-wrap gap-2">
+        <div role="group" aria-label={zh ? '智能体分类' : 'Agent categories'} className="flex flex-wrap items-center gap-1.5">
           {[{ id: '', label: zh ? '全部' : 'All' }, ...categories].map((cat) => {
             const active = selectedCategory === cat.id;
             return (
@@ -479,10 +492,10 @@ export function AgentStorePanel({
                 aria-pressed={active}
                 onClick={() => setSelectedCategory(cat.id)}
                 className={cn(
-                  'rounded-full border px-3 py-1.5 text-xs font-medium transition-colors',
+                  'rounded-full px-3 py-1.5 text-xs font-medium transition-colors',
                   active
-                    ? 'border-accent/40 bg-accent-soft text-accent'
-                    : 'border-edge bg-surface-elevated text-fg-muted hover:bg-surface-hover hover:text-fg',
+                    ? 'bg-surface-active text-fg'
+                    : 'text-fg-muted hover:bg-surface-hover hover:text-fg',
                 )}
               >
                 {cat.label}
@@ -493,113 +506,79 @@ export function AgentStorePanel({
       ) : null}
 
       {items.length === 0 ? (
-        <div className="rounded-xl border border-edge bg-surface-elevated p-8 text-center text-sm text-fg-muted">
+        <div className="rounded-xl bg-surface-panel p-10 text-center text-sm text-fg-muted">
           {zh ? '没有匹配的商店智能体。' : 'No matching store agents found.'}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className={STORE_CARD_GRID_CLASS}>
           {items.map((item) => {
             const { title, description } = localizedDisplay(item, zh);
-            const playbookCount = item.agentMeta?.playbooks?.length ?? 0;
-            const routineCount = item.agentMeta?.routines?.length ?? 0;
-            const depCount =
-              (item.agentMeta?.dependencies?.plugins?.length ?? 0) +
-              (item.agentMeta?.dependencies?.skills?.length ?? 0) +
-              (item.agentMeta?.dependencies?.apps?.length ?? 0);
+            const primaryCategory = item.categories?.[0];
+            const categoryLabel = primaryCategory ? categoryLabels.get(primaryCategory) : undefined;
 
             return (
-              <div
+              <article
                 key={item.id}
-                onClick={() => { setSelectedSlug(item.name); setSelectedVersion(undefined); }}
-                className="group flex cursor-pointer flex-col justify-between rounded-xl border border-edge bg-surface-elevated p-4 transition-colors hover:border-edge-strong hover:bg-surface-hover"
+                className="group relative isolate flex min-h-[8.25rem] flex-col rounded-xl bg-surface-panel p-4 transition-colors hover:bg-surface-panel-hover focus-within:ring-2 focus-within:ring-accent/30"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <StoreAgentIcon item={item} />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="truncate text-sm font-semibold text-fg">{title}</h3>
-                          {item.verified ? (
-                            <BadgeCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                          ) : null}
-                        </div>
-                        <p className="truncate font-mono text-[11px] text-fg-muted">{item.name}</p>
-                      </div>
+                <button
+                  type="button"
+                  aria-label={title}
+                  onClick={() => { setSelectedSlug(item.name); setSelectedVersion(undefined); }}
+                  className="absolute inset-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                />
+
+                <div className="flex items-start justify-between gap-3">
+                  <div className="pointer-events-none relative flex min-w-0 items-center gap-3">
+                    <StoreAgentIcon item={item} />
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-semibold tracking-[-0.01em] text-fg" title={title}>
+                        {title}
+                      </h3>
+                      {categoryLabel ? (
+                        <p className="mt-0.5 truncate text-xs text-fg-subtle">{categoryLabel}</p>
+                      ) : null}
                     </div>
-                    {item.installed ? (
-                      <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                        {zh ? '已安装' : 'Installed'}
-                      </span>
-                    ) : null}
                   </div>
 
-                  <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
-                    {description}
-                  </p>
-
-                  {(playbookCount > 0 || routineCount > 0 || depCount > 0) ? (
-                    <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] text-fg-muted">
-                      {playbookCount > 0 ? (
-                        <span className="rounded-md bg-surface px-2 py-0.5">
-                          {zh ? `${playbookCount} Playbooks` : `${playbookCount} playbooks`}
+                  <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+                    {item.installed ? (
+                      <>
+                        {item.updateAvailable && item.installedAgentId ? (
+                          <Button
+                            variant="tonal"
+                            className="h-7 rounded-full px-2.5 py-0 text-xs font-medium"
+                            disabled={upgradingId === item.installedAgentId}
+                            onClick={() => void handleUpgrade(item)}
+                          >
+                            {upgradingId === item.installedAgentId ? <Loader2 className="size-3 animate-spin" /> : null}
+                            {zh ? '更新' : 'Update'}
+                          </Button>
+                        ) : null}
+                        <span className="inline-flex h-7 items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="size-3" aria-hidden />
+                          {zh ? '已安装' : 'Installed'}
                         </span>
-                      ) : null}
-                      {routineCount > 0 ? (
-                        <span className="rounded-md bg-surface px-2 py-0.5">
-                          {zh ? `${routineCount} 定时任务` : `${routineCount} routines`}
-                        </span>
-                      ) : null}
-                      {depCount > 0 ? (
-                        <span className="rounded-md bg-surface px-2 py-0.5">
-                          {zh ? `${depCount} 关联能力` : `${depCount} apps`}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-
-                <div
-                  className="mt-4 flex items-center justify-between gap-2 border-t border-edge/60 pt-3"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <span className="text-[11px] text-fg-muted">@{item.author.username}</span>
-                  <div className="flex items-center gap-1.5">
-                    {item.installed && item.updateAvailable && item.installedAgentId ? (
-                      <Button
-                        variant="secondary"
-                        className="px-2.5 py-1 text-xs"
-                        disabled={upgradingId === item.installedAgentId}
-                        onClick={() => void handleUpgrade(item)}
-                      >
-                        {upgradingId === item.installedAgentId
-                          ? <Loader2 className="size-3 animate-spin" />
-                          : <ArrowUpCircle className="size-3" />}
-                        {zh ? '更新' : 'Update'}
-                      </Button>
-                    ) : null}
-                    {item.installed && item.installedAgentId ? (
-                      <Button
-                        variant="secondary"
-                        className="px-2.5 py-1 text-xs"
-                        onClick={() => onStartChat(item.installedAgentId!)}
-                      >
-                        <MessageSquare className="size-3" />
-                        {zh ? '对话' : 'Chat'}
-                      </Button>
+                      </>
                     ) : (
                       <Button
-                        variant="primary"
-                        className="px-2.5 py-1 text-xs"
+                        variant="tonal"
+                        className="h-7 rounded-full px-3 py-0 text-xs font-medium"
                         onClick={() => { setSelectedSlug(item.name); setSelectedVersion(undefined); }}
                       >
-                        <Download className="size-3" />
-                        {zh ? '查看与安装' : 'Install'}
+                        {zh ? '获取' : 'Get'}
                       </Button>
                     )}
                   </div>
                 </div>
-              </div>
+
+                <p
+                  className="pointer-events-none relative mt-3 line-clamp-2 text-[13px] leading-[1.45] text-fg-muted"
+                  title={description}
+                >
+                  {description}
+                </p>
+              </article>
             );
           })}
         </div>

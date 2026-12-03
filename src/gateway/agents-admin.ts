@@ -42,6 +42,34 @@ import { isPathUnderWorkspace, resolveWorkspaceSafePath } from './workspace-edit
 
 const EDITABLE_PROFILE_MARKDOWN_NAMES = new Set<string>([...AGENT_PROFILE_MARKDOWN_SYSTEM_FILES]);
 
+export type StoreAgentLocalizations = Record<string, { displayName?: string; description?: string }>;
+
+function extractStoreLocalizations(manifestJson: string | undefined): StoreAgentLocalizations | undefined {
+  if (!manifestJson) return undefined;
+  try {
+    const parsed = JSON.parse(manifestJson) as { localizations?: unknown };
+    if (!parsed.localizations || typeof parsed.localizations !== 'object' || Array.isArray(parsed.localizations)) {
+      return undefined;
+    }
+    const out: StoreAgentLocalizations = {};
+    for (const [localeKey, entry] of Object.entries(parsed.localizations as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const rec = entry as Record<string, unknown>;
+      const displayName = typeof rec.displayName === 'string' && rec.displayName.trim() ? rec.displayName.trim() : undefined;
+      const description = typeof rec.description === 'string' && rec.description.trim() ? rec.description.trim() : undefined;
+      if (displayName || description) {
+        out[localeKey] = {
+          ...(displayName ? { displayName } : {}),
+          ...(description ? { description } : {}),
+        };
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export type GatewayAgentRow = {
   id: string;
   revision?: number;
@@ -60,6 +88,7 @@ export type GatewayAgentRow = {
   sourceKind?: 'authored' | 'starter' | 'store';
   storePackageName?: string;
   storeVersion?: string;
+  storeLocalizations?: StoreAgentLocalizations;
   customized?: boolean;
 };
 
@@ -102,6 +131,7 @@ export async function listGatewayAgents(
       identity?.avatar?.trim()
       || (entry.execution ? externalRuntimeDefaultAvatar(entry.execution.kind) : undefined);
     const storedRow = new AgentCatalogRepository().get(entry.id);
+    const storeLocalizations = extractStoreLocalizations(storedRow?.storeManifestJson);
     agents.push({
       id,
       name: identity?.name ?? id,
@@ -119,6 +149,7 @@ export async function listGatewayAgents(
         sourceKind: storedRow.sourceKind,
         ...(storedRow.storePackageName ? { storePackageName: storedRow.storePackageName } : {}),
         ...(storedRow.storeVersion ? { storeVersion: storedRow.storeVersion } : {}),
+        ...(storeLocalizations ? { storeLocalizations } : {}),
         customized: storedRow.customized,
       } : {}),
     });

@@ -132,12 +132,20 @@ export interface StoreAgentRoutineBlueprint {
   enabled: false;
 }
 
+export type StoreAgentLocalizationEntry = {
+  displayName?: string;
+  description?: string;
+};
+
+export type StoreAgentLocalizations = Record<string, StoreAgentLocalizationEntry>;
+
 export interface ParsedAgentBlueprint {
   slug: string;
   version: string;
   category?: string;
   categories: string[];
   profile: AgentProfile;
+  localizations?: StoreAgentLocalizations;
   specialistProfile?: AgentEntry['specialistProfile'];
   toolAllowlist?: string[];
   suggestedToolPolicies?: NonNullable<AgentEntry['tools']>;
@@ -154,6 +162,77 @@ export interface ParsedAgentBlueprint {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function normalizeStoreLocale(locale: string | undefined): 'zh-CN' | 'en' | undefined {
+  const normalized = locale?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === 'zh' || normalized.startsWith('zh-')) return 'zh-CN';
+  if (normalized === 'en' || normalized.startsWith('en-')) return 'en';
+  return undefined;
+}
+
+function parseStoreLocalizations(raw: unknown): StoreAgentLocalizations | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: StoreAgentLocalizations = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isRecord(value)) continue;
+    const displayName = typeof value.displayName === 'string' && value.displayName.trim()
+      ? value.displayName.trim()
+      : undefined;
+    const description = typeof value.description === 'string' && value.description.trim()
+      ? value.description.trim()
+      : undefined;
+    if (!displayName && !description) continue;
+    const canonicalKey = normalizeStoreLocale(key) ?? key.trim();
+    if (!canonicalKey) continue;
+    out[canonicalKey] = {
+      ...(displayName ? { displayName } : {}),
+      ...(description ? { description } : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function mergeStoreLocalizations(
+  blueprint: Pick<ParsedAgentBlueprint, 'profile' | 'localizations'>,
+  pkgLocalizations: unknown,
+): StoreAgentLocalizations | undefined {
+  const merged: StoreAgentLocalizations = {};
+  const fromBlueprint = blueprint.localizations ?? {};
+  const fromPkg = parseStoreLocalizations(pkgLocalizations) ?? {};
+  for (const source of [fromPkg, fromBlueprint]) {
+    for (const [key, entry] of Object.entries(source)) {
+      merged[key] = {
+        ...merged[key],
+        ...(entry.displayName ? { displayName: entry.displayName } : {}),
+        ...(entry.description ? { description: entry.description } : {}),
+      };
+    }
+  }
+  if (Object.keys(merged).length > 0 && !merged.en) {
+    merged.en = {
+      displayName: blueprint.profile.name,
+      ...(blueprint.profile.description ? { description: blueprint.profile.description } : {}),
+    };
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
+function applyLocalizedProfile(
+  profile: AgentProfile,
+  localizations: StoreAgentLocalizations | undefined,
+  locale: string | undefined,
+): AgentProfile {
+  const target = normalizeStoreLocale(locale);
+  if (!target || !localizations) return profile;
+  const localized = localizations[target];
+  if (!localized) return profile;
+  return {
+    ...profile,
+    ...(localized.displayName ? { name: localized.displayName } : {}),
+    ...(localized.description ? { description: localized.description } : {}),
+  };
 }
 
 function isAllowedAgentRelPath(rel: string): boolean {
@@ -423,6 +502,7 @@ export function extractAndValidateAgentBlueprint(
   const starterPrompts = Array.isArray(rawManifest.starterPrompts)
     ? rawManifest.starterPrompts.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
     : undefined;
+  const localizations = parseStoreLocalizations(rawManifest.localizations);
 
   return {
     slug,
@@ -430,6 +510,7 @@ export function extractAndValidateAgentBlueprint(
     ...(typeof rawManifest.category === 'string' ? { category: rawManifest.category.trim() } : {}),
     categories,
     profile: parsedProfile.data,
+    ...(localizations ? { localizations } : {}),
     ...(specialistProfile ? { specialistProfile } : {}),
     ...(toolAllowlist ? { toolAllowlist } : {}),
     ...(suggestedToolPolicies ? { suggestedToolPolicies } : {}),
@@ -667,6 +748,7 @@ export class AgentStoreService {
     packageName: string;
     version?: string;
     agentId?: string;
+    locale?: string;
     verifiedOnly?: boolean;
     remix?: boolean;
     includeRoutines?: boolean;
@@ -717,9 +799,11 @@ export class AgentStoreService {
     const agentId = this.allocateAgentId(params.agentId, slug, blueprint.profile.name);
     const defaults = this.repository.getSettings().defaults;
     const clampedTools = clampStoreToolPolicies(blueprint.suggestedToolPolicies, defaults.tools);
+    const localizations = mergeStoreLocalizations(blueprint, resolved.pkg.localizations);
+    const localizedProfile = applyLocalizedProfile(blueprint.profile, localizations, params.locale);
 
     const profile: AgentProfile = {
-      ...blueprint.profile,
+      ...localizedProfile,
       ...(resolved.pkg.branding?.iconUrl ? { avatar: resolved.pkg.branding.iconUrl } : {}),
     };
 
@@ -744,7 +828,7 @@ export class AgentStoreService {
       if (allowRoutines && this.deps.automationService && blueprint.routines.length > 0) {
         for (const rt of blueprint.routines) {
           const created = await this.deps.automationService.create({
-            name: `${blueprint.profile.name}: ${rt.name}`,
+            name: `${profile.name}: ${rt.name}`,
             ...(rt.description ? { description: rt.description } : {}),
             enabled: false,
             trigger: rt.trigger,
@@ -775,6 +859,7 @@ export class AgentStoreService {
       const storedManifest = JSON.stringify({
         slug,
         version: resolved.version,
+        ...(localizations ? { localizations } : {}),
         agentMeta: resolved.pkg.agentMeta ?? {
           dependencies: blueprint.dependencies,
           onboardingPrompt: blueprint.onboardingPrompt,
@@ -825,7 +910,7 @@ export class AgentStoreService {
 
   async upgradeFromStore(
     agentIdRaw: string,
-    params: { version?: string; verifiedOnly?: boolean } = {},
+    params: { version?: string; locale?: string; verifiedOnly?: boolean } = {},
   ): Promise<StoredAgent> {
     const agentId = normalizeAgentId(agentIdRaw);
     const current = this.repository.get(agentId);
@@ -863,8 +948,10 @@ export class AgentStoreService {
       if (existsSync(profileDir)) await cp(profileDir, join(backupDir, 'profile'), { recursive: true });
       if (existsSync(skillsDir)) await cp(skillsDir, join(backupDir, 'skills'), { recursive: true });
 
+      const localizations = mergeStoreLocalizations(blueprint, resolved.pkg.localizations);
+      const localizedProfile = applyLocalizedProfile(blueprint.profile, localizations, params.locale);
       const profile: AgentProfile = {
-        ...blueprint.profile,
+        ...localizedProfile,
         ...(resolved.pkg.branding?.iconUrl ? { avatar: resolved.pkg.branding.iconUrl } : {}),
       };
       await this.catalogService.update(
@@ -888,6 +975,7 @@ export class AgentStoreService {
         storeManifestJson: JSON.stringify({
           slug,
           version: resolved.version,
+          ...(localizations ? { localizations } : {}),
           agentMeta: resolved.pkg.agentMeta ?? { dependencies: blueprint.dependencies },
         }),
         customized: false,
