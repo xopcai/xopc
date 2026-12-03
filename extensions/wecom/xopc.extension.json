@@ -97,16 +97,6 @@
           "accounts": {
             "type": "object"
           }
-        },
-        "if": {
-          "properties": { "enabled": { "const": false } },
-          "required": ["enabled"]
-        },
-        "else": {
-          "anyOf": [
-            { "required": ["botId", "secret"] },
-            { "required": ["accounts"] }
-          ]
         }
       },
       "uiHints": {

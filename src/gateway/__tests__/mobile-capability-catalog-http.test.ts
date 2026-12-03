@@ -134,7 +134,7 @@ it.each(['dingtalk', 'wecom', 'slack', 'discord'])('saves disabled %s preference
     const entry = buildChannelCatalogForConfig(config).byId.get(id);
     expect(getChannelSetupStatus(config, id, entry)).toMatchObject({ enabled: false, ready: false });
     const active = ConfigSchema.parse({ channels: { [id]: { ...preferences, enabled: true } } });
-    expect(validateChannelPluginConfigs(active)).toContainEqual(expect.stringContaining('must have required property'));
+    expect(validateChannelPluginConfigs(active)).toContainEqual(expect.stringContaining('required credentials'));
   } finally {
     vi.unstubAllEnvs();
     closeXopcDatabase();
