@@ -85,6 +85,7 @@ import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
 import { createPersonalReadTool } from './personal-read-tool.js';
 import { createPersonalNoteTool } from './personal-note-tool.js';
+import { createPersonalCalendarTool } from './personal-calendar-tool.js';
 import { createPersonalScheduleTool } from './personal-schedule-tool.js';
 import { createPersonalResultTool } from './personal-result-tool.js';
 import { createPersonalTaskTool, type PersonalTaskToolDeps } from './personal-task-tool.js';
@@ -193,6 +194,7 @@ export interface ToolFactoryDeps {
   getAutomationService?: () => AutomationService | undefined;
   /** Gateway: enables the `chat_schedule` conversation follow-up tool. */
   getChatScheduleService?: () => import('../../chat-schedules/index.js').ChatScheduleService | undefined;
+  getCalendarService?: () => import('../../calendar/index.js').CalendarService | undefined;
   getProactiveHubService?: () => import('../../proactive-hub/triage-service.js').ProactiveHubService | undefined;
   getMatterInvestigator?: () => import('../../proactive-hub/matter-investigator.js').MatterInvestigatorService | undefined;
   onMatterMutated?: (info: { matterId: string; kind: 'created' | 'updated' | 'resolved' }) => void;
@@ -705,6 +707,7 @@ export class AgentToolsFactory {
       getCurrentAgentId: () => options?.agentId,
       getCurrentConversationId: () => this.deps.getCurrentContext()?.conversationId,
       getAutomationService: this.deps.getAutomationService,
+      getCalendarService: this.deps.getCalendarService,
       getNotesService: this.deps.getNotesService,
       getProjectService: this.deps.getProjectService,
       getWorkDiscovery: this.deps.getWorkDiscovery,
@@ -1041,6 +1044,7 @@ export class AgentToolsFactory {
         || this.deps.getSelfConfigService
         || this.deps.getSetupSceneService
         || this.deps.getAutomationService
+        || this.deps.getCalendarService
         || this.deps.getProjectService
         || this.deps.getNotesService
         || this.deps.getLocalAppService
@@ -1064,6 +1068,10 @@ export class AgentToolsFactory {
               })] : []),
               ...(this.deps.getNotesService ? [createPersonalNoteTool({
                 ...productToolDeps,
+                getCurrentConversationId: currentConversationId,
+              })] : []),
+              ...(this.deps.getCalendarService ? [createPersonalCalendarTool({
+                getCalendarService: this.deps.getCalendarService,
                 getCurrentConversationId: currentConversationId,
               })] : []),
               ...(this.deps.getAutomationService ? [createPersonalScheduleTool({
