@@ -25,7 +25,7 @@ import {
   toWorkspaceRelativePath,
 } from '../../presentation.js';
 import { projectMcpServersForClaude } from '../../mcp-bridge.js';
-import { isExternalLeadingSlashCommand } from '../../slash-commands.js';
+import { isExternalLeadingSlashCommand } from '../../slash-command-parser.js';
 import {
   checkinPooledExternalSession,
   checkoutPooledExternalSession,
