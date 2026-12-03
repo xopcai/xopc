@@ -263,19 +263,17 @@ describe('composer selection and atomic deletion', () => {
   });
 });
 
-describe('Personal AI plain slash input', () => {
-  it('renders commands and Skills as editable text while preserving reference pills', () => {
+describe('Personal AI composer wire input', () => {
+  it('renders commands, Skills, and reference pills consistently with standard chat', () => {
     refreshSlashCommandWireIndex([{ name: 'new', aliases: [], acceptsArgs: false } as unknown as CommandEntry]);
     const root = document.createElement('div');
     document.body.append(root);
     const text = `/new /skill:weather ${contextRefWireToken('ref-1')}`;
     applyWireToEditor(root, text, undefined, PERSONAL_COMPOSER_CAPABILITIES);
-    expect(root.querySelector('[data-slash-command], [data-skill]')).toBeNull();
+    expect(root.querySelector('[data-slash-command]')).not.toBeNull();
+    expect(root.querySelector('[data-skill]')).not.toBeNull();
     expect(root.querySelector('[data-context-ref-id]')).not.toBeNull();
     expect(serializeEditorToWire(root)).toBe(text);
-    applyWireToEditor(root, '/new', 4);
-    expect(handleComposerBackspace(root)).toBe(false);
-    expect(serializeEditorToWire(root)).toBe('/new');
     root.remove();
   });
 });

@@ -205,6 +205,39 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
     ? { ...sort, canMoveToProject: false }
     : sort;
 
+  const leadingBadge = showChannelIcon && externalRuntime ? (
+    <span
+      className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted"
+      title={iconTooltip}
+      data-session-runtime={externalRuntime}
+    >
+      <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
+      <ExternalRuntimeCornerBadge kind={externalRuntime} size={9} ringClassName="ring-surface-rail" />
+    </span>
+  ) : showChannelIcon ? (
+    <span className="flex size-4 shrink-0 items-center justify-center text-fg-muted" title={iconTooltip}>
+      <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
+    </span>
+  ) : externalRuntime ? (
+    <span
+      className="flex size-4 shrink-0 items-center justify-center"
+      title={iconTooltip}
+      data-session-runtime={externalRuntime}
+    >
+      {sessionAgent?.avatar && !parseExternalRuntimeAvatar(sessionAgent.avatar) ? (
+        <AgentAvatarDisplay
+          agentId={sessionAgentId}
+          avatar={sessionAgent.avatar}
+          runtimeBadge={externalRuntime}
+          size={16}
+          className="size-4 shrink-0"
+        />
+      ) : (
+        <ExternalRuntimeAvatar kind={externalRuntime} size={14} />
+      )}
+    </span>
+  ) : null;
+
   return (
     <SidebarSortableItem spec={effectiveSort}>
       <div>
@@ -215,20 +248,46 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
           {hasExpandableContent ? (
             <button
               type="button"
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-active/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+              className="group/expand relative flex size-6 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-surface-active/70 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
               aria-label={automationId
                 ? (tasksExpanded ? sb.automationRunsCollapse : sb.automationRunsExpand)
                 : (tasksExpanded ? sb.delegatedTasksCollapse : sb.delegatedTasksExpand)}
               aria-expanded={tasksExpanded}
               onClick={() => setTasksExpanded((value) => !value)}
             >
-              <ChevronDown className={cn('size-3.5 motion-safe:transition-transform', !tasksExpanded && '-rotate-90')} aria-hidden />
+              {leadingBadge ? (
+                <>
+                  <span
+                    className={cn(
+                      'flex items-center justify-center transition-opacity duration-150',
+                      tasksExpanded
+                        ? 'opacity-0'
+                        : cn(
+                            isActive ? 'opacity-100' : 'opacity-85',
+                            'group-hover:opacity-0 group-focus-visible/expand:opacity-0 [@media(hover:none)]:opacity-0',
+                          ),
+                    )}
+                  >
+                    {leadingBadge}
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      'absolute size-3.5 motion-safe:transition-[transform,opacity] duration-150',
+                      !tasksExpanded && '-rotate-90 opacity-0 group-hover:opacity-100 group-focus-visible/expand:opacity-100 [@media(hover:none)]:opacity-100',
+                    )}
+                    aria-hidden
+                  />
+                </>
+              ) : (
+                <ChevronDown className={cn('size-3.5 motion-safe:transition-transform', !tasksExpanded && '-rotate-90')} aria-hidden />
+              )}
             </button>
-          ) : <span className="w-6 shrink-0" aria-hidden />}
+          ) : null}
           <Link
             to={`/chat/${encodeURIComponent(session.key)}`}
             className={cn(
               'flex min-w-0 flex-1 items-center self-stretch rounded-lg py-1 outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-base',
+              !hasExpandableContent && 'gap-1',
               hasRunPresence ? 'pr-7' : 'pr-2',
             )}
             title={rowTooltip}
@@ -241,41 +300,21 @@ export const SidebarTaskRow = memo(function SidebarTaskRow({
               onRequestRename(session);
             }}
           >
-            <span className="sidebar-hover-fade flex min-w-0 flex-1 items-center gap-1.5">
-              <span className="min-w-0 truncate">{title}</span>
-              {showChannelIcon && externalRuntime ? (
+            {!hasExpandableContent ? (
+              leadingBadge ? (
                 <span
-                  className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted"
-                  title={iconTooltip}
-                  data-session-runtime={externalRuntime}
-                >
-                  <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
-                  <ExternalRuntimeCornerBadge kind={externalRuntime} size={9} ringClassName="ring-surface-rail" />
-                </span>
-              ) : showChannelIcon ? (
-                <span className="flex size-4 shrink-0 items-center justify-center text-fg-muted" title={iconTooltip}>
-                  <SessionChannelIcon sourceChannel={session.sourceChannel} session={session} className="size-3.5" />
-                </span>
-              ) : externalRuntime ? (
-                <span
-                  className="flex size-4 shrink-0 items-center justify-center"
-                  title={iconTooltip}
-                  data-session-runtime={externalRuntime}
-                >
-                  {sessionAgent?.avatar && !parseExternalRuntimeAvatar(sessionAgent.avatar) ? (
-                    <AgentAvatarDisplay
-                      agentId={sessionAgentId}
-                      avatar={sessionAgent.avatar}
-                      runtimeBadge={externalRuntime}
-                      size={16}
-                      className="size-4 shrink-0"
-                    />
-                  ) : (
-                    <ExternalRuntimeAvatar kind={externalRuntime} size={14} />
+                  className={cn(
+                    'flex size-6 shrink-0 items-center justify-center transition-opacity duration-150',
+                    isActive ? 'opacity-100' : 'opacity-85 group-hover:opacity-100',
                   )}
+                >
+                  {leadingBadge}
                 </span>
-              ) : null}
-            </span>
+              ) : (
+                <span className="w-6 shrink-0" aria-hidden />
+              )
+            ) : null}
+            <span className="sidebar-hover-fade block min-w-0 flex-1 truncate">{title}</span>
           </Link>
           {agentRunActive ? (
             <span

@@ -92,3 +92,68 @@ describe('existing configuration after Workflow removal', () => {
     expect(readFileSync(path, 'utf8')).toBe(original);
   });
 });
+
+describe('existing configuration after assistant realtime voice removal', () => {
+  it('loads and removes retired voice.realtime fields without changing current voice values', () => {
+    const path = configFile({
+      ...settings,
+      voice: {
+        languageMode: 'manual',
+        language: 'zh',
+        realtime: {
+          enabled: true,
+          defaultEngine: 'auto',
+          bargeIn: false,
+          assistant: { model: 'openai/gpt-4o', historyTokens: 4000, thinkingLevel: 'low' },
+          stt: { provider: 'alibaba', model: 'qwen-audio-3.1-asr-flash-streaming' },
+          tts: { provider: 'alibaba', model: 'qwen-tts', voice: 'longxiaochun' },
+        },
+      },
+    });
+
+    const config = loadConfig(path);
+    expect(config.voice?.languageMode).toBe('manual');
+    expect(config.voice?.language).toBe('zh');
+    expect(config.voice?.realtime.enabled).toBe(true);
+    expect(config.voice?.realtime.bargeIn).toBe(false);
+    expect(config.voice?.realtime.stt).toEqual({
+      provider: 'alibaba',
+      model: 'qwen-audio-3.1-asr-flash-streaming',
+    });
+    expect(config.voice?.realtime).not.toHaveProperty('defaultEngine');
+    expect(config.voice?.realtime).not.toHaveProperty('assistant');
+    expect(config.voice?.realtime).not.toHaveProperty('tts');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      voice: {
+        languageMode: 'manual',
+        language: 'zh',
+        realtime: {
+          enabled: true,
+          bargeIn: false,
+          stt: { provider: 'alibaba', model: 'qwen-audio-3.1-asr-flash-streaming' },
+        },
+      },
+    });
+    loadConfig(path);
+    expect(writeTextAtomicSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps strict validation for unknown keys alongside retired voice.realtime fields', () => {
+    const path = configFile({
+      ...settings,
+      voice: {
+        realtime: {
+          defaultEngine: 'agent',
+          assistant: { thinkingLevel: 'off' },
+          tts: { provider: 'alibaba' },
+          unknownVoiceKey: true,
+        },
+      },
+    });
+    const original = readFileSync(path, 'utf8');
+    expect(() => readConfigFileSnapshot(path)).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(original);
+    expect(writeTextAtomicSync).not.toHaveBeenCalled();
+  });
+});

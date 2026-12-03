@@ -6,7 +6,6 @@ import { parseProductDeliveryText } from '@xopcai/gateway-contract';
 
 import { ConfigSchema, type Config } from '../../config/schema.js';
 import { createXopcUseTool } from '../../agent/tools/xopc-use-tool.js';
-import { createPersonalSelfConfigTool } from '../../agent/tools/personal-self-config-tool.js';
 import {
   buildSetupRecoveryHint,
   inspectSelfConfig,
@@ -261,7 +260,7 @@ describe('self-configuration engine (pillars 1-5)', () => {
     expect(config.tools?.media?.audio).toMatchObject({ enabled: true, provider: 'dashscope' });
   });
 
-  it('exposes settings inspect/patch/set_avatar/rollback and setup scenes through xopc_use and personal_self_config with config_change delivery', async () => {
+  it('exposes settings inspect/patch/set_avatar/rollback and setup scenes through xopc_use with config_change delivery', async () => {
     const { selfConfig, setupScenes } = createServices();
     const xopcUse = createXopcUseTool({
       getConfig: () => config,
@@ -292,22 +291,12 @@ describe('self-configuration engine (pillars 1-5)', () => {
       canRollback: true,
     });
 
-    const personalTool = createPersonalSelfConfigTool({
-      getSelfConfigService: () => selfConfig,
-      getSetupSceneService: () => setupScenes,
-      getCurrentConversationId: () => 'conv-personal',
-      getCurrentAgentId: () => 'personal',
-      canConfigureFromConversation: () => true,
-    });
-    const personalInspect = await personalTool.execute('c3', { command: 'inspect', domain: 'profile' }, AbortSignal.timeout(5000));
-    expect(personalInspect.details).toMatchObject({ ok: true, domain: 'profile' });
-
-    const personalSetup = await personalTool.execute(
+    const setupOut = await xopcUse.execute(
       'c4',
-      { command: 'start_setup', scene: 'web_search', resumeObjective: 'Search today news' },
+      { mode: 'setup', command: 'start', args: { scene: 'web_search', resumeObjective: 'Search today news' } },
       AbortSignal.timeout(5000),
     );
-    expect((personalSetup.details as { setup?: { interactionPath?: string } }).setup?.interactionPath).toContain('/configuration/web_search/');
+    expect(JSON.stringify(setupOut.content)).toContain('/configuration/web_search/');
 
     const hint = buildSetupRecoveryHint({ scene: 'voice', capability: 'tts', reason: 'TTS disabled' });
     expect(hint.kind).toBe('setup_required');
@@ -324,14 +313,11 @@ describe('self-configuration engine (pillars 1-5)', () => {
       canConfigureFromConversation: () => false,
     };
     const xopcUse = createXopcUseTool(deps);
-    const personal = createPersonalSelfConfigTool(deps);
     const change = await xopcUse.execute('c1', {
       mode: 'settings', command: 'patch',
       args: { target: 'appearance.activity_detail', patch: { activityDetailDefault: 'off' } },
     });
     expect(change.content[0]).toMatchObject({ text: expect.stringContaining('authorized interactive conversation') });
-    expect((await personal.execute('c2', { command: 'start_setup', scene: 'voice' })).details)
-      .toMatchObject({ ok: false, error: expect.stringContaining('SETUP_INTERACTIVE_REQUIRED') });
     expect(saveConfig).not.toHaveBeenCalled();
   });
 });

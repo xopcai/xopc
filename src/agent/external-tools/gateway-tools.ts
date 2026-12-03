@@ -6,13 +6,7 @@ import {
   getStoreConnectorInstallPlan,
   parseStoreConnectorCandidateRef,
 } from '../../capabilities/store-connector.js';
-import { getConnectorConnection, getConnectorInstallation, listConnectorActionMetadata, listConnectorConnections } from '../../storage/sqlite/connector-repository.js';
-import { getConnectorAccount } from '../../storage/sqlite/connector-account-repository.js';
-import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
-import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
-import { createPersonalRequestExecutionAuthorizer } from '../../personal-agent/request-access.js';
-import { personalRequestForExecution } from '../../personal-agent/request-repository.js';
-import { parseExternalToolRef } from './refs.js';
+import { getConnectorConnection, getConnectorInstallation, listConnectorConnections } from '../../storage/sqlite/connector-repository.js';
 import { listConnectorInstances } from '../../connectors/instances.js';
 import {
   buildNativeChannelCoverageResult,
@@ -26,7 +20,6 @@ import { connectionBindings, requireSessionConnection, publishConnectionWait, re
 import type { ExternalToolTurnContext } from './types.js';
 import { ExternalToolService } from './service.js';
 import { discoverExternalTools } from './discovery.js';
-import { personalRequestToolScope, scopePersonalRequestProvider } from './personal-request-scope.js';
 import { EXTERNAL_TOOL_SOURCES, type ExternalToolProvider } from './types.js';
 import { bindExternalToolRegistry } from './tool-registry.js';
 import { setXopcToolMetadata } from '../embedded/tool-metadata.js';
@@ -75,13 +68,12 @@ export function createExternalToolGatewayTools(
   providers: ExternalToolProvider[],
   getContext?: () => ExternalToolTurnContext | null,
   getConfig?: () => Config | undefined,
-  getExecutionConversationId?: () => string | undefined,
+  _getExecutionConversationId?: () => string | undefined,
   nativeSources: readonly import('./types.js').ExternalToolSource[] = [],
   executorConfig?: Partial<import('../tools/executor.js').ToolExecutorConfig>,
 ): AgentTool[] {
-  const getRequest = () => personalRequestToolScope(getExecutionConversationId?.() ?? getContext?.()?.conversationId);
-  const service = new ExternalToolService(providers.map(provider => scopePersonalRequestProvider(provider, getRequest, getConfig)));
-  const discoveryDeps = { service, nativeSources, getContext, getConfig, getRequest };
+  const service = new ExternalToolService(providers);
+  const discoveryDeps = { service, nativeSources, getContext, getConfig };
   const gatewaySources = EXTERNAL_TOOL_SOURCES.filter(source => !nativeSources.includes(source));
   const assertGatewayRef = (ref: string) => {
     if (nativeSources.some(source => ref.startsWith(`${source}:`))) throw new Error('Use tool_search to load this native tool, then call it directly.');
@@ -115,38 +107,9 @@ export function createExternalToolGatewayTools(
     parameters: ToolExecuteSchema,
     async execute(toolCallId, rawParams, signal, onUpdate) {
       const params = rawParams as Static<typeof ToolExecuteSchema>;
-      const conversationId = getExecutionConversationId?.() ?? getContext?.()?.conversationId;
-      const request = conversationId ? personalRequestForExecution(conversationId) : undefined;
-      let authorize: (() => void) | undefined;
-      if (!request && conversationId && isXopcDatabaseOpen() && getSessionMetadata(conversationId)?.customData?.personalReadRequestId) {
-        throw new Error('Personal request is no longer active');
-      }
-      if (request) {
-        if (['cancelled', 'failed', 'completed'].includes(request.state)) throw new Error('Personal request is no longer active');
-        if (!request.accountId || params.arguments?.xopcAccountId !== request.accountId) throw new Error('Use the selected Personal request account');
-        const composio = parseExternalToolRef(params.toolRef, 'composio');
-        const cli = parseExternalToolRef(params.toolRef, 'cli');
-        const config = getConfig?.();
-        const connectorId = composio ? getConnectorInstallation(composio.namespace)?.connectorId
-          : cli && config ? listConnectorInstances(config).find(instance => instance.instanceId === cli.namespace)?.connectorId : undefined;
-        if (connectorId !== request.connectorId) throw new Error('Use only the selected Personal request connector');
-        if (composio && !listConnectorActionMetadata(connectorId).some(action => action.actionId === composio.toolName
-          && action.scope === 'read' && action.curated)) throw new Error('Personal requests permit only curated read operations');
-        authorize = createPersonalRequestExecutionAuthorizer(conversationId!, request);
-        const account = getConnectorAccount(request.accountId);
-        const connection = account?.currentConnectionId ? getConnectorConnection(account.currentConnectionId) : undefined;
-        if (!connection || connection.status !== 'active' || (connection.expiresAt && Date.parse(connection.expiresAt) <= Date.now())) {
-          const { requirePersonalWorkerConnection, publishPersonalRequest } = await import('../../personal-agent/request-service.js');
-          const waiting = requirePersonalWorkerConnection(conversationId!);
-          publishPersonalRequest(waiting);
-          return textResult({ status: 'waiting_connection', requestId: request.requestId,
-            instruction: 'Stop this turn. The selected account must be reconnected in the main chat; this Task will resume automatically.' });
-        }
-      }
       const result = await service.execute({
         ...params,
-        ...(request ? { readOnly: undefined, personalReadOnly: true } : {}),
-        context: { toolCallId, signal, onUpdate, ...(authorize ? { authorize } : {}) },
+        context: { toolCallId, signal, onUpdate },
       });
       return {
         ...result,

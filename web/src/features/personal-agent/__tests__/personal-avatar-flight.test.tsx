@@ -33,6 +33,7 @@ vi.mock('@/features/personal-agent/personal-avatar', () => ({
   ),
 }));
 vi.mock('@/lib/fetch', () => ({ fetchJson: vi.fn() }));
+vi.mock('@/features/chat/api/registry-api', () => ({ fetchConfiguredModelsCached: vi.fn(async () => []) }));
 
 function TaskPanelHost() {
   const pane = useRightWorkspaceStore(state => state.panes['conversation-1']);

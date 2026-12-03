@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import type { NavigateFunction, SetURLSearchParams } from 'react-router-dom';
+import type { NavigateFunction } from 'react-router-dom';
 
 import { peekComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
 import { takeComposerPayloadHandoff } from '@/features/chat/composer/composer-payload-handoff';
@@ -12,11 +12,9 @@ import type { ProjectSessionPreparation } from '@/features/chat/session/use-chat
 
 export function useChatRouteComposerHandoff({
   hasToken,
-  personal,
   automationWorkspace,
   pathname,
   searchParams,
-  setSearchParams,
   navigate,
   conversationId,
   chatConversationId,
@@ -26,11 +24,9 @@ export function useChatRouteComposerHandoff({
   pushWelcomeDraftSeed,
 }: {
   hasToken: boolean;
-  personal: boolean;
   automationWorkspace: boolean;
   pathname: string;
   searchParams: URLSearchParams;
-  setSearchParams: SetURLSearchParams;
   navigate: NavigateFunction;
   conversationId: string | null;
   chatConversationId: string | null;
@@ -42,16 +38,8 @@ export function useChatRouteComposerHandoff({
   /** Dedupe applying the same `?skill=` / `?slash=` seed for a session (StrictMode-safe). */
   const routeComposerSeedMarkerRef = useRef<string | null>(null);
 
-  const skillQuery = personal ? '' : searchParams.get('skill')?.trim() ?? '';
-  const slashQuery = personal ? '' : searchParams.get('slash')?.trim() ?? '';
-
-  useEffect(() => {
-    if (!personal || (!searchParams.has('skill') && !searchParams.has('slash'))) return;
-    const next = new URLSearchParams(searchParams);
-    next.delete('skill');
-    next.delete('slash');
-    setSearchParams(next, { replace: true });
-  }, [personal, searchParams, setSearchParams]);
+  const skillQuery = searchParams.get('skill')?.trim() ?? '';
+  const slashQuery = searchParams.get('slash')?.trim() ?? '';
 
   const draftQuery = searchParams.get(automationWorkspace ? 'chatDraft' : 'draft') ?? '';
   const autoSendQuery = searchParams.get('autoSend') === '1';

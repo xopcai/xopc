@@ -9,7 +9,6 @@ import { listConnectorConnections } from '../../storage/sqlite/connector-reposit
 import { connectionBindings, getActiveConnectionWait } from '../../storage/sqlite/connection-wait-repository.js';
 import type { ExternalToolService } from './service.js';
 import { EXTERNAL_TOOL_SOURCES, type ExternalConnectionCandidate, type ExternalToolSource, type ExternalToolTurnContext } from './types.js';
-import type { PersonalRequest } from '../../personal-agent/request-repository.js';
 
 function activeConnectorIdsForConversation(conversationId?: string): ReadonlySet<string> {
   if (!conversationId || !isXopcDatabaseOpen()) return new Set();
@@ -44,11 +43,9 @@ export async function discoverExternalTools(deps: {
   nativeSources: readonly ExternalToolSource[];
   getContext?: () => ExternalToolTurnContext | null;
   getConfig?: () => Config | undefined;
-  getRequest: () => PersonalRequest | undefined;
 }, params: ExternalDiscoveryParams): Promise<ExternalDiscoveryResult> {
   const { service, nativeSources, getContext, getConfig } = deps;
   const gatewaySources = EXTERNAL_TOOL_SOURCES.filter(source => !nativeSources.includes(source));
-  const request = deps.getRequest();
   const selectedSources = new Set<string>(params.sources ?? []);
   const excludedSources = selectedSources.size ? EXTERNAL_TOOL_SOURCES.filter(source => !selectedSources.has(source)) : [];
   if (params.sources?.length && params.sources.every(source => nativeSources.includes(source))) {
@@ -56,11 +53,8 @@ export async function discoverExternalTools(deps: {
   }
   const result = await service.search({ ...params, sources: (params.sources?.length ? params.sources : gatewaySources)
     .filter(source => !nativeSources.includes(source)) });
-  const currentRequest = deps.getRequest();
-  if (request && (currentRequest?.requestId !== request.requestId || currentRequest.accountId !== request.accountId
-    || currentRequest.connectorId !== request.connectorId)) throw new Error('Personal request execution identity changed');
   const config = getConfig?.();
-  const activeConnectors = !request ? activeConnectorIdsForConversation(getContext?.()?.conversationId) : new Set<string>();
+  const activeConnectors = activeConnectorIdsForConversation(getContext?.()?.conversationId);
   const availableExtensionNamespaces = new Set(
     result.tools
       .filter((tool) => tool.source === 'extension')
@@ -68,7 +62,7 @@ export async function discoverExternalTools(deps: {
       .filter(Boolean),
   );
   const explicitlyRequestedComposio = /\bcomposio\b/i.test(params.query);
-  const suppressedConnectorIds = !request && !explicitlyRequestedComposio
+  const suppressedConnectorIds = !explicitlyRequestedComposio
     ? suppressedComposioConnectorIdsForChannels({
         config,
         activeConnectorIds: activeConnectors,
@@ -76,8 +70,8 @@ export async function discoverExternalTools(deps: {
       })
     : new Set<string>();
   const rawCandidates = [
-    ...(request ? [] : result.connectionCandidates),
-    ...(request ? [] : connectionCandidates(params.query, suppressedConnectorIds.size > 0 ? { suppressedConnectorIds } : undefined)),
+    ...result.connectionCandidates,
+    ...connectionCandidates(params.query, suppressedConnectorIds.size > 0 ? { suppressedConnectorIds } : undefined),
   ]
     .filter((candidate) => !suppressedConnectorIds.has(candidate.candidateRef))
     .filter((candidate, index, all) => all.findIndex(item => item.candidateRef === candidate.candidateRef) === index);
@@ -87,7 +81,7 @@ export async function discoverExternalTools(deps: {
   const candidates = rankedCandidates.slice(0, params.limit ?? 8);
   let installCandidates: Awaited<ReturnType<typeof searchStoreConnectorInstallCandidates>> = [];
   let installCatalogError: string | undefined;
-  if (!request && !params.sources?.length && result.tools.length === 0 && candidates.length === 0 && config) {
+  if (!params.sources?.length && result.tools.length === 0 && candidates.length === 0 && config) {
     try {
       installCandidates = await searchStoreConnectorInstallCandidates(config, params.query, params.limit ?? 5);
     } catch (error) {
@@ -106,6 +100,6 @@ export async function discoverExternalTools(deps: {
       excludedSources,
       instruction: 'This search excluded these sources. Results from other apps do not establish that the requested app is unavailable. Retry without sources before declaring a capability unavailable or requesting authorization. Feishu/Lark, WeCom and WPS 365 connectors use cli.',
     } } : {}),
-    selectedConnections: !request && getContext?.()?.conversationId ? connectionBindings(getContext()!.conversationId) : [], waitingObjective: !request && getContext?.()?.conversationId ? getActiveConnectionWait(getContext()!.conversationId)?.summary : undefined,
-    ...(request ? { selectedAccountId: request.accountId, instruction: 'Use only this request connector and selected account. Describe matching contracts before execution. If the selected account needs authorization, use personal_request_connection; the main chat owns reconnection and automatic continuation.' } : {}) };
+    selectedConnections: getContext?.()?.conversationId ? connectionBindings(getContext()!.conversationId) : [],
+    waitingObjective: getContext?.()?.conversationId ? getActiveConnectionWait(getContext()!.conversationId)?.summary : undefined };
 }

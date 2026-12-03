@@ -23,8 +23,7 @@ import {
 import { getEmbeddedExecutionRunId } from '../embedded/execution-context.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
 
-import { deliveryForSelfConfigReceipt } from './personal-self-config-tool.js';
-import { deliveryForXopcResult } from './xopc-use-delivery.js';
+import { deliveryForSelfConfigReceipt, deliveryForXopcResult } from './xopc-use-delivery.js';
 import {
   currentProjectId,
   errorText,

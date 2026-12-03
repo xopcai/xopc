@@ -271,11 +271,11 @@ describe('background task allocation', () => {
     expect(parseTaskHandoffReferences([{ kind: 'file' }])).toBeNull();
   });
 
-  it('advertises streamlined 6-command surface without foreground executor-selection or version-lock clutter', () => {
+  it('advertises streamlined 5-command surface without foreground executor-selection or version-lock clutter', () => {
     const tool = createPersonalTaskTool({ getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => personalAgentId('local-owner'), dispatchTaskRuns: vi.fn() });
     expect(tool.parameters.properties.command.enum).toEqual([
-      'submit', 'follow_up', 'get', 'list', 'capabilities', 'cancel',
+      'submit', 'follow_up', 'get', 'list', 'cancel',
     ]);
     expect(tool.parameters.properties).not.toHaveProperty('agentId');
     expect(tool.parameters.properties).not.toHaveProperty('matchId');

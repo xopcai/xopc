@@ -36,7 +36,7 @@ export function createXopcToolSearchExtension(tools: readonly AgentTool[], optio
     return createToolSearchExtension()({ ...pi,
       registerTool(definition) {
         pi.registerTool({ ...definition,
-          description: 'Search for tools and connector capabilities using concise capability keywords. loadedTools are available by name from the next model call. externalTools require xopc_tool_describe, then xopc_tool_execute with the exact revision. Connection and install candidates are recovery options, not executable tools or proof of missing authorization. Use xopc_require_connection only when authorization, installation or account selection is actually required; Personal request workers use personal_request_connection. Source errors do not mean a capability is unavailable. Searches never grant permissions.',
+          description: 'Search for tools and connector capabilities using concise capability keywords. loadedTools are available by name from the next model call. externalTools require xopc_tool_describe, then xopc_tool_execute with the exact revision. Connection and install candidates are recovery options, not executable tools or proof of missing authorization. Use xopc_require_connection only when authorization, installation or account selection is actually required. Source errors do not mean a capability is unavailable. Searches never grant permissions.',
           executionMode: 'sequential',
           async execute(id, params, signal, update, context) {
             const input = params as { limit?: number; query: string };

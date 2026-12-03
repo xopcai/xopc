@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type { VoiceCallPreferences } from '@xopcai/realtime-protocol/voice';
 
 import { Skeleton } from '@/components/ui/skeleton';
+import { fetchConfiguredModelsCached } from '@/features/chat/api/registry-api';
 import { ChatPage } from '@/features/chat/chat-page';
 import type { ComposerContextRef } from '@/features/chat/composer/composer.types';
 import { dispatchFillChatComposer } from '@/features/chat/composer/fill-composer-dispatch';
@@ -231,12 +232,12 @@ export function PersonalPage() {
 
   const refresh = useCallback(async () => {
     try {
-      const [personal, compatible] = await Promise.all([
+      const [personal, configuredModels] = await Promise.all([
         fetchJson<ApiResult<PersonalAgent | null>>(apiUrl('/api/personal-agent')),
-        fetchJson<ApiResult<ModelOption[]>>(apiUrl('/api/personal-agent/models')),
+        fetchConfiguredModelsCached().catch(() => []),
       ]);
       let nextRecord = personal.payload;
-      if (!nextRecord && isElectron() && compatible.payload.length > 0) {
+      if (!nextRecord && isElectron() && configuredModels.length > 0) {
         try {
           const created = await fetchJson<ApiResult<PersonalAgent>>(apiUrl('/api/personal-agent'), {
             method: 'POST',
@@ -250,7 +251,7 @@ export function PersonalPage() {
       setRecord(nextRecord);
       window.dispatchEvent(new CustomEvent('personal-agent-updated', { detail: nextRecord }));
       if (nextRecord) window.dispatchEvent(new Event('session-updated'));
-      setModels(compatible.payload);
+      setModels(configuredModels.map(model => ({ id: `${model.provider}/${model.id}`, name: model.name })));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {

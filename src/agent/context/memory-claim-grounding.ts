@@ -8,8 +8,9 @@ export function implicitMemoryClaimCorrection(userText: string, answer: string |
   if (!directPreferenceClauses(userText).length && !observedChoiceClauses(userText).length) return;
   const hasReceipt = messages.some(value => {
     const message = value as { role?: string; toolName?: string; isError?: boolean; details?: { status?: string; usable?: boolean } };
-    return message?.role === 'toolResult' && message.toolName === 'personal_memory' && !message.isError
-      && message.details?.status === 'saved' && message.details.usable === true;
+    return message?.role === 'toolResult'
+      && (message.toolName === 'user_context_update' || message.toolName === 'knowledge_write')
+      && !message.isError;
   });
   if (hasReceipt) return;
   const claimsSave = answer.split(/[。.；;!?！？\n]/u).some(clause =>

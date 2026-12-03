@@ -632,7 +632,7 @@ export class AgentManager implements AgentInstanceGateway {
   prepareSkillTurn(conversationId: string, text: string): PreparedSkillTurn {
     this.getOrCreateAgent(conversationId);
     const inst = this.agents.get(conversationId);
-    if (isPersonalConversation(conversationId) || !text.includes('/skill:')) {
+    if (!text.includes('/skill:')) {
       return {
         text,
         activatedCapabilityNames: this.activeCapabilityNames(inst),
