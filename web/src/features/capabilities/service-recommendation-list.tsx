@@ -19,9 +19,24 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { filterCapabilityCatalog, type CapabilityCatalogItem } from './capability-catalog';
 import { CapabilityIcon } from './capability-icon';
 import { fetchServiceRecommendations } from './service-recommendation-api';
+import { canonicalServiceId } from './service-recommendations';
 import { ServiceRecommendationDetailDialog } from './service-recommendation-detail-dialog';
 
-export function ServiceRecommendationList({ initialCount = 3, showAll = false, query = '', layout = 'list', onChanged }: { initialCount?: number; showAll?: boolean; query?: string; layout?: 'list' | 'cards'; onChanged?: () => void | Promise<void> }) {
+export function ServiceRecommendationList({
+  initialCount = 3,
+  showAll = false,
+  query = '',
+  layout = 'list',
+  suppressedServices,
+  onChanged,
+}: {
+  initialCount?: number;
+  showAll?: boolean;
+  query?: string;
+  layout?: 'list' | 'cards';
+  suppressedServices?: ReadonlySet<string>;
+  onChanged?: () => void | Promise<void>;
+}) {
   const navigate = useNavigate();
   const language = useLocaleStore(state => state.language);
   const zh = language.startsWith('zh');
@@ -36,7 +51,12 @@ export function ServiceRecommendationList({ initialCount = 3, showAll = false, q
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
   const [detail, setDetail] = useState<CapabilityCatalogItem | null>(null);
-  const items = filterCapabilityCatalog(data?.items ?? [], 'all', query, language);
+  const items = filterCapabilityCatalog(data?.items ?? [], 'all', query, language).filter((item) => {
+    if (!suppressedServices?.size || item.service?.source === 'store-plugin') return true;
+    const serviceId = canonicalServiceId(item.id);
+    if (!suppressedServices.has(serviceId)) return true;
+    return Boolean(instances?.some(row => row.connectorId === item.id));
+  });
 
   async function resourcesChanged() {
     const results = await Promise.allSettled([refreshInstances(), refreshPlugins(), Promise.resolve().then(() => onChanged?.())]);

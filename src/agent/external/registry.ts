@@ -32,7 +32,7 @@ const registry = new Map<ExternalAgentKind, ExternalAgentDriver>(
 
 const PROBE_CACHE_TTL_MS = 5 * 60_000;
 const PROBE_STALE_TTL_MS = 24 * 60 * 60_000;
-const DISK_CACHE_VERSION = 1;
+const DISK_CACHE_VERSION = 2;
 
 type ProbeCacheEntry = {
   result: ExternalRuntimeProbeResult;

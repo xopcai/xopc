@@ -20,7 +20,7 @@ import {
   waitWithAbort,
 } from '../../core/driver-primitives.js';
 import { projectMcpServersForCodex } from '../../mcp-bridge.js';
-import { isExternalLeadingSlashCommand } from '../../slash-command-parser.js';
+import { isExternalLeadingSlashCommand, parseExternalLeadingSlashCommand } from '../../slash-command-parser.js';
 import {
   buildNormalizedApplyPatchResult,
   buildNormalizedExecCommandResult,
@@ -175,9 +175,21 @@ function parseCodexRateLimits(raw: CodexRecord): ExternalRuntimeRateLimits | und
   };
 }
 
-function parseCodexSkills(raw: CodexRecord): ExternalRuntimeCommand[] {
+type CodexSkillEntry = {
+  name: string;
+  description?: string;
+  path?: string;
+};
+
+type CodexSkillInput = {
+  type: 'skill';
+  name: string;
+  path: string;
+};
+
+function parseCodexSkillEntries(raw: CodexRecord): CodexSkillEntry[] {
   const entries = Array.isArray(raw.data) ? raw.data : [];
-  const out: ExternalRuntimeCommand[] = [];
+  const out: CodexSkillEntry[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
     const rec = record(entry);
@@ -186,17 +198,46 @@ function parseCodexSkills(raw: CodexRecord): ExternalRuntimeCommand[] {
       const skill = record(rawSkill);
       if (!skill || skill.enabled === false) continue;
       const name = text(skill.name).trim();
-      if (!name || seen.has(name)) continue;
-      seen.add(name);
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
       const iface = record(skill.interface);
       const rawDescription =
         text(iface?.shortDescription).trim()
         || text(skill.description).trim();
       const description = truncateExternalCommandDescription(rawDescription);
-      out.push({ name, ...(description ? { description } : {}), source: 'skill' });
+      const path = text(skill.path).trim() || undefined;
+      out.push({
+        name,
+        ...(description ? { description } : {}),
+        ...(path ? { path } : {}),
+      });
     }
   }
   return out;
+}
+
+function parseCodexSkills(raw: CodexRecord): ExternalRuntimeCommand[] {
+  return parseCodexSkillEntries(raw).map(({ name, description }) => ({
+    name,
+    ...(description ? { description } : {}),
+    source: 'skill' as const,
+  }));
+}
+
+function resolveLeadingCodexSkillInvocation(
+  content: string,
+  skills: ReadonlyArray<CodexSkillEntry> | undefined,
+): { rewrittenContent: string; skillInput?: CodexSkillInput } {
+  const parsed = parseExternalLeadingSlashCommand(content);
+  if (!parsed || !skills?.length) return { rewrittenContent: content };
+  const matched = skills.find((skill) => skill.name.toLowerCase() === parsed.name);
+  if (!matched) return { rewrittenContent: content };
+  const rewrittenContent = parsed.args ? `$${matched.name} ${parsed.args}` : `$${matched.name}`;
+  return {
+    rewrittenContent,
+    ...(matched.path ? { skillInput: { type: 'skill', name: matched.name, path: matched.path } } : {}),
+  };
 }
 
 function parseCodexModels(catalog: CodexRecord): ExternalRuntimeModelOption[] {
@@ -436,12 +477,16 @@ function mapToolResult(
 function buildCodexTurnInput(
   content: string,
   attachments: ExternalDriverTurnContext['attachments'],
+  skillInput?: CodexSkillInput,
 ): Array<Record<string, unknown>> {
   const fileContext = formatFileAttachmentsContext(attachments);
   const promptText = `${fileContext}${content}`.trim();
   const items: Array<Record<string, unknown>> = [];
   if (promptText) {
     items.push({ type: 'text', text: promptText, text_elements: [] });
+  }
+  if (skillInput) {
+    items.push(skillInput);
   }
   for (const att of attachments) {
     if (att.type !== 'image') continue;
@@ -817,7 +862,13 @@ export const codexExternalDriver: ExternalAgentDriver = {
     };
 
     signal.addEventListener('abort', onAbort, { once: true });
-    type PooledCodexSession = { server: CodexAppServer; threadId: string; model?: string; models?: ExternalRuntimeModelOption[] };
+    type PooledCodexSession = {
+      server: CodexAppServer;
+      threadId: string;
+      model?: string;
+      models?: ExternalRuntimeModelOption[];
+      skills?: CodexSkillEntry[];
+    };
     const buildFingerprint = (boundThreadId: string) => JSON.stringify([
       'codex',
       cwd,
@@ -841,6 +892,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
     const thinkingLevel = requestedThinking === 'adaptive' ? undefined : requestedThinking;
     let effectiveModel: string | undefined;
     let models: ExternalRuntimeModelOption[] | undefined;
+    let skills: CodexSkillEntry[] | undefined;
     try {
       const warm = nativeThread
         ? await checkoutPooledExternalSession<PooledCodexSession>(
@@ -854,6 +906,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         server = warm.server;
         threadId = warm.threadId;
         models = warm.models;
+        skills = warm.skills;
         server.setHandlers({
           onNotification: dispatchNotification,
           onFailure: terminal.reject,
@@ -967,12 +1020,38 @@ export const codexExternalDriver: ExternalAgentDriver = {
           signal.throwIfAborted();
         }
       }
+      const resolveTurnSkill = async (
+        rawContent: string,
+        activeServer: CodexAppServer,
+        activeSignal: AbortSignal,
+      ) => {
+        if (!parseExternalLeadingSlashCommand(rawContent)) {
+          return { rewrittenContent: rawContent };
+        }
+        if (skills === undefined) {
+          try {
+            const skillsRes = await activeServer.request(
+              'skills/list',
+              { cwds: [cwd] },
+              AbortSignal.any([activeSignal, AbortSignal.timeout(2_500)]),
+            );
+            skills = parseCodexSkillEntries(skillsRes);
+          } catch {
+            activeSignal.throwIfAborted();
+            skills = [];
+          }
+        }
+        return resolveLeadingCodexSkillInvocation(rawContent, skills);
+      };
+
+      const resolvedSkill = await resolveTurnSkill(content, server, stopping.signal);
       const requestedEffort = resolveCodexEffort(thinkingLevel, models?.find(model => model.id === effectiveModel));
       const rawServiceTier = context.serviceTierOverride?.trim() || codexConfig?.serviceTier?.trim();
       const requestedServiceTier = rawServiceTier && rawServiceTier !== 'default' ? rawServiceTier : undefined;
-      const effectivePrompt = sessionPolicy.mode === 'plan' && !isExternalLeadingSlashCommand(content)
-        ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${content}`
-        : content;
+      const effectivePrompt =
+        sessionPolicy.mode === 'plan' && (Boolean(resolvedSkill.skillInput) || !isExternalLeadingSlashCommand(resolvedSkill.rewrittenContent))
+          ? `<plan_mode>\n${PLAN_MODE_INSTRUCTIONS}\n</plan_mode>\n\n${resolvedSkill.rewrittenContent}`
+          : resolvedSkill.rewrittenContent;
       startingTurn = true;
       const started = await server.request('turn/start', {
         threadId,
@@ -983,7 +1062,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
         ...(requestedEffort ? { effort: requestedEffort } : {}),
         ...(requestedServiceTier ? { serviceTier: requestedServiceTier } : {}),
         clientUserMessageId: clientMessageId ?? runId,
-        input: buildCodexTurnInput(effectivePrompt, attachments),
+        input: buildCodexTurnInput(effectivePrompt, attachments, resolvedSkill.skillInput),
       }, stopping.signal);
       turnId = text(record(started.turn)?.id);
       if (!turnId) throw new Error('Codex did not return a turn ID.');
@@ -1000,11 +1079,12 @@ export const codexExternalDriver: ExternalAgentDriver = {
         if (stopping.signal.aborted || signal.aborted) {
           throw new Error('Codex turn is no longer active.');
         }
+        const steerSkill = await resolveTurnSkill(steer.content, activeServer, stopping.signal);
         await activeServer.request('turn/steer', {
           threadId: activeThreadId,
           expectedTurnId: activeTurnId,
           ...(steer.clientMessageId ? { clientUserMessageId: steer.clientMessageId } : {}),
-          input: buildCodexTurnInput(steer.content, steer.attachments),
+          input: buildCodexTurnInput(steerSkill.rewrittenContent, steer.attachments, steerSkill.skillInput),
         }, stopping.signal);
       });
       interrupt();
@@ -1046,7 +1126,7 @@ export const codexExternalDriver: ExternalAgentDriver = {
           fingerprint: buildFingerprint(threadId),
           nativeSessionId: threadId,
           executablePath: findCodexExecutable(codexConfig?.binaryPath),
-          resource: { server: pooledServer, threadId, model: effectiveModel, models },
+          resource: { server: pooledServer, threadId, model: effectiveModel, models, skills },
           isAlive: () => pooledServer.isAlive(),
           dispose: (force) => pooledServer.close(force),
         });
