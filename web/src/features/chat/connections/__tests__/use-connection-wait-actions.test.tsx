@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ConnectionWaitSnapshot } from '@xopcai/gateway-contract';
 
 import { useChatSessionStore } from '@/features/chat/session/chat-session-store';
+import { FIRST_CONNECTION_COMPLETED_EVENT, type FirstConnectionCompletedDetail } from '../first-connect-event';
 import { useConnectionWait } from '../use-connection-wait';
 
 const { fetchJson } = vi.hoisted(() => ({ fetchJson: vi.fn() }));
@@ -155,4 +156,28 @@ it('refreshes the authoritative wait when realtime reconnects', async () => {
   snapshot = { transcriptId: 'transcript', revision: 2, wait: null };
   await act(async () => { window.dispatchEvent(new CustomEvent('gateway-realtime-connected')); });
   await vi.waitFor(() => expect(model.wait).toBeNull());
+});
+
+it('dispatches first-connection completion once when a new connection becomes ready, and skips it on cancel', async () => {
+  window.localStorage.clear();
+  const events: FirstConnectionCompletedDetail[] = [];
+  const onCompleted = (event: Event) => {
+    events.push((event as CustomEvent<FirstConnectionCompletedDetail>).detail);
+  };
+  window.addEventListener(FIRST_CONNECTION_COMPLETED_EVENT, onCompleted);
+  try {
+    snapshot.wait!.needs[0] = {
+      ...snapshot.wait!.needs[0],
+      phase: 'authorizing',
+      accounts: [],
+    };
+    fetchJson.mockImplementation(async () => ({ payload: structuredClone(snapshot) }));
+    await mount();
+    snapshot = { transcriptId: 'transcript', revision: 2, wait: null };
+    await act(async () => { window.dispatchEvent(new CustomEvent('gateway-realtime-connected')); });
+    await vi.waitFor(() => expect(model.wait).toBeNull());
+    expect(events).toEqual([{ conversationId: 'one', connectorId: 'composio-gmail', label: 'Gmail' }]);
+  } finally {
+    window.removeEventListener(FIRST_CONNECTION_COMPLETED_EVENT, onCompleted);
+  }
 });

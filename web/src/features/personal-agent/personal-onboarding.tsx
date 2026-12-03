@@ -1,20 +1,34 @@
-import { ArrowLeft, ArrowRight, Check, Play, Upload } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUp, Check, CheckCircle2, Loader2, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Skeleton } from '@/components/ui/skeleton';
-import { fetchComposioConnectorCatalog, fetchConnectorInstances, type ConnectorDefinition, type ConnectorInstance } from '@/features/connectors/connectors-api';
+import { markFirstConnectionCelebrated } from '@/features/chat/connections/first-connect-event';
+import { FirstConnectFollowupCard } from '@/features/chat/connections/first-connect-followup-card';
 import { ConnectorLogo } from '@/features/connectors/components/connector-logo';
 import { InstallConnectorDialog } from '@/features/connectors/components/install-connector-dialog';
 import { buildInitialDraft, type InstallDraft } from '@/features/connectors/components/install-connector-draft';
-import { previewRealtimeVoice, fetchRealtimeVoiceStatus, fetchTtsVoices } from '@/features/settings/voice-config-api';
-import { PcmPlayer } from '@/features/voice/realtime/pcm-player';
+import {
+  fetchComposioConnectorCatalog,
+  fetchConnectorInstances,
+  getComposioSetupStatus,
+  installConnector,
+  startConnectorAuthorization,
+  waitForActiveComposioConnection,
+  type ConnectorDefinition,
+  type ConnectorInstance,
+} from '@/features/connectors/connectors-api';
+import {
+  closeOAuthAuthorizationWindow,
+  openOAuthAuthorizationUrl,
+  reserveOAuthAuthorizationWindow,
+} from '@/features/settings/oauth-authorization-window';
 import { messages } from '@/i18n/messages';
+import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
+import { interaction } from '@/lib/interaction';
 import { apiUrl } from '@/lib/url';
-import { optimizeImageForUpload } from '@/lib/image-upload-optimizer';
 import { useLocaleStore } from '@/stores/locale-store';
-import { bumpAgentAvatarCacheRevision } from '@/features/settings/agents/agent-avatar-cache';
 
 import { PersonalAvatar, type PersonalAppearance } from './personal-avatar';
 import type { PersonalAgent } from './personal-page';
@@ -22,96 +36,84 @@ import type { PersonalAgent } from './personal-page';
 type Step = 'intro' | 'identity' | 'voice' | 'connections';
 type Preset = Exclude<PersonalAppearance, 'custom'>;
 type Draft = { displayName: string; appearance: Preset; voice: string | null };
-type Voice = { id: string; name: string; description?: string; style?: string };
-const STEPS: Step[] = ['intro', 'identity', 'voice', 'connections'];
-const PRESETS: Array<{ id: Preset; zh: string; en: string }> = [
-  { id: 'loopi', zh: 'Loopi', en: 'Loopi' },
-  { id: 'loopi-curious', zh: '好奇', en: 'Curious' },
-  { id: 'loopi-care', zh: '温和', en: 'Gentle' },
-];
+
+const NAME_SUGGESTIONS = [
+  { key: 'A', value: 'Ada' },
+  { key: 'B', value: 'Loopi' },
+  { key: 'C', value: 'Nova' },
+] as const;
+
+const PREFERRED_TOOLKITS = ['gmail', 'googlecalendar', 'googledrive', 'github', 'linear'] as const;
 
 function isConnected(instance: ConnectorInstance | undefined): boolean {
-  return Boolean(instance?.enabled && (instance.status === 'connected' || instance.connectionStatus === 'connected' || instance.authStatus === 'connected'));
+  return Boolean(
+    instance?.enabled
+    && (instance.status === 'connected'
+      || instance.connectionStatus === 'connected'
+      || instance.authStatus === 'connected'),
+  );
 }
 
-async function uploadAvatar(agentId: string, file: File): Promise<void> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-  await fetchJson(apiUrl(`/api/agents/${encodeURIComponent(agentId)}/avatar`), {
-    method: 'PUT',
-    body: JSON.stringify({ base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mimeType: file.type }),
-  });
-  bumpAgentAvatarCacheRevision(agentId);
-}
+type InlineAuthState = {
+  connectorId: string;
+  connectUrl: string | null;
+  status: 'authorizing' | 'error';
+  errorMessage?: string;
+};
 
-export function PersonalOnboarding({ modelsAvailable, onCreated }: {
+export function PersonalOnboarding({
+  modelsAvailable,
+  onCreated,
+}: {
   modelsAvailable: boolean;
-  onCreated: (record: PersonalAgent, avatarUploadFailed: boolean) => void;
+  onCreated: (record: PersonalAgent, avatarUploadFailed: boolean, initialPrompt?: string) => void;
 }) {
-  const zh = useLocaleStore(state => state.language) === 'zh';
   const language = useLocaleStore(state => state.language);
-  const [step, setStep] = useState<Step>('intro');
-  const [draft, setDraft] = useState<Draft>({ displayName: 'Ada', appearance: 'loopi', voice: null });
+  const zh = language === 'zh';
+
   const [loaded, setLoaded] = useState(false);
+  const [draft, setDraft] = useState<Draft>({ displayName: 'Ada', appearance: 'loopi', voice: null });
+  const [nameConfirmed, setNameConfirmed] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [customName, setCustomName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
-  const [voiceRoute, setVoiceRoute] = useState<{ provider: string; model: string; enabled: boolean } | null>(null);
-  const [voiceLoading, setVoiceLoading] = useState(true);
-  const [voices, setVoices] = useState<Voice[]>([]);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const playerRef = useRef<PcmPlayer | null>(null);
-  const previewAbortRef = useRef<AbortController | null>(null);
+
   const [connectors, setConnectors] = useState<ConnectorDefinition[]>([]);
   const [connectorsLoading, setConnectorsLoading] = useState(true);
   const [instances, setInstances] = useState<ConnectorInstance[]>([]);
+  const [selectedConnectorId, setSelectedConnectorId] = useState<string | null>(null);
   const [installDraft, setInstallDraft] = useState<InstallDraft | null>(null);
+  const [inlineAuth, setInlineAuth] = useState<InlineAuthState | null>(null);
+  const [justConnected, setJustConnected] = useState<{ connectorId: string; label: string } | null>(null);
+  const [composerText, setComposerText] = useState('');
+
+  const authAbortRef = useRef<AbortController | null>(null);
+  const scrollAnchorRef = useRef<HTMLDivElement | null>(null);
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void fetchJson<{ payload: { step: Step; draft: Draft } }>(apiUrl('/api/personal-agent/onboarding'))
-      .then(result => { if (!cancelled) { setStep(result.payload.step); setDraft(result.payload.draft); } })
-      .catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); })
-      .finally(() => { if (!cancelled) setLoaded(true); });
+      .then(result => {
+        if (cancelled) return;
+        const savedDraft = result.payload.draft;
+        setDraft(savedDraft);
+        if (result.payload.step === 'connections' || result.payload.step === 'voice') {
+          setNameConfirmed(true);
+        }
+      })
+      .catch(cause => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
+      });
     return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
-    if (!loaded) return;
-    const timer = window.setTimeout(() => {
-      void fetchJson(apiUrl('/api/personal-agent/onboarding'), {
-        method: 'PUT', body: JSON.stringify({ step, draft }),
-      }).catch(() => {});
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [draft, loaded, step]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchRealtimeVoiceStatus().then(status => {
-      if (cancelled) return;
-      if (status.tts && status.enabled) setVoiceRoute({ provider: status.tts.provider, model: status.tts.model, enabled: true });
-      else setVoiceLoading(false);
-    }).catch(() => { if (!cancelled) setVoiceLoading(false); });
-    return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
-    if (!voiceRoute?.enabled) return;
-    let cancelled = false;
-    void fetchTtsVoices(voiceRoute.provider, voiceRoute.model, 'realtime')
-      .then(items => { if (!cancelled) setVoices(items.slice(0, 12)); }).catch(() => {})
-      .finally(() => { if (!cancelled) setVoiceLoading(false); });
-    return () => { cancelled = true; };
-  }, [voiceRoute]);
-
-  useEffect(() => {
-    if (step !== 'connections') return;
+    if (!nameConfirmed) return;
     let cancelled = false;
     setConnectorsLoading(true);
     void Promise.allSettled([
@@ -120,129 +122,559 @@ export function PersonalOnboarding({ modelsAvailable, onCreated }: {
     ]).then(([catalog, current]) => {
       if (cancelled) return;
       if (catalog.status === 'fulfilled') {
-        const preferred = ['gmail', 'googlecalendar', 'googledrive', 'github', 'linear'];
-        setConnectors(catalog.value.connectors.filter(item => item.runtime.type === 'composio' && preferred.includes(item.runtime.toolkit)).sort((a, b) => preferred.indexOf(a.runtime.type === 'composio' ? a.runtime.toolkit : '') - preferred.indexOf(b.runtime.type === 'composio' ? b.runtime.toolkit : '')));
+        const preferred = [...PREFERRED_TOOLKITS];
+        const filtered = catalog.value.connectors
+          .filter(item => item.runtime.type === 'composio' && preferred.includes(item.runtime.toolkit as (typeof PREFERRED_TOOLKITS)[number]))
+          .sort((a, b) => preferred.indexOf((a.runtime.type === 'composio' ? a.runtime.toolkit : '') as (typeof PREFERRED_TOOLKITS)[number])
+            - preferred.indexOf((b.runtime.type === 'composio' ? b.runtime.toolkit : '') as (typeof PREFERRED_TOOLKITS)[number]));
+        setConnectors(filtered);
+        setSelectedConnectorId(prev => prev ?? filtered[0]?.id ?? null);
       }
       if (current.status === 'fulfilled') setInstances(current.value);
       setConnectorsLoading(false);
     });
     return () => { cancelled = true; };
-  }, [step]);
+  }, [nameConfirmed]);
 
   useEffect(() => () => {
-    previewAbortRef.current?.abort();
-    void playerRef.current?.close();
+    authAbortRef.current?.abort();
   }, []);
-  useEffect(() => () => { if (avatarPreview) URL.revokeObjectURL(avatarPreview); }, [avatarPreview]);
 
-  const saveDraft = async (nextStep: Step, nextDraft = draft) => {
-    await fetchJson(apiUrl('/api/personal-agent/onboarding'), {
-      method: 'PUT', body: JSON.stringify({ step: nextStep, draft: nextDraft }),
-    });
-    setStep(nextStep);
-  };
+  useEffect(() => {
+    scrollAnchorRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
+  }, [nameConfirmed, justConnected, inlineAuth?.status]);
 
-  const go = async (direction: 1 | -1) => {
+  const activeConnector = useMemo(
+    () => connectors.find(item => item.id === selectedConnectorId) ?? connectors[0] ?? null,
+    [connectors, selectedConnectorId],
+  );
+  const activeInstance = useMemo(
+    () => (activeConnector ? instances.find(item => item.connectorId === activeConnector.id) : undefined),
+    [activeConnector, instances],
+  );
+  const activeConnected = isConnected(activeInstance);
+  const displayName = draft.displayName.trim() || 'Ada';
+
+  const confirmName = useCallback(async (rawName: string) => {
+    const cleaned = rawName.trim().slice(0, 60) || 'Ada';
+    const nextDraft: Draft = { ...draft, displayName: cleaned, appearance: draft.appearance || 'loopi', voice: null };
+    setDraft(nextDraft);
+    setCustomName('');
+    setEditingName(false);
+    setNameConfirmed(true);
     setError(null);
-    const next = STEPS[Math.max(0, Math.min(STEPS.length - 1, STEPS.indexOf(step) + direction))];
-    try { await saveDraft(next); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-  };
+    try {
+      await fetchJson(apiUrl('/api/personal-agent/onboarding'), {
+        method: 'PUT',
+        body: JSON.stringify({ step: 'connections', draft: nextDraft }),
+      });
+    } catch {
+      // Non-fatal: local state already reflects the chosen name.
+    }
+  }, [draft]);
 
-  const create = async (defaults = false) => {
+  const finishAndCreate = useCallback(async (initialPrompt?: string) => {
     if (!modelsAvailable || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const chosen = defaults ? { displayName: 'Ada', appearance: 'loopi' as Preset, voice: null } : draft;
-      const voicePreference = chosen.voice && voiceRoute?.enabled && voices.some(item => item.id === chosen.voice)
-        ? { provider: voiceRoute.provider, model: voiceRoute.model, voice: chosen.voice } : undefined;
       const response = await fetchJson<{ payload: PersonalAgent }>(apiUrl('/api/personal-agent'), {
-        method: 'POST', body: JSON.stringify({ displayName: chosen.displayName.trim() || 'Ada', appearance: chosen.appearance, ...(voicePreference ? { voicePreference } : {}) }),
+        method: 'POST',
+        body: JSON.stringify({
+          displayName,
+          appearance: draft.appearance || 'loopi',
+        }),
       });
-      let record = response.payload;
-      let avatarUploadFailed = false;
-      if (!defaults && avatarFile) {
-        try {
-          await uploadAvatar(record.agentId, avatarFile);
-          const updated = await fetchJson<{ payload: PersonalAgent }>(apiUrl('/api/personal-agent/profile'), {
-            method: 'PATCH', body: JSON.stringify({ revision: record.revision, displayName: record.displayName, appearance: 'custom' }),
-          });
-          record = updated.payload;
-        } catch { avatarUploadFailed = true; }
-      }
-      onCreated(record, avatarUploadFailed);
+      void fetchJson(apiUrl('/api/personal-agent/onboarding/welcome'), { method: 'POST' }).catch(() => {});
+      onCreated(response.payload, false, initialPrompt?.trim() || undefined);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
-    } finally { setBusy(false); }
-  };
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, displayName, draft.appearance, modelsAvailable, onCreated]);
 
-  const play = useCallback(async (voice: string) => {
-    previewAbortRef.current?.abort();
-    void playerRef.current?.close();
-    const controller = new AbortController();
-    previewAbortRef.current = controller;
-    setPlaying(voice);
-    setError(null);
+  const markConnected = useCallback(async (connector: ConnectorDefinition) => {
+    markFirstConnectionCelebrated(connector.id);
+    setInlineAuth(null);
+    setJustConnected({ connectorId: connector.id, label: connector.displayName });
     try {
-      const player = new PcmPlayer();
-      playerRef.current = player;
-      await player.start();
-      const audio = await previewRealtimeVoice(controller.signal, voice);
-      if (controller.signal.aborted) return;
-      player.enqueue(audio, () => setPlaying(null));
-    } catch (cause) {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
-      setPlaying(null);
+      setInstances(await fetchConnectorInstances());
+    } catch {
+      // Keep current list if refresh fails transiently.
     }
   }, []);
 
-  if (!loaded) return <div className="mx-auto w-full max-w-xl space-y-4 px-6 py-14"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-64 w-full rounded-2xl" /><Skeleton className="h-12 w-full rounded-xl" /></div>;
-  const stepIndex = STEPS.indexOf(step);
-  const title = {
-    intro: zh ? '创建一个和你一起做事的智能体' : 'Create an agent to work with you',
-    identity: zh ? '先给它一个形象和名字' : 'Choose a look and a name',
-    voice: zh ? '想让我用什么声音回应？' : 'How should your agent sound?',
-    connections: zh ? '要让我了解哪些信息？' : 'What information can your agent use?',
-  }[step];
+  const handleConnectInline = useCallback(async (connector: ConnectorDefinition) => {
+    setError(null);
+    if (connector.runtime.type !== 'composio') {
+      setInstallDraft(buildInitialDraft(connector));
+      return;
+    }
 
-  return <div className="flex h-full min-h-0 flex-col bg-surface-base">
-    <header className="shrink-0 px-5 pt-5 sm:px-8 sm:pt-7">
-      <div className="mx-auto w-full max-w-2xl">
-        <div className="flex min-h-10 items-center justify-between gap-4">
-          {stepIndex > 0 ? <button type="button" disabled={busy} onClick={() => void go(-1)} className="-ml-2 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40"><ArrowLeft className="size-4" />{zh ? '上一步' : 'Back'}</button>
-            : <span className="text-sm font-medium text-fg-muted">{zh ? '设置我的智能体' : 'Set up my agent'}</span>}
-          <Link to="/chat" className="-mr-2 inline-flex min-h-10 items-center rounded-lg px-2 text-sm text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{zh ? '稍后继续' : 'Finish later'}</Link>
-        </div>
-        <div className="mt-4 grid grid-cols-4 gap-1.5" role="progressbar" aria-label={zh ? '设置进度' : 'Setup progress'} aria-valuenow={stepIndex + 1} aria-valuemin={1} aria-valuemax={STEPS.length}>
-          {STEPS.map((item, index) => <span key={item} className={`h-1 rounded-full transition-colors duration-200 ${index <= stepIndex ? 'bg-accent' : 'bg-surface-active'}`} />)}
-        </div>
+    const existingInstance = instances.find(item => item.connectorId === connector.id);
+    if (isConnected(existingInstance)) {
+      await markConnected(connector);
+      return;
+    }
+
+    let setupConfigured = false;
+    try {
+      const setup = await getComposioSetupStatus();
+      setupConfigured = setup.configured;
+    } catch {
+      setupConfigured = false;
+    }
+
+    if (!setupConfigured) {
+      setInstallDraft(buildInitialDraft(connector));
+      return;
+    }
+
+    authAbortRef.current?.abort();
+    const controller = new AbortController();
+    authAbortRef.current = controller;
+    const popup = reserveOAuthAuthorizationWindow();
+    setInlineAuth({ connectorId: connector.id, connectUrl: null, status: 'authorizing' });
+
+    try {
+      if (!existingInstance) {
+        await installConnector(connector.id, {});
+      }
+      const auth = await startConnectorAuthorization(connector.id);
+      if (controller.signal.aborted) {
+        closeOAuthAuthorizationWindow(popup);
+        return;
+      }
+      if (!auth.authorizationUrl) {
+        closeOAuthAuthorizationWindow(popup);
+        setInlineAuth(null);
+        setInstallDraft(buildInitialDraft(connector));
+        return;
+      }
+      setInlineAuth({ connectorId: connector.id, connectUrl: auth.authorizationUrl, status: 'authorizing' });
+      const opened = await openOAuthAuthorizationUrl(auth.authorizationUrl, popup);
+      if (!opened) {
+        setInlineAuth({
+          connectorId: connector.id,
+          connectUrl: auth.authorizationUrl,
+          status: 'authorizing',
+          errorMessage: zh
+            ? '浏览器拦截了授权弹窗，请点击「重新打开授权页」。'
+            : 'Pop-up was blocked. Click Reopen to continue authorization.',
+        });
+      }
+      await waitForActiveComposioConnection(
+        connector.runtime.toolkit,
+        auth.connectionId,
+        120_000,
+        auth.attemptId,
+      );
+      if (controller.signal.aborted) return;
+      await markConnected(connector);
+    } catch (cause) {
+      closeOAuthAuthorizationWindow(popup);
+      if (controller.signal.aborted) return;
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setInlineAuth(prev => ({
+        connectorId: connector.id,
+        connectUrl: prev?.connectUrl ?? null,
+        status: 'error',
+        errorMessage: message,
+      }));
+    }
+  }, [instances, markConnected, zh]);
+
+  const handleReopenAuth = useCallback(async () => {
+    if (!inlineAuth?.connectUrl) {
+      if (activeConnector) void handleConnectInline(activeConnector);
+      return;
+    }
+    const popup = reserveOAuthAuthorizationWindow();
+    const opened = await openOAuthAuthorizationUrl(inlineAuth.connectUrl, popup);
+    if (!opened) {
+      closeOAuthAuthorizationWindow(popup);
+      setInlineAuth(prev => prev ? {
+        ...prev,
+        errorMessage: zh
+          ? '无法打开新窗口，请允许弹窗后重试。'
+          : 'Unable to open authorization window. Allow pop-ups and try again.',
+      } : prev);
+    } else {
+      setInlineAuth(prev => prev ? { ...prev, errorMessage: undefined } : prev);
+    }
+  }, [activeConnector, handleConnectInline, inlineAuth, zh]);
+
+  if (!loaded) {
+    return (
+      <div className="mx-auto w-full max-w-2xl space-y-4 px-5 py-12">
+        <Skeleton className="h-12 w-3/4 rounded-2xl" />
+        <Skeleton className="h-36 w-full rounded-2xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
       </div>
-    </header>
-    <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-8 sm:px-8">
-      <div key={step} className="mx-auto my-auto w-full max-w-2xl py-6 motion-safe:animate-[page-enter_220ms_ease-out]">
-        <div className="mb-8 flex items-center gap-4">
-          <span className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-surface-hover">{avatarPreview ? <img src={avatarPreview} alt="" className="size-14 rounded-xl object-cover" /> : <PersonalAvatar appearance={draft.appearance} className="size-14" />}</span>
-          <div><p className="text-xs text-fg-muted">{zh ? '我的智能体' : 'My agent'}</p><p className="mt-1 text-lg font-semibold text-fg">{draft.displayName || 'Ada'}</p></div>
+    );
+  }
+
+  const authorizingThisConnector = Boolean(
+    activeConnector && inlineAuth?.connectorId === activeConnector.id && inlineAuth.status === 'authorizing',
+  );
+  const authErrorForConnector = activeConnector && inlineAuth?.connectorId === activeConnector.id
+    ? inlineAuth.errorMessage
+    : undefined;
+  const connectedTarget = justConnected ?? (activeConnected && activeConnector
+    ? { connectorId: activeConnector.id, label: activeConnector.displayName }
+    : null);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-surface-base">
+      <header className="shrink-0 border-b border-edge-subtle px-5 py-3.5 sm:px-8">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 items-center justify-center rounded-full border border-edge-subtle bg-surface-panel">
+              <PersonalAvatar appearance={draft.appearance} className="size-8" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold text-fg">{displayName}</p>
+              <p className="text-xs text-fg-muted">
+                {zh ? '头像与声音可随时在设置中修改' : 'Avatar & voice can be changed anytime in settings'}
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/chat"
+            className="inline-flex min-h-9 items-center rounded-lg px-2.5 text-xs font-medium text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {zh ? '稍后继续' : 'Finish later'}
+          </Link>
         </div>
-        <p className="mb-3 text-xs font-medium tracking-wide text-fg-subtle">{zh ? `第 ${stepIndex + 1} 步 · 共 ${STEPS.length} 步` : `Step ${stepIndex + 1} of ${STEPS.length}`}</p>
-        <h1 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{title}</h1>
-        {step === 'intro' && <div className="mt-6 max-w-xl space-y-3 text-base leading-8 text-fg-muted">
-          <p>{zh ? '你可以找它讨论问题，也可以交给它一件要推进的事。' : 'Talk through a question or give it something to move forward.'}</p>
-          <p>{zh ? '需要深入处理时，它会找合适的 Agent，并把进展带回对话。' : 'It can ask a suitable Agent for deeper work and bring the progress back.'}</p>
-          <p>{zh ? '它能使用哪些数据和设备，由你决定。' : 'You choose which data and devices it can use.'}</p>
-        </div>}
-        {step === 'identity' && <div className="mt-7 space-y-7">
-          <label className="block text-sm font-medium text-fg">{zh ? '智能体名字' : 'Agent name'}<input value={draft.displayName} maxLength={60} onChange={event => setDraft(current => ({ ...current, displayName: event.target.value }))} onBlur={() => setDraft(current => ({ ...current, displayName: current.displayName.trim() || 'Ada' }))} className="mt-2 block w-full rounded-xl border border-edge bg-surface-panel px-4 py-3 text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent" /></label>
-          <div><p className="mb-3 text-sm font-medium text-fg">{zh ? '选择头像' : 'Choose an avatar'}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{PRESETS.map(item => <button key={item.id} type="button" aria-pressed={!avatarFile && draft.appearance === item.id} onClick={() => { setAvatarFile(null); setAvatarPreview(null); setDraft(current => ({ ...current, appearance: item.id })); }} className={`flex min-h-28 flex-col items-center justify-center gap-2 rounded-2xl p-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${!avatarFile && draft.appearance === item.id ? 'bg-accent/10 text-fg ring-1 ring-accent/40' : 'bg-surface-panel text-fg-muted hover:bg-surface-hover'}`}><PersonalAvatar appearance={item.id} className="size-14" />{zh ? item.zh : item.en}</button>)}<label className={`flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl p-3 text-sm transition-colors focus-within:ring-2 focus-within:ring-accent ${avatarFile ? 'bg-accent/10 text-fg ring-1 ring-accent/40' : 'bg-surface-panel text-fg-muted hover:bg-surface-hover'}`}><Upload className="size-6" />{zh ? '上传图片' : 'Upload image'}<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.target.files?.[0]; if (!file) return; if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setError(zh ? '请选择 PNG、JPEG 或 WebP 图片。' : 'Choose a PNG, JPEG, or WebP image.'); return; } void (async () => { const prepared = file.size > 512 * 1024 ? (await optimizeImageForUpload(file, { targetBytes: 512 * 1024, hardMaxBytes: 512 * 1024, maxDimension: 512, skipBelowBytes: 0 })).file : file; if (prepared.size <= 0 || prepared.size > 512 * 1024) { setError(zh ? '请选择不超过 512 KB 的 PNG、JPEG 或 WebP 图片。' : 'Choose a PNG, JPEG, or WebP image under 512 KB.'); return; } setError(null); setAvatarFile(prepared); setAvatarPreview(URL.createObjectURL(prepared)); })(); }} /></label></div><p className="mt-2 text-xs text-fg-subtle">{zh ? '自定义图片在创建智能体时上传；刷新后需要重新选择。' : 'Custom images upload when you create the agent; select again after a refresh.'}</p></div>
-        </div>}
-        {step === 'voice' && <div className="mt-5"><p className="text-sm leading-6 text-fg-muted">{zh ? '用于这个智能体的语音通话；文字回答不受影响。试听不会使用麦克风。' : 'This affects calls with this agent. Text stays the same. Preview does not use your microphone.'}</p>{voiceLoading ? <div className="mt-5 grid gap-3 sm:grid-cols-2"><Skeleton className="h-20 rounded-xl" /><Skeleton className="h-20 rounded-xl" /></div> : voiceRoute?.enabled && voices.length > 0 ? <div className="mt-5 grid gap-3 sm:grid-cols-2"><button type="button" aria-pressed={!draft.voice} onClick={() => setDraft(current => ({ ...current, voice: null }))} className={`rounded-xl p-4 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${!draft.voice ? 'bg-accent/10 text-fg ring-1 ring-accent/40' : 'bg-surface-panel text-fg-muted hover:bg-surface-hover'}`}>{zh ? '使用默认声音' : 'Use the default voice'}</button>{voices.map(voice => <div key={voice.id} className={`flex items-center gap-2 rounded-xl p-3 transition-colors ${draft.voice === voice.id ? 'bg-accent/10 ring-1 ring-accent/40' : 'bg-surface-panel hover:bg-surface-hover'}`}><button type="button" className="min-w-0 flex-1 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-pressed={draft.voice === voice.id} onClick={() => setDraft(current => ({ ...current, voice: voice.id }))}><span className="block text-sm font-medium text-fg">{voice.name}</span><span className="mt-1 block text-xs text-fg-muted">{voice.description || voice.style || (zh ? '点击选择' : 'Select this voice')}</span></button><button type="button" onClick={() => void play(voice.id)} className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-hover text-fg hover:bg-surface-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={zh ? `试听${voice.name}` : `Preview ${voice.name}`}><Play className={`size-4 ${playing === voice.id ? 'text-accent' : ''}`} /></button></div>)}</div> : <div className="mt-5 rounded-xl bg-surface-panel p-5 text-sm text-fg-muted"><p>{zh ? '当前没有可试听的语音。你可以先用文字对话，稍后再设置。' : 'No voice is ready to preview. You can start with text and set it up later.'}</p><Link to="/settings/capabilities/models?configure=speech&returnTo=%2Fpersonal" className="mt-3 inline-block text-accent hover:underline">{zh ? '设置语音服务' : 'Set up voice'}</Link></div>}</div>}
-        {step === 'connections' && <div className="mt-5"><p className="text-sm leading-6 text-fg-muted">{zh ? '现在连接，或进入对话后再添加。连接不会自动读取历史数据或创建持续关注。' : 'Connect now or add sources later. Connecting does not automatically scan history or create ongoing monitoring.'}</p>{connectorsLoading ? <div className="mt-5 space-y-2"><Skeleton className="h-18 rounded-xl" /><Skeleton className="h-18 rounded-xl" /></div> : <div className="mt-5 space-y-2">{connectors.length ? connectors.map(connector => { const connected = isConnected(instances.find(item => item.connectorId === connector.id)); return <div key={connector.id} className="flex items-center gap-3 rounded-xl bg-surface-panel p-4"><ConnectorLogo connector={connector} size="sm" /><div className="min-w-0 flex-1"><p className="text-sm font-medium text-fg">{connector.displayName}</p><p className="line-clamp-2 text-xs text-fg-muted">{connector.description}</p></div>{connected ? <span className="flex items-center gap-1 text-xs text-success"><Check className="size-4" />{zh ? '已连接' : 'Connected'}</span> : <button type="button" onClick={() => setInstallDraft(buildInitialDraft(connector))} className="rounded-lg bg-surface-hover px-3 py-2 text-xs text-fg transition-colors hover:bg-surface-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{zh ? '连接' : 'Connect'}</button>}</div>; }) : <p className="rounded-xl bg-surface-panel p-5 text-sm text-fg-muted">{zh ? '暂无可用的推荐服务；你仍可直接进入对话。' : 'No suggested services are available. You can continue to chat.'}</p>}</div>}</div>}
-        {!modelsAvailable && <p className="mt-5 rounded-xl bg-warning/5 p-4 text-sm text-fg-muted">{zh ? '开始前需要一个可用模型。' : 'A compatible model is required before you start.'} <Link to="/settings/capabilities/models" className="text-accent underline">{zh ? '配置模型' : 'Set up a model'}</Link></p>}
-        {error && <p role="alert" className="mt-5 text-sm text-danger">{error}</p>}
-      </div>
-    </main>
-    <footer className="shrink-0 px-5 pb-6 pt-3 sm:px-8 sm:pb-9"><div className="mx-auto flex w-full max-w-2xl flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between"><span className="text-xs text-fg-subtle">{zh ? '这些选择以后都能调整' : 'You can change these choices later'}</span><div className="flex flex-wrap items-center gap-3">{step === 'intro' && <button type="button" disabled={!modelsAvailable || busy} onClick={() => void create(true)} className="min-h-11 rounded-lg px-3 text-sm text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40">{zh ? '用默认设置开始' : 'Use defaults'}</button>}{step === 'voice' && <button type="button" onClick={() => { const nextDraft = { ...draft, voice: null }; setDraft(nextDraft); setError(null); void saveDraft('connections', nextDraft).catch(cause => setError(cause instanceof Error ? cause.message : String(cause))); }} className="min-h-11 rounded-lg px-3 text-sm text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{zh ? '跳过' : 'Skip'}</button>}<button type="button" disabled={busy || (step === 'connections' && !modelsAvailable)} onClick={() => step === 'connections' ? void create() : void go(1)} className="flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-40">{busy ? (zh ? '正在创建…' : 'Creating…') : step === 'connections' ? (zh ? '进入对话' : 'Start chatting') : (zh ? '继续' : 'Continue')} {!busy && <ArrowRight className="size-4" />}</button></div></div></footer>
-    {installDraft && <InstallConnectorDialog draft={installDraft} onChange={setInstallDraft} onClose={() => setInstallDraft(null)} t={messages(language).connectorsSettings} onInstalled={async () => { setInstances(await fetchConnectorInstances()); setInstallDraft(null); }} />}
-  </div>;
+      </header>
+
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-3.5 pb-6">
+          {/* Greeting bubble */}
+          <div className="max-w-xl rounded-2xl border border-edge-subtle bg-surface-panel px-4 py-3 text-sm leading-relaxed text-fg">
+            {zh
+              ? '你好！我是你的个人助手，可以帮你处理日常与工作事务，替你分担杂事。'
+              : "Hi! I'm your personal assistant. I can help with your work and everyday life, and take things off your plate."}
+          </div>
+
+          {/* Inline naming card */}
+          <section
+            aria-label={zh ? '给助手起名' : 'Name your assistant'}
+            className="max-w-xl rounded-2xl border border-edge bg-surface-base p-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-sm font-medium text-fg">
+                {zh
+                  ? '你想怎么称呼我？以后随时都可以改。'
+                  : 'What would you like to call me? You can always change this later.'}
+              </p>
+              {nameConfirmed && !editingName ? (
+                <button
+                  type="button"
+                  onClick={() => { setCustomName(displayName); setEditingName(true); }}
+                  className="shrink-0 text-xs text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {zh ? '修改' : 'Edit'}
+                </button>
+              ) : null}
+            </div>
+
+            {nameConfirmed && !editingName ? (
+              <div className="mt-3 flex items-center gap-2.5">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-accent text-xs font-semibold text-on-accent">
+                  A
+                </span>
+                <span className="text-sm font-medium text-fg">{displayName}</span>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {NAME_SUGGESTIONS.map(item => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => void confirmName(item.value)}
+                      className={cn(
+                        'flex items-center gap-2.5 rounded-xl border border-edge bg-surface-panel px-3 py-2 text-left text-sm font-medium text-fg',
+                        'hover:border-accent/40 hover:bg-surface-hover',
+                        interaction.transition,
+                        interaction.focusRingPanel,
+                      )}
+                    >
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded bg-accent-soft text-[11px] font-semibold text-accent">
+                        {item.key}
+                      </span>
+                      <span>{item.value}</span>
+                    </button>
+                  ))}
+                </div>
+                <form
+                  className="flex items-center gap-2"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    if (customName.trim()) void confirmName(customName);
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={customName}
+                    maxLength={60}
+                    onChange={event => setCustomName(event.target.value)}
+                    placeholder={zh ? '或输入自定义名字，例如 Jules…' : 'Or type a custom name, e.g. Jules…'}
+                    aria-label={zh ? '自定义智能体名字' : 'Custom agent name'}
+                    className="min-w-0 flex-1 rounded-xl border border-edge bg-surface-panel px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!customName.trim()}
+                    className="rounded-xl bg-accent px-3.5 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
+                  >
+                    {zh ? '确定' : 'Confirm'}
+                  </button>
+                </form>
+              </div>
+            )}
+          </section>
+
+          {/* Post-naming progressive flow */}
+          {nameConfirmed ? (
+            <>
+              <div className="max-w-xl rounded-2xl border border-edge-subtle bg-surface-panel px-4 py-3 text-sm text-fg">
+                {zh ? `太好了，以后就叫我 ${displayName}！很高兴认识你。` : `${displayName} it is! Nice to meet you.`}
+              </div>
+
+              <p className="self-end text-xs text-fg-subtle">
+                {zh ? `已重命名为 ${displayName}` : `Renamed to ${displayName}`}
+              </p>
+
+              <div className="max-w-xl rounded-2xl border border-edge-subtle bg-surface-panel px-4 py-3.5 text-sm leading-relaxed text-fg">
+                <p className="font-medium">{zh ? '简单介绍一下我自己：' : 'A little about me:'}</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-5 text-fg-muted">
+                  <li>
+                    {zh
+                      ? '你离开时，我会在你的设备上继续推进待办与后台任务。'
+                      : 'I keep working while you’re away, right on your device.'}
+                  </li>
+                  <li>
+                    {zh
+                      ? '我可以连接你的常用应用（邮箱、日历、协作工具等），像你一样使用它们。'
+                      : 'I connect to your apps, like email and calendar, and use them just like you do.'}
+                  </li>
+                </ul>
+              </div>
+
+              <div className="max-w-xl rounded-2xl border border-edge-subtle bg-surface-panel px-4 py-3 text-sm leading-relaxed text-fg">
+                {activeConnector
+                  ? (zh
+                    ? `连接 ${activeConnector.displayName}，我可以立刻帮你找一件能上手处理的事。未经你批准，任何内容都不会被发送。或者直接在下方告诉我你需要什么帮助。`
+                    : `Connect ${activeConnector.displayName} and I'll find something I can take care of for you right away. Nothing gets sent without your approval. Or tell me what you need help with below.`)
+                  : (zh
+                    ? '你可以直接在下方告诉我需要处理什么，也可以随时在设置里连接你的常用应用。'
+                    : 'Tell me what you need help with below, or connect your favorite apps anytime in settings.')}
+              </div>
+
+              {/* Inline stateful connector card */}
+              {connectorsLoading ? (
+                <Skeleton className="h-20 max-w-xl rounded-2xl" />
+              ) : activeConnector ? (
+                <div className="max-w-xl space-y-2">
+                  {connectors.length > 1 ? (
+                    <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={zh ? '推荐连接的应用' : 'Recommended apps'}>
+                      {connectors.map(item => {
+                        const itemConnected = isConnected(instances.find(inst => inst.connectorId === item.id));
+                        const selected = item.id === activeConnector.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={selected}
+                            onClick={() => setSelectedConnectorId(item.id)}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
+                              selected
+                                ? 'border-accent/50 bg-accent-soft text-accent'
+                                : 'border-edge bg-surface-panel text-fg-muted hover:text-fg',
+                            )}
+                          >
+                            <span>{item.displayName}</span>
+                            {itemConnected ? <Check className="size-3 text-success" aria-hidden /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  <div className="rounded-2xl border border-edge bg-surface-panel p-4">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <ConnectorLogo connector={activeConnector} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex items-center gap-1.5 text-sm font-semibold text-fg">
+                          <span>{activeConnector.displayName}</span>
+                          {activeConnected ? <CheckCircle2 className="size-4 text-success" aria-hidden /> : null}
+                        </p>
+                        <p className="text-xs text-fg-muted">
+                          {activeConnected
+                            ? (zh ? '已连接 · 1 个账号' : 'Connected · 1 account')
+                            : (zh ? `让 ${displayName} 使用 ${activeConnector.displayName}` : `Let ${displayName} use ${activeConnector.displayName}`)}
+                        </p>
+                      </div>
+
+                      {activeConnected ? (
+                        <button
+                          type="button"
+                          onClick={() => setInstallDraft(buildInitialDraft(activeConnector))}
+                          className="rounded-full border border-edge bg-surface-base px-3.5 py-1.5 text-xs font-medium text-fg hover:bg-surface-hover"
+                        >
+                          {zh ? '管理' : 'Manage'}
+                        </button>
+                      ) : !authorizingThisConnector ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleConnectInline(activeConnector)}
+                          className="rounded-full bg-fg px-4 py-1.5 text-xs font-medium text-surface-base transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          {zh ? '连接' : 'Connect'}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {authorizingThisConnector ? (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-3">
+                        <span className="inline-flex items-center gap-2 text-xs text-fg-muted">
+                          <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden />
+                          {zh
+                            ? `正在等待 ${activeConnector.displayName} 完成授权…`
+                            : `Waiting for ${activeConnector.displayName} authorization…`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleReopenAuth()}
+                          className="rounded-full border border-edge bg-surface-base px-3 py-1 text-xs font-medium text-fg hover:bg-surface-hover"
+                        >
+                          {zh ? '重新打开授权页' : 'Reopen'}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {authErrorForConnector ? (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-danger">
+                        <span>{authErrorForConnector}</span>
+                        <button
+                          type="button"
+                          onClick={() => setInstallDraft(buildInitialDraft(activeConnector))}
+                          className="text-accent hover:underline"
+                        >
+                          {zh ? '在弹窗中继续' : 'Open setup dialog'}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <p className="flex items-center gap-1.5 px-1 text-xs text-fg-subtle">
+                    <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
+                    <span>
+                      {zh
+                        ? `${displayName} 涉及发送、修改或删除前都会先向你确认，随时可断开连接。`
+                        : `${displayName} always asks before making changes. Disconnect at any time.`}
+                    </span>
+                  </p>
+                </div>
+              ) : null}
+
+              {/* Auto-continuation + Read-only Suggest a first task A/B card */}
+              {connectedTarget ? (
+                <FirstConnectFollowupCard
+                  connectorId={connectedTarget.connectorId}
+                  label={connectedTarget.label}
+                  language={language}
+                  disabled={!modelsAvailable || busy}
+                  onSuggestFirstTask={(prompt) => void finishAndCreate(prompt)}
+                  onSomethingElse={() => {
+                    if (modelsAvailable) {
+                      composerInputRef.current?.focus();
+                    }
+                  }}
+                />
+              ) : null}
+            </>
+          ) : null}
+
+          {!modelsAvailable ? (
+            <div className="max-w-xl rounded-xl border border-warning/30 bg-warning/5 p-3.5 text-sm text-fg-muted">
+              {zh ? '开始对话前需要一个可用模型。' : 'A compatible model is required before starting chat.'}{' '}
+              <Link to="/settings/capabilities/models" className="font-medium text-accent underline">
+                {zh ? '配置模型' : 'Set up a model'}
+              </Link>
+            </div>
+          ) : null}
+
+          {error ? <p role="alert" className="max-w-xl text-sm text-danger">{error}</p> : null}
+          <div ref={scrollAnchorRef} />
+        </div>
+      </main>
+
+      {/* Bottom chat composer so user can start chatting at any moment */}
+      <footer className="shrink-0 border-t border-edge-subtle bg-surface-base px-4 py-3 sm:px-6">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-2">
+          <form
+            className="flex items-center gap-2 rounded-2xl border border-edge bg-surface-panel px-3 py-1.5 focus-within:border-accent/50"
+            onSubmit={event => {
+              event.preventDefault();
+              if (!modelsAvailable || busy) return;
+              if (composerText.trim()) {
+                void finishAndCreate(composerText);
+              } else {
+                void finishAndCreate();
+              }
+            }}
+          >
+            <input
+              ref={composerInputRef}
+              type="text"
+              value={composerText}
+              disabled={!modelsAvailable || busy}
+              onChange={event => setComposerText(event.target.value)}
+              placeholder={zh ? `发消息给 ${displayName}…` : `Message ${displayName}…`}
+              aria-label={zh ? `发消息给 ${displayName}` : `Message ${displayName}`}
+              className="min-w-0 flex-1 bg-transparent py-2 text-sm text-fg placeholder:text-fg-subtle focus:outline-none disabled:opacity-50"
+            />
+            {!composerText.trim() ? (
+              <button
+                type="submit"
+                disabled={!modelsAvailable || busy}
+                className="shrink-0 rounded-xl bg-accent px-3.5 py-2 text-xs font-medium text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
+              >
+                {busy ? (zh ? '正在创建…' : 'Starting…') : (zh ? '直接进入对话' : 'Start chatting')}
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!modelsAvailable || busy}
+                aria-label={zh ? '发送并开始对话' : 'Send and start chatting'}
+                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-40"
+              >
+                {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowUp className="size-4" aria-hidden />}
+              </button>
+            )}
+          </form>
+        </div>
+      </footer>
+
+      {installDraft ? (
+        <InstallConnectorDialog
+          draft={installDraft}
+          onChange={setInstallDraft}
+          onClose={() => setInstallDraft(null)}
+          t={messages(language).connectorsSettings}
+          onInstalled={async () => {
+            const installedConnector = installDraft.connector;
+            setInstallDraft(null);
+            await markConnected(installedConnector);
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }

@@ -35,7 +35,7 @@ export type ConnectionAction = {
   waitId: string; expectedTranscriptId: string; expectedVersion: number; idempotencyKey: string;
   expectedObjectiveRevision?: number;
   confirmUnchangedScope?: boolean;
-  action: 'install_complete' | 'connect' | 'check' | 'skip' | 'cancel' | 'select_account' | 'confirm_scope' | 'replace_source';
+  action: 'install_complete' | 'connect' | 'reopen' | 'check' | 'skip' | 'cancel' | 'select_account' | 'confirm_scope' | 'replace_source';
   needKey?: string; accountId?: string; candidateRef?: string; instanceId?: string;
 };
 
@@ -47,6 +47,7 @@ function isConnectorNeed(need: ConnectionNeed): need is ConnectionNeed & { targe
 export class ConnectionRecoveryService {
   private readonly busy = new Set<string>();
   private readonly checks = new Map<string, AbortController>();
+  private readonly pendingAuthUrls = new Map<string, { url: string; expiresAt: number }>();
   private timer?: ReturnType<typeof setInterval>;
   private deliveryTimer?: ReturnType<typeof setInterval>;
   private polling = false;
@@ -441,9 +442,15 @@ export class ConnectionRecoveryService {
           log.info({ conversationId, waitId: wait.id, objectiveRevision: wait.objectiveRevision, phase: 'resume_queued' }, 'Connector installation continuation queued');
           this.deps.drain(conversationId);
         }
-      } else if (action.action === 'connect') {
+      } else if (action.action === 'connect' || action.action === 'reopen') {
         const need = wait.needs.find(need => need.key === action.needKey);
         if (!need) throw new Error('Unknown connection requirement.');
+        if (action.action === 'reopen' && need.target.type === 'connector' && need.attempt && need.attempt.expiresAt > Date.now()) {
+          const cached = this.pendingAuthUrls.get(`${wait.id}:${need.key}:${need.attempt.id}`);
+          if (cached && cached.expiresAt > Date.now()) {
+            return { snapshot: this.snapshot(conversationId), authorizationUrl: cached.url };
+          }
+        }
         if (need.target.type === 'plugin') {
           const plugin = readPluginConnection({ ...need, target: need.target }, wait.agentId);
           if (plugin.view.phase === 'blocked') throw new Error('This plugin cannot be connected from the current objective.');
@@ -479,9 +486,13 @@ export class ConnectionRecoveryService {
           installationId, authConfigId: getConfiguredComposioAuthConfigs(config, [definition.runtime.toolkit])?.[definition.runtime.toolkit] });
         const latest = getConnectionWait(wait.id);
         if (!latest || latest.version !== wait.version || latest.status !== 'open') throw new Error('WAIT_CHANGED');
+        const attemptExpiresAt = Date.now() + ATTEMPT_TTL;
         updateConnectionWait({ ...wait, needs: wait.needs.map(item => item.key === need.key ? {
-          ...item, attempt: { id: attemptId, connectionId: auth.connectionId, expiresAt: Date.now() + ATTEMPT_TTL },
+          ...item, attempt: { id: attemptId, connectionId: auth.connectionId, expiresAt: attemptExpiresAt },
         } : item) }, wait.version);
+        if (auth.connectUrl) {
+          this.pendingAuthUrls.set(`${wait.id}:${need.key}:${attemptId}`, { url: auth.connectUrl, expiresAt: attemptExpiresAt });
+        }
         publishConnectionWait(conversationId);
         log.info({ conversationId, waitId: wait.id, objectiveRevision: wait.objectiveRevision, phase: 'authorization_started' }, 'Connection authorization started');
         return { snapshot: this.snapshot(conversationId), authorizationUrl: auth.connectUrl };
@@ -565,7 +576,7 @@ export class ConnectionRecoveryService {
         if (wait.checking) log.warn({ err: error, conversationId, waitId: wait.id, phase: wait.checking.phase }, 'Connection check failed; objective preserved');
         updateConnectionWait({ ...wait, lastAction: undefined,
           ...(wait.checking ? { checking: undefined, lastCheckedAt: Date.now(), recoveryError: 'check_failed' as const, intent: undefined } : {}),
-          ...(action.action === 'connect' ? { intent: undefined,
+          ...((action.action === 'connect' || action.action === 'reopen') ? { intent: undefined,
             needs: wait.needs.map(need => need.key === action.needKey ? { ...need, attempt: undefined } : need) } : {}),
         }, wait.version);
         publishConnectionWait(conversationId);
