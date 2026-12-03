@@ -104,11 +104,12 @@ function resolveChannelDescriptor(id: string, entry: ChannelCatalogEntry | undef
     return { pairable: true, qrMode: 'setup', usesManualAction: false, credentials: [] };
   }
 
-  const schemaCredentials = entry ? extractSchemaCredentials(entry) : [];
   const fallback = Object.hasOwn(CHANNEL_FALLBACK_CREDENTIALS, id) ? CHANNEL_FALLBACK_CREDENTIALS[id] : undefined;
-  const credentials: ChannelCredentialSpec[] = schemaCredentials.length > 0
-    ? schemaCredentials
-    : (fallback?.credentials ?? []).map(([key, label, secret]) => ({ key, label, secret }));
+  const schemaCredentials = entry ? extractSchemaCredentials(entry) : [];
+  const credentials = fallback
+    ? fallback.credentials.map(([key, label, secret]) =>
+      schemaCredentials.find(field => field.key === key) ?? { key, label, secret })
+    : schemaCredentials;
 
   const pairable = hasSetupQr || fallback?.setup === 'qr';
   const usesManualAction = hasSetupManual || Boolean(fallback);

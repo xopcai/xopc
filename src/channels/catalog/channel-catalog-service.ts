@@ -131,6 +131,33 @@ function hasConfiguredFeishuCredential(raw: unknown): boolean {
   });
 }
 
+const ENTERPRISE_CREDENTIALS = {
+  discord: { botToken: 'DISCORD_BOT_TOKEN' },
+  dingtalk: { clientId: 'DINGTALK_CLIENT_ID', clientSecret: 'DINGTALK_CLIENT_SECRET' },
+  wecom: { botId: 'WECOM_BOT_ID', secret: 'WECOM_SECRET' },
+  slack: {
+    botToken: 'SLACK_BOT_TOKEN', userToken: 'SLACK_USER_TOKEN',
+    appToken: 'SLACK_APP_TOKEN', signingSecret: 'SLACK_SIGNING_SECRET',
+  },
+} as const;
+
+function hasConfiguredEnterpriseAccount(id: keyof typeof ENTERPRISE_CREDENTIALS, raw: unknown): boolean {
+  if (!isRecord(raw)) return false;
+  const accounts = isRecord(raw.accounts) ? raw.accounts : {};
+  const envByField: Readonly<Record<string, string>> = ENTERPRISE_CREDENTIALS[id];
+  return [...new Set(['default', ...Object.keys(accounts)])].some(accountId => {
+    const account = accounts[accountId];
+    const fields = isRecord(account) ? account : {};
+    if (fields.enabled === false) return false;
+    const required = id === 'slack' ? [
+      (fields.postAs ?? raw.postAs) === 'user' ? 'userToken' : 'botToken',
+      (fields.mode ?? raw.mode) === 'http' ? 'signingSecret' : 'appToken',
+    ] : Object.keys(envByField);
+    return required.every(field => hasNonEmptyString(fields[field]) || (accountId === 'default'
+      && (hasNonEmptyString(raw[field]) || hasNonEmptyString(process.env[envByField[field]!]))));
+  });
+}
+
 function issue(params: {
   code: string;
   fieldPath?: string;
@@ -226,6 +253,12 @@ function collectChannelSetupIssues(
       fieldPath: 'appId',
       message: 'Feishu/Lark requires App ID and App Secret credentials.',
       action: 'open_config',
+    })];
+  }
+  if (Object.hasOwn(ENTERPRISE_CREDENTIALS, id)) {
+    return hasConfiguredEnterpriseAccount(id as keyof typeof ENTERPRISE_CREDENTIALS, raw) ? [] : [issue({
+      code: 'channel.missing_credentials',
+      message: 'Configure the required credentials for at least one account.',
     })];
   }
   return collectRequiredSchemaIssues(entry, raw);
