@@ -11,7 +11,8 @@ const previousCycle=values['previous-cycle']&&resolve(values['previous-cycle']);
 if(!out||existsSync(out))throw Error('Pass a new absolute output directory');
 const root=process.cwd(),hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 mkdirSync(out,{recursive:true,mode:0o700});
-const fixture=resolve(values.fixtures??'evals/personal/style/assistant-flow-dialogues-v1.json'),candidatePath=resolve(values.candidate??'evals/personal/style/assistant-flow-candidate-v1.json'),candidate=JSON.parse(readFileSync(candidatePath,'utf8'));
+if(!values.candidate)throw Error('Pass --candidate <path-to-candidate-spec.json>');
+const fixture=resolve(values.fixtures??'evals/personal/style/assistant-flow-dialogues-v1.json'),candidatePath=resolve(values.candidate),candidate=JSON.parse(readFileSync(candidatePath,'utf8'));
 const cohort=JSON.parse(readFileSync(fixture,'utf8'));
 if(previousCycle){const old=JSON.parse(readFileSync(join(previousCycle,'registration.json'),'utf8'));const exposed=new Set([...old.development,...old.validation]);if(cohort.cases.some(c=>c.split==='validation'&&exposed.has(c.id)))throw Error('Exposed scenes cannot be reused as new validation');}
 const baseline=join(out,'baseline-source'),patched=join(out,'candidate-source');

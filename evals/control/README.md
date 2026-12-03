@@ -13,7 +13,7 @@ pnpm run eval:coder:web
 
 Open [the local dashboard](http://127.0.0.1:4310). It provides capability coverage, campaigns, evidence/run details, paired comparison, and improvement records. CLI and dashboard share `.xopc-evals/control/index.db`. The web server refreshes registered sources every two seconds and streams durable control events with reconnect cursors. The API is read-only and binds to loopback.
 
-`evals/control/sources.json` is an explicit import list: checked-in Personal baselines plus local coder/style/memory archives. A clean clone may lack those local archives; missing sources remain visible and `import` exits nonzero. Supply your own list with `--sources FILE`. No recursive scan or source migration occurs. Registering a new source requires the CLI, not an anonymous web request.
+`evals/control/sources.json` is an explicit import list of local coder/style/memory archives. A clean clone may lack those local archives; missing sources remain visible and `import` exits nonzero. Supply your own list with `--sources FILE`. No recursive scan or source migration occurs. Registering a new source requires the CLI, not an anonymous web request.
 
 ```sh
 pnpm run eval:control import --sources /absolute/path/sources.json
@@ -98,7 +98,7 @@ pnpm run eval:control run --plan /absolute/path/live-plan.json \
   --output .xopc-evals/control/live-pilot-new
 ```
 
-The existing launcher resolves API keys locally and starts/cleans up separate Gateways. Unsupported API-key/model configurations remain setup failures. Other OAuth/custom model adapters still require their established isolated setup. `--include-personal` adds one real mixed delivery/repair workflow using the **existing configured Personal/router/worker/review models**, which may differ from `--model`; this adapter retains its `XOPC_ALLOCATION_LIVE=1` opt-in. Declare all corresponding model origins and inspect the saved identities.
+The existing launcher resolves API keys locally and starts/cleans up separate Gateways. Unsupported API-key/model configurations remain setup failures. Other OAuth/custom model adapters still require their established isolated setup. Declare all corresponding model origins and inspect the saved identities.
 
 Coverage is explicitly **fetch to declared origins**, not proof that every SDK/custom dispatcher/HTTP client was observed. Nonmatching HTTP and native transports are not intercepted. `verifiedAllModelCalls` remains false until a real-model wire/usage reconciliation is supplied; no automatic promotion relies on this instrumentation alone. An unknown owner remains uncertain; an OS-confirmed dead local owner can release a lease without replaying the call. Token totals and billing may remain unknown; a request limit is not a provider billing cap.
 
@@ -170,20 +170,12 @@ Supplements append evidence outside the immutable decision and retain its hash. 
 The sealed local family uses macOS `sandbox-exec` to deny the evaluated Gateway and descendants access to the suite/grader directories in both checkouts. Host grading is outside that sandbox. This is a local evaluated-process boundary, not a remote evaluator account or a generally hostile optimizer isolation service. Other platforms fail closed until an equivalent boundary is implemented.
 
 
-### Personal convergence and cancellation acceptance
+### Cancellation acceptance
 
 The 2026-10-23 follow-up is recorded in [the stage-one acceptance ledger](../../docs/design/benchmark-driven-harness-evolution-stage-one.md#8-personal-超时与取消请求分项用量复验2026-10-23). Keep cancellation telemetry in `cloud-cancellation-accounting`; it cannot qualify as Personal task-quality evidence.
 
 - `scripts/verify-cloud-cancellation-live.mts --configured-models --output <fresh-directory>` intentionally cancels after the first real text delta. Both trials must remain aborted and collect final total/input/output within the bounded drain. Run through an instrumented campaign; retain every failed trial.
-- `scripts/verify-personal-delivery-evidence.mts --configured-models --report <retained-trial.json> --output <fresh-directory>` inspects the original database read-only, reproduces downloaded outputs in a sandbox, runs a real wrong-price negative review and tests authenticated downloads through a cloned Gateway. It appends inspection evidence; it never replaces the original grade. It currently requires macOS sandbox-exec and has no unsandboxed fallback.
-- `personal-convergence-live.json`, `cancellation-components-live.json` and their preregistrations are frozen historical plans. Use a new ID/output/registration for the next candidate. The original cancellation-components plan misclassified its imported source as Personal; an append-only normalization correction assigns it to `cloud-cancellation-accounting` while keeping the frozen plan unchanged.
+- `cancellation-components-live.json` and its preregistration are frozen historical plans. Use a new ID/output/registration for the next candidate. The original cancellation-components plan misclassified its imported source as Personal; an append-only normalization correction assigns it to `cloud-cancellation-accounting` while keeping the frozen plan unchanged.
 - `assess-verification` accepts `kind: "cancellation"` jobs and validates aborted status, response timings, source hashes, HTTP/runtime identity and observed usage components. Review the original decision and the later supplements separately.
 
 A settled receipt with zero charge does not establish zero consumed tokens. Missing final usage stays unknown, even after the platform releases its reservation.
-
-
-### Fixed Personal v7 latency gate
-
-`assess-personal-latency --file <preregistration.json> --output <completed-campaign> --candidate-root <frozen-source> --id <improvement-id>` records an immutable decision. It requires one full mixed v7 trial, original quality success, unchanged 20s submit / 5s acknowledgement / 5s ping / 10min delivery gates, the local250ms persistence gate, frozen candidate file hashes and independent request reconciliation. A fast partial trial never replaces a failed full trial. Register a fresh candidate/output before each changed implementation; preserve every attempt.
-
-The three 2026-10-24 latency plans are historical preregistrations. They were run sequentially with unchanged configured models; all three were rejected. Local private retained evidence excludes configuration and credential files. New latency/diagnostic observations append supplements to the original decision.

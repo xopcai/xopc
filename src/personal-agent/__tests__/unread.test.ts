@@ -64,7 +64,7 @@ describe('Personal AI unread replies', () => {
       runSqliteWriteTransaction(() => new TaskAllocationRepository().create(task.id, conversationId, task.version,
         { version: 1, summary: 'Look up weather' }));
       const board = new TaskCollaborationRepository();
-      const failure = board.append({ taskId: task.id, authorKind: 'system', authorId: 'task-router',
+      const failure = board.append({ taskId: task.id, authorKind: 'system', authorId: 'task-allocator',
         kind: 'failure', body: 'Temporary allocation failure', idempotencyKey: 'allocation-failure' });
       db.prepare("UPDATE task_allocations SET status = 'assigned', updated_at = ? WHERE task_id = ?")
         .run(Date.now(), task.id);

@@ -52,7 +52,7 @@ export class PersonalPromptContext {
     const catalogRepo = new AgentCatalogRepository();
     const defaults = catalogRepo.getSettings().defaults;
     const specialists = catalogRepo.list({ readyOnly: true })
-      .filter(agent => agent.enabled !== false && agent.purpose !== 'task_dispatcher'
+      .filter(agent => agent.enabled !== false
         && agent.id !== agentId && !agent.id.startsWith('personal-')
         && !agent.specialistProfile?.domains?.includes('coordination'))
       .sort((a, b) => Number(STARTER_SPECIALIST_IDS.has(a.id)) - Number(STARTER_SPECIALIST_IDS.has(b.id)) || a.id.localeCompare(b.id))
@@ -101,7 +101,7 @@ export class PersonalPromptContext {
       USER_PROFILE_IDENTITY_RULE,
       `User: ${packPersonalSnapshot(user, 300)}`,
       `Project: ${packPersonalSnapshot(projectRows, 500)}`,
-      `Specialists (reference data): ${packPersonalSnapshot(specialists, 2000)}`,
+      `Specialists (available teammates for background delegation): ${packPersonalSnapshot(specialists, 2000)}`,
       `Connected apps: ${packPersonalSnapshot(connections, 500)}`,
       `Delegated tasks: ${packPersonalSnapshot(delegated, 1800)}`,
       `Work results: ${packPersonalSnapshot(listPersonalResults(conversationId, { limit: 3 }).items, 1000)}`,

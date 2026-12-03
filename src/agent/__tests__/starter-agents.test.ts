@@ -38,14 +38,14 @@ describe('starter Agent defaults', () => {
       enabled: true, provisioningState: 'ready', profile: { name: 'Conductor' },
     });
     const snapshot = catalog.snapshot();
-    for (const agent of snapshot.agents.filter(agent => agent.purpose !== 'task_dispatcher')) {
+    for (const agent of snapshot.agents) {
       expect(agent.toolAllowlist).toBeUndefined();
       expect(agent.tools).toBeUndefined();
       expect(agent.skills).toBeUndefined();
       expect(resolveEffectiveAgentConfig({ defaults: snapshot.defaults, agent }).config.skills)
         .toEqual({ mode: 'all-enabled', exclude: [] });
     }
-    expect(catalog.get('task-router')).toMatchObject({ purpose: 'task_dispatcher', toolAllowlist: [] });
+    expect(catalog.get('task-router')).toBeNull();
     expect(catalog.get('conductor')?.profile?.instructions).toContain('user-facing coordination Agent');
     expect(catalog.get('conductor')?.profile?.instructions).not.toContain('report only to main');
     expect(readFileSync(join(resolveAgentProfileDir('conductor'), 'SOUL.md'), 'utf8'))

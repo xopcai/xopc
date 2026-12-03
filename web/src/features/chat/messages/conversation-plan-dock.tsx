@@ -1,5 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import { Ban, Check, ChevronDown, Circle, CircleDot, ListChecks } from 'lucide-react';
+import { useState } from 'react';
 
 import type {
   ConversationChangeSummary,
@@ -8,6 +9,7 @@ import type {
 } from '@/features/chat/messages/conversation-plan';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
+import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 
 type ConversationPlanLabels = {
   heading: string;
@@ -67,6 +69,8 @@ export function ConversationPlanDock({
   isStreaming: boolean;
   labels: ConversationPlanLabels;
 }) {
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const activeItem = plan.currentIndex != null ? plan.items[plan.currentIndex - 1] : undefined;
   const allCompleted = plan.items.every((item) => item.status === 'completed');
   const allClosed = plan.items.every(
@@ -95,6 +99,7 @@ export function ConversationPlanDock({
       <Popover.Root>
         <Popover.Trigger asChild>
           <button
+            ref={setTriggerElement}
             type="button"
             className={cn(
               'inline-flex min-h-9 min-w-0 max-w-full items-center gap-2 rounded-pill border border-edge-subtle bg-surface-overlay px-3 py-1.5 text-sm text-fg shadow-surface',
@@ -117,7 +122,7 @@ export function ConversationPlanDock({
             <ChevronDown className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
           </button>
         </Popover.Trigger>
-        <Popover.Portal>
+        <Popover.Portal container={portalContainer ?? undefined}>
           <Popover.Content
             side="top"
             align="center"
@@ -139,7 +144,7 @@ export function ConversationPlanDock({
               </div>
               <span className="shrink-0 text-xs tabular-nums text-fg-subtle">{progressText}</span>
             </div>
-            <ol className="max-h-[min(22rem,55vh)] overflow-y-auto px-4 py-3" aria-label={labels.heading}>
+            <ol className="max-h-[min(22rem,55vh)] overflow-y-auto overscroll-y-contain touch-pan-y px-4 py-3" aria-label={labels.heading}>
               {plan.items.map((item) => (
                 <li
                   key={item.id}

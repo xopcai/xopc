@@ -33,11 +33,6 @@ const BUILT_IN_AGENT_PRESENTATIONS: Readonly<Record<string, BuiltInAgentPresenta
       'User-facing coordination Agent for task planning, delegation, progress, verification, and reporting to the user.',
     ],
   },
-  'task-router': {
-    key: 'taskRouter',
-    defaultNames: ['task-router', 'Task Router'],
-    defaultDescriptions: ['Selects one suitable specialist for a delegated task.'],
-  },
   coder: {
     key: 'coding',
     defaultNames: ['coder', 'Coder', 'Coding Expert'],

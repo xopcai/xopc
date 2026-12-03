@@ -406,7 +406,7 @@ describe('background task result delivery', () => {
     expect(new TaskConversationRepository().getActiveSession(taskId)).toBeUndefined();
     expect(new TaskConversationRepository().getState(taskId)?.activeConversationId).toBeUndefined();
     const next = service.execute({ taskId, expectedVersion: new TaskRepository().require(taskId).version,
-      idempotencyKey: 'new-root', actor: { kind: 'system', id: 'task-router' }, command: { type: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
+      idempotencyKey: 'new-root', actor: { kind: 'system', id: 'task-allocator' }, command: { type: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
     if (!next.ok || !next.runId) throw new Error('Expected a new root Run');
     expect(next.runId).not.toBe(runId);
     expect(new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: next.runId }).assignmentEpoch).toBeGreaterThan(delivery.assignmentEpoch);
@@ -443,7 +443,7 @@ describe('background task result delivery', () => {
         instruction: `Revision ${index}: retain the previous image and update its explanation.`, idempotencyKey: `three-revisions-${index}` });
       expect(applied.ok).toBe(true);
       const next = service.execute({ taskId, expectedVersion: new TaskRepository().require(taskId).version,
-        idempotencyKey: `three-roots-${index}`, actor: { kind: 'system', id: 'task-router' },
+        idempotencyKey: `three-roots-${index}`, actor: { kind: 'system', id: 'task-allocator' },
         command: { type: 'start', executor: { kind: 'agent', agentId: 'worker' } } });
       if (!next.ok || !next.runId) throw new Error('Expected revision root');
       new TaskConversationRepository().activateExecutionSession({ taskId, conversationId: worker.key, agentId: 'worker', runId: next.runId });

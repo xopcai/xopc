@@ -76,7 +76,7 @@ function makeAgent(partial: {
   name: string;
   isDefault?: boolean;
   executionKind?: 'codex' | 'agy' | 'claude';
-  purpose?: 'specialist' | 'task_dispatcher';
+  purpose?: 'specialist';
 }): GatewayAgentRow {
   return {
     id: partial.id,
@@ -109,7 +109,6 @@ const sampleAgents: GatewayAgentRow[] = [
   makeAgent({ id: 'coder', name: 'coder' }),
   makeAgent({ id: 'codex-1', name: 'Codex', executionKind: 'codex' }),
   makeAgent({ id: 'agy-1', name: 'Antigravity', executionKind: 'agy' }),
-  makeAgent({ id: 'task-router', name: 'task-router', purpose: 'task_dispatcher' }),
 ];
 
 describe('AgentsListGrid and ExternalRuntimeCatalogSection', () => {

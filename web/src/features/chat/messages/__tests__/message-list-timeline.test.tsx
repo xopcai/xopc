@@ -61,15 +61,17 @@ describe('conversation timeline', () => {
     expect(container.querySelectorAll('[data-chat-time-separator]')).toHaveLength(1);
   });
 
-  it.each(['live', 'history'])('puts a music card after its originating %s reply', (source) => {
+  it.each(['live', 'history', 'compact'])('puts a music card after its originating %s reply', (source) => {
     const receipt = { id: 'song', workId: 'song', state: 'queued' };
-    const toolResult = JSON.stringify(source === 'live' ? { details: receipt } : receipt);
+    const toolResult = source === 'compact' ? undefined : JSON.stringify(source === 'live' ? { details: receipt } : receipt);
     const list: Message[] = [
       { role: 'user', timestamp: 10, content: [{ type: 'text', text: 'Make a song' }] },
-      { role: 'assistant', timestamp: 30, content: [
-        { type: 'tool_use', id: 'create', name: 'music_generation', status: 'done', result: toolResult },
-        { type: 'text', text: 'The song is queued' },
-      ] },
+      { role: 'assistant', timestamp: 30,
+        ...(source === 'compact' ? { generatedMediaIds: ['song'] } : {}),
+        content: [
+          { type: 'tool_use', id: 'create', name: 'music_generation', status: 'done', ...(toolResult ? { result: toolResult } : {}) },
+          { type: 'text', text: 'The song is queued' },
+        ] },
       { role: 'user', timestamp: 30, content: [{ type: 'text', text: 'Check its status' }] },
       { role: 'assistant', timestamp: 40, content: [{ type: 'text', text: 'Still queued' }] },
     ];

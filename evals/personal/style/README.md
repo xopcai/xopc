@@ -351,7 +351,8 @@ These are product-authored disclosed regressions, not human satisfaction data or
 an official EQ/FollowBench score. Live tool execution transitions are a later phase.
 
 ```sh
-node evals/personal/style/prepare-assistant-flow.mjs /absolute/new-cycle
+node evals/personal/style/prepare-assistant-flow.mjs /absolute/new-cycle \
+  --candidate /path/to/candidate-spec.json
 node evals/personal/style/run-assistant-flow-cycle.mjs /absolute/new-cycle
 pnpm exec tsx evals/personal/style/report-assistant-flow.mts /absolute/new-cycle
 ```
@@ -396,7 +397,7 @@ For a new preregistered iteration, specify all experimental inputs explicitly:
 ```sh
 node evals/personal/style/prepare-assistant-flow.mjs /absolute/new-cycle \
   --fixtures evals/personal/style/assistant-flow-dialogues-v5.json \
-  --candidate evals/personal/style/assistant-flow-candidate-v5.json \
+  --candidate /path/to/candidate-spec.json \
   --previous-cycle /absolute/previous-cycle
 ```
 

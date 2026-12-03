@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { interaction } from '@/lib/interaction';
+import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 import { useLocaleStore } from '@/stores/locale-store';
 
 export type OpenWithApp = { name: string; path: string; iconDataUrl?: string };
@@ -35,6 +36,8 @@ export function FileOpenMenu({ variant = 'split', onAction, systemApp, chooseApp
   // undefined follows the first suggestion; null explicitly uses the system default.
   const [selection, setSelection] = useState<OpenWithApp | null>();
   const [choosing, setChoosing] = useState(false);
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
   const apps = [...recommendedApps, ...recentApps];
   const selectedApp = onOpenWithApp && selection !== null
     ? apps.find((app) => app.path === selection?.path) ?? selection ?? apps[0] : undefined;
@@ -85,12 +88,12 @@ export function FileOpenMenu({ variant = 'split', onAction, systemApp, chooseApp
     </button>
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <button type="button" aria-label={m.chooseApp} title={m.chooseApp} disabled={disabled}
+        <button ref={setTriggerElement} type="button" aria-label={m.chooseApp} title={m.chooseApp} disabled={disabled}
           className={cn('inline-flex w-8 shrink-0 items-center justify-center rounded-r-full text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-40', interaction.focusRingPanel)}>
           <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden />
         </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal container={portalContainer ?? undefined}>
         <DropdownMenu.Content align="end" sideOffset={6} collisionPadding={8} aria-label={m.chooseApp} onEscapeKeyDown={(event) => event.stopPropagation()}
           className="z-[150] max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-edge bg-surface-overlay p-1 shadow-popover outline-none">
           {systemApp ? <DropdownMenu.Item className={itemClass} disabled={systemApp.disabled || busy}

@@ -27,48 +27,44 @@ describe('Personal composer controls', () => {
   });
 
   it.each(['standard', 'personal'])('keeps steer and queue buttons out of the %s toolbar', mode => {
-    const props = { disabled: false, voiceActive: false, runBusy: true, hasDraft: true, chat,
-      onSend: vi.fn(), onAbort: vi.fn() };
+    const props = { disabled: false, voiceActive: false, hasDraft: true, chat, onSend: vi.fn() };
     act(() => root.render(mode === 'personal'
       ? <PersonalComposerActions {...props} onStartVoiceInput={vi.fn()} />
-      : <ComposerRunControl {...props} showSteeringInterrupt={false} />));
+      : <ComposerRunControl {...props} runBusy onAbort={vi.fn()} showSteeringInterrupt={false} />));
     expect(container.querySelector(`button[aria-label="${chat.steerCurrentReply}"]`)).toBeNull();
     expect(container.querySelector(`button[aria-label="${chat.followUpQueueAdd}"]`)).toBeNull();
   });
 
   it.each([false, true])('omits the personal run menu with hasDraft=%s', hasDraft => {
-    act(() => root.render(<PersonalComposerActions disabled={false} voiceActive={false} runBusy hasDraft={hasDraft} chat={chat}
-      onSend={vi.fn()} onAbort={vi.fn()} onStartVoiceInput={vi.fn()} />));
+    act(() => root.render(<PersonalComposerActions disabled={false} voiceActive={false} hasDraft={hasDraft} chat={chat}
+      onSend={vi.fn()} onStartVoiceInput={vi.fn()} />));
     expect(container.querySelector(`button[aria-label="${chat.followUpQueueMore}"]`)).toBeNull();
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(container.querySelectorAll('button')).toHaveLength(2);
   });
 
   it.each(['standard', 'personal'])('hides steer while idle in %s mode', mode => {
-    const props = { disabled: false, voiceActive: false, runBusy: false, hasDraft: true, chat,
-      onSend: vi.fn(), onAbort: vi.fn(), onSteer: vi.fn() };
+    const props = { disabled: false, voiceActive: false, hasDraft: true, chat, onSend: vi.fn() };
     act(() => root.render(mode === 'personal'
       ? <PersonalComposerActions {...props} onStartVoiceInput={vi.fn()} />
-      : <ComposerRunControl {...props} showSteeringInterrupt={false} />));
+      : <ComposerRunControl {...props} runBusy={false} onAbort={vi.fn()} showSteeringInterrupt={false} />));
     expect(container.querySelector(`button[aria-label="${chat.steerCurrentReply}"]`)).toBeNull();
   });
 
-  it('sends personal drafts during an active run and stops when the draft is empty', () => {
+  it('always keeps send available for steering and never renders an abort button in Personal composer', () => {
     const onSend = vi.fn();
-    const onAbort = vi.fn();
-    const common = { disabled: false, voiceActive: false, chat, onStartVoiceInput: vi.fn(), onSend, onAbort };
+    const common = { disabled: false, voiceActive: false, chat, onStartVoiceInput: vi.fn(), onSend };
 
-    act(() => root.render(<PersonalComposerActions {...common} runBusy={false} hasDraft />));
+    act(() => root.render(<PersonalComposerActions {...common} hasDraft />));
     act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${chat.sendMessage}"]`)?.click());
     expect(onSend).toHaveBeenCalledOnce();
+    expect(container.querySelector(`button[aria-label="${chat.abort}"]`)).toBeNull();
 
-    act(() => root.render(<PersonalComposerActions {...common} runBusy hasDraft />));
-    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${chat.sendMessage}"]`)?.click());
-    expect(onSend).toHaveBeenCalledTimes(2);
-
-    act(() => root.render(<PersonalComposerActions {...common} runBusy hasDraft={false} />));
-    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${chat.abort}"]`)?.click());
-    expect(onAbort).toHaveBeenCalledOnce();
+    act(() => root.render(<PersonalComposerActions {...common} hasDraft={false} />));
+    const sendButton = container.querySelector<HTMLButtonElement>(`button[aria-label="${chat.sendMessage}"]`);
+    expect(sendButton).not.toBeNull();
+    expect(sendButton?.disabled).toBe(true);
+    expect(container.querySelector(`button[aria-label="${chat.abort}"]`)).toBeNull();
     expect(container.querySelector(`button[aria-label="${chat.followUpQueueTurnOff}"]`)).toBeNull();
     expect(container.querySelector(`button[aria-label="${chat.followUpQueueTurnOn}"]`)).toBeNull();
   });

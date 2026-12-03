@@ -93,9 +93,6 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       profile: { name: 'Mail Specialist', description: 'Connected app mail reader' },
       toolAllowlist: ['tool_search', 'xopc_tool_describe', 'xopc_tool_execute'],
     }, { ready: true });
-    if (!catalog.get('task-router')) {
-      catalog.create({ id: 'task-router', purpose: 'task_dispatcher', toolAllowlist: [] }, { ready: true });
-    }
     createConversation({ agentId: ownerAgentId, sourceChannel: 'webchat', customData: { personalAgent: true } }, '/tmp', conversationId);
   });
 
@@ -226,28 +223,19 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       }),
     ]));
 
-    // Tier 2: Omitted requestedAgentId with natural phrasing -> skips ContractPlanner, invokes TaskRouter once!
-    modelSpy.mockResolvedValueOnce({
-      role: 'assistant',
-      content: [{ type: 'text', text: '{"kind":"select","agentId":"analyst","reason":"数据清洗与工作簿汇总最匹配数据分析专家。"}' }],
-      api: 'openai-responses',
-      provider: 'openai',
-      model: 'test',
-      usage: { input: 100, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 130, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      stopReason: 'stop',
-      timestamp: Date.now(),
-    } as never);
+    // Tier 2: Omitted requestedAgentId -> deterministic allocation (0 LLM calls, no TaskRouter)
     activateOriginInput('q3-workbook', '基于完整内置数据生成「Q3 销售汇总」可编辑工作簿＋一页简报。');
     const q3Sub = await tool.execute('q3-submit', {
       command: 'submit',
       objective: '生成 Q3 销售汇总可编辑工作簿与一页简报',
       useOriginalRequest: true,
+      requirements: { domain: 'data' },
     });
     const q3Json = parseToolJson<{ taskId?: string; task?: { id: string } }>(q3Sub);
     const q3TaskId = (q3Json.taskId ?? q3Json.task?.id)!;
     createdTaskIds.push(q3TaskId);
 
-    const routerAllocator = new TaskAllocationDispatcher({
+    const deterministicAllocator = new TaskAllocationDispatcher({
       context: () => ({
         ownAgentId: ownerAgentId,
         getAgentToolAvailability: (_agentId, toolName) => ({
@@ -258,11 +246,10 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
       }),
       wake: vi.fn(),
     });
-    routerAllocator.dispatch();
+    deterministicAllocator.dispatch();
     await vi.waitFor(() => expect(new TaskAllocationRepository().summary(q3TaskId)?.status).toBe('assigned'));
-    routerAllocator.stop();
-    // Exactly 1 LLM call (TaskRouter only — ModelTaskContractPlanner was skipped!)
-    expect(modelSpy).toHaveBeenCalledTimes(1);
+    deterministicAllocator.stop();
+    expect(modelSpy).not.toHaveBeenCalled();
     expect(new TaskAllocationRepository().summary(q3TaskId)).toMatchObject({
       status: 'assigned',
       selectedAgentId: 'analyst',
@@ -301,13 +288,12 @@ describe('Personal Agent fast-track execution, live visibility, and unified foll
     expect(new TaskAllocationRepository().summary(taskId)?.status).toBe('pending');
     expect(new TaskRepository().require(taskId).body).toContain('/var/log/app');
 
-    // Allocate & start worker session via TaskRouter decision
+    // Allocate & start worker session deterministically
     const allocator = new TaskAllocationDispatcher({
       context: () => ({
         ownAgentId: ownerAgentId,
         getAgentToolAvailability: (_id, name) => ({ condition: `tool:${name}`, state: 'verified', reasonCode: 'registered' }),
       }),
-      decide: async () => ({ kind: 'select', agentId: 'coder', reason: '日志脚本与仓库分析匹配代码专家。' }),
       wake: vi.fn(),
     });
     allocator.dispatch();

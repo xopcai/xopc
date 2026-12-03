@@ -6,6 +6,7 @@ import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from '@tiptap/re
 import { MarkdownView } from '@/components/markdown/markdown-view';
 import { messages } from '@/i18n/messages';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
+import { useResolvedPopoverPortalContainer } from '@/lib/settings-shell-layer-context';
 import { useLocaleStore } from '@/stores/locale-store';
 
 const CODE_LANGUAGES: Array<{ value: string; label: string }> = [
@@ -33,6 +34,8 @@ export function DiagramCodeBlockView({ node, editor, getPos, updateAttributes }:
   const isMermaid = rawLang === 'mermaid';
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [triggerElement, setTriggerElement] = useState<HTMLButtonElement | null>(null);
+  const portalContainer = useResolvedPopoverPortalContainer(triggerElement);
 
   useEffect(() => {
     if (!isMermaid) return;
@@ -72,6 +75,7 @@ export function DiagramCodeBlockView({ node, editor, getPos, updateAttributes }:
           <DropdownMenu.Root modal={false}>
             <DropdownMenu.Trigger asChild>
               <button
+                ref={setTriggerElement}
                 type="button"
                 className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs text-fg-muted hover:bg-surface-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
@@ -79,11 +83,11 @@ export function DiagramCodeBlockView({ node, editor, getPos, updateAttributes }:
                 <ChevronDown className="size-3 text-fg-subtle" aria-hidden />
               </button>
             </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
+            <DropdownMenu.Portal container={portalContainer ?? undefined}>
               <DropdownMenu.Content
                 align="start"
                 sideOffset={4}
-                className="z-50 max-h-64 min-w-36 overflow-y-auto rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover"
+                className="z-50 max-h-64 min-w-36 overflow-y-auto overscroll-y-contain touch-pan-y rounded-lg border border-edge bg-surface-overlay p-1 shadow-popover"
               >
                 {CODE_LANGUAGES.map((item) => (
                   <DropdownMenu.Item

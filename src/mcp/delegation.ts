@@ -59,7 +59,7 @@ const agentsOutput = z.object({
     id: AgentIdSchema,
     name: z.string().optional(),
     description: z.string().optional(),
-    purpose: z.enum(['specialist', 'task_dispatcher']).optional(),
+    purpose: z.enum(['specialist']).optional(),
     specialties: z.array(z.string()).optional(),
     skills: z.array(z.string()).optional(),
   })),
