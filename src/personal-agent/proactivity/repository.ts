@@ -21,7 +21,7 @@ import {
   type AttentionThread,
   type Outreach,
   type Wakeup,
-} from './attention-sources.js';
+} from './attention-repository.js';
 import {
   getProactivitySettings,
   isQuiet,

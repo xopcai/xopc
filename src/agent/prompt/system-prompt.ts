@@ -6,10 +6,8 @@
  * not to manually reread startup files.
  */
 
-import { createHash } from 'node:crypto';
-
 import type { EmbeddedContextFile } from '../bootstrap/types.js';
-import { personalInstructions, projectPersonalInstructions } from '../../personal-agent/prompts.js';
+import { buildPersonalAssistantSection } from '../../personal-agent/prompts.js';
 import type { AgentProfile } from '../../agent-config/index.js';
 import type { ResponseLanguage } from '../../i18n/response-language.js';
 import { buildActionTrustPrompt, type UserTrustLevel } from '../../user-context/trust-policy.js';
@@ -20,7 +18,6 @@ import {
   buildExecutionBiasSection,
   buildHumanCollaborationSection,
   buildProblemSolvingSection,
-  buildPersonalCoordinationSection,
   buildSafetySection,
   buildToolCallStyleSection,
   buildWorkContinuitySection,
@@ -113,12 +110,11 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     includeToneSection = true,
     actionTrustLevel,
     responseLanguage = 'auto',
-    customInstructions: storedCustomInstructions,
+    customInstructions,
     agentProfile,
   } = options;
 
-  const customInstructions = promptRole === 'personal'
-    ? projectPersonalInstructions(personalInstructions(), toolNames, responseLanguage === 'en') : storedCustomInstructions;
+  const isPersonal = promptRole === 'personal';
 
   if (promptMode === 'none') {
     return joinSections([
@@ -126,6 +122,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       customInstructions?.trim()
         ? `<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`
         : undefined,
+      isPersonal ? buildPersonalAssistantSection(toolNames) : undefined,
       activeProjectContext,
       buildAgentIdentitySection(agentProfile),
       buildResponseLanguageSection(responseLanguage, agentProfile?.language),
@@ -133,13 +130,12 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
   }
 
   const isMinimal = promptMode === 'minimal';
-  const isPersonal = promptRole === 'personal';
   const normalizedTools = new Set(toolNames.map((tool) => tool.trim().toLowerCase()).filter(Boolean));
   const effectiveAgentId = agentId ?? runtime?.agentId;
   const sectionOverrides = promptContribution?.sectionOverrides ?? {};
 
   const orderedContextFiles = sortContextFilesForPrompt(
-    contextFiles.filter((file) => file.path.trim().length > 0 && !(isPersonal && isStockPersonalTemplate(file))),
+    contextFiles.filter((file) => file.path.trim().length > 0),
   );
   const hasProfileMemory = orderedContextFiles.some(
     (file) => getContextFileBasename(file.path) === 'memory.md',
@@ -150,14 +146,10 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     ...(customInstructions?.trim()
       ? [`<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`]
       : []),
-    // Full tool descriptions are already present in provider schemas; avoid duplicating them in the personal overview.
     buildToolingSection({
       toolNames,
       currentChannel: runtime?.channel,
-      toolSummaries: isPersonal && toolSummaries
-        ? Object.fromEntries(Object.entries(toolSummaries).map(([name, summary]) =>
-            [name, summary.split(/(?<=[.!?])\s+/)[0].slice(0, 300)]))
-        : toolSummaries,
+      toolSummaries,
     }),
     ...(normalizedTools.size ? [buildOverridablePromptSection({
       override: sectionOverrides.tool_call_style,
@@ -165,15 +157,17 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     })] : []),
   ];
 
-  if (isPersonal && normalizedTools.has('personal_task')) {
-    stableSections.push(buildPersonalCoordinationSection());
-  } else if (!isPersonal && !isMinimal) {
+  if (!isMinimal) {
     stableSections.push(
       buildOverridablePromptSection({
         override: sectionOverrides.execution_bias,
         fallback: buildExecutionBiasSection(),
       }),
     );
+  }
+
+  if (isPersonal) {
+    stableSections.push(buildPersonalAssistantSection(toolNames));
   }
 
   const providerStablePrefix = buildOverridablePromptSection({
@@ -192,7 +186,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
     stableSections.push(buildActionTrustPrompt(actionTrustLevel));
   }
 
-  if (!isPersonal && effectiveAgentId?.toLowerCase() === 'coder') {
+  if (effectiveAgentId?.toLowerCase() === 'coder') {
     stableSections.push(buildCoderHarnessSection());
   }
 
@@ -209,13 +203,13 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
         includeMemorySection,
       }),
     );
-    if (!isPersonal && includeProblemSolving) {
+    if (includeProblemSolving) {
       stableSections.push(buildProblemSolvingSection(toolNames));
     }
-    if (!isPersonal && includeToneSection) {
+    if (includeToneSection) {
       stableSections.push(buildAestheticSection(), buildHumanCollaborationSection(true));
     }
-    if (!isPersonal && (normalizedTools.has('xopc_use') || normalizedTools.has('automation'))) {
+    if (normalizedTools.has('xopc_use') || normalizedTools.has('automation')) {
       stableSections.push(buildWorkContinuitySection());
     }
     stableSections.push(buildTimeSection(userTimezone, toolNames));
@@ -300,29 +294,6 @@ function buildCoderHarnessSection(): string {
     '- Protect user work: do not discard or overwrite unrelated changes.',
     '- After edits, inspect the diff and run the smallest meaningful verification; explain any skipped checks.',
   ].join('\n');
-}
-
-// Digests of the shipped profile bodies from workspace-templates and docs/reference/templates.
-// Keep old digests when a seed changes so existing unedited profiles still match.
-const STOCK_PERSONAL_TEMPLATE_DIGESTS = new Map([
-  ['agents.md', [
-    '10a4e3df43c3fe19568eaaf7b1f3f96a20182501c8a19f7c1ffe1cbb257d376f',
-    'b73357279e8f5d21366a937a7a49d7e9322f5dd7f14a085241683251387657c6',
-  ]],
-  ['soul.md', [
-    'a89637ce4be51f9b2ca847df3fe81ef9bfe3ddfb1a233733d4c4a42d31cc00f6',
-    'ff1fe8358a29ad774bd89fe6a2d5a8418cb0982b45e7d8e16b0088b043ba8b37',
-    'c88eca42a33528b880fdc44baefa02f66b5d76ccec69c27e23d537d3f86a0160',
-    '36ea5d9157979ce51cac0730f4fc4402bbe6944ea8f8e30cfca2ea316e7b7e40',
-  ]],
-  ['tools.md', ['95b55da7511ac7ee54efe6927d8ceb131919f897d45653ff9bb30b04e9d9592b']],
-]);
-
-function isStockPersonalTemplate(file: EmbeddedContextFile): boolean {
-  const knownDigests = STOCK_PERSONAL_TEMPLATE_DIGESTS.get(getContextFileBasename(file.path));
-  if (!knownDigests) return false;
-  const body = file.content.replace(/\r\n?/g, '\n').trimEnd();
-  return knownDigests.includes(createHash('sha256').update(body).digest('hex'));
 }
 
 /** Split a built prompt at the cache boundary (for tests and provider adapters). */

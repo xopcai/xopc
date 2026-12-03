@@ -272,4 +272,53 @@ describe('supported installed database upgrades', () => {
       db.close();
     }
   });
+
+  it('v299 clears legacy personal-* allowlist, skills block, and shipped instructions without altering other agents', () => {
+    const db = historicalDatabase(298, ':memory:', true);
+    try {
+      const personalId = personalAgentId('local-owner');
+      db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES (?, 1, ?, ?, 'ready', 1, 1, 2)`).run(
+        personalId,
+        JSON.stringify({ name: 'Ada', avatar: 'xopc:loopi:idle', instructions: 'Legacy static personal instructions' }),
+        JSON.stringify({ toolAllowlist: ['personal_task', 'personal_read'], skills: { mode: 'replace', include: [] } }),
+      );
+      db.prepare(`INSERT OR REPLACE INTO agents(id, enabled, profile_json, overrides_json, provisioning_state, revision, created_at, updated_at)
+        VALUES (?, 1, ?, ?, 'ready', 1, 1, 2)`).run(
+        'coder',
+        JSON.stringify({ name: 'Coder', instructions: 'Custom coder instructions' }),
+        JSON.stringify({ toolAllowlist: ['read_file', 'exec_command'], skills: { mode: 'replace', include: ['code-review'] } }),
+      );
+      ensureXopcDatabaseSchema(db);
+      expect(readSchemaVersion(db)).toBe(XOPC_DB_SCHEMA_VERSION);
+
+      const personalRow = db.prepare('SELECT profile_json, overrides_json, revision FROM agents WHERE id = ?').get(personalId) as {
+        profile_json: string;
+        overrides_json: string;
+        revision: number;
+      };
+      const personalProfile = JSON.parse(personalRow.profile_json) as Record<string, unknown>;
+      const personalOverrides = JSON.parse(personalRow.overrides_json) as Record<string, unknown>;
+      expect(personalOverrides.toolAllowlist).toBeUndefined();
+      expect(personalOverrides.skills).toBeUndefined();
+      expect(personalProfile.instructions).toBeUndefined();
+      expect(personalProfile.name).toBe('Ada');
+      expect(personalProfile.avatar).toBe('xopc:loopi:idle');
+      expect(personalRow.revision).toBe(2);
+
+      const coderRow = db.prepare('SELECT profile_json, overrides_json, revision FROM agents WHERE id = ?').get('coder') as {
+        profile_json: string;
+        overrides_json: string;
+        revision: number;
+      };
+      const coderProfile = JSON.parse(coderRow.profile_json) as Record<string, unknown>;
+      const coderOverrides = JSON.parse(coderRow.overrides_json) as Record<string, unknown>;
+      expect(coderOverrides.toolAllowlist).toEqual(['read_file', 'exec_command']);
+      expect(coderOverrides.skills).toEqual({ mode: 'replace', include: ['code-review'] });
+      expect(coderProfile.instructions).toBe('Custom coder instructions');
+      expect(coderRow.revision).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
 });

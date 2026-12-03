@@ -416,27 +416,27 @@ describe('buildSystemPrompt extra context', () => {
 });
 
 describe('buildSystemPrompt role isolation', () => {
-  it.each(['full', 'minimal'] as const)('keeps personal coordination separate in %s mode', promptMode => {
+  it.each(['full', 'minimal'] as const)('appends Personal Assistant onto the unified prompt in %s mode', promptMode => {
     const prompt = buildSystemPrompt('/ws', { promptMode, promptRole: 'personal', agentId: 'coder',
       toolNames: ['personal_task', 'read_file'], actionTrustLevel: 'confirm' });
-    expect(prompt).toContain('## Personal Coordination');
-    expect(prompt).toContain('before reading input materials');
-    expect(prompt).toContain('finish this turn');
+    expect(prompt).toContain('## Personal Assistant');
+    expect(prompt).toContain('Handle requests directly by default');
+    expect(prompt).toContain('personal_task(command="submit")');
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');
-    expect(prompt).not.toContain('## Coder Harness');
-    expect(prompt).not.toContain('## Execution Bias');
-    expect(prompt).not.toContain('## Problem Solving');
-    expect(prompt).not.toContain('### Task Contract');
+    if (promptMode === 'full') {
+      expect(prompt).toContain('## Execution Bias');
+      expect(prompt).toContain('## Problem Solving');
+    }
   });
 
-  it('keeps execution rules for workers even when coordination tools are available', () => {
+  it('omits Personal Assistant section for standard agent prompts', () => {
     const prompt = buildSystemPrompt('/ws', { toolNames: ['personal_task', 'read_file'], agentId: 'coder' });
     expect(prompt).toContain('## Coder Harness');
     expect(prompt).toContain('## Execution Bias');
     expect(prompt).toContain('## Problem Solving');
     expect(prompt).toContain('### Task Contract');
-    expect(prompt).not.toContain('## Personal Coordination');
+    expect(prompt).not.toContain('## Personal Assistant');
   });
 });
 
@@ -455,52 +455,40 @@ describe('conversation communication preferences', () => {
     expect(prompt).toContain('replacing stale settings in conversation, summaries, memory, and profile Markdown');
   });
 
-  it.each(['full', 'voice'] as const)('uses the shared language contract for Ada in %s mode', promptMode => {
+  it('uses the shared language contract for Ada on the unified prompt', () => {
     const options = {
-      promptRole: 'personal' as const, promptMode,
-      toolNames: ['personal_result'], agentProfile: { name: 'Ada', language: 'zh-CN' },
+      promptRole: 'personal' as const,
+      promptMode: 'full' as const,
+      toolNames: ['personal_result'],
+      agentProfile: { name: 'Ada', language: 'zh-CN' },
     };
     const english = buildSystemPrompt('/ws', { ...options, responseLanguage: 'en' });
-    expect(english.startsWith('You are a personal AI assistant running inside xopc.\n\n<custom_instructions>\nUse the user’s preferred name')).toBe(true);
-    expect(english).not.toContain('You are the user’s personal AI');
+    expect(english.startsWith('You are a personal AI assistant running inside xopc.')).toBe(true);
+    expect(english).toContain('## Personal Assistant');
     expect(english).toContain('Default: Write all user-facing prose in English.');
     expect(english).toContain('Fixed English applies even when the question');
-    expect(english).toContain('Metal feels colder because');
-    expect(english).not.toContain('导出失败，还没有生成文件');
     expect(english).toContain('a current-turn override first, then the latest active conversation preference, then the default above');
     expect(english).toContain('Revocation clears the preference');
     expect(english).not.toMatch(/follow the current (?:user|request language)|in the language of the current user request/i);
 
     const auto = buildSystemPrompt('/ws', options);
     expect(auto).toContain('Default: Write user-facing prose in the language of the current user request.');
-    expect(auto).toContain('导出失败，还没有生成文件');
     expect(auto).toContain('Only when the current user message has no identifiable language');
-    expect(auto).not.toContain('## Personal Coordination');
+    expect(auto).toContain('## Personal Assistant');
   });
 
-  it.each(['../../context/workspace-templates', '../../../../docs/reference/templates'])('filters only the unmodified profile bodies from %s', (templateDir) => {
+  it('loads profile context files uniformly for Personal and standard agents', () => {
     const stockFiles = ['AGENTS.md', 'SOUL.md', 'TOOLS.md'].map(name => ({
       path: `profile/${name}`,
-      content: stripFrontMatter(readFileSync(new URL(`${templateDir}/${name}`, import.meta.url), 'utf8')).trimEnd(),
+      content: stripFrontMatter(readFileSync(new URL(`../../context/workspace-templates/${name}`, import.meta.url), 'utf8')).trimEnd(),
     }));
-    const options = { promptRole: 'personal' as const, toolNames: ['personal_task', 'read_file'] };
-    const stockContext = stockFiles.map(file => ({ ...file, content: `${file.content.replace(/\r?\n/g, '\r\n')}\r\n\r\n` }));
-    const customized = stockFiles.map((file, index) => ({
-      ...file,
-      content: file.content.replace(/\n([^\n]+)$/, `\n\n- Local rule ${index + 1}.\n\n$1`),
-    }));
-    for (const promptMode of ['full', 'voice'] as const) {
-      const stockPrompt = buildSystemPrompt('/ws', { ...options, promptMode, contextFiles: stockContext });
-      expect(stockPrompt).toBe(buildSystemPrompt('/ws', { ...options, promptMode }));
-      expect(stockPrompt).toContain('### Persona, Ownership & Writing Style');
-      expect(stockPrompt).not.toContain('# Project Context');
-
-      const customPrompt = buildSystemPrompt('/ws', { ...options, promptMode, contextFiles: customized });
-      expect(customPrompt).toContain('## profile/SOUL.md');
-      expect(customPrompt).toContain('Local rule 1.');
-      expect(customPrompt).toContain('Local rule 2.');
-      expect(customPrompt).toContain('Local rule 3.');
-    }
+    const personalPrompt = buildSystemPrompt('/ws', {
+      promptRole: 'personal',
+      toolNames: ['personal_task', 'read_file'],
+      contextFiles: stockFiles,
+    });
+    expect(personalPrompt).toContain('## profile/SOUL.md');
+    expect(personalPrompt).toContain('## Personal Assistant');
     const executorPrompt = buildSystemPrompt('/ws', { contextFiles: stockFiles });
     expect(executorPrompt).toContain('## profile/SOUL.md');
     expect(executorPrompt).toContain('192.168.1.100');

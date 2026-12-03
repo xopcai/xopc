@@ -18,10 +18,6 @@ import { getInstalledConnectorDefinition, listConnectorInstances } from './insta
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { canAccessConnectorAccount, currentAccountConnections } from './account-access.js';
 import { createLogger } from '../utils/logger.js';
-import { drainPersonalRequestContinuations, drainPersonalRequestResults } from '../personal-agent/request-delivery.js';
-import { resolvePersonalRequestConnection } from '../personal-agent/request-service.js';
-import { cancelPersonalRequest } from '../personal-agent/request-service.js';
-import { personalRequestForWait } from '../personal-agent/request-repository.js';
 import { getConfiguredComposioAuthConfigs, scopeForComposioAction, isComposioActionAllowedByCatalog } from './composio.js';
 import { ComposioSessionsAdapter } from './composio-sessions.js';
 import { connectorPrincipalForSession } from './principal.js';
@@ -49,30 +45,21 @@ export class ConnectionRecoveryService {
   private readonly checks = new Map<string, AbortController>();
   private readonly pendingAuthUrls = new Map<string, { url: string; expiresAt: number }>();
   private timer?: ReturnType<typeof setInterval>;
-  private deliveryTimer?: ReturnType<typeof setInterval>;
   private polling = false;
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => { void this.poll(); }, 5_000);
     this.timer.unref();
-    this.deliveryTimer = setInterval(() => {
-      drainPersonalRequestContinuations(this.deps.onPersonalRequestDelivered);
-      drainPersonalRequestResults(this.deps.onPersonalRequestDelivered);
-    }, 1_000);
-    this.deliveryTimer.unref();
     void this.poll();
   }
   stop(): void {
     clearInterval(this.timer); this.timer = undefined;
-    clearInterval(this.deliveryTimer); this.deliveryTimer = undefined;
     for (const controller of this.checks.values()) controller.abort(new Error('Connection check stopped'));
   }
   async poll(): Promise<void> {
     if (this.polling) return;
     this.polling = true;
     try {
-      drainPersonalRequestContinuations(this.deps.onPersonalRequestDelivered);
-      drainPersonalRequestResults(this.deps.onPersonalRequestDelivered);
       for (const conversationId of reconcileConnectionWaits()) this.deps.drain(conversationId);
       for (const wait of listConnectionWaitsToCheck()) {
         if (this.busy.has(wait.conversationId) || interruptedConnectionMessage(wait)) continue;
@@ -88,7 +75,6 @@ export class ConnectionRecoveryService {
     getConfig: () => Config;
     saveConfig: (config: Config) => Promise<{ saved: boolean; error?: string }>;
     drain: (conversationId: string) => void;
-    onPersonalRequestDelivered?: (conversationId: string, requestId: string, deliveryId?: string) => void;
     adapter?: ComposioSessionsAdapter;
     checkTimeoutMs?: number;
   }) {}
@@ -98,8 +84,6 @@ export class ConnectionRecoveryService {
     const wait = getConnectionWait(target.id);
     if (!wait || wait.objectiveRevision !== target.objectiveRevision || wait.resolution !== 'cancelled') return;
     this.checks.get(wait.id)?.abort(new Error('Connection objective cancelled'));
-    const request = personalRequestForWait(wait.id);
-    if (request) cancelPersonalRequest(request);
   }
 
   async continueObjective(target: ConnectionWait, idempotencyKey: string): Promise<void> {
@@ -395,9 +379,7 @@ export class ConnectionRecoveryService {
         const cancelled = wait;
         runSqliteWriteTransaction(() => {
           updateConnectionWait(cancelled, cancelled.version);
-          const request = personalRequestForWait(cancelled.id);
-          if (request) cancelPersonalRequest(request);
-          else cancelConnectionObjective(conversationId);
+          cancelConnectionObjective(conversationId);
         });
         this.checks.get(wait.id)?.abort(new Error('Connection objective cancelled'));
       } else if (action.action === 'replace_source') {
@@ -413,7 +395,7 @@ export class ConnectionRecoveryService {
           objectiveRevision: wait.objectiveRevision + 1, intent: undefined,
         }, wait.version);
       } else if (action.action === 'skip') {
-        queueConnectionResolution({ ...wait, intent: undefined }, 'skipped', resolvePersonalRequestConnection);
+        queueConnectionResolution({ ...wait, intent: undefined }, 'skipped');
         this.deps.drain(conversationId);
       } else if (action.action === 'install_complete') {
         const need = wait.needs.find(need => need.key === action.needKey);
@@ -438,7 +420,7 @@ export class ConnectionRecoveryService {
           intent: { objectiveRevision: wait.objectiveRevision, validUntil: Date.now() + INTENT_TTL } }, wait.version);
         const view = this.view(wait);
         if (view.phase === 'ready') {
-          queueConnectionResolution({ ...wait, needs: view.needs.map(({ phase: _phase, accounts: _accounts, reason: _reason, alternatives: _alternatives, ...item }) => item) }, 'continued', resolvePersonalRequestConnection);
+          queueConnectionResolution({ ...wait, needs: view.needs.map(({ phase: _phase, accounts: _accounts, reason: _reason, alternatives: _alternatives, ...item }) => item) }, 'continued');
           log.info({ conversationId, waitId: wait.id, objectiveRevision: wait.objectiveRevision, phase: 'resume_queued' }, 'Connector installation continuation queued');
           this.deps.drain(conversationId);
         }
@@ -562,12 +544,11 @@ export class ConnectionRecoveryService {
         const view = this.view(wait, verified);
         const canResume = view.phase === 'ready' && wait.intent?.objectiveRevision === wait.objectiveRevision && wait.intent.validUntil > Date.now();
         if (canResume) {
-          wait = queueConnectionResolution({ ...wait, needs: view.needs.map(({ phase: _phase, accounts: _accounts, reason: _reason, alternatives: _alternatives, ...need }) => need) }, 'continued', resolvePersonalRequestConnection);
+          wait = queueConnectionResolution({ ...wait, needs: view.needs.map(({ phase: _phase, accounts: _accounts, reason: _reason, alternatives: _alternatives, ...need }) => need) }, 'continued');
           log.info({ conversationId, waitId: wait.id, objectiveRevision: wait.objectiveRevision, phase: 'resume_queued' }, 'Connection continuation queued');
           this.deps.drain(conversationId);
         }
       }
-      drainPersonalRequestContinuations(this.deps.onPersonalRequestDelivered);
       publishConnectionWait(conversationId);
       return { snapshot: this.snapshot(conversationId) };
     } catch (error) {

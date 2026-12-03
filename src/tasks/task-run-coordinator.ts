@@ -5,7 +5,6 @@ import { taskCheckId } from '@xopcai/gateway-contract';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 
 import type { ExecutionContext } from './execution-context.js';
-import { personalRequestReviewSnapshot } from '../personal-agent/request-verification.js';
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 import { TaskApplicationService } from './task-application-service.js';
@@ -200,10 +199,9 @@ export class TaskRunCoordinator {
       .some((entry) => entry.taskRunId === run.id && entry.kind === 'result');
     const task = new TaskRepository().require(run.taskId);
     const research = currentTaskResearchResult(run.id);
-    const personalSnapshot = personalRequestReviewSnapshot(task.id, run.id);
     const instructionSequence = taskInstructionSequence(task.id);
     const instructionsChanged = instructionSequence !== (run.instructionSequenceAtStart ?? 0);
-    const currentResearch = research && (!personalSnapshot || (personalSnapshot.hash && personalSnapshot.hash === research.personalResultHash))
+    const currentResearch = research
       && research.contractVersion === task.latestContractVersion
       && research.instructionSequence === instructionSequence ? research : undefined;
     const emptySuccess = input.status === 'succeeded' && !hasAssistantResult && !hasBoardResult
@@ -224,12 +222,12 @@ export class TaskRunCoordinator {
     const publications = inspectTaskPublications(run.id, currentResearch);
     const directionsReviewed = instructionsChanged && currentResearch && verifiesTaskInstructions(task.id, currentResearch)
       && !publications.missing.length && !publications.unreviewed.length
-      && (currentResearch.finalText || personalSnapshot?.content || currentResearch.finalArtifactIds?.length)
+      && (currentResearch.finalText || currentResearch.finalArtifactIds?.length)
       && (currentResearch.finalArtifactIds ?? []).every(id => currentResearch.inspectedArtifactIds?.includes(id));
-    const jsonSpec = status === 'succeeded' && !personalSnapshot && !instructionSequence && task.contract?.expectedOutputs.length === 1
+    const jsonSpec = status === 'succeeded' && !instructionSequence && task.contract?.expectedOutputs.length === 1
       && /^[A-Za-z0-9_.-]+\.json$/i.test(task.contract.expectedOutputs[0] ?? '')
       ? currentTaskJsonAcceptance(task, getTaskHandoff(task.id)) : undefined;
-    const publicationCandidate = status === 'succeeded' && (!research || jsonSpec) && !personalSnapshot && !instructionSequence
+    const publicationCandidate = status === 'succeeded' && (!research || jsonSpec) && !instructionSequence
       ? unreviewedLocalPublication(task, run, publications) : undefined;
     const publication = publicationCandidate && run.conversationId
       && !unconfirmedEffect()
@@ -243,30 +241,21 @@ export class TaskRunCoordinator {
       .filter(entry => ['main_agent', 'user'].includes(entry.authorKind) && ['answer', 'instruction'].includes(entry.kind))
       .every(entry => entry.sequence <= (run.instructionSequenceAtStart ?? 0)
         || entry.deliveryStatus === undefined || entry.deliveryStatus === 'delivered' || entry.deliveryStatus === 'confirmed');
-    const connectedComplete = status === 'succeeded'
-      && Boolean(personalSnapshot?.complete && personalSnapshot.content)
-      && !research
-      && !unconfirmedEffect()
-      && activeDirectionsDelivered;
     const lightweightComplete = status === 'succeeded'
-      && (connectedComplete || (
-        !personalSnapshot
-        && !jsonSpec
-        && !research
-        && !hostArtifact
-        && isLightweightDefaultContract(task.contract)
-        && (hasAssistantResult || hasBoardResult || this.#hasDeliverables)
-        && !unconfirmedEffect()
-        && publications.missing.length === 0
-        && activeDirectionsDelivered
-      ));
+      && !jsonSpec
+      && !research
+      && !hostArtifact
+      && isLightweightDefaultContract(task.contract)
+      && (hasAssistantResult || hasBoardResult || this.#hasDeliverables)
+      && !unconfirmedEffect()
+      && publications.missing.length === 0
+      && activeDirectionsDelivered;
     const repair = (hostArtifact || lightweightComplete) ? undefined : buildResearchRepair({
       publicationStructureGap: jsonSpec ? zh ? `发布符合全部约定结构的 ${jsonSpec.file}。宿主会直接检查文件名、JSON 格式及约定的对象数量和字段。`
         : `Publish ${jsonSpec.file} with the agreed JSON structure. The host checks the actual file name, JSON syntax, and any required object count and fields.` : undefined,
       research: currentResearch, stale: Boolean(research && !currentResearch || instructionsChanged && !directionsReviewed && !lightweightComplete),
       instructionSequence, publications, criteria: task.contract?.acceptanceCriteria ?? [],
-      resultFingerprint: personalSnapshot?.hash,
-      requiresFinalText: !personalSnapshot && task.contract?.expectedOutputs.some(isChatReplyOutput),
+      requiresFinalText: task.contract?.expectedOutputs.some(isChatReplyOutput),
       requiresReview: !jsonSpec && !isLightweightDefaultContract(task.contract) && (task.contract?.acceptancePolicy === 'verified_auto' || task.contract?.resultPolicy === 'selected') });
     const repairBlocked = repair ? unconfirmedEffect() : undefined;
     const safelyRetryable = isTransientProviderErrorMessage(input.summary)
@@ -318,7 +307,6 @@ export class TaskRunCoordinator {
     const instructionChecks = (structuralCheck || lightweightComplete ? [] : currentResearch?.instructionChecks ?? []).map(check => ({ criterion: check.instruction,
       status: check.status, evidenceTitles: check.claimIds.map(id => `Research claim: ${id}`), note: check.note, method: 'model_reviewed' as const }));
     const achieved = Boolean(structuralCheck) || lightweightComplete || (status === 'succeeded' && checks.length > 0 && checks.length === task.contract?.acceptanceCriteria.length
-      && (!personalSnapshot || personalSnapshot.complete)
       && [...checks, ...instructionChecks].every(check => check.status === 'passed') && !repair && currentResearch?.claims.every(claim => claim.support === 'supported') === true);
     const acceptanceFailed = status === 'succeeded' && Boolean(repair)
       && task.contract?.acceptancePolicy === 'verified_auto' && !repairBlocked && !unconfirmedEffects;

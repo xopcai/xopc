@@ -809,13 +809,6 @@ export class GatewayService {
     getConfig: () => this.config,
     saveConfig: (config) => this.saveConfig(config),
     drain: (conversationId) => { void this.agentRunner.inputs.drain(conversationId); },
-    onPersonalRequestDelivered: (conversationId, requestId, deliveryId) => {
-      this.realtime.broker.publish('sessions', 'session.task-result', {
-        conversationId,
-        deliveryId: deliveryId ?? `personal-request:${requestId}`,
-      });
-      this.emit('session.transcript_updated', { key: conversationId, requestId });
-    },
   });
 
   async retryTask(input: import('../tasks/task-retry-service.js').TaskRetryInput) {

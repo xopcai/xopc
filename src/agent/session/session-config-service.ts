@@ -34,7 +34,6 @@ import type { ModelManager } from '../models/index.js';
 import { createLogger } from '../../utils/logger.js';
 import { getProjectWorkspacePathForSession } from '../../projects/workspace.js';
 import { resolveEffectiveAgentConfigForSession } from '../../config/agent-profile.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
 import {
   getExternalAgentDriver,
   getExternalConversationAgent,
@@ -90,8 +89,7 @@ export class SessionConfigService {
     conversationId: string,
     partial: PatchSessionAgentConfigInput,
   ): Promise<PatchSessionAgentConfigResult> {
-    const personal = isPersonalConversation(conversationId);
-    const configuredThinking = personal ? undefined : resolveEffectiveAgentConfigForSession(conversationId).config.runtime.thinkingLevel;
+    const configuredThinking = resolveEffectiveAgentConfigForSession(conversationId).config.runtime.thinkingLevel;
     if (configuredThinking && partial.thinkingLevel !== undefined && partial.thinkingLevel !== configuredThinking) {
       return { ok: false, code: 'INVALID_THINKING', error: `This agent uses thinking ${configuredThinking}` };
     }
@@ -241,7 +239,7 @@ export class SessionConfigService {
 
   /** Materialize a restored/new chat choice; unavailable identities stay visible for repair. */
   async initializeModelSelection(conversationId: string, modelRef: string, thinkingLevel?: string, configVersion?: number): Promise<PatchSessionAgentConfigResult> {
-    const configuredThinking = isPersonalConversation(conversationId) ? undefined : resolveEffectiveAgentConfigForSession(conversationId).config.runtime.thinkingLevel;
+    const configuredThinking = resolveEffectiveAgentConfigForSession(conversationId).config.runtime.thinkingLevel;
     if (configuredThinking && thinkingLevel !== undefined && thinkingLevel !== configuredThinking) {
       return { ok: false, code: 'INVALID_THINKING', error: `This agent uses thinking ${configuredThinking}` };
     }
@@ -271,7 +269,6 @@ export class SessionConfigService {
         configVersion,
       });
     }
-    if (isPersonalConversation(conversationId)) return { ok: false, code: 'INVALID_MODEL', error: `Model unavailable: ${modelRef}` };
     if (configuredThinking) return { ok: false, code: 'INVALID_MODEL', error: `Select an available model that supports thinking ${configuredThinking}` };
     if (!modelRef.trim() || !modelRef.includes('/')) return { ok: false, code: 'INVALID_MODEL', error: 'Select a specific model' };
     await this.opts.sessionConfigStore.update(conversationId, {
