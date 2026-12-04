@@ -3,7 +3,7 @@ import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
 import { markCodemodeCoreRead } from './codemode-permissions.js';
-import { filterExecutionTools, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
+import { ASSISTANT_ONLY_TOOL_IDS, filterExecutionTools, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
 import { resolveEffectiveAgentConfigForAgent } from '../../config/agent-profile.js';
 /**
  * Agent Tools Factory - Creates and configures agent tools
@@ -113,7 +113,7 @@ import { createComputerUseTool } from './computer-use-tool.js';
 import { createDeviceUseTool } from './device-use-tool.js';
 import { createReviewWorkspaceTool } from './review-workspace.js';
 import { createLanguageDiagnosticsTool } from './language-diagnostics.js';
-import { createDelegateTool } from './delegate-tool.js';
+import { createDelegateTool, DELEGATE_SUBAGENT_TOOL_ID } from './delegate-tool.js';
 import { createNoninteractiveToolPolicy } from './noninteractive-tool-policy.js';
 import type { AutomationService } from '../../automations/index.js';
 import type { NotesService } from '../../notes/index.js';
@@ -586,8 +586,11 @@ export class AgentToolsFactory {
     const { bus } = this.deps;
     const getPrimary = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
     const getSkillMgr = options?.getSkillManager;
-    const disabled = options?.disabledTools;
+    const disabled = options?.disabledTools?.has('delegate_task')
+      ? new Set([...options.disabledTools, DELEGATE_SUBAGENT_TOOL_ID])
+      : options?.disabledTools;
     const allowed = options?.toolAllowlist ? new Set(options.toolAllowlist) : undefined;
+    if (allowed?.has('delegate_task')) allowed.add(DELEGATE_SUBAGENT_TOOL_ID);
     const currentConversationId = () => options?.conversationId ?? this.deps.getCurrentContext?.()?.conversationId;
     const executionConversationId = currentConversationId();
     const executionToolPolicy = resolveExecutionToolPolicy(executionConversationId ?? '');
@@ -1131,7 +1134,7 @@ export class AgentToolsFactory {
                 const gp = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
                 const m = gp?.();
                 if (!m) {
-                  throw new Error('No primary model configured for delegate_task');
+                  throw new Error('No primary model configured for delegate_subagent');
                 }
                 return m;
               },
@@ -1243,7 +1246,7 @@ export class AgentToolsFactory {
 
     const executionId = coreOptions?.conversationId ?? getEmbeddedExecutionSession() ?? this.deps.getCurrentContext()?.conversationId;
     const taskExecution = executionId && isXopcDatabaseOpen() && new TaskConversationRepository().resolveActiveExecutionSession(executionId);
-    const observed = wrapped.map(tool => taskExecution || tool.name.startsWith('personal_')
+    const observed = wrapped.map(tool => taskExecution || ASSISTANT_ONLY_TOOL_IDS.has(tool.name)
       ? withAssistantPerformance(tool, executionId, taskExecution ? taskExecution.taskId : undefined,
         taskExecution ? taskExecution.runId : undefined, taskExecution ? taskExecution.assignmentEpoch : undefined) : tool);
     return sortToolsForPromptCache(taskExecution ? observed.map(tool => withTaskEvidenceIdentity(tool)) : observed);
