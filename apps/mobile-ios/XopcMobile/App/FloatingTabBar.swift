@@ -61,7 +61,7 @@ struct FloatingTabBar: View {
         }
         .padding(3)
         .background(mobileTheme.panel, in: Capsule())
-        .frame(maxWidth: tabs.count <= 2 ? 216 : (tabs.count == 3 ? 296 : 440))
+        .frame(maxWidth: tabs.count <= 2 ? 216 : (tabs.count == 3 ? 296 : (tabs.count == 4 ? 384 : 440)))
         .padding(.horizontal, 12)
         .padding(.top, 2)
         .padding(.bottom, bottomPadding)

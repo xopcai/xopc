@@ -28,11 +28,13 @@ export function deriveOnboardingExperienceState(input: {
     && (!input.desktop || input.modelSetupReady)
     && !(input.desktop && requiredSetup);
   const setupPending = requiredSetup && !cloudPending;
+  const workPending = !input.settingsRoute && input.modelSetupReady && !input.needsModelSetup
+    && !setupPending && !cloudPending && hasPendingWorkDiscovery(input.workDiscovery);
   const eligible = input.authenticated
     && !input.closed;
 
   return {
-    open: eligible && (setupPending || cloudPending),
+    open: eligible && (setupPending || cloudPending || workPending),
     stage: cloudPending ? 'cloud' : setupPending ? 'setup' : 'work',
   };
 }
