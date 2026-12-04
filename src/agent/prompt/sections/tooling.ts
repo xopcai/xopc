@@ -89,10 +89,10 @@ const CORE_TOOL_SUMMARIES: Record<string, string> = {
   request_secret: 'Request credentials securely via a Secret Request Card (never ask for secrets in plain chat; use delivery="file" for shell commands)',
   text_to_speech: 'Send a standalone voice message',
   image: 'Analyze an image with the configured vision model',
-  image_generation: 'Generate or revise images asynchronously as a chat card and inspect existing image jobs in this chat',
-  image_generate: 'Generate images with the configured image model',
-  music_generation: 'Create songs or instrumental music asynchronously as a chat card and inspect existing jobs in this chat',
-  video_draft: 'Prepare or revise a text-to-video or image-to-video draft card for confirmation in this chat',
+  image_generation: 'Generate or revise images asynchronously and inspect existing image jobs in this conversation',
+  image_generate: 'Generate images synchronously to workspace files with the configured image model',
+  music_generation: 'Create songs or instrumental music asynchronously and inspect existing jobs in this conversation',
+  video_draft: 'Prepare or revise a text-to-video or image-to-video draft for user confirmation in this conversation',
   create_share: 'Create a shareable link for workspace files',
   sandbox_list_dir: 'List files and directories inside the isolated cloud sandbox workspace',
   sandbox_read_file: 'Read a UTF-8 file from the isolated cloud sandbox workspace',
@@ -189,7 +189,7 @@ export function buildToolingSection(params: {
       : 'Use only case-sensitive names in current schemas; never probe invented names. Missing prerequisites: state the blocker without unrelated calls.',
     (availableTools.has('tool_search') || availableTools.has('xopc_tool_execute')) ? 'Use tool_search for tool discovery; externalTools require xopc_tool_describe then xopc_tool_execute.' : '',
     mediaCardTools.length > 0
-      ? `For user-requested image, music, or video creation in this chat, always prefer the built-in async card tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}) directly instead of external MCP media tools or synchronous image fallbacks, so the chat displays interactive progress and media cards.`
+      ? `For user-requested image, music, or video creation in this conversation, always prefer the built-in async media tools (${mediaCardTools.map((n) => `\`${resolveToolName(n)}\``).join(', ')}) directly instead of external MCP media tools; results are delivered automatically to the conversation when ready.`
       : '',
     (hasDeviceEndpointTools || hasDeviceUse || hasToolSearch)
       ? [

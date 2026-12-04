@@ -1,7 +1,5 @@
-const DEFAULT_BACKGROUND = '#ffffff';
-const DEFAULT_FOREGROUND = '#27272a';
-const DEFAULT_ACCENT = '#2563eb';
-const DEFAULT_BORDER = '#d4d4d8';
+import { MERMAID_THEME_FALLBACKS, MERMAID_THEME_TOKENS } from './mermaid-theme';
+
 const MAX_CANVAS_DIMENSION = 8192;
 const MAX_CANVAS_AREA = 32_000_000;
 const DEFAULT_PNG_SCALE = 2;
@@ -62,10 +60,12 @@ function stripUnsafeSvgContent(svg: SVGSVGElement): void {
 /** Create a standalone, sanitized SVG with the current app theme frozen into it. */
 export function createMermaidSnapshot(svg: SVGSVGElement, themeHost: HTMLElement): MermaidSnapshot {
   const { width, height } = readSvgDimensions(svg);
-  const background = resolveThemeColor(themeHost, '--color-surface-hover', DEFAULT_BACKGROUND);
-  const foreground = resolveThemeColor(themeHost, '--color-fg', DEFAULT_FOREGROUND);
-  const accent = resolveThemeColor(themeHost, '--color-accent-fg', DEFAULT_ACCENT);
-  const border = resolveThemeColor(themeHost, '--color-edge', DEFAULT_BORDER);
+  const background = resolveThemeColor(themeHost, MERMAID_THEME_TOKENS.bg, MERMAID_THEME_FALLBACKS.bg);
+  const foreground = resolveThemeColor(themeHost, MERMAID_THEME_TOKENS.fg, MERMAID_THEME_FALLBACKS.fg);
+  const muted = resolveThemeColor(themeHost, MERMAID_THEME_TOKENS.muted, MERMAID_THEME_FALLBACKS.muted);
+  const surface = resolveThemeColor(themeHost, MERMAID_THEME_TOKENS.surface, MERMAID_THEME_FALLBACKS.surface);
+  const accent = resolveThemeColor(themeHost, MERMAID_THEME_TOKENS.accent, MERMAID_THEME_FALLBACKS.accent);
+  const border = resolveThemeColor(themeHost, MERMAID_THEME_TOKENS.border, MERMAID_THEME_FALLBACKS.border);
   const clone = svg.cloneNode(true) as SVGSVGElement;
 
   stripUnsafeSvgContent(clone);
@@ -74,6 +74,8 @@ export function createMermaidSnapshot(svg: SVGSVGElement, themeHost: HTMLElement
   clone.setAttribute('height', String(height));
   clone.style.setProperty('--bg', background);
   clone.style.setProperty('--fg', foreground);
+  clone.style.setProperty('--muted', muted);
+  clone.style.setProperty('--surface', surface);
   clone.style.setProperty('--accent', accent);
   clone.style.setProperty('--border', border);
 

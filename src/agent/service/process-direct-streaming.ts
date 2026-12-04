@@ -7,6 +7,13 @@ import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 import { parseUserTurnDocument, renderUserTurnDocument, stripRuntimeUserMessageEnvelope } from '@xopcai/gateway-contract';
 
 import { stripEnvelopeTimestampPrefix } from '../../channels/envelope-timestamp.js';
+import { isAsyncMediaChatChannel } from '../../media/async-chat-session.js';
+import {
+  confirmPendingVideoDraft,
+  formatVideoDraftConfirmationReply,
+  hasPendingVideoDraft,
+  isVideoDraftConfirmationText,
+} from '../../video-generation/confirm-draft.js';
 import { getConnectionResumeInput } from '../../storage/sqlite/connection-wait-repository.js';
 import { getClarificationResumeInput } from '../../storage/sqlite/clarification-wait-repository.js';
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
@@ -467,6 +474,21 @@ async function* runProcessDirectStreamingInner(
       const workbookIntent = userTurnDocument
         ? userTurnDocument.parts.map(part => part.type === 'text' ? part.text : ' ').join('')
         : stripRuntimeUserMessageEnvelope(authoredText);
+
+      if (
+        !prepared?.length
+        && !turnSourceContexts.length
+        && isAsyncMediaChatChannel(channel)
+        && isVideoDraftConfirmationText(authoredText)
+        && hasPendingVideoDraft(conversationId)
+      ) {
+        const confirmation = await confirmPendingVideoDraft({ conversationId });
+        const reply = formatVideoDraftConfirmationReply(authoredText, confirmation);
+        ranSlashCommand = true;
+        webchatSlashReceipt = reply;
+        pushAssistantReceipt(queue, reply, input.runId);
+        return;
+      }
 
       const slash = await tryRunSlashCommand(
         deps,

@@ -132,8 +132,24 @@ it('serves jobs created by the Agent and scoped audio through the authenticated 
     expect((await fetch(tencent, { method: 'DELETE', headers })).status).toBe(200);
     expect(await (await fetch(tencent, { ...revealRequest, headers })).json()).toEqual({ value: null });
 
+    const db = getSqliteDatabase();
+    db.prepare(`WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < 100)
+      INSERT INTO music_generation_jobs (id, conversation_id, transcript_id, work_id, version_number, model_ref,
+        request_hash, title, mode, prompt, state, next_attempt_at, created_at)
+      SELECT printf('%064x', n), ?, ?, printf('work-%d', n), 1, 'test', 'fixture', 'Newer song',
+        'instrumental', '', 'completed', 0, ? + n FROM ids`).run(session.key, session.transcriptId!, job.createdAt);
+    const newest = await (await fetch(jobs, { headers })).json();
+    expect(newest.jobs).toHaveLength(100);
+    expect(newest.jobs.some((entry: { id: string }) => entry.id === job.id)).toBe(false);
+    const selectedJobs = `${jobs}?includeJobId=${job.id}`;
+    const withSource = await (await fetch(selectedJobs, { headers })).json();
+    expect(withSource.jobs).toHaveLength(101);
+    expect(withSource.jobs.at(-1)).toMatchObject({ id: job.id });
+    expect(await (await fetch(`${base}/sessions/${other.key}/jobs?includeJobId=${job.id}`, { headers })).json())
+      .toMatchObject({ jobs: [] });
+
     resetSessionRecord(session.key, dir);
-    expect(await (await fetch(jobs, { headers })).json()).toMatchObject({ jobs: [] });
+    expect(await (await fetch(selectedJobs, { headers })).json()).toMatchObject({ jobs: [] });
     expect((await fetch(audio, { headers })).status).toBe(404);
   } finally {
     if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

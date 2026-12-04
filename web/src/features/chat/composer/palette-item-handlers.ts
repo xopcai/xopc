@@ -61,8 +61,6 @@ export interface PaletteApplyContext {
     onUnavailableSkill?: (item: SkillPaletteItem) => void;
     /** Opens the structured review launcher for the built-in `/review` command. */
     onReviewLauncher?: () => void;
-    /** Opens the chat watch / schedule modal for the built-in `/watch` (`/schedule`) command. */
-    onWatchLauncher?: () => void;
   };
 }
 
@@ -145,21 +143,6 @@ const applyCommandItem = (
     ctx.editor.resetEditor({ nextText: next, caretOffset: range.start, focus: true });
     ctx.callbacks.onReviewLauncher();
     return;
-  }
-
-  if (
-    (item.name.toLowerCase() === 'watch' || item.name.toLowerCase() === 'schedule') &&
-    !isExternalRuntimeCommandItem(item) &&
-    ctx.callbacks.onWatchLauncher
-  ) {
-    const v = ctx.editor.valueRef.current;
-    const after = v.slice(range.end).trim();
-    if (!after) {
-      const next = v.slice(0, range.start) + v.slice(range.end);
-      ctx.editor.resetEditor({ nextText: next, caretOffset: range.start, focus: true });
-      ctx.callbacks.onWatchLauncher();
-      return;
-    }
   }
 
   const accepts = item.acceptsArgs === true;

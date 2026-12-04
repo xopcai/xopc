@@ -16,6 +16,7 @@ import {
   LocalAppTaskSchema, LocalAppUpdatesSchema,
 } from '../local-apps/capabilities/projections.js';
 
+import { mcpChatScheduleTools, registerChatScheduleTools } from './chat-schedule-tools.js';
 import { mcpDelegationTools, registerMcpDelegation, type McpDelegationDeps } from './delegation.js';
 import { mcpSessionTools, registerSessionTools } from './session-tools.js';
 import { mcpUserContextTools, registerUserContextTools } from './user-context-tools.js';
@@ -80,6 +81,7 @@ const taskRunReceipt = TaskRunReceiptSchema.pick({
 });
 
 const productTools = {
+  ...mcpChatScheduleTools,
   ...mcpDelegationTools,
   ...mcpFileTools,
   ...mcpSessionTools,
@@ -285,6 +287,7 @@ export function resolveMcpToolsetCapabilities(toolsetId: string, includeWrites?:
 }
 
 export function registerMcpProductTools(dispatcher: CapabilityDispatcher, delegation: McpDelegationDeps): void {
+  registerChatScheduleTools(dispatcher, delegation.getChatSchedules);
   registerMcpDelegation(dispatcher, delegation);
   registerWorkspaceFiles(dispatcher, delegation.getFiles);
   registerSessionTools(dispatcher, delegation.getConfig);
