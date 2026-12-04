@@ -43,7 +43,7 @@ final class AssistantAgentState {
                   viewed.conversationID == snapshot.conversationId,
                   viewed.transcriptID == snapshot.transcriptId else { return }
             let confirmed = try await gateway.markAssistantRead(transcriptID: snapshot.transcriptId,
-                                                               lastSeq: min(snapshot.lastSeq, viewed.lastSeq))
+                                                                lastSeq: min(snapshot.lastSeq, viewed.lastSeq))
             guard !Task.isCancelled, unreadScope == scope else { return }
             unreadSnapshot = confirmed
         } catch {
