@@ -542,7 +542,7 @@ describe('project association routes', () => {
     const app = registerSessionRouteApp({
       sessions: {
         patch,
-        getSession: vi.fn(async () => ({ key: conversationId, projectId: oldProject.id })),
+        getSession: vi.fn(async () => ({ key: conversationId, projectId: oldProject.id, sourceChannel: 'webchat' })),
       } as unknown as GatewayService['sessions'],
       projects,
     });
