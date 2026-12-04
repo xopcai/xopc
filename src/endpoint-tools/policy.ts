@@ -265,6 +265,15 @@ export class EndpointToolPolicy {
           throw new EndpointToolPolicyError(`Browser tool ${descriptor.name} violates its trusted policy`);
         }
         return;
+      case EMBEDDED_BROWSER_DESCRIPTOR.policyId: {
+        const expected = EMBEDDED_BROWSER_DESCRIPTOR;
+        this.assertFields(descriptor, expected.effect, expected.confirmation, expected.requiresForeground, expected.sensitivity);
+        if (descriptor.timeoutMs !== expected.timeoutMs || descriptor.maxConcurrency !== expected.maxConcurrency
+          || descriptor.supportsCancellation !== expected.supportsCancellation || descriptor.idempotent !== expected.idempotent) {
+          throw new EndpointToolPolicyError(`Embedded browser tool ${descriptor.name} violates its trusted policy`);
+        }
+        return;
+      }
       case 'desktop.terminal-scoped':
         this.assertFields(descriptor, 'write', 'never', true, 'private');
         if (descriptor.timeoutMs !== 60000 || descriptor.maxConcurrency !== 1 || !descriptor.supportsCancellation || descriptor.idempotent) {
