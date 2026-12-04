@@ -1,5 +1,5 @@
 import { useGatewayStore } from '@/stores/gateway-store';
-import type { SessionInputControlView } from '@xopcai/gateway-contract';
+import type { ChatSchedule, SessionInputControlView } from '@xopcai/gateway-contract';
 import type { ComposerMode } from './composer.types';
 import { parseUserTurnDocument, userTurnDocumentRefIds } from '@xopcai/gateway-contract';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction, type ReactNode } from 'react';
@@ -163,7 +163,7 @@ export const ChatComposer = memo(function ChatComposer({
   composerMode, inputControl, onResumeQueue, onRestoreEditor, onReacquireEdit, onComposerHydrated,
   onCancelUserMessageEdit,
   scheduleAvailable = false,
-  scheduleActive = false,
+  schedule,
 }: {
   personal?: boolean;
   placeholder?: string;
@@ -237,7 +237,7 @@ export const ChatComposer = memo(function ChatComposer({
   onResumeQueue?: () => void;
   onCancelUserMessageEdit?: () => void;
   scheduleAvailable?: boolean;
-  scheduleActive?: boolean;
+  schedule?: Pick<ChatSchedule, 'mode' | 'status'>;
 }) {
   const call = useVoiceCall();
   const preparingCallRef = useRef(false);
@@ -1051,8 +1051,7 @@ export const ChatComposer = memo(function ChatComposer({
           serviceTier={serviceTier}
           onServiceTierChange={onServiceTierChange}
           scheduleAvailable={Boolean(scheduleAvailable && conversationId)}
-          scheduleActive={scheduleActive}
-          scheduleLabel={language === 'zh' ? '对话定时跟进' : 'Scheduled follow-up'}
+          schedule={schedule}
           onOpenSchedule={conversationId ? () => {
             const draftText = editor.value.trim();
             dispatchOpenChatScheduleDialog({
