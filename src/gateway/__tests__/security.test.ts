@@ -347,7 +347,7 @@ describe('Gateway Security Fixes', () => {
       expect(res.status).not.toBe(403);
     });
 
-    it('allows browser API calls from the active tunnel public URL origin', async () => {
+    it('does not implicitly trust the tunnel browser origin on the administrator listener', async () => {
       mockLoadTunnelState.mockReturnValue({
         tunnelId: 't1',
         tunnelToken: 'tok',
@@ -374,7 +374,7 @@ describe('Gateway Security Fixes', () => {
         body: JSON.stringify({ channel: 'webchat' }),
       });
 
-      expect(res.status).not.toBe(403);
+      expect(res.status).toBe(403);
       mockLoadTunnelState.mockReturnValue(null);
     });
 

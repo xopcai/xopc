@@ -75,12 +75,21 @@ export class TunnelService extends EventEmitter {
   private reconnectTask: Promise<void> | null = null;
   private lifecycle = 0;
   private stopping = false;
-  private startContext: { gatewayPort: number; gatewayToken: string } | null = null;
+  private ingressPort?: number;
   private frpcDownload: FrpcDownloadProgress | null = null;
   private startProgress: TunnelStartProgress | null = null;
 
   configure(cfg: TunnelServiceConfig): void {
     this.serviceConfig = cfg;
+  }
+
+  setIngressPort(port: number | undefined): void {
+    this.ingressPort = port;
+  }
+
+  async shutdown(): Promise<void> {
+    this.ingressPort = undefined;
+    if (this.startTask || this.frpcHandle || this.reconnectTask) await this.stop();
   }
 
   getStatus(): TunnelStatus {
@@ -129,26 +138,28 @@ export class TunnelService extends EventEmitter {
 
   private startTask: Promise<void> | null = null;
 
-  async start(gatewayPort: number, gatewayToken: string, options?: { recoverActiveLease?: boolean }): Promise<void> {
+  async start(gatewayToken: string, options?: { recoverActiveLease?: boolean }): Promise<void> {
+    const port = this.ingressPort;
+    if (port === undefined) throw new Error('Gateway tunnel ingress is unavailable');
     if (this.startTask) return this.startTask;
-    const task = this.startOnce(gatewayPort, gatewayToken, options).finally(() => {
+    const task = this.startOnce(port, gatewayToken, options).finally(() => {
       if (this.startTask === task) this.startTask = null;
     });
     this.startTask = task;
     return task;
   }
 
-  private async startOnce(gatewayPort: number, gatewayToken: string, options?: { recoverActiveLease?: boolean }): Promise<void> {
+  private async startOnce(ingressPort: number, gatewayToken: string, options?: { recoverActiveLease?: boolean }): Promise<void> {
     const cfg = this.serviceConfig;
     if (!cfg) throw new Error('Tunnel service not configured');
     if (options?.recoverActiveLease) await this.stop();
+    if (ingressPort !== this.ingressPort) throw new Error('Gateway tunnel ingress is unavailable');
 
     this.stopping = false;
     const lifecycle = ++this.lifecycle;
     this.reconnectTask = null;
     this.clearHeartbeat();
     this.clearPublicProbe();
-    this.startContext = { gatewayPort, gatewayToken };
     this.state = 'connecting';
     this.lastError = null;
     this.frpcDownload = null;
@@ -184,7 +195,7 @@ export class TunnelService extends EventEmitter {
     let registration: TunnelRegistration;
     try {
       this.setStartPhase('registering');
-      registration = await this.resolveRegistration(broker, cfg, gatewayToken, persisted, options?.recoverActiveLease === true);
+      registration = await this.resolveRegistration(broker, cfg, persisted, options?.recoverActiveLease === true);
     } catch (err) {
       if (lifecycle !== this.lifecycle) throw err;
       this.clearStartProgress();
@@ -200,7 +211,7 @@ export class TunnelService extends EventEmitter {
     try {
       saveTunnelState(state);
       this.setStartPhase('registering', { publicUrl: registration.publicUrl });
-      configPath = writeFrpcConfig(registration, gatewayPort, '127.0.0.1');
+      configPath = writeFrpcConfig(registration, ingressPort);
       this.setStartPhase('starting_frpc', { publicUrl: registration.publicUrl });
       await this.spawnAndWait(frpcBin, configPath, broker, state, registration.heartbeatIntervalMs);
     } catch (err) {
@@ -288,7 +299,6 @@ export class TunnelService extends EventEmitter {
 
     this.state = 'disconnected';
     this.connectedSince = null;
-    this.startContext = null;
     this.clearStartProgress();
     this.emit('tunnel:disconnected');
     return { released };
@@ -297,7 +307,6 @@ export class TunnelService extends EventEmitter {
   private async resolveRegistration(
     broker: TunnelBrokerClient,
     cfg: TunnelServiceConfig,
-    gatewayToken: string,
     persisted: PersistedTunnelState | null,
     recoverActiveLease = false,
   ): Promise<TunnelRegistration> {
@@ -509,9 +518,9 @@ export class TunnelService extends EventEmitter {
           return;
         }
         const renewalGeneration = this.heartbeatGeneration;
-        const ctx = this.startContext;
+        const ingressPort = this.ingressPort;
         const cfg = this.serviceConfig;
-        if (!ctx || !cfg) return;
+        if (ingressPort === undefined || !cfg) return;
         this.clearPublicProbe();
         this.state = 'reconnecting';
         this.connectedSince = null;
@@ -533,7 +542,8 @@ export class TunnelService extends EventEmitter {
           removeFrpcConfig(state.tunnelId);
           saveTunnelState(next);
           const frpcBin = await ensureFrpcBinary();
-          const configPath = writeFrpcConfig(registration, ctx.gatewayPort, '127.0.0.1');
+          if (this.stopping || renewalGeneration !== this.heartbeatGeneration || ingressPort !== this.ingressPort) return;
+          const configPath = writeFrpcConfig(registration, ingressPort);
           await this.spawnAndWait(frpcBin, configPath, broker, next, registration.heartbeatIntervalMs);
           this.markConnected();
         } catch (reErr) {

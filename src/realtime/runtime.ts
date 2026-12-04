@@ -1,4 +1,6 @@
 import { verifyDeviceConnectionProof } from '../gateway/security/device-request-proof.js';
+import { isTunnelUpgrade } from '../gateway/security/tunnel-ingress.js';
+import { TUNNEL_BROWSER_PREFIX, verifyTunnelBrowserUpgrade } from '../gateway/security/tunnel-browser.js';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
@@ -398,8 +400,13 @@ export class RealtimeRuntime {
         }
         // Browser WebSocket cannot set upgrade headers; verify the same proof in hello.
         const pendingClaim = this.tickets.peek(message.payload.ticket);
-        if (!pendingClaim || (pendingClaim.deviceId && !verifyDeviceConnectionProof(pendingClaim.deviceId, message.payload.ticket,
-          new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search, typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : message.payload.connectionProof))) {
+        const tunnelIngress = isTunnelUpgrade(request);
+        const tunnelBrowser = pendingClaim?.principalId.startsWith(TUNNEL_BROWSER_PREFIX);
+        if (!pendingClaim || (tunnelBrowser && !verifyTunnelBrowserUpgrade(request, pendingClaim.principalId))
+          || (tunnelIngress && !tunnelBrowser && (!pendingClaim.deviceId || pendingClaim.scopes.includes('gateway.admin')))
+          || (pendingClaim.deviceId && !verifyDeviceConnectionProof(pendingClaim.deviceId, message.payload.ticket,
+            new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search,
+            typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : message.payload.connectionProof, tunnelIngress))) {
           socket.close(4401, 'Realtime authentication failed');
           return;
         }

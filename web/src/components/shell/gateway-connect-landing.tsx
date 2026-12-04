@@ -4,16 +4,19 @@ import { ChevronDown, ExternalLink } from 'lucide-react';
 import { APP_CHROME_DRAG_CLASS, APP_CHROME_NO_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { BrandLogo } from '@/components/shell/brand-logo';
 import { GatewayTokenForm } from '@/components/shell/gateway-token-form';
+import { Button } from '@/components/ui/button';
 import { PreferenceSelectFields } from '@/components/shell/preference-select-fields';
 import { messages } from '@/i18n/messages';
 import { docsGuidePageUrl } from '@/navigation';
-import { useGatewayStore } from '@/stores/gateway-store';
+import { initGatewayFromWindow, useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
 /** Shown when no gateway token is stored: full-page connect flow (first visit or after 401). */
 export function GatewayConnectLanding() {
   const baseUrl = useGatewayStore((s) => s.baseUrl);
   const tokenExpired = useGatewayStore((s) => s.tokenExpired);
+  const tunnelBrowser = useGatewayStore((s) => s.tunnelBrowser);
+  const credentialModeKnown = useGatewayStore((s) => s.credentialModeKnown);
   const setBrowserSession = useGatewayStore((s) => s.setBrowserSession);
 
   const language = useLocaleStore((s) => s.language);
@@ -34,8 +37,10 @@ export function GatewayConnectLanding() {
         <div className="w-full max-w-md rounded-xl border border-edge bg-surface-panel p-6 shadow-popover sm:p-8">
           <div className="flex flex-col items-center gap-2 text-center">
             <BrandLogo className="size-14 shrink-0" alt={m.appBrand} />
-            <h1 className="text-balance text-xl font-semibold tracking-tight text-fg">{l.headline}</h1>
-            <p className="max-w-md text-sm leading-relaxed text-fg-muted">{l.subline}</p>
+            <h1 className="text-balance text-xl font-semibold tracking-tight text-fg">
+              {tunnelBrowser ? m.tunnelSettings.browserCodeLabel : credentialModeKnown ? l.headline : m.appBrand}
+            </h1>
+            {credentialModeKnown ? <p className="max-w-md text-sm leading-relaxed text-fg-muted">{tunnelBrowser ? m.tunnelSettings.browserConnectHint : l.subline}</p> : null}
           </div>
 
           {tokenExpired ? (
@@ -47,13 +52,18 @@ export function GatewayConnectLanding() {
             </div>
           ) : null}
 
-          <GatewayTokenForm
+          {credentialModeKnown ? <GatewayTokenForm
             baseUrl={baseUrl}
             onSubmit={setBrowserSession}
             className="mt-6"
-          />
+          /> : <div className="mt-6 space-y-3">
+            <p role="status" className="text-sm text-fg-muted">{m.token.gatewayUnreachable}</p>
+            <Button type="button" variant="secondary" onClick={() => void initGatewayFromWindow()}>
+              {language === 'zh' ? '重试' : 'Retry'}
+            </Button>
+          </div>}
 
-          <details className="group mt-6 border-t border-edge-subtle pt-4 text-sm text-fg-muted">
+          {credentialModeKnown && !tunnelBrowser ? <details className="group mt-6 border-t border-edge-subtle pt-4 text-sm text-fg-muted">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-medium text-fg hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
               {l.tokenHelpSummary}
               <ChevronDown className="size-4 shrink-0 transition-transform duration-150 group-open:rotate-180" aria-hidden />
@@ -62,7 +72,7 @@ export function GatewayConnectLanding() {
               <p>{l.tokenHelpOnboard}</p>
               <p>{l.tokenHelpLink}</p>
             </div>
-          </details>
+          </details> : null}
 
           <div className="mt-5 flex justify-center text-sm">
             <a

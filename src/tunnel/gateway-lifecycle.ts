@@ -163,7 +163,7 @@ export async function maybeAutoStartTunnelFromConfig(
   }
 
   try {
-    await tunnel.start(port, requireTunnelGatewayToken({ mode: resolvedAuth.mode, token: gatewayToken }));
+    await tunnel.start(requireTunnelGatewayToken({ mode: resolvedAuth.mode, token: gatewayToken }));
     log.info(
       { phase: 'tunnel_autostart', host, port },
       'Tunnel auto-started after gateway HTTP listen',

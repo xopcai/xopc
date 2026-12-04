@@ -10,12 +10,20 @@ A public tunnel gives your local Gateway an internet-accessible URL. Use it only
 4. Review every Agent, tool, channel, connector, and extension reachable through the Gateway.
 5. Read and accept the risk notice in **Settings → Remote access**.
 
+## Remote browser sign-in
+
+Open **Settings → Remote access** on the Gateway host and generate a browser pairing code. Open the public HTTPS URL in the remote browser and enter the code within five minutes. Browser sessions renew during authenticated use, expire after about seven days of inactivity, and require a new code after 30 days. Use **Revoke all remote browsers** on the Gateway host to end browser sessions and invalidate any pending code.
+
+Paired browsers can use chat, tasks and workspace features within their scopes. The public listener rejects shared Gateway credentials and administrative API requests. Desktop and mobile devices continue to authenticate with their paired-device credentials. FRP connects to a dedicated loopback listener even when the administrator console listens on a different address.
+
+Webhook and MCP clients use their own configured credentials. Approve built-in MCP OAuth grants through a trusted administrator entry point. Serve interactive site shares on their dedicated share hostname to keep shared content isolated from the console session.
+
 ## Main risks
 
-- Anyone who obtains the public URL and token may reach your Gateway.
+- Treat an unused browser pairing code as a credential until it expires.
 - Traffic passes through tunnel infrastructure outside the local host.
 - Public exposure increases automated scanning and credential-guessing attempts.
-- A broad Agent permission can turn a stolen token into file, account, or messaging access.
+- A broad agent permission extends what an authorized remote session can do.
 
 ## Safer operation
 

@@ -17,9 +17,10 @@ export function TokenDialog() {
   const setBrowserSession = useGatewayStore((s) => s.setBrowserSession);
   const closeTokenDialog = useGatewayStore((s) => s.closeTokenDialog);
   const storedToken = useGatewayStore((s) => s.conversationId);
+  const tunnelBrowser = useGatewayStore((s) => s.tunnelBrowser);
 
   const language = useLocaleStore((s) => s.language);
-  const t = messages(language).token;
+  const { token: t, tunnelSettings } = messages(language);
 
   const canDismiss = Boolean(storedToken) && !tokenExpired;
 
@@ -46,8 +47,8 @@ export function TokenDialog() {
             tokenInputRef.current?.focus();
           }}
         >
-          <Dialog.Title className="text-base font-semibold text-fg">{t.title}</Dialog.Title>
-          <Dialog.Description className="mt-1 text-sm text-fg-muted">{t.description}</Dialog.Description>
+          <Dialog.Title className="text-base font-semibold text-fg">{tunnelBrowser ? tunnelSettings.browserCodeLabel : t.title}</Dialog.Title>
+          <Dialog.Description className="mt-1 text-sm text-fg-muted">{tunnelBrowser ? tunnelSettings.browserConnectHint : t.description}</Dialog.Description>
 
           <GatewayTokenForm
             className="mt-4"

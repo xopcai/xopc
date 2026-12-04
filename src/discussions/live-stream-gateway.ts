@@ -9,6 +9,8 @@ import type { StreamingSttEvent, StreamingSttOpenRequest, StreamingSttSession } 
 import { withModelUsageOrigin } from '../providers/model-usage.js';
 import { createLogger } from '../utils/logger.js';
 import { resolveStreamingStt } from '../voice/realtime/runtime.js';
+import { isTunnelUpgrade } from '../gateway/security/tunnel-ingress.js';
+import { TUNNEL_BROWSER_PREFIX, verifyTunnelBrowserUpgrade } from '../gateway/security/tunnel-browser.js';
 
 import { buildHotwordsPrompt, readDiscussionVocabulary } from './vocabulary.js';
 import { getDiscussionCapture, insertConfirmedStreamSegment } from './repository.js';
@@ -147,7 +149,9 @@ export class DiscussionLiveStreamGateway {
 
     const originAllowed = !req.headers.origin || req.headers.origin === claim?.origin;
     const active = !claim || (this.deps.principalActive ? this.deps.principalActive(claim.principal) : true);
-    if (!protocols.includes(DISCUSSION_LIVE_WS_PROTOCOL) || !claim || claim.expiresAt < Date.now() || !originAllowed || !active || this.wss.clients.size >= 16) {
+    const tunnelBrowser = claim?.principal.startsWith(TUNNEL_BROWSER_PREFIX);
+    const ingressAllowed = tunnelBrowser ? verifyTunnelBrowserUpgrade(req, claim!.principal) : !isTunnelUpgrade(req);
+    if (!protocols.includes(DISCUSSION_LIVE_WS_PROTOCOL) || !claim || claim.expiresAt < Date.now() || !originAllowed || !active || !ingressAllowed || this.wss.clients.size >= 16) {
       socket.destroy();
       return true;
     }

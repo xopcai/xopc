@@ -28,6 +28,8 @@ import {
 import { isChromeExtensionOrigin } from '../../security/origin-check.js';
 import { authenticateMediaPlaybackTicket } from '../../security/media-playback-ticket.js';
 import { setGatewayPrincipal } from '../../security/gateway-principal.js';
+import { isTunnelIngress } from '../../security/tunnel-ingress.js';
+import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX, TUNNEL_BROWSER_SCOPES } from '../../security/tunnel-browser.js';
 import { createLogger, logAuthEvent } from '../../../utils/logger.js';
 
 const log = createLogger('Gateway:Auth');
@@ -134,14 +136,15 @@ function blockedResponse(c: Context, retryAfterSec: number) {
 
 export function auth(config?: AuthConfig) {
   const { getGatewayAuth: readGatewayAuth, getResolvedAuth, getTrustedProxyContext, isPublicTunnelEnabled } = config || {};
-  const getGatewayAuth = () => {
-    const current = readGatewayAuth?.();
-    return isPublicTunnelEnabled?.()
-      ? { ...current, rateLimit: { ...current?.rateLimit, enabled: true, exemptLoopback: false } } as GatewayAuthConfig
-      : current;
-  };
-
   return createMiddleware(async (c, next) => {
+    const tunnelIngress = isTunnelIngress(c);
+    const publicTunnel = tunnelIngress || isPublicTunnelEnabled?.() === true;
+    const getGatewayAuth = () => {
+      const current = readGatewayAuth?.();
+      return publicTunnel
+        ? { ...current, rateLimit: { ...current?.rateLimit, enabled: true, exemptLoopback: false } } as GatewayAuthConfig
+        : current;
+    };
     const resolvedAuth = getResolvedAuth?.();
     if (!resolvedAuth) {
       log.error({ path: c.req.path, method: c.req.method }, 'HTTP auth rejected: gateway auth is unavailable');
@@ -152,7 +155,7 @@ export function auth(config?: AuthConfig) {
       return c.json({ error: 'Unauthorized', code: 'unsafe_tunnel_auth' }, 401);
     }
 
-    if (authMode === 'trusted-proxy') {
+    if (!tunnelIngress && authMode === 'trusted-proxy') {
       const proxyContext = getTrustedProxyContext?.();
       const trustedProxies = proxyContext?.trustedProxies;
       const trustedProxyConfig = resolvedAuth?.trustedProxy;
@@ -211,7 +214,7 @@ export function auth(config?: AuthConfig) {
       return;
     }
 
-    if (authMode === 'none') {
+    if (!tunnelIngress && authMode === 'none') {
       setGatewayPrincipal(c, {
         kind: 'owner',
         principalId: 'gateway-owner',
@@ -221,15 +224,15 @@ export function auth(config?: AuthConfig) {
     }
 
     const expectedCredential = resolveExpectedCredential(resolvedAuth);
-    if (!expectedCredential) {
+    if (!tunnelIngress && !expectedCredential) {
       log.error({ path: c.req.path, method: c.req.method, authMode }, 'HTTP auth rejected: credential is unavailable');
       return c.json({ error: 'Unauthorized', code: 'auth_unconfigured' }, 401);
     }
 
     const proxyContext = getTrustedProxyContext?.();
-    const clientIp = resolveMiddlewareClientIp(c, proxyContext?.trustedProxies, proxyContext?.allowRealIpFallback);
+    const clientIp = tunnelIngress ? resolveMiddlewareClientIp(c) : resolveMiddlewareClientIp(c, proxyContext?.trustedProxies, proxyContext?.allowRealIpFallback);
     const origin = c.req.header('origin');
-    const rl = buildRateLimitContext(getGatewayAuth, clientIp, origin, isPublicTunnelEnabled?.());
+    const rl = buildRateLimitContext(getGatewayAuth, clientIp, origin, publicTunnel);
 
     const authHeader = extractTokenFromHeader(c.req.header('authorization'));
     if (!authHeader && c.req.query('playbackTicket')) {
@@ -241,10 +244,18 @@ export function auth(config?: AuthConfig) {
     const browserCookie = readBrowserSessionCookie(c);
     if (!authHeader && browserCookie) {
       if (!browserCookieRequestAllowed(c)) return c.json({ error: 'Forbidden', code: 'csrf_rejected' }, 403);
-      const session = authenticateBrowserSession(browserCookie, resolvedAuth);
-      if (!session) { recordFailure(rl); return c.json({ error: 'Unauthorized', code: 'browser_session_expired' }, 401); }
+      const tunnelOrigin = tunnelIngress ? getTunnelBrowserOrigin() : undefined;
+      if (tunnelIngress && !tunnelOrigin) return c.json({ error: 'Unauthorized', code: 'browser_pairing_required' }, 401);
+      const session = authenticateBrowserSession(browserCookie, resolvedAuth, tunnelOrigin);
+      if (!session) {
+        recordFailure(rl);
+        return c.json({ error: 'Unauthorized', code: tunnelIngress ? 'browser_pairing_required' : 'browser_session_expired' }, 401);
+      }
       if (session.renewed) writeBrowserSessionCookie(c, browserCookie, session.expiresAt);
-      setGatewayPrincipal(c, { kind: 'owner', principalId: `browser:${session.sessionId}`, browserSessionId: session.sessionId, scopes: ['gateway.admin'] });
+      setGatewayPrincipal(c, tunnelIngress ? {
+        kind: 'remote-browser', principalId: `${TUNNEL_BROWSER_PREFIX}${session.sessionId}`,
+        browserSessionId: session.sessionId, scopes: TUNNEL_BROWSER_SCOPES,
+      } : { kind: 'owner', principalId: `browser:${session.sessionId}`, browserSessionId: session.sessionId, scopes: ['gateway.admin'] });
       recordSuccess(rl);
       return next();
     }
@@ -254,7 +265,7 @@ export function auth(config?: AuthConfig) {
 
     const browserExtensionOrigin = isChromeExtensionOrigin(origin) ? origin!.toLowerCase() : undefined;
 
-    if (providedCredential && validateCredential(providedCredential, expectedCredential)) {
+    if (!tunnelIngress && expectedCredential && providedCredential && validateCredential(providedCredential, expectedCredential)) {
       if (browserExtensionOrigin) {
         return c.json({ error: 'Forbidden', code: 'device_credential_required' }, 403);
       }
@@ -273,6 +284,9 @@ export function auth(config?: AuthConfig) {
       : undefined;
     if (deviceIdentity) {
       const device = getDevice(deviceIdentity.deviceId);
+      if (tunnelIngress && (!device || deviceIdentity.scopes.includes('gateway.admin'))) {
+        return c.json({ error: 'Forbidden', code: 'device_credential_required' }, 403);
+      }
       if (browserExtensionOrigin && (
         device?.platform !== 'chrome'
         || `chrome-extension://${device.extensionId}` !== browserExtensionOrigin
@@ -349,6 +363,10 @@ export function auth(config?: AuthConfig) {
     // page reloads / SDK cold starts often hit endpoints before credentials are
     // attached. Counting this would lock users out of the token-entry path.
     if (!providedCredential) {
+      if (tunnelIngress && requestPath === '/api/browser-session') {
+        c.header('Cache-Control', 'no-store');
+        return c.json({ error: 'Unauthorized', code: 'browser_pairing_required' }, 401);
+      }
       log.warn(
         { path: c.req.path, method: c.req.method, clientIp, reason: 'missing_credential', phase: 'gateway.http.auth' },
         'HTTP auth rejected: no Authorization credential',
