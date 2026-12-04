@@ -17,6 +17,7 @@ export function classifyBrowserRisk(input: BrowserActionInput, target?: BrowserN
   if (input.action === 'select' || input.action === 'scroll') {
     return 'draft';
   }
+  if (input.action === 'hover') return 'read';
   if (input.action !== 'click') return 'read';
   const label = `${target?.role ?? ''} ${target?.name ?? ''} ${target?.description ?? ''}`;
   if (DESTRUCTIVE_PATTERN.test(label)) return 'destructive';

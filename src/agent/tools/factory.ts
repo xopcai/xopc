@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { createWorkbookEditTool, createWorkbookReadTool } from './workbook-tools.js';
 import { createFollowUpTool } from './follow-up-tool.js';
 import { createInboxTool } from './inbox-tool.js';
@@ -99,7 +100,7 @@ import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
-import { BrowserNotReadyError, checkBrowserReadiness } from '../../browser/index.js';
+import { BrowserNotReadyError, BrowserUploadStaging, checkBrowserReadiness } from '../../browser/index.js';
 import { createBrowserDriver } from '../../browser/drivers/create-driver.js';
 import { RemoteDeviceBrowserDriver } from '../../browser/remote/device-driver.js';
 import { RemoteDeviceBrowserRuntime } from '../../browser/remote/device-runtime.js';
@@ -419,9 +420,12 @@ export class AgentToolsFactory {
           if (config.browser.driver.kind === 'extension' && !this.deps.endpointTools) {
             throw new Error('Browser extension driver requires endpoint tools runtime');
           }
-          return createBrowserDriver(config.browser, this.deps.endpointTools!);
+          return createBrowserDriver(config.browser, this.deps.endpointTools!, {
+            downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
+          });
         },
         allowedUploadRoots: [this.deps.workspace],
+        uploadStaging: new BrowserUploadStaging(join(resolveStateDir(), 'runtime', 'browser-staging')),
         canRestoreSetupSession: (taskKey, sessionId) => this.deps.getBrowserSetupService?.()?.canRestoreSession(taskKey, sessionId) === true,
         isTrustedSetupUrl: (taskKey, url) => this.deps.getBrowserSetupService?.()?.allowsVerificationUrl(taskKey, url) === true,
         emit: this.deps.emitBrowserEvent,
@@ -1145,13 +1149,36 @@ export class AgentToolsFactory {
               createParentPolicy: options?.createDelegationPolicy ?? (() => createNoninteractiveToolPolicy({
                 getConfig: () => this.deps.getConfig?.(), conversationId: currentConversationId(), agentId: resolvedAgentId,
               })),
-              getSubagentModel: () => {
+              getSubagentModel: (delegationMode) => {
+                if (delegationMode === 'browser') {
+                  try {
+                    const route = resolveModelRouteForRole(this.deps.getConfig?.(), resolvedAgentId, 'browser');
+                    const resolved = resolveModel(route.primary);
+                    if (resolved) return resolved;
+                  } catch (error) {
+                    log.debug({ err: error, agentId: resolvedAgentId }, 'Browser subagent model intent resolution fell back to primary model');
+                  }
+                }
                 const gp = options?.getPrimaryModel ?? this.deps.getPrimaryModel;
                 const m = gp?.();
                 if (!m) {
                   throw new Error('No primary model configured for delegate_subagent');
                 }
                 return m;
+              },
+              beginBrowserHostAudit: (conversationId) => {
+                try {
+                  this.browserRuntimeForTurn(conversationId).beginHostAudit(conversationId);
+                } catch {
+                  // Ignore if browser config is unavailable when starting audit.
+                }
+              },
+              getBrowserHostFacts: (conversationId) => {
+                try {
+                  return this.browserRuntimeForTurn(conversationId).getHostFacts(conversationId);
+                } catch {
+                  return undefined;
+                }
               },
               bus: this.deps.bus,
               getConfig: () => this.deps.getConfig?.(),

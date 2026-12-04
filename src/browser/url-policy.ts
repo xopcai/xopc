@@ -30,6 +30,105 @@ const ALWAYS_BLOCKED_IPV4 = new Set([
 const API_KEY_PATTERN =
   /(?:sk-ant-|sk-[a-zA-Z0-9]{20,}|OPENAI_API_KEY|ANTHROPIC_API_KEY|api[_-]?key\s*=\s*[a-zA-Z0-9_-]{20,}|bearer\s+[a-zA-Z0-9_.-]{20,})/i;
 
+/** Hosted checkout & payment gateways that require manual human takeover. */
+const PROTECTED_PAYMENT_HOSTS = [
+  'checkout.stripe.com',
+  'pay.google.com',
+  'pay.apple.com',
+  'checkout.shopify.com',
+  'checkout.paypal.com',
+  'pay.weixin.qq.com',
+  'cashier.alipay.com',
+  'mclient.alipay.com',
+  'checkout.adyen.com',
+];
+
+const PROTECTED_PAYMENT_PATH_PATTERNS = [
+  /\/checkout\/(?:pay|confirm|payment|submit)(?:\/|$)/i,
+  /\/payment\/(?:confirm|submit|authorize|checkout)(?:\/|$)/i,
+  /\/billing\/(?:pay|checkout|confirm)(?:\/|$)/i,
+  /\/cgi-bin\/webscr$/i,
+];
+
+export interface BrowserDomainPolicy {
+  mode: 'open' | 'allowlist';
+  allowlist: string[];
+  denylist: string[];
+  protectedPaymentPatterns: boolean;
+}
+
+export type BrowserDomainPolicyDecision =
+  | { decision: 'allow' }
+  | { decision: 'deny'; code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string };
+
+/** Match a normalized hostname against an exact domain or wildcard (`*.example.com`) rule. */
+export function matchesDomainRule(hostname: string, rule: string): boolean {
+  const host = normalizeHostname(hostname);
+  const candidate = rule.trim().toLowerCase();
+  if (!candidate) return false;
+  if (candidate.startsWith('*.')) {
+    const suffix = candidate.slice(2);
+    return suffix.length > 0 && (host === suffix || host.endsWith(`.${suffix}`));
+  }
+  return host === candidate;
+}
+
+/** Detect hosted payment or final checkout confirmation URLs that must not be automated blindly. */
+export function isProtectedPaymentUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw.trim());
+    const host = normalizeHostname(url.hostname);
+    if (PROTECTED_PAYMENT_HOSTS.some((candidate) => host === candidate || host.endsWith(`.${candidate}`))) {
+      return true;
+    }
+    if (host.endsWith('paypal.com') && /^\/(?:checkoutnow|checkoutweb|webapps\/xclick)/i.test(url.pathname)) {
+      return true;
+    }
+    return PROTECTED_PAYMENT_PATH_PATTERNS.some((pattern) => pattern.test(url.pathname));
+  } catch {
+    return false;
+  }
+}
+
+/** Evaluate denylist, protected payment gates, and allowlist mode for an HTTP(S) URL. */
+export function evaluateDomainPolicy(
+  raw: string,
+  policy?: Partial<BrowserDomainPolicy>,
+): BrowserDomainPolicyDecision {
+  let host: string;
+  try {
+    host = normalizeHostname(new URL(raw.trim()).hostname);
+  } catch {
+    return { decision: 'deny', code: 'BLOCKED_URL', reason: 'Invalid URL.' };
+  }
+
+  const denylist = policy?.denylist ?? [];
+  if (denylist.some((rule) => matchesDomainRule(host, rule))) {
+    return { decision: 'deny', code: 'BLOCKED_URL', reason: `Blocked: domain "${host}" is denied by browser domain policy.` };
+  }
+
+  if (policy?.protectedPaymentPatterns !== false && isProtectedPaymentUrl(raw)) {
+    return {
+      decision: 'deny',
+      code: 'POLICY_REQUIRES_USER',
+      reason: `Payment or checkout page (${host}) requires manual user completion. Call browser_use with action="request_user".`,
+    };
+  }
+
+  if (policy?.mode === 'allowlist') {
+    const allowlist = policy.allowlist ?? [];
+    if (!allowlist.some((rule) => matchesDomainRule(host, rule))) {
+      return {
+        decision: 'deny',
+        code: 'POLICY_REQUIRES_USER',
+        reason: `Domain "${host}" is not in the browser allowlist. Call browser_use with action="request_user" or add "${host}" to security.domainPolicy.allowlist.`,
+      };
+    }
+  }
+
+  return { decision: 'allow' };
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 /**

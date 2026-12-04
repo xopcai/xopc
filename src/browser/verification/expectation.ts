@@ -12,8 +12,9 @@ export function verifyBrowserExpectation(
     return `Title does not include ${JSON.stringify(expectation.titleIncludes)}`;
   }
   if (expectation.textIncludes) {
-    const text = observation.nodes.map((node) => `${node.name}\n${node.value ?? ''}\n${node.description ?? ''}`).join('\n');
-    if (!text.includes(expectation.textIncludes)) {
+    const nodeText = observation.nodes.map((node) => `${node.name}\n${node.value ?? ''}\n${node.description ?? ''}`).join('\n');
+    const combined = observation.textExcerpt ? `${nodeText}\n${observation.textExcerpt}` : nodeText;
+    if (!combined.includes(expectation.textIncludes)) {
       return `Page does not include ${JSON.stringify(expectation.textIncludes)}`;
     }
   }

@@ -33,6 +33,19 @@ const BrowserHostnameSchema = z.string().min(1).refine((value) => {
   }
 }, 'Host must be one exact lowercase hostname or IP address.');
 
+const BrowserDomainRuleSchema = z.string().min(1).refine((value) => {
+  if (value !== value.toLowerCase() || value.includes('/') || (value.includes(':') && !value.startsWith('['))) {
+    return false;
+  }
+  const host = value.startsWith('*.') ? value.slice(2) : value;
+  if (!host || host.includes('*')) return false;
+  try {
+    return new URL(`http://${host}`).hostname === host;
+  } catch {
+    return false;
+  }
+}, 'Domain rule must be one lowercase hostname, IP address, or *.example.com wildcard.');
+
 export const BrowserConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -50,6 +63,12 @@ export const BrowserConfigSchema = z
     security: z.object({
       privateNetworks: z.literal('deny').default('deny'),
       allowedPrivateHosts: z.array(BrowserHostnameSchema).default([]),
+      domainPolicy: z.object({
+        mode: z.enum(['open', 'allowlist']).default('open'),
+        allowlist: z.array(BrowserDomainRuleSchema).default([]),
+        denylist: z.array(BrowserDomainRuleSchema).default([]),
+        protectedPaymentPatterns: z.boolean().default(true),
+      }).strict().prefault({}),
       crossDomainNavigation: z.enum(['allow', 'ask', 'deny']).default('allow').transform((policy) => (policy === 'ask' ? 'allow' : policy)),
       uploads: z.enum(['allow', 'ask', 'deny']).default('allow').transform((policy) => (policy === 'ask' ? 'allow' : policy)),
       consequentialActions: z.enum(['allow', 'ask', 'deny']).default('allow').transform((policy) => (policy === 'ask' ? 'allow' : policy)),

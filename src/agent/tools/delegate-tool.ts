@@ -10,6 +10,7 @@ import { LocalWorktreeManager } from '../../execution-environments/local-worktre
 import { SessionEnvironmentService } from '../../execution-environments/session-environment-service.js';
 import { runGit } from '../../execution-environments/git.js';
 import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegationTools, protectDelegatedTool, type DelegationMode } from './delegation-policy.js';
+import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
 import { resolveAgentAbortReason } from '../orchestration/run-termination.js';
@@ -45,7 +46,9 @@ export interface DelegateToolDeps {
   getParentTools: () => AgentTool<any, any>[];
   createParentPolicy?: () => AgentTurnPolicy;
   workspace: string;
-  getSubagentModel: () => import('@earendil-works/pi-ai').Model<import('@earendil-works/pi-ai').Api>;
+  getSubagentModel: (mode?: DelegationMode) => import('@earendil-works/pi-ai').Model<import('@earendil-works/pi-ai').Api>;
+  beginBrowserHostAudit?: (conversationId: string) => void;
+  getBrowserHostFacts?: (conversationId: string) => BrowserHostFacts | undefined;
   bus: import('../../infra/bus/index.js').MessageBus;
   getConfig: () => import('../../config/schema.js').Config | undefined;
   getCurrentContext?: () => { conversationId?: string; channel?: string; accountId?: string; to?: string; threadId?: string | number } | null;
@@ -63,8 +66,8 @@ const DelegateTaskSchema = Type.Object({
   resumeId: Type.Optional(Type.String({ format: 'uuid', description: 'Resume a saved research checkpoint owned by this conversation and workspace; preserve the original goal.' })),
   maxAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: 'Research attempts in this call, including bounded automatic continuation after budget exhaustion. Default 2; cancellation, permissions and provider failures are not automatically retried.' })),
   context: Type.Optional(Type.String()),
-  mode: Type.Optional(Type.Union(['inspect', 'read', 'research', 'review', 'implement', 'custom'].map(mode => Type.Literal(mode)))),
-  capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Optional capability subset. custom requires explicit capabilities; browser is always opt-in. Writes and commands require implement.' })),
+  mode: Type.Optional(Type.Union(['inspect', 'read', 'research', 'review', 'implement', 'browser', 'custom'].map(mode => Type.Literal(mode)))),
+  capabilities: Type.Optional(Type.Array(Type.Union(DELEGATION_CAPABILITIES.map(capability => Type.Literal(capability))), { description: 'Optional capability subset. custom requires explicit capabilities; browser mode grants isolated browser_use only (no shell or workspace access). Writes and commands require implement.' })),
   toolset: Type.Optional(Type.Array(Type.String())),
   maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 60 })),
   budgetTier: Type.Optional(Type.Union(Object.keys(DELEGATION_BUDGETS).map(tier => Type.Literal(tier)), {
@@ -79,7 +82,7 @@ export function delegateToolNames(mode: DelegationMode, requested?: string[]): s
 export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
   return {
     name: DELEGATE_SUBAGENT_TOOL_ID, label: 'Delegate to a sub-agent', parameters: DelegateTaskSchema,
-    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. toolset and capabilities only narrow parent access; custom requires explicit capabilities. Browser interaction is opt-in. implement requires a project and clean Git workspace and returns changes in a separate worktree for review. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
+    description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. browser runs an isolated browser subagent with browser_use only (no shell or workspace access), fast/browser model routing, and host-verified origin/block facts. toolset and capabilities only narrow parent access; custom requires explicit capabilities. implement requires a project and clean Git workspace and returns changes in a separate worktree for review. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
     supportsParallel: false, idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {
       signal?.throwIfAborted();
@@ -112,7 +115,10 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       if (!tools.length) return { content: [{ type: 'text', text: JSON.stringify({ error: 'No permitted tools in the requested delegation', ...access }) }],
         details: { status: 'failed', stopReason: 'parent_policy', mode, grantedTools: tools, rejectedTools: access.rejected,
           ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}) } };
-      const model = deps.getSubagentModel();
+      const model = deps.getSubagentModel(mode);
+      if (mode === 'browser' && parentConversationId) {
+        deps.beginBrowserHostAudit?.(parentConversationId);
+      }
       const { createDelegateChildHandle } = await import('../child-agent-factory.js');
       const attemptLimit = research ? Math.min(3, Math.max(1, input.maxAttempts ?? 2)) : 1;
       let attempt = 0;
@@ -134,6 +140,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         try {
           child = createDelegateChildHandle({
             isWorkspaceTrusted: deps.isWorkspaceTrusted,
+            mode,
             workspace, goal: mode === 'review'
               ? `Independently review the actual changes. Inspect review_workspace and relevant source/tests. Report actionable defects with file and line evidence, severity and a concrete failure example. If there are no findings, state the checks and remaining uncertainty. Do not treat the parent's completion claim as evidence.\n\n${input.goal}` : input.goal,
             context: [input.context, research ? researchResumeContext(research.checkpoint) : undefined].filter(Boolean).join('\n\n') || undefined,
@@ -187,7 +194,14 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       const currentRevision = mode === 'review' ? await readWorkspaceRevision(workspace) : undefined;
       const stale = mode === 'review' && (!revision || revision !== currentRevision);
       const patch = mode === 'implement' ? await runGit(workspace, ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD']).catch(() => '') : undefined;
+      const hostFacts = mode === 'browser' && parentConversationId
+        ? deps.getBrowserHostFacts?.(parentConversationId)
+        : undefined;
       return { content: [{ type: 'text', text: [result.summary,
+        hostFacts ? formatBrowserHostFacts(hostFacts) : '',
+        result.browserAssistance
+          ? `Browser takeover requested (${result.browserAssistance.waitId}): ${result.browserAssistance.reason}. Inform the user to complete this step in the live browser tab and pause instead of retrying.`
+          : '',
         research ? `Research checkpoint ${research.id}: ${JSON.stringify(research.checkpoint)}. Resume unfinished work with resumeId and the same goal.` : '',
         `Budget (${result.budget.tier}): ${JSON.stringify({ stopReason: result.stopReason, usage: result.budget.usage, limits: result.budget.limits, handoffRequested: result.handoff.requested })}`,
         stale ? 'Workspace changed or could not be fingerprinted; review findings require revalidation.' : '',
@@ -199,6 +213,8 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         grantedTools: tools, rejectedTools: access.rejected,
         iterations: attemptBudgets.reduce((total, budget) => total + (budget.usage.toolCalls ?? 0), 0), revision: currentRevision, reviewedRevision: revision,
         stopReason: result.stopReason, budget: result.budget, handoff: result.handoff,
+        ...(hostFacts ? { hostFacts } : {}),
+        ...(result.browserAssistance ? { browserAssistance: result.browserAssistance } : {}),
         ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
         ...(result.verification ? { childVerification: result.verification } : {}),
         ...(environmentId ? { environmentId, workspace, patchTruncated: (patch?.length ?? 0) > 30_000 } : {}),

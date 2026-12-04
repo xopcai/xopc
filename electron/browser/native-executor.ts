@@ -205,6 +205,13 @@ export class EmbeddedBrowserNativeExecutor {
     };
   }
 
+  private async dispatchHover(wc: Electron.WebContents, x: number, y: number): Promise<void> {
+    const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
+    const px = Math.max(0, Math.round(x * zoom));
+    const py = Math.max(0, Math.round(y * zoom));
+    wc.sendInputEvent({ type: 'mouseMove', x: px, y: py });
+  }
+
   private async dispatchClick(wc: Electron.WebContents, x: number, y: number): Promise<void> {
     const zoom = typeof wc.getZoomFactor === 'function' ? wc.getZoomFactor() : 1;
     const px = Math.max(0, Math.round(x * zoom));
@@ -507,6 +514,8 @@ export class EmbeddedBrowserNativeExecutor {
       } else if (input.action === 'click') {
         writeDispatched = true;
         await this.dispatchClick(ctx.contents, inspected!.center!.x, inspected!.center!.y);
+      } else if (input.action === 'hover') {
+        await this.dispatchHover(ctx.contents, inspected!.center!.x, inspected!.center!.y);
       } else if (input.action === 'check') {
         if (Boolean(inspected?.checked) !== input.checked) {
           writeDispatched = true;
