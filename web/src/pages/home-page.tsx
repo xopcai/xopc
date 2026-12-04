@@ -26,6 +26,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TodayAgendaCard } from '@/features/calendar/today-agenda-card';
+import { DeepUnderstandingInviteCard } from '@/features/disclosure/deep-understanding-invite-card';
+import { HomeStarterCapsules } from '@/features/disclosure/home-starter-capsules';
 import { MAX_CHAT_ATTACHMENTS } from '@/features/chat/attachments/attachment-utils';
 import { collectClipboardFiles } from '@/features/chat/composer/composer-clipboard';
 import { appendTranscriptToDraft } from '@/features/chat/composer/append-transcript-to-draft';
@@ -70,6 +72,7 @@ import { formatMediumDateTime } from '@/lib/date-formatters';
 import { WORK_PATH } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
+import { useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 function interpolate(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''));
@@ -438,10 +441,19 @@ export function HomePage() {
     const timer = window.setTimeout(() => setAdvisorReceipt(undefined), 8_000);
     return () => window.clearTimeout(timer);
   }, [advisorReceipt]);
+  const disclosure = useWorkspaceDisclosureStore((s) => s.disclosure);
   const mode = !home ? undefined : needsUserCount > 0 ? 'attention' : unreadDeliveries.length > 0 ? 'delivery'
     : resumable.length > 0 || moving.length > 0 || home.runningConversations?.length || advisorVisible || proactiveHasItems ? 'resume' : 'idle';
   const isIdle = mode === 'idle';
-  const showInlineComposer = isIdle && !conversationOpen;
+  const isLightResume = mode === 'resume'
+    && disclosure.preset === 'focused'
+    && needsUserCount === 0
+    && unreadDeliveries.length === 0
+    && moving.length === 0
+    && scheduled.length === 0
+    && !proactiveHasItems
+    && !advisorVisible;
+  const showInlineComposer = (isIdle || isLightResume) && !conversationOpen;
   const composerVisible = showInlineComposer || conversationOpen;
   const previousMode = useRef(mode);
   const focusAfterWork = useRef(false);
@@ -968,12 +980,12 @@ export function HomePage() {
     },
   ];
   const visibleCards = cards.filter((card) => card.content);
-  const canEditLayout = visibleCards.length > 0;
+  const canEditLayout = disclosure.preset === 'full' ? visibleCards.length > 0 : visibleCards.length >= 2;
   const layoutLabel = language === 'zh' ? '布局' : 'Layout';
   const doneLabel = language === 'zh' ? '完成布局' : 'Done';
   const headerEnd = useMemo(() => (
     <div className="flex items-center gap-1">
-      {home && !isIdle ? (
+      {home && !isIdle && !isLightResume ? (
         <HomeAdvisorStatusControl
           advisor={home.advisor}
           busy={advisorBusy}
@@ -995,14 +1007,14 @@ export function HomePage() {
           {editingLayout ? <span className="hidden whitespace-nowrap sm:inline">{doneLabel}</span> : null}
         </Button>
       ) : null}
-      {!isIdle ? (
+      {!showInlineComposer ? (
         <Button type="button" variant="primary" className="ml-1 h-9 gap-1.5 whitespace-nowrap rounded-lg px-2.5 sm:shadow-none" onClick={() => setConversationOpen(true)}>
           <Plus className="size-4 shrink-0" aria-hidden />
           {copy.newWork}
         </Button>
       ) : null}
     </div>
-  ), [advisorBusy, advisorStatusCopy, canEditLayout, copy.newWork, doneLabel, editingLayout, home, isIdle, layoutLabel, refreshAdvisor]);
+  ), [advisorBusy, advisorStatusCopy, canEditLayout, copy.newWork, doneLabel, editingLayout, home, isIdle, isLightResume, layoutLabel, refreshAdvisor, showInlineComposer]);
 
   useLayoutEffect(() => {
     setPageHeader({
@@ -1109,9 +1121,17 @@ export function HomePage() {
         <div ref={stageRef} tabIndex={-1} className="flex min-h-0 w-full flex-1 flex-col gap-4 outline-none">
           {needsUserCount === 0 && !isIdle ? <p className="text-xs font-medium text-fg-muted" aria-live="polite">{work.noAttention}</p> : null}
           {showInlineComposer ? (
-            <section className="mx-auto flex w-full max-w-[640px] flex-1 flex-col justify-center pb-12 pt-10 text-center sm:pb-20 sm:pt-16">
-              <h2 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{work.startTitle}</h2>
-              <p className="mt-2 text-sm leading-6 text-fg-muted">{work.startHint}</p>
+            <section
+              className={isIdle
+                ? 'mx-auto flex w-full max-w-[640px] flex-1 flex-col justify-center pb-12 pt-10 text-center sm:pb-20 sm:pt-16'
+                : 'mx-auto flex w-full max-w-[680px] flex-col pb-2 pt-2 text-left'}
+            >
+              {isIdle ? (
+                <>
+                  <h2 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">{work.startTitle}</h2>
+                  <p className="mt-2 text-sm leading-6 text-fg-muted">{work.startHint}</p>
+                </>
+              ) : null}
               <HomeQuickComposer
                 variant="inline"
                 inputId="home-conversation-intent"
@@ -1133,14 +1153,27 @@ export function HomePage() {
                 onDrop={(event) => void handleAttachmentDrop(event)}
                 onSubmit={startConversation}
               />
-              <div className="mt-3 flex flex-wrap justify-center gap-2">
-                <Button variant="ghost" onClick={() => window.dispatchEvent(new Event('open-command-palette'))}><Search className="size-4" aria-hidden />{work.findWork}</Button>
-                {deliveries.length > 0 ? (
-                  <Button variant="ghost" onClick={() => openDelivery('history')}>{work.deliveryHistory}</Button>
-                ) : null}
-              </div>
+              {isIdle ? (
+                <>
+                  <HomeStarterCapsules
+                    language={language}
+                    onSelect={(prompt) => {
+                      setIntent(prompt);
+                      intentInputRef.current?.focus();
+                    }}
+                  />
+                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                    <Button variant="ghost" onClick={() => window.dispatchEvent(new Event('open-command-palette'))}><Search className="size-4" aria-hidden />{work.findWork}</Button>
+                    {deliveries.length > 0 ? (
+                      <Button variant="ghost" onClick={() => openDelivery('history')}>{work.deliveryHistory}</Button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
             </section>
           ) : null}
+
+          {needsUserCount === 0 ? <DeepUnderstandingInviteCard /> : null}
 
           {proactiveCompactStrip}
 

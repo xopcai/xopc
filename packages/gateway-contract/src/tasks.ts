@@ -9,8 +9,8 @@ import {
   TaskWaitSchema,
 } from './task-lifecycle.js';
 import { TaskRunSchema } from './task-runs.js';
-import { PersonalDeliverableSchema } from './turn-outcome.js';
-import { PersonalOneShotFollowUpDtoSchema } from './personal-proactivity.js';
+import { DeliverableSchema } from './turn-outcome.js';
+import { OneShotFollowUpDtoSchema } from './proactivity.js';
 
 export {
   TaskAttentionItemSchema,
@@ -540,7 +540,7 @@ export const TaskDetailResponseSchema = z.object({
   waits: z.array(TaskWaitSchema),
   runs: z.array(TaskRunSchema),
   receipts: z.array(TaskRunReceiptSchema),
-  deliverables: z.array(PersonalDeliverableSchema).optional(),
+  deliverables: z.array(DeliverableSchema).optional(),
   criterionReviews: z.array(TaskCriterionReviewSchema),
   acceptanceChecks: z.array(z.object({ id: z.string(), criterion: z.string() })).default([]),
   results: z.array(TaskResultVersionSchema).default([]),
@@ -553,7 +553,7 @@ export const TaskDetailResponseSchema = z.object({
   dependents: z.array(TaskDependencySummarySchema),
   parentTask: TaskDependencySummarySchema.optional(),
   children: z.array(TaskDependencySummarySchema).optional(),
-  oneShotFollowUps: z.array(PersonalOneShotFollowUpDtoSchema).optional(),
+  oneShotFollowUps: z.array(OneShotFollowUpDtoSchema).optional(),
   allowedCommands: z.array(z.string()),
 });
 

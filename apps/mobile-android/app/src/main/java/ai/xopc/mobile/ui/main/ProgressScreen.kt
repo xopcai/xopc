@@ -1067,7 +1067,7 @@ private fun ProgressTaskList(state: ProgressUiState, filter: String, onFilterCha
       listOf(
         SegmentOption("all", stringResource(R.string.progress_filter_all), "progress-filter-all"),
         SegmentOption("open", stringResource(R.string.progress_filter_open), "progress-filter-open"),
-        SegmentOption("attention", stringResource(R.string.personal_overview_attention), "progress-filter-attention"),
+        SegmentOption("attention", stringResource(R.string.assistant_overview_attention), "progress-filter-attention"),
         SegmentOption("closed", stringResource(R.string.progress_filter_closed), "progress-filter-closed"),
       ), filter, onFilterChange, modifier = Modifier.testTag("progress-task-filter-strip"), swipeToSelect = true,
     )

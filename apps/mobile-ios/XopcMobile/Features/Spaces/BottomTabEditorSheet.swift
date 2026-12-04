@@ -32,7 +32,7 @@ struct BottomTabEditorSheet: View {
     let configuration: GatewayConfiguration
     let spaces: [SpaceSummary]
     let layout: SpacesLayout
-    let personalAgent: PersonalAgentRecord?
+    let assistant: AssistantRecord?
     let initialSelectedTab: MobileTab?
     let pendingExtensionID: String?
     let onApplyLayout: (SpacesLayout) async throws -> Void

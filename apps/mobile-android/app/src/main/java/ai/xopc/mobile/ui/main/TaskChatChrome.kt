@@ -195,7 +195,7 @@ internal fun TaskChatChrome(taskId: String, title: String, state: ProgressUiStat
               Icon(painterResource(R.drawable.action_more_horizontal), contentDescription = null, modifier = Modifier.size(22.dp))
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-              DropdownMenuItem(text = { Text(stringResource(R.string.chat_personal_search)) }, onClick = { menuOpen = false; onSearch() })
+              DropdownMenuItem(text = { Text(stringResource(R.string.chat_assistant_search)) }, onClick = { menuOpen = false; onSearch() })
               DropdownMenuItem(text = { Text(stringResource(R.string.assistant_options)) }, onClick = { menuOpen = false; onOptions() })
             }
           }

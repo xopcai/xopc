@@ -1,4 +1,4 @@
-import { attachDevicePersonalTools, cancelAllDevicePersonalTools, cancelForegroundDevicePersonalTools, hasActivePersonalPicker } from '../service/devicePersonalTools';
+import { attachDeviceDataTools, cancelAllDeviceDataTools, cancelForegroundDeviceDataTools, hasActiveDeviceDataPicker } from '../service/deviceDataTools';
 import { attachDeviceLocation, cancelAllDeviceLocations, hasActiveDeviceLocationPermissionRequest } from '../service/deviceLocation';
 import { Configuration, UIAbility, Want } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
@@ -51,7 +51,7 @@ export default class EntryAbility extends UIAbility {
     layoutState.keyboardHeightPx = Math.max(0, height);
   };
   onWindowStageDestroy(): void {
-    cancelAllDeviceLocations(); cancelAllDevicePersonalTools();
+    cancelAllDeviceLocations(); cancelAllDeviceDataTools();
     appSettings.onColorModeChanged = undefined;
     try { this.mainWindow?.off('avoidAreaChange', this.onAvoidArea); }
     catch (_error) { hilog.warn(0x0000, 'XopcApp', 'Window listener cleanup failed'); }
@@ -103,21 +103,21 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     generatedMusicPlayback.checkpoint();
     const locationPermission: boolean = hasActiveDeviceLocationPermissionRequest();
-    const personalInteraction: boolean = hasActivePersonalPicker();
+    const deviceDataInteraction: boolean = hasActiveDeviceDataPicker();
     if (!locationPermission) cancelAllDeviceLocations();
-    if (!personalInteraction) cancelForegroundDevicePersonalTools();
+    if (!deviceDataInteraction) cancelForegroundDeviceDataTools();
     layoutState.foreground = false;
     gatewaySession.setForeground(false);
     voiceCall.onBackground();
     realtimeClient.onAppForegroundChanged(false);
     this.cancelSuspendDelay();
-    if (!personalInteraction && !locationPermission && gatewaySession.currentProfile()) {
+    if (!deviceDataInteraction && !locationPermission && gatewaySession.currentProfile()) {
       try {
         const info: backgroundTaskManager.DelaySuspendInfo = backgroundTaskManager.requestSuspendDelay(
           'xopc_realtime_keepalive',
           (): void => {
             this.cancelSuspendDelay();
-            if (!layoutState.foreground && !hasActivePersonalPicker() && !hasActiveDeviceLocationPermissionRequest()) {
+            if (!layoutState.foreground && !hasActiveDeviceDataPicker() && !hasActiveDeviceLocationPermissionRequest()) {
               realtimeClient.suspendForBackground();
             }
           }
@@ -128,7 +128,7 @@ export default class EntryAbility extends UIAbility {
         hilog.warn(0x0000, 'XopcApp', 'Suspend delay unavailable, falling back to grace timer');
         this.suspendFallbackTimer = setTimeout((): void => {
           this.suspendFallbackTimer = -1;
-          if (!layoutState.foreground && !hasActivePersonalPicker() && !hasActiveDeviceLocationPermissionRequest()) {
+          if (!layoutState.foreground && !hasActiveDeviceDataPicker() && !hasActiveDeviceLocationPermissionRequest()) {
             realtimeClient.suspendForBackground();
           }
         }, 20000);
@@ -172,7 +172,7 @@ export default class EntryAbility extends UIAbility {
         try {
           this.mainWindow = stage.getMainWindowSync();
           attachDeviceLocation(this.context, this.mainWindow.getUIContext());
-          attachDevicePersonalTools(this.context, this.mainWindow.getUIContext());
+          attachDeviceDataTools(this.context, this.mainWindow.getUIContext());
           this.mainWindow.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
           this.mainWindow.on('avoidAreaChange', this.onAvoidArea);
           this.mainWindow.on('keyboardHeightChange', this.onKeyboardHeightChange);

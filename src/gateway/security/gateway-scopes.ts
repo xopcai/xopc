@@ -67,11 +67,11 @@ export function requiredGatewayScope(method: string, path: string): GatewayScope
   if (/^\/api\/self-config\/changes\/[^/]+\/rollback$/.test(path)) return 'gateway.admin';
   if (/^\/api\/setup\/(?:models|web_search|voice|channels|computer)$/.test(path)) return 'gateway.admin';
   if (path === '/api/user-context/environment' || path.startsWith('/api/user-context/environment/')) return 'device.self';
-  if (path === '/api/personal-agent/activity') return 'tasks.read';
-  if (path === '/api/personal-agent/schedules' || path.startsWith('/api/personal-agent/schedules/')) {
+  if (path === '/api/assistant/activity') return 'tasks.read';
+  if (path === '/api/assistant/schedules' || path.startsWith('/api/assistant/schedules/')) {
     return methodScope(method, 'automations.read', 'automations.write');
   }
-  if (path === '/api/personal-agent' || path.startsWith('/api/personal-agent/')) {
+  if (path === '/api/assistant' || path.startsWith('/api/assistant/')) {
     return methodScope(method, 'sessions.read', 'sessions.write');
   }
   if (/^\/api\/browser\/preview\/[^/]+\/snapshot$/.test(path)) return methodScope(method, 'sessions.read', 'device.self');

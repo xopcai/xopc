@@ -8,11 +8,11 @@ struct MobileTabNavigationTests {
         AppState()
     }
 
-    private func makePersonalRecord(conversationID: String = "ada-conv-1", displayName: String = "Ada") throws -> PersonalAgentRecord {
+    private func makeAssistantRecord(conversationID: String = "ada-conv-1", displayName: String = "Ada") throws -> AssistantRecord {
         let json = """
-        {"agentId":"personal-1","conversationId":"\(conversationID)","state":"ready","displayName":"\(displayName)","appearance":"loopi","errorMessage":null}
+        {"agentId":"assistant-1","conversationId":"\(conversationID)","state":"ready","displayName":"\(displayName)","appearance":"loopi","errorMessage":null}
         """
-        return try JSONDecoder().decode(PersonalAgentRecord.self, from: Data(json.utf8))
+        return try JSONDecoder().decode(AssistantRecord.self, from: Data(json.utf8))
     }
 
     @Test func coldStartDefaultsToAdaRootWithFiveCoreTabsOrdered() {
@@ -77,9 +77,9 @@ struct MobileTabNavigationTests {
 
     @Test func ordinarySessionChatLivesOnConversationsStackAndReplacesTop() throws {
         let state = makeAppState()
-        let ada = try makePersonalRecord(conversationID: "ada-conv-1")
-        state.syncPersonalAgent(ada)
-        #expect(state.personalConversation?.id == "ada-conv-1")
+        let ada = try makeAssistantRecord(conversationID: "ada-conv-1")
+        state.syncAssistant(ada)
+        #expect(state.assistantConversation?.id == "ada-conv-1")
 
         // Start in workbench with a deep route; opening an ordinary chat switches to Conversations tab without disturbing Ada or workbench.
         state.switchTab(.workbench)
@@ -92,7 +92,7 @@ struct MobileTabNavigationTests {
         #expect(state.path(for: .ada).isEmpty)
         #expect(state.path(for: .conversations).count == 1)
         #expect(state.activeSessionConversation?.id == "chat-a")
-        #expect(state.personalConversation?.id == "ada-conv-1")
+        #expect(state.assistantConversation?.id == "ada-conv-1")
         #expect(!state.isShowingAdaRoot)
 
         // Switching to ordinary chat B replaces top in-place instead of growing the stack.
@@ -103,7 +103,7 @@ struct MobileTabNavigationTests {
         #expect(state.path(for: .conversations).count == 1)
         #expect(state.activeSessionRoute == initialSlot)
         #expect(state.activeSessionConversation?.id == "chat-b")
-        #expect(state.personalConversation?.id == "ada-conv-1")
+        #expect(state.assistantConversation?.id == "ada-conv-1")
 
         // In-chat top-right switcher also replaces top .sessionChat on conversations stack.
         let chatC = ConversationSelection.existing(id: "chat-c", title: "Chat C", agentId: "main")
@@ -117,11 +117,11 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionConversation == nil)
-        #expect(state.personalConversation?.id == "ada-conv-1")
+        #expect(state.assistantConversation?.id == "ada-conv-1")
         #expect(state.sessionConversations.isEmpty)
 
         // Selecting Ada via openOrdinaryConversation routes directly to Ada root.
-        let adaSelection = ConversationSelection.existing(id: "ada-conv-1", title: "Ada", agentId: "personal-1")
+        let adaSelection = ConversationSelection.existing(id: "ada-conv-1", title: "Ada", agentId: "assistant-1")
         state.openOrdinaryConversation(adaSelection)
         #expect(state.selectedTab == .ada)
         #expect(state.path(for: .ada).isEmpty)
@@ -155,7 +155,7 @@ struct MobileTabNavigationTests {
 
     @Test func openFromSearchPreservesSearchPredecessorAndRoutesAdaToRoot() throws {
         let state = makeAppState()
-        try state.syncPersonalAgent(makePersonalRecord(conversationID: "ada-conv-1"))
+        try state.syncAssistant(makeAssistantRecord(conversationID: "ada-conv-1"))
         state.switchTab(.notes)
         state.openSidebarDestination(.conversationSearch)
         #expect(state.path(for: .notes) == [.conversationSearch])
@@ -180,7 +180,7 @@ struct MobileTabNavigationTests {
         #expect(state.path(for: .notes) == [.conversationSearch])
 
         // Clicking Ada from search switches to Ada root with empty Ada stack.
-        let adaSelection = ConversationSelection.existing(id: "ada-conv-1", title: "Ada", agentId: "personal-1")
+        let adaSelection = ConversationSelection.existing(id: "ada-conv-1", title: "Ada", agentId: "assistant-1")
         state.openFromSearch(adaSelection)
         #expect(state.selectedTab == .ada)
         #expect(state.path(for: .ada).isEmpty)
@@ -208,9 +208,9 @@ struct MobileTabNavigationTests {
         state.openSidebarDestination(.automations)
         state.openSidebarDestination(.shareCenter)
         state.openSidebarDestination(.aboutYou)
-        state.openSidebarDestination(.personalGoals)
+        state.openSidebarDestination(.userGoals)
         #expect(state.selectedTab == .library)
-        #expect(state.path(for: .library) == [.automations, .shareCenter, .aboutYou, .personalGoals])
+        #expect(state.path(for: .library) == [.automations, .shareCenter, .aboutYou, .userGoals])
 
         // Core tab destinations switch to that core tab at root.
         state.openSidebarDestination(.conversations)
@@ -220,7 +220,7 @@ struct MobileTabNavigationTests {
 
     @Test func deletingOrUnavailableOrdinaryChatPopsBackToConversationsRootWithoutAffectingAda() throws {
         let state = makeAppState()
-        try state.syncPersonalAgent(makePersonalRecord(conversationID: "ada-conv-1"))
+        try state.syncAssistant(makeAssistantRecord(conversationID: "ada-conv-1"))
         state.openConversation(id: "chat-delete-me", title: "Temp", agentId: "main")
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations).count == 1)
@@ -229,11 +229,11 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations).isEmpty)
         #expect(state.activeSessionConversation == nil)
-        #expect(state.personalConversation?.id == "ada-conv-1")
+        #expect(state.assistantConversation?.id == "ada-conv-1")
 
-        // Ada's personal conversation is never dropped by conversationUnavailable.
+        // Ada's assistant conversation is never dropped by conversationUnavailable.
         state.conversationUnavailable("ada-conv-1")
-        #expect(state.personalConversation?.id == "ada-conv-1")
+        #expect(state.assistantConversation?.id == "ada-conv-1")
     }
 
     @Test func conversationsChildTaskPushPopAndWorkbenchLoopPrevention() {
@@ -266,38 +266,38 @@ struct MobileTabNavigationTests {
 
     @Test func pushNotificationsSynthesizeExpectedTabStacks() throws {
         let state = makeAppState()
-        let ada = try makePersonalRecord(conversationID: "ada-conv-1")
-        state.syncPersonalAgent(ada)
+        let ada = try makeAssistantRecord(conversationID: "ada-conv-1")
+        state.syncAssistant(ada)
 
-        state.openPushTarget(MobilePushTarget(kind: "task", taskId: "task-7"), personalConversationID: ada.conversationId)
+        state.openPushTarget(MobilePushTarget(kind: "task", taskId: "task-7"), assistantConversationID: ada.conversationId)
         #expect(state.selectedTab == .workbench)
         #expect(state.path(for: .workbench) == [.taskDetail("task-7")])
 
         state.openPushTarget(
             MobilePushTarget(kind: "task", taskId: "task-8", conversationId: "task-conversation-8"),
-            personalConversationID: ada.conversationId
+            assistantConversationID: ada.conversationId
         )
         #expect(state.path(for: .workbench) == [.taskDetail("task-8"), .taskChat("task-8")])
         state.pop()
         #expect(state.activeStack == [.taskDetail("task-8")])
 
-        state.openPushTarget(MobilePushTarget(kind: "task_chat", taskId: "task-9"), personalConversationID: ada.conversationId)
+        state.openPushTarget(MobilePushTarget(kind: "task_chat", taskId: "task-9"), assistantConversationID: ada.conversationId)
         #expect(state.activeStack == [.taskDetail("task-9"), .taskChat("task-9")])
 
         // Automation run synthesizes [automations, libraryAutomationRun] on workbench.
-        state.openPushTarget(MobilePushTarget(kind: "automation_run", runId: "run-9"), personalConversationID: ada.conversationId)
+        state.openPushTarget(MobilePushTarget(kind: "automation_run", runId: "run-9"), assistantConversationID: ada.conversationId)
         #expect(state.selectedTab == .workbench)
         #expect(state.path(for: .workbench) == [.automations, .libraryAutomationRun("run-9")])
 
         // Ordinary chat push synthesizes [sessionChat] on conversations tab.
-        state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "chat-push-1"), personalConversationID: ada.conversationId)
+        state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "chat-push-1"), assistantConversationID: ada.conversationId)
         #expect(state.selectedTab == .conversations)
         #expect(state.path(for: .conversations).count == 1)
         #expect(state.path(for: .ada).isEmpty)
         #expect(state.activeSessionConversation?.id == "chat-push-1")
 
-        // Personal agent push lands directly on Ada root with empty stack.
-        state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "ada-conv-1"), personalConversationID: ada.conversationId)
+        // Assistant push lands directly on Ada root with empty stack.
+        state.openPushTarget(MobilePushTarget(kind: "chat", conversationId: "ada-conv-1"), assistantConversationID: ada.conversationId)
         #expect(state.selectedTab == .ada)
         #expect(state.path(for: .ada).isEmpty)
         #expect(state.isShowingAdaRoot)
@@ -305,7 +305,7 @@ struct MobileTabNavigationTests {
 
     @Test func clearAllStacksForGatewaySwitchResetsAllFiveTabsAndSessionState() throws {
         let state = makeAppState()
-        try state.syncPersonalAgent(makePersonalRecord(conversationID: "ada-conv-1"))
+        try state.syncAssistant(makeAssistantRecord(conversationID: "ada-conv-1"))
         state.openConversation(id: "chat-1", title: "One", agentId: "main")
         state.switchTab(.workbench)
         state.push(.projectDetail("proj-1"), in: .workbench)
@@ -318,7 +318,7 @@ struct MobileTabNavigationTests {
         #expect(state.selectedTab == .ada)
         #expect(state.tabPaths.isEmpty)
         #expect(state.sessionConversations.isEmpty)
-        #expect(state.personalConversation == nil)
+        #expect(state.assistantConversation == nil)
         #expect(state.isShowingAdaRoot)
     }
 }
@@ -354,7 +354,7 @@ extension MobileTabNavigationTests {
         #expect(tabBar.contains("bubble.left.and.bubble.right"))
         #expect(sidebar.contains("CapabilityCategory.allCases"))
         #expect(sidebar.contains(".shareCenter"))
-        #expect(sidebar.contains(".personalGoals"))
+        #expect(sidebar.contains(".userGoals"))
         #expect(sidebar.contains(".aboutYou"))
         #expect(!sidebar.contains("chat-sidebar-session-"))
     }

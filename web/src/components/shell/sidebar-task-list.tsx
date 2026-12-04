@@ -28,6 +28,10 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
+import {
+  isWorkSectionVisible,
+  useWorkspaceDisclosureStore,
+} from '@/stores/workspace-disclosure-store';
 
 import {
   SidebarInboxSection,
@@ -78,6 +82,8 @@ function SidebarTaskListContent({
   scrollHeader?: ReactNode;
 }) {
   const language = useLocaleStore((s) => s.language);
+  const disclosure = useWorkspaceDisclosureStore((s) => s.disclosure);
+  const showProjectsView = isWorkSectionVisible(disclosure, 'work-projects');
   const m = messages(language);
   const sb = m.sidebar;
   const sess = m.sessions;
@@ -594,17 +600,19 @@ function SidebarTaskListContent({
             onScroll={onScroll}
           >
             {scrollHeader}
-            <div className="px-4 pb-2">
-              <SlidingSegmented<SessionView>
-                aria-label={sb.sessionViewLabel}
-                value={view}
-                onChange={changeView}
-                onReorder={reorderViews}
-                flush
-                buttonClassName="h-8 min-w-0 px-1 text-[0.8125rem]"
-                options={viewOrder.map((value) => ({ value, ...viewOptions[value] }))}
-              />
-            </div>
+            {showProjectsView || projectGroups.length > 0 || view === 'projects' ? (
+              <div className="px-4 pb-2">
+                <SlidingSegmented<SessionView>
+                  aria-label={sb.sessionViewLabel}
+                  value={view}
+                  onChange={changeView}
+                  onReorder={reorderViews}
+                  flush
+                  buttonClassName="h-8 min-w-0 px-1 text-[0.8125rem]"
+                  options={viewOrder.map((value) => ({ value, ...viewOptions[value] }))}
+                />
+              </div>
+            ) : null}
             <div className="px-2">
               <SidebarPinnedSection
                 sessions={pinnedSessions}

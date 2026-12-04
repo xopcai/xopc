@@ -19,7 +19,7 @@ import { ChatPageHeaderRegistration } from '@/features/chat/chat-page-header-reg
 import {
   buildChatWelcomeOverlay,
   ChatHistoryLoadingSkeleton,
-  ChatPersonalCalibrationCard,
+  ChatAssistantCalibrationCard,
   ChatViewportTopBanners,
 } from '@/features/chat/chat-viewport-sections';
 import { MAX_COMPOSER_CONTEXT_REFS } from '@/features/chat/composer/composer.types';
@@ -45,7 +45,7 @@ import {
   extractActiveTurnConversationPlan,
 } from '@/features/chat/messages/conversation-plan';
 import { MessageList, type ChatTimelineEntry } from '@/features/chat/messages/message-list';
-import { usePersonalSendTransition } from '@/features/chat/messages/use-personal-send-transition';
+import { useAssistantSendTransition } from '@/features/chat/messages/use-assistant-send-transition';
 import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scope';
 import { useChatScrollViewport } from '@/features/chat/scroll/use-chat-scroll-viewport';
 import { useChatRunPresenceStore } from '@/features/chat/session/chat-run-presence-store';
@@ -73,7 +73,7 @@ import {
   buildWelcomeSpotlight,
   type WelcomeSuggestionSelection,
 } from '@/features/chat/welcome/welcome-suggestions';
-import { usePersonalUnread } from '@/features/personal-agent/use-personal-unread';
+import { useAssistantUnread } from '@/features/assistant/use-assistant-unread';
 import { useTaskDetail } from '@/features/tasks/use-task-detail';
 import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
@@ -263,7 +263,7 @@ export function ChatPage({
 
   const isCreatingSession = session.conversationPhase === 'creating-session';
   const isLoadingHistory = session.conversationPhase === 'loading-history';
-  usePersonalUnread(personal && !isLoadingHistory ? chatConversationId : null, personal);
+  useAssistantUnread(personal && !isLoadingHistory ? chatConversationId : null, personal);
   useSessionUnreadAck(!personal && !isLoadingHistory && !isCreatingSession ? chatConversationId : null, !personal);
   const isSessionTransitioning = isCreatingSession || isLoadingHistory;
 
@@ -327,7 +327,7 @@ export function ChatPage({
     return () => cancelAnimationFrame(frame);
   }, [automationWorkspace, automationTimelineEntries, atBottom, scrollToBottom]);
 
-  const onPersonalSendDispatched = usePersonalSendTransition({
+  const onPersonalSendDispatched = useAssistantSendTransition({
     enabled: personal,
     conversationId: session.conversationId,
     messages: msgSlice.items,
@@ -919,7 +919,7 @@ export function ChatPage({
                             className="mx-auto w-full max-w-[var(--max-width-chat-frame)] px-1 py-3"
                           />
                         ) : showPersonalCalibration ? (
-                          <ChatPersonalCalibrationCard
+                          <ChatAssistantCalibrationCard
                             language={language}
                             onDismiss={dismissPersonalCalibration}
                           />

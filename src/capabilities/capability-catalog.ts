@@ -9,7 +9,7 @@ import { listConnectorInstances } from '../connectors/instances.js';
 import { projectComposioConnectionStatus } from '../connectors/runtime-status.js';
 import { listAgentPluginInventory } from '../extensions/agent-plugins/inventory.js';
 import { fetchRegistry } from '../extensions/marketplace.js';
-import { personalAgentId } from '../personal-agent/repository.js';
+import { assistantAgentId } from '../assistant/repository.js';
 import { listConnectorConnections } from '../storage/sqlite/connector-repository.js';
 import type { Config } from '../config/schema.js';
 import { buildExtensionMetadataSnapshot, resolveExtensionLoaderOptionsFromConfig, type ExtensionMetadataSnapshot } from '../extensions/extension-metadata-snapshot.js';
@@ -169,7 +169,7 @@ export async function listCapabilities(source: CapabilityCatalogSource, category
       return connections(source.config, locale);
     case 'agents': {
       const defaultId = resolveDefaultAgentId();
-      const personalId = personalAgentId('local-owner');
+      const personalId = assistantAgentId('local-owner');
       const items = listAgentEntries().filter(agent => agent.id !== personalId)
         .sort((first, second) => first.id.localeCompare(second.id))
         .map((agent): MobileCapabilityRow => {

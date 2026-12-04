@@ -17,7 +17,7 @@ const compiled = ts.transpileModule(`class Home { ${placeDestination} ${methods}
 }).outputText;
 const Home = new Function('isActiveMobileDestination', `${compiled}; return Home;`)(isActiveMobileDestination);
 
-const personal = { conversationId: 'personal', displayName: 'Ada', state: 'ready' };
+const assistantRecord = { conversationId: 'assistant', displayName: 'Ada', state: 'ready' };
 
 function setup() {
   const adaStack = {
@@ -58,12 +58,12 @@ function setup() {
     selectedTab: 'ada',
     disposed: false,
     layout: { reduceMotion: false },
-    personalAgent: {
-      record: null as typeof personal | null,
+    assistant: {
+      record: null as typeof assistantRecord | null,
       refresh: vi.fn(async () => {}),
       openOrCreate: vi.fn(async () => {
-        home.personalAgent.record = personal;
-        return personal;
+        home.assistant.record = assistantRecord;
+        return assistantRecord;
       }),
       error: '',
     },
@@ -83,11 +83,11 @@ function setup() {
 }
 
 describe('HarmonyOS home chat selection & state isolation', () => {
-  it('anchors AdaRoot permanently to personalAgent.conversationId on cold start', async () => {
+  it('anchors AdaRoot permanently to assistant.conversationId on cold start', async () => {
     const home = setup();
     await home.restoreInitialChat();
-    expect(home.personalAgent.refresh).toHaveBeenCalledBefore(home.personalAgent.openOrCreate);
-    expect(home.adaConversationId).toBe('personal');
+    expect(home.assistant.refresh).toHaveBeenCalledBefore(home.assistant.openOrCreate);
+    expect(home.adaConversationId).toBe('assistant');
     expect(home.adaChatReady).toBe(true);
     expect(home.selectedTab).toBe('ada');
   });
@@ -98,23 +98,23 @@ describe('HarmonyOS home chat selection & state isolation', () => {
 
     home.openSessionChat('ordinary-a');
     expect(home.selectedTab).toBe('conversations');
-    expect(home.adaConversationId).toBe('personal');
+    expect(home.adaConversationId).toBe('assistant');
     expect(home.sessionChatId).toBe('ordinary-a');
     expect(home.conversationsStack.pushPath).toHaveBeenCalledOnce();
     expect(home.adaStack.pushPath).not.toHaveBeenCalled();
 
     home.openSessionChat('ordinary-b');
     expect(home.selectedTab).toBe('conversations');
-    expect(home.adaConversationId).toBe('personal');
+    expect(home.adaConversationId).toBe('assistant');
     expect(home.sessionChatId).toBe('ordinary-b');
     expect(home.conversationsStack.replacePath).toHaveBeenCalledOnce();
   });
 
-  it('switches to AdaRoot instead of pushing session-chat when opening personal conversation', async () => {
+  it('switches to AdaRoot instead of pushing session-chat when opening assistant conversation', async () => {
     const home = setup();
     await home.restoreInitialChat();
     home.openSessionChat('ordinary-a');
-    home.openSessionChat('personal');
+    home.openSessionChat('assistant');
     expect(home.switchToAdaRoot).toHaveBeenCalledOnce();
     expect(home.selectedTab).toBe('ada');
   });
@@ -157,6 +157,6 @@ describe('HarmonyOS home chat selection & state isolation', () => {
     home.onSessionChatUnavailable('persisted-1');
     expect(home.conversationsStack.pop).toHaveBeenCalledOnce();
     expect(home.sessionChatId).toBe('');
-    expect(home.adaConversationId).toBe('personal');
+    expect(home.adaConversationId).toBe('assistant');
   });
 });

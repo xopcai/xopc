@@ -20,8 +20,8 @@ extension DeviceEndpointHost {
             try await invokeAppProviderTool(request, id: id)
             return
         }
-        if let name = request["toolName"] as? String, Self.personalNames.contains(name) {
-            try await invokePersonal(requestData, id: id); return
+        if let name = request["toolName"] as? String, Self.deviceDataNames.contains(name) {
+            try await invokeDeviceData(requestData, id: id); return
         }
         try await invokeState(request, id: id)
     }
@@ -116,19 +116,19 @@ extension DeviceEndpointHost {
         }
     }
 
-    private static let personalNames = [
+    private static let deviceDataNames = [
         "mobile.file.pick", "mobile.media.pick", "mobile.camera.capture", "mobile.contacts.pick",
         "mobile.calendar.query_events", "mobile.calendar.query_free_busy", "mobile.contacts.find_by_name",
         "mobile.calendar.create_event", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album",
         "mobile.artifact.export", "mobile.artifact.import"
     ]
 
-    private func invokePersonal(_ data: Data, id: String) async throws {
+    private func invokeDeviceData(_ data: Data, id: String) async throws {
         do {
-            let request = try JSONDecoder().decode(PersonalDeviceRequest.self, from: data)
-            let calendar = try validatePersonalRequest(request)
+            let request = try JSONDecoder().decode(DeviceDataRequest.self, from: data)
+            let calendar = try validateDeviceDataRequest(request)
             let remaining = request.deadlineAt - Self.now()
-            guard remaining > 0 else { throw PersonalDeviceFailure(code: "TOOL_TIMEOUT") }
+            guard remaining > 0 else { throw DeviceDataFailure(code: "TOOL_TIMEOUT") }
             try await send("tool.received", ["invocationId": id])
             let timeout = Task {
                 try? await Task.sleep(for: .milliseconds(min(remaining, 120_000)))
@@ -139,15 +139,15 @@ extension DeviceEndpointHost {
             defer { timeout.cancel() }
             let gatewayIdentity = client.configuration.localIdentity ?? client.configuration.baseURL.absoluteString
             let capabilityScope = pairedDeviceID.map { gatewayIdentity + "." + $0 }
-            let selected = try await DevicePersonalTools.shared.acquire(request, capabilityScope: capabilityScope)
+            let selected = try await DeviceDataTools.shared.acquire(request, capabilityScope: capabilityScope)
             try Task.checkCancellation()
             let contentData: Data
             if calendar || request.toolName.hasPrefix("mobile.contacts.") || request.toolName.hasPrefix("mobile.artifact.") || ["mobile.media.list_recent", "mobile.media.add_to_album"].contains(request.toolName) {
                 contentData = selected
             } else {
-                let file = try JSONDecoder().decode(DevicePersonalTools.SelectionWire.self, from: selected)
+                let file = try JSONDecoder().decode(DeviceDataTools.SelectionWire.self, from: selected)
                 guard let grant = request.uploadGrant, grant.path == "/api/endpoint-tools/invocations/\(id)/files", grant.expiresAt > Self.now(), file.data.count <= grant.maxBytes,
-                      let endpointId = claim?.endpointId else { throw PersonalDeviceFailure(code: "PERMISSION_DENIED") }
+                      let endpointId = claim?.endpointId else { throw DeviceDataFailure(code: "PERMISSION_DENIED") }
                 var upload = try URLRequest(url: client.makeURL(path: grant.path, queryItems: [URLQueryItem(name: "name", value: file.name)]))
                 upload.httpMethod = "POST"; upload.httpBody = file.data
                 upload.setValue("Bearer \(client.configuration.token)", forHTTPHeaderField: "Authorization")
@@ -156,7 +156,7 @@ extension DeviceEndpointHost {
                 upload.setValue(grant.token, forHTTPHeaderField: "x-endpoint-upload-token")
                 let (body, response) = try await client.session.data(for: GatewayPairingService.shared.signedRequest(upload))
                 guard (response as? HTTPURLResponse)?.statusCode == 201,
-                      let envelope = try JSONSerialization.jsonObject(with: body) as? [String: Any], let payload = envelope["payload"] as? [String: Any] else { throw PersonalDeviceFailure(code: "PERMISSION_DENIED") }
+                      let envelope = try JSONSerialization.jsonObject(with: body) as? [String: Any], let payload = envelope["payload"] as? [String: Any] else { throw DeviceDataFailure(code: "PERMISSION_DENIED") }
                 contentData = try Self.json(payload)
             }
             try Task.checkCancellation()
@@ -164,39 +164,39 @@ extension DeviceEndpointHost {
             try await send("tool.result", ["invocationId": id, "content": [content]])
         } catch is CancellationError { try await send("tool.cancelled", ["invocationId": id]) }
         catch {
-            let code = (error as? PersonalDeviceFailure)?.code ?? "PERMISSION_DENIED"
-            try await send("tool.error", ["invocationId": id, "code": code, "message": "Personal device request failed: \(code)"])
+            let code = (error as? DeviceDataFailure)?.code ?? "PERMISSION_DENIED"
+            try await send("tool.error", ["invocationId": id, "code": code, "message": "Device data request failed: \(code)"])
         }
     }
 
-    private func validatePersonalRequest(_ request: PersonalDeviceRequest) throws -> Bool {
-        guard let index = Self.personalNames.firstIndex(of: request.toolName),
+    private func validateDeviceDataRequest(_ request: DeviceDataRequest) throws -> Bool {
+        guard let index = Self.deviceDataNames.firstIndex(of: request.toolName),
               request.descriptorRevision == DeviceToolCatalog.revisions[index + 3]
-        else { throw PersonalDeviceFailure(code: "TOOL_REVISION_MISMATCH") }
+        else { throw DeviceDataFailure(code: "TOOL_REVISION_MISMATCH") }
         let calendar = request.toolName.hasPrefix("mobile.calendar.")
         let isArtifactExport = request.toolName == "mobile.artifact.export"
         let isArtifactImport = request.toolName == "mobile.artifact.import"
         let confirmationTools = ["mobile.calendar.create_event", "mobile.media.add_to_album", "mobile.artifact.export", "mobile.artifact.import"]
-        guard request.confirmationRequired == confirmationTools.contains(request.toolName) else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+        guard request.confirmationRequired == confirmationTools.contains(request.toolName) else { throw DeviceDataFailure(code: "INVALID_ARGUMENTS") }
         if isArtifactExport {
             guard let rel = request.arguments.relativePath, !rel.isEmpty, rel.utf8.count <= 4096,
                   let uploadURL = request.arguments.uploadUrl, uploadURL.count >= 8, uploadURL.count <= 2048
-            else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+            else { throw DeviceDataFailure(code: "INVALID_ARGUMENTS") }
         }
         if isArtifactImport {
             guard let uri = request.arguments.artifactUri, uri.count >= 16,
                   let down = request.arguments.downloadUrl, down.count >= 8, down.count <= 2048,
                   let sha = request.arguments.expectedSha256, sha.count == 64,
                   let rel = request.arguments.relativePath, !rel.isEmpty, rel.utf8.count <= 4096
-            else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+            else { throw DeviceDataFailure(code: "INVALID_ARGUMENTS") }
         }
         if calendar {
             guard let start = request.arguments.startAt, let end = request.arguments.endAt,
                   start >= 0, end > start, end - start <= 7 * 86_400_000
-            else { throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS") }
+            else { throw DeviceDataFailure(code: "INVALID_ARGUMENTS") }
         }
         if request.toolName == "mobile.contacts.pick", !["phone", "email"].contains(request.arguments.field ?? "") {
-            throw PersonalDeviceFailure(code: "INVALID_ARGUMENTS")
+            throw DeviceDataFailure(code: "INVALID_ARGUMENTS")
         }
         return calendar
     }

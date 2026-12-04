@@ -29,9 +29,9 @@ import {
 import { listKnowledgeItems } from '../../knowledge-memory/index.js';
 import { runMemoryMaintenance } from '../../memory-maintenance/index.js';
 import type { NotificationService } from '../../notifications/service.js';
-import { reconcilePersonalProactivityAutomation } from '../../personal-agent/proactivity/automation.js';
-import { PersonalProactivityService } from '../../personal-agent/proactivity/service.js';
-import { getPersonalAgent, resolvePersonalOwnerId } from '../../personal-agent/repository.js';
+import { reconcileProactivityAutomation } from '../../proactive-hub/proactivity/automation.js';
+import { ProactivityService } from '../../proactive-hub/proactivity/service.js';
+import { getAssistant, resolveAssistantOwnerId } from '../../assistant/repository.js';
 import {
   collectSignalReadOnlyContext,
   LocalEnvironmentSignalProducer,
@@ -84,7 +84,7 @@ export interface GatewayProactiveAutomationDeps {
 }
 
 export class GatewayProactiveAutomationCoordinator {
-  readonly personalProactivity: PersonalProactivityService;
+  readonly personalProactivity: ProactivityService;
   readonly proactiveHub: ProactiveHubService;
   readonly localSignalProducer: LocalEnvironmentSignalProducer;
   readonly webWatchProducer: WebWatchSignalProducer;
@@ -105,14 +105,14 @@ export class GatewayProactiveAutomationCoordinator {
       && (!this.deps.voiceRealtime.hasConversation(conversationId)
         || this.deps.voiceRealtime.canPublishReply(conversationId));
 
-    this.personalProactivity = new PersonalProactivityService({
+    this.personalProactivity = new ProactivityService({
       getConfig: () => this.deps.getConfig(),
       isAvailable: isConversationAvailable,
       notify: (conversationId, outreachId) => {
         this.deps.emit('session.transcript_updated', { key: conversationId, outreachId });
       },
       onFollowUpUpdated: (change) => {
-        this.deps.emit('personal.follow_up.updated', change);
+        this.deps.emit('proactivity.follow_up.updated', change);
         this.deps.emit('task.changed', { taskId: change.taskId });
       },
       onBeforePublishOneShot: (info) => {
@@ -126,7 +126,7 @@ export class GatewayProactiveAutomationCoordinator {
       onPublishEvent: (type, payload) => this.deps.emit(type, payload),
       onConversationEscalated: (conversationId, itemId, item) => {
         this.deps.emit('session.transcript_updated', { key: conversationId, outreachId: itemId });
-        this.deps.emit('personal.reply.delivered', {
+        this.deps.emit('assistant.reply.delivered', {
           conversationId,
           deliveryId: `reply:${itemId}`,
           text: `${item.title}\n${item.summary}`,
@@ -136,12 +136,12 @@ export class GatewayProactiveAutomationCoordinator {
         });
       },
       readAuthorizedContext: (signal) => collectSignalReadOnlyContext({
-        ownerId: signal.ownerId || resolvePersonalOwnerId(),
+        ownerId: signal.ownerId || resolveAssistantOwnerId(),
         signal,
         config: this.deps.getConfig(),
       }),
       executeApprovedAction: async (item, resolution) => {
-        const personal = getPersonalAgent(item.ownerId);
+        const personal = getAssistant(item.ownerId);
         const agentId = personal?.agentId ?? getDefaultAgentId();
         const conversationId = personal?.conversationId ?? resolveAgentMainConversationId({ agentId });
         const finalizedDraft = resolution.action === 'edit_and_approve'
@@ -350,7 +350,7 @@ export class GatewayProactiveAutomationCoordinator {
     this.personalProactivity.start();
     this.proactiveHub.start();
     await trace.measure('personalProactivity.reconcile', () =>
-      reconcilePersonalProactivityAutomation(this.deps.automationService));
+      reconcileProactivityAutomation(this.deps.automationService));
     await trace.measure('proactivePulse.reconcile', () =>
       reconcileProactivePulseAutomations(this.deps.automationService));
     this.personalProactivity.tick();
@@ -428,7 +428,7 @@ export class GatewayProactiveAutomationCoordinator {
     capability: Extract<AutomationAction, { kind: 'system' }>['capability'];
     runId: string;
   }): { summary: string } {
-    if (input.capability === 'personal.proactivity.tick') {
+    if (input.capability === 'proactivity.tick') {
       this.localSignalProducer.scanOnce();
       void this.webWatchProducer.scanDue().catch((err) => {
         log.debug({ err, phase: 'web_watch_scan' }, 'Deferred web watch scan');

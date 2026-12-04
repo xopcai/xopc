@@ -16,7 +16,7 @@ export function desktopCommandDescriptor(workspaceId?: string, imageId?: string)
         exitCode: { type: 'integer' }, stdout: { type: 'string', maxLength: 16384 }, stderr: { type: 'string', maxLength: 16384 }, truncated: { type: 'boolean' },
       } },
     } } },
-    policyId: 'user.foreground-write', sensitivity: 'personal', effect: 'write', confirmation: 'always', requiresForeground: true,
+    policyId: 'user.foreground-write', sensitivity: 'private', effect: 'write', confirmation: 'always', requiresForeground: true,
     requiredPermissions: ['container-command'], timeoutMs: 60000, maxConcurrency: 1, supportsCancellation: true, idempotent: false, resultKinds: ['json'],
   };
 }

@@ -15,11 +15,11 @@ import { AgentSelectionRepository } from '../selection-repository.js';
 import { createSelectedTask } from '../delegation-service.js';
 import { assessSpecialist, matchSpecialists, type MatchingContext } from '../service.js';
 
-vi.mock('../../personal-agent/specialist-capabilities.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../personal-agent/specialist-capabilities.js')>(),
-  getAvailablePersonalAgentTools: (config: { toolAllowlist?: string[]; tools: Record<string, { mode: string }> }) =>
+vi.mock('../../assistant/specialist-capabilities.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../assistant/specialist-capabilities.js')>(),
+  getAvailableAssistantTools: (config: { toolAllowlist?: string[]; tools: Record<string, { mode: string }> }) =>
     (config.toolAllowlist ?? ['read_file', 'exec_command']).filter(tool => config.tools[tool]?.mode !== 'deny'),
-  personalAgentModelAvailability: () => ({ available: true }),
+  assistantModelAvailability: () => ({ available: true }),
 }));
 
 const profile = SpecialistProfileSchema.parse({ version: 1, domains: ['data'], taskTypes: ['data_analysis'],
@@ -31,7 +31,7 @@ const context: MatchingContext = { ownAgentId: 'personal-owner' };
 beforeEach(() => {
   catalog = initializeTestAgentCatalog({ agents: [{ id: 'personal-owner' }, { id: 'coder' },
     { id: 'data-analyst', specialistProfile: profile }, { id: 'disabled', enabled: false }] });
-  conversationId = createConversation({ agentId: 'personal-owner', customData: { personalAgent: true } }, '/tmp').key;
+  conversationId = createConversation({ agentId: 'personal-owner', customData: { assistant: true } }, '/tmp').key;
 });
 afterEach(() => { vi.restoreAllMocks(); closeXopcDatabase(); });
 

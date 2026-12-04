@@ -10,7 +10,7 @@ import { createConversation } from '../../storage/sqlite/conversation-repository
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/index.js';
 import { appendTranscriptEntry } from '../../storage/sqlite/transcript-repository.js';
 import { getSqliteDatabase } from '../../storage/sqlite/transaction.js';
-import { parsePersonalReplyDraft, type PersonalReplyPacket } from '../../personal-agent/reply-composer.js';
+import { parseAssistantReplyDraft, type AssistantReplyPacket } from '../../assistant/reply-composer.js';
 import { TaskApplicationService } from '../task-application-service.js';
 import { TaskConversationRepository } from '../task-conversation-repository.js';
 import { TaskRunCoordinator } from '../task-run-coordinator.js';
@@ -325,21 +325,21 @@ describe('personal research benchmark v1', () => {
     expect(new TaskRunRepository().getReceipt(runId)!.verification.checks.map(check => check.status)).toEqual(['unverified', 'unverified']);
   });
   it('S03-prose: accepts current prose and rejects retired structured drafts', () => {
-    const packet = { report: 'Price is uncertain. https://example.test/pricing' } as PersonalReplyPacket;
-    expect(parsePersonalReplyDraft('Price is uncertain.', packet)).toBe('Price is uncertain.');
-    expect(() => parsePersonalReplyDraft('{"text":"Price is uncertain."}', packet)).toThrow('plain text');
-    expect(() => parsePersonalReplyDraft('{"text":', packet)).toThrow();
-    expect(() => parsePersonalReplyDraft('Source: https://invented.test', packet)).toThrow(/invented/);
+    const packet = { report: 'Price is uncertain. https://example.test/pricing' } as AssistantReplyPacket;
+    expect(parseAssistantReplyDraft('Price is uncertain.', packet)).toBe('Price is uncertain.');
+    expect(() => parseAssistantReplyDraft('{"text":"Price is uncertain."}', packet)).toThrow('plain text');
+    expect(() => parseAssistantReplyDraft('{"text":', packet)).toThrow();
+    expect(() => parseAssistantReplyDraft('Source: https://invented.test', packet)).toThrow(/invented/);
     const research = { ...seedResult(), sources: bindResearchSources({ ...input,
       sources: [{ ...input.sources[0], url: 'https://example.test/pricing' }] }, tools) };
-    const cited = { report: 'Evidence is retained in the result envelope.', delivery: { outcome: { research } } } as PersonalReplyPacket;
-    expect(parsePersonalReplyDraft('来源：https://example.test/pricing。', cited)).toContain('example.test');
+    const cited = { report: 'Evidence is retained in the result envelope.', delivery: { outcome: { research } } } as AssistantReplyPacket;
+    expect(parseAssistantReplyDraft('来源：https://example.test/pricing。', cited)).toContain('example.test');
   });
   it('S04-acceptance: rejects an acceptance upgrade with missing evidence', () => {
     const research = { ...seedResult(), checks: [{ criterionIndex: 0, criterion: 'Cite sources', status: 'unverified' as const, claimIds: [], note: 'Missing' }] };
-    const packet = { report: '未核实', delivery: { outcome: { research } } } as PersonalReplyPacket;
-    expect(() => parsePersonalReplyDraft('全部验收通过。', packet)).toThrow(/upgraded/);
-    expect(parsePersonalReplyDraft('报价尚未核实。', packet)).toBe('报价尚未核实。');
-    expect(() => parsePersonalReplyDraft('任务已完成并通过验收。', { ...packet, verificationStatus: 'unverified' })).toThrow(/upgraded/);
+    const packet = { report: '未核实', delivery: { outcome: { research } } } as AssistantReplyPacket;
+    expect(() => parseAssistantReplyDraft('全部验收通过。', packet)).toThrow(/upgraded/);
+    expect(parseAssistantReplyDraft('报价尚未核实。', packet)).toBe('报价尚未核实。');
+    expect(() => parseAssistantReplyDraft('任务已完成并通过验收。', { ...packet, verificationStatus: 'unverified' })).toThrow(/upgraded/);
   });
 });

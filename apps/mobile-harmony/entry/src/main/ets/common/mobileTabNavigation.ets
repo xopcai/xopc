@@ -72,7 +72,7 @@ export function shouldAllowSidebarEdgeSwipe(
   return activeStackDepth === 0 && !sidebarMounted && !fullScreenOverlayActive;
 }
 
-export function shouldMarkPersonalViewed(
+export function shouldMarkAssistantViewed(
   selectedTab: XopcMobileTab,
   activeStackDepth: number,
   sidebarMounted: boolean,
@@ -96,7 +96,7 @@ export function isActiveMobileDestination(
 
 export function synthesizeNotificationPlan(
   route: XopcNotificationRoute,
-  personalConversationId: string,
+  assistantConversationId: string,
 ): XopcNotificationPlan {
   const target = route.target;
   if (target.kind === 'home') {
@@ -123,7 +123,7 @@ export function synthesizeNotificationPlan(
     };
   }
   if (target.conversationId) {
-    if (personalConversationId && target.conversationId === personalConversationId) {
+    if (assistantConversationId && target.conversationId === assistantConversationId) {
       return { tab: 'ada', routes: [] };
     }
     return {
@@ -282,9 +282,9 @@ export class XopcMobileTabNavState {
     return this.openSessionChat(normalized);
   }
 
-  openConversationFromSearch(conversationId: string, personalConversationId: string): XopcSearchOpenResult {
+  openConversationFromSearch(conversationId: string, assistantConversationId: string): XopcSearchOpenResult {
     this.sidebarOpen = false;
-    if (personalConversationId && conversationId === personalConversationId) {
+    if (assistantConversationId && conversationId === assistantConversationId) {
       this.selectedTab = 'ada';
       this.clearTab('ada');
       return { tab: 'ada', operation: 'switch-ada-root' };
@@ -357,8 +357,8 @@ export class XopcMobileTabNavState {
     return { tab: 'library', operation: 'push', route };
   }
 
-  applyNotificationRoute(route: XopcNotificationRoute, personalConversationId: string): XopcNotificationPlan {
-    const plan = synthesizeNotificationPlan(route, personalConversationId);
+  applyNotificationRoute(route: XopcNotificationRoute, assistantConversationId: string): XopcNotificationPlan {
+    const plan = synthesizeNotificationPlan(route, assistantConversationId);
     this.sidebarOpen = false;
     this.selectedTab = plan.tab;
     this.stacks.set(plan.tab, plan.routes.slice());

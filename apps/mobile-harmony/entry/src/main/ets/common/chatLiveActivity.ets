@@ -1,7 +1,7 @@
 import { XopcChatBlock, XopcChatRow, XopcLiveActivityTool, XopcStreamPayload } from '../model/chat';
 import { chatAnswerStarted, chatToolDisplayKind } from './chatRichContent';
 
-export interface XopcPersonalAmbientStatus {
+export interface XopcAssistantAmbientStatus {
   emoji: string;
   key: string;
 }
@@ -28,43 +28,43 @@ export function chatHasRunningTool(row: XopcChatRow): boolean {
   return !!chatRunningTool(row);
 }
 
-/** Muse Layer-1 calm ambient status cue for Personal (Ada) chat while a tool is running. */
-export function chatPersonalAmbientStatus(row: XopcChatRow): XopcPersonalAmbientStatus | undefined {
+/** Muse Layer-1 calm ambient status cue for Assistant chat while a tool is running. */
+export function chatAssistantAmbientStatus(row: XopcChatRow): XopcAssistantAmbientStatus | undefined {
   const tool = chatRunningTool(row);
   if (!tool) return undefined;
   const id = normalizedToolId(tool.toolName || '');
   if (isInternalDiscoveryTool(id)) return undefined;
-  if (id === 'computer_use') return { emoji: '💻', key: 'personal_ambient_computer' };
-  if (id === 'browser_use') return { emoji: '🌐', key: 'personal_ambient_browser' };
-  if (id === 'image_generate' || id === 'image_generation') return { emoji: '🎨', key: 'personal_ambient_image' };
-  if (id === 'music_generation') return { emoji: '🎵', key: 'personal_ambient_music' };
-  if (id === 'video_draft' || id === 'video_generation') return { emoji: '🎬', key: 'personal_ambient_video' };
-  if (id === 'delegate_task' || id === 'personal_task' || id === 'personal_request') {
-    return { emoji: '📋', key: 'personal_ambient_task' };
+  if (id === 'computer_use') return { emoji: '💻', key: 'assistant_ambient_computer' };
+  if (id === 'browser_use') return { emoji: '🌐', key: 'assistant_ambient_browser' };
+  if (id === 'image_generate' || id === 'image_generation') return { emoji: '🎨', key: 'assistant_ambient_image' };
+  if (id === 'music_generation') return { emoji: '🎵', key: 'assistant_ambient_music' };
+  if (id === 'video_draft' || id === 'video_generation') return { emoji: '🎬', key: 'assistant_ambient_video' };
+  if (id === 'delegate_task') {
+    return { emoji: '📋', key: 'assistant_ambient_task' };
   }
   const category = (tool.category || '').toLowerCase();
   const action = (tool.action || '').toLowerCase();
   if (category === 'memory' || id.includes('memory') || id.includes('recall')) {
-    return { emoji: '💭', key: 'personal_ambient_memory' };
+    return { emoji: '💭', key: 'assistant_ambient_memory' };
   }
   if ((category === 'web' && action === 'search') || id.includes('web_search') || id === 'search_web' || tool.kind === 'search') {
-    return { emoji: '🔍', key: 'personal_ambient_search' };
+    return { emoji: '🔍', key: 'assistant_ambient_search' };
   }
   if (category === 'web' || category === 'navigation' || id === 'web_fetch' || id === 'web_extract' || id === 'open_url' || tool.kind === 'fetch') {
-    return { emoji: '🌐', key: 'personal_ambient_webpage' };
+    return { emoji: '🌐', key: 'assistant_ambient_webpage' };
   }
   if ((category === 'file' && (action === 'read' || action === 'list')) || category === 'code'
     || id === 'read_file' || id === 'read_media' || id === 'list_dir' || id === 'grep' || id === 'find' || id === 'glob'
     || tool.kind === 'read') {
-    return { emoji: '📄', key: 'personal_ambient_materials' };
+    return { emoji: '📄', key: 'assistant_ambient_materials' };
   }
   if (category === 'file' || id === 'write_file' || id === 'edit_file' || id === 'apply_patch'
     || tool.kind === 'write' || tool.kind === 'edit') {
-    return { emoji: '✏️', key: 'personal_ambient_content' };
+    return { emoji: '✏️', key: 'assistant_ambient_content' };
   }
   if (category === 'command' || id === 'exec_command' || id === 'run_command' || id === 'bash' || id === 'shell'
     || tool.kind === 'command') {
-    return { emoji: '⚙️', key: 'personal_ambient_working' };
+    return { emoji: '⚙️', key: 'assistant_ambient_working' };
   }
   return undefined;
 }
@@ -80,7 +80,7 @@ export function chatAgentLiveStatusKey(row: XopcChatRow): string {
     if (id === 'image_generate' || id === 'image_generation') return 'agent_live_image';
     if (id === 'music_generation') return 'agent_live_music';
     if (id === 'video_draft' || id === 'video_generation') return 'agent_live_video';
-    if (id === 'delegate_task' || id === 'personal_task' || id === 'personal_request') return 'agent_live_delegate';
+    if (id === 'delegate_task') return 'agent_live_delegate';
     const category = (tool.category || '').toLowerCase();
     const action = (tool.action || '').toLowerCase();
     if (category === 'memory' || id.includes('memory') || id.includes('recall')) return 'agent_live_memory';

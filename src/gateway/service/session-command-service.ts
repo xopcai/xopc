@@ -17,7 +17,7 @@ import {
 } from '../../storage/sqlite/session-creation-repository.js';
 import type { GatewayService } from '../service.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
-import { getPersonalAgentByConversation } from '../../personal-agent/repository.js';
+import { getAssistantByConversation } from '../../assistant/repository.js';
 import { resolveEffectiveAgentConfigForAgent, resolveEffectiveAgentConfigForSession } from '../../config/agent-profile.js';
 
 function validateCreation(service: GatewayService, creation: SessionCreation): SessionCreation['execution'] {
@@ -52,7 +52,7 @@ export async function receiveSessionCommand(service: GatewayService, conversatio
   view: 'full' | 'compact' = 'full') {
   const { principalId } = principal;
   const receive = () => withModelConfigLock(conversationId, async () => {
-    const personal = getPersonalAgentByConversation(conversationId);
+    const personal = getAssistantByConversation(conversationId);
     if (personal && 'creation' in command && command.creation.agentId !== personal.agentId) {
       throw new SessionCommandError('BAD_REQUEST', 'Personal AI identity is fixed');
     }

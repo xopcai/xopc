@@ -6,7 +6,7 @@ import type { AuthenticatedRouteDeps } from '../deps.js';
 import { getGatewayPrincipal } from '../../../security/gateway-principal.js';
 import { hasGatewayScope } from '../../../security/gateway-scopes.js';
 import { activeExternalTurnReplacements } from '../../../../storage/sqlite/session-turn-replace-repository.js';
-import { isPersonalConversation } from '../../../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../../../assistant/repository.js';
 import { deleteMediaUrisNoLongerReferenced } from '../../../../media/session-references.js';
 import { evictEmbeddedSessionRunner } from '../../../../agent/embedded/session-runner.js';
 import {
@@ -131,7 +131,7 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
       const currentProjectId = existingSession?.projectId ?? null;
       if (existingSession && requestedProjectId !== currentProjectId) {
         projectChanged = true;
-        if (isXopcDatabaseOpen() && isPersonalConversation(key)) {
+        if (isXopcDatabaseOpen() && isAssistantConversation(key)) {
           return c.json({ ok: false, error: 'Personal assistant conversations cannot change projects' }, 409);
         }
         if (isAutomationConfigurationSession(existingSession)) {
@@ -395,7 +395,7 @@ export function registerSessionLifecycleAndMutationRoutes(authenticated: Hono, d
   // DELETE /api/sessions/:key - Delete session (removes key from index)
   authenticated.delete('/api/sessions/:key', async (c) => {
     const key = c.req.param('key');
-    if (isPersonalConversation(key)) return c.json({ ok: false, error: 'Personal AI conversation cannot be deleted here' }, 409);
+    if (isAssistantConversation(key)) return c.json({ ok: false, error: 'Personal AI conversation cannot be deleted here' }, 409);
     if (service.voiceRealtime?.hasConversation(key)) return c.json({ error: 'End the voice call before deleting the session' }, 409);
     if (environments.get(key) && service.getActiveWebchatRunId(key)) {
       return c.json({ ok: false, error: 'Stop the active session run before deleting its environment' }, 409);

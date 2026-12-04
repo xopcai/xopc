@@ -58,7 +58,7 @@ describe('ExternalToolService', () => {
     const service = new ExternalToolService([provider({ source: 'cli', descriptor: contract, execute })]);
     const versioned = (await service.describe([contract.toolRef])).tools[0]!;
     await expect(service.execute({ toolRef: contract.toolRef, revision: versioned.revision,
-      arguments: { xopcAccountId: 'selected' }, personalReadOnly: true, context: { toolCallId: 'personal' } })).rejects.toThrow('no host-curated read-only contract');
+      arguments: { xopcAccountId: 'selected' }, curatedReadOnly: true, context: { toolCallId: 'personal' } })).rejects.toThrow('no host-curated read-only contract');
     expect(execute).not.toHaveBeenCalled();
   });
 

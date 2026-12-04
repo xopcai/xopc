@@ -849,7 +849,7 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
       const currentToolPolicy = resolveExecutionToolPolicy(toolPolicyConversationId);
       if (currentToolPolicy.revision !== executionToolPolicy.revision
         || currentToolPolicy.readOnly !== executionToolPolicy.readOnly
-        || currentToolPolicy.personalConversation !== executionToolPolicy.personalConversation
+        || currentToolPolicy.assistantConversation !== executionToolPolicy.assistantConversation
         || currentToolPolicy.taskExecution !== executionToolPolicy.taskExecution) {
         policyStopped = true;
         policyStopReason = 'Execution identity changed during the run';

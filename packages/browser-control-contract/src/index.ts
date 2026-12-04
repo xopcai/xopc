@@ -46,7 +46,7 @@ export const BROWSER_CONTROL_ENDPOINT_DESCRIPTOR = {
   inputSchema: BROWSER_CONTROL_ENDPOINT_INPUT_SCHEMA,
   outputSchema: BROWSER_CONTROL_ENDPOINT_OUTPUT_SCHEMA,
   policyId: 'browser.control',
-  sensitivity: 'personal',
+  sensitivity: 'private',
   effect: 'write',
   confirmation: 'never',
   requiresForeground: false,

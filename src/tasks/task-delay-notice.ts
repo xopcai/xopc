@@ -1,4 +1,4 @@
-import { personalAgentId } from '../personal-agent/repository.js';
+import { assistantAgentId } from '../assistant/repository.js';
 import { runSqliteWriteTransaction, getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { TaskCollaborationRepository, type TaskCollaborationEntry } from './task-collaboration-repository.js';
 import { getTaskNotificationPreference } from './task-notification-preference.js';
@@ -29,7 +29,7 @@ const eligibleTasks = `WITH active AS (
     SELECT candidate.run_id FROM task_runs candidate WHERE candidate.task_id = t.task_id AND candidate.parent_run_id IS NULL
       AND candidate.contract_version = t.latest_contract_version
     ORDER BY candidate.queued_at DESC, candidate.rowid DESC LIMIT 1)
-  WHERE s.agent_id = ? AND json_extract(s.custom_data_json, '$.personalAgent') = 1 AND t.phase != 'closed'
+  WHERE s.agent_id = ? AND json_extract(s.custom_data_json, '$.assistant') = 1 AND t.phase != 'closed'
     AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task_id = t.task_id AND w.status = 'active')
     AND ((r.run_id IS NULL AND a.status IN ('pending','selecting')) OR r.status IN ('queued','running','verifying'))
 ), delays AS (
@@ -72,7 +72,7 @@ export function enqueueTaskDelayNotices(now = Date.now()): number {
             AND json_extract(edge.metadata_json, '$.kind') = 'task_notification_preference'),
         'default') = 'updates'
       ORDER BY d.due_at IS NULL, d.due_at, d.created_at LIMIT 20`)
-      .all({ ...delayParameters(now), author: AUTHOR }, personalAgentId('local-owner')) as unknown as Delay[];
+      .all({ ...delayParameters(now), author: AUTHOR }, assistantAgentId('local-owner')) as unknown as Delay[];
     const board = new TaskCollaborationRepository();
     for (const row of rows) {
       board.append({ taskId: row.task_id, taskRunId: row.run_id ?? undefined, authorKind: 'system',
@@ -90,6 +90,6 @@ export function isCurrentTaskDelayNotice(entry: TaskCollaborationEntry, conversa
   if (getTaskNotificationPreference(entry.taskId, conversationId) !== 'updates') return false;
   const db = getSqliteDatabase();
   const row = db.prepare(`${eligibleTasks} SELECT * FROM delays WHERE task_id = ? AND conversation_id = ? AND reason IS NOT NULL`)
-    .get(delayParameters(now), personalAgentId('local-owner'), entry.taskId, conversationId) as unknown as Delay | undefined;
+    .get(delayParameters(now), assistantAgentId('local-owner'), entry.taskId, conversationId) as unknown as Delay | undefined;
   return !!row && !!db.prepare('SELECT 1 FROM task_collaboration_entries WHERE entry_id = ? AND idempotency_key = ?').get(entry.id, delayKey(row));
 }

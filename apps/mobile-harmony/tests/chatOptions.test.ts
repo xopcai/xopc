@@ -55,7 +55,7 @@ describe('chat options and preparation', () => {
     await model.load('one', 'main'); expect(await model.selectModel('p/b')).toBe(true);
     expect(mock.rememberModel).toHaveBeenCalledWith('main', 'p/b', 'high'); model.dispose();
   });
-  it('saves the personal conversation model and thinking with the latest config revision', async () => {
+  it('saves the assistant conversation model and thinking with the latest config revision', async () => {
     mock.models.mockResolvedValue({ models: [
       { id: 'p/a', name: 'A' },
       { id: 'p/b', name: 'B', thinking: { mode: 'levels', options: ['low', 'high'], initialValue: 'low' } },
@@ -64,11 +64,11 @@ describe('chat options and preparation', () => {
     mock.setModel.mockResolvedValueOnce({ model: 'p/b', thinkingLevel: 'low', configVersion: 8 });
     mock.setModel.mockResolvedValueOnce({ model: 'p/b', thinkingLevel: 'high', configVersion: 9 });
     const model = new XopcChatOptionsViewModel();
-    await model.load('personal-chat', 'personal-agent');
+    await model.load('assistant-chat', 'assistant-agent');
     expect(await model.selectModel('p/b', false)).toBe(true);
     expect(await model.selectThinking('high', false)).toBe(true);
-    expect(mock.setModel).toHaveBeenNthCalledWith(1, 'personal-chat', 'p/b', 'low', 7);
-    expect(mock.setModel).toHaveBeenNthCalledWith(2, 'personal-chat', 'p/b', 'high', 8);
+    expect(mock.setModel).toHaveBeenNthCalledWith(1, 'assistant-chat', 'p/b', 'low', 7);
+    expect(mock.setModel).toHaveBeenNthCalledWith(2, 'assistant-chat', 'p/b', 'high', 8);
     expect(mock.rememberModel).not.toHaveBeenCalled();
     expect(model.thinkingLevel).toBe('high');
     model.dispose();

@@ -8,7 +8,7 @@ import {
   getExternalAgentDriver,
   hasActiveExternalTurn,
 } from '../../agent/external/index.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import { getProjectForSession } from '../../projects/workspace.js';
 import { resolveAgentIdFromConversationId } from '../../routing/agent-session-key.js';
 import { buildPortableSessionHandoff } from '../../session/handoff-context.js';
@@ -63,7 +63,7 @@ export async function performSessionHandoff(input: PerformSessionHandoffInput): 
   if (!sourceKey) {
     throw new SessionHandoffError('BAD_REQUEST', 'Source conversation id is required', 400);
   }
-  if (isPersonalConversation(sourceKey)) {
+  if (isAssistantConversation(sourceKey)) {
     throw new SessionHandoffError('FORBIDDEN', 'Personal AI conversation cannot be handed off', 403);
   }
 

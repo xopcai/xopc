@@ -127,7 +127,7 @@ internal class RealtimeClient internal constructor(
   },
   private val cancelDeviceInvocations: () -> Unit = {
     DeviceLocation.cancelAll()
-    DevicePersonalTools.cancelAll()
+    DeviceDataTools.cancelAll()
   },
   private val helloTimeoutMs: Long = 10_000L,
   private val publishEnvironmentEnabled: Boolean = true,
@@ -147,7 +147,7 @@ internal class RealtimeClient internal constructor(
 
   private data class BootstrapCache(
     val key: String,
-    val supportsPersonalTools: Boolean,
+    val supportsDeviceDataTools: Boolean,
     val supportsExtendedTools: Boolean,
     val supportsLocationTools: Boolean,
     val supportsDeviceTools: Boolean,
@@ -711,8 +711,8 @@ internal class RealtimeClient internal constructor(
       }
       BootstrapCache(
         key = cacheKey,
-        supportsPersonalTools = compatPayload?.optBoolean("mobilePersonalToolsV1") == true,
-        supportsExtendedTools = compatPayload?.optBoolean("mobileExtendedPersonalToolsV1") == true,
+        supportsDeviceDataTools = compatPayload?.optBoolean("mobileDeviceDataToolsV1") == true,
+        supportsExtendedTools = compatPayload?.optBoolean("mobileExtendedDeviceDataToolsV1") == true,
         supportsLocationTools = compatPayload?.optBoolean("deviceLocationTasksV1") == true,
         supportsDeviceTools = compatPayload?.optBoolean("deviceStateToolsV1") == true,
         supportsDeviceContext = compatPayload?.optBoolean("turnDeviceContextV1") == true,
@@ -748,7 +748,7 @@ internal class RealtimeClient internal constructor(
         displayName,
         bootstrap.supportsDeviceTools,
         bootstrap.supportsLocationTools,
-        bootstrap.supportsPersonalTools,
+        bootstrap.supportsDeviceDataTools,
         bootstrap.supportsExtendedTools,
       )
     }
@@ -1030,7 +1030,7 @@ internal class RealtimeClient internal constructor(
                   "tool.cancel" -> {
                     val id = inner.getJSONObject("payload").getString("invocationId")
                     DeviceLocation.cancel(id)
-                    DevicePersonalTools.cancel(id)
+                    DeviceDataTools.cancel(id)
                     MobileAppToolBridge.cancel(id)
                   }
                 }
@@ -1528,7 +1528,7 @@ internal class RealtimeClient internal constructor(
     displayName: String,
     supportsDeviceTools: Boolean,
     supportsLocationTools: Boolean,
-    supportsPersonalTools: Boolean,
+    supportsDeviceDataTools: Boolean,
     supportsExtendedTools: Boolean,
   ): JSONObject {
     val unsigned = JSONObject()
@@ -1542,7 +1542,7 @@ internal class RealtimeClient internal constructor(
       .put("platform", "android")
       .put("principalId", principalId)
       .put("signedAt", clockMs())
-      .put("tools", if (supportsDeviceTools) deviceTools?.catalog(supportsLocationTools, supportsPersonalTools, supportsExtendedTools) ?: JSONArray() else JSONArray())
+      .put("tools", if (supportsDeviceTools) deviceTools?.catalog(supportsLocationTools, supportsDeviceDataTools, supportsExtendedTools) ?: JSONArray() else JSONArray())
     val canonical = canonicalEndpointJson(unsigned)
     return unsigned.put("signature", signPayload(canonical))
   }

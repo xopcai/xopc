@@ -123,7 +123,7 @@ export function listSessionMetadata(query: SessionListQuery = {}): PaginatedResu
   if (!query.includeHidden) {
     conditions.push(
       query.includePersonalAgent
-        ? `(s.hidden_from_session_list = 0 OR COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.personalAgent') END, 0) = 1)`
+        ? `(s.hidden_from_session_list = 0 OR COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.assistant') END, 0) = 1)`
         : `s.hidden_from_session_list = 0`,
     );
     conditions.push(`NOT (s.source_channel = 'automation' AND (COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.systemInternal') END, 0) = 1 OR COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.automationId') END, '') LIKE 'system-memory-%'))`);

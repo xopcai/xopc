@@ -269,7 +269,7 @@ describe('EndpointToolHostController', () => {
     const mediatedTool = {
       ...descriptor,
       policyId: 'user.foreground-mediated-write',
-      sensitivity: 'personal' as const,
+      sensitivity: 'private' as const,
       effect: 'write' as const,
       confirmation: 'never' as const,
       requiresForeground: true,

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { cn } from '@/lib/cn';
 
-export type ResponsePersonalContext = {
+export type ResponseUserContext = {
   id: string;
   statement: string;
   origin: 'told_by_user' | 'observed' | 'inferred' | 'connected_source';
@@ -19,17 +19,17 @@ type ResponseContextDialogLabels = {
   expandAll: string;
   collapseAll: string;
   groupSummary: string;
-  origins: Record<ResponsePersonalContext['origin'], string>;
+  origins: Record<ResponseUserContext['origin'], string>;
 };
 
 type ResponseContextGroup = {
   id: string;
   label: string;
-  items: ResponsePersonalContext[];
+  items: ResponseUserContext[];
 };
 
 function buildGroups(
-  items: ResponsePersonalContext[],
+  items: ResponseUserContext[],
   origins: ResponseContextDialogLabels['origins'],
 ): ResponseContextGroup[] {
   const groups = new Map<string, ResponseContextGroup>();
@@ -66,7 +66,7 @@ export function ResponseContextDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  items: ResponsePersonalContext[];
+  items: ResponseUserContext[];
   labels: ResponseContextDialogLabels;
 }) {
   const groups = useMemo(() => buildGroups(items, labels.origins), [items, labels.origins]);

@@ -14,23 +14,28 @@ describe('settings-nav-visibility', () => {
     expect(isSettingsTabVisibleInMode('settingsOverview', 'simple')).toBe(true);
     expect(isSettingsTabVisibleInMode('settingsModels', 'simple')).toBe(true);
     expect(isSettingsTabVisibleInMode('settingsSearch', 'simple')).toBe(true);
-    expect(isSettingsTabVisibleInMode('settingsTunnel', 'simple')).toBe(true);
     expect(isSettingsTabVisibleInMode('settingsShares', 'simple')).toBe(true);
+    expect(isSettingsTabVisibleInMode('settingsUpdates', 'simple')).toBe(true);
+    expect(isSettingsTabVisibleInMode('sessions', 'simple')).toBe(true);
+    expect(isSettingsTabVisibleInMode('settingsTunnel', 'simple')).toBe(false);
+    expect(isSettingsTabVisibleInMode('settingsGateway', 'simple')).toBe(false);
+    expect(isSettingsTabVisibleInMode('settingsMcpServer', 'simple')).toBe(false);
+    expect(isSettingsTabVisibleInMode('settingsAgentDefaults', 'simple')).toBe(false);
+    expect(isSettingsTabVisibleInMode('usage', 'simple')).toBe(false);
     expect(isSettingsTabVisibleInMode('logs', 'simple')).toBe(false);
     expect(isSettingsTabVisibleInMode('tracing', 'simple')).toBe(false);
     expect(isSettingsTabVisibleInMode('settingsRuntimes', 'simple')).toBe(false);
-    expect(isSettingsTabVisibleInMode('settingsGateway', 'simple')).toBe(true);
-    expect(isSettingsTabVisibleInMode('settingsMcpServer', 'simple')).toBe(true);
-    expect(isSettingsTabVisibleInMode('settingsUpdates', 'simple')).toBe(true);
-    expect(isSettingsTabVisibleInMode('sessions', 'simple')).toBe(true);
-    expect(isSettingsTabVisibleInMode('usage', 'simple')).toBe(true);
+    expect(isSettingsTabVisibleInMode('settingsGateway', 'advanced')).toBe(true);
+    expect(isSettingsTabVisibleInMode('settingsMcpServer', 'advanced')).toBe(true);
   });
 
   it('blocks advanced settings paths in simple mode', () => {
     expect(isSettingsPathVisibleInMode('/settings/overview', 'simple')).toBe(true);
-    expect(isSettingsPathVisibleInMode('/settings/remote-access', 'simple')).toBe(true);
     expect(isSettingsPathVisibleInMode('/settings/shares', 'simple')).toBe(true);
     expect(isSettingsPathVisibleInMode('/settings/ext/foo', 'simple')).toBe(true);
+    expect(isSettingsPathVisibleInMode('/settings/remote-access', 'simple')).toBe(false);
+    expect(isSettingsPathVisibleInMode('/settings/gateway', 'simple')).toBe(false);
+    expect(isSettingsPathVisibleInMode('/settings/mcp-server', 'simple')).toBe(false);
     expect(isSettingsPathVisibleInMode('/settings/logs', 'advanced')).toBe(true);
     expect(isSettingsPathVisibleInMode('/settings/runtimes', 'simple')).toBe(false);
     expect(isSettingsPathVisibleInMode('/settings/tracing', 'simple')).toBe(false);

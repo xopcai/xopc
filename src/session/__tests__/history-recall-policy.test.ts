@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { writeKnowledgeItem } from '../../knowledge-memory/index.js';
-import { personalAgentId } from '../../personal-agent/repository.js';
+import { assistantAgentId } from '../../assistant/repository.js';
 import { ProjectStore } from '../../projects/project-store.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
@@ -40,14 +40,14 @@ describe('cross-session history recall vs active search policy', () => {
     const config = structuredClone(ConfigSchema.parse({}));
     const projectA = new ProjectStore().create({ name: 'Alpha', workspaceRoot: '/ws-alpha' });
     const projectB = new ProjectStore().create({ name: 'Beta', workspaceRoot: '/ws-beta' });
-    const adaAgentId = personalAgentId('local-owner');
+    const adaAgentId = assistantAgentId('local-owner');
 
     const adaId = createConversation({
       agentId: adaAgentId,
       sourceChannel: 'webchat',
       name: 'Ada',
       hiddenFromSessionList: true,
-      customData: { personalAgent: true, keepHiddenFromSessionList: true },
+      customData: { assistant: true, keepHiddenFromSessionList: true },
     }, '/ws-home', uuid('ada')).key;
     const coderId = createConversation({
       agentId: 'coder',
@@ -130,7 +130,7 @@ describe('cross-session history recall vs active search policy', () => {
   });
 
   it('reads chronological transcript entries with time bounds, pagination, and voice transcripts', () => {
-    const id = createConversation({ agentId: personalAgentId('local-owner'), sourceChannel: 'webchat' }, '/ws', uuid('voice')).key;
+    const id = createConversation({ agentId: assistantAgentId('local-owner'), sourceChannel: 'webchat' }, '/ws', uuid('voice')).key;
     const e1 = appendTranscriptEntry(id, { role: 'user', content: 'Old topic from last month', timestamp: 1_000 });
     const e2 = appendTranscriptEntry(id, { role: 'assistant', content: 'Old reply', timestamp: 2_000 });
     const e3 = appendTranscriptEntry(id, {

@@ -154,7 +154,7 @@ describe('useChatSessionStreaming run lookup', () => {
 
     vi.useFakeTimers();
     try {
-      act(() => root.render(<MemoryRouter initialEntries={[`/personal?task=${taskId}`]}><PersonalRoute /></MemoryRouter>));
+      act(() => root.render(<MemoryRouter initialEntries={[`/assistant?task=${taskId}`]}><PersonalRoute /></MemoryRouter>));
       let run!: Promise<void>;
       await act(async () => { run = resumeTask(workerId); });
       act(() => container.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click());

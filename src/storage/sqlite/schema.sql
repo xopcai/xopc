@@ -2428,7 +2428,7 @@ CREATE TABLE task_main_agent_links (
   created_at INTEGER NOT NULL
 );
 
-CREATE TABLE personal_agent_onboarding (
+CREATE TABLE assistant_onboarding (
   owner_id TEXT PRIMARY KEY,
   step TEXT NOT NULL,
   draft_json TEXT NOT NULL DEFAULT '{}',
@@ -2462,7 +2462,7 @@ CREATE TABLE task_result_deliveries (
   UNIQUE(task_run_id, conversation_id)
 );
 
-CREATE TABLE personal_requests (
+CREATE TABLE assistant_requests (
   request_id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
@@ -2490,7 +2490,7 @@ CREATE TABLE personal_requests (
   UNIQUE(conversation_id, transcript_id, idempotency_key)
 );
 
-CREATE TABLE personal_attention_threads (
+CREATE TABLE proactive_attention_threads (
   id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, agent_id TEXT NOT NULL,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   subject TEXT NOT NULL, summary TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('outcome','discussion','interest')),
@@ -2501,7 +2501,7 @@ CREATE TABLE personal_attention_threads (
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
   follow_up_mode TEXT NOT NULL DEFAULT 'recurring' CHECK(follow_up_mode IN ('recurring','one_shot')),
   wait_id TEXT,
-  destination TEXT CHECK(destination IS NULL OR destination IN ('personal','workbench')),
+  destination TEXT CHECK(destination IS NULL OR destination IN ('assistant','workbench')),
   check_at INTEGER,
   valid_until INTEGER,
   timezone TEXT,
@@ -2512,16 +2512,16 @@ CREATE TABLE personal_attention_threads (
   terminal_reason TEXT CHECK(terminal_reason IS NULL OR terminal_reason IN ('delivered','resolved_before_check','stopped','expired','task_closed','task_deleted','access_revoked','conversation_reset'))
 );
 
-CREATE TABLE personal_attention_sources (
-  thread_id TEXT NOT NULL REFERENCES personal_attention_threads(id) ON DELETE CASCADE,
+CREATE TABLE proactive_attention_sources (
+  thread_id TEXT NOT NULL REFERENCES proactive_attention_threads(id) ON DELETE CASCADE,
   evidence_id TEXT REFERENCES context_evidence(evidence_id) ON DELETE CASCADE,
   entry_id TEXT NOT NULL REFERENCES transcript_entries(entry_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
   PRIMARY KEY(thread_id, entry_id)
 );
 
-CREATE TABLE personal_wakeups (
-  id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES personal_attention_threads(id) ON DELETE CASCADE,
+CREATE TABLE proactive_wakeups (
+  id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES proactive_attention_threads(id) ON DELETE CASCADE,
   dedupe_key TEXT NOT NULL UNIQUE, trigger_kind TEXT NOT NULL, source_event_id TEXT,
   thread_revision INTEGER NOT NULL, not_before INTEGER NOT NULL, expires_at INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','evaluating','done','cancelled','dead_letter')),
@@ -2529,9 +2529,9 @@ CREATE TABLE personal_wakeups (
   next_attempt_at INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at INTEGER NOT NULL
 );
 
-CREATE TABLE personal_outreach (
-  id TEXT PRIMARY KEY, wakeup_id TEXT NOT NULL UNIQUE REFERENCES personal_wakeups(id) ON DELETE CASCADE,
-  thread_id TEXT NOT NULL REFERENCES personal_attention_threads(id) ON DELETE CASCADE,
+CREATE TABLE proactive_outreach (
+  id TEXT PRIMARY KEY, wakeup_id TEXT NOT NULL UNIQUE REFERENCES proactive_wakeups(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES proactive_attention_threads(id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   origin_transcript_id TEXT NOT NULL, thread_revision INTEGER NOT NULL, context_revision INTEGER NOT NULL,
   policy_revision INTEGER NOT NULL, decision TEXT NOT NULL, reason TEXT NOT NULL,
@@ -2539,38 +2539,38 @@ CREATE TABLE personal_outreach (
   text TEXT, provenance_json TEXT NOT NULL CHECK(json_valid(provenance_json)),
   valid_until INTEGER NOT NULL, message_entry_id TEXT, notified_at INTEGER,
   created_at INTEGER NOT NULL, published_at INTEGER,
-  destination TEXT NOT NULL DEFAULT 'personal' CHECK(destination IN ('personal','workbench')),
+  destination TEXT NOT NULL DEFAULT 'assistant' CHECK(destination IN ('assistant','workbench')),
   acknowledged_at INTEGER
 );
 
-CREATE TABLE personal_feedback (
-  id TEXT PRIMARY KEY, outreach_id TEXT NOT NULL REFERENCES personal_outreach(id) ON DELETE CASCADE,
-  thread_id TEXT NOT NULL REFERENCES personal_attention_threads(id) ON DELETE CASCADE,
+CREATE TABLE proactive_feedback (
+  id TEXT PRIMARY KEY, outreach_id TEXT NOT NULL REFERENCES proactive_outreach(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES proactive_attention_threads(id) ON DELETE CASCADE,
   owner_id TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL,
   payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), created_at INTEGER NOT NULL,
   dedupe_key TEXT NOT NULL, UNIQUE(owner_id, dedupe_key)
 );
 
-CREATE TABLE personal_adaptive_strategies (
-  id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES personal_attention_threads(id) ON DELETE CASCADE,
-  feedback_id TEXT NOT NULL UNIQUE REFERENCES personal_feedback(id) ON DELETE CASCADE,
+CREATE TABLE proactive_adaptive_strategies (
+  id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES proactive_attention_threads(id) ON DELETE CASCADE,
+  feedback_id TEXT NOT NULL UNIQUE REFERENCES proactive_feedback(id) ON DELETE CASCADE,
   dimension TEXT NOT NULL CHECK(dimension = 'preparation'), value TEXT NOT NULL,
   authority TEXT NOT NULL CHECK(authority = 'explicit'), revision INTEGER NOT NULL,
   created_at INTEGER NOT NULL, review_at INTEGER NOT NULL
 );
 
-CREATE TABLE personal_strategy_versions (
+CREATE TABLE proactive_strategy_versions (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
-  thread_id TEXT NOT NULL REFERENCES personal_attention_threads(id) ON DELETE CASCADE,
+  thread_id TEXT NOT NULL REFERENCES proactive_attention_threads(id) ON DELETE CASCADE,
   revision INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('stop', 'defer', 'adjust', 'rollback')),
   before_json TEXT NOT NULL CHECK(json_valid(before_json)),
   after_json TEXT NOT NULL CHECK(json_valid(after_json)),
   input_json TEXT NOT NULL CHECK(json_valid(input_json)),
   source_entry_id TEXT REFERENCES transcript_entries(entry_id) ON DELETE SET NULL,
-  feedback_id TEXT REFERENCES personal_feedback(id) ON DELETE SET NULL,
-  restored_version_id TEXT REFERENCES personal_strategy_versions(id),
+  feedback_id TEXT REFERENCES proactive_feedback(id) ON DELETE SET NULL,
+  restored_version_id TEXT REFERENCES proactive_strategy_versions(id),
   dedupe_key TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   UNIQUE(owner_id, dedupe_key),
@@ -2733,7 +2733,7 @@ CREATE TABLE agent_selection_records (
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT,
   input_id TEXT,
-  personal_request_id TEXT REFERENCES personal_requests(request_id) ON DELETE CASCADE,
+  assistant_request_id TEXT REFERENCES assistant_requests(request_id) ON DELETE CASCADE,
   task_id TEXT REFERENCES tasks(task_id) ON DELETE CASCADE,
   task_run_id TEXT REFERENCES task_runs(run_id) ON DELETE SET NULL,
   decision_group_id TEXT NOT NULL,
@@ -2811,7 +2811,7 @@ CREATE TABLE research_checkpoints (
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE personal_result_documents (
+CREATE TABLE task_result_documents (
   document_id TEXT PRIMARY KEY,
   delivery_id TEXT NOT NULL REFERENCES task_result_deliveries(delivery_id) ON DELETE CASCADE,
   source_id TEXT NOT NULL,
@@ -2828,12 +2828,12 @@ CREATE TABLE personal_result_documents (
   UNIQUE(delivery_id, source_id)
 );
 
-CREATE VIRTUAL TABLE personal_result_search USING fts5(
+CREATE VIRTUAL TABLE task_result_search USING fts5(
   document_id UNINDEXED, start_offset UNINDEXED, text, tokenize='trigram'
 );
 
-CREATE TABLE personal_result_sections (
-  document_id TEXT NOT NULL REFERENCES personal_result_documents(document_id) ON DELETE CASCADE,
+CREATE TABLE task_result_sections (
+  document_id TEXT NOT NULL REFERENCES task_result_documents(document_id) ON DELETE CASCADE,
   section_id TEXT NOT NULL,
   ordinal INTEGER NOT NULL,
   title TEXT NOT NULL,
@@ -2843,7 +2843,7 @@ CREATE TABLE personal_result_sections (
   PRIMARY KEY(document_id, section_id)
 );
 
-CREATE TABLE personal_result_read_waits (
+CREATE TABLE task_result_read_waits (
   input_id TEXT PRIMARY KEY REFERENCES session_inputs(id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL REFERENCES sessions(conversation_id) ON DELETE CASCADE,
   transcript_id TEXT NOT NULL,
@@ -3611,31 +3611,31 @@ CREATE INDEX idx_task_main_agent_links_agent_created
 CREATE INDEX idx_task_result_deliveries_pending
   ON task_result_deliveries(status, next_attempt_at);
 
-CREATE INDEX idx_personal_requests_conversation ON personal_requests(conversation_id, created_at);
+CREATE INDEX idx_assistant_requests_conversation ON assistant_requests(conversation_id, created_at);
 
 CREATE INDEX idx_ai_usage_events_otel_trace ON ai_usage_events(otel_trace_id) WHERE otel_trace_id IS NOT NULL;
 
 CREATE INDEX idx_task_result_reply_pending ON task_result_deliveries(reply_status, reply_next_attempt_at, reply_lease_until);
 
-CREATE INDEX personal_attention_due ON personal_attention_threads(status, next_check_at);
+CREATE INDEX proactive_attention_due ON proactive_attention_threads(status, next_check_at);
 
-CREATE INDEX personal_wakeups_due ON personal_wakeups(status, next_attempt_at, not_before);
+CREATE INDEX proactive_wakeups_due ON proactive_wakeups(status, next_attempt_at, not_before);
 
-CREATE INDEX personal_outreach_pending ON personal_outreach(state, created_at);
+CREATE INDEX proactive_outreach_pending ON proactive_outreach(state, created_at);
 
-CREATE UNIQUE INDEX personal_one_shot_active_contract
-  ON personal_attention_threads(owner_id, contract_key)
+CREATE UNIQUE INDEX proactive_one_shot_active_contract
+  ON proactive_attention_threads(owner_id, contract_key)
   WHERE follow_up_mode = 'one_shot' AND status = 'active' AND contract_key IS NOT NULL;
 
-CREATE UNIQUE INDEX personal_one_shot_session_input
-  ON personal_attention_threads(owner_id, session_input_id)
+CREATE UNIQUE INDEX proactive_one_shot_session_input
+  ON proactive_attention_threads(owner_id, session_input_id)
   WHERE follow_up_mode = 'one_shot' AND session_input_id IS NOT NULL;
 
-CREATE INDEX personal_one_shot_task_wait
-  ON personal_attention_threads(task_id, wait_id, status)
+CREATE INDEX proactive_one_shot_task_wait
+  ON proactive_attention_threads(task_id, wait_id, status)
   WHERE follow_up_mode = 'one_shot';
 
-CREATE INDEX personal_strategy_versions_thread ON personal_strategy_versions(thread_id, revision DESC);
+CREATE INDEX proactive_strategy_versions_thread ON proactive_strategy_versions(thread_id, revision DESC);
 
 CREATE INDEX idx_clarification_notification_pending ON clarification_notification_outbox(status, created_at);
 
@@ -3660,7 +3660,7 @@ CREATE INDEX memory_source_learning_due ON memory_source_learning_jobs(state, ne
 
 CREATE INDEX agent_selection_task ON agent_selection_records(task_id, created_at);
 
-CREATE INDEX agent_selection_request ON agent_selection_records(personal_request_id);
+CREATE INDEX agent_selection_request ON agent_selection_records(assistant_request_id);
 
 CREATE INDEX agent_selection_origin ON agent_selection_records(conversation_id, created_at);
 
@@ -3670,7 +3670,7 @@ CREATE INDEX task_allocations_pending ON task_allocations(status, next_attempt_a
 
 CREATE INDEX research_checkpoints_conversation ON research_checkpoints(conversation_id, updated_at);
 
-CREATE INDEX idx_personal_result_sections_order ON personal_result_sections(document_id, ordinal);
+CREATE INDEX idx_task_result_sections_order ON task_result_sections(document_id, ordinal);
 
 CREATE INDEX idx_task_main_update_deliveries_pending
   ON task_main_update_deliveries(status, updated_at);
@@ -3722,8 +3722,8 @@ CREATE TRIGGER knowledge_search_delete AFTER DELETE ON knowledge_items BEGIN
   DELETE FROM knowledge_search_fts WHERE knowledge_id = OLD.knowledge_id;
 END;
 
-CREATE TRIGGER personal_result_documents_delete AFTER DELETE ON personal_result_documents BEGIN
-  DELETE FROM personal_result_search WHERE document_id = old.document_id;
+CREATE TRIGGER task_result_documents_delete AFTER DELETE ON task_result_documents BEGIN
+  DELETE FROM task_result_search WHERE document_id = old.document_id;
 END;
 
 INSERT INTO work_discovery_onboarding VALUES (1,'not_started',NULL,NULL,NULL,0);

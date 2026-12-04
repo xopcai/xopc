@@ -1,7 +1,7 @@
 import type { ConnectionWait, TaskRetryResult, TaskRun } from '@xopcai/gateway-contract';
 
 import type { ConnectionRecoveryService } from '../connectors/connection-recovery-service.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { getConnectionWait, publishConnectionWait } from '../storage/sqlite/connection-wait-repository.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSessionInputById } from '../storage/sqlite/session-input-repository.js';
@@ -38,7 +38,7 @@ export async function retryTask(input: TaskRetryInput, deps: {
       result: { ...ids, status: 'waiting_connection', connectionConversationId: wait.conversationId, runId: run?.id } satisfies TaskRetryResult });
 
     if (!task || (input.conversationId && origin !== input.conversationId)) return { result: { status: 'not_found' } as const };
-    const personal = Boolean(origin && isPersonalConversation(origin));
+    const personal = Boolean(origin && isAssistantConversation(origin));
     const latest = runs.getLatestRoot(taskId);
     if (task.resolution === 'cancelled') return result('cancelled', latest);
     if (task.phase === 'closed') {

@@ -87,7 +87,7 @@ const ProductOpenPage = lazy(() => loadProductOpenPage().then((m) => ({ default:
 const DeepUnderstandingOnboarding = lazy(() => loadDeepUnderstandingOnboarding().then((m) => ({ default: m.DeepUnderstandingOnboarding })));
 const ChatPage = lazy(() => import('@/features/chat/chat-page').then((m) => ({ default: m.ChatPage })));
 const TaskChatPage = lazy(() => import('@/features/chat/task/task-chat-page').then((m) => ({ default: m.TaskChatPage })));
-const PersonalPage = lazy(() => import('@/features/personal-agent/personal-page').then(m => ({ default: m.PersonalPage })));
+const AssistantPage = lazy(() => import('@/features/assistant/assistant-page').then(m => ({ default: m.AssistantPage })));
 
 function SecondaryRouteFallback({ className = '' }: { className?: string }) {
   return (
@@ -145,7 +145,7 @@ function HomeRedirect() {
   const params = new URLSearchParams(search);
   const pathname = params.has(TASK_DETAIL_MODAL_PARAM) || params.has(WORK_TASK_REVIEW_PARAM)
     ? WORK_PATH
-    : '/personal';
+    : '/assistant';
   return <Navigate to={{ pathname, search, hash }} state={state} replace />;
 }
 
@@ -192,8 +192,8 @@ const router = createHashRouter([
       { path: 'configuration/:scene/:setupId', element: <Suspense fallback={<SecondaryRouteFallback />}><SetupInteractionPage /></Suspense> },
       { path: 'mcp-setup/:setupId', element: <Suspense fallback={<SecondaryRouteFallback />}><McpConversationSetupPage /></Suspense> },
       {
-        path: 'personal',
-        element: <Suspense fallback={<SecondaryRouteFallback />}><PersonalPage /></Suspense>,
+        path: 'assistant',
+        element: <Suspense fallback={<SecondaryRouteFallback />}><AssistantPage /></Suspense>,
       },
       {
         path: WORK_PATH,

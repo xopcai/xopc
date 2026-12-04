@@ -152,7 +152,7 @@ describe('generic CLI provider contract', () => {
       return identity;
     });
     const authorize = vi.fn(() => { if (!authorized) throw new Error('Personal request owner access revoked'); });
-    const output = await service.execute({ toolRef: read, revision: descriptor.revision, personalReadOnly: true,
+    const output = await service.execute({ toolRef: read, revision: descriptor.revision, curatedReadOnly: true,
       arguments: { title: 'must-not-run', xopcAccountId: accountId }, context: { toolCallId: 'revoke-before-spawn', authorize } });
     expect(parse(output)).toMatchObject({ outcome: 'failed', error: { message: 'Personal request owner access revoked' } });
     expect(authorize.mock.results.at(-1)?.type).toBe('throw');
@@ -170,7 +170,7 @@ describe('generic CLI provider contract', () => {
       if (++lookups === 2) revoked = true;
       return action;
     });
-    await expect(service.execute({ toolRef: read, revision: descriptor.revision, personalReadOnly: true,
+    await expect(service.execute({ toolRef: read, revision: descriptor.revision, curatedReadOnly: true,
       arguments: { title: 'schema-revoke', xopcAccountId: accountId }, context: { toolCallId: 'schema-revoke',
         authorize: () => { if (revoked) throw new Error('Personal request no longer active'); } } })).rejects.toThrow('no longer active');
     expect(getSqliteDatabase().prepare('SELECT count(*) AS n FROM connector_cli_executions').get()).toMatchObject({ n: 0 });
@@ -184,7 +184,7 @@ describe('generic CLI provider contract', () => {
     expect(descriptor).toMatchObject({ readOnly: false, batchRead: false });
     const call = { toolRef: write, revision: descriptor.revision, arguments: { title: 'forbidden-worker-write', xopcAccountId: accountId },
       context: { toolCallId: 'worker-write' } };
-    await expect(service.execute({ ...call, personalReadOnly: true })).rejects.toThrow('no host-curated read-only contract');
+    await expect(service.execute({ ...call, curatedReadOnly: true })).rejects.toThrow('no host-curated read-only contract');
     await expect(service.execute({ ...call, readOnly: true })).rejects.toThrow('not approved for batch reads');
     expect(getSqliteDatabase().prepare('SELECT count(*) AS n FROM connector_cli_executions').get()).toMatchObject({ n: 0 });
   });

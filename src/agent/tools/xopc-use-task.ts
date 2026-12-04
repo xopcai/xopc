@@ -15,7 +15,7 @@ import {
 
 import { normalizeSpecialistRequirements } from '../../agent-matching/schema.js';
 import type { CapabilityContext, CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import { resolveProjectAgentId } from '../../projects/index.js';
 import { getDefaultAgentId } from '../../routing/resolve-route.js';
 import { runSqliteWriteTransaction } from '../../storage/sqlite/transaction.js';
@@ -330,17 +330,17 @@ export async function handleTask(
     if (!sourceRefs || sourceRefs.some(ref => !['result', 'note', 'task', 'file'].includes(ref.kind))) {
       return { ok: false, error: 'Invalid selected task sourceRefs' };
     }
-    if (args.conversationExcerpts !== undefined && (createMode !== 'allocate' || !originConversationId || !isPersonalConversation(originConversationId))) {
+    if (args.conversationExcerpts !== undefined && (createMode !== 'allocate' || !originConversationId || !isAssistantConversation(originConversationId))) {
       return { ok: false, error: 'Selected conversation excerpts require a Personal Task submission' };
     }
     const notificationPreference = args.notificationPreference;
     if (notificationPreference !== undefined && (!isTaskNotificationPreference(notificationPreference)
-      || createMode !== 'allocate' || !originConversationId || !isPersonalConversation(originConversationId))) {
+      || createMode !== 'allocate' || !originConversationId || !isAssistantConversation(originConversationId))) {
       return { ok: false, error: 'Notification preferences require a Personal Task submission' };
     }
     const visibility = args.visibility;
     if (visibility !== undefined && (!isTaskVisibility(visibility)
-      || createMode !== 'allocate' || !originConversationId || !isPersonalConversation(originConversationId))) {
+      || createMode !== 'allocate' || !originConversationId || !isAssistantConversation(originConversationId))) {
       return { ok: false, error: 'Task visibility requires a Personal Task submission' };
     }
     const conversationExcerpts = parseTaskConversationExcerpts(originConversationId, args.conversationExcerpts, config);

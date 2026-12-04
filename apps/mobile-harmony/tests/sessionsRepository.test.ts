@@ -26,13 +26,13 @@ describe('session manager Gateway requests', () => {
     mock.currentProfile.mockReturnValue({ gatewayId: 'gateway', deviceId: 'device' });
     const row = (key: string, messageCount = 1, status = 'active') =>
       ({ key, messageCount, status, updatedAt: '2026-11-17T00:00:00Z' });
-    const personal = row('personal');
+    const assistant = row('assistant');
     const first = row('one');
     const older = ['two', 'three', 'four', 'five', 'six'].map(key => row(key));
     const last = row('seven');
     const pinned = row('old-pinned', 1, 'pinned');
     const history = vi.fn()
-      .mockResolvedValueOnce(JSON.stringify({ items: [personal, row('empty', 0), first, row('archived', 1, 'archived')],
+      .mockResolvedValueOnce(JSON.stringify({ items: [assistant, row('empty', 0), first, row('archived', 1, 'archived')],
         total: 12, hasMore: true }))
       .mockResolvedValueOnce(JSON.stringify({ items: [pinned, ...older], total: 12, hasMore: true }))
       .mockResolvedValueOnce(JSON.stringify({ items: [row('empty-again', 0), last], total: 12, hasMore: false }));
@@ -47,7 +47,7 @@ describe('session manager Gateway requests', () => {
     expect(page.nextOffset).toBe(10);
     const next = await repo.recentPage(page.nextOffset!);
 
-    expect(page.items).toEqual([pinned, personal, first, ...older]);
+    expect(page.items).toEqual([pinned, assistant, first, ...older]);
     expect(next).toMatchObject({ items: [last], hasMore: false, nextOffset: null });
     expect(mock.request.mock.calls.map(([path]) =>
       Object.fromEntries(new URL(path, 'https://gateway.invalid').searchParams)).filter(query => !query.status)).toEqual(

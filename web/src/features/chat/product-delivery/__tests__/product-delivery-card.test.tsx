@@ -286,7 +286,7 @@ describe('AssistantResultTail product deliveries', () => {
       operation: 'created',
       primary: { kind: 'automation', id: 'automation-1', title: 'AI 新闻早报', capabilities: ['open'] },
     };
-    await act(async () => root.render(<MemoryRouter initialEntries={['/personal']}>
+    await act(async () => root.render(<MemoryRouter initialEntries={['/assistant']}>
       <LocationProbe />
       {renderDelivery(delivery)}
     </MemoryRouter>));
@@ -297,7 +297,7 @@ describe('AssistantResultTail product deliveries', () => {
     await act(async () => link!.click());
 
     expect(container.querySelector('[data-testid="location"]')?.textContent).toBe(
-      '/personal?preview=%2Fautomations%3Fautomation%3Dautomation-1',
+      '/assistant?preview=%2Fautomations%3Fautomation%3Dautomation-1',
     );
   });
 
@@ -356,14 +356,14 @@ describe('AssistantResultTail product deliveries', () => {
       operation: 'started',
       primary: { kind: 'task', id: 'task-1', title: 'Create an illustration', capabilities: ['open'] },
     };
-    act(() => root.render(<MemoryRouter initialEntries={['/personal']}>
+    act(() => root.render(<MemoryRouter initialEntries={['/assistant']}>
       <LocationProbe />
       {renderDelivery(delivery)}
     </MemoryRouter>));
 
     act(() => container.querySelector<HTMLButtonElement>('[data-product-delivery="task"] button')?.click());
 
-    expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/personal?task=task-1');
+    expect(container.querySelector('[data-testid="location"]')?.textContent).toBe('/assistant?task=task-1');
   });
 
   it('opens a generated Markdown file in the workspace preview', () => {

@@ -8,7 +8,7 @@ import { EndpointRegistry } from '../registry.js';
 
 const provider: CapabilityProvider = { localId: 'documents', title: 'Documents', summary: 'Private documents', tools: [{
   name: 'Search-Docs', title: 'Search documents', description: 'Search selected documents', inputSchema: { type: 'object' },
-  outputSchema: { type: 'object' }, effect: 'read', sensitivity: 'personal', confirmation: 'always', requiresForeground: false,
+  outputSchema: { type: 'object' }, effect: 'read', sensitivity: 'private', confirmation: 'always', requiresForeground: false,
   requiredPermissions: [], timeoutMs: 10_000, maxConcurrency: 1, supportsCancellation: true, idempotent: true, resultKinds: ['json'],
 }] };
 

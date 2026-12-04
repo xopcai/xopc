@@ -10,7 +10,7 @@ extension DeviceEndpointHost {
         let response: GatewayEnvelope<DeviceCompatibility> = try await client.request(path: "/api/endpoint-tools/compatibility")
         let compatibility = response.payload ?? DeviceCompatibility(
             deviceId: nil, turnDeviceContextV1: nil, clarificationVersions: nil, deviceLocationTasksV1: nil,
-            mobilePersonalToolsV1: nil, mobileExtendedPersonalToolsV1: nil, deviceStateToolsV1: nil, endpointEnvironmentV1: nil
+            mobileDeviceDataToolsV1: nil, mobileExtendedDeviceDataToolsV1: nil, deviceStateToolsV1: nil, endpointEnvironmentV1: nil
         )
         let multiQuestion = await client.supportsMultiQuestion(compatibility.clarificationVersions)
         let key = try Self.signingKey()

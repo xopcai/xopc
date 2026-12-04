@@ -1058,7 +1058,7 @@
 "历史记录" = "History";
 "查看更多" = "View more";
 
-"agent_personal_description" = "A personal AI that adapts its responses to the user and coordinates work.";
+"agent_assistant_description" = "A personal AI that adapts its responses to the user and coordinates work.";
 "agent_builtin_assistant_name" = "General assistant";
 "agent_builtin_assistant_description" = "Answers general questions and helps with everyday work.";
 "agent_builtin_conductor_name" = "Conductor";
@@ -1158,7 +1158,7 @@
 "capability_retry" = "Retry";
 "capability_clear" = "Clear Search";
 "capability_start_chat" = "Start Chat";
-"capability_personal_description" = "Your personal assistant";
+"capability_assistant_description" = "Your personal assistant";
 "capability_search" = "Search %@";
 
 "display_mode" = "Mode";

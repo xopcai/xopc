@@ -2209,8 +2209,8 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testChatHeaderControlsStayInPlaceWhileHistoryScrolls() {
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
-        let avatar = app.buttons["chat-header-personal"]
+        app.buttons["chat-sidebar-assistant"].tap()
+        let avatar = app.buttons["chat-header-assistant"]
         XCTAssertTrue(avatar.waitForExistence(timeout: 6))
         let timeline = app.scrollViews.firstMatch
         let olderMessage = app.descendants(matching: .any)["chat-message-user-history-1"].firstMatch
@@ -2223,10 +2223,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(olderMessage.isHittable)
         XCTAssertEqual(avatar.frame, avatarFrame)
         XCTAssertEqual(voiceCall.frame, voiceFrame)
-        capture("ios-scroll-under-personal-header")
+        capture("ios-scroll-under-assistant-header")
         avatar.tap()
-        XCTAssertTrue(app.scrollViews["personal-overview-scroll"].waitForExistence(timeout: 6))
-        app.buttons["personal-overview-close"].tap()
+        XCTAssertTrue(app.scrollViews["assistant-overview-scroll"].waitForExistence(timeout: 6))
+        app.buttons["assistant-overview-close"].tap()
         XCTAssertTrue(avatar.waitForExistence(timeout: 6))
     }
 
@@ -2318,7 +2318,7 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testReferencePickerSwipesBetweenNotesAndTasks() {
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
+        app.buttons["chat-sidebar-assistant"].tap()
         app.buttons["添加附件或引用"].tap()
         app.buttons["引用笔记"].tap()
 
@@ -2336,14 +2336,14 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(task.exists)
     }
 
-    func testPersonalOverviewKeepsAvatarCenteredAndTappableWhenScrolling() {
+    func testAssistantOverviewKeepsAvatarCenteredAndTappableWhenScrolling() {
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
-        app.buttons["chat-header-personal"].tap()
-        let scroll = app.scrollViews["personal-overview-scroll"]
+        app.buttons["chat-sidebar-assistant"].tap()
+        app.buttons["chat-header-assistant"].tap()
+        let scroll = app.scrollViews["assistant-overview-scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["personal-overview-task-task-header"].waitForExistence(timeout: 6))
-        let avatar = app.buttons["personal-overview-avatar"]
+        XCTAssertTrue(app.buttons["assistant-overview-task-task-header"].waitForExistence(timeout: 6))
+        let avatar = app.buttons["assistant-overview-avatar"]
         let name = app.staticTexts["Ada"].firstMatch
         XCTAssertTrue(avatar.exists)
         XCTAssertTrue(name.exists)
@@ -2355,25 +2355,25 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
 
         assertAvatar(width: 112)
-        capture("ios-personal-overview-avatar-expanded")
+        capture("ios-assistant-overview-avatar-expanded")
         scroll.swipeUp()
         assertAvatar(width: 64)
-        capture("ios-personal-overview-avatar-collapsed")
+        capture("ios-assistant-overview-avatar-collapsed")
         scroll.swipeDown()
         assertAvatar(width: 112)
         scroll.swipeUp()
         assertAvatar(width: 64)
         avatar.tap()
-        XCTAssertTrue(app.buttons["personal-setting-close"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["assistant-setting-close"].waitForExistence(timeout: 5))
     }
 
-    func testPersonalOverviewScrollTasksAndScheduleDraft() {
+    func testAssistantOverviewScrollTasksAndScheduleDraft() {
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
-        app.buttons["chat-header-personal"].tap()
-        let scroll = app.scrollViews["personal-overview-scroll"]
+        app.buttons["chat-sidebar-assistant"].tap()
+        app.buttons["chat-header-assistant"].tap()
+        let scroll = app.scrollViews["assistant-overview-scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout: 5))
-        let task = app.buttons["personal-overview-task-task-header"]
+        let task = app.buttons["assistant-overview-task-task-header"]
         XCTAssertTrue(task.waitForExistence(timeout: 6))
         let initialTop = scroll.frame.minY
         scroll.swipeUp(velocity: .slow)
@@ -2393,9 +2393,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(app.textFields["Cron 表达式"].exists)
         app.buttons["automation-setup-close"].tap()
         XCTAssertTrue(scroll.waitForExistence(timeout: 6))
-        let library = app.buttons["personal-overview-library-tab"]
+        let library = app.buttons["assistant-overview-library-tab"]
         XCTAssertTrue(library.waitForExistence(timeout: 5))
-        let tasksTab = app.buttons["personal-overview-tasks-tab"]
+        let tasksTab = app.buttons["assistant-overview-tasks-tab"]
         XCTAssertGreaterThan(library.frame.maxX - tasksTab.frame.minX, app.frame.width * 0.8)
         scroll.swipeLeft()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
@@ -2410,20 +2410,20 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(tasksTab.isSelected)
         let attachment = app.buttons["chat-attachment-preview-fixture-file"]
         XCTAssertTrue(attachment.waitForExistence(timeout: 6))
-        capture("ios-personal-overview-library")
+        capture("ios-assistant-overview-library")
         attachment.tap()
         XCTAssertTrue(app.staticTexts["File version fixture"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["file-save-version"].exists)
         app.buttons["preview-close"].tap()
-        app.buttons["personal-overview-close"].tap()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 5))
+        app.buttons["assistant-overview-close"].tap()
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 5))
     }
 
     func testProjectChatBackPreservesTheProjectAndMainConversation() {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/project-chat"
         app.launch()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 8))
         tab("projects")
         let project = app.descendants(matching: .any)["project-fixture-project"].firstMatch
         XCTAssertTrue(project.waitForExistence(timeout: 5))
@@ -2463,7 +2463,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         if app.buttons["chat-sidebar-close"].waitForExistence(timeout: 3) {
             app.buttons["chat-sidebar-close"].tap()
         }
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 6))
     }
 
     func testAgentPickerShowsLocalizedBuiltInNames() {
@@ -2491,7 +2491,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/bubble-width"
         app.launch()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 8))
 
         let short = app.descendants(matching: .any)["chat-message-assistant-bubble-short"].firstMatch
         let code = app.descendants(matching: .any)["chat-message-assistant-bubble-code"].firstMatch
@@ -2543,8 +2543,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base
         app.launch()
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 5))
+        app.buttons["chat-sidebar-assistant"].tap()
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 5))
         let title = app.staticTexts["模拟器背景音乐"]
         XCTAssertFalse(title.exists)
 
@@ -2559,7 +2559,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(player.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["generated-music-open-fixture-older-song"].exists)
         XCTAssertLessThan(player.frame.minX - app.frame.minX, 38)
-        XCTAssertTrue(app.buttons["chat-header-personal"].exists)
+        XCTAssertTrue(app.buttons["chat-header-assistant"].exists)
     }
 
     // swiftlint:disable:next function_body_length
@@ -2568,7 +2568,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/music"
         app.launch()
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
+        app.buttons["chat-sidebar-assistant"].tap()
         let musicCard = app.buttons["generated-music-open-fixture-song"]
         XCTAssertTrue(musicCard.waitForExistence(timeout: 10))
         XCTAssertLessThan(musicCard.frame.minX - app.frame.minX, 38)
@@ -2623,7 +2623,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         capture("ios-global-music-player")
         app.buttons["preview-actions"].tap()
         app.buttons["music-return-source"].tap()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 6))
         XCTAssertTrue(musicCard.waitForExistence(timeout: 6))
     }
 
@@ -2632,7 +2632,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = fixtureBase + "/music"
         app.launch()
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
+        app.buttons["chat-sidebar-assistant"].tap()
         let card = app.buttons["generated-music-open-fixture-song"]
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         card.tap()
@@ -2671,13 +2671,13 @@ final class MobileLayoutParityUITests: XCTestCase {
         let sidebar = app.buttons["chat-header-sidebar"]
         XCTAssertTrue(sidebar.waitForExistence(timeout: 10))
         _ = app.openHomeSidebar()
-        let personal = app.buttons["chat-sidebar-personal"]
-        XCTAssertTrue(personal.waitForExistence(timeout: 5))
-        personal.tap()
-        let header = app.buttons["chat-header-personal"]
+        let assistant = app.buttons["chat-sidebar-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 5))
+        assistant.tap()
+        let header = app.buttons["chat-header-assistant"]
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         XCTAssertEqual(header.frame.midX, app.frame.midX, accuracy: 3)
-        capture("ios-personal-chat")
+        capture("ios-assistant-chat")
         let inside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.55))
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.55))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.55))
@@ -2725,9 +2725,9 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(sidebarProfile.waitForExistence(timeout: 5))
     }
 
-    func testPersonalSidebarBadgeClearsAfterOpeningTheConversation() async throws {
+    func testAssistantSidebarBadgeClearsAfterOpeningTheConversation() async throws {
         app.terminate()
-        let base = fixtureBase + "/personal-unread"
+        let base = fixtureBase + "/assistant-unread"
         app.launchEnvironment["XOPC_E2E_GATEWAY_URL"] = base
         app.launch()
         XCTAssertTrue(app.openHomeSidebar())
@@ -2743,14 +2743,14 @@ final class MobileLayoutParityUITests: XCTestCase {
 
         XCTAssertTrue(app.openHomeSidebar())
         let withUnread = app.buttons.matching(NSPredicate(
-            format: "identifier == %@ AND label CONTAINS %@", "chat-sidebar-personal", "105"
+            format: "identifier == %@ AND label CONTAINS %@", "chat-sidebar-assistant", "105"
         )).firstMatch
         XCTAssertTrue(withUnread.waitForExistence(timeout: 8))
-        capture("personal-unread-sidebar")
+        capture("assistant-unread-sidebar")
         withUnread.tap()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 8))
 
-        let unreadURL = try XCTUnwrap(URL(string: base + "/api/personal-agent/unread"))
+        let unreadURL = try XCTUnwrap(URL(string: base + "/api/assistant/unread"))
         var unreadCount = 105
         for _ in 0 ..< 20 where unreadCount != 0 {
             let (data, _) = try await URLSession.shared.data(from: unreadURL)
@@ -2838,30 +2838,30 @@ final class MobileLayoutParityUITests: XCTestCase {
 
         let list = app.scrollViews["chat-sidebar-list"]
         let search = app.buttons["chat-sidebar-search"]
-        let personal = app.buttons["chat-sidebar-personal"]
+        let assistant = app.buttons["chat-sidebar-assistant"]
         let first = app.buttons["chat-sidebar-session-11111111-2026-4000-8000-000000000001"]
         let older = app.buttons["chat-sidebar-session-11111111-2026-4000-8000-000000000024"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         XCTAssertTrue(search.isHittable)
-        XCTAssertEqual(personal.label, "Ada")
+        XCTAssertEqual(assistant.label, "Ada")
         XCTAssertFalse(older.isHittable)
         for _ in 0 ..< 8 where !older.isHittable {
             list.swipeUp()
         }
         XCTAssertTrue(older.isHittable)
         XCTAssertFalse(search.isHittable)
-        XCTAssertFalse(personal.isHittable)
+        XCTAssertFalse(assistant.isHittable)
         XCTAssertTrue(app.buttons["chat-sidebar-new"].isHittable)
 
         app.buttons["chat-sidebar-close"].tap()
         XCTAssertTrue(app.openHomeSidebar())
         XCTAssertTrue(older.isHittable)
 
-        for _ in 0 ..< 8 where !search.isHittable || !personal.isHittable {
+        for _ in 0 ..< 8 where !search.isHittable || !assistant.isHittable {
             list.swipeDown()
         }
         XCTAssertTrue(search.isHittable)
-        XCTAssertTrue(personal.isHittable)
+        XCTAssertTrue(assistant.isHittable)
         search.tap()
         XCTAssertTrue(app.textFields["conversations-search-field"].waitForExistence(timeout: 5))
     }
@@ -3311,7 +3311,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.terminate()
         app.launchEnvironment["XOPC_E2E_GATEWAY_TOKEN"] = "sidebar-restore-\(UUID().uuidString)"
         app.launch()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.openHomeSidebar())
         let ordinary = app.buttons["chat-sidebar-session-11111111-1111-4111-8111-111111111111"]
         XCTAssertTrue(ordinary.waitForExistence(timeout: 5))
@@ -3324,8 +3324,8 @@ final class MobileLayoutParityUITests: XCTestCase {
         let draft = "keep this draft"
         field.typeText(draft)
         app.buttons["chat-header-sidebar"].tap()
-        app.buttons["chat-sidebar-personal"].tap()
-        XCTAssertTrue(app.buttons["chat-header-personal"].waitForExistence(timeout: 5))
+        app.buttons["chat-sidebar-assistant"].tap()
+        XCTAssertTrue(app.buttons["chat-header-assistant"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.openHomeSidebar())
         ordinary.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -3333,17 +3333,17 @@ final class MobileLayoutParityUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(field.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["chat-header-personal"].exists)
+        XCTAssertFalse(app.buttons["chat-header-assistant"].exists)
         XCTAssertEqual(field.value as? String, draft)
     }
 
     func testManagedFilePreviewUsesTallDrawer() {
         XCTAssertTrue(app.openHomeSidebar())
-        app.buttons["chat-sidebar-personal"].tap()
-        let personal = app.buttons["chat-header-personal"]
-        XCTAssertTrue(personal.waitForExistence(timeout: 5))
-        personal.tap()
-        let library = app.buttons["personal-overview-library-tab"]
+        app.buttons["chat-sidebar-assistant"].tap()
+        let assistant = app.buttons["chat-header-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 5))
+        assistant.tap()
+        let library = app.buttons["assistant-overview-library-tab"]
         XCTAssertTrue(library.waitForExistence(timeout: 5))
         library.tap()
         let file = app.buttons["chat-attachment-preview-fixture-file"]
@@ -3487,9 +3487,9 @@ final class MobileLayoutParityUITests: XCTestCase {
 
     func testTaskReceiptOpensChatAndReturnsToTheSourceMessage() {
         XCTAssertTrue(app.openHomeSidebar())
-        let personal = app.buttons["chat-sidebar-personal"]
-        XCTAssertTrue(personal.waitForExistence(timeout: 10))
-        personal.tap()
+        let assistant = app.buttons["chat-sidebar-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 10))
+        assistant.tap()
         XCTAssertTrue(app.buttons["chat-header-voice-call"].waitForExistence(timeout: 10))
         let predicate = NSPredicate(format: "label CONTAINS %@", "任务顶部栏检查")
         let button = app.buttons.matching(predicate).firstMatch
@@ -3531,23 +3531,23 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(app.textFields["chat-message-search-input"].exists)
     }
 
-    private func openPersonalAgentEditor() {
-        let avatar = app.buttons["chat-header-personal"]
+    private func openAssistantEditor() {
+        let avatar = app.buttons["chat-header-assistant"]
         XCTAssertTrue(avatar.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["assistant-options"].exists)
         avatar.tap()
-        let edit = app.buttons["personal-overview-avatar"]
+        let edit = app.buttons["assistant-overview-avatar"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
     }
 
-    func testPersonalAgentSettingsSaveModel() {
+    func testAssistantSettingsSaveModel() {
         XCTAssertTrue(app.openHomeSidebar())
-        let personal = app.buttons["chat-sidebar-personal"]
-        XCTAssertTrue(personal.waitForExistence(timeout: 10))
-        personal.tap()
-        openPersonalAgentEditor()
-        let model = app.buttons["personal-setting-model"]
+        let assistant = app.buttons["chat-sidebar-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 10))
+        assistant.tap()
+        openAssistantEditor()
+        let model = app.buttons["assistant-setting-model"]
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         model.tap()
         let alternate = app.buttons["Second Fixture Model"]
@@ -3555,22 +3555,22 @@ final class MobileLayoutParityUITests: XCTestCase {
         alternate.tap()
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         XCTAssertTrue(model.label.contains("Second Fixture Model"))
-        XCTAssertFalse(app.buttons["personal-setting-thinking"].exists)
-        app.buttons["personal-setting-close"].tap()
-        let edit = app.buttons["personal-overview-avatar"]
+        XCTAssertFalse(app.buttons["assistant-setting-thinking"].exists)
+        app.buttons["assistant-setting-close"].tap()
+        let edit = app.buttons["assistant-overview-avatar"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(model.waitForExistence(timeout: 5))
         XCTAssertTrue(model.label.contains("Second Fixture Model"))
     }
 
-    func testPersonalCallModeSavesAndHidesVoiceDetailsForDirectConversation() {
+    func testAssistantCallModeSavesAndHidesVoiceDetailsForDirectConversation() {
         XCTAssertTrue(app.openHomeSidebar())
-        let personal = app.buttons["chat-sidebar-personal"]
-        XCTAssertTrue(personal.waitForExistence(timeout: 10))
-        personal.tap()
-        openPersonalAgentEditor()
-        let mode = app.buttons["personal-setting-call-mode"]
+        let assistant = app.buttons["chat-sidebar-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 10))
+        assistant.tap()
+        openAssistantEditor()
+        let mode = app.buttons["assistant-setting-call-mode"]
         let form = app.collectionViews.firstMatch
         XCTAssertTrue(form.waitForExistence(timeout: 5))
         XCTAssertTrue(mode.waitForExistence(timeout: 5))
@@ -3584,12 +3584,12 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(direct.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["声音与问候"].waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["保存"].exists)
-        let close = app.buttons["personal-setting-close"]
+        let close = app.buttons["assistant-setting-close"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: close)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
         close.tap()
         XCTAssertTrue(mode.waitForNonExistence(timeout: 5))
-        app.buttons["personal-overview-avatar"].tap()
+        app.buttons["assistant-overview-avatar"].tap()
         XCTAssertTrue(form.waitForExistence(timeout: 5))
         XCTAssertTrue(mode.waitForExistence(timeout: 5))
         if !mode.isHittable || mode.frame.maxY > form.frame.maxY - 20 {
@@ -3604,20 +3604,20 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertTrue(app.buttons["声音与问候"].waitForExistence(timeout: 5))
     }
 
-    func testPersonalChatHeaderVoiceAndSettings() {
+    func testAssistantChatHeaderVoiceAndSettings() {
         XCTAssertTrue(app.openHomeSidebar())
-        let personal = app.buttons["chat-sidebar-personal"]
-        XCTAssertTrue(personal.waitForExistence(timeout: 10))
-        personal.tap()
+        let assistant = app.buttons["chat-sidebar-assistant"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 10))
+        assistant.tap()
         let voice = app.buttons["chat-header-voice-call"]
         XCTAssertTrue(voice.waitForExistence(timeout: 10))
         XCTAssertGreaterThanOrEqual(voice.frame.height, 44)
-        capture("personal-chat-capsule-header")
-        openPersonalAgentEditor()
+        capture("assistant-chat-capsule-header")
+        openAssistantEditor()
         XCTAssertFalse(app.buttons["assistant-search"].exists)
         XCTAssertTrue(app.textFields["名称"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["上传头像"].exists)
-        capture("personal-ai-profile-settings")
+        capture("assistant-profile-settings")
         app.swipeUp()
         app.swipeUp()
         let details = app.buttons["声音与问候"]
@@ -3626,11 +3626,11 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         details.tap()
-        XCTAssertTrue(app.buttons["personal-agent-voice-choice"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["assistant-voice-choice"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Gateway 请求失败（404）"].exists)
         XCTAssertFalse(app.staticTexts["更多设置请前往 PC 或 Web 端。"].exists)
-        capture("personal-ai-mobile-settings")
-        app.buttons["personal-setting-close"].tap()
+        capture("assistant-mobile-settings")
+        app.buttons["assistant-setting-close"].tap()
     }
 
     func testConversationDraftFilteringAndChildren() {
@@ -3855,8 +3855,8 @@ final class MobileLayoutParityUITests: XCTestCase {
     func testGoalCapsulesAndListSwipeBetweenOngoingAndAchieved() {
         tab("profile")
         app.buttons["settings-goals"].tap()
-        let ongoing = app.buttons["personal-goals-ongoing"]
-        let achieved = app.buttons["personal-goals-achieved"]
+        let ongoing = app.buttons["user-goals-ongoing"]
+        let achieved = app.buttons["user-goals-achieved"]
         let activeGoal = app.buttons["goal-fixture-ongoing"]
         let completedGoal = app.buttons["goal-fixture-achieved"]
         XCTAssertTrue(activeGoal.waitForExistence(timeout: 6))
@@ -3959,7 +3959,7 @@ final class MobileLayoutParityUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["布局检查笔记"].exists)
         capture("library-layout")
         tab("profile")
-        XCTAssertTrue(app.buttons["profile-personal-agent-configure"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["profile-assistant-configure"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["settings-goals"].exists)
         app.buttons["settings-privacy-memory"].tap()
         XCTAssertTrue(app.buttons["about-you-menu"].waitForExistence(timeout: 5))
@@ -4146,7 +4146,7 @@ extension XCUIApplication {
             "capabilities": "capability-plugins",
             "shareCenter": "share-center",
             "aboutYou": "about-you",
-            "personalGoals": "personal-goals"
+            "userGoals": "user-goals"
         ][destination] ?? destination
         let button = buttons["chat-sidebar-\(identifier)"]
         XCTAssertTrue(button.waitForExistence(timeout: 5))

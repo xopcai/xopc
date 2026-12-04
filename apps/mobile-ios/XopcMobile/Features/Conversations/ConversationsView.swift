@@ -22,7 +22,7 @@ struct ConversationsView: View {
     let onStartNew: () -> Void
     var onStartWithAgent: ((String) -> Void)?
     var onStartProjectAgent: ((ProjectRecord, String) -> Void)?
-    let personalConversationID: String?
+    let assistantConversationID: String?
     let onOpenSettings: () -> Void
     var startSearching = false
     var onOpenSidebar: (() -> Void)?
@@ -147,7 +147,7 @@ struct ConversationsView: View {
                 configuration: configuration,
                 agents: allAgents,
                 currentID: nil,
-                personal: nil,
+                assistant: nil,
                 select: { agentID in
                     if let onStartWithAgent {
                         onStartWithAgent(agentID)
@@ -177,12 +177,12 @@ struct ConversationsView: View {
             }
         }
         .task(id: ConversationSearchKey(configuration: configuration, query: state.searchText,
-                                        personalConversationID: personalConversationID,
+                                        assistantConversationID: assistantConversationID,
                                         scope: state.scope, loadSessions: !browsingGroups,
                                         refreshToken: refreshToken))
         {
             guard !browsingGroups else { return }
-            state.personalConversationID = personalConversationID
+            state.assistantConversationID = assistantConversationID
             state.cacheScope = ComposerDraftStore.accountScope(configuration)
             if !state.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -686,7 +686,7 @@ private extension ConversationsView {
 private struct ConversationSearchKey: Hashable {
     let configuration: GatewayConfiguration
     let query: String
-    let personalConversationID: String?
+    let assistantConversationID: String?
     let scope: ConversationHistoryScope
     let loadSessions: Bool
     let refreshToken: Int
@@ -993,7 +993,7 @@ private struct ConversationRow: View {
 #Preview {
     NavigationStack {
         ConversationsView(configuration: .local, onSelect: { _ in }, onStartNew: {},
-                          personalConversationID: nil, onOpenSettings: {})
+                          assistantConversationID: nil, onOpenSettings: {})
     }
 }
 

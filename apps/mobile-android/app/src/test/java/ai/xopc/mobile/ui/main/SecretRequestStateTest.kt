@@ -1,6 +1,6 @@
 package ai.xopc.mobile.ui.main
 
-import ai.xopc.mobile.gateway.PersonalAgentRecord
+import ai.xopc.mobile.gateway.AssistantRecord
 import ai.xopc.mobile.gateway.SecretRequestView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -13,7 +13,7 @@ import org.junit.Test
 class SecretRequestStateTest {
   private fun sampleRequest(
     id: String = "sr-1",
-    conversationId: String = "conv-personal",
+    conversationId: String = "conv-assistant",
     status: String = "pending",
   ) = SecretRequestView(
     requestId = id,
@@ -32,7 +32,7 @@ class SecretRequestStateTest {
     val answered = sampleRequest(id = "sr-done", status = "saved")
     val pending = sampleRequest(id = "sr-pending", status = "pending")
     val base = ConnectionUiState(
-      selectedConversationId = "conv-personal",
+      selectedConversationId = "conv-assistant",
       historyTranscriptId = "tx-1",
       realtimeStatus = "connected",
       secretRequests = listOf(answered, pending),
@@ -48,42 +48,42 @@ class SecretRequestStateTest {
 
   @Test
   fun snapshotCurrentChatAndForAdaRootPreserveSecretRequests() {
-    val personalId = "11111111-1111-1111-1111-111111111111"
+    val assistantId = "11111111-1111-1111-1111-111111111111"
     val otherId = "22222222-2222-2222-2222-222222222222"
-    val personalReq = sampleRequest(id = "sr-p", conversationId = personalId, status = "pending")
+    val assistantReq = sampleRequest(id = "sr-p", conversationId = assistantId, status = "pending")
     val otherReq = sampleRequest(id = "sr-o", conversationId = otherId, status = "saved")
 
-    val personalState = ConnectionUiState(
-      selectedConversationId = personalId,
-      secretRequests = listOf(personalReq),
-      personal = PersonalUiState(
-        agent = PersonalAgentRecord(
+    val assistantState = ConnectionUiState(
+      selectedConversationId = assistantId,
+      secretRequests = listOf(assistantReq),
+      me = MeUiState(
+        agent = AssistantRecord(
           agentId = "ada",
           displayName = "Ada",
           appearance = "loopi",
           state = "ready",
-          conversationId = personalId,
+          conversationId = assistantId,
           errorMessage = null,
         ),
       ),
     )
-    val snapshot = personalState.snapshotCurrentChat()!!
-    assertEquals(listOf(personalReq), snapshot.secretRequests)
+    val snapshot = assistantState.snapshotCurrentChat()!!
+    assertEquals(listOf(assistantReq), snapshot.secretRequests)
 
-    val switchingToOther = personalState.copy(
+    val switchingToOther = assistantState.copy(
       selectedConversationId = otherId,
       secretRequests = listOf(otherReq),
       secretRequestBusy = true,
       secretRequestError = "stale",
-      personalChatSnapshot = snapshot,
+      assistantChatSnapshot = snapshot,
     )
     val adaRoot = switchingToOther.forAdaRoot()
-    assertEquals(personalId, adaRoot.selectedConversationId)
-    assertEquals(listOf(personalReq), adaRoot.secretRequests)
+    assertEquals(assistantId, adaRoot.selectedConversationId)
+    assertEquals(listOf(assistantReq), adaRoot.secretRequests)
     assertFalse(adaRoot.secretRequestBusy)
     assertNull(adaRoot.secretRequestError)
 
-    val coldAdaRoot = switchingToOther.copy(personalChatSnapshot = null).forAdaRoot()
+    val coldAdaRoot = switchingToOther.copy(assistantChatSnapshot = null).forAdaRoot()
     assertTrue(coldAdaRoot.secretRequests.isEmpty())
     assertFalse(coldAdaRoot.secretRequestBusy)
     assertNull(coldAdaRoot.secretRequestError)

@@ -17,7 +17,7 @@ import {
   loadSetupStatusPanel,
   loadSharesSettingsPanel,
   loadSystemSettingsPanel,
-  loadPersonalSettingsPanel,
+  loadAssistantSettingsPanel,
 } from '@/lib/route-preload';
 import type { SettingsSectionId } from '@/navigation';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -26,7 +26,7 @@ const SECTIONS: SettingsSectionId[] = [
   'overview',
   'appearance',
   'keyboard-shortcuts',
-  'personal',
+  'assistant',
   'system',
   'updates',
   'desktop-pet',
@@ -47,7 +47,7 @@ const AppearanceSettingsPanel = lazy(() =>
 const KeyboardShortcutsSettingsPanel = lazy(() =>
   loadKeyboardShortcutsSettingsPanel().then((m) => ({ default: m.KeyboardShortcutsSettingsPanel })),
 );
-const PersonalSettingsPanel = lazy(() => loadPersonalSettingsPanel().then(m => ({ default: m.PersonalSettingsPanel })));
+const AssistantSettingsPanel = lazy(() => loadAssistantSettingsPanel().then(m => ({ default: m.AssistantSettingsPanel })));
 const SystemSettingsPanel = lazy(() => loadSystemSettingsPanel().then((m) => ({ default: m.SystemSettingsPanel })));
 const DesktopPetSettings = lazy(() => loadDesktopPetSettingsPanel().then((m) => ({ default: m.DesktopPetSettings })));
 const AppManagementSettingsPanel = lazy(() =>
@@ -117,8 +117,8 @@ export function SettingsPage() {
     return renderLazySection(KeyboardShortcutsSettingsPanel);
   }
 
-  if (id === 'personal') {
-    return renderLazySection(PersonalSettingsPanel);
+  if (id === 'assistant') {
+    return renderLazySection(AssistantSettingsPanel);
   }
 
   if (id === 'system') {

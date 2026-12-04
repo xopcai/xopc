@@ -95,13 +95,13 @@ export function useTaskDetail(taskId: string, { ensureConversation = false } = {
     };
     const onRealtimeRecovery = () => refresh();
     window.addEventListener('task-changed-v2', onTaskChanged);
-    window.addEventListener('personal-follow-up-updated', onFollowUpUpdated);
+    window.addEventListener('proactivity-follow-up-updated', onFollowUpUpdated);
     window.addEventListener('gateway-realtime-connected', onRealtimeRecovery);
     window.addEventListener('realtime-gap', onRealtimeRecovery);
     return () => {
       window.clearTimeout(refreshTimer);
       window.removeEventListener('task-changed-v2', onTaskChanged);
-      window.removeEventListener('personal-follow-up-updated', onFollowUpUpdated);
+      window.removeEventListener('proactivity-follow-up-updated', onFollowUpUpdated);
       window.removeEventListener('gateway-realtime-connected', onRealtimeRecovery);
       window.removeEventListener('realtime-gap', onRealtimeRecovery);
     };

@@ -1,5 +1,5 @@
 import { gatewaySession } from '../service/gatewaySession';
-import { prepareDeviceCapabilityPermission } from '../service/devicePersonalTools';
+import { prepareDeviceCapabilityPermission } from '../service/deviceDataTools';
 
 export interface XopcConnectionFolder { id: string; kind: string; label: string; }
 export interface XopcReportedCapability { name: string; title: string; titleZh: string; allowed: boolean; }

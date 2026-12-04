@@ -53,7 +53,7 @@ describe('generated media in chat', () => {
       .toEqual([['video-reply', [cards[0], cards[3]]]]);
   });
 
-  it.each([reduceChatStream, reduceChatSnapshotActivity])('anchors live video drafts to the originating Personal Agent turn via %s', reduce => {
+  it.each([reduceChatStream, reduceChatSnapshotActivity])('anchors live video drafts to the originating Assistant turn via %s', reduce => {
     const completed = { id: 'old-video', transcriptId: 'active', state: 'completed', createdAt: 1 };
     const cards = generatedMediaCards('video', { ...video, jobs: [completed], draft });
     const user: XopcChatRow = { id: 'question', role: 'user', text: 'Make a video' };
@@ -76,7 +76,7 @@ describe('generated media in chat', () => {
     expect(generatedMediaCards('video', { ...response, modelRef: 'changed' }).at(-1)?.canConfirm).toBe(false);
   });
 
-  it.each([reduceChatStream, reduceChatSnapshotActivity])('keeps music with the originating Personal Agent turn via %s', reduce => {
+  it.each([reduceChatStream, reduceChatSnapshotActivity])('keeps music with the originating Assistant turn via %s', reduce => {
     const olderJob = { ...song, state: 'saving' };
     const newJob = { id: 'new-song', state: 'queued', createdAt: 2 };
     const user: XopcChatRow = { id: 'question', role: 'user', text: 'Make a new song' };

@@ -2,22 +2,22 @@ import Foundation
 import SwiftUI
 
 extension AppState {
-    func syncPersonalAgent(_ record: PersonalAgentRecord?) {
+    func syncAssistant(_ record: AssistantRecord?) {
         guard let record, record.isReady else {
-            personalConversation = nil
+            assistantConversation = nil
             return
         }
-        if var existing = personalConversation, existing.id == record.conversationId {
+        if var existing = assistantConversation, existing.id == record.conversationId {
             existing.title = record.displayName
-            personalConversation = existing
+            assistantConversation = existing
         } else {
-            personalConversation = .existing(id: record.conversationId, title: record.displayName, agentId: record.agentId)
+            assistantConversation = .existing(id: record.conversationId, title: record.displayName, agentId: record.agentId)
         }
     }
 
-    func updatePersonalConversation(_ conversation: ConversationSelection) {
-        guard personalConversation?.id == conversation.id else { return }
-        personalConversation = conversation
+    func updateAssistantConversation(_ conversation: ConversationSelection) {
+        guard assistantConversation?.id == conversation.id else { return }
+        assistantConversation = conversation
     }
 
     func open(_ conversation: ConversationSummary) {
@@ -29,7 +29,7 @@ extension AppState {
     }
 
     func conversationUnavailable(_ id: String) {
-        guard id != personalConversation?.id else { return }
+        guard id != assistantConversation?.id else { return }
         let draftScope = ComposerDraftStore.scope(gatewayConfiguration, conversationID: id)
         try? ComposerDraftStore().save(SavedComposerDraft(), scope: draftScope)
         let tabs = Array(tabPaths.keys)

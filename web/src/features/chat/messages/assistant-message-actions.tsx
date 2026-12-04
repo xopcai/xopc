@@ -24,7 +24,7 @@ import { chatReadAloudInput } from '@/features/chat/messages/chat-read-aloud';
 import type { Message } from '@/features/chat/messages/messages.types';
 import {
   ResponseContextDialog,
-  type ResponsePersonalContext,
+  type ResponseUserContext,
 } from '@/features/chat/messages/response-context-dialog';
 import { saveReplyToSpace } from '@/features/space/space-api';
 import { ReadAloudButton } from '@/features/voice/read-aloud-button';
@@ -127,7 +127,7 @@ export function AssistantMessageActions({
   const [responseFeedbackError, setResponseFeedbackError] = useState(false);
   const [responseFeedbackPromptOpen, setResponseFeedbackPromptOpen] = useState(false);
   const [responseFeedbackReason, setResponseFeedbackReason] = useState<ResponseFeedbackReason | null>(null);
-  const [responsePersonalContext, setResponsePersonalContext] = useState<ResponsePersonalContext[]>([]);
+  const [responsePersonalContext, setResponseUserContext] = useState<ResponseUserContext[]>([]);
   const [responseContextOpen, setResponseContextOpen] = useState(false);
 
   const saveToSpace = async () => {
@@ -269,11 +269,11 @@ export function AssistantMessageActions({
         included: boolean;
         content: string;
         sourceLabel: string;
-        origin: ResponsePersonalContext['origin'];
+        origin: ResponseUserContext['origin'];
       }>;
     }>(apiUrl(`/api/turns/${encodeURIComponent(message.turnId)}/execution-context`))
       .then((result) => {
-        setResponsePersonalContext(
+        setResponseUserContext(
           result.resolvedItems
             .filter((item) => item.included)
             .map((item) => ({

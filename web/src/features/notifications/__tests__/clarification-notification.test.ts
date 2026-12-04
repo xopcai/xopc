@@ -46,8 +46,8 @@ describe('clarification notification policy', () => {
     bounds.mockReturnValue({ top: -500, bottom: -10, left: 10, right: 100 } as DOMRect);
     expect(isClarificationNotificationViewed(notification)).toBe(false);
     bounds.mockReturnValue({ top: 10, bottom: 100, left: 10, right: 100 } as DOMRect);
-    window.location.hash = '#/personal';
-    const personal = presentProductNotification({ ...event, target: { ...event.target, personal: true } }, 'en');
+    window.location.hash = '#/assistant';
+    const personal = presentProductNotification({ ...event, target: { ...event.target, assistant: true } }, 'en');
     expect(isClarificationNotificationViewed(personal)).toBe(true);
     card.dataset.clarificationId = 'another-conversation-wait';
     expect(isClarificationNotificationViewed(personal)).toBe(false);

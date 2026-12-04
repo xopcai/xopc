@@ -60,7 +60,7 @@ describe('EmbeddedSessionRunner fingerprint', () => {
     expect(enabled).not.toBe(a);
     expect(buildEmbeddedRunnerFingerprint({ ...base, codemode: { ...codemode, enabled: false } })).not.toBe(enabled);
     expect(buildEmbeddedRunnerFingerprint({ ...base, codemode: { ...codemode, maxCalls: 2 } })).not.toBe(enabled);
-    const executionToolPolicy = { personalConversation: true, nativeMcp: true,
+    const executionToolPolicy = { assistantConversation: true, nativeMcp: true,
       externalMaterialization: true, discovery: true, codemode: true, revision: 'v1' };
     const restricted = buildEmbeddedRunnerFingerprint({ ...base, executionToolPolicy });
     expect(restricted).not.toBe(a);

@@ -45,9 +45,9 @@ internal fun agentDisplayName(agent: ConversationAgent): String {
 @Composable
 internal fun agentDisplayDescription(agent: ConversationAgent): String {
   val description = agent.description.trim()
-  if (agent.id.matches(Regex("personal-[a-f0-9]{12}")) && description.matchesDefault(
+  if (agent.id.matches(Regex("assistant-[a-f0-9]{12}")) && description.matchesDefault(
     listOf("A personal AI that adapts its responses to the user and coordinates work.")))
-    return stringResource(R.string.agent_personal_description)
+    return stringResource(R.string.agent_assistant_description)
   val builtIn = builtIns[agent.id]
   return if (builtIn != null && description.matchesDefault(builtIn.defaultDescriptions)) stringResource(builtIn.description)
   else description

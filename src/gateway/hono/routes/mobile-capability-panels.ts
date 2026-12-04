@@ -1,7 +1,7 @@
 import type { Context, Hono } from 'hono';
 
 import { McpDraftError, type McpConnectionDrafts } from '../../../agent/mcp/connection-drafts.js';
-import { getPersonalOwnerId } from '../../security/gateway-principal.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { createAgentsPanelHandler } from './mobile-capability-panels/agents-panel.js';
 import { createChannelsPanelHandler } from './mobile-capability-panels/channels-panel.js';
@@ -38,7 +38,7 @@ export function registerMobileCapabilityPanels(
   const channel = createChannelsPanelHandler(service);
 
   const handle = (write: boolean) => async (c: Context) => {
-    const owner = getPersonalOwnerId(c);
+    const owner = getAssistantOwnerId(c);
     if (!owner) return c.json({ ok: false, error: 'A paired owner device is required.' }, 403);
     c.header('Cache-Control', 'no-store');
     const zh = (c.req.query('locale') ?? '').toLowerCase().startsWith('zh');

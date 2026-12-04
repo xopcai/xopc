@@ -357,7 +357,7 @@ describe('HomeIntelligenceHost', () => {
     const now = Date.parse('2026-11-29T14:00:00+08:00');
     const notifyOpportunity = vi.fn();
     db.prepare(`INSERT INTO durable_state(namespace, scope, key, payload) VALUES (?, ?, ?, ?)`).run(
-      'personal-proactivity',
+      'proactivity',
       'owner',
       'settings',
       JSON.stringify({

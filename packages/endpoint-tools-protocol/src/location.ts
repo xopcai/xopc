@@ -33,7 +33,7 @@ export function locationDescriptor(kind: EndpointKind): EndpointToolDescriptor {
   return { name: `${kind}.device.get_location`, title: 'Use location once',
     description: (mobile ? 'With system location authorization, ' : 'When the device allows location access for the Gateway, ') + 'use one fresh WGS84 location for current weather (Open-Meteo) or nearby places (OpenStreetMap). Raw coordinates are consumed transiently by Gateway, never returned to the Agent or saved in history. Select approximate or precise; nearby requires a category.',
     inputSchema: LOCATION_INPUT_SCHEMA, outputSchema: LOCATION_OUTPUT_SCHEMA,
-    policyId: mobile ? 'personal.mobile-authorized-read' : 'personal.foreground-read', sensitivity: 'personal', effect: 'read', confirmation: mobile ? 'never' : 'always',
+    policyId: mobile ? 'device.mobile-authorized-read' : 'device.foreground-read', sensitivity: 'private', effect: 'read', confirmation: mobile ? 'never' : 'always',
     requiresForeground: true, requiredPermissions: ['location-read-once'], timeoutMs: 90_000, maxConcurrency: 1,
     supportsCancellation: true, idempotent: true, resultKinds: ['json'] };
 }

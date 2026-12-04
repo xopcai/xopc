@@ -21,7 +21,7 @@ export function useAppLinkOpener() {
       const backgroundPath = `${location.pathname}${location.search}`;
       const destination = withDetailReturnTo(chatProductHref(backgroundPath, intent.route), backgroundPath);
       const opensLinkedChat = destination.startsWith('/chat/') && destination.split('?')[0] !== location.pathname;
-      const fromChat = location.pathname.startsWith('/chat/') || location.pathname === '/personal';
+      const fromChat = location.pathname.startsWith('/chat/') || location.pathname === '/assistant';
       if (opensLinkedChat && fromChat) {
         rememberLinkedChatPosition(location.pathname, document.querySelector<HTMLElement>('[data-app-chat-scroll]'));
         navigate(destination, { state: { linkedChatOrigin: backgroundPath } });

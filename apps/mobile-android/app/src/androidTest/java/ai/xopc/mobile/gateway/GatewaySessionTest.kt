@@ -279,12 +279,12 @@ class GatewaySessionTest {
       .put("key", id).put("updatedAt", "2026-11-17T00:00:00Z").put("messageCount", messages).put("status", status)
     fun page(items: List<JSONObject>, hasMore: Boolean = true) =
       JSONObject().put("items", JSONArray(items)).put("hasMore", hasMore).toString()
-    val personal = row("personal")
+    val assistant = row("assistant")
     val first = row("one")
     val pinned = row("old-pinned", status = "pinned")
     val older = listOf("two", "three", "four", "five", "six", "spare")
     fake.sessionPages = mapOf(
-      "${prefix}0$filters" to page(listOf(personal, row("empty", messages = 0), first, row("archived", status = "archived"))),
+      "${prefix}0$filters" to page(listOf(assistant, row("empty", messages = 0), first, row("archived", status = "archived"))),
       "${prefix}4$filters" to page(listOf(pinned) + older.map { row(it) }),
       "${prefix}0${filters.replace("&sortBy", "&status=pinned&sortBy")}" to page(listOf(pinned), hasMore = false),
       "${prefix}11$filters" to page(listOf(row("older-empty", messages = 0), row("last")), hasMore = false),
@@ -294,7 +294,7 @@ class GatewaySessionTest {
       session.pair(invitation()) {}
       val repository = ConversationRepository(session, app)
       val recent = repository.recent()
-      assertEquals(listOf("old-pinned", "personal", "one") + older, recent.items.map { it.id })
+      assertEquals(listOf("old-pinned", "assistant", "one") + older, recent.items.map { it.id })
       assertEquals(11, recent.nextOffset)
       val next = repository.recent(checkNotNull(recent.nextOffset))
       assertEquals(listOf("last"), next.items.map { it.id })
@@ -327,36 +327,36 @@ class GatewaySessionTest {
     } finally { clear(store) }
   }
 
-  @Test fun chatDefaultsToPersonalRestoresUserSelectionAndKeepsDraftWhenSwitchingImmediately() = runBlocking {
+  @Test fun chatDefaultsToAssistantRestoresUserSelectionAndKeepsDraftWhenSwitchingImmediately() = runBlocking {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val store = AndroidSecureStore(app, "home_chat_credentials_test_v1", "xopc.gateway.credentials.home.chat.test.v1")
     val session = GatewaySession(app, FakeGateway(), DeviceIdentity("xopc.gateway.device.home.chat.test.v1"), store)
     val owner = ViewModelStore()
-    val personal = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+    val assistant = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
     val ordinary = "11111111-2222-3333-4444-555555555555"
     clear(store)
     try {
       session.pair(invitation()) {}
       val repository = ConversationRepository(session, app)
-      val original = repository.composerDraft(personal)
+      val original = repository.composerDraft(assistant)
       try {
         val first = GatewayViewModel(app, session)
         withContext(Dispatchers.Main) { owner.put("first", first); first.restore() }
-        withTimeout(5_000) { first.state.first { it.selectedConversationId == personal && !it.historyLoading } }
+        withTimeout(5_000) { first.state.first { it.selectedConversationId == assistant && !it.historyLoading } }
         assertNull(session.mainConversationId())
         withContext(Dispatchers.Main) {
           first.changeDraft("Keep this unfinished message")
           first.selectConversation(ordinary)
         }
         withTimeout(5_000) { first.state.first { it.selectedConversationId == ordinary && !it.historyLoading } }
-        assertEquals("Keep this unfinished message", repository.composerDraft(personal))
+        assertEquals("Keep this unfinished message", repository.composerDraft(assistant))
         assertEquals(ordinary, session.mainConversationId())
         withContext(Dispatchers.Main) { owner.clear() }
         val restarted = GatewayViewModel(app, session)
         withContext(Dispatchers.Main) { owner.put("restarted", restarted); restarted.restore() }
         withTimeout(5_000) { restarted.state.first { it.selectedConversationId == ordinary && !it.historyLoading } }
         assertEquals(ordinary, session.mainConversationId())
-      } finally { repository.saveComposerDraft(personal, original) }
+      } finally { repository.saveComposerDraft(assistant, original) }
     } finally {
       withContext(Dispatchers.Main) { owner.clear() }
       clear(store)
@@ -599,7 +599,7 @@ class GatewaySessionTest {
     } finally { clear(store) }
   }
 
-  @Test fun personalGoalWritesFollowHarmonyRequestShapeAndConfirmIdentity() {
+  @Test fun userGoalWritesFollowHarmonyRequestShapeAndConfirmIdentity() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val store = AndroidSecureStore(context, "goal_credentials_test_v1", "xopc.gateway.credentials.goal.test.v1")
     clear(store)
@@ -607,7 +607,7 @@ class GatewaySessionTest {
       val fake = FakeGateway()
       val session = GatewaySession(context, fake, DeviceIdentity("xopc.gateway.device.goal.p256.test.v1"), store)
       session.pair(invitation()) {}
-      val repository = PersonalRepository(session)
+      val repository = UserModelRepository(session)
       assertThrows(IllegalArgumentException::class.java) {
         repository.saveGoal(null, " ", "Outcome", "active", null)
       }
@@ -631,16 +631,16 @@ class GatewaySessionTest {
       val session = GatewaySession(context, fake,
         DeviceIdentity("xopc.gateway.device.understanding.p256.test.v1"), store)
       session.pair(invitation()) {}
-      val repository = PersonalRepository(session)
+      val repository = UserModelRepository(session)
       assertThrows(IllegalArgumentException::class.java) { repository.assertions("invalid", "") }
       assertThrows(IllegalArgumentException::class.java) { repository.assertion("../bad") }
       assertEquals("assertion-1", repository.assertions("review", "alpha beta", "next+page")
         .items.single().id)
       assertEquals("Project chat", repository.assertion("assertion-1").sources.single())
       assertThrows(java.time.DateTimeException::class.java) {
-        repository.updateProfile(PersonalProfile("Mia", "Designer", "they", "Not/AZone", "zh"))
+        repository.updateProfile(UserProfile("Mia", "Designer", "they", "Not/AZone", "zh"))
       }
-      assertEquals("Mia", repository.updateProfile(PersonalProfile(" Mia ", " Designer ",
+      assertEquals("Mia", repository.updateProfile(UserProfile(" Mia ", " Designer ",
         "they", "Asia/Shanghai", "zh")).callName)
       assertEquals(1, fake.profileWrites)
       assertThrows(IllegalArgumentException::class.java) {
@@ -945,12 +945,12 @@ class GatewaySessionTest {
         assertEquals("configuration-chat", automations.openConfiguration(null, null))
         assertEquals("configuration-chat", automations.openConfiguration("project-1", null))
         assertEquals("configuration-chat", automations.openConfiguration(null, "zh-CN"))
-        assertEquals(listOf(emptyMap(), mapOf("projectId" to "project-1"), mapOf("personalLocale" to "zh")),
+        assertEquals(listOf(emptyMap(), mapOf("projectId" to "project-1"), mapOf("assistantLocale" to "zh")),
           fake.automationConfigurationScopes)
-        val overview = PersonalOverviewAccess(restored, automations)
-        assertEquals("Personal reading", overview.work(0).current.single().title)
-        assertEquals("Personal report", overview.deliveries(0, "personal-chat").items.single().title)
-        assertEquals("personal-automation", overview.schedules().single().id)
+        val overview = AssistantOverviewAccess(restored, automations)
+        assertEquals("Assistant reading", overview.work(0).current.single().title)
+        assertEquals("Assistant report", overview.deliveries(0, "assistant-chat").items.single().title)
+        assertEquals("assistant-automation", overview.schedules().single().id)
         val project = progress.writeProject(ProjectMutation.Save(null, "Parity project", "Project brief",
           "abcdabcd-bbbb-cccc-dddd-eeeeeeeeeeee"))
         assertEquals("parity-project", project.id)
@@ -1334,8 +1334,8 @@ class GatewaySessionTest {
           libraryTrashed = false
           """{"ok":true}"""
         }
-        path == "/api/personal-agent" && method == "GET" ->
-          """{"ok":true,"payload":{"state":"ready","agentId":"personal","displayName":"Ada",
+        path == "/api/assistant" && method == "GET" ->
+          """{"ok":true,"payload":{"state":"ready","agentId":"assistant","displayName":"Ada",
             "conversationId":"bbbbbbbb-cccc-dddd-eeee-ffffffffffff"}}"""
         path.startsWith("/api/sessions?limit=") -> sessionPages[path] ?: """{"items":[],"hasMore":false}"""
         path == "/api/files/file-1" && method == "GET" ->
@@ -1463,15 +1463,15 @@ class GatewaySessionTest {
             "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
             "action":{"kind":"agent","instruction":"Summarize my day"},"state":{},"updatedAtMs":123}]}"""
         }
-        path == "/api/personal-agent/activity?view=work&limit=10&offset=0" && method == "GET" ->
-          """{"ok":true,"payload":{"current":[{"id":"task-1","title":"Personal reading","phase":"active",
+        path == "/api/assistant/activity?view=work&limit=10&offset=0" && method == "GET" ->
+          """{"ok":true,"payload":{"current":[{"id":"task-1","title":"Assistant reading","phase":"active",
              "operationalState":"running","updatedAt":300}],"items":[],"total":0}}"""
-        path == "/api/personal-agent/activity?view=deliverables&limit=15&offset=0" && method == "GET" ->
-          """{"ok":true,"payload":{"items":[{"id":"deliverable","artifact":{"title":"Personal report"}}],"nextOffset":null}}"""
-        path == "/api/personal-agent/schedules" && method == "GET" ->
-          """{"ok":true,"payload":[{"id":"personal-automation","name":"Personal automation","enabled":true,
+        path == "/api/assistant/activity?view=deliverables&limit=15&offset=0" && method == "GET" ->
+          """{"ok":true,"payload":{"items":[{"id":"deliverable","artifact":{"title":"Assistant report"}}],"nextOffset":null}}"""
+        path == "/api/assistant/schedules" && method == "GET" ->
+          """{"ok":true,"payload":[{"id":"assistant-automation","name":"Assistant automation","enabled":true,
             "trigger":{"kind":"schedule","schedule":{"kind":"cron","expr":"0 9 * * *"}},
-            "action":{"kind":"personal_task","instruction":"Summarize my day"},"state":{},"updatedAtMs":123}]}"""
+            "action":{"kind":"assistant_task","instruction":"Summarize my day"},"state":{},"updatedAtMs":123}]}"""
         path == "/api/projects" && method == "POST" -> {
           assertEquals("Parity project", input.getString("name"))
           assertEquals("Project brief", input.getString("description"))

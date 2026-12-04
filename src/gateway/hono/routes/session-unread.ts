@@ -1,14 +1,14 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
-import { getPersonalAgent, isPersonalConversation } from '../../../personal-agent/repository.js';
+import { getAssistant, isAssistantConversation } from '../../../assistant/repository.js';
 import {
   markAllOrdinaryConversationsRead,
   readConversationUnreadSnapshot,
   readConversationUnreadSummary,
   updateConversationReadCursor,
 } from '../../../storage/sqlite/conversation-unread-repository.js';
-import { getPersonalOwnerId } from '../../security/gateway-principal.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 import { ensureGatewayReadyForSessions } from './sessions/shared.js';
 
@@ -21,12 +21,12 @@ export function registerSessionUnreadRoutes(authenticated: Hono, deps: Authentic
     if (blocked) {
       return blocked;
     }
-    const ownerId = getPersonalOwnerId(c);
-    const adaConversationId = ownerId ? getPersonalAgent(ownerId)?.conversationId ?? null : null;
+    const ownerId = getAssistantOwnerId(c);
+    const assistantConversationId = ownerId ? getAssistant(ownerId)?.conversationId ?? null : null;
     const activeRunConversationIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
     return c.json({
       ok: true,
-      payload: readConversationUnreadSummary({ adaConversationId, activeRunConversationIds }),
+      payload: readConversationUnreadSummary({ assistantConversationId, activeRunConversationIds }),
     });
   });
 
@@ -43,12 +43,12 @@ export function registerSessionUnreadRoutes(authenticated: Hono, deps: Authentic
     }
     markAllOrdinaryConversationsRead();
     service.publishAllOrdinaryConversationsRead?.();
-    const ownerId = getPersonalOwnerId(c);
-    const adaConversationId = ownerId ? getPersonalAgent(ownerId)?.conversationId ?? null : null;
+    const ownerId = getAssistantOwnerId(c);
+    const assistantConversationId = ownerId ? getAssistant(ownerId)?.conversationId ?? null : null;
     const activeRunConversationIds = new Set((service.sessions.listActiveRuns?.() ?? []).map((run) => run.conversationId));
     return c.json({
       ok: true,
-      payload: readConversationUnreadSummary({ adaConversationId, activeRunConversationIds }),
+      payload: readConversationUnreadSummary({ assistantConversationId, activeRunConversationIds }),
     });
   });
 
@@ -72,8 +72,8 @@ export function registerSessionUnreadRoutes(authenticated: Hono, deps: Authentic
     }
     updateConversationReadCursor(key, parsed.data.transcriptId, parsed.data.lastSeq);
     service.publishConversationUnread?.(key, 'marked_read');
-    if (isPersonalConversation(key)) {
-      service.emit?.('personal.unread.updated', { conversationId: key });
+    if (isAssistantConversation(key)) {
+      service.emit?.('assistant.unread.updated', { conversationId: key });
     }
     return c.json({ ok: true, payload: readConversationUnreadSnapshot(key) });
   });

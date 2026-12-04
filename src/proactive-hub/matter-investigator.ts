@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
-import { PERSONAL_PROACTIVE_MESSAGE_TYPE, PersonalProactiveMessageSchema } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { createWebSearchTool } from '../agent/tools/web.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { Config } from '../config/schema.js';
-import { proactiveDeliveryGovernor } from '../personal-agent/proactivity/delivery-governor.js';
-import { getProactivitySettings, reserveModelCall } from '../personal-agent/proactivity/repository.js';
-import { getPersonalAgent, resolvePersonalOwnerId } from '../personal-agent/repository.js';
+import { proactiveDeliveryGovernor } from './proactivity/delivery-governor.js';
+import { getProactivitySettings, reserveModelCall } from './proactivity/repository.js';
+import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
 import { resolveModel } from '../providers/index.js';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
 import { extractAssistantText, getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
@@ -83,7 +83,7 @@ export class MatterInvestigatorService {
   constructor(private readonly deps: MatterInvestigatorDeps) {}
 
   private ownerId(): string {
-    return resolvePersonalOwnerId(this.deps.ownerId);
+    return resolveAssistantOwnerId(this.deps.ownerId);
   }
 
   private now(): number {
@@ -172,7 +172,7 @@ export class MatterInvestigatorService {
       if (this.deps.callModel) {
         return await this.deps.callModel('proactive.matter_investigate', prompt, controller.signal);
       }
-      const personal = getPersonalAgent(ownerId);
+      const personal = getAssistant(ownerId);
       const modelRef = resolveModelRouteForRole(this.deps.getConfig(), personal?.agentId, 'background').primary;
       if (!modelRef) throw new Error('Personal model is unavailable');
       const response = await completeWithResolvedCredentials(
@@ -292,7 +292,7 @@ export class MatterInvestigatorService {
   }
 
   private deliverPersonalChatMessage(matter: FollowUpMatter, text: string, now: number): string | null {
-    const personal = getPersonalAgent(matter.ownerId);
+    const personal = getAssistant(matter.ownerId);
     if (!personal || personal.state !== 'ready') return null;
 
     const txResult = runSqliteWriteTransaction(db => {
@@ -313,7 +313,7 @@ export class MatterInvestigatorService {
       const validThreadId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(matter.id)
         ? matter.id
         : randomUUID();
-      const message = PersonalProactiveMessageSchema.parse({
+      const message = ProactiveMessageSchema.parse({
         version: 1,
         outreachId,
         threadId: validThreadId,
@@ -329,7 +329,7 @@ export class MatterInvestigatorService {
       });
       appendTranscriptEntry(personal.conversationId, {
         role: 'custom',
-        customType: PERSONAL_PROACTIVE_MESSAGE_TYPE,
+        customType: PROACTIVE_MESSAGE_TYPE,
         content: message.text,
         details: message,
         display: true,
@@ -367,7 +367,7 @@ export class MatterInvestigatorService {
       }, now);
       if (expired) {
         this.deps.onMatterUpdated?.(expired);
-        this.deps.onPublishEvent?.('personal.follow_up.updated', { matterId: expired.id, status: expired.status });
+        this.deps.onPublishEvent?.('proactivity.follow_up.updated', { matterId: expired.id, status: expired.status });
       }
       return expired;
     }
@@ -434,7 +434,7 @@ export class MatterInvestigatorService {
         }, now);
         if (updated) {
           this.deps.onMatterUpdated?.(updated);
-          this.deps.onPublishEvent?.('personal.follow_up.updated', { matterId: updated.id, status: updated.status });
+          this.deps.onPublishEvent?.('proactivity.follow_up.updated', { matterId: updated.id, status: updated.status });
         }
         return updated;
       }
@@ -453,7 +453,7 @@ export class MatterInvestigatorService {
         }, now);
         if (updated) {
           this.deps.onMatterUpdated?.(updated);
-          this.deps.onPublishEvent?.('personal.follow_up.updated', { matterId: updated.id, status: updated.status });
+          this.deps.onPublishEvent?.('proactivity.follow_up.updated', { matterId: updated.id, status: updated.status });
         }
         return updated;
       }
@@ -477,13 +477,13 @@ export class MatterInvestigatorService {
         }, now);
         if (updated) {
           this.deps.onMatterUpdated?.(updated);
-          this.deps.onPublishEvent?.('personal.follow_up.updated', { matterId: updated.id, status: updated.status });
+          this.deps.onPublishEvent?.('proactivity.follow_up.updated', { matterId: updated.id, status: updated.status });
         }
         return updated;
       }
 
       // decision === 'contact_with_action'
-      const personal = getPersonalAgent(ownerId);
+      const personal = getAssistant(ownerId);
       const agentId = personal?.agentId ?? 'main';
       const hasActionOrDraft = Boolean(parsed.preparedDraft || (parsed.proposedActionKind && parsed.proposedActionKind !== 'acknowledge'));
       let inboxItemId: string | undefined;
@@ -550,7 +550,7 @@ export class MatterInvestigatorService {
       }, now);
       if (updated) {
         this.deps.onMatterUpdated?.(updated);
-        this.deps.onPublishEvent?.('personal.follow_up.updated', { matterId: updated.id, status: updated.status });
+        this.deps.onPublishEvent?.('proactivity.follow_up.updated', { matterId: updated.id, status: updated.status });
       }
       return updated;
     } catch (err) {

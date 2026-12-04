@@ -20,7 +20,7 @@ import { listSttProvidersForApi } from '../../../voice/stt/list-providers.js';
 import { listTtsProvidersForApi } from '../../../voice/tts/list-providers.js';
 import { listGlobalDefaults, updateGlobalDefaults } from '../../global-defaults-admin.js';
 import { readProviderSetupSnapshot } from '../../provider-model-setup.js';
-import { getPersonalOwnerId } from '../../security/gateway-principal.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
@@ -148,12 +148,12 @@ function usableChange(change: Change, { payload }: Awaited<ReturnType<typeof rea
 export function registerMobileModelSettingsRoutes(app: Hono, deps: AuthenticatedRouteDeps): void {
   const { service } = deps;
   app.get(path, async c => {
-    if (!getPersonalOwnerId(c)) return c.json({ ok: false, error: { message: 'A paired owner device is required.' } }, 403);
+    if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: { message: 'A paired owner device is required.' } }, 403);
     c.header('Cache-Control', 'no-store');
     return c.json({ ok: true, payload: (await readSettings(service.currentConfig)).payload });
   });
   app.patch(path, deps.strictRateLimitMiddleware, async c => {
-    if (!getPersonalOwnerId(c)) return c.json({ ok: false, error: { message: 'A paired owner device is required.' } }, 403);
+    if (!getAssistantOwnerId(c)) return c.json({ ok: false, error: { message: 'A paired owner device is required.' } }, 403);
     c.header('Cache-Control', 'no-store');
     const parsed = changeSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ ok: false, error: { message: 'Invalid model setting.' } }, 400);

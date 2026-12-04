@@ -155,7 +155,7 @@ export function ProactiveInboxCard({
       ? `关于「${item.title}」：${item.summary.slice(0, 200)}，帮我一起看看下一步怎么处理。`
       : `Regarding "${item.title}": ${item.summary.slice(0, 200)} — let's review the next step together.`;
     setSelectedItem(null);
-    window.location.hash = '#/personal';
+    window.location.hash = '#/assistant';
     window.setTimeout(() => {
       dispatchFillChatComposer(prompt);
     }, 60);

@@ -11,9 +11,9 @@ import { useState, type DragEvent } from 'react';
 import { Link, matchPath, useLocation } from 'react-router-dom';
 
 import { useUiExtensions } from '@/features/extensions/extension-provider';
-import { usePersonalProfile } from '@/features/personal-agent/use-personal-profile';
-import { personalUnreadLabel, usePersonalUnread } from '@/features/personal-agent/use-personal-unread';
-import { PersonalAvatar } from '@/features/personal-agent/personal-avatar';
+import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
+import { assistantUnreadLabel, useAssistantUnread } from '@/features/assistant/use-assistant-unread';
+import { AssistantAvatar } from '@/features/assistant/assistant-avatar';
 import { resolveLucideIcon, type LucideIcon } from '@/features/extensions/extension-nav-icon';
 import { extensionPagePath } from '@/features/extensions/extension-paths';
 import { messages } from '@/i18n/messages';
@@ -26,6 +26,11 @@ import {
 } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useNavOrderStore } from '@/stores/nav-order-store';
+import {
+  isSidebarDomainVisible,
+  useWorkspaceDisclosureStore,
+  type DisclosureModuleId,
+} from '@/stores/workspace-disclosure-store';
 
 const DRAG_MIME = 'application/x-xopc-sidebar-nav';
 export const DEFAULT_VISIBLE_NAV_ITEMS = 4;
@@ -78,14 +83,19 @@ export function SidebarNavItems({
   const copy = m.productNavigation;
   const activeDomain = matchPath('/chat/*', pathname) ? null : productDomainAtPath(pathname);
   const uiExtensions = useUiExtensions();
-  const { profile, displayName } = usePersonalProfile();
-  const personalUnreadCount = usePersonalUnread();
+  const { profile, displayName } = useAssistantProfile();
+  const personalUnreadCount = useAssistantUnread();
   const [popoverOpen, setPopoverOpen] = useState(false);
   const order = useNavOrderStore((state) => state.order);
   const setOrder = useNavOrderStore((state) => state.setOrder);
+  const disclosure = useWorkspaceDisclosureStore((state) => state.disclosure);
+  const justUnlocked = useWorkspaceDisclosureStore((state) => state.justUnlocked);
+  const unpinModule = useWorkspaceDisclosureStore((state) => state.unpinModule);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
-  const builtins: MenuItem[] = SIDEBAR_DOMAIN_IDS.map((domainId) => {
+  const visibleDomainIds = SIDEBAR_DOMAIN_IDS.filter((domainId) => isSidebarDomainVisible(disclosure, domainId));
+  const showSpaceDomain = isSidebarDomainVisible(disclosure, 'space');
+  const builtins: MenuItem[] = visibleDomainIds.map((domainId) => {
     const domain = productDomainDefinition(domainId);
     return {
       id: `builtin:${domainId === 'apps' ? 'localApps' : domainId}`,
@@ -118,9 +128,9 @@ export function SidebarNavItems({
     active: activeDomain === 'space',
   };
   const shortcuts = [...builtins, ...extensionItems];
-  const byId = new Map([...shortcuts, space].map((item) => [item.id, item]));
+  const byId = new Map([...shortcuts, ...(showSpaceDomain ? [space] : [])].map((item) => [item.id, item]));
   const orderedIds = [...new Set([...order, ...shortcuts.map(item => item.id)])].filter((id) => byId.has(id));
-  if (!order.includes(SPACE_NAV_ID)) {
+  if (showSpaceDomain && !order.includes(SPACE_NAV_ID)) {
     orderedIds.splice(orderedIds.indexOf('builtin:work') + 1, 0, SPACE_NAV_ID);
   }
   const ordered = orderedIds.map((id) => byId.get(id)!);
@@ -156,7 +166,18 @@ export function SidebarNavItems({
     setPopoverOpen(false);
   };
 
-  const renderLink = (item: MenuItem, inPopover = false) => (
+  const moduleIdForItem = (itemId: string): DisclosureModuleId | null => {
+    if (itemId === SPACE_NAV_ID) return 'space';
+    if (itemId === 'builtin:localApps') return 'apps';
+    if (itemId === 'builtin:capabilities') return 'capabilities';
+    return null;
+  };
+
+  const renderLink = (item: MenuItem, inPopover = false) => {
+    const moduleId = moduleIdForItem(item.id);
+    const highlighted = moduleId !== null && justUnlocked === moduleId;
+    const canUnpin = moduleId !== null && disclosure.preset !== 'full';
+    return (
     <Link
       key={item.id}
       to={item.to}
@@ -164,12 +185,17 @@ export function SidebarNavItems({
       aria-label={collapsed && !inPopover ? item.label : undefined}
       className={cn(
         rowClass(collapsed, item.active, inPopover),
+        highlighted && !item.active && 'bg-accent-soft text-accent-fg',
         draggingId === item.id && 'opacity-40',
         dropHint?.id === item.id && (dropHint.after
           ? 'shadow-[inset_0_-2px_0_0_var(--color-accent)]'
           : 'shadow-[inset_0_2px_0_0_var(--color-accent)]'),
       )}
       draggable
+      onContextMenu={canUnpin ? (event) => {
+        event.preventDefault();
+        void unpinModule(moduleId);
+      } : undefined}
       onDragStart={(event) => {
         event.dataTransfer.setData(DRAG_MIME, item.id);
         event.dataTransfer.effectAllowed = 'move';
@@ -184,7 +210,9 @@ export function SidebarNavItems({
       }}
       onDragLeave={() => setDropHint(null)}
       onDrop={(event) => drop(event, item.id)}
-      title={item.label}
+      title={canUnpin
+        ? (language === 'zh' ? `${item.label}（右键可收起）` : `${item.label} (right-click to unpin)`)
+        : item.label}
       onMouseEnter={() => preloadRouteForPath(item.to)}
       onFocus={() => preloadRouteForPath(item.to)}
       onClick={() => {
@@ -195,28 +223,29 @@ export function SidebarNavItems({
       <NavIcon Icon={item.Icon} />
       {!collapsed || inPopover ? <span className="truncate">{item.label}</span> : null}
     </Link>
-  );
+    );
+  };
 
   return (
     <>
       <Link
-        to="/personal"
-        aria-current={pathname === '/personal' ? 'page' : undefined}
-        className={cn('relative', rowClass(collapsed, pathname === '/personal'))}
+        to="/assistant"
+        aria-current={pathname === '/assistant' ? 'page' : undefined}
+        className={cn('relative', rowClass(collapsed, pathname === '/assistant'))}
         title={displayName}
-        onMouseEnter={() => preloadRouteForPath('/personal')}
-        onFocus={() => preloadRouteForPath('/personal')}
+        onMouseEnter={() => preloadRouteForPath('/assistant')}
+        onFocus={() => preloadRouteForPath('/assistant')}
         onClick={onNavigate}
       >
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden>
-          <PersonalAvatar appearance={profile?.appearance ?? 'loopi'} agentId={profile?.agentId} className="size-5" />
+          <AssistantAvatar appearance={profile?.appearance ?? 'loopi'} agentId={profile?.agentId} className="size-5" />
         </span>
         {!collapsed && <span className="min-w-0 flex-1 truncate">{displayName}</span>}
         {personalUnreadCount > 0 && <span
           aria-label={language === 'zh' ? `${personalUnreadCount} 条未读消息` : `${personalUnreadCount} unread messages`}
           className={cn('shrink-0 rounded-full bg-accent/15 px-1.5 text-center text-[10px] font-semibold leading-5 tabular-nums text-accent',
             collapsed ? 'absolute right-0 top-0 min-w-4 leading-4' : 'min-w-5')}
-        >{personalUnreadLabel(personalUnreadCount)}</span>}
+        >{assistantUnreadLabel(personalUnreadCount)}</span>}
       </Link>
       {visibleItems.map((item) => renderLink(item))}
       {overflow.length > 0 ? <Popover.Root open={popoverOpen} onOpenChange={setPopoverOpen}>

@@ -37,7 +37,7 @@ interface ArtifactTransfer {
 }
 
 interface UploadGrantRecord {
-  profile: 'durable' | 'computer-frame' | 'personal';
+  profile: 'durable' | 'computer-frame' | 'private';
   invocationId: string;
   endpointId: string;
   principalId?: string;
@@ -91,7 +91,7 @@ export class EndpointUploadService {
     this.pruneTimer.unref();
   }
 
-  createGrant(invocationId: string, endpointId: string, now = Date.now(), profile: 'durable' | 'computer-frame' | 'personal' = 'durable', principalId?: string, scope?: EndpointInvocationScope): EndpointUploadGrant {
+  createGrant(invocationId: string, endpointId: string, now = Date.now(), profile: 'durable' | 'computer-frame' | 'private' = 'durable', principalId?: string, scope?: EndpointInvocationScope): EndpointUploadGrant {
     const token = crypto.randomUUID();
     const grant: UploadGrantRecord = {
       profile,
@@ -100,7 +100,7 @@ export class EndpointUploadService {
       endpointId,
       token,
       expiresAt: now + GRANT_TTL_MS,
-      maxBytes: profile === 'computer-frame' ? COMPUTER_FRAME_MAX_BYTES : profile === 'personal' ? 10 * 1024 * 1024 : ENDPOINT_UPLOAD_MAX_BYTES,
+      maxBytes: profile === 'computer-frame' ? COMPUTER_FRAME_MAX_BYTES : profile === 'private' ? 10 * 1024 * 1024 : ENDPOINT_UPLOAD_MAX_BYTES,
       maxFiles: profile === 'durable' ? DEFAULT_MAX_FILES : 1,
       uploadedFileIds: [],
       scope,
@@ -314,7 +314,7 @@ export class EndpointUploadService {
       // Revalidate after async decode; cancellation may have revoked the grant.
       return this.upload({ ...params, validatedFrame: true });
     }
-    if (grant.profile === 'personal' && params.mimeType.startsWith('image/')) {
+    if (grant.profile === 'private' && params.mimeType.startsWith('image/')) {
       try {
         const { default: sharp } = await import('sharp');
         // Re-encoding removes EXIF (including GPS), embedded thumbnails and ancillary metadata.

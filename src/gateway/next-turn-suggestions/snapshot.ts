@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { PERSONAL_PROACTIVE_MESSAGE_TYPE, TASK_RESULT_DELIVERY_TYPE } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, TASK_RESULT_DELIVERY_TYPE } from '@xopcai/gateway-contract';
 
 import { mediaGenerationPhase } from '../../media/generation-changes.js';
 import { getSessionMetadata, getCurrentTranscriptId } from '../../storage/sqlite/session-repository.js';
@@ -70,7 +70,7 @@ export function readSuggestionSnapshot(conversationId: string): SuggestionSnapsh
   const rows = db.prepare(`SELECT payload_json FROM transcript_entries WHERE transcript_id = ?
     AND (entry_kind = 'message' AND role IN ('user','assistant')
       OR json_extract(payload_json, '$.customType') IN (?, ?)) ORDER BY seq DESC LIMIT 12`)
-    .all(transcriptId, TASK_RESULT_DELIVERY_TYPE, PERSONAL_PROACTIVE_MESSAGE_TYPE) as Array<{ payload_json: string }>;
+    .all(transcriptId, TASK_RESULT_DELIVERY_TYPE, PROACTIVE_MESSAGE_TYPE) as Array<{ payload_json: string }>;
   // Predict from what the user saw: background replies are assistant responses, not task reference prompts.
   const contextRows = rows.reverse().flatMap<TranscriptStoredRow>(row => {
     const stored = JSON.parse(row.payload_json) as TranscriptStoredRow;

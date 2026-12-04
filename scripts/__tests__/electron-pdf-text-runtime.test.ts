@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
 
-import { buildPersonalResultWorker } from '../build-personal-result-worker.mjs';
+import { buildTaskResultWorker } from '../build-task-result-worker.mjs';
 import { pruneElectronPdfjsRuntime } from '../prune-electron-pdfjs-runtime.mjs';
 
 function pdfFixture(contents: string) {
@@ -63,7 +63,7 @@ it('extracts PDF text in the packaged worker without Canvas or browser globals',
     cpSync(join(root, 'node_modules/pdfjs-dist'), join(dir, 'node_modules/pdfjs-dist'), { recursive: true, dereference: true });
     pruneElectronPdfjsRuntime(dir);
     expect(existsSync(join(dir, 'node_modules/@napi-rs/canvas'))).toBe(false);
-    await buildPersonalResultWorker(root, join(dir, 'result-extraction.mjs'));
+    await buildTaskResultWorker(root, join(dir, 'result-extraction.mjs'));
     writeFileSync(join(dir, 'check.mjs'), `
       import assert from 'node:assert/strict';
       import { createRequire } from 'node:module';

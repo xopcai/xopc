@@ -1,6 +1,6 @@
 import {
   parseFileResourceArtifactUri, parseProductDeliveryEnvelope, parseTaskResultDelivery, parseTurnOutcome, TASK_RESULT_DELIVERY_TYPE,
-  type PersonalDeliverable, type PersonalDeliverablesPage, type TurnOutcomeDeliverable,
+  type Deliverable, type DeliverablesPage, type TurnOutcomeDeliverable,
 } from '@xopcai/gateway-contract';
 
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
@@ -32,7 +32,7 @@ export function isAvailableDeliverable(item: TurnOutcomeDeliverable, now: number
     && (!item.expiresAt || Date.parse(item.expiresAt) > now);
 }
 
-function generatedMediaDeliverable(row: DeliverableRow): PersonalDeliverable | undefined {
+function generatedMediaDeliverable(row: DeliverableRow): Deliverable | undefined {
   if ((row.kind !== 'music' && row.kind !== 'video') || !row.conversation_id) return;
   const music = row.kind === 'music';
   const uri = `/api/${row.kind}-generation/sessions/${encodeURIComponent(row.conversation_id)}/jobs/${encodeURIComponent(row.id)}/${music ? 'audio' : 'video'}`;
@@ -53,7 +53,7 @@ function generatedMediaDeliverable(row: DeliverableRow): PersonalDeliverable | u
   };
 }
 
-export function listDeliverables(scope: { conversationId: string } | { taskId: string }, limit: number, offset = 0): PersonalDeliverablesPage {
+export function listDeliverables(scope: { conversationId: string } | { taskId: string }, limit: number, offset = 0): DeliverablesPage {
   const personal = 'conversationId' in scope;
   const rows = getSqliteDatabase().prepare(`WITH selected_tasks AS (
       SELECT t.task_id, t.title FROM tasks t
@@ -100,7 +100,7 @@ export function listDeliverables(scope: { conversationId: string } | { taskId: s
 
   const now = Date.now();
   const seen = new Set<string>();
-  const items: PersonalDeliverable[] = [];
+  const items: Deliverable[] = [];
   for (const row of rows) {
     const generated = generatedMediaDeliverable(row);
     const candidates = generated ? [generated] : publishedDeliverables(row, now);
@@ -115,7 +115,7 @@ export function listDeliverables(scope: { conversationId: string } | { taskId: s
   return { items, nextOffset: null };
 }
 
-function publishedDeliverables(row: DeliverableRow, now: number): PersonalDeliverable[] {
+function publishedDeliverables(row: DeliverableRow, now: number): Deliverable[] {
   const entry = JSON.parse(row.payload_json);
   const delivery = parseTaskResultDelivery(row.kind === 'delivery' ? entry : entry.details);
   const outcome = parseTurnOutcome(row.kind === 'outcome' ? entry : delivery?.outcome ?? entry.data ?? entry.metadata?.turnOutcome);
@@ -125,7 +125,7 @@ function publishedDeliverables(row: DeliverableRow, now: number): PersonalDelive
     ? { id: row.task_id, title: row.task_title, conversationId: row.conversation_id ?? undefined }
     : delivery ? { id: delivery.taskId, title: delivery.taskTitle } : undefined;
   const base = { turnId, createdAt: row.created_at, task };
-  const candidates: PersonalDeliverable[] = [];
+  const candidates: Deliverable[] = [];
   for (const artifact of outcome?.deliverables ?? []) {
     if (!isAvailableDeliverable(artifact, now)) continue;
     const sourceFileId = artifact.sourceFileId ?? parseFileResourceArtifactUri(artifact.uri ?? '');

@@ -17,7 +17,7 @@ import type {
 import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
-import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
+import { isAssistantDelegatedTask } from '../assistant/repository.js';
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { getConnectorConnection } from '../storage/sqlite/connector-repository.js';
 import { loadTranscriptRowsForSession } from '../storage/sqlite/transcript-repository.js';
@@ -28,7 +28,7 @@ import { TaskDependencyService } from './task-dependency-service.js';
 import { TaskReadModelProjector, type TaskReadModel } from './task-read-model-projector.js';
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { captureExecutionRequirements, savedExecutionRequirements } from './task-execution-capabilities.js';
-import { resolvePersonalResultReference } from '../personal-agent/result-reader.js';
+import { resolveTaskResultReference } from './result-reader/result-reader.js';
 import { TaskOriginRepository } from './task-origin-repository.js';
 import type { TurnContextRef } from '../agent/source-context/types.js';
 import { captureTaskHandoff, captureWorkspaceFileHandoff, replaceUnresolvedTaskHandoffReferences, type WorkspaceFileInput } from './task-handoff.js';
@@ -222,7 +222,7 @@ export class TaskApplicationService {
         });
       } else if (started.ok === false && started.reason === 'blocked') {
         const waits = this.#runs.listActiveWaits(current.id);
-        if (!isPersonalDelegatedTask(current.id) && !waits.some((wait) => wait.kind === 'approval' || wait.kind === 'user_input')) {
+        if (!isAssistantDelegatedTask(current.id) && !waits.some((wait) => wait.kind === 'approval' || wait.kind === 'user_input')) {
           enqueueTaskAttentionRequiredEvent(db, {
             taskId: current.id,
             taskTitle: current.title,
@@ -250,7 +250,7 @@ export class TaskApplicationService {
     if (task.version !== input.expectedVersion) return { ok: false, reason: 'conflict', model: this.#projector.project(task) };
     if (this.#runs.getActiveRoot(task.id) || this.#runs.listActiveWaits(task.id).length || !this.#runs.getLatestRoot(task.id)
       || !['closed', 'review'].includes(task.phase) || task.resolution && task.resolution !== 'done') return { ok: false, reason: 'invalid_transition', model: this.#projector.project(task) };
-    const baseline = resolvePersonalResultReference(input.conversationId, input.baselineResultId);
+    const baseline = resolveTaskResultReference(input.conversationId, input.baselineResultId);
     const latest = this.#deliveries.getLatestForTask(task.id);
     if (baseline.taskId !== task.id || resultReferenceVersion(baseline) !== input.baselineVersion || latest?.deliveryId !== baseline.deliveryId) return { ok: false, reason: 'conflict', model: this.#projector.project(task) };
     const instruction = input.instruction.trim();
@@ -916,7 +916,7 @@ export class TaskApplicationService {
       if (result.ok === false) {
         if (result.reason === 'blocked') {
           const waits = this.#runs.listActiveWaits(task.id);
-          if (!isPersonalDelegatedTask(task.id) && !waits.some((wait) => wait.kind === 'approval' || wait.kind === 'user_input')) {
+          if (!isAssistantDelegatedTask(task.id) && !waits.some((wait) => wait.kind === 'approval' || wait.kind === 'user_input')) {
             enqueueTaskAttentionRequiredEvent(db, {
               taskId: task.id,
               taskTitle: task.title,
@@ -987,7 +987,7 @@ export class TaskApplicationService {
       }
       const task = this.#tasks.require(run.taskId);
       const zh = resolveTaskLocale(task) === 'zh';
-      const personal = isPersonalDelegatedTask(task.id);
+      const personal = isAssistantDelegatedTask(task.id);
       const activeConversationId = new TaskConversationRepository().getState(task.id)?.activeConversationId;
       const alreadyWaiting = this.#runs.listActiveWaits(task.id).length > 0;
       const current = !run.parentRunId && run.contractVersion === task.latestContractVersion

@@ -31,7 +31,7 @@ describe('MessageBubble context reference attachment', () => {
     container.remove();
   });
 
-  it.each(['/chat/session-1', '/personal'])('previews a referenced Note without leaving %s', (origin) => {
+  it.each(['/chat/session-1', '/assistant'])('previews a referenced Note without leaving %s', (origin) => {
     act(() => {
       root.render(
         <MemoryRouter initialEntries={[`${origin}?view=full`]}>

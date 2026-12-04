@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 
-import { personalDescriptor, ENDPOINT_TEXT_OUTPUT_SCHEMA } from '@xopcai/endpoint-tools-protocol';
+import { deviceDataDescriptor, ENDPOINT_TEXT_OUTPUT_SCHEMA } from '@xopcai/endpoint-tools-protocol';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
 import { REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 
@@ -165,7 +165,7 @@ describe('EndpointToolProvider', () => {
     const root = mkdtempSync(join(tmpdir(), 'xopc-personal-provider-'));
     const native = new EndpointToolRuntime({ uploadRoot: root, audit: { started: vi.fn(), finished: vi.fn() } });
     try {
-      const descriptor = personalDescriptor('mobile.file.pick');
+      const descriptor = deviceDataDescriptor('mobile.file.pick');
       native.registry.register({ principalId: 'phone-owner', endpointId: 'phone', connectionInstanceId: randomUUID(),
         displayName: 'Phone', kind: 'mobile', platform: 'android', appVersion: '1', availability: 'foreground', nonce: randomUUID(), signedAt: Date.now(),
         signature: 'fixture-signature', tools: [descriptor] }, 'connection', { readyState: 1, send: () => {}, close: () => {} });

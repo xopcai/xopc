@@ -84,7 +84,7 @@ internal sealed interface MobileRoute {
   data class AutomationSetupChat(
     val projectId: String? = null,
     val prompt: String? = null,
-    val personalSchedule: Boolean = false,
+    val assistantSchedule: Boolean = false,
     val conversationId: String? = null,
   ) : MobileRoute {
     override val routeKey: String get() = "automationSetupChat:${projectId.orEmpty()}:${conversationId.orEmpty()}"
@@ -94,8 +94,8 @@ internal sealed interface MobileRoute {
     override val routeKey: String get() = "conversationSearch"
   }
 
-  data class PersonalOverview(val allowsConversationSharing: Boolean = true) : MobileRoute {
-    override val routeKey: String get() = "personalOverview"
+  data class AssistantOverview(val allowsConversationSharing: Boolean = true) : MobileRoute {
+    override val routeKey: String get() = "assistantOverview"
   }
 
   // Work domain
@@ -164,7 +164,7 @@ internal sealed interface MobileRoute {
     override val routeKey: String = "libraryBrowse"
   }
 
-  // System & Personal domain
+  // System & Me domain
   data class Capabilities(val section: String? = null) : MobileRoute {
     override val routeKey: String get() = "capabilities:${section.orEmpty()}"
   }
@@ -177,8 +177,8 @@ internal sealed interface MobileRoute {
     override val routeKey: String get() = "aboutYou:${itemId.orEmpty()}:$startSection"
   }
 
-  data object PersonalGoals : MobileRoute {
-    override val routeKey: String = "personalGoals"
+  data object UserGoals : MobileRoute {
+    override val routeKey: String = "userGoals"
   }
 
   data object ShareCenter : MobileRoute {
@@ -242,7 +242,7 @@ internal data class MobileNavSnapshot(
     activeStack.isEmpty() && !fullScreenOverlayActive
 
   /** Ada unread only clears when strictly viewing Ada root in foreground with no sidebar or overlay. */
-  fun shouldMarkPersonalRead(appInForeground: Boolean, fullScreenOverlayActive: Boolean): Boolean =
+  fun shouldMarkAssistantRead(appInForeground: Boolean, fullScreenOverlayActive: Boolean): Boolean =
     selectedTab == MobileTab.Ada &&
       stackFor(MobileTab.Ada).isEmpty() &&
       !sidebarOpen &&
@@ -372,16 +372,16 @@ internal data class MobileNavSnapshot(
 
   /**
    * Opens a conversation selected from ConversationSearch.
-   * - Personal agent (Ada): jumps to Ada root (clears adaStack).
+   * - Assistant (Ada): jumps to Ada root (clears adaStack).
    * - Ordinary chat: pushes SessionChat directly on top of ConversationSearch so Back returns to search.
    */
   fun openFromSearch(
     conversationId: String,
-    isPersonalAgent: Boolean,
+    isAssistant: Boolean,
     agentId: String = "main",
     title: String? = null,
   ): MobileNavSnapshot {
-    if (isPersonalAgent) {
+    if (isAssistant) {
       return copy(
         selectedTab = MobileTab.Ada,
         stacks = stacks + (MobileTab.Ada to emptyList()),
@@ -651,8 +651,8 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
   fun allowSidebarEdgeSwipe(fullScreenOverlayActive: Boolean): Boolean =
     snapshot.allowSidebarEdgeSwipe(fullScreenOverlayActive)
 
-  fun shouldMarkPersonalRead(appInForeground: Boolean, fullScreenOverlayActive: Boolean): Boolean =
-    snapshot.shouldMarkPersonalRead(appInForeground, fullScreenOverlayActive)
+  fun shouldMarkAssistantRead(appInForeground: Boolean, fullScreenOverlayActive: Boolean): Boolean =
+    snapshot.shouldMarkAssistantRead(appInForeground, fullScreenOverlayActive)
 
   fun scrollToTopRevision(tab: MobileTab): Int = snapshot.scrollToTopRevision(tab)
 
@@ -701,11 +701,11 @@ internal class MobileTabNavState(initial: MobileNavSnapshot = MobileNavSnapshot(
 
   fun openFromSearch(
     conversationId: String,
-    isPersonalAgent: Boolean,
+    isAssistant: Boolean,
     agentId: String = "main",
     title: String? = null,
   ) {
-    snapshot = snapshot.openFromSearch(conversationId, isPersonalAgent, agentId, title)
+    snapshot = snapshot.openFromSearch(conversationId, isAssistant, agentId, title)
   }
 
   fun openSidebarTool(route: MobileRoute) {

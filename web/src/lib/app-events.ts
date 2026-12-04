@@ -43,6 +43,7 @@ export interface AppEventMap {
     name?: string;
     handoffUpdated?: boolean;
   };
+  'workspace-disclosure-updated': unknown;
 }
 
 export type AppEventName = keyof AppEventMap;

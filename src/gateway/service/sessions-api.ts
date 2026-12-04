@@ -29,7 +29,7 @@ import { performSessionReset, type SessionResetResult } from '../session-reset-s
 import { abortExternalTurn, forkExternalSession, getExternalConversationAgent } from '../../agent/external/index.js';
 import { resolveAgentIdFromConversationId } from '../../routing/agent-session-key.js';
 import type { ActiveExecution } from './active-execution.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import type { GatewayPrincipal } from '../security/gateway-principal.js';
 import { performSessionHandoff, SessionHandoffError } from './session-handoff.js';
 
@@ -301,7 +301,7 @@ export class GatewaySessionsApi {
   // ── Lifecycle (delete / rename / tag / pin / archive) ─────────────────
 
   async delete(key: string): Promise<{ deleted: boolean }> {
-    if (isPersonalConversation(key) || activeExternalTurnReplacements.has(key)) return { deleted: false };
+    if (isAssistantConversation(key) || activeExternalTurnReplacements.has(key)) return { deleted: false };
     await abortExternalTurn(key);
     const transcriptRows = await this.opts.sessionIndex.getStore()
       .loadTranscriptHistoryRows(key)
@@ -316,7 +316,7 @@ export class GatewaySessionsApi {
 
   /** Reset transcript in place (archive + new session id); preserves session key and overrides. */
   async reset(key: string): Promise<SessionResetResult> {
-    if (isPersonalConversation(key)) return { ok: false, error: 'Personal AI conversation cannot be reset' };
+    if (isAssistantConversation(key)) return { ok: false, error: 'Personal AI conversation cannot be reset' };
     const result = await performSessionReset(key, {
       sessionIndex: this.opts.sessionIndex,
       getAgentService: this.opts.getAgentService,
@@ -329,8 +329,8 @@ export class GatewaySessionsApi {
   }
 
   async deleteMany(keys: string[]): Promise<{ success: string[]; failed: string[] }> {
-    const protectedKeys = keys.filter(isPersonalConversation);
-    const deletableKeys = keys.filter(key => !isPersonalConversation(key));
+    const protectedKeys = keys.filter(isAssistantConversation);
+    const deletableKeys = keys.filter(key => !isAssistantConversation(key));
     await Promise.all(deletableKeys.map(abortExternalTurn));
     const result = await this.opts.sessionIndex.deleteSessions(deletableKeys);
     return { success: result.success, failed: [...result.failed, ...protectedKeys] };

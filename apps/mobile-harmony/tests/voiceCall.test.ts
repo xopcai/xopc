@@ -256,7 +256,7 @@ describe('Harmony voice connection recovery', () => {
     try {
       let releasePlayback!: () => void;
       mocks.ensurePlaybackReady.mockImplementationOnce(() => new Promise<void>(resolve => { releasePlayback = resolve; }));
-      const starting = call.start({} as never, { conversationId: 'personal', mode: 'assistant', name: 'AI', background: false });
+      const starting = call.start({} as never, { conversationId: 'assistant', mode: 'assistant', name: 'AI', background: false });
       await vi.waitFor(() => expect(mocks.ensurePlaybackReady).toHaveBeenCalledOnce());
       expect(call.phase).toBe('connecting');
       expect(mocks.send).not.toHaveBeenCalledWith('session.output_ready', expect.anything());

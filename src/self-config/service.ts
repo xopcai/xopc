@@ -6,8 +6,8 @@ import type { AgentDefaults } from '../agent-config/index.js';
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { ConfigSchema, type Config } from '../config/schema.js';
 import { listGlobalDefaults, prepareUpdateGlobalDefaults, updateGlobalDefaults } from '../gateway/global-defaults-admin.js';
-import { getPersonalAgent } from '../personal-agent/repository.js';
-import { patchPersonalProfile, PersonalAppearanceSchema } from '../personal-agent/service.js';
+import { getAssistant } from '../assistant/repository.js';
+import { patchAssistantProfile, AssistantAppearanceSchema } from '../assistant/service.js';
 import { isRecord } from '../utils/is-record.js';
 import { voiceCallPreferencesPatchSchema } from '@xopcai/realtime-protocol/voice';
 import {
@@ -84,7 +84,7 @@ const VoiceSttPatchSchema = z.strictObject({
 
 const PersonalProfilePatchSchema = z.strictObject({
   displayName: z.string().trim().min(1).max(60).optional(),
-  appearance: PersonalAppearanceSchema.optional(),
+  appearance: AssistantAppearanceSchema.optional(),
   voiceCallPreferences: voiceCallPreferencesPatchSchema.optional(),
   messageReactionsEnabled: z.boolean().optional(),
 }).refine((value) => Object.keys(value).length > 0, 'Provide at least one Personal AI profile field.');
@@ -392,7 +392,7 @@ export class SelfConfigService {
       return { ok: false, tier: 1, error: parsed.error.issues[0]?.message ?? 'Invalid personal profile patch' };
     }
     const ownerId = options.ownerId ?? 'local-owner';
-    const current = getPersonalAgent(ownerId);
+    const current = getAssistant(ownerId);
     if (!current || current.state !== 'ready') {
       return { ok: false, tier: 1, error: 'Personal AI is not initialized yet.' };
     }
@@ -444,7 +444,7 @@ export class SelfConfigService {
         evictSessionAgent: (conversationId: string) => this.deps.evictSessionAgent?.(conversationId),
       },
     };
-    const updated = await patchPersonalProfile(
+    const updated = await patchAssistantProfile(
       host,
       ownerId,
       current.revision,
@@ -465,15 +465,15 @@ export class SelfConfigService {
       target: 'personal_agent.profile',
       title: 'Personal AI profile',
       summary: `Updated Personal AI profile: ${changes.map((c) => `${c.field} → ${c.after}`).join(', ')}`,
-      settingsSection: 'personal',
+      settingsSection: 'assistant',
       changes,
       createdAt: Date.now(),
       canRollback: true,
     };
     this.recordReceipt(receipt, async () => {
-      const latest = getPersonalAgent(ownerId);
+      const latest = getAssistant(ownerId);
       if (!latest || latest.state !== 'ready') throw new Error('Personal AI is unavailable');
-      const restored = await patchPersonalProfile(
+      const restored = await patchAssistantProfile(
         host,
         ownerId,
         updated.revision,

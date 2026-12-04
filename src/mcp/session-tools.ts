@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { CapabilityError, defineReadCapability, type CapabilityContext, type CapabilityDispatcher } from '../capabilities/runtime/dispatcher.js';
 import type { Config } from '../config/schema.js';
 import { canShareConversationHistory, canSearchHistoryEntry } from '../session/history-recall-policy.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import {
   isRuntimeOnlyTranscriptMessage,
   isTranscriptCompactionEntry,
@@ -94,7 +94,7 @@ function isSessionSafeForExternalMcp(
   if (context.mcpProjectIds?.length && (!session.projectId || !context.mcpProjectIds.includes(session.projectId))) {
     if (!isDirectHandoffAncestor(context.conversationId, session.key)) return false;
   }
-  if (session.hiddenFromSessionList || isPersonalConversation(session.key)) return false;
+  if (session.hiddenFromSessionList || isAssistantConversation(session.key)) return false;
   if (canShareConversationHistory(cfg, session.key, context.conversationId)) return true;
   return session.sessionType === 'chat' && isDirectHandoffAncestor(context.conversationId, session.key);
 }

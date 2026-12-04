@@ -7,7 +7,7 @@
  */
 
 import type { EmbeddedContextFile } from '../bootstrap/types.js';
-import { buildPersonalAssistantSection } from '../../personal-agent/prompts.js';
+import { buildAssistantPromptSection } from '../../assistant/prompts.js';
 import type { AgentProfile } from '../../agent-config/index.js';
 import type { ResponseLanguage } from '../../i18n/response-language.js';
 import { buildActionTrustPrompt, type UserTrustLevel } from '../../user-context/trust-policy.js';
@@ -122,7 +122,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
       customInstructions?.trim()
         ? `<custom_instructions>\n${customInstructions.trim()}\n</custom_instructions>`
         : undefined,
-      isPersonal ? buildPersonalAssistantSection(toolNames) : undefined,
+      isPersonal ? buildAssistantPromptSection(toolNames) : undefined,
       activeProjectContext,
       buildAgentIdentitySection(agentProfile),
       buildResponseLanguageSection(responseLanguage, agentProfile?.language),
@@ -167,7 +167,7 @@ export function buildSystemPrompt(workspaceDir: string, options: SystemPromptOpt
   }
 
   if (isPersonal) {
-    stableSections.push(buildPersonalAssistantSection(toolNames));
+    stableSections.push(buildAssistantPromptSection(toolNames));
   }
 
   const providerStablePrefix = buildOverridablePromptSection({
