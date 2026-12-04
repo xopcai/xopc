@@ -632,6 +632,8 @@ describe('lazy route bundles', () => {
   });
   it('maps browser sessions without swallowing browser control routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/browser-session')?.id).toBe('browser-session');
+    expect(findAuthenticatedLazyRouteBundle('/api/tunnel/browser-sessions')?.id).toBe('tunnel');
+    expect(findAuthenticatedLazyRouteBundle('/api/browser-session/tunnel')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser-sessions')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/browser/tab-bindings')?.id).not.toBe('browser-session');
   });

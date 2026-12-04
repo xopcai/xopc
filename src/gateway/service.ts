@@ -82,6 +82,7 @@ import {
   pruneAiUsageEvents,
 } from '../storage/sqlite/ai-usage-repository.js';
 import { isBrowserSessionActive } from '../storage/sqlite/browser-session-repository.js';
+import { getTunnelBrowserOrigin, TUNNEL_BROWSER_PREFIX } from './security/tunnel-browser.js';
 import {
   buildConversationUnreadEventPayload,
   type ConversationUnreadDomain,
@@ -210,6 +211,11 @@ export class GatewayService {
   readonly endpointTools = new EndpointToolRuntime({ artifactBroker: this.artifactBroker });
   readonly secretRequests = new SecretRequests();
   private isRealtimePrincipalActive = (principalId: string): boolean => {
+    if (principalId.startsWith(TUNNEL_BROWSER_PREFIX)) {
+      const origin = getTunnelBrowserOrigin();
+      try { return !!origin && isBrowserSessionActive(principalId.slice(TUNNEL_BROWSER_PREFIX.length), this.auth, origin); }
+      catch { return false; }
+    }
     if (!principalId.startsWith('browser:')) return true;
     try { return isBrowserSessionActive(principalId.slice('browser:'.length), this.auth); } catch { return false; }
   };

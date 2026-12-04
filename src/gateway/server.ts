@@ -13,6 +13,9 @@ import { GatewayService } from './service.js';
 import { createHonoApp } from './hono/app.js';
 import { handleSiteShareUpgrade } from '../share/site-share-router.js';
 import { configureTunnelFromGatewayConfig } from '../tunnel/gateway-lifecycle.js';
+import { getTunnelService } from '../tunnel/tunnel-service.js';
+import { loadTunnelState } from '../tunnel/tunnel-state.js';
+import { isLegacyTunnelHost, markTunnelUpgrade, TUNNEL_INGRESS } from './security/tunnel-ingress.js';
 
 export interface GatewayServerConfig {
   port: number;
@@ -28,6 +31,7 @@ export interface GatewayServerConfig {
 
 export class GatewayServer {
   private server?: ServerType;
+  private tunnelServer?: ServerType;
   private extraServers: ServerType[] = [];
   private readonly serverSockets = new Map<ServerType, Set<Socket>>();
   private stopPromise: Promise<void> | null = null;
@@ -88,7 +92,7 @@ export class GatewayServer {
     const app = createHonoApp({ service: this.service, listenHost: bindHost });
 
     const primaryHost = listenHosts[0] ?? bindHost;
-    const attachUpgrade = (server: ServerType): void => {
+    const attachUpgrade = (server: ServerType, tunnelIngress = false): void => {
       // `@hono/node-server`'s `serve()` returns the underlying `http.Server`.
       const inner = server as unknown as {
         on(event: 'connection', listener: (socket: Socket) => void): void;
@@ -102,10 +106,16 @@ export class GatewayServer {
       });
       inner.on('upgrade', (req, socket, head) => {
         try {
+          if (tunnelIngress) markTunnelUpgrade(req);
+          else if (isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl)) {
+            socket.destroy();
+            return;
+          }
           if (this.service.voiceRealtime.handleUpgrade(req, socket, head)) return;
           if (this.service.discussionLiveStreams.handleUpgrade(req, socket, head)) return;
           if (this.service.realtime.handleUpgrade(req, socket, head)) return;
-          if (handleSiteShareUpgrade(this.service, req, socket, head)) return;
+          if ((!tunnelIngress || !isLegacyTunnelHost(req.headers.host, loadTunnelState()?.publicUrl))
+            && handleSiteShareUpgrade(this.service, req, socket, head)) return;
           socket.destroy();
         } catch (err) {
           console.error('[GatewayServer] WebSocket upgrade error:', err);
@@ -117,6 +127,27 @@ export class GatewayServer {
         }
       });
     };
+
+    // Only this listener is handed to frpc. Forwarded headers never select its policy.
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tunnelServer = serve({
+          fetch: (request, env) => app.fetch(request, { ...env, [TUNNEL_INGRESS]: true }),
+          port: 0,
+          hostname: '127.0.0.1',
+        }, (address) => {
+          tunnelServer.off('error', reject);
+          getTunnelService().setIngressPort(address.port);
+          resolve();
+        });
+        tunnelServer.once('error', reject);
+        this.tunnelServer = tunnelServer;
+        attachUpgrade(tunnelServer, true);
+      });
+    } catch (err) {
+      await this.stop();
+      throw err;
+    }
 
     this.server = serve(
       {
@@ -184,7 +215,7 @@ export class GatewayServer {
     };
 
     const primaryServer = this.server;
-    const extraServers = this.extraServers;
+    const extraServers = this.tunnelServer ? [...this.extraServers, this.tunnelServer] : this.extraServers;
     const closePromises = [closeServer(primaryServer), ...extraServers.map(closeServer)];
     const activeServers = [primaryServer, ...extraServers].filter(
       (server): server is ServerType => server !== undefined,
@@ -192,12 +223,19 @@ export class GatewayServer {
 
     // Begin refusing new HTTP connections first, then close realtime WebSockets and the
     // remaining service resources while the HTTP close callbacks drain in parallel.
-    await this.service.stop();
-    for (const server of activeServers) forceCloseServer(server);
-    await Promise.all(closePromises);
+    try {
+      if (this.tunnelServer) await getTunnelService().shutdown().catch((err) => {
+        console.error('[GatewayServer] Tunnel shutdown failed:', err);
+      });
+      await this.service.stop();
+    } finally {
+      for (const server of activeServers) forceCloseServer(server);
+      await Promise.all(closePromises);
+    }
     for (const server of activeServers) this.serverSockets.delete(server);
 
     this.server = undefined;
+    this.tunnelServer = undefined;
     this.extraServers = [];
 
     console.log('[GatewayServer] Gateway server stopped');
@@ -213,6 +251,7 @@ export class GatewayServer {
     };
 
     close(this.server);
+    close(this.tunnelServer);
     for (const extra of this.extraServers) {
       close(extra);
     }
