@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { SEEDANCE_VIDEO_MODEL_REF, type ImageGenerationSession, type MusicGenerationSession, type VideoGenerationDraft, type VideoGenerationJob, type VideoGenerationSession } from '@xopcai/gateway-contract';
-import { act, type ReactNode } from 'react';
+import { act, useRef, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
+import { messages as getMessages } from '@/i18n/messages';
+import { useChatMediaTimeline } from '../../use-chat-media-timeline';
+import { useChatTimelineScrollSync } from '../../use-chat-timeline-scroll-sync';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../messages.types';
 import { sessionWireToUiMessages } from '../agent-messages';
@@ -10,8 +13,13 @@ import { useChatImageGeneration } from '../../image/chat-image-generation';
 import { useChatMusicGeneration } from '../../music/chat-music-generation';
 import { useChatVideoGeneration } from '../../video/chat-video-generation';
 
-const mediaCache = vi.hoisted(() => ({ data: undefined as ImageGenerationSession | MusicGenerationSession | VideoGenerationSession | undefined, mutate: vi.fn() }));
-vi.mock('swr', () => ({ default: () => mediaCache }));
+const mediaCache = vi.hoisted(() => ({
+  data: undefined as ImageGenerationSession | MusicGenerationSession | VideoGenerationSession | undefined,
+  byKind: undefined as Record<string, unknown> | undefined,
+  mutate: vi.fn(),
+}));
+vi.mock('swr', () => ({ default: (url: string | null) => mediaCache.byKind
+  ? { data: mediaCache.byKind[url?.match(/\/api\/([^/]+)/)?.[1] ?? ''], mutate: mediaCache.mutate } : mediaCache }));
 
 vi.mock('@/features/chat/rendering/connected-message-bubble', () => ({
   ConnectedMessageBubble: ({ message, messageIndex, onRetryUserMessageRound }: {
@@ -29,7 +37,7 @@ describe('conversation timeline', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
     container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   });
-  afterEach(() => { act(() => root.unmount()); container.remove(); mediaCache.data = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  afterEach(() => { act(() => root.unmount()); container.remove(); mediaCache.data = undefined; mediaCache.byKind = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
   it('interleaves results by time while retaining transcript action indices', () => {
     const retry = vi.fn();
@@ -93,10 +101,10 @@ describe('conversation timeline', () => {
     expect(container.querySelector('[data-chat-timeline-entry]')?.classList.contains('-mt-5')).toBe(true);
   });
 
-  it.each(['live', 'history', 'compact', 'running-race', 'stripped-wire'])('puts an image card after its originating %s reply', (source) => {
+  it.each(['live', 'history', 'compact', 'stripped-wire'])('puts an image card after its originating %s reply', (source) => {
     const imageId = 'e5a68f14618a99ab15460805fa291506cff3eec0268507b74ee7e483b28eda10';
     const receipt = { id: imageId, workId: imageId, versionNumber: 1, state: 'queued' };
-    const toolResult = source === 'compact' || source === 'running-race'
+    const toolResult = source === 'compact'
       ? undefined
       : JSON.stringify(source === 'live' ? { details: receipt } : receipt);
     const list: Message[] = source === 'stripped-wire'
@@ -116,7 +124,7 @@ describe('conversation timeline', () => {
             ...(source === 'compact' ? { generatedMediaIds: [imageId] } : {}),
             content: [
               { type: 'tool_use', id: 'create', name: 'image_generation',
-                status: source === 'running-race' ? 'running' : 'done',
+                status: 'done',
                 ...(toolResult ? { result: toolResult } : {}) },
               { type: 'text', text: 'Image is queued' },
             ] },
@@ -127,15 +135,73 @@ describe('conversation timeline', () => {
       state: 'running', error: null, createdAt: 20, images: [],
     }] };
     function ImageConversation() {
-      const entries = useChatImageGeneration('conversation', 'zh', source === 'running-race', list);
+      const entries = useChatImageGeneration('conversation', 'zh', false, list);
       return <MessageList messages={list} timelineEntries={entries}
-        streaming={source === 'running-race'} progress={null} reasoningLevel="off" registerListContentRef={() => {}} />;
+        streaming={false} progress={null} reasoningLevel="off" registerListContentRef={() => {}} />;
     }
     renderTimeline(<ImageConversation />);
     expect([...container.querySelectorAll('[data-chat-message-index], [data-chat-timeline-entry]')]
       .map(node => node.getAttribute('data-chat-message-index') ?? node.getAttribute('data-chat-timeline-entry')))
       .toEqual(['0', '1', `image-generation:${imageId}`]);
     expect(container.querySelector('[data-chat-timeline-entry]')?.classList.contains('-mt-5')).toBe(true);
+  });
+
+
+  it('pages exact media with its reply and keeps unrelated jobs off a running tool reply', async () => {
+    const id = 'a'.repeat(64);
+    const otherId = 'b'.repeat(64);
+    const sourceId = `music-generation:${id}`;
+    mediaCache.byKind = { 'music-generation': { configured: true, jobs: [id, otherId].map((jobId, index) => ({
+      id: jobId, workId: jobId, parentId: null, versionNumber: 1, modelRef: 'music/model',
+      title: index === 0 ? 'Original song' : 'Other song', mode: 'song', prompt: 'Folk', lyrics: 'Lyrics',
+      state: 'running', durationMs: null, error: null, createdAt: 20 + index,
+    })) } };
+    const old: Message[] = [
+      { role: 'user', timestamp: 10, content: [{ type: 'text', text: 'Make a song' }] },
+      { role: 'assistant', timestamp: 30, generatedMediaIds: [id], content: [{ type: 'text', text: 'The song is queued' }] },
+    ];
+    const recent: Message[] = [
+      { role: 'user', timestamp: 60, content: [{ type: 'text', text: 'Check earlier songs' }] },
+      { role: 'assistant', timestamp: 70, content: [
+        { type: 'tool_use', id: 'inspect', name: 'music_generation', status: 'running', input: { action: 'inspect' } },
+        { type: 'text', text: 'Checking the songs' },
+      ] },
+    ];
+    const loadMoreMessages = vi.fn(async () => {});
+    const scrollTo = vi.fn();
+    const labels = getMessages('en').chat;
+    function Conversation({ list, source }: { list: Message[]; source?: string }) {
+      const scrollRef = useRef<HTMLDivElement>(null);
+      const { chatTimelineEntries, mediaSourceIndex, mediaSourceKnown } = useChatMediaTimeline({
+        videoConversationId: 'conversation', language: 'en', messages: list, chatBusy: true,
+        readOnly: false, onAdjustVideoDraft: () => {}, answeredSecretRequests: [], secretRequestLabels: labels.secretRequest,
+        mediaSourceId: source, historyReady: true, hasMoreHistory: true,
+      });
+      useChatTimelineScrollSync({
+        scrollRef, onChatViewportScroll: () => {}, conversationId: 'conversation', messages: list,
+        timelineItems: [], hasMore: true, loadingMore: false, loadMoreMessages, readableHistoryReady: true,
+        mediaSourceId: source, mediaSourceIndex, mediaSourceKnown, mediaSourceNavigationKey: 'space-link', chatLabels: labels,
+      });
+      return <div ref={node => { scrollRef.current = node; if (node) node.scrollTo = scrollTo; }}>
+        <MessageList messages={list} timelineEntries={chatTimelineEntries}
+          streaming progress={null} reasoningLevel="off" registerListContentRef={() => {}} />
+      </div>;
+    }
+
+    renderTimeline(<Conversation list={recent} />);
+    expect(container.querySelectorAll('[data-chat-timeline-entry]')).toHaveLength(0);
+    expect(loadMoreMessages).not.toHaveBeenCalled();
+    renderTimeline(<Conversation list={recent} source={sourceId} />);
+    expect(loadMoreMessages).toHaveBeenCalledTimes(1);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    renderTimeline(<Conversation list={[...old, ...recent]} source={sourceId} />);
+    const card = container.querySelector<HTMLElement>('[data-chat-timeline-entry]')!;
+    expect(card.getAttribute('data-chat-timeline-entry')).toBe(sourceId);
+    expect(card.previousElementSibling?.getAttribute('data-chat-message-index')).toBe('1');
+    expect(container.querySelectorAll('[data-chat-timeline-entry]')).toHaveLength(1);
+    await act(async () => { await vi.waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1)); });
+    expect(loadMoreMessages).toHaveBeenCalledTimes(1);
   });
 
   it.each(['live', 'history'])('keeps the video draft and its job below the latest draft-changing %s reply', (source) => {

@@ -1,5 +1,7 @@
 import { renderMermaidSVG } from 'beautiful-mermaid';
 
+import { MERMAID_THEME_TOKENS } from './mermaid-theme';
+
 /**
  * Render a Mermaid code block to SVG.
  *
@@ -8,10 +10,12 @@ import { renderMermaidSVG } from 'beautiful-mermaid';
  */
 export function renderMermaidSvg(code: string): string {
   return renderMermaidSVG(code.trim(), {
-    bg: 'var(--color-surface-hover)',
-    fg: 'var(--color-fg)',
-    accent: 'var(--color-accent-fg)',
-    border: 'var(--color-edge)',
+    bg: `var(${MERMAID_THEME_TOKENS.bg})`,
+    fg: `var(${MERMAID_THEME_TOKENS.fg})`,
+    muted: `var(${MERMAID_THEME_TOKENS.muted})`,
+    surface: `var(${MERMAID_THEME_TOKENS.surface})`,
+    accent: `var(${MERMAID_THEME_TOKENS.accent})`,
+    border: `var(${MERMAID_THEME_TOKENS.border})`,
     transparent: true,
   });
 }

@@ -19,7 +19,7 @@ export function buildAssistantPromptSection(toolNames: readonly string[]): strin
   const lines: string[] = [
     '## Personal Assistant',
     '- Use the user’s preferred name from their shared user profile when natural, and let stated preferences shape how you speak.',
-    '- Handle requests directly by default using your full standard capabilities (files, search, skills, web, device tools, xopc_use, memory, built-in media cards `image_generation`/`music_generation`/`video_draft`, and MCP via tool_search) only when they finish fast in 0–2 quick tool calls (chat, single lookup/note/calendar/memory check, brief edit, or 1-call async media card).',
+    '- Handle requests directly by default using your full standard capabilities (files, search, skills, web, device tools, xopc_use, memory, built-in async media tools `image_generation`/`music_generation`/`video_draft`, and MCP via tool_search) only when they finish fast in 0–2 quick tool calls (chat, single lookup/note/calendar/memory check, brief edit, or 1-call async media request).',
   ];
 
   if (tools.has('delegate_task')) {

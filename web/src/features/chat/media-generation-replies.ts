@@ -35,35 +35,13 @@ export function findMediaGenerationReplyIndexes(messages: readonly Message[], to
   return indexes;
 }
 
-export function resolveMediaGenerationReplyIndex(
-  messages: readonly Message[],
-  toolName: MediaGenerationToolName,
-  replyIndexes: ReadonlyMap<string, number>,
-  jobId: string,
-  jobCreatedAt: number,
-): number | undefined {
-  const exact = replyIndexes.get(jobId);
-  if (exact !== undefined) return exact;
+export const previousVideoTranscriptsId = 'video-generation:previous-transcripts';
 
-  // Fallback when a newly enqueued job is fetched before `tool_end` arrives, or when a
-  // transcript row carries the matching media tool call without an inline receipt ID.
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message.role !== 'assistant') continue;
-    const toolBlocks = message.content.filter(
-      (block): block is ToolUseContent => block.type === 'tool_use' && block.name === toolName && block.status !== 'error',
-    );
-    if (!toolBlocks.length) continue;
+export function mediaTimelineId(kind: 'music' | 'video' | 'image', jobId: string): string {
+  return `${kind}-generation:${jobId}`;
+}
 
-    if (toolBlocks.some((block) => block.status === 'running')) {
-      return index;
-    }
-
-    const start = message.startedAt ?? toolBlocks[0]?.startedAt ?? messages[index - 1]?.timestamp;
-    const end = message.completedAt ?? message.timestamp;
-    if (start != null && end != null && jobCreatedAt >= start && jobCreatedAt <= end) {
-      return index;
-    }
-  }
-  return undefined;
+export function isMediaTimelineId(value: string | null | undefined): value is string {
+  return value != null && /^(music|video|image)-generation:[a-z0-9-]+$/i.test(value)
+    && value !== previousVideoTranscriptsId;
 }

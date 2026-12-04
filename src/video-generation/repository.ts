@@ -97,7 +97,9 @@ export function enqueueVideoJob(conversationId: string, request: VideoRequest, r
     if (placement) {
       jobPlacements.set(conversationId, { ...jobPlacements.get(conversationId), [request.id]: placement });
     }
-    notifyMediaGenerationAfterCommit(conversationId, request.transcriptId);
+    notifyMediaGenerationAfterCommit(conversationId, request.transcriptId, {
+      kind: 'video', jobId: request.id, phase: 'pending',
+    });
     return { job: publicVideoJob(getVideoJob(conversationId, request.id)!, placement) };
   });
 }
@@ -108,8 +110,12 @@ export function claimVideoJob(now = Date.now()) {
     const expired = db.prepare(`UPDATE video_generation_jobs SET state = 'submission_unknown', image_bytes = NULL,
       error = 'The provider may have accepted the request. Check its console before generating again.',
       lease_token = NULL, lease_until = NULL WHERE state = 'submitting' AND lease_until <= ?
-      RETURNING conversation_id, transcript_id`).all(now) as Array<Pick<JobRow, 'conversation_id' | 'transcript_id'>>;
-    for (const job of expired) notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id);
+      RETURNING id, conversation_id, transcript_id`).all(now) as Array<Pick<JobRow, 'id' | 'conversation_id' | 'transcript_id'>>;
+    for (const job of expired) {
+      notifyMediaGenerationAfterCommit(job.conversation_id, job.transcript_id, {
+        kind: 'video', jobId: job.id, phase: 'submission_unknown',
+      });
+    }
     const row = db.prepare(`SELECT * FROM video_generation_jobs
       WHERE state IN ('queued','submitted','running','saving') AND next_attempt_at <= ?
       AND (lease_until IS NULL OR lease_until <= ?) ORDER BY next_attempt_at, rowid LIMIT 1`)
@@ -146,7 +152,9 @@ export function updateVideoJob(id: string, token: string, state: VideoGeneration
     const updated = update(db);
     if (!updated) return false;
     if (state === 'completed') archiveSpaceGeneratedMedia(db, 'video', id);
-    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id);
+    notifyMediaGenerationAfterCommit(updated.conversation_id, updated.transcript_id, {
+      kind: 'video', jobId: id, phase: mediaGenerationPhase(state),
+    });
     return true;
   });
 }

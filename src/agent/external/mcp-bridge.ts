@@ -51,6 +51,14 @@ const BUILTIN_WORKSPACE_WRITE_CAPABILITIES = [
   'xopc.projects.remove_context',
 ] as const;
 
+const BUILTIN_CHAT_SCHEDULE_CAPABILITIES = [
+  'xopc.chat_schedule.get',
+  'xopc.chat_schedule.propose',
+  'xopc.chat_schedule.pause',
+  'xopc.chat_schedule.resume',
+  'xopc.chat_schedule.stop',
+] as const;
+
 export type ExternalMcpServerSpec =
   | {
       name: string;
@@ -152,25 +160,29 @@ function resolveXopcCliServeCommand(port: number): { command: string; args: stri
 
 function resolveBuiltInCapabilityIds(params: {
   contextAccess: 'read_only' | 'read_write';
+  projectId?: string;
   conversationId?: string;
   cfg?: Config;
 }): string[] {
-  const ids = new Set<string>(BUILTIN_WORKSPACE_READ_CAPABILITIES);
-  if (params.contextAccess === 'read_write') {
-    for (const id of BUILTIN_WORKSPACE_WRITE_CAPABILITIES) ids.add(id);
-  }
-  const access = resolveUserContextSessionAccess(params.cfg, params.conversationId);
-  if (access.userModel) {
-    ids.add('xopc.user_context.profile');
-  }
-  if (access.knowledge) {
-    ids.add('xopc.knowledge.list');
-    ids.add('xopc.knowledge.search');
-  }
-  if (access.crossSessionHistory) {
-    ids.add('xopc.sessions.list');
-    ids.add('xopc.sessions.search');
-    ids.add('xopc.sessions.read');
+  const ids = new Set<string>(BUILTIN_CHAT_SCHEDULE_CAPABILITIES);
+  if (params.projectId) {
+    for (const id of BUILTIN_WORKSPACE_READ_CAPABILITIES) ids.add(id);
+    if (params.contextAccess === 'read_write') {
+      for (const id of BUILTIN_WORKSPACE_WRITE_CAPABILITIES) ids.add(id);
+    }
+    const access = resolveUserContextSessionAccess(params.cfg, params.conversationId);
+    if (access.userModel) {
+      ids.add('xopc.user_context.profile');
+    }
+    if (access.knowledge) {
+      ids.add('xopc.knowledge.list');
+      ids.add('xopc.knowledge.search');
+    }
+    if (access.crossSessionHistory) {
+      ids.add('xopc.sessions.list');
+      ids.add('xopc.sessions.search');
+      ids.add('xopc.sessions.read');
+    }
   }
   return [...ids];
 }
@@ -203,7 +215,7 @@ export function authorizeExternalMcpConnection(connectionId: string, cfg: Config
     if (agent?.enabled && !agent.deletedAt && agent.id === grant.agentId
       && session?.transcriptId === grant.transcriptId && projectId === grant.projectId
       && (contextAccess === 'read_only' || contextAccess === 'read_write')
-      && grant.fingerprint === grantFingerprint(contextAccess, projectId, resolveBuiltInCapabilityIds({ contextAccess, conversationId, cfg }))) {
+      && grant.fingerprint === grantFingerprint(contextAccess, projectId, resolveBuiltInCapabilityIds({ contextAccess, projectId, conversationId, cfg }))) {
       return conversationId;
     }
     revokeExternalSessionMcpGrant(conversationId);
@@ -224,6 +236,7 @@ function getOrCreateBuiltInXopcMcpServer(params: {
 
   const capabilityIds = resolveBuiltInCapabilityIds({
     contextAccess: params.contextAccess,
+    projectId: params.projectId,
     conversationId: params.conversationId,
     cfg: params.cfg,
   });
@@ -358,7 +371,7 @@ export function resolveExternalTurnMcpContext(params: {
   });
 
   const accessTier = resolveExternalContextAccess(params.conversationId, params.contextAccess);
-  if ((accessTier !== 'read_only' && accessTier !== 'read_write') || !params.projectId
+  if ((accessTier !== 'read_only' && accessTier !== 'read_write')
     || servers.some((spec) => spec.name === 'xopc')) {
     revokeExternalSessionMcpGrant(params.conversationId);
     return { servers, builtInMounted: false };

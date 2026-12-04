@@ -120,6 +120,11 @@ describe('Space', () => {
     expect(summary.currentVersion.music).toBeUndefined();
     expect(detail?.versions.map(entry => entry.music)).toEqual(songs.toReversed().map(song => ({ ...song, conversationId })));
     expect(detail?.currentVersion.music?.id).toBe(songs[1].id);
+    for (const version of detail!.versions) {
+      expect(detail!.origins.find(origin => origin.versionId === version.id)).toMatchObject({
+        conversationId, mediaGeneration: { kind: 'music', jobId: version.music!.id },
+      });
+    }
   });
 
   it('retries failed PDF indexes with the worker loader and preserves the page locator', async () => {

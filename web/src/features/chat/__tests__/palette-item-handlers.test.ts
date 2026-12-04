@@ -452,6 +452,32 @@ describe('palette-item-handlers / command (acceptsArgs=true)', () => {
     applyPaletteItem(cmdWithArgs, ctx);
     expect(ctx.resetEditor).not.toHaveBeenCalled();
   });
+
+  it('inserts `/watch ` for built-in /watch so users can type a follow-up goal instead of opening a modal', () => {
+    const cmdWatch: CommandPaletteItem = {
+      kind: 'command',
+      id: 'tool.watch',
+      name: 'watch',
+      description: 'Configure or control a sidecar scheduled watch / follow-up attached to this chat',
+      category: 'tool',
+      aliases: ['schedule'],
+      acceptsArgs: true,
+      acceptsContext: false,
+      examples: ['/watch 15m check PR #418'],
+    };
+    const ctx = makeCtx({
+      initialText: '/wa',
+      slashRange: { start: 0, end: 3, query: 'wa' },
+    });
+    applyPaletteItem(cmdWatch, ctx);
+    expect(ctx.editor.valueRef.current).toBe('/watch ');
+    expect(ctx.resetEditor).toHaveBeenCalledWith({
+      nextText: '/watch ',
+      caretOffset: '/watch '.length,
+      focus: true,
+    });
+    expect(ctx.onSend).not.toHaveBeenCalled();
+  });
 });
 
 describe('palette-item-handlers / agent', () => {
