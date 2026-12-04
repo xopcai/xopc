@@ -1,6 +1,7 @@
 import { getSessionInteractionPolicy, PLAN_MODE_INSTRUCTIONS } from '../session/interaction-policy.js';
 import { getMcpSetupResumeInput } from '../mcp/continuation-input.js';
 import { browserAssistance, isBrowserAssistanceSuspended } from '../../browser/assistance.js';
+import { foldOlderBrowserObservations } from '../../browser/observation/fold-history.js';
 import { isNestedCodemodePolicy } from './codemode-extension.js';
 import { ProviderUsageScopeError } from '../../providers/model-usage.js';
 import { traceRun, traceTools, traceOperation, setTraceIdentity, recordTraceLatency } from '../../observability/runtime.js';
@@ -619,7 +620,9 @@ async function runXopcEmbeddedTurnInner(params: RunXopcEmbeddedTurnParams): Prom
             [key, value === null ? null : projectSuppressedMemoryBlocks(value, historyContext)])) } : {}),
         });
       // Project using host tool-call ids before provider hygiene rewrites them.
-      const computerMessages = retainReadProjectionDetails(projectSourceContextsForLlm(sourceMessages)).map(message => {
+      const computerMessages = foldOlderBrowserObservations(
+        retainReadProjectionDetails(projectSourceContextsForLlm(sourceMessages)),
+      ).map(message => {
         if (message.role !== 'toolResult' || message.toolName !== 'computer_use') return message;
         const images = computerImagesForRequest(conversationId, runId, message.toolCallId);
         return images.length ? { ...message, content: [...message.content, ...images] } : message;

@@ -12,12 +12,13 @@ import { ModelSelector } from '@/features/chat/model/model-selector';
 import { FallbackModels } from '@/features/settings/agents/fallback-models';
 import type { AgentDefaults, ModelIntent, ModelRoute } from '@/features/settings/types/agent-gateway';
 
-const INTENTS: ModelIntent[] = ['fast', 'reasoning', 'coding', 'review', 'vision', 'understanding'];
+const INTENTS: ModelIntent[] = ['fast', 'browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'];
 const inputClass = 'w-full rounded-lg border border-edge bg-surface-panel px-3 py-2 text-sm text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/15';
 
 const intentCopy = {
   en: {
     fast: ['Fast tasks', 'Short, low-latency work'],
+    browser: ['Browser use', 'Web browsing, forms, and multi-step automation'],
     reasoning: ['Complex reasoning', 'Planning and multi-step analysis'],
     coding: ['Coding', 'Implementation and debugging'],
     review: ['Review', 'Critique and verification'],
@@ -26,6 +27,7 @@ const intentCopy = {
   },
   zh: {
     fast: ['快速任务', '简短、低延迟的工作'],
+    browser: ['浏览器操作', '网页浏览、表单操作与多步自动化'],
     reasoning: ['复杂推理', '规划和多步骤分析'],
     coding: ['编程', '实现、调试和代码修改'],
     review: ['审查', '检查、批评和验证'],
@@ -47,7 +49,7 @@ export function ModelExecutionSettingsFields({
   draft: AgentDefaults;
   setDraft: (draft: AgentDefaults) => void;
   zh: boolean;
-  capability: 'chat' | 'vision' | 'image';
+  capability: 'chat' | 'browser' | 'vision' | 'image';
 }) {
   const modelsQuery = useSWR(CONFIGURED_MODELS_SWR_KEY, fetchConfiguredModelsCached, { revalidateOnFocus: false });
   const models = modelsQuery.data ?? [];
@@ -89,6 +91,41 @@ export function ModelExecutionSettingsFields({
 
           </SettingsAdvancedSection>
         ) : null}
+      </section> : null}
+
+      {capability === 'browser' ? <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-hover/20 p-4">
+          <p className="text-xs leading-relaxed text-fg-muted">
+            {draft.models.intents.browser
+              ? (zh ? '已为浏览器操作单独指定模型；可随时恢复继承快速/默认对话模型。' : 'Using a dedicated model for Browser use. Reset anytime to inherit the fast or default chat model.')
+              : (zh ? '当前未单独指定模型，浏览器操作将按「快速任务 → 对话与任务」顺序自动继承。' : 'No dedicated model set. Browser use inherits from Fast tasks, then Chat and tasks.')}
+          </p>
+          {draft.models.intents.browser ? <Button variant="secondary" onClick={() => setIntent('browser', '')}>{zh ? '恢复继承默认' : 'Inherit default'}</Button> : null}
+        </div>
+        {draft.models.intents.browser ? <section className="rounded-xl bg-surface-hover/20 p-5">
+          <SettingsAdvancedSection title={zh ? '模型回退' : 'Model fallbacks'} summary={zh ? `已配置 ${draft.models.intents.browser.fallbacks.length} 个备用模型。` : `${draft.models.intents.browser.fallbacks.length} fallback models configured.`}>
+            <div className="mt-6 rounded-xl bg-surface-base/45 p-4">
+              <FallbackModels
+                primary={draft.models.intents.browser.primary}
+                value={draft.models.intents.browser.fallbacks}
+                models={models}
+                loading={modelsQuery.isLoading}
+                error={modelsQuery.error}
+                zh={zh}
+                onChange={(fallbacks) => setDraft({
+                  ...draft,
+                  models: {
+                    ...draft.models,
+                    intents: {
+                      ...draft.models.intents,
+                      browser: { ...draft.models.intents.browser!, fallbacks },
+                    },
+                  },
+                })}
+              />
+            </div>
+          </SettingsAdvancedSection>
+        </section> : null}
       </section> : null}
 
       {capability === 'vision' && draft.models.imageUnderstanding ? <SettingsAdvancedSection title={zh ? '模型回退' : 'Model fallbacks'} summary={zh ? '主模型不可用时使用已配置的备用模型。' : 'Use configured fallback models when the primary is unavailable.'}>

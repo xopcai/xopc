@@ -31,6 +31,11 @@ export function buildBrowserSetupDeepLink(driver: BrowserDriverKind): string {
   return `/settings/agent-browser?driver=${driver}`;
 }
 
+/** True when the Gateway process was launched by the Electron desktop app. */
+export function isElectronEmbeddedGateway(): boolean {
+  return process.env.XOPC_SERVICE_MARKER === 'electron';
+}
+
 export async function checkBrowserReadiness(
   cfg: Config | undefined,
   options: { extensionConnected?: boolean; checkExtensionInstall?: boolean } = {},
@@ -42,6 +47,11 @@ export async function checkBrowserReadiness(
   try {
     if (driver.kind === 'extension') {
       if (options.extensionConnected) return null;
+      if (isElectronEmbeddedGateway()) {
+        const { playwrightChromiumDoctor } = await import('./providers/playwright-doctor.js');
+        const chromiumDoctor = await playwrightChromiumDoctor().catch(() => ({ installed: false }));
+        if (chromiumDoctor.installed) return null;
+      }
       if (options.checkExtensionInstall === false) {
         reason = 'extension_not_connected';
         detail = 'No authenticated Chrome extension endpoint is connected.';

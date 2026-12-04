@@ -22,7 +22,7 @@ import { OAuthProviderConnect } from './oauth-provider-connect';
 import { applyModelSetup, previewModelSetup } from './provider-setup-api';
 
 const labels: Record<ModelSetupUse, [string, string]> = {
-  chat: ['对话与任务', 'Chat and tasks'], vision: ['看图', 'Image understanding'],
+  chat: ['对话与任务', 'Chat and tasks'], browser: ['浏览器操作', 'Browser use'], vision: ['看图', 'Image understanding'],
   image: ['画图', 'Image generation'], background: ['后台任务', 'Background tasks'],
   speech: ['语音合成', 'Speech synthesis'], transcription: ['录音识别', 'Recorded audio recognition'], conversation: ['实时语音对话', 'Realtime conversation'],
 };

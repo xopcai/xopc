@@ -23,6 +23,7 @@ export {
   BrowserNotReadyError,
   buildBrowserSetupDeepLink,
   checkBrowserReadiness,
+  isElectronEmbeddedGateway,
   type BrowserDriverKind,
   type BrowserNotReadyReason,
   type BrowserSetupHint,

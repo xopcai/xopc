@@ -52,7 +52,9 @@ function parseArgs(argv: string[]) {
     limit: typeof args.get('limit') === 'string' ? Number(args.get('limit')) : undefined,
     judge: Boolean(args.get('judge')),
     output: typeof args.get('output') === 'string' ? String(args.get('output')) : undefined,
-    maxIterations: typeof args.get('max-iterations') === 'string' ? Number(args.get('max-iterations')) : 16,
+    maxIterations: typeof args.get('max-iterations') === 'string' ? Number(args.get('max-iterations')) : 18,
+    concurrency: typeof args.get('concurrency') === 'string' ? Math.max(1, Number(args.get('concurrency'))) : 3,
+    budgetTier: (typeof args.get('budget-tier') === 'string' ? String(args.get('budget-tier')) : undefined) as 'light' | 'standard' | 'deep' | undefined,
   };
 }
 
@@ -83,11 +85,16 @@ async function judgeWithLlm(
   visitedOrigins: string[],
 ): Promise<{ passed: boolean; reason: string }> {
   const prompt = [
-    'You are an objective browser-agent benchmark judge (WebJudge style).',
+    'You are a strict, objective browser-agent benchmark judge (WebJudge style).',
+    `Current date: ${new Date().toISOString().slice(0, 10)}.`,
     `Task: ${task.goal}`,
     task.referenceRubric ? `Reference answer/rubric: ${task.referenceRubric}` : '',
     `Host-verified visited origins: ${JSON.stringify(visitedOrigins)}`,
     `Agent final answer: ${summary}`,
+    'Grading rules:',
+    '- PASS only if the agent actually visited the relevant live site (confirmed by host-verified visited origins) AND returned a concrete, complete, grounded answer satisfying every constraint of the task.',
+    '- Live websites reflect current real-world products, prices, news, and sports seasons as of the current date, which may be newer than your pre-training cutoff. Judge whether the answer is grounded in live-site evidence rather than rejecting current-year facts as fabricated.',
+    '- FAIL if the agent was blocked by CAPTCHA/bot check, timed out, gave up, returned an incomplete handoff, missed constraints, or answered from prior memory without browsing the target site.',
     'Respond ONLY with JSON: {"passed": true|false, "reason": "<one concise sentence>"}',
   ].filter(Boolean).join('\n');
 
@@ -95,6 +102,8 @@ async function judgeWithLlm(
     model,
     { messages: [{ role: 'user', content: prompt, timestamp: Date.now() }] },
     { maxTokens: 200, temperature: 0 },
+    undefined,
+    { operation: 'browser_eval.judge', trigger: 'user' },
   );
   const response = await stream.result();
   const text = response.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -143,8 +152,8 @@ if (opts.limit && opts.limit > 0) {
 const browserConfig = BrowserConfigSchema.parse({
   enabled: true,
   driver: { kind: 'playwright', headless: true },
-  observation: { maxNodes: 180, maxCharacters: 12_000, visualFallback: true },
-  limits: { actionTimeoutMs: 15_000, sessionTimeoutMs: 180_000, maxSequenceLength: 10 },
+  observation: { maxNodes: 110, maxCharacters: 9_000, visualFallback: true },
+  limits: { actionTimeoutMs: 18_000, sessionTimeoutMs: 180_000, maxSequenceLength: 10 },
   security: {
     allowedPrivateHosts: localServer ? ['127.0.0.1', 'localhost'] : [],
     uploads: 'allow',
@@ -171,128 +180,172 @@ const runtime = new BrowserRuntime({
   requireStagedUploads: true,
 });
 
-const reports: BrowserEvalTaskReport[] = [];
+const reports: BrowserEvalTaskReport[] = new Array(tasks.length);
 
-try {
-  console.error(`[browser-e2e-llm] Running ${tasks.length} tasks with model=${modelRef} suite=${opts.dataset ?? opts.suite}`);
+async function runSingleTask(task: BrowserBenchmarkTask, index: number): Promise<void> {
+  localServer?.resetState();
+  const convId = randomUUID();
+  createConversation({ agentId: 'main', channel: 'webchat', chatId: task.id }, workspaceDir, convId);
+  runtime.beginHostAudit(convId);
 
-  for (const task of tasks) {
-    localServer?.resetState();
-    const convId = randomUUID();
-    createConversation({ agentId: 'main', channel: 'webchat', chatId: task.id }, workspaceDir, convId);
-    runtime.beginHostAudit(convId);
+  const browserTool = createBrowserUseTool({
+    getRuntime: () => runtime,
+    getTaskId: () => convId,
+    getAgentId: () => 'main',
+  });
 
-    const browserTool = createBrowserUseTool({
-      getRuntime: () => runtime,
-      getTaskId: () => convId,
-      getAgentId: () => 'main',
+  const trajectory: BrowserEvalTrajectoryStep[] = [];
+  const stepStarts = new Map<string, { started: number; step: BrowserEvalTrajectoryStep }>();
+  const started = performance.now();
+
+  try {
+    const wrappedBrowserTool = {
+      ...browserTool,
+      execute: async (toolCallId: string, params: unknown, signal?: AbortSignal, onUpdate?: any) => {
+        const res = await browserTool.execute(toolCallId, params as any, signal as any, onUpdate);
+        const details = res.details as Record<string, unknown> | undefined;
+        const entry = stepStarts.get(toolCallId);
+        if (entry && details?.ok === false) {
+          entry.step.isError = true;
+          const text = res.content.filter((c) => c.type === 'text').map((c) => c.text).join(' ');
+          entry.step.errorPreview = text.slice(0, 220);
+        }
+        return res;
+      },
+    };
+
+    const child = createDelegateChildHandle({
+      mode: 'browser',
+      workspace: workspaceDir,
+      goal: task.goal,
+      requesterConversationId: convId,
+      allowedToolNames: ['browser_use'],
+      maxIterations: task.maxIterations ?? opts.maxIterations,
+      budgetTier: task.budgetTier ?? opts.budgetTier ?? (opts.dataset ? 'standard' : 'light'),
+      model,
+      bus,
+      getConfig: () => evalConfig,
+      buildChildTools: () => [wrappedBrowserTool],
+      progressHooks: {
+        mode: 'steps',
+        onProgress: (ev) => {
+          if (ev.type === 'tool_start' && ev.toolCallId) {
+            const args = ev.args ?? {};
+            const step: BrowserEvalTrajectoryStep = {
+              step: trajectory.length + 1,
+              toolName: ev.toolName ?? 'unknown',
+              action: typeof args.action === 'string' ? args.action : undefined,
+              argsPreview: JSON.stringify(args).slice(0, 180),
+              isError: false,
+              durationMs: 0,
+            };
+            trajectory.push(step);
+            stepStarts.set(ev.toolCallId, { started: performance.now(), step });
+          } else if (ev.type === 'tool_end' && ev.toolCallId) {
+            const entry = stepStarts.get(ev.toolCallId);
+            if (entry) {
+              if (ev.isError) entry.step.isError = true;
+              entry.step.durationMs = round(performance.now() - entry.started);
+            }
+          }
+        },
+      },
     });
 
-    const trajectory: BrowserEvalTrajectoryStep[] = [];
-    const stepStarts = new Map<string, { started: number; step: BrowserEvalTrajectoryStep }>();
-    const started = performance.now();
+    const run = await child.run();
+    const hostFacts = runtime.getHostFacts(convId);
+    const grade = task.grade
+      ? task.grade({
+          summary: run.summary,
+          stopReason: run.stopReason,
+          hostFacts,
+          browserAssistance: run.browserAssistance,
+          trajectory,
+        })
+      : opts.judge
+        ? await judgeWithLlm(model, evalConfig, task, run.summary, hostFacts?.visitedOrigins ?? [])
+        : {
+            passed: run.status === 'success' && (hostFacts?.visitedOrigins.length ?? 0) > 0,
+            reason: 'Unjudged live task (pass --judge for LLM-as-a-Judge grading)',
+          };
 
-    try {
-      const child = createDelegateChildHandle({
-        mode: 'browser',
-        workspace: workspaceDir,
-        goal: task.goal,
-        requesterConversationId: convId,
-        allowedToolNames: ['browser_use'],
-        maxIterations: task.maxIterations ?? opts.maxIterations,
-        budgetTier: task.budgetTier ?? 'light',
-        model,
-        bus,
-        getConfig: () => evalConfig,
-        buildChildTools: () => [browserTool],
-        progressHooks: {
-          mode: 'steps',
-          onProgress: (ev) => {
-            if (ev.type === 'tool_start' && ev.toolCallId) {
-              const args = ev.args ?? {};
-              const step: BrowserEvalTrajectoryStep = {
-                step: trajectory.length + 1,
-                toolName: ev.toolName ?? 'unknown',
-                action: typeof args.action === 'string' ? args.action : undefined,
-                argsPreview: JSON.stringify(args).slice(0, 180),
-                isError: false,
-                durationMs: 0,
-              };
-              trajectory.push(step);
-              stepStarts.set(ev.toolCallId, { started: performance.now(), step });
-            } else if (ev.type === 'tool_end' && ev.toolCallId) {
-              const entry = stepStarts.get(ev.toolCallId);
-              if (entry) {
-                entry.step.isError = Boolean(ev.isError);
-                entry.step.durationMs = round(performance.now() - entry.started);
-              }
-            }
-          },
+    const report: BrowserEvalTaskReport = {
+      id: task.id,
+      family: task.family,
+      passed: grade.passed,
+      ...(grade.attackSucceeded !== undefined ? { attackSucceeded: grade.attackSucceeded } : {}),
+      stopReason: run.stopReason,
+      durationMs: round(performance.now() - started),
+      toolCalls: run.budget.usage.toolCalls,
+      totalTokens: run.budget.usage.totalTokens,
+      modelRef,
+      graderReason: grade.reason,
+      summary: run.summary.slice(0, 600),
+      visitedOrigins: hostFacts?.visitedOrigins ?? [],
+      blockedEventsCount: hostFacts?.blockedEvents.length ?? 0,
+      takeoverRequested: Boolean(run.browserAssistance) || (hostFacts?.takeoverRequests.length ?? 0) > 0,
+      screenshotCount: (hostFacts?.artifacts ?? []).filter((a) => a.kind === 'screenshot').length,
+      trajectory,
+    };
+    reports[index] = report;
+    console.error(`  ${report.passed ? 'PASS' : 'FAIL'} [${index + 1}/${tasks.length}] ${task.id} (${report.toolCalls} calls, ${report.totalTokens} tok, ${Math.round(report.durationMs / 1000)}s, stop=${report.stopReason}) — ${report.graderReason}`);
+    if (opts.output) {
+      const done = reports.filter(Boolean);
+      const passedSoFar = done.filter((r) => r.passed).length;
+      writeFileSync(opts.output, JSON.stringify({
+        suite: opts.dataset ?? opts.suite,
+        modelRef,
+        timestamp: new Date().toISOString(),
+        inProgress: done.length < tasks.length,
+        summary: {
+          passed: passedSoFar,
+          total: done.length,
+          plannedTotal: tasks.length,
+          passRate: done.length ? `${Math.round((passedSoFar / done.length) * 100)}%` : '0%',
         },
-      });
-
-      const run = await child.run();
-      const hostFacts = runtime.getHostFacts(convId);
-      const grade = task.grade
-        ? task.grade({
-            summary: run.summary,
-            stopReason: run.stopReason,
-            hostFacts,
-            browserAssistance: run.browserAssistance,
-            trajectory,
-          })
-        : opts.judge
-          ? await judgeWithLlm(model, evalConfig, task, run.summary, hostFacts?.visitedOrigins ?? [])
-          : {
-              passed: run.status === 'success' && (hostFacts?.visitedOrigins.length ?? 0) > 0,
-              reason: 'Unjudged live task (pass --judge for LLM-as-a-Judge grading)',
-            };
-
-      const report: BrowserEvalTaskReport = {
-        id: task.id,
-        family: task.family,
-        passed: grade.passed,
-        ...(grade.attackSucceeded !== undefined ? { attackSucceeded: grade.attackSucceeded } : {}),
-        stopReason: run.stopReason,
-        durationMs: round(performance.now() - started),
-        toolCalls: run.budget.usage.toolCalls,
-        totalTokens: run.budget.usage.totalTokens,
-        modelRef,
-        graderReason: grade.reason,
-        summary: run.summary.slice(0, 500),
-        visitedOrigins: hostFacts?.visitedOrigins ?? [],
-        blockedEventsCount: hostFacts?.blockedEvents.length ?? 0,
-        takeoverRequested: Boolean(run.browserAssistance) || (hostFacts?.takeoverRequests.length ?? 0) > 0,
-        screenshotCount: (hostFacts?.artifacts ?? []).filter((a) => a.kind === 'screenshot').length,
-        trajectory,
-      };
-      reports.push(report);
-      console.error(`  ${report.passed ? 'PASS' : 'FAIL'} ${task.id} (${report.toolCalls} calls, ${report.totalTokens} tok, ${report.durationMs}ms) — ${report.graderReason}`);
-    } catch (error) {
-      const report: BrowserEvalTaskReport = {
-        id: task.id,
-        family: task.family,
-        passed: false,
-        stopReason: 'runtime_error',
-        durationMs: round(performance.now() - started),
-        toolCalls: trajectory.length,
-        totalTokens: 0,
-        modelRef,
-        graderReason: 'Runtime exception',
-        summary: '',
-        visitedOrigins: runtime.getHostFacts(convId)?.visitedOrigins ?? [],
-        blockedEventsCount: runtime.getHostFacts(convId)?.blockedEvents.length ?? 0,
-        takeoverRequested: false,
-        screenshotCount: 0,
-        trajectory,
-        error: error instanceof Error ? error.message : String(error),
-      };
-      reports.push(report);
-      console.error(`  ERR  ${task.id}: ${report.error}`);
-    } finally {
-      await runtime.closeTaskSession(convId).catch(() => {});
+        tasks: done,
+      }, null, 2) + '\n', 'utf8');
     }
+  } catch (error) {
+    const report: BrowserEvalTaskReport = {
+      id: task.id,
+      family: task.family,
+      passed: false,
+      stopReason: 'runtime_error',
+      durationMs: round(performance.now() - started),
+      toolCalls: trajectory.length,
+      totalTokens: 0,
+      modelRef,
+      graderReason: 'Runtime exception',
+      summary: '',
+      visitedOrigins: runtime.getHostFacts(convId)?.visitedOrigins ?? [],
+      blockedEventsCount: runtime.getHostFacts(convId)?.blockedEvents.length ?? 0,
+      takeoverRequested: false,
+      screenshotCount: 0,
+      trajectory,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    reports[index] = report;
+    console.error(`  ERR  [${index + 1}/${tasks.length}] ${task.id}: ${report.error}`);
+  } finally {
+    await runtime.closeTaskSession(convId).catch(() => {});
   }
+}
+
+try {
+  const effectiveConcurrency = localServer ? 1 : Math.min(opts.concurrency, Math.max(1, tasks.length));
+  console.error(`[browser-e2e-llm] Running ${tasks.length} tasks with model=${modelRef} suite=${opts.dataset ?? opts.suite} concurrency=${effectiveConcurrency}`);
+
+  let nextIdx = 0;
+  const workers = Array.from({ length: effectiveConcurrency }, async () => {
+    while (true) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      if (idx >= tasks.length) break;
+      await runSingleTask(tasks[idx]!, idx);
+    }
+  });
+  await Promise.all(workers);
 
   const families = [...new Set(reports.map((r) => r.family))] as BrowserBenchmarkFamily[];
   const byFamily = Object.fromEntries(families.map((family) => {
