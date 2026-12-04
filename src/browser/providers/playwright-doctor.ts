@@ -7,7 +7,44 @@ import { fileURLToPath } from 'node:url';
 export interface PlaywrightChromiumDoctorResult {
   installed: boolean;
   executablePath?: string | null;
+  source?: 'playwright' | 'system';
   reason?: string;
+}
+
+const SYSTEM_CHROMIUM_CANDIDATES: Record<string, string[]> = {
+  darwin: [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  ],
+  win32: [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ],
+  linux: [
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/usr/bin/microsoft-edge',
+  ],
+};
+
+/** Locate a locally installed Chromium-family browser binary as a zero-install fallback. */
+export async function findSystemChromiumExecutable(): Promise<string | undefined> {
+  const candidates = SYSTEM_CHROMIUM_CANDIDATES[process.platform] ?? [];
+  for (const candidate of candidates) {
+    try {
+      const st = await stat(candidate);
+      if (st.isFile()) return candidate;
+    } catch {
+      // Candidate not installed on this host.
+    }
+  }
+  return undefined;
 }
 
 function playwrightMissingError(cause: unknown): Error {
@@ -80,14 +117,19 @@ export async function playwrightChromiumDoctor(): Promise<PlaywrightChromiumDoct
 
     try {
       const st = await stat(executablePath);
-      return { installed: st.isFile(), executablePath };
+      if (st.isFile()) return { installed: true, executablePath, source: 'playwright' };
     } catch {
-      return {
-        installed: false,
-        executablePath,
-        reason: 'Chromium executable not found on disk',
-      };
+      // Fall through to system Chromium detection.
     }
+    const systemExecutable = await findSystemChromiumExecutable();
+    if (systemExecutable) {
+      return { installed: true, executablePath: systemExecutable, source: 'system' };
+    }
+    return {
+      installed: false,
+      executablePath,
+      reason: 'Chromium executable not found on disk',
+    };
   } catch (e) {
     return { installed: false, reason: e instanceof Error ? e.message : String(e) };
   }

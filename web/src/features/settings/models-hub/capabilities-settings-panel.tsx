@@ -84,7 +84,7 @@ export function CapabilitiesSettingsPanel({ inlineUse, inlineView = 'settings', 
       </fieldset>
       <div hidden={inlineView === 'services'} className="space-y-4">
         {inlineUse === 'transcription' || inlineUse === 'speech' || inlineUse === 'conversation' ? <VoiceSettingsPanel key={inlineUse} capability={inlineUse} onPendingChange={setVoicePending} disabled={modelPending || connectionPending} /> : null}
-        {inlineUse === 'chat' || inlineUse === 'vision' || inlineUse === 'image' ? <ModelExecutionSettings capability={inlineUse} zh={zh} disabled={modelPending || connectionPending} onPendingChange={setVoicePending} /> : null}
+        {inlineUse === 'chat' || inlineUse === 'browser' || inlineUse === 'vision' || inlineUse === 'image' ? <ModelExecutionSettings capability={inlineUse} zh={zh} disabled={modelPending || connectionPending} onPendingChange={setVoicePending} /> : null}
         {inlineUse === 'background' ? <p className="text-sm text-fg-muted">{zh ? '使用所选模型执行自动化、定时和无人值守任务。此设置不会启用任务，也不会自动改用其他计费服务。' : 'Use the selected model for automations, schedules and unattended tasks. This does not enable tasks or automatically switch billing services.'}</p> : null}
       </div>
     </CapabilityConnectionContext.Provider>

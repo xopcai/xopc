@@ -1,13 +1,13 @@
 import type { ModelSetupUse } from '@xopcai/gateway-contract';
 
 export const capabilityGroups: { label: [string, string]; uses: ModelSetupUse[] }[] = [
-  { label: ['文本', 'Text'], uses: ['chat'] },
+  { label: ['文本', 'Text'], uses: ['chat', 'browser'] },
   { label: ['视觉', 'Visual'], uses: ['vision', 'image'] },
   { label: ['语音', 'Voice'], uses: ['transcription', 'speech', 'conversation'] },
   { label: ['后台', 'Background'], uses: ['background'] },
 ];
 export const capabilityLabels: Record<ModelSetupUse, [string, string]> = {
-  chat: ['对话与任务', 'Chat and tasks'], vision: ['看图', 'Image understanding'],
+  chat: ['对话与任务', 'Chat and tasks'], browser: ['浏览器操作', 'Browser use'], vision: ['看图', 'Image understanding'],
   image: ['生成图片', 'Image generation'], transcription: ['录音与听写', 'Recording and dictation'],
   speech: ['文字转语音', 'Text to speech'], conversation: ['实时语音对话', 'Realtime conversation'],
   background: ['自动与后台任务', 'Background tasks'],

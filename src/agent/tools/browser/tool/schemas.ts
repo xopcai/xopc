@@ -2,9 +2,9 @@ import type { BrowserActionInput } from '@xopcai/browser-control-contract';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
-const SessionId = Type.Optional(Type.String({ description: 'Browser session id returned by the previous observation.' }));
-const Revision = Type.Number({ description: 'Observation revision used to resolve element refs.' });
-const Ref = Type.String({ minLength: 1, description: 'Ephemeral element ref from the latest observation.' });
+const SessionId = Type.Optional(Type.String());
+const Revision = Type.Number({ description: 'Latest observation revision (required on element/page actions).' });
+const Ref = Type.String({ minLength: 1 });
 
 const ExpectationSchema = Type.Object({
   urlIncludes: Type.Optional(Type.String()),
@@ -28,6 +28,15 @@ const Observe = action('observe', {
 });
 const Navigate = action('navigate', { url: Type.String({ minLength: 1 }), expect: Expectation });
 const Click = action('click', { revision: Revision, ref: Ref, expect: Expectation });
+const ClickAt = action('click_at', {
+  x: Type.Number({ minimum: 0, maximum: 4096, description: 'Viewport X pixel coordinate (visual fallback for canvas/map/unlabeled controls).' }),
+  y: Type.Number({ minimum: 0, maximum: 4096, description: 'Viewport Y pixel coordinate (visual fallback for canvas/map/unlabeled controls).' }),
+  expect: Expectation,
+});
+const History = action('history', {
+  direction: Type.Union([Type.Literal('back'), Type.Literal('forward'), Type.Literal('reload')]),
+  expect: Expectation,
+});
 const Hover = action('hover', { revision: Revision, ref: Ref, expect: Expectation });
 const Fill = action('fill', {
   revision: Revision,
@@ -92,6 +101,8 @@ export const BrowserUseActionSchema = Type.Union([
   Observe,
   Navigate,
   Click,
+  ClickAt,
+  History,
   Hover,
   Fill,
   Select,
@@ -104,6 +115,24 @@ export const BrowserUseActionSchema = Type.Union([
   Close,
 ]);
 
+// Compact provider-facing sequence step schema (runtime validation still enforces exact per-action fields via BrowserUseActionSchema).
+const ProviderSequenceStep = Type.Object({
+  action: Type.Union([
+    Type.Literal('click'),
+    Type.Literal('hover'),
+    Type.Literal('fill'),
+    Type.Literal('select'),
+    Type.Literal('press'),
+    Type.Literal('scroll'),
+  ]),
+  ref: Type.Optional(Ref),
+  value: Type.Optional(Type.String()),
+  submit: Type.Optional(Type.Boolean()),
+  key: Type.Optional(Type.String()),
+  deltaY: Type.Optional(Type.Number()),
+  expect: Expectation,
+}, { additionalProperties: false });
+
 // Function-calling providers require a top-level object schema. Keep the
 // discriminated union above for exact runtime validation and expose this
 // bounded object shape to the model.
@@ -112,6 +141,8 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('observe'),
     Type.Literal('navigate'),
     Type.Literal('click'),
+    Type.Literal('click_at'),
+    Type.Literal('history'),
     Type.Literal('hover'),
     Type.Literal('fill'),
     Type.Literal('select'),
@@ -134,6 +165,9 @@ export const BrowserUseSchema = Type.Object({
   submit: Type.Optional(Type.Boolean()),
   key: Type.Optional(Type.String({ minLength: 1 })),
   deltaY: Type.Optional(Type.Number()),
+  x: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  y: Type.Optional(Type.Number({ minimum: 0, maximum: 4096 })),
+  direction: Type.Optional(Type.Union([Type.Literal('back'), Type.Literal('forward'), Type.Literal('reload')])),
   condition: Type.Optional(Type.Union([
     Type.Literal('page_idle'),
     Type.Literal('text'),
@@ -149,8 +183,8 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('close'),
   ])),
   tabId: Type.Optional(Type.String()),
-  steps: Type.Optional(Type.Array(SequenceStep, { minItems: 1, maxItems: 10 })),
-  reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Short explanation shown to the user when requesting manual browser takeover (login, CAPTCHA, MFA, confirmation).' })),
+  steps: Type.Optional(Type.Array(ProviderSequenceStep, { minItems: 1, maxItems: 10 })),
+  reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
 }, { additionalProperties: false });
 
 export type BrowserUseInput = Static<typeof BrowserUseSchema>;
@@ -159,6 +193,8 @@ const ACTION_FIELDS = {
   observe: ['visual'],
   navigate: ['url', 'expect'],
   click: ['revision', 'ref', 'expect'],
+  click_at: ['x', 'y', 'expect'],
+  history: ['direction', 'expect'],
   hover: ['revision', 'ref', 'expect'],
   fill: ['revision', 'ref', 'value', 'submit', 'expect'],
   select: ['revision', 'ref', 'value', 'expect'],
@@ -218,6 +254,9 @@ export function decodeBrowserUseInput(value: unknown): BrowserActionInput | null
     } else {
       candidate[field] = fieldValue;
     }
+  }
+  if (value.action === 'wait' && candidate.condition === 'text' && !candidate.value && isRecord(value.expect) && typeof value.expect.textIncludes === 'string' && value.expect.textIncludes.length > 0) {
+    candidate.value = value.expect.textIncludes;
   }
 
   return Value.Check(BrowserUseActionSchema, candidate)

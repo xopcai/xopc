@@ -48,7 +48,7 @@ type AgentPanel = 'overview' | 'runtime' | 'profile' | 'capabilities' | 'work';
 type CapabilityPanel = 'specialties' | 'models' | 'tools';
 type WorkPanel = 'directory' | 'instructions' | 'tools' | 'runtime';
 
-const SPECIALIST_INTENTS: ModelIntent[] = ['reasoning', 'coding', 'review', 'vision', 'understanding'];
+const SPECIALIST_INTENTS: ModelIntent[] = ['browser', 'reasoning', 'coding', 'review', 'vision', 'understanding'];
 const inputClass = 'w-full rounded-xl border border-edge bg-surface-base px-3 py-2.5 text-sm text-fg outline-none focus:border-accent focus:ring-2 focus:ring-accent/15';
 
 function splitList(value: string): string[] {
@@ -189,6 +189,7 @@ export function AgentEditor({
   const workingDirectoryMessages = getMessages(zh ? 'zh' : 'en').chat.workingDirectory;
   const intentLabels: Record<ModelIntent, string> = {
     fast: messages.editorIntentFast,
+    browser: messages.editorIntentBrowser,
     reasoning: messages.editorIntentReasoning,
     coding: messages.editorIntentCoding,
     review: messages.editorIntentReview,
