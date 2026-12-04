@@ -20,7 +20,7 @@ describe('product navigation', () => {
   it('places Calendar after Projects in Work', () => {
     const work = PRODUCT_DOMAINS.find((domain) => domain.id === 'work');
     expect(work?.sections.map((section) => section.path)).toEqual([
-      '/',
+      '/work',
       '/tasks',
       '/projects',
       '/calendar',
@@ -49,7 +49,8 @@ describe('product navigation', () => {
   });
 
   it.each([
-    ['/', 'work'],
+    ['/', null],
+    ['/work', 'work'],
     ['/calendar', 'work'],
     ['/chat/abc', 'work'],
     ['/tasks/task-1', 'work'],
@@ -81,6 +82,7 @@ describe('product navigation', () => {
   });
 
   it('keeps detail routes associated with their parent section', () => {
+    expect(productSectionAtLocation('/work')).toBe('work-overview');
     expect(productSectionAtLocation('/projects/project-1/settings')).toBe('work-projects');
     expect(productSectionAtLocation('/notes/note-1')).toBe('space-notes');
     expect(productSectionAtLocation('/space', '?view=favorites')).toBe('space-files');

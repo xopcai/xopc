@@ -15,8 +15,10 @@ type ProductDomainDefinition = {
   sections: readonly ProductSectionDefinition[];
 };
 
+export const WORK_PATH = '/work';
+
 const workSections = [
-  { id: 'work-overview', domain: 'work', path: '/' },
+  { id: 'work-overview', domain: 'work', path: WORK_PATH },
   { id: 'work-tasks', domain: 'work', path: '/tasks' },
   { id: 'work-projects', domain: 'work', path: '/projects' },
   { id: 'work-calendar', domain: 'work', path: '/calendar' },
@@ -50,7 +52,7 @@ const meSections = [
 ] as const satisfies readonly ProductSectionDefinition[];
 
 export const PRODUCT_DOMAINS = [
-  { id: 'work', path: '/', sections: workSections },
+  { id: 'work', path: WORK_PATH, sections: workSections },
   { id: 'space', path: spaceSections[0].path, sections: spaceSections },
   { id: 'capabilities', path: capabilityPath(CAPABILITY_SECTIONS[0]), sections: capabilitySections },
   { id: 'apps', path: '/apps', sections: appSections },
@@ -63,9 +65,8 @@ function isPath(pathname: string, root: string): boolean {
 
 export function productDomainAtPath(pathname: string): ProductDomainId | null {
   if (
-    pathname === '/' ||
     isPath(pathname, '/chat') ||
-    workSections.some(({ path }) => path !== '/' && isPath(pathname, path))
+    workSections.some(({ path }) => isPath(pathname, path))
   ) {
     return 'work';
   }
@@ -84,7 +85,7 @@ export function productDomainAtPath(pathname: string): ProductDomainId | null {
 }
 
 export function productSectionAtLocation(pathname: string, _search = ''): ProductSectionId | null {
-  if (pathname === '/') return 'work-overview';
+  if (isPath(pathname, WORK_PATH)) return 'work-overview';
   if (isPath(pathname, '/calendar')) return 'work-calendar';
   if (pathname === '/tasks') return 'work-tasks';
   if (isPath(pathname, '/projects')) return 'work-projects';
