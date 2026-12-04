@@ -155,7 +155,7 @@ struct AssistantView<Dock: View>: View {
               !state.isLoadingHistory, state.errorMessage == nil,
               let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
         return AssistantReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
-                                  lastSeq: state.loadedHistorySeq ?? 0)
+                                   lastSeq: state.loadedHistorySeq ?? 0)
     }
 
     private var sessionReadTarget: AssistantReadTarget? {
@@ -164,7 +164,7 @@ struct AssistantView<Dock: View>: View {
               !state.isLoadingHistory, state.errorMessage == nil,
               let transcriptID = state.historyTranscriptID(for: conversation) else { return nil }
         return AssistantReadTarget(conversationID: conversation.id, transcriptID: transcriptID,
-                                  lastSeq: state.loadedHistorySeq ?? 0)
+                                   lastSeq: state.loadedHistorySeq ?? 0)
     }
 
     private var unreadHistoryToLoad: AssistantUnreadSnapshot? {
@@ -2074,8 +2074,8 @@ struct AssistantView<Dock: View>: View {
             } label: {
                 VStack(spacing: 4) {
                     AssistantAvatar(configuration: configuration, agent: assistantRecord, size: 62,
-                                        active: isActive && !showingMessageSearch,
-                                        working: state.isRunActive || state.isSending)
+                                    active: isActive && !showingMessageSearch,
+                                    working: state.isRunActive || state.isSending)
                         .background(mobileTheme.panel, in: Circle())
                         .accessibilityHidden(true)
                 }
