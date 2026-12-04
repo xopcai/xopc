@@ -273,7 +273,9 @@ export struct XopcFloatingTabBar {
         }
         .id('floating-tab-bar')
         .width('100%')
-        .constraintSize({ maxWidth: this.visibleTabs.length <= 2 ? 224 : (this.visibleTabs.length === 3 ? 316 : 460) })
+        .constraintSize({
+          maxWidth: this.visibleTabs.length <= 2 ? 224 : (this.visibleTabs.length === 3 ? 316 : (this.visibleTabs.length === 4 ? 392 : 460)),
+        })
         .height(FLOATING_TAB_BAR_HEIGHT_VP)
         .padding({ left: 4, right: 4 })
         .borderRadius(FLOATING_TAB_BAR_HEIGHT_VP / 2)

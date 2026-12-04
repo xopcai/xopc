@@ -26,7 +26,6 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TodayAgendaCard } from '@/features/calendar/today-agenda-card';
-import { DeepUnderstandingInviteCard } from '@/features/disclosure/deep-understanding-invite-card';
 import { HomeStarterCapsules } from '@/features/disclosure/home-starter-capsules';
 import { MAX_CHAT_ATTACHMENTS } from '@/features/chat/attachments/attachment-utils';
 import { collectClipboardFiles } from '@/features/chat/composer/composer-clipboard';
@@ -72,7 +71,6 @@ import { formatMediumDateTime } from '@/lib/date-formatters';
 import { WORK_PATH } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
-import { useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 function interpolate(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''));
@@ -441,12 +439,10 @@ export function HomePage() {
     const timer = window.setTimeout(() => setAdvisorReceipt(undefined), 8_000);
     return () => window.clearTimeout(timer);
   }, [advisorReceipt]);
-  const disclosure = useWorkspaceDisclosureStore((s) => s.disclosure);
   const mode = !home ? undefined : needsUserCount > 0 ? 'attention' : unreadDeliveries.length > 0 ? 'delivery'
     : resumable.length > 0 || moving.length > 0 || home.runningConversations?.length || advisorVisible || proactiveHasItems ? 'resume' : 'idle';
   const isIdle = mode === 'idle';
   const isLightResume = mode === 'resume'
-    && disclosure.preset === 'focused'
     && needsUserCount === 0
     && unreadDeliveries.length === 0
     && moving.length === 0
@@ -1172,8 +1168,6 @@ export function HomePage() {
               ) : null}
             </section>
           ) : null}
-
-          {needsUserCount === 0 ? <DeepUnderstandingInviteCard /> : null}
 
           {proactiveCompactStrip}
 

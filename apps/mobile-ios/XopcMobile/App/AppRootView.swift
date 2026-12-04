@@ -18,7 +18,6 @@ struct AppRootView: View {
     @State private var assistantWorking = false
     @State private var hasPendingRecording = false
     @State private var settingsPresented = false
-    @State private var explorePresented = false
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @State private var composerFocused = false
@@ -93,25 +92,6 @@ struct AppRootView: View {
                 onRemove: appState.removeGatewayProfile
             )
             .mobileSheetPreset(.large)
-        }
-        .sheet(isPresented: $explorePresented) {
-            ExploreCenterSheet(
-                disclosure: appState.workspaceDisclosure,
-                visibleTabCount: appState.visibleBottomTabs.count,
-                onSelectPreset: { preset in
-                    Task { await appState.applyDisclosurePreset(preset) }
-                },
-                onToggleModule: { module, visible in
-                    Task { await appState.setDisclosureModuleVisible(module, visible: visible) }
-                },
-                onManageBottomTabs: {
-                    tabEditorRequest = BottomTabEditorRequest()
-                },
-                onNavigate: { route in
-                    leaveLinkedProject()
-                    navigateFromSidebar(route)
-                }
-            )
         }
         .sheet(item: $tabEditorRequest) { request in
             BottomTabEditorSheet(
@@ -230,7 +210,6 @@ struct AppRootView: View {
 
     private var fullScreenOverlayActive: Bool {
         settingsPresented
-            || explorePresented
             || tabEditorRequest != nil
             || messageLinks.destination != nil
             || music.expanded
@@ -986,7 +965,6 @@ struct AppRootView: View {
             conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
             pendingAttention: pendingAttention,
             hasPendingRecording: hasPendingRecording,
-            disclosure: appState.workspaceDisclosure,
             onOpenSpace: { space in
                 leaveLinkedProject()
                 setSidebar(false)
@@ -996,11 +974,6 @@ struct AppRootView: View {
                 leaveLinkedProject()
                 setSidebar(false)
                 tabEditorRequest = BottomTabEditorRequest()
-            },
-            onOpenExplore: {
-                leaveLinkedProject()
-                setSidebar(false)
-                explorePresented = true
             }
         )
     }

@@ -1,9 +1,7 @@
 import * as Popover from '@radix-ui/react-popover';
 import {
   Archive,
-  Boxes,
   BriefcaseBusiness,
-  Layers3,
   MoreHorizontal,
   Puzzle,
 } from 'lucide-react';
@@ -26,21 +24,15 @@ import {
 } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 import { useNavOrderStore } from '@/stores/nav-order-store';
-import {
-  isSidebarDomainVisible,
-  useWorkspaceDisclosureStore,
-  type DisclosureModuleId,
-} from '@/stores/workspace-disclosure-store';
 
 const DRAG_MIME = 'application/x-xopc-sidebar-nav';
 export const DEFAULT_VISIBLE_NAV_ITEMS = 4;
 const SPACE_NAV_ID = 'builtin:space';
-const SIDEBAR_DOMAIN_IDS = ['work', 'capabilities', 'apps'] as const;
+const SIDEBAR_CORE_DOMAIN_IDS = ['work', 'space'] as const;
 
 const DOMAIN_ICONS = {
   work: BriefcaseBusiness,
-  capabilities: Layers3,
-  apps: Boxes,
+  space: Archive,
 } as const satisfies Partial<Record<ProductDomainId, LucideIcon>>;
 
 type MenuItem = {
@@ -88,17 +80,12 @@ export function SidebarNavItems({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const order = useNavOrderStore((state) => state.order);
   const setOrder = useNavOrderStore((state) => state.setOrder);
-  const disclosure = useWorkspaceDisclosureStore((state) => state.disclosure);
-  const justUnlocked = useWorkspaceDisclosureStore((state) => state.justUnlocked);
-  const unpinModule = useWorkspaceDisclosureStore((state) => state.unpinModule);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ id: string; after: boolean } | null>(null);
-  const visibleDomainIds = SIDEBAR_DOMAIN_IDS.filter((domainId) => isSidebarDomainVisible(disclosure, domainId));
-  const showSpaceDomain = isSidebarDomainVisible(disclosure, 'space');
-  const builtins: MenuItem[] = visibleDomainIds.map((domainId) => {
+  const builtins: MenuItem[] = SIDEBAR_CORE_DOMAIN_IDS.map((domainId) => {
     const domain = productDomainDefinition(domainId);
     return {
-      id: `builtin:${domainId === 'apps' ? 'localApps' : domainId}`,
+      id: `builtin:${domainId}`,
       label: copy.domains[domainId],
       to: domain.path,
       Icon: DOMAIN_ICONS[domainId],
@@ -120,18 +107,16 @@ export function SidebarNavItems({
         };
       });
   });
-  const space: MenuItem = {
-    id: SPACE_NAV_ID,
-    label: copy.domains.space,
-    to: productDomainDefinition('space').path,
-    Icon: Archive,
-    active: activeDomain === 'space',
-  };
   const shortcuts = [...builtins, ...extensionItems];
-  const byId = new Map([...shortcuts, ...(showSpaceDomain ? [space] : [])].map((item) => [item.id, item]));
-  const orderedIds = [...new Set([...order, ...shortcuts.map(item => item.id)])].filter((id) => byId.has(id));
-  if (showSpaceDomain && !order.includes(SPACE_NAV_ID)) {
-    orderedIds.splice(orderedIds.indexOf('builtin:work') + 1, 0, SPACE_NAV_ID);
+  const byId = new Map(shortcuts.map((item) => [item.id, item]));
+  const orderedIds = [...new Set([...order, ...shortcuts.map((item) => item.id)])].filter((id) => byId.has(id));
+  if (!order.includes(SPACE_NAV_ID) && orderedIds.includes(SPACE_NAV_ID)) {
+    const workIdx = orderedIds.indexOf('builtin:work');
+    const spaceIdx = orderedIds.indexOf(SPACE_NAV_ID);
+    if (workIdx >= 0 && spaceIdx !== workIdx + 1) {
+      orderedIds.splice(spaceIdx, 1);
+      orderedIds.splice(workIdx + 1, 0, SPACE_NAV_ID);
+    }
   }
   const ordered = orderedIds.map((id) => byId.get(id)!);
   const limit = Number.isFinite(visibleLimit)
@@ -166,18 +151,7 @@ export function SidebarNavItems({
     setPopoverOpen(false);
   };
 
-  const moduleIdForItem = (itemId: string): DisclosureModuleId | null => {
-    if (itemId === SPACE_NAV_ID) return 'space';
-    if (itemId === 'builtin:localApps') return 'apps';
-    if (itemId === 'builtin:capabilities') return 'capabilities';
-    return null;
-  };
-
-  const renderLink = (item: MenuItem, inPopover = false) => {
-    const moduleId = moduleIdForItem(item.id);
-    const highlighted = moduleId !== null && justUnlocked === moduleId;
-    const canUnpin = moduleId !== null && disclosure.preset !== 'full';
-    return (
+  const renderLink = (item: MenuItem, inPopover = false) => (
     <Link
       key={item.id}
       to={item.to}
@@ -185,17 +159,12 @@ export function SidebarNavItems({
       aria-label={collapsed && !inPopover ? item.label : undefined}
       className={cn(
         rowClass(collapsed, item.active, inPopover),
-        highlighted && !item.active && 'bg-accent-soft text-accent-fg',
         draggingId === item.id && 'opacity-40',
         dropHint?.id === item.id && (dropHint.after
           ? 'shadow-[inset_0_-2px_0_0_var(--color-accent)]'
           : 'shadow-[inset_0_2px_0_0_var(--color-accent)]'),
       )}
       draggable
-      onContextMenu={canUnpin ? (event) => {
-        event.preventDefault();
-        void unpinModule(moduleId);
-      } : undefined}
       onDragStart={(event) => {
         event.dataTransfer.setData(DRAG_MIME, item.id);
         event.dataTransfer.effectAllowed = 'move';
@@ -210,9 +179,7 @@ export function SidebarNavItems({
       }}
       onDragLeave={() => setDropHint(null)}
       onDrop={(event) => drop(event, item.id)}
-      title={canUnpin
-        ? (language === 'zh' ? `${item.label}（右键可收起）` : `${item.label} (right-click to unpin)`)
-        : item.label}
+      title={item.label}
       onMouseEnter={() => preloadRouteForPath(item.to)}
       onFocus={() => preloadRouteForPath(item.to)}
       onClick={() => {
@@ -223,8 +190,7 @@ export function SidebarNavItems({
       <NavIcon Icon={item.Icon} />
       {!collapsed || inPopover ? <span className="truncate">{item.label}</span> : null}
     </Link>
-    );
-  };
+  );
 
   return (
     <>

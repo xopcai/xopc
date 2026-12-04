@@ -996,23 +996,6 @@ export const AUTHENTICATED_LAZY_ROUTE_BUNDLES: readonly AuthenticatedLazyRouteBu
     },
   },
   {
-    id: 'workspace-disclosure',
-    samplePaths: [
-      '/api/workspace/disclosure',
-      '/api/workspace/disclosure/unlock',
-      '/api/workspace/disclosure/activity',
-    ],
-    match: exactPaths(
-      '/api/workspace/disclosure',
-      '/api/workspace/disclosure/unlock',
-      '/api/workspace/disclosure/activity',
-    ),
-    load: async () => {
-      const { registerWorkspaceDisclosureRoutes } = await import('./workspace-disclosure.js');
-      return { register: registerWorkspaceDisclosureRoutes };
-    },
-  },
-  {
     id: 'logs',
     samplePaths: ['/api/logs'],
     match: prefixPaths('/api/logs'),
