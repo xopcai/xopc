@@ -40,7 +40,7 @@ function LocationProbe() {
     <output>{location.pathname}{location.search}</output>
     {params.has('task') ? <button onClick={() => {
       params.delete('task');
-      navigate(`/?${params}`, { replace: true });
+      navigate({ pathname: location.pathname, search: `?${params}` }, { replace: true });
     }}>Close task detail route</button> : null}
   </>;
 }
@@ -69,7 +69,7 @@ describe('home card actions', () => {
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
   const button = (text: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')].find((item) => item.textContent === text)!;
   const dialog = () => document.querySelector<HTMLDivElement>('[role="dialog"]:not([aria-hidden="true"])')!;
-  const render = () => act(async () => root.render(<MemoryRouter><HomePage /><LocationProbe /></MemoryRouter>));
+  const render = () => act(async () => root.render(<MemoryRouter initialEntries={['/work']}><HomePage /><LocationProbe /></MemoryRouter>));
 
   it('promotes the unread delivery after resolving the last item and opens the idle composer after reading it', async () => {
     mocks.home.needsUser = [{
@@ -140,20 +140,20 @@ describe('home card actions', () => {
     const trigger = button('Review task');
     await act(async () => trigger.click());
     expect(mocks.fetchTask).toHaveBeenCalledWith('task-1');
-    expect(container.querySelector('output')?.textContent).toBe('/?reviewTask=task-1');
+    expect(container.querySelector('output')?.textContent).toBe('/work?reviewTask=task-1');
     expect(container.textContent).not.toContain('No result for the current task version');
     expect(dialog().textContent).toContain('No result for the current task version');
     const details = [...dialog().querySelectorAll('a')].find((item) => item.textContent === 'Task details')!;
     expect(details).not.toBeNull();
-    expect(details.getAttribute('href')).toBe('/?reviewTask=task-1&task=task-1');
+    expect(details.getAttribute('href')).toBe('/work?reviewTask=task-1&task=task-1');
     await act(async () => details.click());
-    expect(container.querySelector('output')?.textContent).toBe('/?reviewTask=task-1&task=task-1');
+    expect(container.querySelector('output')?.textContent).toBe('/work?reviewTask=task-1&task=task-1');
     expect(dialog()).toBeNull();
     await act(async () => button('Close task detail route').click());
     expect(dialog().textContent).toContain('No result for the current task version');
     await act(async () => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(dialog()).toBeNull();
-    expect(container.querySelector('output')?.textContent).toBe('/');
+    expect(container.querySelector('output')?.textContent).toBe('/work');
     await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
@@ -173,7 +173,7 @@ describe('home card actions', () => {
     expect(container.textContent).not.toContain('Report 2');
     expect(mocks.fetchTask).toHaveBeenCalledOnce();
     await act(async () => dialog().querySelector<HTMLAnchorElement>('a')!.click());
-    expect(container.querySelector('output')?.textContent).toBe('/?reviewTask=task-2&task=task-2');
+    expect(container.querySelector('output')?.textContent).toBe('/work?reviewTask=task-2&task=task-2');
     await act(async () => button('Close task detail route').click());
     expect(dialog().textContent).toContain('No result for the current task version');
     await act(async () => dialog().querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());

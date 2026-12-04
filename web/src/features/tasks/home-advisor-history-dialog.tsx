@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { fetchHomeAdvisorHistory } from '@/features/tasks/home-api';
 import { modalizeTaskDetailHref } from '@/features/tasks/task-detail-route';
 import { messages } from '@/i18n/messages';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 
 type HistoryFilter = 'all' | 'adopted' | 'other';
@@ -110,7 +111,7 @@ export function HomeAdvisorHistoryDialog({
   const openItem = (item: HomeOpportunityHistoryItem) => {
     if (item.href) {
       onOpenChange(false);
-      navigate(modalizeTaskDetailHref('/', item.href));
+      navigate(modalizeTaskDetailHref(WORK_PATH, item.href));
       return;
     }
     if (item.status === 'discussing') {

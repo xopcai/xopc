@@ -122,6 +122,8 @@ try {
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto(ui + '/#/');
+  await page.waitForURL(ui + '/#/personal');
+  await page.goto(ui + '/#/work');
   try {
     await page.getByText(summary, { exact: true }).waitFor();
   } catch (error) {
@@ -135,7 +137,7 @@ try {
   await discoveryDismiss.waitFor({ timeout: 5_000 }).catch(() => {});
   if (await discoveryDismiss.isVisible()) await discoveryDismiss.click();
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await page.goto(ui + '/#/');
+  await page.goto(ui + '/#/work');
   await page.getByText(summary, { exact: true }).waitFor();
   await page.getByText('查看原始记录', { exact: false }).filter({ hasText: '2 条记录' }).click();
   assert(await page.getByText('打开来源', { exact: true }).first().isVisible());

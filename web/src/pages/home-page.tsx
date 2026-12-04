@@ -51,7 +51,7 @@ import { HomeAdvisorCard, type HomeAdvisorReceipt } from '@/features/tasks/home-
 import { HomeObservationCard } from '@/features/tasks/home-observation-card';
 import { HomeAdvisorHistoryDialog } from '@/features/tasks/home-advisor-history-dialog';
 import { HomeAdvisorStatusControl, type HomeAdvisorStatusCopy } from '@/features/tasks/home-advisor-status-control';
-import { modalizeTaskDetailHref } from '@/features/tasks/task-detail-route';
+import { modalizeTaskDetailHref, WORK_TASK_REVIEW_PARAM } from '@/features/tasks/task-detail-route';
 import { HomeDeliveriesDialog, HomeDeliveryRow } from '@/features/tasks/home-deliveries';
 import { currentTaskReceipt } from '@/features/tasks/task-detail-summary';
 import { HomeTaskReview } from '@/features/tasks/home-task-review';
@@ -67,6 +67,7 @@ import {
 } from '@/features/voice/voice-input-shortcut-events';
 import { messages } from '@/i18n/messages';
 import { formatMediumDateTime } from '@/lib/date-formatters';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 
@@ -257,20 +258,20 @@ export function HomePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const reviewTaskId = searchParams.get('reviewTask');
+  const reviewTaskId = searchParams.get(WORK_TASK_REVIEW_PARAM);
   const reviewTrigger = useRef<HTMLButtonElement>(null);
   const openTaskReview: OpenTaskReview = (taskId, trigger) => {
     reviewTrigger.current = trigger;
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      next.set('reviewTask', taskId);
+      next.set(WORK_TASK_REVIEW_PARAM, taskId);
       return next;
     });
   };
   const closeTaskReview = () => {
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      next.delete('reviewTask');
+      next.delete(WORK_TASK_REVIEW_PARAM);
       return next;
     }, { replace: true });
   };
@@ -526,7 +527,7 @@ export function HomePage() {
 
   const runAction = useCallback<HomeActionRunner>(async (action, itemId) => {
     if (action.type === 'open') {
-      navigate(modalizeTaskDetailHref('/', action.href));
+      navigate(modalizeTaskDetailHref(WORK_PATH, action.href));
       return true;
     }
     if (action.type === 'task_review' || actionPendingRef.current) return false;
@@ -542,7 +543,7 @@ export function HomePage() {
         setActionReceipt({ ...resolved, message: taskRetryMessage(result, language),
           href: result.status === 'waiting_connection' && result.connectionConversationId
             ? `/chat/${encodeURIComponent(result.connectionConversationId)}`
-            : modalizeTaskDetailHref('/', `/tasks/${encodeURIComponent(action.taskId)}`) });
+            : modalizeTaskDetailHref(WORK_PATH, `/tasks/${encodeURIComponent(action.taskId)}`) });
       } else if (action.type === 'connector_decision') {
         await respondToWorkDecision({ kind: 'connector_approval', approvalId: action.approvalId }, action.decision);
         setActionReceipt({ ...resolved, message: language === 'zh' ? (action.decision === 'approve' ? '已批准授权，任务状态将自动更新。' : '已拒绝授权。') : (action.decision === 'approve' ? 'Permission approved. Task status will update.' : 'Permission denied.') });
@@ -575,7 +576,7 @@ export function HomePage() {
       message: language === 'zh'
         ? (detail.task.phase === 'closed' ? '任务已验收完成。' : '操作已保存，任务状态已更新。')
         : (detail.task.phase === 'closed' ? 'Task accepted.' : 'Action saved. Task status updated.'),
-      href: modalizeTaskDetailHref('/', `/tasks/${encodeURIComponent(detail.task.id)}`),
+      href: modalizeTaskDetailHref(WORK_PATH, `/tasks/${encodeURIComponent(detail.task.id)}`),
     });
     void load();
   }, [home, language, load, rememberDelivery]);
@@ -607,7 +608,7 @@ export function HomePage() {
           setAdvisorReceipt({
             title: t.home.advisorStartedTitle,
             detail: interpolate(t.home.advisorStartedDetail, { title: opportunity.title }),
-            href: modalizeTaskDetailHref('/', result.href),
+            href: modalizeTaskDetailHref(WORK_PATH, result.href),
           });
           await load();
           return;
@@ -872,7 +873,7 @@ export function HomePage() {
             <Link
               key={`${item.kind}:${item.id}`}
               className="group flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-2 text-left motion-safe:transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-              to={modalizeTaskDetailHref('/', item.href)}
+              to={modalizeTaskDetailHref(WORK_PATH, item.href)}
             >
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-inset text-fg-muted">
                 {item.kind === 'task' ? <ListTodo className="size-4" aria-hidden /> : <MessageSquare className="size-4" aria-hidden />}
@@ -1095,7 +1096,7 @@ export function HomePage() {
         onSelect={setDeliveryView}
         onClose={() => setDeliveryView(null)}
         onRead={finishDelivery}
-        onOpenFull={(item) => { setDeliveryView(null); navigate(modalizeTaskDetailHref('/', item.href)); }}
+        onOpenFull={(item) => { setDeliveryView(null); navigate(modalizeTaskDetailHref(WORK_PATH, item.href)); }}
         onRestoreFocus={() => {
           const target = resultTrigger.current?.isConnected ? resultTrigger.current : stageRef.current;
           target?.focus({ preventScroll: true });
