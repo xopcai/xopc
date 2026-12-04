@@ -1,4 +1,4 @@
-export type ModelSetupUse = 'chat' | 'vision' | 'image' | 'background' | 'speech' | 'transcription' | 'conversation';
+export type ModelSetupUse = 'chat' | 'browser' | 'vision' | 'image' | 'background' | 'speech' | 'transcription' | 'conversation';
 export type ModelSetupChoice = { id: string; name: string };
 export type ProviderSetupProfile = {
   id: string;
@@ -29,5 +29,5 @@ export type ModelSetupPreview = {
     selected: boolean;
     reason?: 'not_supported' | 'interactive_only' | 'no_recommendation';
   }>;
-  taskModels: Partial<Record<'fast' | 'reasoning' | 'coding' | 'review' | 'vision' | 'understanding', string>>;
+  taskModels: Partial<Record<'fast' | 'reasoning' | 'coding' | 'review' | 'vision' | 'understanding' | 'browser', string>>;
 };

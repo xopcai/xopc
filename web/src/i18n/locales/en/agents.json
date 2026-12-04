@@ -415,6 +415,7 @@
     "editorIntentReview": "Review",
     "editorIntentVision": "Vision",
     "editorIntentUnderstanding": "Understanding",
+    "editorIntentBrowser": "Browser use",
     "editorSkillModeMerge": "Merge",
     "editorSkillModeReplace": "Replace",
     "editorToolModeInherit": "Inherit",

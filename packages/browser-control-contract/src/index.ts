@@ -97,6 +97,19 @@ export interface BrowserHoverInput extends BrowserRefInput {
   action: 'hover';
 }
 
+export interface BrowserClickAtInput extends BrowserInputBase {
+  action: 'click_at';
+  x: number;
+  y: number;
+  expect?: BrowserExpectation;
+}
+
+export interface BrowserHistoryInput extends BrowserInputBase {
+  action: 'history';
+  direction: 'back' | 'forward' | 'reload';
+  expect?: BrowserExpectation;
+}
+
 export interface BrowserFillInput extends BrowserRefInput {
   action: 'fill';
   value: string;
@@ -178,6 +191,8 @@ export type BrowserActionInput =
   | BrowserObserveInput
   | BrowserNavigateInput
   | BrowserClickInput
+  | BrowserClickAtInput
+  | BrowserHistoryInput
   | BrowserHoverInput
   | BrowserFillInput
   | BrowserSelectInput

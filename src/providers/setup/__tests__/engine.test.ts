@@ -98,3 +98,13 @@ it('offers and applies Bailian background models without changing the chat route
   expect(result.defaults.models.background?.primary).toBe('qwen-token-plan-cn/qwen3.8-flash');
   expect(result.defaults.models.chat).toEqual(data.defaults.models.chat);
 });
+
+it('offers and applies a dedicated browser model route without changing chat', () => {
+  const data = snapshot('xopc-cloud');
+  const request = { mode: 'replace' as const, selected: ['browser' as const], overrides: { browser: 'xopc-cloud/advanced' } };
+  const preview = previewProviderSetup(data, request);
+  expect(preview.uses.find(use => use.id === 'browser')?.current).toBe('existing/chat');
+  const result = applyProviderSetup(data, request, preview.revision);
+  expect(result.defaults.models.intents.browser).toEqual({ primary: 'xopc-cloud/advanced', fallbacks: [] });
+  expect(result.defaults.models.chat).toEqual(data.defaults.models.chat);
+});

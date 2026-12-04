@@ -2,6 +2,7 @@ import type { ModelSetupUse } from '@xopcai/gateway-contract';
 
 export const capabilityDescriptions: Record<ModelSetupUse, [string, string]> = {
   chat: ['日常对话与交办任务', 'Everyday conversations and tasks'],
+  browser: ['网页浏览、表单操作与多步自动化', 'Web browsing, forms, and multi-step automation'],
   vision: ['理解照片、截图和图片内容', 'Understand photos, screenshots and images'],
   image: ['根据描述生成图片', 'Create images from a description'],
   transcription: ['聊天听写与笔记录音转文字', 'Dictate messages and transcribe recorded notes'],

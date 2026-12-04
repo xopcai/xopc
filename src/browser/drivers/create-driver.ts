@@ -4,7 +4,8 @@ import { createLogger } from '../../utils/logger.js';
 import { BrowserbaseProvider } from '../providers/browserbase.js';
 import { BrowserUseProvider } from '../providers/browser-use.js';
 import { RealtimeExtensionBrowserProvider } from '../providers/realtime-extension.js';
-import { loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
+import { loadPlaywrightCoreModule, playwrightChromiumDoctor } from '../providers/playwright-doctor.js';
+import { isElectronEmbeddedGateway } from '../readiness.js';
 import { assertBrowserUrlAllowed, evaluateDomainPolicy } from '../url-policy.js';
 import { ExtensionDriver } from './extension-driver.js';
 import type { BrowserDriver } from './browser-driver.js';
@@ -15,17 +16,32 @@ const log = createLogger('BrowserDriverFactory');
 export async function createBrowserDriver(
   config: Config['browser'],
   endpointTools: EndpointToolRuntime,
-  options?: { downloadsDir?: string },
+  options?: { downloadsDir?: string; extensionConnected?: boolean },
 ): Promise<BrowserDriver> {
   const limits = config.limits;
-  if (config.driver.kind === 'extension') {
+  let driver = config.driver;
+  if (driver.kind === 'extension' && isElectronEmbeddedGateway() && !options?.extensionConnected) {
+    const doctor = await playwrightChromiumDoctor().catch(() => ({
+      installed: false as const,
+      source: undefined as 'playwright' | 'system' | undefined,
+      executablePath: undefined as string | undefined,
+    }));
+    if (doctor.installed) {
+      log.info({ source: doctor.source ?? 'playwright' }, 'Using Electron built-in managed Chromium driver (no Chrome extension connected)');
+      driver = {
+        kind: 'playwright',
+        headless: true,
+        ...(doctor.source === 'system' && doctor.executablePath ? { executablePath: doctor.executablePath } : {}),
+      };
+    }
+  }
+  if (driver.kind === 'extension') {
     const provider = new RealtimeExtensionBrowserProvider(endpointTools, {
       connectionTimeout: limits.actionTimeoutMs,
       commandTimeout: limits.actionTimeoutMs,
     });
     return new ExtensionDriver(provider, limits.actionTimeoutMs, config.observation.visualFallback, () => provider.shutdown());
   }
-  const driver = config.driver;
 
   return new PlaywrightDriver({
     connect: () => connectPlaywright(driver),
@@ -74,11 +90,18 @@ async function connectPlaywright(
     return { browser, context };
   }
 
+  let executablePath = driver.executablePath;
+  if (!executablePath) {
+    const doctor = await playwrightChromiumDoctor().catch(() => ({ installed: false, source: undefined, executablePath: undefined }));
+    if (doctor.installed && doctor.source === 'system' && doctor.executablePath) {
+      executablePath = doctor.executablePath;
+    }
+  }
   const browser = await chromium.launch({
     headless: driver.headless,
-    executablePath: driver.executablePath,
-    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    executablePath,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-blink-features=AutomationControlled'],
   });
-  log.info({ kind: driver.kind, headless: driver.headless }, 'Browser driver connected');
+  log.info({ kind: driver.kind, headless: driver.headless, systemBrowser: Boolean(!driver.executablePath && executablePath) }, 'Browser driver connected');
   return { browser };
 }
