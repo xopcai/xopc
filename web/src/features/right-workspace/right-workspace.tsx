@@ -85,9 +85,10 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
   const [discardRequested, setDiscardRequested] = useState(false);
   const store = useRightWorkspaceStore.getState();
   const visible = enabled && pane.open;
-  const personalTasks = pathname === '/assistant' && active?.kind === 'personal-tasks';
-  const hasPersonalTasks = pathname === '/assistant' && pane.tabs.some(tab => tab.kind === 'personal-tasks');
-  const personalPreview = pathname === '/assistant' && (active?.kind === 'file' || active?.kind === 'browser');
+  const assistantWorkspace = pathname === '/assistant' && !elevated;
+  const personalTasks = assistantWorkspace && active?.kind === 'personal-tasks';
+  const hasPersonalTasks = assistantWorkspace && pane.tabs.some(tab => tab.kind === 'personal-tasks');
+  const personalPreview = assistantWorkspace && (active?.kind === 'file' || active?.kind === 'browser');
   const floatingPersonalTasks = visible && personalPreview && pane.assistantDetailsOpen === true;
   const workspaceTabs = personalPreview ? pane.tabs.filter(tab => tab.kind !== 'personal-tasks') : pane.tabs;
   const singleFileHeader = personalPreview && active?.kind === 'file' && !active.reference && workspaceTabs.length === 1;
@@ -126,7 +127,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     if (floatingPersonalTasks) taskOverlayClose.current?.focus({ preventScroll: true });
   }, [floatingPersonalTasks]);
   const present = useWorkspaceMotion(panelRef, visible, personalTasks ? 'personal' : 'default');
-  const exitingPersonalTasks = present && !visible && pathname === '/assistant' && (personalTasks || !active);
+  const exitingPersonalTasks = present && !visible && assistantWorkspace && (personalTasks || !active);
   useLayoutEffect(() => {
     if (!visible && panelRef.current?.contains(document.activeElement)) {
       const selector = personalTasks ? '[data-personal-tasks-trigger]' : '[data-workspace-trigger]';
@@ -239,7 +240,7 @@ export function RightWorkspace({ scope, enabled = true, elevated = false, onDock
     return () => window.removeEventListener('keydown', closeMenu);
   }, [discardRequested, floatingPersonalTasks, personalTasks, scope, store, treeOverlay, visible, workspaceExpanded]);
 
-  useWorkspaceNavigation(scope, pane, enabled);
+  useWorkspaceNavigation(scope, pane, enabled && !elevated);
   useBrowserEvents();
 
   async function closeBrowser(id: string) {

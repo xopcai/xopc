@@ -2,7 +2,7 @@ import { ExternalIntakeHost } from '@/features/chat/external-intake-host';
 import { GlobalScreenshotHost } from '@/features/screenshot/global-screenshot-host';
 import { MobilePrimaryNav } from '@/components/shell/mobile-primary-nav';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { matchPath, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { VoiceCallProvider } from '@/features/voice/realtime/voice-call-provider';
 
 import { APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS } from '@/components/shell/app-chrome';
@@ -36,6 +36,7 @@ import { clearReadAloudSession } from '@/features/voice/read-aloud-store';
 import { GlobalMediaPlayer } from '@/features/media-playback/global-media-player';
 import { GlobalVoiceInputShortcutHost } from '@/features/voice/global-voice-input-shortcut-host';
 import { closeTaskDetailModalHref, TASK_DETAIL_MODAL_PARAM } from '@/features/tasks/task-detail-route';
+import { useTaskDetailQuery } from '@/features/tasks/use-task-detail';
 import { OnboardingDialog } from '@/components/shell/onboarding-dialog';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
@@ -134,12 +135,19 @@ function AppShellContent() {
   const taskModalId = pathname.startsWith('/tasks/')
     ? null
     : new URLSearchParams(search).get(TASK_DETAIL_MODAL_PARAM);
+  const taskDetailId = matchPath('/tasks/:taskId', pathname)?.params.taskId;
+  const { data: workspaceTask } = useTaskDetailQuery(taskModalId ?? taskDetailId ?? '', {
+    keepPreviousData: false,
+    revalidateOnMount: false,
+  });
+  const taskConversationId = workspaceTask?.conversation.activeConversationId;
   const taskPreview = (state as { taskPreview?: { id: string; title: string } } | null)?.taskPreview;
-  const workspaceScope = taskModalId && workspaceOverride ? workspaceOverride
+  const pageWorkspaceScope = taskDetailId ? taskConversationId ?? 'new'
     : pathname === '/assistant' ? personalProfile?.conversationId ?? 'new'
       : parentConversationId ?? (pathname.startsWith('/chat') ? 'new' : workspaceOverride ?? 'new');
+  const workspaceScope = taskModalId ? taskConversationId ?? 'new' : pageWorkspaceScope;
   const assistantDetailsOverlay = useRightWorkspaceStore(s => {
-    if (pathname !== '/assistant') return false;
+    if (pathname !== '/assistant' || taskModalId) return false;
     const pane = s.panes[workspaceScope];
     const active = pane?.tabs.find(tab => tab.id === pane.activeId);
     return Boolean(pane?.open && pane.assistantDetailsOpen && (active?.kind === 'file' || active?.kind === 'browser'));
@@ -267,10 +275,12 @@ function AppShellContent() {
         </Suspense>
       ) : null}
       {taskModalId ? (
-        <Suspense fallback={null}>
-          <TaskDetailModal taskId={taskModalId} initialTitle={taskPreview?.id === taskModalId ? taskPreview.title : undefined}
-            backgroundPath={taskModalBackgroundPath} workspacePanelWidth={workspaceDockedWidth} onClose={closeTaskDetailModal} />
-        </Suspense>
+        <WorkspaceOwnerContext.Provider value={taskConversationId ?? null}>
+          <Suspense fallback={null}>
+            <TaskDetailModal taskId={taskModalId} initialTitle={taskPreview?.id === taskModalId ? taskPreview.title : undefined}
+              backgroundPath={taskModalBackgroundPath} workspacePanelWidth={taskConversationId ? workspaceDockedWidth : 0} onClose={closeTaskDetailModal} />
+          </Suspense>
+        </WorkspaceOwnerContext.Provider>
       ) : null}
       {workDiscoveryOverlayMounted ? (
         <Suspense fallback={null}>
@@ -280,7 +290,7 @@ function AppShellContent() {
           />
         </Suspense>
       ) : null}
-      <WorkspaceOwnerContext.Provider value={workspaceScope}>
+      <WorkspaceOwnerContext.Provider value={pageWorkspaceScope}>
       <div className="app-chrome-shell flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WindowsTitlebar />
         <TopBannerStack>
@@ -323,7 +333,8 @@ function AppShellContent() {
               {routeKey === 'space' ? <div ref={setSpacePreviewHost} data-space-preview-host className="contents" /> : null}
               <RightWorkspace scope={workspaceScope}
                 onDockedWidthChange={setWorkspaceDockedWidth}
-                enabled={!isSettingsRoute && (pathname.startsWith('/chat') || pathname === '/assistant' || (pathname === '/automations' && Boolean(workspaceOverride)) || ((Boolean(taskModalId) || pathname.startsWith('/tasks/')) && Boolean(workspaceOverride)))}
+                enabled={taskModalId || taskDetailId ? Boolean(taskConversationId)
+                  : !isSettingsRoute && (pathname.startsWith('/chat') || pathname === '/assistant' || (pathname === '/automations' && Boolean(workspaceOverride)))}
                 elevated={Boolean(taskModalId)} />
             </div>
           </div>
