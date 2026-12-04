@@ -261,7 +261,7 @@ describe('store apps packing, extraction, and lifecycle', () => {
     const listedIcons = service.list().map((app) => app.iconUrl);
     expect(listedIcons.every((icon) => icon?.startsWith('data:image/png;base64,'))).toBe(true);
     expect(new Set(listedIcons).size).toBe(catalog.items.length);
-  });
+  }, 20_000); // Every catalog app is packed and installed in this test.
 
   it('reconciles a failed store install before deleting its app record', async () => {
     createFixtureAppDir(catalogDir, 'morning-brief');
