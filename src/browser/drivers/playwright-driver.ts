@@ -209,7 +209,7 @@ const OBSERVE_PAGE_FN = `((opts) => {
   const seen = new Set();
   const visitedContainers = new Set([doc]);
   const queue = [doc];
-  const maxScan = maxNodes * 4;
+  const maxScan = maxNodes * 5;
   while (queue.length > 0 && collected.length < maxScan) {
     const container = queue.shift();
     for (const el of Array.from(container.querySelectorAll(UNIFIED_SELECTOR))) {
@@ -238,14 +238,37 @@ const OBSERVE_PAGE_FN = `((opts) => {
     }
   }
 
+  const docEl = doc.documentElement;
+  const vpWidth = Math.round(root.innerWidth || (docEl && docEl.clientWidth) || 1280);
+  const vpHeight = Math.round(root.innerHeight || (docEl && docEl.clientHeight) || 720);
+  const scrollY = Math.round(root.scrollY || (docEl && docEl.scrollTop) || 0);
+  const scrollHeight = Math.round(Math.max((docEl && docEl.scrollHeight) || 0, (doc.body && doc.body.scrollHeight) || 0, vpHeight));
+  const maxScroll = Math.max(1, scrollHeight - vpHeight);
+  const scrollPercent = scrollHeight <= vpHeight ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
+  const viewport = { width: vpWidth, height: vpHeight, scrollY, scrollHeight, scrollPercent };
+
+  // Prioritize dialog/main/in-viewport elements ahead of header/nav/footer chrome links.
+  const primaryEls = [];
+  const chromeEls = [];
+  for (const el of collected) {
+    const inChrome = Boolean(el.closest && el.closest('nav, footer, [role="navigation"], [role="contentinfo"]'))
+      && !Boolean(el.closest && el.closest('main, article, [role="main"], [role="dialog"], [role="search"]'));
+    if (inChrome) chromeEls.push(el);
+    else primaryEls.push(el);
+  }
+  const orderedCollected = primaryEls.concat(chromeEls.slice(0, 35));
+
+  const refMap = root.__xopcRefMap instanceof Map ? root.__xopcRefMap : (root.__xopcRefMap = new Map());
+  refMap.clear();
   const active = deepActive();
   const usedRefs = new Set();
   const nodes = [];
   const capturedTexts = new Set();
+  const seenHrefLabels = new Set();
   let interactiveCount = 0;
   let characters = 0;
 
-  for (const el of collected) {
+  for (const el of orderedCollected) {
     if (nodes.length >= maxNodes) break;
     if (!isVisible(el)) continue;
     const tag = String(el.tagName || '').toUpperCase();
@@ -268,12 +291,21 @@ const OBSERVE_PAGE_FN = `((opts) => {
     }
     if (!name && !value && (role === 'text' || role === 'heading')) continue;
 
+    const href = tag === 'A' ? redactHref(el.href) : undefined;
+    // Skip duplicate identical links (e.g. image card + title link to same href with same label).
+    if (href && name) {
+      const dedupeKey = href + '|' + name;
+      if (seenHrefLabels.has(dedupeKey)) continue;
+      seenHrefLabels.add(dedupeKey);
+    }
+
     const existing = el.getAttribute('data-xopc-ref');
     let ref = existing && /^xopc-e\\d+$/.test(existing) && !usedRefs.has(existing)
       ? existing
       : 'xopc-e' + (root.__xopcRefCounter = (root.__xopcRefCounter || 0) + 1);
     if (ref !== existing) el.setAttribute('data-xopc-ref', ref);
     usedRefs.add(ref);
+    if (typeof WeakRef === 'function') refMap.set(ref, new WeakRef(el));
 
     const states = [];
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
@@ -294,7 +326,6 @@ const OBSERVE_PAGE_FN = `((opts) => {
     characters += size;
 
     const rect = el.getBoundingClientRect();
-    const href = tag === 'A' ? redactHref(el.href) : undefined;
     if (role !== 'text' && role !== 'heading' && role !== 'status' && role !== 'alert') interactiveCount += 1;
     if (name) capturedTexts.add(name);
     const node = {
@@ -310,41 +341,96 @@ const OBSERVE_PAGE_FN = `((opts) => {
     nodes.push(node);
   }
 
-  const docEl = doc.documentElement;
-  const vpWidth = Math.round(root.innerWidth || (docEl && docEl.clientWidth) || 1280);
-  const vpHeight = Math.round(root.innerHeight || (docEl && docEl.clientHeight) || 720);
-  const scrollY = Math.round(root.scrollY || (docEl && docEl.scrollTop) || 0);
-  const scrollHeight = Math.round(Math.max((docEl && docEl.scrollHeight) || 0, (doc.body && doc.body.scrollHeight) || 0, vpHeight));
-  const maxScroll = Math.max(1, scrollHeight - vpHeight);
-  const scrollPercent = scrollHeight <= vpHeight ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
-  const viewport = { width: vpWidth, height: vpHeight, scrollY, scrollHeight, scrollPercent };
-
-  // Two-pass text extraction: prioritize blocks currently visible in the viewport so
-  // scrolling down on long pages surfaces the newly visible content instead of top-of-page text.
-  const TEXT_BLOCK_SELECTOR = 'p, li, td, th, dd, dt, h4, h5, h6, pre, blockquote, figcaption, [role="cell"], [role="listitem"]';
+  // Modern SPA-friendly viewport-prioritized text extraction via TreeWalker:
+  // captures prices, IPA pronunciations, standings tables, image pods, specs, and article copy even inside <span>/<div>.
+  const SKIP_TEXT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'TEMPLATE', 'HEAD', 'TITLE', 'OPTION', 'SELECT']);
+  // Group <td>/<th> under their parent <tr> so HTML tables stay intact as single structured rows ("col1 | col2 | ...").
+  const BLOCK_TAGS = new Set(['P', 'LI', 'TR', 'DD', 'DT', 'DIV', 'SECTION', 'ARTICLE', 'HEADER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'FIGCAPTION']);
+  const DECORATIVE_ALT_RE = /^(icon|logo|avatar|image|photo|picture|thumbnail|banner|spacer|close|menu|search|arrow|chevron|star|rating)$/i;
   const inViewportTexts = [];
   const offViewportTexts = [];
   const seenExcerpt = new Set();
-  for (const container of visitedContainers) {
-    const textEls = container.querySelectorAll ? Array.from(container.querySelectorAll(TEXT_BLOCK_SELECTOR)) : [];
-    for (const el of textEls) {
-      if (!isVisible(el)) continue;
-      if (el.querySelector && el.querySelector('p, li, td, th, pre, blockquote')) continue;
-      const text = normalize(el.innerText || el.textContent || '', 320);
-      if (!text || text.length < 2) continue;
-      if (capturedTexts.has(text) || seenExcerpt.has(text)) continue;
-      seenExcerpt.add(text);
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom >= -20 && rect.top <= vpHeight + 20) {
-        inViewportTexts.push(text);
-      } else {
-        offViewportTexts.push(text);
+
+  function pushExcerptLine(text, el) {
+    if (!text || text.length < 2) return;
+    if (capturedTexts.has(text) || seenExcerpt.has(text)) return;
+    seenExcerpt.add(text);
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom >= -40 && rect.top <= vpHeight + 40) {
+      inViewportTexts.push(text);
+    } else {
+      offViewportTexts.push(text);
+    }
+  }
+
+  function collectTextFromRoot(containerDoc) {
+    const contentRoot = (containerDoc.querySelector && (containerDoc.querySelector('main, [role="main"], article') || containerDoc.body)) || containerDoc;
+    if (!contentRoot || !containerDoc.createTreeWalker) return;
+    const walker = containerDoc.createTreeWalker(contentRoot, 4 /* NodeFilter.SHOW_TEXT */);
+    const blockBuckets = new Map();
+    const blockOrder = [];
+    let textNode;
+    let scanned = 0;
+    while ((textNode = walker.nextNode()) && scanned < 3000) {
+      scanned += 1;
+      const raw = textNode.nodeValue;
+      if (!raw || !raw.trim()) continue;
+      const parent = textNode.parentElement;
+      if (!parent) continue;
+      const pTag = String(parent.tagName || '').toUpperCase();
+      if (SKIP_TEXT_TAGS.has(pTag)) continue;
+      if (parent.closest && parent.closest('select, nav, footer, script, style, noscript, [aria-hidden="true"]')) continue;
+      if (!isVisible(parent)) continue;
+      // Group table cells under their enclosing <tr>, and inline spans under their nearest block parent.
+      const enclosingRow = parent.closest && parent.closest('tr');
+      let block = enclosingRow || parent;
+      if (!enclosingRow) {
+        let depth = 0;
+        while (block.parentElement && depth < 4 && !BLOCK_TAGS.has(String(block.tagName || '').toUpperCase())) {
+          block = block.parentElement;
+          depth += 1;
+        }
+      }
+      let bucket = blockBuckets.get(block);
+      if (!bucket) {
+        bucket = [];
+        blockBuckets.set(block, bucket);
+        blockOrder.push(block);
+      }
+      const trimmed = raw.trim();
+      if (enclosingRow) {
+        const cell = parent.closest && parent.closest('td, th');
+        const prevCell = bucket._lastCell;
+        if (prevCell && cell && prevCell !== cell) bucket.push('|');
+        bucket._lastCell = cell;
+      }
+      bucket.push(trimmed);
+    }
+    for (const block of blockOrder) {
+      const text = normalize(blockBuckets.get(block).join(' '), 450);
+      pushExcerptLine(text, block);
+    }
+    // Capture informative image alt text (e.g. Wolfram Alpha computed math pods, formulas, charts).
+    if (contentRoot.querySelectorAll) {
+      let imgCount = 0;
+      for (const img of Array.from(contentRoot.querySelectorAll('img[alt]'))) {
+        if (imgCount >= 40) break;
+        if (img.closest && img.closest('nav, footer, header, [aria-hidden="true"]')) continue;
+        if (!isVisible(img)) continue;
+        const alt = normalize(img.getAttribute('alt') || '', 240);
+        if (!alt || alt.length < 2 || DECORATIVE_ALT_RE.test(alt)) continue;
+        imgCount += 1;
+        pushExcerptLine('[img: ' + alt + ']', img);
       }
     }
   }
+
+  for (const container of visitedContainers) {
+    if (container && container.nodeType === 9) collectTextFromRoot(container);
+  }
   const excerptParts = [];
   let excerptChars = 0;
-  const MAX_EXCERPT = 1800;
+  const MAX_EXCERPT = 4000;
   for (const text of inViewportTexts.concat(offViewportTexts)) {
     if (excerptChars >= MAX_EXCERPT) break;
     excerptParts.push(text);
@@ -532,59 +618,19 @@ export class PlaywrightDriver implements BrowserDriver {
     await this.connect();
     const connection = this.connection;
     if (!connection) throw new Error('Playwright driver is not connected');
+    const uaInfo = this.buildRealisticUserAgent(connection.browser);
     const context = this.options.isolateSessions
-      ? await connection.browser.newContext({ viewport: { width: 1280, height: 720 } })
+      ? await connection.browser.newContext({
+          viewport: { width: 1280, height: 720 },
+          locale: 'en-US',
+          ...(uaInfo ? { userAgent: uaInfo.userAgent } : {}),
+        })
       : connection.context;
     if (!context) throw new Error('Playwright browser context is unavailable');
     try {
-      // Install network-level navigation/redirect guard before opening any page so
-      // 302 redirects to cloud metadata or blocked domains are aborted before a packet leaves.
-      if (this.options.validateNavigationUrl && typeof context.route === 'function') {
-        await context.route('**/*', async (route) => {
-          const req = route.request();
-          if (req.isNavigationRequest()) {
-            const url = req.url();
-            if (url.startsWith('http://') || url.startsWith('https://')) {
-              const blocked = this.options.validateNavigationUrl?.(url);
-              if (blocked) {
-                const current = this.sessions.get(sessionId);
-                const active = current?.tabs.get(current.activeTabId);
-                if (active) active.blockedNavigation = blocked;
-                await route.abort('blockedbyclient').catch(() => {});
-                return;
-              }
-              // Inspect 3xx redirects before Chromium opens a socket to the redirect target.
-              if (req.method() === 'GET' && typeof route.fetch === 'function') {
-                try {
-                  const response = await route.fetch({ maxRedirects: 0 });
-                  const status = response.status();
-                  const location = response.headers()['location'];
-                  if (status >= 300 && status < 400 && location) {
-                    const nextUrl = new URL(location, url).toString();
-                    const redirectBlocked = this.options.validateNavigationUrl?.(nextUrl);
-                    if (redirectBlocked) {
-                      const current = this.sessions.get(sessionId);
-                      const active = current?.tabs.get(current.activeTabId);
-                      if (active) active.blockedNavigation = redirectBlocked;
-                      await route.abort('blockedbyclient').catch(() => {});
-                      return;
-                    }
-                  }
-                  await route.fulfill({ response }).catch(() => {});
-                  return;
-                } catch {
-                  // Fall through to abort/continue on cancelled/closed context.
-                  await route.abort().catch(() => {});
-                  return;
-                }
-              }
-            }
-          }
-          await route.continue().catch(() => {});
-        });
-      }
       const page = await context.newPage();
       const state = this.createPageState(page, sessionId);
+      await this.attachNavigationGuard(context, state);
       const sessionState: SessionState = { context, activeTabId: state.id, tabs: new Map([[state.id, state]]) };
       this.sessions.set(sessionId, sessionState);
       // Track popups / target="_blank" tabs automatically so navigation doesn't lose new tabs.
@@ -595,6 +641,7 @@ export class PlaywrightDriver implements BrowserDriver {
           if (existing.page === popupPage) return;
         }
         const popupState = this.createPageState(popupPage, sessionId);
+        void this.attachNavigationGuard(context, popupState).catch(() => {});
         current.tabs.set(popupState.id, popupState);
         current.activeTabId = popupState.id;
         popupPage.on?.('close', () => {
@@ -615,8 +662,11 @@ export class PlaywrightDriver implements BrowserDriver {
   async closeSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    if (this.options.isolateSessions) await session.context.close();
-    else for (const state of session.tabs.values()) await state.page.close().catch(() => {});
+    if (this.options.isolateSessions) {
+      await session.context.close();
+    } else {
+      await Promise.allSettled([...session.tabs.values()].map((state) => state.page.close().catch(() => {})));
+    }
     this.sessions.delete(sessionId);
   }
 
@@ -628,7 +678,19 @@ export class PlaywrightDriver implements BrowserDriver {
       active = state;
       state.blockedNavigation = undefined;
       throwIfAborted(signal);
-      await state.page.goto(input.url, { waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs });
+      try {
+        await state.page.goto(input.url, { waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs });
+      } catch (gotoError) {
+        const blockedOnError = this.consumeBlockedNavigation(state);
+        if (blockedOnError) return { ok: false, error: { code: blockedOnError.code, message: blockedOnError.reason } };
+        const msg = gotoError instanceof Error ? gotoError.message : String(gotoError);
+        const committedUrl = state.page.url();
+        // If slow third-party scripts delayed domcontentloaded after the page already committed,
+        // observe the rendered page instead of failing with a hard TIMEOUT.
+        if (!/timeout/i.test(msg) || !committedUrl || committedUrl === 'about:blank' || signal?.aborted) {
+          throw gotoError;
+        }
+      }
       const blocked = this.consumeBlockedNavigation(state);
       if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
       // Allow same-origin child iframes (e.g. WorkArena portals) a brief settle window to finish loading.
@@ -660,10 +722,10 @@ export class PlaywrightDriver implements BrowserDriver {
     sessionId: string, state: PageState, visualMode: BrowserObserveInput['visual'], signal?: AbortSignal,
   ): Promise<BrowserObservation> {
     throwIfAborted(signal);
-    const marker = await state.page.evaluate(() => {
+    const marker = await this.evaluateWithNavRetry(state.page, () => {
       const root = globalThis as any;
       return `${root.location.href}|${root.performance.timeOrigin}`;
-    });
+    }, signal);
     if (marker !== state.documentMarker) {
       state.documentMarker = marker;
       state.documentId = randomUUID();
@@ -676,8 +738,10 @@ export class PlaywrightDriver implements BrowserDriver {
       state.dialogs = [];
     }
 
-    const observed = await state.page.evaluate(
+    const observed = await this.evaluateWithNavRetry(
+      state.page,
       `${OBSERVE_PAGE_FN}(${JSON.stringify({ maxNodes: this.options.maxNodes, maxCharacters: this.options.maxCharacters })})`,
+      signal,
     ) as {
       nodes: BrowserNode[];
       interactiveCount: number;
@@ -693,7 +757,7 @@ export class PlaywrightDriver implements BrowserDriver {
     state.lastNodes = nodes;
     const focused = nodes.find((node) => node.states.includes('focused'))?.ref;
     const hasReadableContent = interactiveCount > 0 || (textExcerpt?.length ?? 0) >= 24;
-    const visual = await this.captureVisual(state.page, visualMode ?? 'auto', hasReadableContent ? 1 : 0);
+    const visual = await this.captureVisual(state.page, visualMode ?? 'auto', hasReadableContent ? 1 : 0, nodes);
     const hasDiagnostics = state.consoleErrors.length > 0 || state.failedRequests.length > 0;
     const session = this.sessions.get(sessionId);
     return {
@@ -759,23 +823,57 @@ export class PlaywrightDriver implements BrowserDriver {
       state.blockedNavigation = undefined;
       switch (input.action) {
         case 'click':
-          await handle!.click({ timeout: this.options.actionTimeoutMs });
+          try {
+            await handle!.click({ timeout: Math.min(8_000, this.options.actionTimeoutMs) });
+          } catch (clickErr) {
+            const clickMsg = clickErr instanceof Error ? clickErr.message : String(clickErr);
+            if (/timeout|intercept|obscur/i.test(clickMsg)) {
+              await handle!.evaluate((el: any) => el.scrollIntoView?.({ block: 'center', inline: 'center' })).catch(() => {});
+              await handle!.click({ timeout: Math.min(5_000, this.options.actionTimeoutMs), force: true });
+            } else {
+              throw clickErr;
+            }
+          }
+          break;
+        case 'click_at':
+          await state.page.mouse.click(Math.round(input.x), Math.round(input.y));
+          break;
+        case 'history':
+          if (input.direction === 'back') {
+            await state.page.goBack({ waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs }).catch(() => {});
+          } else if (input.direction === 'forward') {
+            await state.page.goForward({ waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs }).catch(() => {});
+          } else {
+            await state.page.reload({ waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs }).catch(() => {});
+          }
           break;
         case 'hover':
           await handle!.hover({ timeout: this.options.actionTimeoutMs });
           break;
         case 'fill':
-          await handle!.fill(input.value, { timeout: this.options.actionTimeoutMs });
+          try {
+            await handle!.fill(input.value, { timeout: this.options.actionTimeoutMs });
+          } catch (fillErr) {
+            const fillMsg = fillErr instanceof Error ? fillErr.message : String(fillErr);
+            if (/not an <input>|contenteditable|non-editable/i.test(fillMsg)) {
+              // Fallback for click-to-open search buttons (e.g. GitHub header search) or custom widgets.
+              await handle!.click({ timeout: Math.min(5_000, this.options.actionTimeoutMs) });
+              await delay(180, undefined, { signal });
+              await state.page.keyboard.insertText(input.value);
+            } else {
+              throw fillErr;
+            }
+          }
           if (input.submit) {
             throwIfAborted(signal);
-            await handle!.press('Enter');
+            await state.page.keyboard.press('Enter');
           }
           break;
         case 'check':
           await handle!.setChecked(input.checked, { timeout: this.options.actionTimeoutMs });
           break;
         case 'select':
-          await handle!.selectOption(input.value);
+          await this.selectControl(state, handle!, input.value, signal);
           break;
         case 'press':
           if (handle) await handle.press(input.key);
@@ -799,11 +897,17 @@ export class PlaywrightDriver implements BrowserDriver {
       if (input.action === 'click') {
         const popup = popupWaiter ? await popupWaiter : null;
         if (popup) {
+          if (popup.url() === 'about:blank') {
+            await popup.waitForURL((u) => u.href !== 'about:blank', { timeout: Math.min(3_000, this.options.actionTimeoutMs) }).catch(() => {});
+          }
           await popup.waitForLoadState('domcontentloaded', { timeout: Math.min(5_000, this.options.actionTimeoutMs) }).catch(() => {});
         }
         // If clicking opened a popup tab, observe the newly activated tab instead of the opener.
         const currentState = await this.activeState(sessionId);
         if (currentState !== state) {
+          if (currentState.page.url() === 'about:blank') {
+            await currentState.page.waitForURL((u) => u.href !== 'about:blank', { timeout: Math.min(3_000, this.options.actionTimeoutMs) }).catch(() => {});
+          }
           await currentState.page.waitForLoadState('domcontentloaded', { timeout: Math.min(5_000, this.options.actionTimeoutMs) }).catch(() => {});
           const observation = await this.observeAfterAction(sessionId, currentState, input, signal);
           return this.verifiedResult(input, observation, startedAt, 'draft');
@@ -826,6 +930,7 @@ export class PlaywrightDriver implements BrowserDriver {
       if (input.operation === 'create') {
         const page = await session.context.newPage();
         const state = this.createPageState(page, sessionId);
+        await this.attachNavigationGuard(session.context, state);
         session.tabs.set(state.id, state);
         session.activeTabId = state.id;
         throwIfAborted(signal);
@@ -853,15 +958,106 @@ export class PlaywrightDriver implements BrowserDriver {
     }
   }
 
+  private async selectControl(
+    state: PageState,
+    handle: ElementHandle<any>,
+    value: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const meta = await handle.evaluate((el: any) => ({
+      tag: String(el?.tagName || '').toUpperCase(),
+      role: String(el?.getAttribute?.('role') || '').toLowerCase(),
+      isInput: String(el?.tagName || '').toUpperCase() === 'INPUT' || el?.isContentEditable === true,
+    })).catch(() => ({ tag: 'SELECT', role: '', isInput: false }));
+
+    if (meta.tag === 'SELECT') {
+      try {
+        await handle.selectOption(value, { timeout: Math.min(5_000, this.options.actionTimeoutMs) });
+        return;
+      } catch {
+        // Retry by visible label or case-insensitive option substring.
+      }
+      try {
+        await handle.selectOption({ label: value }, { timeout: Math.min(3_000, this.options.actionTimeoutMs) });
+        return;
+      } catch {
+        const matchedValue = await handle.evaluate((el: any, target: string) => {
+          const needle = target.trim().toLowerCase();
+          const options = Array.from(el.options || []) as Array<{ value: string; textContent?: string }>;
+          const exact = options.find((opt) => (opt.textContent || '').trim().toLowerCase() === needle || opt.value.toLowerCase() === needle);
+          if (exact) return exact.value;
+          const partial = options.find((opt) => (opt.textContent || '').toLowerCase().includes(needle) || opt.value.toLowerCase().includes(needle));
+          return partial ? partial.value : null;
+        }, value).catch(() => null);
+        if (matchedValue !== null) {
+          await handle.selectOption(matchedValue, { timeout: Math.min(3_000, this.options.actionTimeoutMs) });
+          return;
+        }
+        throw new Error(`No matching <option> found for "${value}".`);
+      }
+    }
+
+    // Custom ARIA combobox / listbox / menu / datepicker trigger.
+    const tryClickOption = async (): Promise<boolean> => {
+      const roles = ['option', 'menuitem', 'menuitemradio', 'radio', 'tab'] as const;
+      for (const exact of [true, false]) {
+        for (const role of roles) {
+          if (typeof state.page.getByRole !== 'function') break;
+          const locator = state.page.getByRole(role, { name: value, exact });
+          if ((await locator.count().catch(() => 0)) > 0) {
+            const first = locator.first();
+            if (await first.isVisible().catch(() => false)) {
+              await first.click({ timeout: Math.min(4_000, this.options.actionTimeoutMs) });
+              return true;
+            }
+          }
+        }
+      }
+      const popupItem = state.page.locator('[role="listbox"] li, [role="menu"] li, [role="listbox"] button, [role="menu"] button')
+        .filter({ hasText: value });
+      if ((await popupItem.count().catch(() => 0)) > 0) {
+        const first = popupItem.first();
+        if (await first.isVisible().catch(() => false)) {
+          await first.click({ timeout: Math.min(4_000, this.options.actionTimeoutMs) });
+          return true;
+        }
+      }
+      return false;
+    };
+
+    await handle.click({ timeout: Math.min(5_000, this.options.actionTimeoutMs) });
+    await delay(180, undefined, { signal });
+    if (await tryClickOption()) return;
+
+    if (meta.isInput) {
+      await handle.fill(value, { timeout: Math.min(4_000, this.options.actionTimeoutMs) }).catch(async () => {
+        await state.page.keyboard.insertText(value);
+      });
+      await delay(300, undefined, { signal });
+      if (await tryClickOption()) return;
+      await state.page.keyboard.press('ArrowDown').catch(() => {});
+      await state.page.keyboard.press('Enter').catch(() => {});
+      return;
+    }
+
+    throw new Error(`Could not find ARIA option "${value}" after opening control.`);
+  }
+
   private async wait(state: PageState, input: Extract<BrowserPrimitiveInput, { action: 'wait' }>, signal?: AbortSignal): Promise<void> {
     const timeout = input.timeoutMs ?? this.options.actionTimeoutMs;
     if (input.condition === 'page_idle') {
-      await state.page.waitForLoadState('networkidle', { timeout });
+      // Ad/analytics beacons prevent many real sites from ever reaching Playwright networkidle.
+      // Race networkidle up to 3.5s, then settle cleanly on domcontentloaded instead of throwing TIMEOUT.
+      await state.page.waitForLoadState('networkidle', { timeout: Math.min(timeout, 3_500) }).catch(async () => {
+        await state.page.waitForLoadState('domcontentloaded', { timeout: Math.min(timeout, 3_000) }).catch(() => {});
+        await delay(350, undefined, { signal });
+      });
       return;
     }
     if (input.condition === 'text') {
-      if (!input.value) throw new Error('wait text requires value');
-      const text = state.page.getByText(input.value, { exact: false }).first();
+      const targetText = input.value ?? ('expect' in input ? (input as { expect?: { textIncludes?: string } }).expect?.textIncludes : undefined);
+      if (!targetText) throw new Error('wait text requires value');
+      const text = state.page.getByText(targetText, { exact: false }).first();
       if (!this.options.isolateSessions) {
         await text.waitFor({ state: 'visible', timeout });
         return;
@@ -918,25 +1114,80 @@ export class PlaywrightDriver implements BrowserDriver {
     return {
       ...observation,
       changes: diffNodes(observation.documentId === documentId ? lastNodes : [], observation.nodes),
-      visual: await this.captureVisual(state.page, 'auto', observation.nodes.length),
+      visual: await this.captureVisual(state.page, 'auto', observation.nodes.length, observation.nodes),
     };
   }
 
-  private async captureVisual(page: Page, mode: BrowserObserveInput['visual'], nodeCount: number) {
+  private async captureVisual(
+    page: Page,
+    mode: BrowserObserveInput['visual'],
+    nodeCount: number,
+    nodes?: BrowserNode[],
+  ) {
     if (mode === 'never') return undefined;
     const visualPage = mode === 'always' || (this.options.visualFallback && (
       nodeCount === 0
       || await page.locator('canvas,embed[type="application/pdf"],object[type="application/pdf"]').count() > 0
     ));
     if (!visualPage) return undefined;
-    const data = await page.screenshot({ type: 'jpeg', quality: 70, fullPage: false, scale: 'css' });
     const viewport = page.viewportSize();
-    return {
-      mimeType: 'image/jpeg' as const,
-      data: data.toString('base64'),
-      width: viewport?.width,
-      height: viewport?.height,
-    };
+    const somNodes = (nodes ?? [])
+      .filter((node) => node.bounds
+        && node.role !== 'text'
+        && node.role !== 'heading'
+        && node.role !== 'status'
+        && node.role !== 'alert'
+        && node.bounds.width > 0
+        && node.bounds.height > 0
+        && node.bounds.y + node.bounds.height >= 0
+        && node.bounds.y <= (viewport?.height ?? 720)
+        && node.bounds.x + node.bounds.width >= 0
+        && node.bounds.x <= (viewport?.width ?? 1280))
+      .slice(0, 60)
+      .map((node) => ({
+        label: node.ref.replace(/^xopc-/, ''),
+        x: Math.max(0, Math.round(node.bounds!.x)),
+        y: Math.max(0, Math.round(node.bounds!.y)),
+        w: Math.round(node.bounds!.width),
+        h: Math.round(node.bounds!.height),
+      }));
+    let injectedSom = false;
+    if (somNodes.length > 0 && typeof page.evaluate === 'function') {
+      injectedSom = await page.evaluate(`((marks) => {
+        const doc = globalThis.document;
+        if (!doc || !doc.body) return false;
+        const old = doc.getElementById('__xopc_som_overlay');
+        if (old) old.remove();
+        const layer = doc.createElement('div');
+        layer.id = '__xopc_som_overlay';
+        layer.setAttribute('aria-hidden', 'true');
+        layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
+        for (const m of marks) {
+          const box = doc.createElement('div');
+          box.style.cssText = 'position:fixed;box-sizing:border-box;border:1.5px solid rgba(220,38,38,0.85);border-radius:3px;left:' + m.x + 'px;top:' + m.y + 'px;width:' + m.w + 'px;height:' + m.h + 'px;';
+          const tag = doc.createElement('span');
+          tag.textContent = m.label;
+          tag.style.cssText = 'position:absolute;left:-1px;top:-1px;background:#dc2626;color:#fff;font:700 10px/12px ui-monospace,SFMono-Regular,Menlo,monospace;padding:1px 3px;border-radius:2px;white-space:nowrap;';
+          box.appendChild(tag);
+          layer.appendChild(box);
+        }
+        doc.body.appendChild(layer);
+        return true;
+      })(${JSON.stringify(somNodes)})`).catch(() => false) as boolean;
+    }
+    try {
+      const data = await page.screenshot({ type: 'jpeg', quality: 70, fullPage: false, scale: 'css' });
+      return {
+        mimeType: 'image/jpeg' as const,
+        data: data.toString('base64'),
+        width: viewport?.width,
+        height: viewport?.height,
+      };
+    } finally {
+      if (injectedSom && typeof page.evaluate === 'function') {
+        await page.evaluate(`(() => { const el = globalThis.document && globalThis.document.getElementById('__xopc_som_overlay'); if (el) el.remove(); })()`).catch(() => {});
+      }
+    }
   }
 
   private async activeState(sessionId: string): Promise<PageState> {
@@ -953,6 +1204,123 @@ export class PlaywrightDriver implements BrowserDriver {
     return session;
   }
 
+  private buildRealisticUserAgent(browser: Browser): {
+    userAgent: string;
+    major: string;
+    fullVersion: string;
+    platform: string;
+    platformVersion: string;
+    architecture: string;
+  } | undefined {
+    if (!this.options.isolateSessions || typeof browser.version !== 'function') return undefined;
+    const fullVersion = browser.version();
+    const major = fullVersion.split('.')[0];
+    if (!major || !/^\d+$/.test(major)) return undefined;
+    if (process.platform === 'darwin') {
+      return {
+        userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+        major,
+        fullVersion,
+        platform: 'macOS',
+        platformVersion: '14.5.0',
+        architecture: process.arch === 'arm64' ? 'arm' : 'x86',
+      };
+    }
+    if (process.platform === 'win32') {
+      return {
+        userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+        major,
+        fullVersion,
+        platform: 'Windows',
+        platformVersion: '15.0.0',
+        architecture: 'x86',
+      };
+    }
+    return {
+      userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+      major,
+      fullVersion,
+      platform: 'Linux',
+      platformVersion: '6.5.0',
+      architecture: process.arch === 'arm64' ? 'arm' : 'x86',
+    };
+  }
+
+  private async attachNavigationGuard(context: BrowserContext, state: PageState): Promise<void> {
+    if (typeof context.newCDPSession !== 'function') return;
+    const uaInfo = this.connection ? this.buildRealisticUserAgent(this.connection.browser) : undefined;
+    if (!this.options.validateNavigationUrl && !uaInfo) return;
+    try {
+      const cdp = await context.newCDPSession(state.page);
+      if (uaInfo) {
+        await cdp.send('Emulation.setUserAgentOverride', {
+          userAgent: uaInfo.userAgent,
+          userAgentMetadata: {
+            brands: [
+              { brand: 'Chromium', version: uaInfo.major },
+              { brand: 'Google Chrome', version: uaInfo.major },
+              { brand: 'Not_A Brand', version: '24' },
+            ],
+            fullVersionList: [
+              { brand: 'Chromium', version: uaInfo.fullVersion },
+              { brand: 'Google Chrome', version: uaInfo.fullVersion },
+              { brand: 'Not_A Brand', version: '24.0.0.0' },
+            ],
+            platform: uaInfo.platform,
+            platformVersion: uaInfo.platformVersion,
+            architecture: uaInfo.architecture,
+            model: '',
+            mobile: false,
+          },
+        }).catch(() => {});
+      }
+      if (!this.options.validateNavigationUrl) {
+        await cdp.detach().catch(() => {});
+        return;
+      }
+      await cdp.send('Fetch.enable', {
+        patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }],
+      });
+      cdp.on('Fetch.requestPaused', (event: { requestId: string; request: { url: string } }) => {
+        const url = event.request?.url ?? '';
+        if (url.startsWith('http://') || url.startsWith('https://')) {
+          const blocked = this.options.validateNavigationUrl?.(url);
+          if (blocked) {
+            state.blockedNavigation = blocked;
+            void cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+            return;
+          }
+        }
+        void cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => {});
+      });
+    } catch {
+      // Ignore if CDP session cannot attach (e.g. non-Chromium or closed page).
+    }
+  }
+
+  private async evaluateWithNavRetry<T>(
+    page: Page,
+    expression: (() => T) | string,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      throwIfAborted(signal);
+      try {
+        return await page.evaluate(expression as any);
+      } catch (error) {
+        lastError = error;
+        const msg = error instanceof Error ? error.message : String(error);
+        if (!/Execution context was destroyed|Cannot find context|Frame was detached|navigation/i.test(msg) || attempt === 2) {
+          throw error;
+        }
+        await page.waitForLoadState?.('domcontentloaded', { timeout: 3_000 }).catch(() => {});
+        await delay(150, undefined, { signal });
+      }
+    }
+    throw lastError;
+  }
+
   private consumeBlockedNavigation(state: PageState): PageState['blockedNavigation'] {
     const blocked = state.blockedNavigation;
     state.blockedNavigation = undefined;
@@ -966,6 +1334,7 @@ export class PlaywrightDriver implements BrowserDriver {
     const selector = `[data-xopc-ref="${ref}"]`;
     const mainLocator = state.page.locator(selector);
     let handle: ElementHandle<any> | null = null;
+    // Tier 1: fast attribute selector across main frame and child frames.
     if ((await mainLocator.count().catch(() => 0)) > 0) {
       handle = await mainLocator.first().elementHandle({ timeout: 1_000 }).catch(() => null);
     }
@@ -976,6 +1345,50 @@ export class PlaywrightDriver implements BrowserDriver {
         if ((await frameLocator.count().catch(() => 0)) > 0) {
           handle = await frameLocator.first().elementHandle({ timeout: 1_000 }).catch(() => null);
           if (handle) break;
+        }
+      }
+    }
+    // Tier 2: in-page WeakRef map survives React/Next.js DOM attribute reconciliation.
+    if (!handle && typeof state.page.evaluateHandle === 'function') {
+      const jsHandle = await state.page.evaluateHandle(
+        `(globalThis.__xopcRefMap && globalThis.__xopcRefMap.get(${JSON.stringify(ref)})?.deref()) || null`,
+      ).catch(() => null);
+      const asEl = jsHandle?.asElement?.() ?? null;
+      if (asEl) {
+        const connected = await asEl.evaluate((el: any) => Boolean(el?.isConnected)).catch(() => false);
+        if (connected) handle = asEl as ElementHandle<any>;
+      }
+      if (!handle) await jsHandle?.dispose?.().catch(() => {});
+    }
+    // Tier 3: semantic role+name (exact then relaxed) and link href fallback if SPA hydration remounted the DOM element.
+    if (!handle) {
+      const meta = state.lastNodes.find((node) => node.ref === ref);
+      if (meta && typeof state.page.getByRole === 'function') {
+        const validAriaRoles = new Set(['button', 'link', 'textbox', 'combobox', 'checkbox', 'radio', 'tab', 'menuitem', 'option', 'searchbox', 'switch']);
+        if (meta.name && validAriaRoles.has(meta.role)) {
+          const byRoleExact = state.page.getByRole(meta.role as any, { name: meta.name, exact: true });
+          if ((await byRoleExact.count().catch(() => 0)) > 0) {
+            handle = await byRoleExact.first().elementHandle({ timeout: 1_000 }).catch(() => null);
+          }
+          if (!handle && meta.name.length >= 4) {
+            const snippet = meta.name.slice(0, 60);
+            const byRoleRelaxed = state.page.getByRole(meta.role as any, { name: snippet, exact: false });
+            if ((await byRoleRelaxed.count().catch(() => 0)) > 0) {
+              handle = await byRoleRelaxed.first().elementHandle({ timeout: 1_000 }).catch(() => null);
+            }
+          }
+        }
+      }
+      if (!handle && meta?.role === 'link' && meta.href) {
+        try {
+          const parsed = new URL(meta.href);
+          const pathAttr = parsed.pathname + parsed.search;
+          const byHref = state.page.locator(`a[href=${JSON.stringify(meta.href)}], a[href=${JSON.stringify(pathAttr)}]`);
+          if ((await byHref.count().catch(() => 0)) > 0) {
+            handle = await byHref.first().elementHandle({ timeout: 1_000 }).catch(() => null);
+          }
+        } catch {
+          // Ignore invalid href
         }
       }
     }

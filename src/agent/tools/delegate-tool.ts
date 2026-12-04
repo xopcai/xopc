@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
 import { Type, type Static } from '@sinclair/typebox';
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import type { BuildChildToolsOptions } from '../child-agent-factory.js';
+import { InMemoryTranscriptRuntime } from '../embedded/transcript-runtime.js';
 import { EXTERNAL_TOOL_NAMES } from '../external-tools/index.js';
 import { readWorkspaceRevision } from '../coding/workspace-revision.js';
 import { LocalWorktreeManager } from '../../execution-environments/local-worktree-manager.js';
@@ -11,6 +13,7 @@ import { SessionEnvironmentService } from '../../execution-environments/session-
 import { runGit } from '../../execution-environments/git.js';
 import { DELEGATION_CAPABILITIES, DELEGATION_TOOL_CAPABILITIES, resolveDelegationTools, protectDelegatedTool, type DelegationMode } from './delegation-policy.js';
 import { formatBrowserHostFacts, type BrowserHostFacts } from '../../browser/host-facts.js';
+import { browserSubagentRegistry } from '../../browser/subagent-registry.js';
 import type { AgentTurnPolicy } from '../orchestration/agent-turn-policy.js';
 import { getDelegationScope } from '../orchestration/delegation-scope.js';
 import { resolveAgentAbortReason } from '../orchestration/run-termination.js';
@@ -63,7 +66,7 @@ export interface DelegateToolDeps {
 
 const DelegateTaskSchema = Type.Object({
   goal: Type.String({ minLength: 1, maxLength: 8000 }),
-  resumeId: Type.Optional(Type.String({ format: 'uuid', description: 'Resume a saved research checkpoint owned by this conversation and workspace; preserve the original goal.' })),
+  resumeId: Type.Optional(Type.String({ format: 'uuid', description: 'Resume a saved research checkpoint (preserving the original goal) or an idle browser subagent session in the same open browser tab and transcript (e.g. after user takeover or for follow-up actions).' })),
   maxAttempts: Type.Optional(Type.Integer({ minimum: 1, maximum: 3, description: 'Research attempts in this call, including bounded automatic continuation after budget exhaustion. Default 2; cancellation, permissions and provider failures are not automatically retried.' })),
   context: Type.Optional(Type.String()),
   mode: Type.Optional(Type.Union(['inspect', 'read', 'research', 'review', 'implement', 'browser', 'custom'].map(mode => Type.Literal(mode)))),
@@ -71,7 +74,7 @@ const DelegateTaskSchema = Type.Object({
   toolset: Type.Optional(Type.Array(Type.String())),
   maxIterations: Type.Optional(Type.Integer({ minimum: 1, maximum: 60 })),
   budgetTier: Type.Optional(Type.Union(Object.keys(DELEGATION_BUDGETS).map(tier => Type.Literal(tier)), {
-    description: 'light: 15 calls/50k cumulative tokens/2 min; standard (default): 30/100k/5 min; deep: 60/200k/10 min. maxIterations overrides the call limit only. Approaching limits reserves one tool-free handoff. Cloud Credit limits still apply.',
+    description: 'light: 15 calls/50k cumulative tokens/2 min; standard (default for non-browser): 30/100k/5 min; deep (default for browser): 60/200k/10 min. maxIterations overrides the call limit only. Approaching limits reserves one tool-free handoff. Cloud Credit limits still apply.',
   })),
 });
 
@@ -87,12 +90,20 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {
       signal?.throwIfAborted();
       const mode = (input.mode ?? 'research') as DelegationMode;
-      if (input.resumeId && mode !== 'research') throw new Error('resumeId is only supported for research');
+      if (input.resumeId && mode !== 'research' && mode !== 'browser') {
+        throw new Error('resumeId is only supported for research and browser');
+      }
       const scope = getDelegationScope();
       const parentTools = scope?.tools ?? deps.getParentTools();
       const access = resolveDelegationTools(parentTools.map(tool => tool.name), mode, input.toolset, input.capabilities);
       const tools = access.granted;
       const parentConversationId = deps.getCurrentContext?.()?.conversationId;
+      const resumedBrowser = mode === 'browser' && input.resumeId
+        ? browserSubagentRegistry.get(input.resumeId, parentConversationId)
+        : undefined;
+      if (mode === 'browser' && input.resumeId && !resumedBrowser) {
+        throw new Error('Browser subagent session not found or expired in this conversation');
+      }
       let workspace = deps.workspace, environmentId: string | undefined;
       if (mode === 'implement') {
         if (!parentConversationId) throw new Error('Implementation delegation requires a project session');
@@ -116,9 +127,25 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         details: { status: 'failed', stopReason: 'parent_policy', mode, grantedTools: tools, rejectedTools: access.rejected,
           ...(research ? { resumeId: research.id, checkpoint: research.checkpoint } : {}) } };
       const model = deps.getSubagentModel(mode);
-      if (mode === 'browser' && parentConversationId) {
+      if (mode === 'browser' && parentConversationId && !resumedBrowser) {
         deps.beginBrowserHostAudit?.(parentConversationId);
       }
+      const browserChildId = mode === 'browser'
+        ? (resumedBrowser?.resumeId ?? randomUUID())
+        : undefined;
+      const browserTranscriptRuntime = mode === 'browser'
+        ? (resumedBrowser?.transcriptRuntime ?? new InMemoryTranscriptRuntime({ runtimeId: browserChildId!, cwd: workspace }))
+        : undefined;
+      const browserResumeHint = resumedBrowser
+        ? [
+            `Resuming existing browser subagent session (${resumedBrowser.resumeId}).`,
+            resumedBrowser.browserSessionId ? `Active browser sessionId: ${resumedBrowser.browserSessionId}.` : '',
+            resumedBrowser.lastUrl ? `Last observed URL: ${resumedBrowser.lastUrl}.` : '',
+            'Reuse the already-open browser session/tab; call observe first if the user may have interacted with the live page (e.g. completed login, CAPTCHA, or payment).',
+          ].filter(Boolean).join(' ')
+        : undefined;
+      const effectiveBudgetTier = (input.budgetTier ?? (mode === 'browser' ? 'deep' : 'standard')) as DelegationBudgetTier;
+      const effectiveMaxIterations = input.maxIterations ?? (mode === 'browser' ? 25 : DELEGATION_BUDGETS[effectiveBudgetTier].maxToolCalls);
       const { createDelegateChildHandle } = await import('../child-agent-factory.js');
       const attemptLimit = research ? Math.min(3, Math.max(1, input.maxAttempts ?? 2)) : 1;
       let attempt = 0;
@@ -127,7 +154,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       do {
         signal?.throwIfAborted();
         attempt++;
-        if (research) research = claimResearchCheckpoint(research, DELEGATION_BUDGETS[(input.budgetTier ?? 'standard') as DelegationBudgetTier].timeoutMs + 10_000);
+        if (research) research = claimResearchCheckpoint(research, DELEGATION_BUDGETS[effectiveBudgetTier].timeoutMs + 10_000);
         const claimedResearch = research;
         const checkpointSink = claimedResearch ? {
           read: () => getResearchCheckpoint(claimedResearch.id, claimedResearch.conversationId, claimedResearch.workspace)!.checkpoint,
@@ -141,12 +168,14 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           child = createDelegateChildHandle({
             isWorkspaceTrusted: deps.isWorkspaceTrusted,
             mode,
+            conversationId: browserChildId,
+            transcriptRuntime: browserTranscriptRuntime,
             workspace, goal: mode === 'review'
               ? `Independently review the actual changes. Inspect review_workspace and relevant source/tests. Report actionable defects with file and line evidence, severity and a concrete failure example. If there are no findings, state the checks and remaining uncertainty. Do not treat the parent's completion claim as evidence.\n\n${input.goal}` : input.goal,
-            context: [input.context, research ? researchResumeContext(research.checkpoint) : undefined].filter(Boolean).join('\n\n') || undefined,
+            context: [input.context, browserResumeHint, research ? researchResumeContext(research.checkpoint) : undefined].filter(Boolean).join('\n\n') || undefined,
             researchCheckpoint: checkpointSink, requesterConversationId: parentConversationId, allowedToolNames: tools,
-            budgetTier: input.budgetTier as DelegationBudgetTier | undefined,
-            maxIterations: input.maxIterations ?? DELEGATION_BUDGETS[(input.budgetTier ?? 'standard') as DelegationBudgetTier].maxToolCalls, model, bus: deps.bus,
+            budgetTier: effectiveBudgetTier,
+            maxIterations: effectiveMaxIterations, model, bus: deps.bus,
             getConfig: deps.getConfig, toolExecutorConfig: deps.toolExecutorConfig,
             authorizeToolCall,
             buildChildTools: opts => {
@@ -197,10 +226,23 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
       const hostFacts = mode === 'browser' && parentConversationId
         ? deps.getBrowserHostFacts?.(parentConversationId)
         : undefined;
+      if (mode === 'browser' && browserChildId && browserTranscriptRuntime) {
+        browserSubagentRegistry.save({
+          resumeId: browserChildId,
+          parentConversationId,
+          workspace,
+          transcriptRuntime: browserTranscriptRuntime,
+          browserSessionId: result.browserAssistance?.browserSessionId || hostFacts?.browserSessionId || resumedBrowser?.browserSessionId,
+          lastUrl: result.browserAssistance?.url || hostFacts?.finalUrl || resumedBrowser?.lastUrl,
+        });
+      }
       return { content: [{ type: 'text', text: [result.summary,
         hostFacts ? formatBrowserHostFacts(hostFacts) : '',
         result.browserAssistance
-          ? `Browser takeover requested (${result.browserAssistance.waitId}): ${result.browserAssistance.reason}. Inform the user to complete this step in the live browser tab and pause instead of retrying.`
+          ? `Browser takeover requested (${result.browserAssistance.waitId}): ${result.browserAssistance.reason}. Inform the user to complete this step in the live browser tab and pause instead of retrying. Once the user confirms completion, resume with mode="browser" and resumeId="${browserChildId}".`
+          : '',
+        mode === 'browser' && browserChildId && !result.browserAssistance
+          ? `Browser subagent session ${browserChildId} is idle and resumable. Pass resumeId="${browserChildId}" with mode="browser" to continue in the same open browser tab for follow-up actions.`
           : '',
         research ? `Research checkpoint ${research.id}: ${JSON.stringify(research.checkpoint)}. Resume unfinished work with resumeId and the same goal.` : '',
         `Budget (${result.budget.tier}): ${JSON.stringify({ stopReason: result.stopReason, usage: result.budget.usage, limits: result.budget.limits, handoffRequested: result.handoff.requested })}`,
@@ -214,6 +256,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
         iterations: attemptBudgets.reduce((total, budget) => total + (budget.usage.toolCalls ?? 0), 0), revision: currentRevision, reviewedRevision: revision,
         stopReason: result.stopReason, budget: result.budget, handoff: result.handoff,
         ...(hostFacts ? { hostFacts } : {}),
+        ...(mode === 'browser' && browserChildId ? { resumeId: browserChildId } : {}),
         ...(result.browserAssistance ? { browserAssistance: result.browserAssistance } : {}),
         ...(research ? { resumeId: research.id, checkpoint: research.checkpoint, attempts: attempt, totalAttempts: research.attempts, attemptBudgets } : {}),
         ...(result.verification ? { childVerification: result.verification } : {}),

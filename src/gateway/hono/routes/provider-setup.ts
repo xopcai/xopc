@@ -12,10 +12,10 @@ import { getModelCatalogStore } from '../../../providers/model-catalog-store.js'
 import { applySetupVoice } from '../../../providers/setup/voice.js';
 import { withGatewayConfigWriteLock } from '../lib/config-write-lock.js';
 
-const use = z.enum(['chat', 'vision', 'image', 'background', 'speech', 'transcription', 'conversation']);
+const use = z.enum(['chat', 'browser', 'vision', 'image', 'background', 'speech', 'transcription', 'conversation']);
 const requestSchema = z.object({
   mode: z.enum(['fill', 'replace']).optional(),
-  selected: z.array(use).max(7).optional(),
+  selected: z.array(use).max(8).optional(),
   overrides: z.partialRecord(use, z.string().min(1).max(512)).optional(),
   modelIds: z.array(z.string().min(1).max(512)).max(500).optional(),
 }).strict();

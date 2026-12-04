@@ -17,6 +17,7 @@ export interface BrowserEvalTrajectoryStep {
   argsPreview: string;
   isError: boolean;
   durationMs: number;
+  errorPreview?: string;
 }
 
 export interface BrowserEvalGradeContext {

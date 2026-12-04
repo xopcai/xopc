@@ -415,6 +415,7 @@
     "editorIntentReview": "审查",
     "editorIntentVision": "视觉",
     "editorIntentUnderstanding": "理解",
+    "editorIntentBrowser": "浏览器操作",
     "editorSkillModeMerge": "合并",
     "editorSkillModeReplace": "替换",
     "editorToolModeInherit": "继承",
