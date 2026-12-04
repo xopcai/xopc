@@ -89,9 +89,10 @@ describe('durable connection recovery', () => {
   it('binds approval to the account and resumes the same objective without accepting changed arguments', async () => {
     const account = activeConnection();
     upsertConnectorInstallation({ ...getConnectorInstallation('composio-gmail-local-owner')!, maxScope: 'write' });
+    const inputSchema = { type: 'object', properties: { body: { type: 'string' } } };
     upsertConnectorActionMetadata({ connectorId, actionId: 'GMAIL_SEND_EMAIL', toolkit: 'gmail', scope: 'write', curated: true,
-      inputSchema: { type: 'object', properties: { body: { type: 'string' } } }, cachedAt: new Date().toISOString() });
-    searchCapabilities.mockResolvedValue({ toolSchemas: { GMAIL_SEND_EMAIL: { inputSchema: { type: 'object' } } } });
+      inputSchema, cachedAt: new Date().toISOString() });
+    searchCapabilities.mockResolvedValue({ toolSchemas: { GMAIL_SEND_EMAIL: { inputSchema } } });
     const execute = vi.fn(async (input: { confirmed?: boolean; beforeExecute?: () => void }) => {
       input.beforeExecute?.();
       return { decision: 'allowed', result: { sent: true } };
@@ -534,6 +535,50 @@ describe('durable connection recovery', () => {
     expect(recovery.snapshot(conversationId).wait?.needs[0]).toMatchObject({ phase: 'choose_account', accounts: expect.arrayContaining([
       expect.objectContaining({ label: 'Acme · @mic' }), expect.objectContaining({ label: 'Community · @mic' }),
     ]) });
+  });
+
+  it('discovers actions for the selected account and uses the existing write confirmation', async () => {
+    const slackId = 'composio-slack';
+    const installation = upsertConnectorInstallation({ id: `${slackId}-local-owner`, connectorId: slackId, principalId: 'local-owner',
+      enabled: true, allowedAgentIds: [], maxScope: 'write', confirmationPolicy: 'writes', selectedAccountIds: null });
+    const account = upsertConnectorConnection({ id: 'slack-new-action', connectorId: slackId, provider: 'composio', principalId: 'local-owner',
+      providerConnectionId: 'slack-provider-account', identity: {}, status: 'active', isDefault: false,
+      metadata: { providerPrincipalId: 'slack-provider-principal', authConfigId: 'slack-auth-config' } });
+    const inputSchema = { type: 'object', properties: {} };
+    const search = vi.fn().mockResolvedValue({
+      toolkitConnectionStatuses: [{ toolkit: 'slack', hostedAccount: { allowedToolSlugs: ['SLACK_OPEN_DM', 'SLACK_MATERIALIZE_THREAD', 'SLACK_DELETE_MESSAGE'] } }],
+      toolSchemas: {
+        SLACK_OPEN_DM: { inputSchema },
+        SLACK_MATERIALIZE_THREAD: { inputSchema, tags: ['createHint'] },
+        SLACK_DELETE_MESSAGE: { inputSchema, tags: ['readOnlyHint'] },
+        SLACK_LIST_CHANNELS: { inputSchema },
+        GITHUB_LIST_WORKFLOWS: { inputSchema },
+      },
+    });
+    const createSession = vi.fn(async () => ({ search }));
+    const execute = vi.fn();
+    const provider = new ComposioToolProvider({ getConfig: () => config,
+      getCurrentContext: () => ({ conversationId, channel: 'webchat', chatId: conversationId }),
+      adapter: { syncConnections, createSession, executeWithPolicy: execute } as unknown as ComposioSessionsAdapter });
+    const discovery = { connectorId: slackId, accountId: account.accountId! };
+    await expect(provider.search('open a private conversation', { ...discovery, accountId: 'unrelated' })).resolves.toEqual([]);
+    expect(createSession).not.toHaveBeenCalled();
+    const hits = await provider.search('open a private conversation', discovery);
+    expect(hits.map(hit => hit.title)).toEqual(['SLACK_OPEN_DM', 'SLACK_MATERIALIZE_THREAD']);
+    expect(createSession).toHaveBeenCalledWith(expect.objectContaining({
+      providerPrincipalId: 'slack-provider-principal',
+      authConfigs: { slack: 'slack-auth-config' },
+      connectedAccounts: { slack: ['slack-provider-account'] },
+    }));
+    for (const hit of hits) {
+      await expect(provider.describe(hit.toolRef, discovery)).resolves.toMatchObject({ readOnly: false });
+      const result = await provider.execute(hit.toolRef, {}, undefined, { toolCallId: hit.title });
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('\"confirmation_required\"') }]);
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('\"scope\": \"write\"') }]);
+    }
+    expect(execute).not.toHaveBeenCalled();
+    upsertConnectorInstallation({ ...installation, maxScope: 'read' });
+    expect(await provider.search('open a private conversation', discovery)).toEqual([]);
   });
 
   it('does not advertise schema-less Slack tools and preserves usable contracts across searches', async () => {

@@ -150,6 +150,31 @@ describe('ComposioSessionsAdapter', () => {
     expect(cloudFetch).not.toHaveBeenCalled();
   });
 
+  it('hydrates BYOK search results with catalog schemas and effect tags within the toolkit', async () => {
+    vi.mocked(session.search).mockResolvedValue({ toolSchemas: {
+      GMAIL_MATERIALIZE_MESSAGE: { toolSlug: 'GMAIL_MATERIALIZE_MESSAGE', toolkit: 'gmail', hasFullSchema: false },
+      GMAIL_GET_PROFILE: { toolSlug: 'GMAIL_GET_PROFILE', inputSchema: { type: 'object' } },
+      SLACK_OPEN_DM: { toolSlug: 'SLACK_OPEN_DM', toolkit: 'slack' },
+    } });
+    const lookup = vi.fn(async (slug: string) => {
+      if (slug === 'GMAIL_GET_PROFILE') throw new Error('Catalog access denied');
+      return { slug, toolkit: { slug: 'gmail' }, inputParameters: { type: 'object' }, tags: ['createHint'] };
+    });
+    client.tools = { getRawComposioToolBySlug: lookup };
+    const adapter = new ComposioSessionsAdapter({ clientFactory: async () => client });
+    const connectedSession = await adapter.createSession({ principalId: 'owner', toolkits: ['gmail'],
+      connectedAccounts: { gmail: ['ca_selected'] } });
+    const result = await connectedSession.search({ query: 'create a message' });
+    expect(result).toMatchObject({ toolSchemas: {
+      GMAIL_MATERIALIZE_MESSAGE: { hasFullSchema: true, inputSchema: { type: 'object' }, tags: ['createHint'] },
+      GMAIL_GET_PROFILE: { inputSchema: { type: 'object' } },
+    } });
+    expect(lookup.mock.calls.map(([slug]) => slug)).toEqual(['GMAIL_MATERIALIZE_MESSAGE', 'GMAIL_GET_PROFILE']);
+    expect(client.sessions.create).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      connectedAccounts: { gmail: ['ca_selected'] },
+    }));
+  });
+
   it('lists dynamic catalog metadata and persists pending authorization', async () => {
     const adapter = new ComposioSessionsAdapter({ clientFactory: async () => client });
     await expect(adapter.listToolkitCatalog({ principalId: 'owner', installationScope: stateDir })).resolves.toEqual([
