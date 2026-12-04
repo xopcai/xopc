@@ -3597,10 +3597,10 @@ final class MobileLayoutParityUITests: XCTestCase {
         }
         XCTAssertTrue(mode.label.contains("直接对话") || (mode.value as? String) == "直接对话")
         mode.tap()
-        let assistant = app.buttons["语音助手"]
-        XCTAssertTrue(assistant.waitForExistence(timeout: 5))
-        assistant.tap()
-        XCTAssertTrue(assistant.waitForNonExistence(timeout: 5))
+        let voiceAssistantMode = app.buttons["语音助手"]
+        XCTAssertTrue(voiceAssistantMode.waitForExistence(timeout: 5))
+        voiceAssistantMode.tap()
+        XCTAssertTrue(voiceAssistantMode.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["声音与问候"].waitForExistence(timeout: 5))
     }
 
