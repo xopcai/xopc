@@ -1,9 +1,18 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { seedTestAgentCatalog } from '../../../agent-catalog/test-support.js';
+import { getExternalAgentDriver } from '../../../agent/external/index.js';
 import type { AgentService } from '../../../agent/service.js';
 import type { GatewayAgentRunner } from '../../service/agent-runner.js';
 import type { SessionMetadata } from '../../../session/types.js';
+import {
+  closeXopcDatabase,
+  openXopcDatabase,
+  resetXopcDatabaseSingletonForTest,
+} from '../../../storage/sqlite/index.js';
 import { EphemeralSideChatManager, type EphemeralSideChatManagerOptions } from '../manager.js';
 import { SideChatRunService } from '../run-service.js';
 
@@ -179,6 +188,77 @@ describe('SideChatRunService', () => {
       deepLink: '/settings/capabilities/models',
     });
     await ctx.manager.disposeAll();
+  });
+
+  it('forwards the selected built-in agentId to runEphemeralTurn', async () => {
+    const runEphemeralTurn = vi.fn<AgentService['runEphemeralTurn']>(async () => ({ ok: true }));
+    const ctx = await setup(runEphemeralTurn);
+    ctx.manager.updateConfig(ctx.sideChat.id, 'tab-1', { agentId: 'coder', modelRef: 'openai/test' });
+
+    const { runId } = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'refactor this' });
+    await vi.waitFor(() => expect(ctx.completed).toContain(`run:${runId}`));
+
+    expect(runEphemeralTurn).toHaveBeenCalledWith(expect.objectContaining({
+      agentId: 'coder',
+      modelRef: 'openai/test',
+    }));
+    await ctx.manager.disposeAll();
+  });
+
+  it('executes external agent turns in side chat with context handoff and native session reuse', async () => {
+    const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-ext-run-`);
+    resetXopcDatabaseSingletonForTest();
+    openXopcDatabase({ path: `${stateDir}/xopc.db` });
+    const driver = getExternalAgentDriver('agy');
+    const runTurnSpy = vi.spyOn(driver, 'runTurn').mockImplementation(async (turnCtx) => {
+      turnCtx.emit({ type: 'session_bound', nativeSessionId: 'native-agy-1', model: 'gemini-4-neon' });
+      turnCtx.emit({ type: 'text_delta', itemId: 'm1', delta: 'external reply' });
+      turnCtx.emit({ type: 'text_done', itemId: 'm1', text: 'external reply' });
+      turnCtx.emit({ type: 'turn_done', status: 'completed' });
+    });
+    try {
+      seedTestAgentCatalog({
+        agents: [
+          { id: 'main', enabled: true },
+          { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+        ],
+      });
+      const runEphemeralTurn = vi.fn<AgentService['runEphemeralTurn']>(async () => ({ ok: true }));
+      const ctx = await setup(runEphemeralTurn, {
+        getWorkspacePath: () => stateDir,
+      });
+      await ctx.manager.patchConfig(ctx.sideChat.id, 'tab-1', { agentId: 'agy-1' });
+
+      const first = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'first external question' });
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${first.runId}`));
+
+      expect(runEphemeralTurn).not.toHaveBeenCalled();
+      expect(runTurnSpy).toHaveBeenCalledTimes(1);
+      const firstCall = runTurnSpy.mock.calls[0]![0];
+      expect(firstCall.agentId).toBe('agy-1');
+      expect(firstCall.existingBinding).toBeUndefined();
+      expect(firstCall.content).toContain('<side_chat_context>');
+      expect(firstCall.content).toContain('parent');
+      expect(firstCall.content).toContain('first external question');
+      expect(ctx.published.map((item) => item.event)).toEqual(expect.arrayContaining([
+        'run_start', 'user_message', 'assistant_message_start', 'assistant_delta', 'assistant_message_end', 'run_end',
+      ]));
+
+      const second = ctx.service.submit(ctx.sideChat.id, 'tab-1', { content: 'follow up' });
+      await vi.waitFor(() => expect(ctx.completed).toContain(`run:${second.runId}`));
+
+      expect(runTurnSpy).toHaveBeenCalledTimes(2);
+      const secondCall = runTurnSpy.mock.calls[1]![0];
+      expect(secondCall.existingBinding?.nativeSessionId).toBe('native-agy-1');
+      expect(secondCall.content).toBe('follow up');
+      expect(ctx.manager.getMessages(ctx.sideChat.id, 'tab-1')).toHaveLength(4);
+      await ctx.manager.disposeAll();
+    } finally {
+      runTurnSpy.mockRestore();
+      closeXopcDatabase();
+      resetXopcDatabaseSingletonForTest();
+      await rm(stateDir, { recursive: true, force: true });
+    }
   });
 
 });

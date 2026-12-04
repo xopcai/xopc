@@ -268,5 +268,15 @@ describe('resolveExternalAgentPaletteCommands', () => {
     });
     expect(inline.sections.map((section) => section.kind)).toEqual(['skill']);
     expect(inline.flatItems.map((item) => item.id)).toEqual(['ext-skill:codex-agent:review-agent']);
+
+    // Already-picked leading external skill is omitted from subsequent inline `/` queries.
+    const alreadySelected = buildPaletteSections(items, {
+      query: '',
+      value: '/review-agent 帮我 /',
+      commandsAllowed: false,
+      agentsAllowed: false,
+      skillsAllowed: true,
+    });
+    expect(alreadySelected.flatItems.map((item) => item.id)).toEqual(['ext-skill:codex-agent:compact']);
   });
 });

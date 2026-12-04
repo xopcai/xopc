@@ -3,15 +3,23 @@ import type { ClarificationSubmission } from '@xopcai/gateway-contract';
 import { randomUUID } from 'node:crypto';
 
 import { formatAgentRunErrorForClient } from '../../agent/client-error-format.js';
+import {
+  cancelExternalInteractionsForConversation,
+  getExternalAgent,
+  hasExternalInteraction,
+  resolveExternalInteraction,
+} from '../../agent/external/index.js';
 import type { AgentService } from '../../agent/service.js';
 import { abortEmbeddedRun } from '../../agent/embedded/runs.js';
 import { splitProviderModelRef } from '../../providers/model-ref.js';
 import { ChatStreamMapper } from '../chat-stream/mapper.js';
 import type { ClarificationStreamEvent } from '../ephemeral-clarification-waiter.js';
 import type { GatewayAgentRunner } from '../service/agent-runner.js';
+import { runSideChatExternalTurn } from './external-runner.js';
 import { SideChatError, type EphemeralSideChatManager } from './manager.js';
 import { createLogger } from '../../utils/logger.js';
 import type { UserTurnAttachment } from '../user-turn-input.js';
+import type { SideChatConfig } from './types.js';
 
 const log = createLogger('Gateway:SideChatRun');
 
@@ -78,6 +86,7 @@ export class SideChatRunService {
     const active = this.activeBySideChat.get(sideChatId);
     if (!active || active.clientInstanceId !== clientInstanceId || (runId && active.runId !== runId)) return false;
     this.options.agentRunner.cancelClarificationForRun(active.runId);
+    cancelExternalInteractionsForConversation(active.executionConversationId);
     this.options.agentRunner.unregisterExternalWebchatRun(active.executionConversationId, active.runId);
     active.abortController.abort();
     await abortEmbeddedRun(active.executionConversationId).catch(() => false);
@@ -92,7 +101,9 @@ export class SideChatRunService {
   submitClarification(sideChatId: string, clientInstanceId: string, requestId: string, answer: ClarificationSubmission): boolean {
     const sideChat = this.options.manager.get(sideChatId, clientInstanceId);
     if (sideChat.clarification?.requestId !== requestId) return false;
-    const handled = this.options.agentRunner.answerEphemeralClarification(requestId, answer);
+    const handled = this.options.agentRunner.answerEphemeralClarification(requestId, answer)
+      || (hasExternalInteraction(requestId)
+        && Boolean(resolveExternalInteraction({ id: requestId, action: 'answer', ...answer })?.ok));
     if (handled) this.options.manager.setStatus(sideChatId, clientInstanceId, 'running');
     return handled;
   }
@@ -100,7 +111,7 @@ export class SideChatRunService {
   private async execute(
     run: ActiveSideChatRun,
     input: { content: string; attachments?: UserTurnAttachment[] },
-    config: { modelRef: string; thinkingLevel?: import('@earendil-works/pi-agent-core').ThinkingLevel },
+    config: SideChatConfig,
   ): Promise<void> {
     const topic = `run:${run.runId}`;
     const mapper = new ChatStreamMapper({
@@ -149,18 +160,41 @@ export class SideChatRunService {
           },
         },
       );
-      const result = await this.options.getAgentService().runEphemeralTurn({
-        executionConversationId: run.executionConversationId,
-        parentConversationId: this.options.manager.get(run.sideChatId, run.clientInstanceId).parentConversationId,
-        runId: run.runId,
-        content: input.content,
-        attachments: input.attachments,
-        modelRef: config.modelRef,
-        thinkingLevel: config.thinkingLevel,
-        transcriptRuntime: this.options.manager.getRuntime(run.sideChatId, run.clientInstanceId),
-        abortSignal: run.abortController.signal,
-        onEvent: publishMapped,
-      });
+      const snapshot = this.options.manager.getExecutionSnapshot(run.sideChatId, run.clientInstanceId);
+      const externalAgent = config.agentId ? getExternalAgent(config.agentId) : undefined;
+      const result = externalAgent
+        ? await runSideChatExternalTurn({
+            executionConversationId: run.executionConversationId,
+            parentConversationId: snapshot.parentConversationId,
+            runId: run.runId,
+            externalAgent,
+            workspacePath: snapshot.workspacePath,
+            content: input.content,
+            attachments: input.attachments,
+            modelRef: config.modelRef,
+            thinkingLevel: config.thinkingLevel,
+            serviceTier: config.serviceTier,
+            transcriptRuntime: snapshot.runtime,
+            existingBindingState: snapshot.externalBinding,
+            onBindingUpdated: (state) => {
+              this.options.manager.setExternalBinding(run.sideChatId, run.clientInstanceId, state);
+            },
+            abortSignal: run.abortController.signal,
+            onEvent: publishMapped,
+          })
+        : await this.options.getAgentService().runEphemeralTurn({
+            executionConversationId: run.executionConversationId,
+            parentConversationId: snapshot.parentConversationId,
+            agentId: config.agentId,
+            runId: run.runId,
+            content: input.content,
+            attachments: input.attachments,
+            modelRef: config.modelRef,
+            thinkingLevel: config.thinkingLevel,
+            transcriptRuntime: snapshot.runtime,
+            abortSignal: run.abortController.signal,
+            onEvent: publishMapped,
+          });
       const cancelled = run.abortController.signal.aborted;
       const status = cancelled ? 'cancelled' : result.ok ? 'success' : 'error';
       if (!result.ok && result.errorMessage) {

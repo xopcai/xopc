@@ -34,7 +34,7 @@ export type SideChatView = {
     selections: SideChatSelection[];
     contentHash: string;
   };
-  config: { modelRef: string; thinkingLevel: string };
+  config: { agentId?: string; modelRef: string; thinkingLevel: string; serviceTier?: string };
 };
 
 export type SideChatTab = {

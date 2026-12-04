@@ -1194,6 +1194,58 @@ export class AgentManager implements AgentInstanceGateway {
     return agent;
   }
 
+  createEphemeralAgentContext(
+    parentConversationId: string,
+    options: { agentId?: string; fallbackModelRef?: string } = {},
+  ): {
+    agent: Agent;
+    agentId: string;
+    workspaceDir: string;
+    turnPolicy: AgentTurnPolicy;
+  } {
+    const workspaceDir = this.getResolvedWorkspaceForSession(parentConversationId);
+    const projectId = this.projectIdForSession(parentConversationId);
+    let parentAgentId: string | undefined;
+    try {
+      parentAgentId = resolveEffectiveAgentProfileForSession(parentConversationId).agentId;
+    } catch {
+      parentAgentId = undefined;
+    }
+    const requestedAgentId = options.agentId?.trim().toLowerCase() || undefined;
+    if (!requestedAgentId || requestedAgentId === parentAgentId) {
+      const agent = this.getOrCreateAgent(parentConversationId, { fallbackModelRef: options.fallbackModelRef });
+      return {
+        agent,
+        agentId: requestedAgentId ?? parentAgentId ?? 'main',
+        workspaceDir,
+        turnPolicy: this.createAgentTurnPolicy(parentConversationId),
+      };
+    }
+
+    let profile = resolveEffectiveAgentProfile(requestedAgentId);
+    const rt = this.workspaceRuntimes.getOrCreate(workspaceDir, profile.agentId, projectId);
+    profile = this.materializeSkillAllowlist(profile, rt);
+    const activeProjectContext = this.buildExecutionScopeContext(parentConversationId);
+    const fallbackModelRef = options.fallbackModelRef?.trim() || undefined;
+    const modelRef = fallbackModelRef || profile.primaryModelRef?.trim() || this.defaultModel || '';
+    const { agent } = this.createAgentForProfile(
+      parentConversationId,
+      profile,
+      modelRef,
+      workspaceDir,
+      rt,
+      activeProjectContext,
+      fallbackModelRef,
+      profile.agentId,
+    );
+    return {
+      agent,
+      agentId: profile.agentId,
+      workspaceDir,
+      turnPolicy: this.buildAgentTurnPolicy(parentConversationId, profile, profile.agentId),
+    };
+  }
+
   createAgentTurnPolicy(conversationId: string): AgentTurnPolicy {
     const profile = this.agents.get(conversationId)?.effectiveProfile
       ?? resolveEffectiveAgentProfileForSession(conversationId);
@@ -1404,6 +1456,7 @@ export class AgentManager implements AgentInstanceGateway {
     rt: WorkspaceRuntime,
     activeProjectContext?: string,
     fallbackModelRef?: string,
+    fixedAgentId?: string,
   ): { agent: Agent; registeredToolNames: string[] } {
     const model = this.resolveModelStringToModel(modelRef, fallbackModelRef);
     let agent: Agent | undefined;
@@ -1418,13 +1471,15 @@ export class AgentManager implements AgentInstanceGateway {
       toolAllowlist: profile.config.toolAllowlist,
       getPrimaryModel: () => (agent?.state.model as Model<Api> | undefined) ?? model,
       getParentTools: () => agent?.state.tools ?? [],
-      createDelegationPolicy: () => this.createAgentTurnPolicy(conversationId),
+      createDelegationPolicy: () => fixedAgentId
+        ? this.buildAgentTurnPolicy(conversationId, profile, fixedAgentId)
+        : this.createAgentTurnPolicy(conversationId),
       getSkillManager: () => rt.skillManager,
     });
     const registeredToolNames = tools.map((t) => t.name);
 
     const thinkingLevel = profile.config.runtime.thinkingLevel ?? this.config.thinkingLevel ?? 'medium';
-    const turnPolicy = this.buildAgentTurnPolicy(conversationId, profile);
+    const turnPolicy = this.buildAgentTurnPolicy(conversationId, profile, fixedAgentId);
     const providerStreamFn = createExtensionAwareStreamFn();
 
     agent = new Agent({
@@ -1469,8 +1524,11 @@ export class AgentManager implements AgentInstanceGateway {
   private buildAgentTurnPolicy(
     conversationId: string,
     profile: EffectiveAgentProfile,
+    fixedAgentId?: string,
   ): AgentTurnPolicy {
-    const currentProfile = () => resolveEffectiveAgentProfileForSession(conversationId);
+    const currentProfile = () => fixedAgentId
+      ? resolveEffectiveAgentProfile(fixedAgentId)
+      : resolveEffectiveAgentProfileForSession(conversationId);
     return buildAgentTurnPolicy({
       maxTurns: profile.config.runtime.maxTurns,
       maxToolFailures: profile.config.runtime.maxToolFailuresPerTurn,

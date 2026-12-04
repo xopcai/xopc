@@ -26,6 +26,7 @@ import type {
 } from '@/features/chat/palette/command-palette.types';
 import type { ExternalRuntimeCommand } from '@/features/settings/types/agent-gateway';
 import { paletteDefaultTiebreak } from '@/features/chat/palette/palette-default-order';
+import { parseLeadingSlashCommand } from '@/features/chat/session/slash-command-semantics';
 import { useAsyncResource } from '@/lib/use-async-resource';
 
 /**
@@ -314,6 +315,7 @@ export function buildPaletteSections(
   const { query, value, commandsAllowed, agentsAllowed } = options;
   const unfiltered = query.trim() === '';
   const alreadyPicked = listSkillNamesInWire(value);
+  const leadingSlash = parseLeadingSlashCommand(value);
   const scored: Array<{ item: PaletteItem; rank: number }> = [];
 
   for (const item of allItems) {
@@ -321,6 +323,7 @@ export function buildPaletteSections(
     if (item.kind === 'agent' && !agentsAllowed) continue;
     if (item.kind === 'skill' && options.skillsAllowed === false) continue;
     if (item.kind === 'skill' && alreadyPicked.has(item.canonicalName)) continue;
+    if (item.kind === 'skill' && item.insertText && leadingSlash?.name === item.canonicalName.toLowerCase()) continue;
     if (item.kind === 'skill' && unfiltered && item.availability.status !== 'available') continue;
     const rank = paletteItemMatchRank(item, query);
     if (rank !== null) scored.push({ item, rank });

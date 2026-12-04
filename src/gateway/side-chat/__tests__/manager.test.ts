@@ -278,4 +278,18 @@ describe('EphemeralSideChatManager', () => {
     await manager.disposeAll();
   });
 
+  it('switches the executing agent while idle and rejects switching while running', async () => {
+    const manager = createManager();
+    const chat = await manager.create({ parentConversationId: metadata().key, clientInstanceId: 'owner' });
+    expect(chat.config.agentId).toBe('main');
+
+    const switched = await manager.patchConfig(chat.id, 'owner', { agentId: 'coder', modelRef: 'openai/gpt-5' });
+    expect(switched.config.agentId).toBe('coder');
+
+    manager.setStatus(chat.id, 'owner', 'running', 'run-1');
+    await expect(manager.patchConfig(chat.id, 'owner', { agentId: 'main' }))
+      .rejects.toMatchObject({ code: 'CONFLICT' });
+    await manager.disposeAll();
+  });
+
 });

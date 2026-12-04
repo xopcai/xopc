@@ -277,6 +277,7 @@ function renderTextOrImageBlock(
   responseRunId?: string,
   immediateFirstCommit?: boolean,
   isProcessNarration = false,
+  externalAgentId?: string,
 ) {
   if (block.type === 'text') {
     if (isUser) {
@@ -286,6 +287,7 @@ function renderTextOrImageBlock(
           <UserMessageSegments
             text={displayText}
             conversationId={conversationId}
+            externalAgentId={externalAgentId}
             document={userTurnDocument}
             contextRefs={contextRefs}
           />
@@ -338,6 +340,7 @@ export function ChunkedContent({
   imagePreviewLabel,
   onImagePreview,
   conversationId,
+  externalAgentId,
   workspaceConversationId,
   projectId,
   progressiveRender = false,
@@ -357,6 +360,7 @@ export function ChunkedContent({
   imagePreviewLabel: string;
   onImagePreview: ((block: ImageContent, index: number) => void) | undefined;
   conversationId: string | null | undefined;
+  externalAgentId?: string;
   workspaceConversationId?: string | null;
   projectId?: string | null;
   progressiveRender?: boolean;
@@ -428,6 +432,7 @@ export function ChunkedContent({
         responseRunId,
         immediateFirstCommit,
         isProcessNarration,
+        externalAgentId,
       );
       if (el) nodes.push(processItems ? (
         <div key={knownPartRenderKey(b) ?? `block-${i}`} data-assistant-process-item={isProcess(b) || undefined}

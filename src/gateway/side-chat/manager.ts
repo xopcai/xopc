@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
 
-import { chooseModelThinking } from '@xopcai/gateway-contract';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 
 import type { InMemoryTranscriptRuntime } from '../../agent/embedded/transcript-runtime.js';
 import { evictEmbeddedSessionRunner } from '../../agent/embedded/session-runner.js';
-import { resolveModel } from '../../providers/index.js';
-import { getModelThinking } from '../../providers/model-thinking.js';
+import {
+  cancelExternalInteractionsForConversation,
+  clearExternalSessionApprovals,
+  disposePooledExternalSession,
+  revokeExternalSessionMcpGrant,
+  type ExternalSessionBinding,
+} from '../../agent/external/index.js';
 import type { SessionAgentConfig } from '../../session/config-types.js';
 import type { TranscriptStoredRow } from '../../session/session-context-for-llm.js';
 import type { SessionMetadata } from '../../session/types.js';
@@ -16,6 +20,12 @@ import {
   formatSideChatSelections,
   validateSideChatSelections,
 } from './context-snapshot.js';
+import {
+  normalizeSideChatAgentId,
+  normalizeSideChatServiceTier,
+  resolveSideChatConfigForAgent,
+  resolveSideChatDefaultAgentId,
+} from './defaults.js';
 import type { CreateSideChatInput, SideChatConfig, SideChatStatus, SideChatView } from './types.js';
 
 const DEFAULT_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -25,10 +35,18 @@ const DEFAULT_MAX_TOTAL = 50;
 const MAX_EXPIRED_RECORDS = 500;
 const log = createLogger('Gateway:SideChat');
 
+export interface SideChatExternalBindingState {
+  agentId: string;
+  binding: ExternalSessionBinding;
+  syncedRowCount: number;
+}
+
 interface SideChatEntry extends SideChatView {
   runtime: InMemoryTranscriptRuntime;
   parentMetadata: SessionMetadata;
   parentConfig: SessionAgentConfig | null;
+  workspacePath: string;
+  externalBinding?: SideChatExternalBindingState;
 }
 
 export interface SideChatPromotionSnapshot {
@@ -39,6 +57,18 @@ export interface SideChatPromotionSnapshot {
   config: SideChatConfig;
   contextMessages: AgentMessage[];
   conversationRows: TranscriptStoredRow[];
+  externalBinding?: SideChatExternalBindingState;
+}
+
+export interface SideChatExecutionSnapshot {
+  id: string;
+  parentConversationId: string;
+  runtime: InMemoryTranscriptRuntime;
+  parentMetadata: SessionMetadata;
+  parentConfig: SessionAgentConfig | null;
+  workspacePath: string;
+  config: SideChatConfig;
+  externalBinding?: SideChatExternalBindingState;
 }
 
 export class SideChatError extends Error {
@@ -57,6 +87,8 @@ export interface EphemeralSideChatManagerOptions {
   loadParentMessages: (conversationId: string) => Promise<AgentMessage[]>;
   getDefaultModelRef: (conversationId: string) => string | Promise<string>;
   getDefaultThinkingLevel?: (conversationId: string) => ThinkingLevel | Promise<ThinkingLevel>;
+  getSessionModelRef?: (conversationId: string) => string;
+  getSessionThinkingLevel?: (conversationId: string) => ThinkingLevel;
   getWorkspacePath: (metadata: SessionMetadata) => string;
   idleTtlMs?: number;
   maxPerClient?: number;
@@ -136,41 +168,45 @@ export class EphemeralSideChatManager {
     const now = this.now();
     const createdAt = new Date(now).toISOString();
     const id = randomUUID();
+    const workspacePath = this.options.getWorkspacePath(metadata);
     const runtime = new InMemoryTranscriptRuntime({
       runtimeId: `${parentConversationId}:side-chat:${id}`,
-      cwd: this.options.getWorkspacePath(metadata),
+      cwd: workspacePath,
       initialMessages: structuredClone(parentMessages),
     });
     const selectionContext = formatSideChatSelections(selections);
     if (selectionContext) {
-      runtime.openSessionManager(this.options.getWorkspacePath(metadata)).appendCustomMessageEntry(
+      runtime.openSessionManager(workspacePath).appendCustomMessageEntry(
         'side-chat-selection',
         selectionContext,
         false,
       );
     }
     runtime.captureBaseline();
-    const modelRef = normalizeOptionalString(input.config?.modelRef)
-      || normalizeOptionalString(await this.options.getDefaultModelRef(parentConversationId))
-      || '';
-    const requestedThinking = input.config?.thinkingLevel
-      ?? await this.options.getDefaultThinkingLevel?.(parentConversationId)
-      ?? 'medium';
-    let thinkingLevel: ThinkingLevel = requestedThinking;
-    if (modelRef) {
-      try {
-        thinkingLevel = chooseModelThinking(
-          getModelThinking(resolveModel(modelRef)),
-          requestedThinking,
-        ) as ThinkingLevel;
-      } catch {
-        // Preserve requested thinking level when modelRef is unresolvable (e.g. test fixtures).
-      }
+    const resolvedAgent = resolveSideChatDefaultAgentId(metadata, input.config?.agentId);
+    if (!resolvedAgent.ok) {
+      throw new SideChatError(resolvedAgent.error, 'INVALID_REQUEST');
     }
-    const config: SideChatConfig = {
-      modelRef,
-      thinkingLevel,
-    };
+    const parentAgentId = metadata.routing?.agentId?.trim() || metadata.agentId;
+    const resolvedConfig = await resolveSideChatConfigForAgent({
+      agentId: resolvedAgent.agentId,
+      parentConversationId,
+      parentAgentId,
+      parentConfig,
+      requestedModelRef: input.config?.modelRef,
+      requestedThinkingLevel: input.config?.thinkingLevel,
+      requestedServiceTier: input.config?.serviceTier,
+      hasRequestedServiceTier: input.config?.serviceTier !== undefined,
+      strictModelValidation: false,
+      getDefaultModelRef: this.options.getDefaultModelRef,
+      getDefaultThinkingLevel: this.options.getDefaultThinkingLevel,
+      getSessionModelRef: this.options.getSessionModelRef,
+      getSessionThinkingLevel: this.options.getSessionThinkingLevel,
+    });
+    if (!resolvedConfig.ok) {
+      throw new SideChatError(resolvedConfig.error, 'INVALID_REQUEST');
+    }
+    const config: SideChatConfig = resolvedConfig.config;
     const entry: SideChatEntry = {
       id,
       parentConversationId,
@@ -192,6 +228,7 @@ export class EphemeralSideChatManager {
       runtime,
       parentMetadata: structuredClone(metadata),
       parentConfig: structuredClone(parentConfig),
+      workspacePath,
     };
     this.entries.set(id, entry);
     return this.toView(entry);
@@ -203,6 +240,30 @@ export class EphemeralSideChatManager {
 
   getRuntime(id: string, clientInstanceId: string): InMemoryTranscriptRuntime {
     return this.requireEntry(id, clientInstanceId).runtime;
+  }
+
+  getExecutionSnapshot(id: string, clientInstanceId: string): SideChatExecutionSnapshot {
+    const entry = this.requireEntry(id, clientInstanceId);
+    return {
+      id: entry.id,
+      parentConversationId: entry.parentConversationId,
+      runtime: entry.runtime,
+      parentMetadata: structuredClone(entry.parentMetadata),
+      parentConfig: structuredClone(entry.parentConfig),
+      workspacePath: entry.workspacePath,
+      config: structuredClone(entry.config),
+      ...(entry.externalBinding ? { externalBinding: structuredClone(entry.externalBinding) } : {}),
+    };
+  }
+
+  setExternalBinding(
+    id: string,
+    clientInstanceId: string,
+    state: SideChatExternalBindingState | undefined,
+  ): void {
+    const entry = this.entries.get(id);
+    if (!entry || entry.clientInstanceId !== clientInstanceId) return;
+    entry.externalBinding = state ? structuredClone(state) : undefined;
   }
 
   getMessages(id: string, clientInstanceId: string): AgentMessage[] {
@@ -229,6 +290,7 @@ export class EphemeralSideChatManager {
       config: entry.config,
       contextMessages: entry.runtime.loadBaselineMessages(),
       conversationRows,
+      ...(entry.externalBinding ? { externalBinding: entry.externalBinding } : {}),
     });
   }
 
@@ -239,16 +301,90 @@ export class EphemeralSideChatManager {
     this.touchEntry(entry);
   }
 
-  updateConfig(id: string, clientInstanceId: string, patch: Partial<SideChatConfig>): SideChatView {
+  updateConfig(
+    id: string,
+    clientInstanceId: string,
+    patch: Partial<Omit<SideChatConfig, 'serviceTier'>> & { serviceTier?: string | null },
+  ): SideChatView {
     const entry = this.requireEntry(id, clientInstanceId);
     if (entry.status === 'promoting') throw new SideChatError('Cannot change config during promotion', 'CONFLICT');
-    const modelRef = patch.modelRef === undefined ? entry.config.modelRef : normalizeOptionalString(patch.modelRef);
-    if (!modelRef) throw new SideChatError('modelRef cannot be empty', 'INVALID_REQUEST');
+    const nextAgentId = patch.agentId === undefined
+      ? entry.config.agentId
+      : normalizeSideChatAgentId(patch.agentId);
+    if (!nextAgentId) throw new SideChatError('agentId cannot be empty', 'INVALID_REQUEST');
+    const agentChanged = nextAgentId !== entry.config.agentId;
+    if (agentChanged && entry.status !== 'idle') {
+      throw new SideChatError('Cannot change agent while side chat is busy', 'CONFLICT');
+    }
+    if (patch.modelRef !== undefined && !normalizeOptionalString(patch.modelRef)) {
+      throw new SideChatError('modelRef cannot be empty', 'INVALID_REQUEST');
+    }
+    const modelRef = patch.modelRef === undefined
+      ? (agentChanged ? '' : entry.config.modelRef)
+      : (normalizeOptionalString(patch.modelRef) ?? '');
+    if (!agentChanged && !modelRef) throw new SideChatError('modelRef cannot be empty', 'INVALID_REQUEST');
+    const serviceTier = patch.serviceTier !== undefined
+      ? normalizeSideChatServiceTier(patch.serviceTier)
+      : (agentChanged ? undefined : entry.config.serviceTier);
     entry.config = {
+      agentId: nextAgentId,
       modelRef,
       thinkingLevel: patch.thinkingLevel === undefined ? entry.config.thinkingLevel : patch.thinkingLevel,
+      ...(serviceTier ? { serviceTier } : {}),
     };
     return this.toView(entry);
+  }
+
+  async patchConfig(
+    id: string,
+    clientInstanceId: string,
+    patch: {
+      agentId?: string;
+      modelRef?: string;
+      thinkingLevel?: ThinkingLevel;
+      serviceTier?: string | null;
+    },
+  ): Promise<SideChatView> {
+    const entry = this.requireEntry(id, clientInstanceId);
+    if (entry.status === 'promoting') throw new SideChatError('Cannot change config during promotion', 'CONFLICT');
+    const targetAgentId = patch.agentId === undefined
+      ? entry.config.agentId
+      : normalizeSideChatAgentId(patch.agentId);
+    if (!targetAgentId) throw new SideChatError('agentId cannot be empty', 'INVALID_REQUEST');
+    const agentChanged = targetAgentId !== entry.config.agentId;
+    if (agentChanged && entry.status !== 'idle') {
+      throw new SideChatError('Cannot change agent while side chat is busy', 'CONFLICT');
+    }
+    if (patch.modelRef !== undefined && !normalizeOptionalString(patch.modelRef)) {
+      throw new SideChatError('modelRef cannot be empty', 'INVALID_REQUEST');
+    }
+    const parentAgentId = entry.parentMetadata.routing?.agentId?.trim() || entry.parentMetadata.agentId;
+    const resolved = await resolveSideChatConfigForAgent({
+      agentId: targetAgentId,
+      parentConversationId: entry.parentConversationId,
+      parentAgentId,
+      parentConfig: entry.parentConfig,
+      currentConfig: entry.config,
+      requestedModelRef: patch.modelRef,
+      requestedThinkingLevel: patch.thinkingLevel,
+      requestedServiceTier: patch.serviceTier,
+      hasRequestedServiceTier: patch.serviceTier !== undefined,
+      strictModelValidation: !agentChanged || patch.modelRef !== undefined,
+      getDefaultModelRef: this.options.getDefaultModelRef,
+      getDefaultThinkingLevel: this.options.getDefaultThinkingLevel,
+      getSessionModelRef: this.options.getSessionModelRef,
+      getSessionThinkingLevel: this.options.getSessionThinkingLevel,
+    });
+    if (!resolved.ok) {
+      throw new SideChatError(resolved.error, 'INVALID_REQUEST');
+    }
+    const latest = this.requireEntry(id, clientInstanceId);
+    if (latest.status === 'promoting') throw new SideChatError('Cannot change config during promotion', 'CONFLICT');
+    if (resolved.config.agentId !== latest.config.agentId && latest.status !== 'idle') {
+      throw new SideChatError('Cannot change agent while side chat is busy', 'CONFLICT');
+    }
+    latest.config = resolved.config;
+    return this.toView(latest);
   }
 
   heartbeat(id: string, clientInstanceId: string): SideChatView {
@@ -303,6 +439,10 @@ export class EphemeralSideChatManager {
     const cleanup = (async () => {
       try {
         await this.runBeforeDispose(id, clientInstanceId, messages);
+        cancelExternalInteractionsForConversation(entry.runtime.runtimeId);
+        await disposePooledExternalSession(entry.runtime.runtimeId, true).catch(() => {});
+        revokeExternalSessionMcpGrant(entry.runtime.runtimeId);
+        clearExternalSessionApprovals(entry.runtime.runtimeId);
         await evictEmbeddedSessionRunner(entry.runtime.runtimeId, 'side_chat_dispose');
         return true;
       } finally {
@@ -372,7 +512,14 @@ export class EphemeralSideChatManager {
   }
 
   private toView(entry: SideChatEntry): SideChatView {
-    const { runtime: _runtime, parentMetadata: _parentMetadata, parentConfig: _parentConfig, ...view } = entry;
+    const {
+      runtime: _runtime,
+      parentMetadata: _parentMetadata,
+      parentConfig: _parentConfig,
+      workspacePath: _workspacePath,
+      externalBinding: _externalBinding,
+      ...view
+    } = entry;
     return structuredClone({ ...view, serverNow: new Date(this.now()).toISOString() });
   }
 
