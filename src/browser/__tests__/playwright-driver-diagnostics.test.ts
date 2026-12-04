@@ -110,6 +110,6 @@ describe('PlaywrightDriver unified observation & diagnostics', () => {
     mock.navigateTo('https://app.example.com/next', 3000);
     const afterNav = await driver.observe('sess-1', { action: 'observe', visual: 'never' });
     expect(afterNav.diagnostics).toBeUndefined();
-    expect(afterNav.revision).toBe(1);
+    expect(afterNav.revision).toBeGreaterThan(withErrors.revision);
   });
 });

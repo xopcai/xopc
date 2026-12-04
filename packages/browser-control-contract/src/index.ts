@@ -80,6 +80,8 @@ export interface BrowserObserveInput extends BrowserInputBase {
 export interface BrowserNavigateInput extends BrowserInputBase {
   action: 'navigate';
   url: string;
+  maxChars?: number;
+  beforeHeading?: string;
   expect?: BrowserExpectation;
 }
 
@@ -183,6 +185,15 @@ export interface BrowserSequenceInput extends BrowserInputBase {
   expect?: BrowserExpectation;
 }
 
+export interface BrowserExtractInput extends BrowserInputBase {
+  action: 'extract';
+  ref?: string;
+  query?: string;
+  offset?: number;
+  maxChars?: number;
+  beforeHeading?: string;
+}
+
 export interface BrowserCloseInput extends BrowserInputBase {
   action: 'close';
 }
@@ -204,6 +215,7 @@ export type BrowserActionInput =
   | BrowserUploadInput
   | BrowserTabsInput
   | BrowserSequenceInput
+  | BrowserExtractInput
   | BrowserCloseInput;
 
 export interface BrowserNode {
@@ -282,6 +294,29 @@ export interface BrowserTab {
   active: boolean;
 }
 
+export interface BrowserExtractedText {
+  sessionId: string;
+  tabId: string;
+  revision: number;
+  url: string;
+  title: string;
+  text: string;
+  query?: string;
+  offset: number;
+  returnedChars: number;
+  totalChars: number;
+  hasMore: boolean;
+  stoppedBeforeHeading?: string;
+  sourceTruncated?: boolean;
+  nextOffset?: number;
+  scroll?: {
+    scrollY: number;
+    scrollHeight: number;
+    viewportHeight: number;
+    scrollPercent: number;
+  };
+}
+
 export interface BrowserActionReceipt {
   action: BrowserActionInput['action'];
   risk: BrowserRiskLevel;
@@ -290,6 +325,7 @@ export interface BrowserActionReceipt {
   businessOutcome?: 'completed' | 'verified' | 'unknown';
   outputs?: Record<string, string>;
   observation?: BrowserObservation;
+  extracted?: BrowserExtractedText;
   screenshotPath?: string;
   tabs?: BrowserTab[];
 }

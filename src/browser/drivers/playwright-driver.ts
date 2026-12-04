@@ -8,6 +8,8 @@ import type {
   BrowserActionInput,
   BrowserControlError,
   BrowserControlResult,
+  BrowserExtractedText,
+  BrowserExtractInput,
   BrowserNavigateInput,
   BrowserNode,
   BrowserObservation,
@@ -89,7 +91,7 @@ const OBSERVE_PAGE_FN = `((opts) => {
     '[contenteditable=""]', '[contenteditable="true"]', '[contenteditable="plaintext-only"]',
     '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]', '[role="combobox"]',
     '[role="textbox"]', '[role="searchbox"]', '[role="menuitem"]', '[role="option"]', '[role="tab"]',
-    '[role="switch"]', '[tabindex]:not([tabindex="-1"])',
+    '[role="switch"]', '[role="feed"]', '[role="dialog"] [role="gridcell"]', '[tabindex]:not([tabindex="-1"])',
     'h1', 'h2', 'h3', 'label', 'output', '[role="status"]', '[role="alert"]',
   ].join(',');
 
@@ -153,6 +155,10 @@ const OBSERVE_PAGE_FN = `((opts) => {
     const directLabel = (el.labels && el.labels[0] && el.labels[0].textContent) || '';
     const type = String(el.type || '').toLowerCase();
     const buttonValue = (type === 'submit' || type === 'button' || type === 'reset') ? (el.value || '') : '';
+    const renderedText = typeof el.innerText === 'string' ? el.innerText : (el.textContent || '');
+    const imageLabel = el.tagName === 'A' && !renderedText.trim()
+      ? Array.from(el.querySelectorAll('img[alt]')).find(image => image.alt.trim() && isVisible(image))?.alt
+      : '';
     return normalize(
       labelText
       || el.getAttribute('aria-label')
@@ -160,12 +166,28 @@ const OBSERVE_PAGE_FN = `((opts) => {
       || el.getAttribute('alt')
       || el.getAttribute('placeholder')
       || buttonValue
-      || el.innerText
-      || el.textContent
+      || renderedText.trim()
+      || imageLabel
       || el.getAttribute('title')
       || '',
       240,
     );
+  }
+
+  function getTableFieldContext(el, tag, name) {
+    if (name || !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return '';
+    const cell = el.closest('td,th');
+    const row = cell && cell.parentElement;
+    const table = cell && cell.closest('table');
+    if (!row || !row.cells || !table || !table.tHead) return '';
+    const unmerged = (cells) => Array.from(cells).every((item) => item.colSpan === 1 && item.rowSpan === 1);
+    if (!unmerged(row.cells)) return '';
+    const headerRows = Array.from(table.tHead.rows).filter((candidate) => candidate !== row
+      && candidate.cells.length === row.cells.length && unmerged(candidate.cells)
+      && Array.from(candidate.cells).every((item) => item.tagName === 'TH' && item.getAttribute('scope') !== 'row'));
+    if (headerRows.length !== 1) return '';
+    const header = headerRows[0].cells[cell.cellIndex];
+    return header && isVisible(header) ? normalize(header.innerText || header.textContent, 100) : '';
   }
 
   function isSensitive(el) {
@@ -241,22 +263,67 @@ const OBSERVE_PAGE_FN = `((opts) => {
   const docEl = doc.documentElement;
   const vpWidth = Math.round(root.innerWidth || (docEl && docEl.clientWidth) || 1280);
   const vpHeight = Math.round(root.innerHeight || (docEl && docEl.clientHeight) || 720);
-  const scrollY = Math.round(root.scrollY || (docEl && docEl.scrollTop) || 0);
-  const scrollHeight = Math.round(Math.max((docEl && docEl.scrollHeight) || 0, (doc.body && doc.body.scrollHeight) || 0, vpHeight));
-  const maxScroll = Math.max(1, scrollHeight - vpHeight);
-  const scrollPercent = scrollHeight <= vpHeight ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
+  let scrollY = Math.round(root.scrollY || (docEl && docEl.scrollTop) || 0);
+  let scrollHeight = Math.round(Math.max((docEl && docEl.scrollHeight) || 0, (doc.body && doc.body.scrollHeight) || 0, vpHeight));
+  let viewportHeightForScroll = vpHeight;
+  // For split-pane / map apps (e.g. Google Maps [role="feed"]), report the primary scrollable container's telemetry when the window itself doesn't scroll.
+  if (scrollHeight <= vpHeight + 20 && doc.querySelector) {
+    let scroller = doc.querySelector('[role="feed"]');
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 60) {
+      scroller = null;
+      let bestArea = 0;
+      for (const cand of Array.from(doc.querySelectorAll('main, [role="main"], section, div'))) {
+        if (cand.scrollHeight <= cand.clientHeight + 80) continue;
+        const rect = cand.getBoundingClientRect();
+        if (rect.width < 180 || rect.height < 200) continue;
+        const style = root.getComputedStyle ? root.getComputedStyle(cand) : null;
+        if (!style || !/(auto|scroll)/.test(style.overflowY)) continue;
+        const area = rect.width * rect.height;
+        if (area > bestArea) {
+          bestArea = area;
+          scroller = cand;
+        }
+      }
+    }
+    if (scroller) {
+      scrollY = Math.round(scroller.scrollTop || 0);
+      scrollHeight = Math.round(scroller.scrollHeight || vpHeight);
+      viewportHeightForScroll = Math.round(scroller.clientHeight || vpHeight);
+    }
+  }
+  const maxScroll = Math.max(1, scrollHeight - viewportHeightForScroll);
+  const scrollPercent = scrollHeight <= viewportHeightForScroll ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
   const viewport = { width: vpWidth, height: vpHeight, scrollY, scrollHeight, scrollPercent };
 
-  // Prioritize dialog/main/in-viewport elements ahead of header/nav/footer chrome links.
-  const primaryEls = [];
+  // Prioritize open modal action controls (e.g. Done/Apply/Search) ahead of calendar gridcells,
+  // then in-viewport primary elements, then off-viewport primary elements, ahead of chrome links.
+  const dialogActionEls = [];
+  const dialogGridEls = [];
+  const inVpPrimary = [];
+  const offVpPrimary = [];
   const chromeEls = [];
   for (const el of collected) {
+    const inDialog = Boolean(el.closest && el.closest('[role="dialog"], [aria-modal="true"]'));
+    if (inDialog) {
+      if (el.getAttribute && el.getAttribute('role') === 'gridcell') dialogGridEls.push(el);
+      else dialogActionEls.push(el);
+      continue;
+    }
     const inChrome = Boolean(el.closest && el.closest('nav, footer, [role="navigation"], [role="contentinfo"]'))
-      && !Boolean(el.closest && el.closest('main, article, [role="main"], [role="dialog"], [role="search"]'));
-    if (inChrome) chromeEls.push(el);
-    else primaryEls.push(el);
+      && !Boolean(el.closest && el.closest('main, article, [role="main"], [role="search"]'));
+    if (inChrome) {
+      chromeEls.push(el);
+      continue;
+    }
+    const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    if (r && r.bottom >= -20 && r.top <= vpHeight + 20) inVpPrimary.push(el);
+    else offVpPrimary.push(el);
   }
-  const orderedCollected = primaryEls.concat(chromeEls.slice(0, 35));
+  const orderedCollected = dialogActionEls
+    .concat(inVpPrimary)
+    .concat(dialogGridEls.slice(0, 45))
+    .concat(offVpPrimary)
+    .concat(chromeEls.slice(0, 35));
 
   const refMap = root.__xopcRefMap instanceof Map ? root.__xopcRefMap : (root.__xopcRefMap = new Map());
   refMap.clear();
@@ -275,7 +342,8 @@ const OBSERVE_PAGE_FN = `((opts) => {
     if (tag === 'LABEL' && (el.control || (el.querySelector && el.querySelector('input,select,textarea')))) continue;
     const role = getRole(el);
     const name = getName(el);
-    const sensitive = isSensitive(el);
+    const tableField = getTableFieldContext(el, tag, name);
+    const sensitive = isSensitive(el) || SENSITIVE_FIELD_RE.test(tableField);
     let value;
     if (!sensitive) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
@@ -320,7 +388,7 @@ const OBSERVE_PAGE_FN = `((opts) => {
       states.push('submit');
     }
 
-    const description = el.getAttribute('aria-description') || undefined;
+    const description = el.getAttribute('aria-description') || (tableField ? 'Table column: ' + tableField : undefined);
     const size = name.length + (value ? value.length : 0) + (description ? description.length : 0);
     if (characters + size > maxCharacters && nodes.length > 0) break;
     characters += size;
@@ -364,7 +432,7 @@ const OBSERVE_PAGE_FN = `((opts) => {
   }
 
   function collectTextFromRoot(containerDoc) {
-    const contentRoot = (containerDoc.querySelector && (containerDoc.querySelector('main, [role="main"], article') || containerDoc.body)) || containerDoc;
+    const contentRoot = (containerDoc.querySelector && (containerDoc.querySelector('[role="feed"], main, [role="main"], article') || containerDoc.body)) || containerDoc;
     if (!contentRoot || !containerDoc.createTreeWalker) return;
     const walker = containerDoc.createTreeWalker(contentRoot, 4 /* NodeFilter.SHOW_TEXT */);
     const blockBuckets = new Map();
@@ -410,14 +478,15 @@ const OBSERVE_PAGE_FN = `((opts) => {
       const text = normalize(blockBuckets.get(block).join(' '), 450);
       pushExcerptLine(text, block);
     }
-    // Capture informative image alt text (e.g. Wolfram Alpha computed math pods, formulas, charts).
+    // Capture informative image alt text (e.g. Wolfram Alpha pods) and [role="img"][aria-label] ratings (e.g. Google Maps/Amazon stars).
     if (contentRoot.querySelectorAll) {
       let imgCount = 0;
-      for (const img of Array.from(contentRoot.querySelectorAll('img[alt]'))) {
+      for (const img of Array.from(contentRoot.querySelectorAll('img[alt], [role="img"][aria-label]'))) {
         if (imgCount >= 40) break;
         if (img.closest && img.closest('nav, footer, header, [aria-hidden="true"]')) continue;
         if (!isVisible(img)) continue;
-        const alt = normalize(img.getAttribute('alt') || '', 240);
+        const rawLabel = img.tagName === 'IMG' ? img.getAttribute('alt') : img.getAttribute('aria-label');
+        const alt = normalize(rawLabel || '', 240);
         if (!alt || alt.length < 2 || DECORATIVE_ALT_RE.test(alt)) continue;
         imgCount += 1;
         pushExcerptLine('[img: ' + alt + ']', img);
@@ -441,11 +510,187 @@ const OBSERVE_PAGE_FN = `((opts) => {
   return { nodes, interactiveCount, textExcerpt, viewport };
 })`;
 
+/**
+ * Full-page or container structured text extraction stored as a string (esbuild/tsx __name-safe).
+ * Lets the agent read long articles, rankings, tables, and [role="feed"] sidebars in one step.
+ */
+const EXTRACT_PAGE_FN = `((opts) => {
+  const root = globalThis;
+  const doc = root.document;
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG', 'TEMPLATE', 'HEAD', 'TITLE', 'OPTION', 'SELECT']);
+  const BLOCK_TAGS = new Set(['P', 'LI', 'TR', 'DD', 'DT', 'DIV', 'SECTION', 'ARTICLE', 'HEADER', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'PRE', 'BLOCKQUOTE', 'FIGCAPTION']);
+  const DECORATIVE_ALT_RE = /^(icon|logo|avatar|image|photo|picture|thumbnail|banner|spacer|close|menu|search|arrow|chevron|star|rating)$/i;
+  const normalize = (v, lim) => String(v ?? '').trim().replace(/\\s+/g, ' ').slice(0, lim || 800);
+  const isVis = (el) => {
+    if (!el) return false;
+    const style = root.getComputedStyle ? root.getComputedStyle(el) : null;
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    return Boolean(rect && rect.width > 0 && rect.height > 0);
+  };
+
+  let targetRoot = null;
+  if (opts.ref) {
+    targetRoot = (root.__xopcRefMap && root.__xopcRefMap.get(opts.ref) && root.__xopcRefMap.get(opts.ref).deref())
+      || doc.querySelector('[data-xopc-ref="' + opts.ref + '"]');
+  }
+  if (!targetRoot) {
+    const main = doc.querySelector('main, [role="main"]');
+    const articles = Array.from((main || doc).querySelectorAll('article')).filter(article =>
+      isVis(article) && !article.parentElement?.closest('article'));
+    targetRoot = doc.querySelector('[role="feed"]') || (articles.length === 1 ? articles[0] : main) || doc.body || doc.documentElement;
+  }
+  if (!targetRoot || !doc.createTreeWalker) {
+    return { text: '', totalChars: 0, offset: 0, returnedChars: 0, hasMore: false };
+  }
+
+  const headingLabel = normalize(opts.beforeHeading, 120).toLowerCase();
+  const boundary = headingLabel && Array.from(targetRoot.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]'))
+    .find(heading => normalize(heading.textContent).toLowerCase() === headingLabel && isVis(heading)
+      && !heading.closest('[aria-hidden="true"], [hidden]'));
+  const reachedBoundary = (node) => boundary && Boolean(boundary.compareDocumentPosition(node) & 4 /* DOCUMENT_POSITION_FOLLOWING */);
+  const maxSourceChars = 512_000;
+  let remainingChars = maxSourceChars;
+
+  const walker = doc.createTreeWalker(targetRoot, 4 /* NodeFilter.SHOW_TEXT */);
+  const blockBuckets = new Map();
+  const blockOrder = [];
+  let textNode;
+  let scanned = 0;
+  while (scanned < 12000 && remainingChars > 0 && (textNode = walker.nextNode())) {
+    if (reachedBoundary(textNode)) break;
+    scanned += 1;
+    const raw = textNode.nodeValue;
+    if (!raw || !raw.trim()) continue;
+    const parent = textNode.parentElement;
+    if (!parent) continue;
+    const pTag = String(parent.tagName || '').toUpperCase();
+    if (SKIP_TAGS.has(pTag)) continue;
+    if (!opts.ref && parent.closest && parent.closest('select, nav, footer, script, style, noscript, [aria-hidden="true"]')) continue;
+    if (!isVis(parent)) continue;
+    const enclosingRow = parent.closest && parent.closest('tr');
+    let block = enclosingRow || parent;
+    if (!enclosingRow) {
+      let depth = 0;
+      while (block.parentElement && depth < 4 && !BLOCK_TAGS.has(String(block.tagName || '').toUpperCase())) {
+        block = block.parentElement;
+        depth += 1;
+      }
+    }
+    let bucket = blockBuckets.get(block);
+    if (!bucket) {
+      bucket = [];
+      blockBuckets.set(block, bucket);
+      blockOrder.push(block);
+    }
+    const trimmed = raw.trim().slice(0, remainingChars);
+    remainingChars -= trimmed.length;
+    if (enclosingRow) {
+      const cell = parent.closest && parent.closest('td, th');
+      const prevCell = bucket._lastCell;
+      if (prevCell && cell && prevCell !== cell) bucket.push('|');
+      bucket._lastCell = cell;
+    }
+    bucket.push(trimmed);
+  }
+
+  const lines = [];
+  const seen = new Set();
+  for (const block of blockOrder) {
+    const tag = String(block.tagName || '').toUpperCase();
+    const rawText = normalize(blockBuckets.get(block).join(' '), maxSourceChars);
+    if (!rawText || rawText.length < 2) continue;
+    const prefix = tag === 'H1' ? '# ' : tag === 'H2' ? '## ' : tag === 'H3' ? '### ' : '';
+    const line = prefix + rawText;
+    if (seen.has(line)) continue;
+    seen.add(line);
+    lines.push(line);
+  }
+  if (targetRoot.querySelectorAll) {
+    let imgCount = 0;
+    for (const img of Array.from(targetRoot.querySelectorAll('img[alt], [role="img"][aria-label]'))) {
+      if (imgCount >= 40 || reachedBoundary(img)) break;
+      if (!opts.ref && img.closest && img.closest('nav, footer, header, [aria-hidden="true"]')) continue;
+      if (!isVis(img)) continue;
+      const rawLabel = img.tagName === 'IMG' ? img.getAttribute('alt') : img.getAttribute('aria-label');
+      const alt = normalize(rawLabel || '', 240);
+      if (!alt || alt.length < 2 || DECORATIVE_ALT_RE.test(alt)) continue;
+      const line = '[img: ' + alt + ']';
+      if (seen.has(line)) continue;
+      seen.add(line);
+      imgCount += 1;
+      lines.push(line);
+    }
+  }
+
+  // Optional in-page search filter (case-insensitive, returns matching lines +/- 2 context lines).
+  let filteredLines = lines;
+  const query = typeof opts.query === 'string' ? opts.query.trim() : '';
+  if (query) {
+    const terms = query.toLowerCase().split(/\\s+/).filter(Boolean);
+    const keepIdx = new Set();
+    for (let i = 0; i < lines.length; i += 1) {
+      const lower = lines[i].toLowerCase();
+      if (terms.every((t) => lower.includes(t))) {
+        for (let k = Math.max(0, i - 5); k <= Math.min(lines.length - 1, i + 5); k += 1) {
+          keepIdx.add(k);
+        }
+      }
+    }
+    const sorted = Array.from(keepIdx).sort((a, b) => a - b);
+    filteredLines = [];
+    for (let j = 0; j < sorted.length; j += 1) {
+      if (j > 0 && sorted[j] > sorted[j - 1] + 1) filteredLines.push('---');
+      filteredLines.push(lines[sorted[j]]);
+    }
+  }
+
+  // Report scrollable telemetry for the extracted container (e.g. Google Maps [role="feed"]) or document.
+  let scrollInfo;
+  const scroller = targetRoot.scrollHeight > targetRoot.clientHeight + 40
+    ? targetRoot
+    : (doc.documentElement && doc.documentElement.scrollHeight > (root.innerHeight || 720) + 40 ? doc.documentElement : null);
+  if (scroller) {
+    const isDoc = scroller === doc.documentElement;
+    const sY = Math.round(isDoc ? (root.scrollY || scroller.scrollTop || 0) : (scroller.scrollTop || 0));
+    const vpH = Math.round(isDoc ? (root.innerHeight || scroller.clientHeight || 720) : (scroller.clientHeight || 720));
+    const sH = Math.round(scroller.scrollHeight || vpH);
+    const maxS = Math.max(1, sH - vpH);
+    scrollInfo = {
+      scrollY: sY,
+      scrollHeight: sH,
+      viewportHeight: vpH,
+      scrollPercent: sH <= vpH ? 100 : Math.min(100, Math.max(0, Math.round((sY / maxS) * 100))),
+    };
+  }
+
+  const fullText = filteredLines.join('\\n');
+  const totalChars = fullText.length;
+  const offset = Math.min(totalChars, Math.max(0, Number(opts.offset) || 0));
+  const maxChars = Math.min(16000, Math.max(500, Number(opts.maxChars) || 10000));
+  const slice = fullText.slice(offset, offset + maxChars);
+  const nextOffset = offset + slice.length;
+  const hasMore = nextOffset < totalChars;
+  return {
+    text: slice,
+    ...(query ? { query } : {}),
+    ...(boundary ? { stoppedBeforeHeading: normalize(boundary.textContent) } : {}),
+    ...(scanned >= 12000 || remainingChars === 0 ? { sourceTruncated: true } : {}),
+    totalChars,
+    offset,
+    returnedChars: slice.length,
+    hasMore,
+    ...(hasMore ? { nextOffset } : {}),
+    ...(scrollInfo ? { scroll: scrollInfo } : {}),
+  };
+})`;
+
 export class PlaywrightDriver implements BrowserDriver {
   readonly kind = 'playwright' as const;
 
   private connection: PlaywrightConnection | null = null;
   private sessions = new Map<string, SessionState>();
+  private observationRevision = 0;
 
   constructor(private readonly options: PlaywrightDriverOptions) {}
 
@@ -703,8 +948,30 @@ export class PlaywrightDriver implements BrowserDriver {
           );
         }
       }
-      const observation = await this.observeAfterAction(sessionId, state, input, signal);
-      return this.verifiedResult(input, observation, startedAt, 'read');
+      let observation = await this.observeAfterAction(sessionId, state, input, signal);
+      // If a client-rendered SPA (e.g. Google Flights) committed an empty shell at domcontentloaded,
+      // wait briefly (up to 2.5s) for hydration instead of returning an empty 0-node snapshot.
+      if (
+        this.options.isolateSessions
+        && observation.nodes.length === 0
+        && (observation.textExcerpt?.length ?? 0) < 24
+        && /^https?:\/\//i.test(observation.url)
+      ) {
+        const hydrateDeadline = Date.now() + 2_500;
+        while (Date.now() < hydrateDeadline && observation.nodes.length === 0 && (observation.textExcerpt?.length ?? 0) < 24) {
+          await delay(300, undefined, { signal });
+          observation = await this.observePage(sessionId, state, 'auto', signal);
+        }
+      }
+      const result = this.verifiedResult(input, observation, startedAt, 'read');
+      if (!result.ok || input.maxChars === undefined && !input.beforeHeading) return result;
+
+      const documentMarker = state.documentMarker;
+      const { extracted, marker } = await this.extractText(sessionId, state, { maxChars: input.maxChars, beforeHeading: input.beforeHeading }, signal);
+      if (marker !== documentMarker || extracted.url !== observation.url || extracted.revision !== observation.revision) {
+        return stale(await this.observePage(sessionId, state, 'never', signal));
+      }
+      return { ok: true, receipt: { ...result.receipt, extracted, durationMs: Date.now() - startedAt } };
     } catch (error) {
       const blocked = active ? this.consumeBlockedNavigation(active) : undefined;
       if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
@@ -750,7 +1017,8 @@ export class PlaywrightDriver implements BrowserDriver {
     };
 
     const { nodes, interactiveCount, textExcerpt, viewport } = observed;
-    state.revision += 1;
+    // A stale ref can match a valid control on another document or tab.
+    state.revision = ++this.observationRevision;
     state.refs.clear();
     state.knownRefs = new Set(nodes.map((node) => node.ref));
     const changes = diffNodes(state.lastNodes, nodes);
@@ -785,6 +1053,27 @@ export class PlaywrightDriver implements BrowserDriver {
     };
   }
 
+  private async extractText(
+    sessionId: string,
+    state: PageState,
+    { ref, query, offset = 0, maxChars = 10_000, beforeHeading }: Pick<BrowserExtractInput, 'ref' | 'query' | 'offset' | 'maxChars' | 'beforeHeading'>,
+    signal?: AbortSignal,
+  ): Promise<{ extracted: BrowserExtractedText; marker: string }> {
+    const revision = state.revision;
+    const argumentsJson = JSON.stringify({ ref, query, offset, maxChars, beforeHeading });
+    const { marker, url, ...content } = await this.evaluateWithNavRetry(
+      state.page,
+      `(() => ({
+        marker: globalThis.location.href + '|' + globalThis.performance.timeOrigin,
+        url: globalThis.location.href,
+        title: globalThis.document.title,
+        ...${EXTRACT_PAGE_FN}(${argumentsJson}),
+      }))()`,
+      signal,
+    ) as Omit<BrowserExtractedText, 'sessionId' | 'tabId' | 'revision'> & { marker: string };
+    return { marker, extracted: { ...content, sessionId, tabId: state.id, revision, url: redactBrowserUrl(url) } };
+  }
+
   async perform(sessionId: string, input: BrowserPrimitiveInput, signal?: AbortSignal): Promise<BrowserControlResult> {
     const startedAt = Date.now();
     try {
@@ -798,11 +1087,24 @@ export class PlaywrightDriver implements BrowserDriver {
         if (!handle) return targetNotFound(resolved.node.ref);
         state.refs.set(resolved.node.ref, handle);
         state.knownRefs.add(resolved.node.ref);
-        state.revision += 1;
+        state.revision = ++this.observationRevision;
         const observation: BrowserObservation = { sessionId, tabId: state.id, revision: state.revision,
           documentId: state.documentId, url: state.page.url(), title: await state.page.title(),
           nodes: [resolved.node], changes: { added: [resolved.node], changed: [], removed: [] } };
         return { ok: true, receipt: { action: 'resolve', risk: 'read', durationMs: Date.now() - startedAt, verified: true, observation } };
+      }
+      if (input.action === 'extract') {
+        const { extracted } = await this.extractText(sessionId, state, input, signal);
+        return {
+          ok: true,
+          receipt: {
+            action: 'extract',
+            risk: 'read',
+            durationMs: Date.now() - startedAt,
+            verified: true,
+            extracted,
+          },
+        };
       }
       if ('revision' in input && input.revision !== state.revision) {
         return stale(await this.observePage(sessionId, state, 'never', signal));
@@ -850,8 +1152,16 @@ export class PlaywrightDriver implements BrowserDriver {
         case 'hover':
           await handle!.hover({ timeout: this.options.actionTimeoutMs });
           break;
-        case 'fill':
+        case 'fill': {
+          const isAutocompleteCombobox = await handle!.evaluate((el: any) => {
+            const role = String(el?.getAttribute?.('role') || '').toLowerCase();
+            const ac = String(el?.getAttribute?.('aria-autocomplete') || '').toLowerCase();
+            return role === 'combobox' || ac === 'list' || ac === 'both';
+          }).catch(() => false);
           try {
+            if (isAutocompleteCombobox) {
+              await handle!.click({ timeout: Math.min(5_000, this.options.actionTimeoutMs) }).catch(() => {});
+            }
             await handle!.fill(input.value, { timeout: this.options.actionTimeoutMs });
           } catch (fillErr) {
             const fillMsg = fillErr instanceof Error ? fillErr.message : String(fillErr);
@@ -864,11 +1174,26 @@ export class PlaywrightDriver implements BrowserDriver {
               throw fillErr;
             }
           }
-          if (input.submit) {
+          let committedAutocomplete = false;
+          if (isAutocompleteCombobox && input.value.trim().length > 0 && typeof state.page.locator === 'function') {
+            await delay(400, undefined, { signal });
+            // Filter strictly to :visible options so hidden comboboxes earlier in the DOM (e.g. Google Flights "Round trip") never shadow the open autocomplete popup.
+            const visibleOptions = state.page.locator('[role="option"]:visible');
+            const matchedOpt = visibleOptions.filter({ hasText: input.value }).first();
+            if ((await matchedOpt.count().catch(() => 0)) > 0) {
+              await matchedOpt.click({ timeout: 2_500 }).catch(() => {});
+              committedAutocomplete = true;
+            } else if (!input.submit && (await visibleOptions.count().catch(() => 0)) > 0) {
+              await visibleOptions.first().click({ timeout: 2_500 }).catch(() => {});
+              committedAutocomplete = true;
+            }
+          }
+          if (input.submit && !committedAutocomplete) {
             throwIfAborted(signal);
             await state.page.keyboard.press('Enter');
           }
           break;
+        }
         case 'check':
           await handle!.setChecked(input.checked, { timeout: this.options.actionTimeoutMs });
           break;
@@ -879,10 +1204,35 @@ export class PlaywrightDriver implements BrowserDriver {
           if (handle) await handle.press(input.key);
           else await state.page.keyboard.press(input.key);
           break;
-        case 'scroll':
-          if (handle) await handle.evaluate((element, deltaY) => element.scrollBy({ top: deltaY }), input.deltaY);
-          else await state.page.evaluate(`window.scrollBy(0, ${Number.isFinite(input.deltaY) ? input.deltaY : 0})`);
+        case 'scroll': {
+          const dy = Number.isFinite(input.deltaY) ? input.deltaY : 0;
+          if (handle) {
+            await handle.evaluate((element, deltaY) => element.scrollBy({ top: deltaY }), dy);
+          } else {
+            await state.page.evaluate(`((deltaY) => {
+              const before = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
+              globalThis.scrollBy(0, deltaY);
+              const after = globalThis.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
+              if (after !== before || deltaY === 0) return;
+              let scroller = document.querySelector('[role="feed"]');
+              if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 40) {
+                scroller = null;
+                let bestArea = 0;
+                for (const cand of Array.from(document.querySelectorAll('main, [role="main"], section, div'))) {
+                  if (cand.scrollHeight <= cand.clientHeight + 80) continue;
+                  const r = cand.getBoundingClientRect();
+                  if (r.width < 180 || r.height < 200) continue;
+                  const s = globalThis.getComputedStyle ? globalThis.getComputedStyle(cand) : null;
+                  if (!s || !/(auto|scroll)/.test(s.overflowY)) continue;
+                  const area = r.width * r.height;
+                  if (area > bestArea) { bestArea = area; scroller = cand; }
+                }
+              }
+              if (scroller) scroller.scrollBy({ top: deltaY });
+            })(${dy})`);
+          }
           break;
+        }
         case 'wait':
           await this.wait(state, input, signal);
           break;
@@ -997,30 +1347,32 @@ export class PlaywrightDriver implements BrowserDriver {
       }
     }
 
-    // Custom ARIA combobox / listbox / menu / datepicker trigger.
+    // Custom ARIA combobox / listbox / menu / datepicker trigger (strictly :visible so hidden menus never shadow the open popup).
     const tryClickOption = async (): Promise<boolean> => {
-      const roles = ['option', 'menuitem', 'menuitemradio', 'radio', 'tab'] as const;
-      for (const exact of [true, false]) {
-        for (const role of roles) {
-          if (typeof state.page.getByRole !== 'function') break;
-          const locator = state.page.getByRole(role, { name: value, exact });
-          if ((await locator.count().catch(() => 0)) > 0) {
-            const first = locator.first();
-            if (await first.isVisible().catch(() => false)) {
-              await first.click({ timeout: Math.min(4_000, this.options.actionTimeoutMs) });
-              return true;
-            }
+      const visibleSelectors = [
+        '[role="option"]:visible',
+        '[role="menuitem"]:visible',
+        '[role="menuitemradio"]:visible',
+        '[role="radio"]:visible',
+        '[role="tab"]:visible',
+        '[role="listbox"] li:visible, [role="menu"] li:visible, [role="listbox"] button:visible, [role="menu"] button:visible',
+      ];
+      const lowerNeedle = value.trim().toLowerCase();
+      for (const sel of visibleSelectors) {
+        const items = state.page.locator(sel).filter({ hasText: value });
+        const count = await items.count().catch(() => 0);
+        if (count === 0) continue;
+        // Prefer exact trimmed text match among visible candidates.
+        for (let i = 0; i < Math.min(count, 10); i += 1) {
+          const cand = items.nth(i);
+          const txt = (await cand.innerText().catch(() => '')).trim().toLowerCase();
+          if (txt === lowerNeedle) {
+            await cand.click({ timeout: Math.min(4_000, this.options.actionTimeoutMs) });
+            return true;
           }
         }
-      }
-      const popupItem = state.page.locator('[role="listbox"] li, [role="menu"] li, [role="listbox"] button, [role="menu"] button')
-        .filter({ hasText: value });
-      if ((await popupItem.count().catch(() => 0)) > 0) {
-        const first = popupItem.first();
-        if (await first.isVisible().catch(() => false)) {
-          await first.click({ timeout: Math.min(4_000, this.options.actionTimeoutMs) });
-          return true;
-        }
+        await items.first().click({ timeout: Math.min(4_000, this.options.actionTimeoutMs) });
+        return true;
       }
       return false;
     };
@@ -1327,7 +1679,9 @@ export class PlaywrightDriver implements BrowserDriver {
     return blocked;
   }
 
-  private async resolveRefHandle(state: PageState, ref: string): Promise<ElementHandle<any> | undefined> {
+  private async resolveRefHandle(state: PageState, rawRef: string): Promise<ElementHandle<any> | undefined> {
+    // Normalize short Set-of-Mark badge labels (e.g. "e3") to canonical "xopc-e3".
+    const ref = /^e\d+$/.test(rawRef) ? `xopc-${rawRef}` : rawRef;
     const cached = state.refs.get(ref);
     if (cached) return cached;
     if (!state.knownRefs.has(ref)) return undefined;
