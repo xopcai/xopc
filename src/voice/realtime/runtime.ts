@@ -1,5 +1,7 @@
 import { withModelUsageOrigin } from '../../providers/model-usage.js';
 import { verifyDeviceConnectionProof } from '../../gateway/security/device-request-proof.js';
+import { isTunnelUpgrade } from '../../gateway/security/tunnel-ingress.js';
+import { TUNNEL_BROWSER_PREFIX, verifyTunnelBrowserUpgrade } from '../../gateway/security/tunnel-browser.js';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { createRequire } from 'node:module';
@@ -488,8 +490,12 @@ export class VoiceRealtimeRuntime {
 
     const authenticate = async (message: Extract<VoiceClientMessage, { type: 'session.start' }>) => {
       const pendingClaim = this.tickets.get(ticketKey(message.payload.ticket));
-      if (pendingClaim && !verifyDeviceConnectionProof(pendingClaim.principalId, message.payload.ticket,
-        new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search, typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : undefined)) {
+      const validProof = pendingClaim?.principalId.startsWith(TUNNEL_BROWSER_PREFIX)
+        ? verifyTunnelBrowserUpgrade(request, pendingClaim.principalId)
+        : pendingClaim && verifyDeviceConnectionProof(pendingClaim.principalId, message.payload.ticket,
+          new URL(request.url!, 'http://localhost').pathname + new URL(request.url!, 'http://localhost').search,
+          typeof request.headers['x-xopc-proof'] === 'string' ? request.headers['x-xopc-proof'] : undefined, isTunnelUpgrade(request));
+      if (!validProof) {
         socket.close(4401, 'Invalid voice session proof');
         return;
       }

@@ -29,6 +29,7 @@ import { setChannelRealtimeEventPublisher } from '../../../channels/channel-even
 import { dispatchChannelWebhook } from '../../../channels/channel-webhook-bridge.js';
 import type { GatewayService } from '../../service.js';
 import { serveStaticFile } from '../lib/static-ui.js';
+import { isTunnelIngress } from '../../security/tunnel-ingress.js';
 
 const PUBLIC_UI_ROOT_ASSETS = [
   // Credential-free demo resources; setup and evidence APIs remain authenticated.
@@ -64,6 +65,7 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     const rawBody = c.req.method === 'GET' || c.req.method === 'HEAD' ? '' : await c.req.text();
     const headers: Record<string, string> = {};
     c.req.raw.headers.forEach((value, key) => {
+      if (key === 'cookie' && isTunnelIngress(c)) return;
       headers[key.toLowerCase()] = value;
     });
     const query: Record<string, string> = {};
@@ -108,6 +110,7 @@ export function registerPublicGatewayRoutes(app: Hono, service: GatewayService):
     const rawBody = await c.req.text();
     const headers: Record<string, string> = {};
     c.req.raw.headers.forEach((value, key) => {
+      if (key === 'cookie' && isTunnelIngress(c)) return;
       headers[key.toLowerCase()] = value;
     });
     const query: Record<string, string> = {};

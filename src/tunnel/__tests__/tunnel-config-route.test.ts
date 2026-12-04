@@ -92,7 +92,7 @@ describe('PATCH /api/config tunnel key', () => {
       body: JSON.stringify({ recoverActiveLease: true }),
     });
     expect(response.status).toBe(200);
-    expect(start).toHaveBeenCalledWith(18790, 'gateway-secret-token', { recoverActiveLease: true });
+    expect(start).toHaveBeenCalledWith('gateway-secret-token', { recoverActiveLease: true });
   });
 
   it('reports an unconfirmed cloud release instead of claiming success', async () => {

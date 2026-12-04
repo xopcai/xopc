@@ -52,11 +52,14 @@ import { registerPublicGatewayRoutes } from './routes/public-gateway.js';
 import { registerPublicLocalAppPreviewRoutes } from './routes/local-apps.js';
 import { registerPublicHtmlPreviewRoute } from './routes/html-preview.js';
 import { registerDeviceAuthPublicRoutes } from './routes/devices.js';
+import { registerPublicTunnelBrowserExchange } from './routes/browser-session.js';
 import { registerPublicEndpointArtifactRoutes } from './routes/endpoint-artifacts.js';
 import { SANDBOX_ARTIFACT_MAX_BYTES } from '../../endpoint-tools/artifact-broker.js';
 import { resetLazyRouteBundlesForTests } from './routes/lazy-fallback.js';
 import { prewarmStaticUiCache } from './lib/static-ui.js';
-import { registerSiteShareMiddleware } from '../../share/site-share-router.js';
+import { createSiteShareMiddleware } from '../../share/site-share-router.js';
+import { isLegacyTunnelHost, isTunnelAuthenticatedRoute, isTunnelIngress, isTunnelPublicRoute } from '../security/tunnel-ingress.js';
+import { getTunnelBrowserOrigin } from '../security/tunnel-browser.js';
 const log = createLogger('Gateway:App');
 
 export interface HonoAppConfig {
@@ -85,12 +88,12 @@ export function createHonoApp(config: HonoAppConfig): Hono {
   const gatewayPort = resolveGatewayServiceListenPort(service);
   const gatewayBindHost = config.listenHost ?? resolveGatewayEffectiveHost(service.currentConfig);
 
-  const resolveBrowserOrigins = (): string[] =>
+  const resolveBrowserOrigins = (c: Context): string[] =>
     resolveAllowedBrowserOrigins({
       configuredOrigins: service.currentConfig.gateway.corsOrigins,
       port: gatewayPort,
       bindHost: gatewayBindHost,
-      tunnelPublicUrl: loadTunnelState()?.publicUrl,
+      tunnelPublicUrl: isTunnelIngress(c) ? loadTunnelState()?.publicUrl : undefined,
       reverseProxyPublicUrl: resolveReverseProxyPublicUrl(service.currentConfig),
     });
 
@@ -109,8 +112,8 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     }
   };
 
-  const resolveAllBrowserOrigins = (): string[] => [
-    ...resolveBrowserOrigins(),
+  const resolveAllBrowserOrigins = (c: Context): string[] => [
+    ...resolveBrowserOrigins(c),
     `chrome-extension://${BROWSER_EXTENSION_ID}`,
     ...resolvePairedBrowserExtensionOrigins(),
   ];
@@ -147,10 +150,22 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     allowRealIpFallback: service.currentConfig.gateway?.allowRealIpFallback === true,
   }));
 
+  app.use(async (c, next) => {
+    // Older frpc processes rewrite Host to the registered public hostname.
+    if (!isTunnelIngress(c) && isLegacyTunnelHost(c.req.header('host'), loadTunnelState()?.publicUrl)) {
+      return c.notFound();
+    }
+    if (isTunnelIngress(c) && c.req.path.startsWith('/site/')
+      && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin())) return c.notFound();
+    return next();
+  });
+
   // Site-share middleware runs BEFORE CORS/CSP — it owns the request when the
   // Host header matches `*.<publicHostSuffix>` (default `*.share.xopc.ai`) or
   // the path starts with `/site/:token/`. Otherwise it falls through.
-  registerSiteShareMiddleware(app, service);
+  const siteShares = createSiteShareMiddleware(service);
+  app.use((c, next) => isTunnelIngress(c) && isLegacyTunnelHost(c.req.header('host'), getTunnelBrowserOrigin())
+    ? next() : siteShares(c, next));
   const isRemoteMcpSurfacePath = (path: string): boolean =>
     path === REMOTE_MCP_PATH
     || path === MCP_RESOURCE_METADATA_PATH
@@ -160,8 +175,8 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     || path.startsWith(`${MCP_OAUTH_BASE_PATH}/`);
 
   const globalCors = cors({
-    origin: (origin) => {
-      const allowed = resolveAllBrowserOrigins();
+    origin: (origin, c) => {
+      const allowed = resolveAllBrowserOrigins(c);
       if (!origin) {
         return allowed[0] ?? `http://127.0.0.1:${gatewayPort}`;
       }
@@ -208,6 +223,9 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     if (!c.res.headers.has('Content-Security-Policy')) {
       c.header('Content-Security-Policy', gatewayConsoleCsp);
     }
+    if (isTunnelIngress(c) && ['/s/', '/api/', '/webhooks/', '/slack/'].some((prefix) => c.req.path.startsWith(prefix))) {
+      c.header('Content-Security-Policy', 'sandbox allow-downloads allow-forms allow-scripts allow-top-navigation-by-user-activation', { append: true });
+    }
   }));
 
   // Browser Origin check middleware for API routes (CSRF protection).
@@ -236,7 +254,7 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     const result = checkBrowserOrigin({
       requestHost: c.req.header('host'),
       origin,
-      allowedOrigins: resolveAllBrowserOrigins(),
+      allowedOrigins: resolveAllBrowserOrigins(c),
       allowHostHeaderOriginFallback,
       autoAllowSameHostFromTrustedProxy: isRequestFromTrustedProxy(c),
       isLocalClient: false,
@@ -357,7 +375,27 @@ export function createHonoApp(config: HonoAppConfig): Hono {
     })(c, next);
   });
 
+  const gatewayAuth = auth({
+    getGatewayAuth: () => service.currentConfig.gateway?.auth,
+    getResolvedAuth: () => service.getResolvedAuth(),
+    isPublicTunnelEnabled: () => service.currentConfig.tunnel?.enabled === true,
+    getTrustedProxyContext: () => ({
+      trustedProxies: service.currentConfig.gateway?.trustedProxies,
+      allowRealIpFallback: service.currentConfig.gateway?.allowRealIpFallback === true,
+    }),
+  });
+  const enforceGatewayScopes = gatewayScopes();
+  app.use(async (c, next) => {
+    if (!isTunnelIngress(c) || isTunnelPublicRoute(c.req.method, c.req.path)) return next();
+    if (!isTunnelAuthenticatedRoute(c.req.method, c.req.path)) return c.notFound();
+    return gatewayAuth(c, async () => {
+      const response = await enforceGatewayScopes(c, next);
+      if (response instanceof Response) c.res = response;
+    });
+  });
+
   registerPublicGatewayRoutes(app, service);
+  registerPublicTunnelBrowserExchange(app, service);
   registerPublicHtmlPreviewRoute(app);
   registerPublicEndpointArtifactRoutes(app, service);
   registerDeviceAuthPublicRoutes(app, {
@@ -376,18 +414,12 @@ export function createHonoApp(config: HonoAppConfig): Hono {
 
   const authenticated = new Hono();
   authenticated.use(routeErrorMiddleware());
-  const gatewayAuth = auth({
-    getGatewayAuth: () => service.currentConfig.gateway?.auth,
-    getResolvedAuth: () => service.getResolvedAuth(),
-    isPublicTunnelEnabled: () => service.currentConfig.tunnel?.enabled === true,
-    getTrustedProxyContext: () => ({
-      trustedProxies: service.currentConfig.gateway?.trustedProxies,
-      allowRealIpFallback: service.currentConfig.gateway?.allowRealIpFallback === true,
-    }),
+  authenticated.use(async (c, next) => {
+    if (isTunnelIngress(c)) return isTunnelPublicRoute(c.req.method, c.req.path) ? c.notFound() : next();
+    if (c.req.path === MCP_BRIDGE_PATH) return next();
+    return gatewayAuth(c, next);
   });
-  const enforceGatewayScopes = gatewayScopes();
-  authenticated.use((c, next) => c.req.path === MCP_BRIDGE_PATH ? next() : gatewayAuth(c, next));
-  authenticated.use((c, next) => c.req.path === MCP_BRIDGE_PATH ? next() : enforceGatewayScopes(c, next));
+  authenticated.use((c, next) => c.req.path === MCP_BRIDGE_PATH || isTunnelIngress(c) ? next() : enforceGatewayScopes(c, next));
 
   const strictRateLimitMiddleware = createStrictRateLimitMiddleware({
     getTrustedProxyContext: () => ({

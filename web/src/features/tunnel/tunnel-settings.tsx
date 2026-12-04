@@ -23,6 +23,7 @@ import {
 } from '@/features/settings/oauth-authorization-window';
 import { TunnelConsentDialog } from '@/features/tunnel/tunnel-consent-dialog';
 import { TunnelControlCard } from '@/features/tunnel/tunnel-control-card';
+import { TunnelBrowserAccess } from '@/features/tunnel/tunnel-browser-access';
 import { BrokerSecretSetupSection } from '@/features/tunnel/tunnel-broker-secret-section';
 import { RemoteAccessDocsLink } from '@/features/remote-access/remote-access-docs-link';
 import {
@@ -481,6 +482,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
           onStart={handleStartClick}
           onStop={() => void handleStop()}
         />
+        <TunnelBrowserAccess t={t} connected={st.state === 'connected'} copyLabels={copyLabels} />
 
         <SettingsCollapsibleSection showLabel={t.showOptions} hideLabel={t.hideOptions}>
           <label
@@ -572,6 +574,7 @@ export function TunnelSettingsPanel({ embedded = false }: { embedded?: boolean }
         onStart={handleStartClick}
         onStop={() => void handleStop()}
       />
+      <TunnelBrowserAccess t={t} connected={st.state === 'connected'} copyLabels={copyLabels} />
 
       {st.subdomain || st.publicUrl ? (
         <div className="flex flex-wrap gap-2">

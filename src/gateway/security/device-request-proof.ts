@@ -81,10 +81,11 @@ export function consumeRequestNonce(deviceId: string, proof: RequestProof, now =
 }
 
 /** Native WebSocket upgrades bind the first ticket to the device key without another round trip. */
-export function verifyDeviceConnectionProof(principalId: string, ticket: string, path: string, header: string | undefined): boolean {
+export function verifyDeviceConnectionProof(principalId: string, ticket: string, path: string, header: string | undefined, requireScopedDevice = false): boolean {
   let device: DeviceRecord | undefined;
   try { device = getDevice(principalId); } catch { return false; }
-  if (!device) return !header;
+  if (!device) return !requireScopedDevice && !header;
+  if (requireScopedDevice && device.scopes.includes('gateway.admin')) return false;
   if (device.revokedAt !== undefined) return false;
   if (device.requestProofVersion !== 1) return false;
   const proof = parseRequestProof(header);

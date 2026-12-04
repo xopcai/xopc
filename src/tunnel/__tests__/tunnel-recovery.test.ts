@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -8,6 +8,7 @@ import { TunnelBrokerClient, TunnelBrokerError, TunnelRecoveryProofRejectedError
 import { persistedFromRegistration } from '../tunnel-persist.js';
 import * as tunnelState from '../tunnel-state.js';
 import { loadTunnelState, saveTunnelState } from '../tunnel-state.js';
+import { resolveFrpcConfigPath } from '../frpc-config.js';
 import { TunnelService } from '../tunnel-service.js';
 import type { TunnelRegistration } from '../tunnel-types.js';
 
@@ -31,6 +32,7 @@ describe('TunnelService lease recovery', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'xopc-tunnel-recovery-'));
     process.env.XOPC_STATE_DIR = stateDir;
     service = new TunnelService();
+    service.setIngressPort(23891);
     service.configure({ brokerUrl: 'https://frp.xopc.ai/api', registrationSecret: 'valid-key', autoStart: false,
       gatewayHost: '127.0.0.1', frpSubdomainHost: 'frp.xopc.ai' });
     vi.spyOn(TunnelBrokerClient.prototype, 'heartbeat').mockResolvedValue();
@@ -44,23 +46,29 @@ describe('TunnelService lease recovery', () => {
     rmSync(stateDir, { recursive: true, force: true });
   });
 
+  it('requires the dedicated listener before starting frpc', async () => {
+    service.setIngressPort(undefined);
+    await expect(service.start('gateway-token')).rejects.toThrow('Gateway tunnel ingress is unavailable');
+  });
+
   it('recovers missing credentials only after an explicit request and persists replacement credentials', async () => {
     const register = vi.spyOn(TunnelBrokerClient.prototype, 'register').mockRejectedValue(new TunnelRecoveryProofRejectedError());
     const recover = vi.spyOn(TunnelBrokerClient.prototype, 'recover').mockResolvedValue(registration);
-    await expect(service.start(18790, 'gateway-token')).rejects.toBeInstanceOf(TunnelRecoveryProofRejectedError);
+    await expect(service.start('gateway-token')).rejects.toBeInstanceOf(TunnelRecoveryProofRejectedError);
     expect(recover).not.toHaveBeenCalled();
-    await service.start(18790, 'gateway-token', { recoverActiveLease: true });
+    await service.start('gateway-token', { recoverActiveLease: true });
     expect(register).toHaveBeenCalledOnce();
     expect(recover).toHaveBeenCalledOnce();
     expect(loadTunnelState()).toMatchObject({ tunnelId: 'new-lease', tunnelToken: 'new-token' });
     expect(service.getStatus()).toMatchObject({ state: 'connected', publicUrl: registration.publicUrl });
+    expect(readFileSync(resolveFrpcConfigPath(registration.tunnelId), 'utf8')).toContain('localPort = 23891');
   });
 
   it.each([401, 403, 410])('re-registers with the new key after persisted heartbeat is rejected with %s', async (status) => {
     saveTunnelState(persistedFromRegistration({ ...registration, tunnelId: 'old-lease', tunnelToken: 'old-token' }));
     vi.mocked(TunnelBrokerClient.prototype.heartbeat).mockRejectedValueOnce(new TunnelBrokerError(status, 'Old lease rejected'));
     const register = vi.spyOn(TunnelBrokerClient.prototype, 'register').mockResolvedValue(registration);
-    await service.start(18790, 'gateway-token');
+    await service.start('gateway-token');
     expect(register).toHaveBeenCalledWith(expect.objectContaining({ registrationSecret: 'valid-key', recoveryToken: 'old-token' }));
     expect(service.getStatus().state).toBe('connected');
   });
@@ -69,7 +77,7 @@ describe('TunnelService lease recovery', () => {
     saveTunnelState(persistedFromRegistration(registration));
     vi.mocked(TunnelBrokerClient.prototype.heartbeat).mockRejectedValueOnce(new Error('Network unavailable'));
     const register = vi.spyOn(TunnelBrokerClient.prototype, 'register');
-    await service.start(18790, 'gateway-token');
+    await service.start('gateway-token');
     expect(register).not.toHaveBeenCalled();
     expect(loadTunnelState()?.tunnelToken).toBe(registration.tunnelToken);
     expect(service.getStatus().state).toBe('connected');
@@ -79,17 +87,17 @@ describe('TunnelService lease recovery', () => {
     vi.spyOn(TunnelBrokerClient.prototype, 'register').mockResolvedValue(registration);
     const recover = vi.spyOn(TunnelBrokerClient.prototype, 'recover').mockResolvedValue(registration);
     vi.spyOn(tunnelState, 'saveTunnelState').mockImplementationOnce(() => { throw new Error('Disk full'); });
-    await expect(service.start(18790, 'gateway-token')).rejects.toThrow('Disk full');
+    await expect(service.start('gateway-token')).rejects.toThrow('Disk full');
     expect(service.getStatus()).toMatchObject({ state: 'error', lastError: 'Disk full', startProgress: null });
-    await service.start(18790, 'gateway-token', { recoverActiveLease: true });
+    await service.start('gateway-token', { recoverActiveLease: true });
     expect(recover).toHaveBeenCalledOnce();
     expect(loadTunnelState()?.tunnelToken).toBe('new-token');
   });
 
   it('coalesces concurrent recovery requests so credentials are rotated only once', async () => {
     const recover = vi.spyOn(TunnelBrokerClient.prototype, 'recover').mockResolvedValue(registration);
-    await Promise.all([service.start(18790, 'gateway-token', { recoverActiveLease: true }),
-      service.start(18790, 'gateway-token', { recoverActiveLease: true })]);
+    await Promise.all([service.start('gateway-token', { recoverActiveLease: true }),
+      service.start('gateway-token', { recoverActiveLease: true })]);
     expect(recover).toHaveBeenCalledOnce();
   });
 });

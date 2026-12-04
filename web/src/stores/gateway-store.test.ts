@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ElectronAPI } from '@/types/electron';
-import { initGatewayFromWindow, useGatewayStore } from './gateway-store';
+import { establishBrowserSession, initGatewayFromWindow, useGatewayStore } from './gateway-store';
 
 describe('HttpOnly browser session bootstrap', () => {
-  afterEach(() => { localStorage.clear(); delete window.electronAPI; useGatewayStore.setState({ conversationId: undefined }); vi.unstubAllGlobals(); });
+  afterEach(() => { localStorage.clear(); delete window.electronAPI; useGatewayStore.setState({ conversationId: undefined, tunnelBrowser: false, credentialModeKnown: false }); vi.unstubAllGlobals(); });
   it('restores an existing cookie session without requesting the owner credential', async () => {
     const getCredential = vi.fn();
     window.electronAPI = { gateway: { getCredential } } as unknown as ElectronAPI;
@@ -14,7 +14,7 @@ describe('HttpOnly browser session bootstrap', () => {
   });
   it('exchanges the embedded credential without persisting it or using it as a cache key', async () => {
     window.electronAPI = { gateway: { getCredential: vi.fn().mockResolvedValue('embedded-secret') } } as unknown as ElectronAPI;
-    const fetch = vi.fn().mockResolvedValueOnce(new Response('', { status: 401 })).mockResolvedValueOnce(Response.json({ conversationId: 'browser:session' }));
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ code: 'missing_credential' }, { status: 401 })).mockResolvedValueOnce(Response.json({ conversationId: 'browser:session' }));
     vi.stubGlobal('fetch', fetch); await initGatewayFromWindow();
     expect(useGatewayStore.getState().conversationId).toBe('browser:session');
     expect(localStorage.getItem('xopc.token')).toBeNull();
@@ -27,5 +27,30 @@ describe('HttpOnly browser session bootstrap', () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(useGatewayStore.getState().conversationId).toBeUndefined();
     expect(JSON.stringify(useGatewayStore.getState())).not.toContain('stored-secret');
+  });
+  it('exchanges only browser pairing codes at the tunnel endpoint', async () => {
+    const getCredential = vi.fn();
+    window.electronAPI = { gateway: { getCredential } } as unknown as ElectronAPI;
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ code: 'browser_pairing_required' }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ conversationId: 'remote-session', tunnel: true }));
+    vi.stubGlobal('fetch', fetch);
+    await initGatewayFromWindow();
+    expect(useGatewayStore.getState().tunnelBrowser).toBe(true);
+    expect(getCredential).not.toHaveBeenCalled();
+    expect((await establishBrowserSession('owner-value')).status).toBe(401);
+    expect(fetch).toHaveBeenCalledOnce();
+    const code = `xopc_web_${'a'.repeat(43)}`;
+    expect((await establishBrowserSession(code)).ok).toBe(true);
+    expect(fetch).toHaveBeenLastCalledWith('/api/browser-session/tunnel', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ code }), headers: { 'Content-Type': 'application/json' },
+    }));
+  });
+  it('does not transmit an owner value before the listener identifies its sign-in mode', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 502 }));
+    vi.stubGlobal('fetch', fetch);
+    await initGatewayFromWindow();
+    expect((await establishBrowserSession('owner-value')).status).toBe(503);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 });

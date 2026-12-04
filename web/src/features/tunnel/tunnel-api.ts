@@ -84,6 +84,14 @@ export async function recordTunnelConsent(): Promise<void> {
   await fetchJson(apiUrl('/api/tunnel/consent'), { method: 'POST', body: JSON.stringify({}) });
 }
 
+export async function createTunnelBrowserCode(): Promise<{ code: string; expiresAt: number }> {
+  return fetchJson(apiUrl('/api/tunnel/browser-sessions'), { method: 'POST' });
+}
+
+export async function revokeTunnelBrowsers(): Promise<void> {
+  await fetchJson(apiUrl('/api/tunnel/browser-sessions'), { method: 'DELETE' });
+}
+
 export async function provisionTunnelRegistrationKey(): Promise<void> {
   await fetchJson(apiUrl('/api/tunnel/registration-key'), {
     method: 'POST',
