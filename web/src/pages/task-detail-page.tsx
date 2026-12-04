@@ -44,6 +44,7 @@ import { useRightWorkspaceStore } from '@/stores/right-workspace-store';
 import { formatMediumDateTime } from '@/lib/date-formatters';
 import { cn } from '@/lib/cn';
 import { safeInternalReturnPath, withReturnTo } from '@/lib/navigation-return';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
@@ -307,8 +308,8 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
     .join('\u0000') ?? '';
   const returnPath = useMemo(() => safeInternalReturnPath(
     searchParams.get('returnTo'),
-    '/',
-    ['/projects', '/chat', '/notes', '/tasks'],
+    WORK_PATH,
+    [WORK_PATH, '/projects', '/chat', '/notes', '/tasks'],
   ), [searchParams]);
   const taskHref = useCallback((relatedTaskId: string) => presentation === 'modal' && backgroundPath
     ? taskDetailModalHref(backgroundPath, relatedTaskId)
