@@ -11,10 +11,6 @@ import {
   XopcSpacesLayout,
   XopcSpaceVisibilitySchedule,
 } from './spacesModels';
-import {
-  isCoreMobileTabUnlocked,
-  XopcWorkspaceDisclosureState,
-} from './workspaceDisclosure';
 
 const FALLBACK_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
   'library',
@@ -113,7 +109,7 @@ export function resolveMobileTabLayout(
   installedExtensionIds: string[],
   attentionSpaceIds: string[] = [],
   nowMs: number = Date.now(),
-  disclosure?: XopcWorkspaceDisclosureState,
+  preferFourCoreTabs: boolean = false,
 ): XopcResolvedMobileTabLayout {
   const installedSet = new Set<string>(installedExtensionIds);
   const scheduledNow = activeScheduledSpaces(layout, nowMs);
@@ -142,7 +138,10 @@ export function resolveMobileTabLayout(
   }
 
   const replaced: XopcReplaceableMobileTab[] = [];
-  const minReplaced = resolvedPinIds.length;
+  const hasUserCustomization = layout.replacedMobileTabs.length > 0
+    || (layout.mobileTabOrder?.length ?? 0) > 0
+    || resolvedPinIds.length > 0;
+  const minReplaced = (preferFourCoreTabs && !hasUserCustomization) ? 1 : resolvedPinIds.length;
   const maxReplaced = Math.min(4, 3 + resolvedPinIds.length);
   for (const tab of layout.replacedMobileTabs) {
     if (replaced.length >= maxReplaced) break;
@@ -155,11 +154,7 @@ export function resolveMobileTabLayout(
 
   const allowedCoreTabs: XopcMobileTab[] = [];
   for (const coreTab of CORE_MOBILE_TABS) {
-    if (
-      coreTab !== 'ada' &&
-      !replaced.includes(coreTab as XopcReplaceableMobileTab) &&
-      (!disclosure || isCoreMobileTabUnlocked(disclosure, coreTab))
-    ) {
+    if (coreTab !== 'ada' && !replaced.includes(coreTab as XopcReplaceableMobileTab)) {
       allowedCoreTabs.push(coreTab);
     }
   }
@@ -200,13 +195,9 @@ export function resolveMobileTabLayout(
     if (visible.length < 5) visible.push(tab);
   }
 
-  const visibleRelocated: XopcReplaceableMobileTab[] = disclosure
-    ? replaced.filter((tab: XopcReplaceableMobileTab): boolean => isCoreMobileTabUnlocked(disclosure, tab))
-    : replaced;
-
   return {
     visibleBottomTabs: visible.slice(0, 5),
-    relocatedCoreTabs: visibleRelocated,
+    relocatedCoreTabs: replaced,
     activeScheduledSpaceIds: scheduledNow,
   };
 }

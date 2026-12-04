@@ -69,6 +69,7 @@ import {
   sortUnderstandingConnectors,
 } from '@/features/work-discovery/work-discovery-connectors';
 import { messages } from '@/i18n/messages';
+import { bootstrapUserModel, detectBrowserTimezone } from '@/features/user-model/user-model-api';
 import { useLocaleStore } from '@/stores/locale-store';
 import type {
   ElectronUnderstandingSourceDefinition,
@@ -141,6 +142,8 @@ export function DeepUnderstandingOnboarding({
   const [writingDecisions, setWritingDecisions] = useState<Record<string, { decision: ItemDecision; statement: string }>>({});
   const [customRules, setCustomRules] = useState<string[]>([]);
   const [calibrationAnswers, setCalibrationAnswers] = useState<Record<string, string>>({});
+  const [quickRole, setQuickRole] = useState('');
+  const [quickGoals, setQuickGoals] = useState<string[]>([]);
 
   const [loadingWorkFolders, setLoadingWorkFolders] = useState(true);
   const [processingTarget, setProcessingTarget] = useState<WorkDiscoveryProcessingTarget | null>(null);
@@ -570,8 +573,25 @@ export function DeepUnderstandingOnboarding({
     if (!onRequestClose) navigate('/chat');
   }, [navigate, onNavigateAway, onRequestClose]);
 
+  const toggleQuickGoal = (goal: string) => {
+    setQuickGoals((prev) => (prev.includes(goal) ? prev.filter((item) => item !== goal) : [...prev, goal]));
+  };
+
+  const persistQuickProfileIfSelected = useCallback(async () => {
+    if (!quickRole && quickGoals.length === 0) return;
+    await bootstrapUserModel({
+      profile: {
+        ...(quickRole ? { role: quickRole } : {}),
+        locale: zh ? 'zh-CN' : 'en-US',
+        timezone: detectBrowserTimezone(),
+      },
+      goals: quickGoals,
+    }).catch(() => {});
+  }, [quickGoals, quickRole, zh]);
+
   const launchStep1Understanding = useCallback(async () => {
     if (understandLaunching) return;
+    await persistQuickProfileIfSelected();
     if (selectedLocalCount === 0) {
       setStep('projects');
       return;
@@ -1039,6 +1059,10 @@ export function DeepUnderstandingOnboarding({
               instanceByConnectorId={instanceByConnectorId}
               connectedRemoteCount={connectedRemoteCount}
               sessionConnectedCount={sessionConnectedIds.size}
+              quickRole={quickRole}
+              quickGoals={quickGoals}
+              onSelectQuickRole={setQuickRole}
+              onToggleQuickGoal={toggleQuickGoal}
               onOpenNotesFolderPicker={() => openFolderPicker('notes')}
               onToggleTier1={toggleTier1}
               onToggleTier2={toggleTier2}
@@ -1138,7 +1162,7 @@ export function DeepUnderstandingOnboarding({
         processingTarget={processingTarget}
         understandLaunching={understandLaunching}
         understandConfirming={understandConfirming}
-        selectedLocalCount={selectedLocalCount}
+        selectedLocalCount={selectedLocalCount > 0 ? selectedLocalCount : (quickRole || quickGoals.length > 0 ? 1 : 0)}
         selectedFolderCount={selectedFolderPaths.size}
         selectedExternalCount={selectedExternalKinds.size}
         projectsCreating={projectsCreating}
