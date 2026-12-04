@@ -28,10 +28,6 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
-import {
-  isWorkSectionVisible,
-  useWorkspaceDisclosureStore,
-} from '@/stores/workspace-disclosure-store';
 
 import {
   SidebarInboxSection,
@@ -82,8 +78,6 @@ function SidebarTaskListContent({
   scrollHeader?: ReactNode;
 }) {
   const language = useLocaleStore((s) => s.language);
-  const disclosure = useWorkspaceDisclosureStore((s) => s.disclosure);
-  const showProjectsView = isWorkSectionVisible(disclosure, 'work-projects');
   const m = messages(language);
   const sb = m.sidebar;
   const sess = m.sessions;
@@ -130,6 +124,7 @@ function SidebarTaskListContent({
   const [autoUnderstand, setAutoUnderstand] = useState(false);
 
   const [view, setView] = useState<SessionView>(readSessionView);
+  const [projectsToggleSeen] = useState(() => readSessionView() === 'projects');
   const [viewOrder, setViewOrder] = useState(readSessionViewOrder);
   const [showAllLoadedOlder, setShowAllLoadedOlder] = useState(false);
   const [inboxCollapsed, setInboxCollapsed] = useState(false);
@@ -600,7 +595,7 @@ function SidebarTaskListContent({
             onScroll={onScroll}
           >
             {scrollHeader}
-            {showProjectsView || projectGroups.length > 0 || view === 'projects' ? (
+            {projectGroups.length > 0 || view === 'projects' || projectsToggleSeen ? (
               <div className="px-4 pb-2">
                 <SlidingSegmented<SessionView>
                   aria-label={sb.sessionViewLabel}

@@ -32,6 +32,23 @@ import {
   type HostPlatform,
 } from './onboarding-understanding-meta';
 
+export const QUICK_ROLE_OPTIONS = [
+  { id: 'engineering', zh: '工程研发', en: 'Engineering' },
+  { id: 'product_design', zh: '产品设计', en: 'Product & Design' },
+  { id: 'operations', zh: '运营与市场', en: 'Ops & Marketing' },
+  { id: 'research_writing', zh: '研究与写作', en: 'Research & Writing' },
+  { id: 'founder_mgmt', zh: '创业与管理', en: 'Founder & Leadership' },
+  { id: 'personal', zh: '个人效率', en: 'Personal Productivity' },
+] as const;
+
+export const QUICK_GOAL_OPTIONS = [
+  { id: 'tasks_projects', zh: '任务与项目跟进', en: 'Track tasks & projects' },
+  { id: 'notes_meetings', zh: '会议笔记与整理', en: 'Capture notes & meetings' },
+  { id: 'coding_research', zh: '写代码与技术调研', en: 'Code & technical research' },
+  { id: 'calendar_reminders', zh: '日程规划与提醒', en: 'Schedule & reminders' },
+  { id: 'automations', zh: '定时简报与自动化', en: 'Scheduled briefs & automations' },
+] as const;
+
 export function OnboardingAboutSourcesStep({
   zh,
   loadingLocalSources,
@@ -46,6 +63,10 @@ export function OnboardingAboutSourcesStep({
   instanceByConnectorId,
   connectedRemoteCount,
   sessionConnectedCount,
+  quickRole = '',
+  quickGoals = [],
+  onSelectQuickRole,
+  onToggleQuickGoal,
   onOpenNotesFolderPicker,
   onToggleTier1,
   onToggleTier2,
@@ -65,6 +86,10 @@ export function OnboardingAboutSourcesStep({
   instanceByConnectorId: Map<string, ConnectorInstance>;
   connectedRemoteCount: number;
   sessionConnectedCount: number;
+  quickRole?: string;
+  quickGoals?: readonly string[];
+  onSelectQuickRole?: (role: string) => void;
+  onToggleQuickGoal?: (goal: string) => void;
   onOpenNotesFolderPicker: () => void;
   onToggleTier1: (sourceId: string) => void;
   onToggleTier2: (sourceId: string) => void;
@@ -81,6 +106,73 @@ export function OnboardingAboutSourcesStep({
         <p className="mt-1 text-sm text-fg-muted">
           {zh ? '选择要了解的来源' : 'Choose what to learn from.'}
         </p>
+      </div>
+
+      <div className="xopc-apple-card space-y-2" style={{ animationDelay: '20ms' }}>
+        <div className="flex items-center justify-between px-1">
+          <span className="text-[11px] font-medium tracking-[0.02em] text-fg-subtle">
+            {zh ? '快速介绍自己（可选，无需本地授权）' : 'Quick intro (optional, no folder access needed)'}
+          </span>
+        </div>
+        <div className="space-y-3 rounded-2xl border border-edge/80 bg-surface-panel/95 p-3.5 shadow-surface">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-fg-muted">
+              {zh ? '你的主要角色' : 'Your role'}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_ROLE_OPTIONS.map((opt) => {
+                const label = zh ? opt.zh : opt.en;
+                const active = quickRole === label;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onSelectQuickRole?.(active ? '' : label)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
+                      active
+                        ? 'border-accent/60 bg-accent-soft text-accent-fg'
+                        : 'border-edge bg-surface-base/60 text-fg-muted hover:border-edge-strong hover:text-fg',
+                    )}
+                  >
+                    <span>{label}</span>
+                    {active ? <Check className="xopc-check-pop size-3" aria-hidden /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-fg-muted">
+              {zh ? '最想先让助理帮你做什么' : 'What would you like help with first'}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_GOAL_OPTIONS.map((opt) => {
+                const label = zh ? opt.zh : opt.en;
+                const active = quickGoals.includes(label);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onToggleQuickGoal?.(label)}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]',
+                      active
+                        ? 'border-accent/60 bg-accent-soft text-accent-fg'
+                        : 'border-edge bg-surface-base/60 text-fg-muted hover:border-edge-strong hover:text-fg',
+                    )}
+                  >
+                    <span>{label}</span>
+                    {active ? <Check className="xopc-check-pop size-3" aria-hidden /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </div>
 
       <div className="xopc-apple-card space-y-2" style={{ animationDelay: '35ms' }}>

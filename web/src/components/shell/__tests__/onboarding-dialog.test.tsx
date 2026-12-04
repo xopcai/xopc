@@ -114,16 +114,14 @@ describe('OnboardingDialog', () => {
     expect(document.body.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
   });
 
-  it('skips full-screen work understanding after desktop setup and enters chat directly', async () => {
+  it('continues directly into work understanding after desktop setup when pending', async () => {
     mocks.desktop = true; mocks.needsSetup = true;
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({ enabled: true, state: { status: 'not_started' } });
     mocks.refreshModels.mockImplementation(async () => { mocks.needsSetup = false; });
     await act(async () => root.render(<MemoryRouter initialEntries={['/tasks']}><OnboardingDialog /><LocationProbe /></MemoryRouter>));
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="model-setup-stage"]')!.click());
-    expect(document.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
+    expect(document.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="cloud-onboarding-stage"]')).toBeNull();
-    expect(document.querySelector('[data-testid="route"]')?.textContent).toBe('/chat');
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it.each([
@@ -158,7 +156,7 @@ describe('OnboardingDialog', () => {
     }
   });
 
-  it('does not auto-open full-screen work understanding on Day 0 when model setup is complete', async () => {
+  it('opens work understanding on Day 0 when model setup is complete and work discovery is pending', async () => {
     mocks.fetchWorkDiscoveryOnboarding.mockResolvedValue({
       enabled: true,
       state: { status: 'not_started' },
@@ -173,7 +171,7 @@ describe('OnboardingDialog', () => {
       await Promise.resolve();
     });
 
-    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="work-understanding-stage"]')).not.toBeNull();
     expect(document.body.querySelector('[data-testid="model-setup-stage"]')).toBeNull();
   });
 

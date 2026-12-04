@@ -12,7 +12,6 @@ import { SidebarTaskList } from '../sidebar-task-list';
 import { fetchSidebarChatList, listSessions } from '@/features/sessions/session-api';
 import { automationApi, type AutomationRun } from '@/features/automations/automation-api';
 import type { SessionMetadata } from '@/features/sessions/session.types';
-import { createDefaultDisclosureState, useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 vi.mock('@/features/automations/automation-api', () => ({ automationApi: { runs: vi.fn(), getRun: vi.fn() } }));
 
@@ -32,7 +31,7 @@ vi.mock('@/features/sessions/session-api', () => ({
 
 let root: ReturnType<typeof createRoot>;
 let container: HTMLDivElement;
-afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); localStorage.clear(); useWorkspaceDisclosureStore.setState({ disclosure: createDefaultDisclosureState() }); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); localStorage.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 it('marks configuration chats with an icon in the existing list without a duplicate group', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -266,7 +265,6 @@ it('starts a new chat from the Recent header just like the top new chat action',
 
 it.each(['project', 'inbox'])('loads more %s chats on downward scroll and keeps them visible during refresh', async (scope) => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  useWorkspaceDisclosureStore.setState({ disclosure: { ...createDefaultDisclosureState(), preset: 'standard' } });
   localStorage.setItem('xopc-web-sidebar-session-view', 'projects');
   const project = { id: 'first-project', name: 'First project' } as Project;
   const isProject = scope === 'project';
