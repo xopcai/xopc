@@ -108,4 +108,19 @@ describe('BrowserHostFactsLedger', () => {
     expect(text).toContain('- [console] error: Boom');
     expect(text).toContain('- [network] 404 GET https://example.com/missing.js');
   });
+
+  it('shows compact HTTP link destinations without credentials or sensitive query values', () => {
+    const observation = makeObs('https://example.com/forum');
+    observation.nodes = [
+      { ref: 'xopc-e1', role: 'link', name: 'First post', href: '/forum/first?sort=new', states: [] },
+      { ref: 'xopc-e2', role: 'link', name: 'External story', href: 'https://alice:secret@example.org/story?token=private', states: [] },
+      { ref: 'xopc-e3', role: 'link', name: 'Inline link', href: 'javascript:void(0)', states: [] },
+      { ref: 'xopc-e4', role: 'link', name: 'Double-slash path', href: 'https://example.com//items/detail', states: [] },
+    ];
+    const output = formatBrowserObservation(observation);
+    expect(output).toContain('href="/forum/first?sort=new"');
+    expect(output).toContain('href="https://example.org/story?token=%5BREDACTED%5D"');
+    expect(output).toContain('href="https://example.com//items/detail"');
+    expect(output).not.toMatch(/secret|private|javascript:/);
+  });
 });

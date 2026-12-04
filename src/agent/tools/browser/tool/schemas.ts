@@ -5,6 +5,10 @@ import { Value } from '@sinclair/typebox/value';
 const SessionId = Type.Optional(Type.String());
 const Revision = Type.Number({ description: 'Latest observation revision (required on element/page actions).' });
 const Ref = Type.String({ minLength: 1 });
+const ExtractMaxChars = Type.Optional(Type.Integer({ minimum: 500, maximum: 16_000,
+  description: 'Text limit per page for extract, read_pages, or navigate with a text result.' }));
+const BeforeHeading = Type.Optional(Type.String({ minLength: 1, maxLength: 120,
+  description: 'Stop reading before the first visible heading with this exact label. Use an observed heading to omit later sections.' }));
 
 const ExpectationSchema = Type.Object({
   urlIncludes: Type.Optional(Type.String()),
@@ -26,7 +30,7 @@ function action<T extends string, P extends Record<string, TSchema>>(name: T, pr
 const Observe = action('observe', {
   visual: Type.Optional(Type.Union([Type.Literal('never'), Type.Literal('auto'), Type.Literal('always')])),
 });
-const Navigate = action('navigate', { url: Type.String({ minLength: 1 }), expect: Expectation });
+const Navigate = action('navigate', { url: Type.String({ minLength: 1 }), maxChars: ExtractMaxChars, beforeHeading: BeforeHeading, expect: Expectation });
 const Click = action('click', { revision: Revision, ref: Ref, expect: Expectation });
 const ClickAt = action('click_at', {
   x: Type.Number({ minimum: 0, maximum: 4096, description: 'Viewport X pixel coordinate (visual fallback for canvas/map/unlabeled controls).' }),
@@ -95,6 +99,13 @@ const Sequence = action('sequence', {
   steps: Type.Array(SequenceStep, { minItems: 1, maxItems: 10 }),
   expect: Expectation,
 });
+const Extract = action('extract', {
+  ref: Type.Optional(Ref),
+  query: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  offset: Type.Optional(Type.Integer({ minimum: 0 })),
+  maxChars: ExtractMaxChars,
+  beforeHeading: BeforeHeading,
+});
 const Close = action('close', {});
 
 export const BrowserUseActionSchema = Type.Union([
@@ -112,6 +123,7 @@ export const BrowserUseActionSchema = Type.Union([
   Upload,
   Tabs,
   Sequence,
+  Extract,
   Close,
 ]);
 
@@ -152,6 +164,8 @@ export const BrowserUseSchema = Type.Object({
     Type.Literal('upload'),
     Type.Literal('tabs'),
     Type.Literal('sequence'),
+    Type.Literal('extract'),
+    Type.Literal('read_pages'),
     Type.Literal('request_user'),
     Type.Literal('close'),
   ]),
@@ -161,6 +175,8 @@ export const BrowserUseSchema = Type.Object({
   expect: Type.Optional(ExpectationSchema),
   visual: Type.Optional(Type.Union([Type.Literal('never'), Type.Literal('auto'), Type.Literal('always')])),
   url: Type.Optional(Type.String({ minLength: 1 })),
+  urls: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 2048 }), { minItems: 2, maxItems: 8,
+    description: '2–8 known URLs on the current site for read_pages, in reading order.' })),
   value: Type.Optional(Type.String()),
   submit: Type.Optional(Type.Boolean()),
   key: Type.Optional(Type.String({ minLength: 1 })),
@@ -184,6 +200,10 @@ export const BrowserUseSchema = Type.Object({
   ])),
   tabId: Type.Optional(Type.String()),
   steps: Type.Optional(Type.Array(ProviderSequenceStep, { minItems: 1, maxItems: 10 })),
+  query: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  offset: Type.Optional(Type.Integer({ minimum: 0 })),
+  maxChars: ExtractMaxChars,
+  beforeHeading: BeforeHeading,
   reason: Type.Optional(Type.String({ minLength: 1, maxLength: 400, description: 'Reason for request_user takeover (login, CAPTCHA, MFA, payment).' })),
 }, { additionalProperties: false });
 
@@ -191,7 +211,7 @@ export type BrowserUseInput = Static<typeof BrowserUseSchema>;
 
 const ACTION_FIELDS = {
   observe: ['visual'],
-  navigate: ['url', 'expect'],
+  navigate: ['url', 'maxChars', 'beforeHeading', 'expect'],
   click: ['revision', 'ref', 'expect'],
   click_at: ['x', 'y', 'expect'],
   history: ['direction', 'expect'],
@@ -204,6 +224,7 @@ const ACTION_FIELDS = {
   upload: ['revision', 'ref', 'paths', 'expect'],
   tabs: ['operation', 'tabId', 'url'],
   sequence: ['revision', 'steps', 'expect'],
+  extract: ['ref', 'query', 'offset', 'maxChars', 'beforeHeading'],
   close: [],
 } as const;
 

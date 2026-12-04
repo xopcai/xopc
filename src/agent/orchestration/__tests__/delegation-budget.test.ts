@@ -45,6 +45,19 @@ describe('delegation budgets', () => {
     expect(budget.snapshot().stopReason).toBe('total_tokens');
   });
 
+  it('lets a browser report its observed result in the reserved reply while enforcing the same limits', async () => {
+    const budget = createDelegationBudgetPolicy(resolveDelegationBudget(), { finalizeFromEvidence: true });
+    budget.addTokens(85000);
+    expect(budget.policy.shouldStopAfterTurn(turn)).toBe(false);
+    const message = budget.policy.takeContinuationMessage?.();
+    expect(message).toContain('the format requested by the task');
+    expect(message).toContain('prior browser evidence already confirms every requested outcome');
+    expect(await budget.policy.beforeToolCall(call)).toMatchObject({ block: true });
+    expect(budget.policy.beforeModelRequest?.()).toBeUndefined();
+    expect(budget.policy.shouldStopAfterTurn({ toolResults: [] } as any)).toBe(true);
+    expect(budget.snapshot()).toMatchObject({ stopReason: 'total_tokens', usage: { toolCalls: 0 } });
+  });
+
   it('distinguishes elapsed time, failed tools and model turns', async () => {
     let time = 0;
     const timed = createDelegationBudgetPolicy(resolveDelegationBudget('light'), {}, () => time);
