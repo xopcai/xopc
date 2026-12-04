@@ -8,12 +8,13 @@ Available actions:
 
 - \`observe\`: return URL, title, interactive semantic nodes, and changes. Set \`visual\` to \`always\` only when visual evidence is needed.
 - \`navigate\`: open an HTTP(S) URL and optionally verify an expectation.
-- \`click\`, \`fill\`, \`select\`: act on a semantic ref with its observation revision.
+- \`click\`, \`hover\`, \`fill\`, \`select\`: act on a semantic ref with its observation revision.
 - \`press\`, \`scroll\`: act on an optional ref or the active page.
 - \`wait\`: wait for page idle, text, or a ref visibility state.
 - \`upload\`: attach workspace files to a file input.
 - \`tabs\`: list, create, activate, or close task-owned tabs.
 - \`sequence\`: run a short list of same-document ref actions.
+- \`request_user\`: pause and hand control to the user for login, CAPTCHA, MFA, or payment confirmation.
 - \`close\`: close the task-owned browser session.
 
 For a delayed UI transition, pass an expectation when the action supports it, or use \`wait\` for a known result before acting on the next screen. A navigation or click can already return the new page observation. Use that observation directly when it answers the task; re-observe if it is missing, stale, or a transition is still in progress.

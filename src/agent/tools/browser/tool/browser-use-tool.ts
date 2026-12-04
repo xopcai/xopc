@@ -53,6 +53,7 @@ export function createBrowserUseTool(
           url,
           title,
         });
+        runtime.recordTakeover?.(conversationId, { browserSessionId, reason, url });
         return {
           content: [{ type: 'text', text: reason }],
           details: { ok: true, kind: 'browser_assistance_required', waitId: wait.id, reason, browserSessionId, url },

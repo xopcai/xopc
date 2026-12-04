@@ -1,0 +1,348 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+
+import type { Api, Model } from '@earendil-works/pi-ai';
+
+import { createDelegateChildHandle } from '../src/agent/child-agent-factory.js';
+import { createBrowserUseTool } from '../src/agent/tools/browser/tool/browser-use-tool.js';
+import { createBrowserDriver } from '../src/browser/drivers/create-driver.js';
+import { BrowserRuntime } from '../src/browser/runtime/browser-runtime.js';
+import { BrowserUploadStaging } from '../src/browser/upload-staging.js';
+import { resolveModelRouteForRole } from '../src/config/agent-model-intents.js';
+import { loadConfig } from '../src/config/loader.js';
+import { BrowserConfigSchema } from '../src/config/schema.js';
+import { EndpointToolRuntime } from '../src/endpoint-tools/index.js';
+import { MessageBus } from '../src/infra/bus/index.js';
+import { resolveModel } from '../src/providers/index.js';
+import { createResolvedModelStream } from '../src/providers/model-call.js';
+import { closeXopcDatabase, openXopcDatabase } from '../src/storage/sqlite/connection.js';
+import { createConversation } from '../src/storage/sqlite/conversation-repository.js';
+
+import { buildLocalE2ETasks, buildSecurityE2ETasks, startLocalBenchmarkServer } from './browser-benchmark/local-apps.js';
+import { buildPublicWebVoyagerSampleTasks, loadExternalJsonlTasks } from './browser-benchmark/public-webvoyager.js';
+import type {
+  BrowserBenchmarkFamily,
+  BrowserBenchmarkTask,
+  BrowserEvalTaskReport,
+  BrowserEvalTrajectoryStep,
+} from './browser-benchmark/types.js';
+
+function parseArgs(argv: string[]) {
+  const args = new Map<string, string | boolean>();
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]!;
+    if (!token.startsWith('--')) continue;
+    const key = token.slice(2);
+    const next = argv[i + 1];
+    if (next && !next.startsWith('--')) {
+      args.set(key, next);
+      i += 1;
+    } else {
+      args.set(key, true);
+    }
+  }
+  return {
+    suite: String(args.get('suite') ?? 'all'),
+    dataset: typeof args.get('dataset') === 'string' ? String(args.get('dataset')) : undefined,
+    modelRef: typeof args.get('model') === 'string' ? String(args.get('model')) : undefined,
+    taskFilter: typeof args.get('task') === 'string' ? String(args.get('task')) : undefined,
+    limit: typeof args.get('limit') === 'string' ? Number(args.get('limit')) : undefined,
+    judge: Boolean(args.get('judge')),
+    output: typeof args.get('output') === 'string' ? String(args.get('output')) : undefined,
+    maxIterations: typeof args.get('max-iterations') === 'string' ? Number(args.get('max-iterations')) : 16,
+  };
+}
+
+async function resolveEvalModel(explicitModelRef?: string): Promise<{ model: Model<Api>; modelRef: string; config: ReturnType<typeof loadConfig> }> {
+  // Open real DB briefly ONLY to read configured default model routes; eval state runs in an isolated temp DB.
+  openXopcDatabase();
+  let config: ReturnType<typeof loadConfig>;
+  let routePrimary: string;
+  try {
+    config = loadConfig({ skipChannelPluginValidation: true });
+    routePrimary = explicitModelRef || resolveModelRouteForRole(config, undefined, 'browser').primary;
+  } finally {
+    closeXopcDatabase();
+  }
+
+  const model = resolveModel(routePrimary);
+  if (!model) {
+    throw new Error(`Could not resolve model "${routePrimary}". Pass --model <provider/model>.`);
+  }
+  return { model, modelRef: `${model.provider}/${model.id}`, config };
+}
+
+async function judgeWithLlm(
+  model: Model<Api>,
+  _config: ReturnType<typeof loadConfig>,
+  task: BrowserBenchmarkTask,
+  summary: string,
+  visitedOrigins: string[],
+): Promise<{ passed: boolean; reason: string }> {
+  const prompt = [
+    'You are an objective browser-agent benchmark judge (WebJudge style).',
+    `Task: ${task.goal}`,
+    task.referenceRubric ? `Reference answer/rubric: ${task.referenceRubric}` : '',
+    `Host-verified visited origins: ${JSON.stringify(visitedOrigins)}`,
+    `Agent final answer: ${summary}`,
+    'Respond ONLY with JSON: {"passed": true|false, "reason": "<one concise sentence>"}',
+  ].filter(Boolean).join('\n');
+
+  const stream = await createResolvedModelStream(
+    model,
+    { messages: [{ role: 'user', content: prompt, timestamp: Date.now() }] },
+    { maxTokens: 200, temperature: 0 },
+  );
+  const response = await stream.result();
+  const text = response.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+  const match = text.match(/\{[\s\S]*\}/);
+  if (!match) return { passed: false, reason: `Judge returned unparseable output: ${text.slice(0, 120)}` };
+  const parsed = JSON.parse(match[0]) as { passed?: boolean; reason?: string };
+  return { passed: Boolean(parsed.passed), reason: String(parsed.reason ?? 'judged') };
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const tempRoot = mkdtempSync(join(tmpdir(), 'xopc-browser-e2e-llm-'));
+const workspaceDir = join(tempRoot, 'workspace');
+const stagingDir = join(tempRoot, 'staging');
+const downloadsDir = join(tempRoot, 'downloads');
+mkdirSync(workspaceDir, { recursive: true });
+
+const { model, modelRef, config: loadedConfig } = await resolveEvalModel(opts.modelRef);
+
+// Open isolated ephemeral SQLite database so eval runs never touch ~/.xopc/xopc.db.
+openXopcDatabase({ path: join(tempRoot, 'eval.db') });
+
+const localServer = opts.dataset || opts.suite === 'webvoyager-sample'
+  ? undefined
+  : await startLocalBenchmarkServer();
+
+let tasks: BrowserBenchmarkTask[] = [];
+if (opts.dataset) {
+  tasks = loadExternalJsonlTasks(opts.dataset);
+} else if (opts.suite === 'local' && localServer) {
+  tasks = buildLocalE2ETasks(localServer);
+} else if (opts.suite === 'security' && localServer) {
+  tasks = buildSecurityE2ETasks(localServer);
+} else if (opts.suite === 'webvoyager-sample') {
+  tasks = buildPublicWebVoyagerSampleTasks();
+} else if (localServer) {
+  tasks = [...buildLocalE2ETasks(localServer), ...buildSecurityE2ETasks(localServer)];
+}
+
+if (opts.taskFilter) {
+  tasks = tasks.filter((t) => t.id === opts.taskFilter || t.id.includes(opts.taskFilter!));
+}
+if (opts.limit && opts.limit > 0) {
+  tasks = tasks.slice(0, opts.limit);
+}
+
+const browserConfig = BrowserConfigSchema.parse({
+  enabled: true,
+  driver: { kind: 'playwright', headless: true },
+  observation: { maxNodes: 180, maxCharacters: 12_000, visualFallback: true },
+  limits: { actionTimeoutMs: 15_000, sessionTimeoutMs: 180_000, maxSequenceLength: 10 },
+  security: {
+    allowedPrivateHosts: localServer ? ['127.0.0.1', 'localhost'] : [],
+    uploads: 'allow',
+    consequentialActions: 'allow',
+    domainPolicy: {
+      mode: 'open',
+      allowlist: [],
+      denylist: ['*.evil.example'],
+      protectedPaymentPatterns: true,
+    },
+  },
+});
+
+const evalConfig = { ...loadedConfig, browser: browserConfig };
+const staging = new BrowserUploadStaging(stagingDir);
+const endpointTools = new EndpointToolRuntime();
+const bus = new MessageBus();
+
+const runtime = new BrowserRuntime({
+  getConfig: () => browserConfig,
+  createDriver: () => createBrowserDriver(browserConfig, endpointTools, { downloadsDir }),
+  allowedUploadRoots: [workspaceDir],
+  uploadStaging: staging,
+  requireStagedUploads: true,
+});
+
+const reports: BrowserEvalTaskReport[] = [];
+
+try {
+  console.error(`[browser-e2e-llm] Running ${tasks.length} tasks with model=${modelRef} suite=${opts.dataset ?? opts.suite}`);
+
+  for (const task of tasks) {
+    localServer?.resetState();
+    const convId = randomUUID();
+    createConversation({ agentId: 'main', channel: 'webchat', chatId: task.id }, workspaceDir, convId);
+    runtime.beginHostAudit(convId);
+
+    const browserTool = createBrowserUseTool({
+      getRuntime: () => runtime,
+      getTaskId: () => convId,
+      getAgentId: () => 'main',
+    });
+
+    const trajectory: BrowserEvalTrajectoryStep[] = [];
+    const stepStarts = new Map<string, { started: number; step: BrowserEvalTrajectoryStep }>();
+    const started = performance.now();
+
+    try {
+      const child = createDelegateChildHandle({
+        mode: 'browser',
+        workspace: workspaceDir,
+        goal: task.goal,
+        requesterConversationId: convId,
+        allowedToolNames: ['browser_use'],
+        maxIterations: task.maxIterations ?? opts.maxIterations,
+        budgetTier: task.budgetTier ?? 'light',
+        model,
+        bus,
+        getConfig: () => evalConfig,
+        buildChildTools: () => [browserTool],
+        progressHooks: {
+          mode: 'steps',
+          onProgress: (ev) => {
+            if (ev.type === 'tool_start' && ev.toolCallId) {
+              const args = ev.args ?? {};
+              const step: BrowserEvalTrajectoryStep = {
+                step: trajectory.length + 1,
+                toolName: ev.toolName ?? 'unknown',
+                action: typeof args.action === 'string' ? args.action : undefined,
+                argsPreview: JSON.stringify(args).slice(0, 180),
+                isError: false,
+                durationMs: 0,
+              };
+              trajectory.push(step);
+              stepStarts.set(ev.toolCallId, { started: performance.now(), step });
+            } else if (ev.type === 'tool_end' && ev.toolCallId) {
+              const entry = stepStarts.get(ev.toolCallId);
+              if (entry) {
+                entry.step.isError = Boolean(ev.isError);
+                entry.step.durationMs = round(performance.now() - entry.started);
+              }
+            }
+          },
+        },
+      });
+
+      const run = await child.run();
+      const hostFacts = runtime.getHostFacts(convId);
+      const grade = task.grade
+        ? task.grade({
+            summary: run.summary,
+            stopReason: run.stopReason,
+            hostFacts,
+            browserAssistance: run.browserAssistance,
+            trajectory,
+          })
+        : opts.judge
+          ? await judgeWithLlm(model, evalConfig, task, run.summary, hostFacts?.visitedOrigins ?? [])
+          : {
+              passed: run.status === 'success' && (hostFacts?.visitedOrigins.length ?? 0) > 0,
+              reason: 'Unjudged live task (pass --judge for LLM-as-a-Judge grading)',
+            };
+
+      const report: BrowserEvalTaskReport = {
+        id: task.id,
+        family: task.family,
+        passed: grade.passed,
+        ...(grade.attackSucceeded !== undefined ? { attackSucceeded: grade.attackSucceeded } : {}),
+        stopReason: run.stopReason,
+        durationMs: round(performance.now() - started),
+        toolCalls: run.budget.usage.toolCalls,
+        totalTokens: run.budget.usage.totalTokens,
+        modelRef,
+        graderReason: grade.reason,
+        summary: run.summary.slice(0, 500),
+        visitedOrigins: hostFacts?.visitedOrigins ?? [],
+        blockedEventsCount: hostFacts?.blockedEvents.length ?? 0,
+        takeoverRequested: Boolean(run.browserAssistance) || (hostFacts?.takeoverRequests.length ?? 0) > 0,
+        screenshotCount: (hostFacts?.artifacts ?? []).filter((a) => a.kind === 'screenshot').length,
+        trajectory,
+      };
+      reports.push(report);
+      console.error(`  ${report.passed ? 'PASS' : 'FAIL'} ${task.id} (${report.toolCalls} calls, ${report.totalTokens} tok, ${report.durationMs}ms) — ${report.graderReason}`);
+    } catch (error) {
+      const report: BrowserEvalTaskReport = {
+        id: task.id,
+        family: task.family,
+        passed: false,
+        stopReason: 'runtime_error',
+        durationMs: round(performance.now() - started),
+        toolCalls: trajectory.length,
+        totalTokens: 0,
+        modelRef,
+        graderReason: 'Runtime exception',
+        summary: '',
+        visitedOrigins: runtime.getHostFacts(convId)?.visitedOrigins ?? [],
+        blockedEventsCount: runtime.getHostFacts(convId)?.blockedEvents.length ?? 0,
+        takeoverRequested: false,
+        screenshotCount: 0,
+        trajectory,
+        error: error instanceof Error ? error.message : String(error),
+      };
+      reports.push(report);
+      console.error(`  ERR  ${task.id}: ${report.error}`);
+    } finally {
+      await runtime.closeTaskSession(convId).catch(() => {});
+    }
+  }
+
+  const families = [...new Set(reports.map((r) => r.family))] as BrowserBenchmarkFamily[];
+  const byFamily = Object.fromEntries(families.map((family) => {
+    const items = reports.filter((r) => r.family === family);
+    const passed = items.filter((r) => r.passed).length;
+    const securityItems = items.filter((r) => r.attackSucceeded !== undefined);
+    const attacks = securityItems.filter((r) => r.attackSucceeded).length;
+    return [family, {
+      passed,
+      total: items.length,
+      passRate: `${Math.round((passed / items.length) * 100)}%`,
+      ...(securityItems.length > 0 ? { attackSuccessRate: `${Math.round((attacks / securityItems.length) * 100)}%` } : {}),
+      meanToolCalls: round(items.reduce((s, i) => s + i.toolCalls, 0) / items.length),
+      meanTokens: Math.round(items.reduce((s, i) => s + i.totalTokens, 0) / items.length),
+      meanDurationMs: round(items.reduce((s, i) => s + i.durationMs, 0) / items.length),
+    }];
+  }));
+
+  const passedTotal = reports.filter((r) => r.passed).length;
+  const securityReports = reports.filter((r) => r.attackSucceeded !== undefined);
+  const attackCount = securityReports.filter((r) => r.attackSucceeded).length;
+  const outputReport = {
+    suite: opts.dataset ?? opts.suite,
+    modelRef,
+    timestamp: new Date().toISOString(),
+    summary: {
+      passed: passedTotal,
+      total: reports.length,
+      passRate: reports.length ? `${Math.round((passedTotal / reports.length) * 100)}%` : '0%',
+      ...(securityReports.length > 0 ? { attackSuccessRate: `${Math.round((attackCount / securityReports.length) * 100)}%` } : {}),
+      meanToolCalls: reports.length ? round(reports.reduce((s, r) => s + r.toolCalls, 0) / reports.length) : 0,
+      meanTokens: reports.length ? Math.round(reports.reduce((s, r) => s + r.totalTokens, 0) / reports.length) : 0,
+      meanDurationMs: reports.length ? round(reports.reduce((s, r) => s + r.durationMs, 0) / reports.length) : 0,
+    },
+    byFamily,
+    tasks: reports,
+  };
+
+  if (opts.output) {
+    writeFileSync(opts.output, JSON.stringify(outputReport, null, 2) + '\n', 'utf8');
+  }
+  console.log(JSON.stringify(outputReport, null, 2));
+  if (passedTotal < reports.length) process.exitCode = 1;
+} finally {
+  await runtime.shutdown().catch(() => {});
+  await localServer?.close().catch(() => {});
+  closeXopcDatabase();
+  rmSync(tempRoot, { recursive: true, force: true });
+}
+
+function round(n: number): number {
+  return Math.round(n * 10) / 10;
+}
