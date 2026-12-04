@@ -1,6 +1,7 @@
 import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { recordAssistantPerformance } from '../../assistant/performance.js';
+import { ASSISTANT_ONLY_TOOL_IDS } from '../embedded/execution-tool-policy.js';
 
 export function withAssistantPerformance<T extends AgentTool>(tool: T, conversationId?: string, taskId?: string, runId?: string, assignmentEpoch?: number): T {
   return { ...tool, execute: async (...args: Parameters<T['execute']>) => {
@@ -12,7 +13,7 @@ export function withAssistantPerformance<T extends AgentTool>(tool: T, conversat
       const result = await tool.execute(args[0], args[1], args[2], args[3]);
       const details = result.details as { status?: string; failureHint?: string } | undefined;
       let payload: { status?: string; ok?: boolean } | undefined;
-      if (tool.name.startsWith('personal_')) {
+      if (ASSISTANT_ONLY_TOOL_IDS.has(tool.name)) {
         const text = result.content.find(item => item.type === 'text');
         if (text?.type === 'text') { try { payload = JSON.parse(text.text); } catch { /* Non-JSON tool responses remain observable. */ } }
       }

@@ -1,17 +1,29 @@
 import type { ProductNotification } from '@xopcai/gateway-contract';
 
+import { hasCoveringOneShotFollowUp } from '../proactive-hub/proactivity/one-shot-coverage.js';
+import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import {
   findDeliveredAssistantReplyRow,
   getAssistantByConversation,
   hasDelegatedOriginRun,
   hasAssistantWorkerSession,
   isAssistantOriginTask,
+  resolveAssistantOwnerId,
 } from './repository.js';
 
-export function allowsAssistantTaskNotification(notification: Pick<ProductNotification, 'target' | 'type'>): boolean {
+export function allowsAssistantTaskNotification(
+  notification: Pick<ProductNotification, 'target' | 'type'> & Partial<Pick<ProductNotification, 'payload'>>,
+): boolean {
   if (notification.target.kind === 'task') {
-    // Questions/approvals still require attention; results are reported by Personal AI.
-    return notification.type === 'task.needs_input' || !isAssistantOriginTask(notification.target.taskId);
+    if (notification.type === 'task.needs_input') {
+      const waitId = notification.payload?.waitId;
+      return !isXopcDatabaseOpen() || !hasCoveringOneShotFollowUp(
+        resolveAssistantOwnerId(),
+        notification.target.taskId,
+        typeof waitId === 'string' ? waitId : undefined,
+      );
+    }
+    return !isAssistantOriginTask(notification.target.taskId);
   }
   if (notification.target.kind === 'chat') {
     return !hasAssistantWorkerSession(notification.target.conversationId);

@@ -61,7 +61,7 @@ it('runs research through real parent and child sessions with shared parent call
         : [{ type: 'text', text: 'Research finished using available evidence.' }];
     } else {
       parentRound++;
-      content = parentRound <= 2 ? [{ type: 'toolCall', id: `delegate-${parentRound}`, name: 'delegate_task', arguments: { goal: `Research ${parentRound}` } }]
+      content = parentRound <= 2 ? [{ type: 'toolCall', id: `delegate-${parentRound}`, name: 'delegate_subagent', arguments: { goal: `Research ${parentRound}` } }]
         : [{ type: 'text', text: 'Research completed.' }];
     }
     const message: AssistantMessage = { role: 'assistant', api: 'openai-completions', provider: 'openai', model: model.id,

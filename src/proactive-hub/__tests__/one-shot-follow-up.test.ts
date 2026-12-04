@@ -15,7 +15,8 @@ import { ConfigSchema } from '../../config/schema.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
 import type { GatewayService } from '../../gateway/service.js';
 import { DomainOutboxDispatcher } from '../../infra/domain-outbox-dispatcher.js';
-import { notificationPlanFromGatewayEvent } from '../../notifications/planner.js';
+import { NotificationService } from '../../notifications/service.js';
+import { allowsAssistantTaskNotification } from '../../assistant/notifications.js';
 import { createProactiveSubscription, listProactiveInboxItems } from '../repository.js';
 import { ProactiveHubService } from '../triage-service.js';
 import { transcriptRowsToClientHistory } from '../../session/client-history.js';
@@ -286,7 +287,8 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       await hub.drain();
       expect(hubModelCall).not.toHaveBeenCalled();
       expect(listProactiveInboxItems(ownerId, { now })).toHaveLength(0);
-      expect(notificationPlanFromGatewayEvent('task.attention_required.v2', {
+      const notifications = new NotificationService({ publish: vi.fn(), allowsNotification: allowsAssistantTaskNotification });
+      expect(notifications.persistGatewayEvent('task.attention_required.v2', {
         sourceEventId: 'evt-attn-1',
         task: { id: fixture.task.id, title: fixture.task.title },
         waitId: fixture.wait.id,
@@ -588,7 +590,7 @@ describe('Personal one-shot conditional follow-up acceptance & concurrency', () 
       automationServiceInstance: { list: async () => [], listRuns: async () => [] } as never,
       projects: { list: async () => ({ items: [], total: 0 }) } as never,
       sessions: { listActiveRuns: () => [], getSession: async () => null },
-    });
+    }, undefined, listUnreadWorkbenchFollowUps);
     const beforeAck = await homeService.getSnapshot('zh');
     expect(beforeAck.unreadFollowUps).toHaveLength(1);
     expect(beforeAck.needsUser.find(item => item.id === `task:${fixture.task.id}`)?.unreadFollowUp?.outreachId)

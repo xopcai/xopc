@@ -59,7 +59,7 @@ export function buildSubagentContextSection(params: {
     '- Use skills_list and skill_view when available to load relevant guidance; guidance never expands your granted tools.',
     '',
     '## Sub-Agent Spawning',
-    'You are a leaf worker for this delegation. Do NOT spawn further sub-agents unless `delegate_task` is explicitly available and the parent task requires it.',
+    'You are a leaf worker for this delegation. Do NOT spawn further sub-agents unless `delegate_subagent` is explicitly available and the parent task requires it.',
     '',
   ];
 

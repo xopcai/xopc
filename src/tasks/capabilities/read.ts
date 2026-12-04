@@ -1,6 +1,7 @@
 import {
   ProductReadContracts,
   taskCheckId,
+  type OneShotFollowUpDto,
 } from '@xopcai/gateway-contract';
 
 import { CapabilityError, defineReadCapability, type CapabilityDispatcher } from '../../capabilities/runtime/dispatcher.js';
@@ -14,11 +15,12 @@ import { TaskCriterionReviewRepository } from '../task-criterion-review-reposito
 import { TaskValueMetricsService } from '../task-value-metrics-service.js';
 import { listDeliverables } from '../task-deliverables.js';
 import { listTaskResultVersions } from '../task-result-versions.js';
-import { listTaskOneShotFollowUps } from '../../proactive-hub/proactivity/one-shot-follow-up.js';
-import { resolveAssistantOwnerId } from '../../assistant/repository.js';
 import { LocalAppTaskOutputSchema, LocalAppTaskListSchema } from '../../local-apps/capabilities/projections.js';
 
-export function registerTaskReadCapabilities(dispatcher: CapabilityDispatcher): void {
+export function registerTaskReadCapabilities(
+  dispatcher: CapabilityDispatcher,
+  listFollowUps: (taskId: string) => OneShotFollowUpDto[] = () => [],
+): void {
   dispatcher.register(defineReadCapability({
     id: 'xopc.tasks.metrics', majorVersion: 1, description: 'Read task outcome metrics for this personal workspace.',
     effect: 'read', surfaces: ['http', 'agent', 'cli'], scopes: ['tasks.read'],
@@ -91,7 +93,7 @@ export function registerTaskReadCapabilities(dispatcher: CapabilityDispatcher): 
             operationalState: childModel.operationalState,
           };
         }),
-        oneShotFollowUps: listTaskOneShotFollowUps(id, resolveAssistantOwnerId()),
+        oneShotFollowUps: listFollowUps(id),
       };
     },
   }));

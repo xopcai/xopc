@@ -1,6 +1,6 @@
 # Delegate task budgets
 
-`delegate_task` runs a bounded child with a fresh context. Supply a precise goal,
+`delegate_subagent` runs a bounded child with a fresh context. Supply a precise goal,
 relevant facts and a stopping condition. Search first, then read targeted ranges;
 continue truncated reads using the returned `next` position.
 
