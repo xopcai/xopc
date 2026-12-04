@@ -116,8 +116,10 @@ export function ModelUsesList({ data, zh, onChange, onSettings, onlyUse, disable
   const backgroundAllowed = data.builtinRows.find(row => row.id === backgroundFallback.split('/')[0])?.setupProfile?.interactiveOnly !== true;
   const backgroundState = catalog?.previews[0]?.uses.find(use => use.id === 'background');
   const backgroundRef = backgroundState ? backgroundState.current : backgroundAllowed ? backgroundFallback : undefined;
+  const browserRef = models.intents?.browser?.primary ?? models.intents?.fast?.primary ?? models.chat.primary;
   const rows: Array<{ id: ModelSetupUse; label: string; ref?: string; inherited?: boolean }> = [
     { id: 'chat', label: zh ? '对话与任务' : 'Chat and tasks', ref: models.chat.primary },
+    { id: 'browser', label: zh ? '浏览器操作' : 'Browser use', ref: browserRef, inherited: !models.intents?.browser && Boolean(browserRef) },
     { id: 'vision', label: zh ? '看图' : 'Image understanding', ref: models.imageUnderstanding?.primary },
     { id: 'image', label: zh ? '画图' : 'Image generation', ref: models.imageGeneration?.primary },
     { id: 'background', label: zh ? '后台任务' : 'Background tasks', ref: backgroundRef, inherited: !models.background && Boolean(backgroundRef) },
@@ -143,7 +145,7 @@ export function ModelUsesList({ data, zh, onChange, onSettings, onlyUse, disable
         const current = model ? modelDisplayName(model, zh ? 'zh' : 'en') : row.ref;
         return <div key={row.id} data-capability={row.id}><ModelUseRow inline={Boolean(onlyUse)} actionColumn={Boolean(onSettings)}
           description={<><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-sm font-medium text-fg">{capabilityLabels[row.id][zh ? 0 : 1]}</p><span className="text-xs text-fg-subtle">{row.ref ? (options.some(option => option.value === row.ref || (row.ref?.endsWith('/default') && option.value.split('/')[0] === row.ref.split('/')[0])) ? null : (zh ? '待连接' : 'Connection needed')) : (zh ? '未配置' : 'Not set up')}</span></div><p className="mt-1 text-xs leading-relaxed text-fg-muted">{capabilityDescriptions[row.id][zh ? 0 : 1]}</p>
-            {row.inherited ? <p className="mt-1 text-xs text-fg-muted">{zh ? '继承默认对话' : 'Inherits chat default'}</p> : null}
+            {row.inherited ? <p className="mt-1 text-xs text-fg-muted">{row.id === 'browser' ? (zh ? '继承快速/默认模型' : 'Inherits fast/chat default') : (zh ? '继承默认对话' : 'Inherits chat default')}</p> : null}
           </>}
           picker={<>
             <ModelUsePicker label={row.id === 'conversation' ? row.label : capabilityLabels[row.id][zh ? 0 : 1]} value={row.ref} currentLabel={current} options={options} loading={data.loading || loadingCatalog || loadingMedia} disabled={saving !== null || disabled}

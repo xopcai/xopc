@@ -1,4 +1,5 @@
 import { Globe } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import useSWR from 'swr';
 
 import { Button } from '@/components/ui/button';
@@ -19,14 +20,28 @@ export function BrowserPreviewButton({ conversationId }: { conversationId: strin
   const zh = useLocaleStore(state => state.language === 'zh');
   const identity = useGatewayStore(state => state.conversationId);
   const live = useChatSessionStore(state => isSessionSliceLive(state.sessions[conversationId]));
+  const autoOpenedKeyRef = useRef<string | null>(null);
   const { data } = useSWR(
     conversationId ? [`/api/browser/preview/${encodeURIComponent(conversationId)}`, identity] : null,
     ([path]) => fetchJson<PreviewAvailability>(apiUrl(path)),
     { refreshInterval: live ? 1800 : 4000, shouldRetryOnError: false },
   );
   const managed = data?.mode === 'managed';
+  const needsUser = Boolean(data?.available && managed && data.status === 'needs_user');
+
+  // Auto-open the built-in managed browser pane once when an agent starts browsing or requests takeover.
+  useEffect(() => {
+    if (!conversationId || !data?.available || !managed) {
+      if (!data?.available) autoOpenedKeyRef.current = null;
+      return;
+    }
+    const triggerKey = needsUser ? `${conversationId}:needs_user` : live ? `${conversationId}:live` : null;
+    if (!triggerKey || autoOpenedKeyRef.current === triggerKey) return;
+    autoOpenedKeyRef.current = triggerKey;
+    useRightWorkspaceStore.getState().openBrowserPreview(conversationId, 'managed');
+  }, [conversationId, data?.available, live, managed, needsUser]);
+
   if (!data?.available || (!managed && (!live || typeof RTCPeerConnection === 'undefined'))) return null;
-  const needsUser = managed && data.status === 'needs_user';
   const label = needsUser
     ? (zh ? '接管浏览器' : 'Take over browser')
     : (zh ? '查看浏览器' : 'View browser');

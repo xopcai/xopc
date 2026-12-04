@@ -100,7 +100,7 @@ import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
 import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
-import { BrowserNotReadyError, BrowserUploadStaging, checkBrowserReadiness } from '../../browser/index.js';
+import { BrowserNotReadyError, BrowserUploadStaging, checkBrowserReadiness, isElectronEmbeddedGateway } from '../../browser/index.js';
 import { createBrowserDriver } from '../../browser/drivers/create-driver.js';
 import { RemoteDeviceBrowserDriver } from '../../browser/remote/device-driver.js';
 import { RemoteDeviceBrowserRuntime } from '../../browser/remote/device-runtime.js';
@@ -198,6 +198,12 @@ export interface ToolFactoryDeps {
   getCapabilityChannelState?: () => import('../../capabilities/capability-catalog.js').CapabilityChannelState;
   emitBrowserEvent?: (type: string, payload: unknown) => void;
   embeddedBrowserGrants?: EmbeddedBrowserGrantRegistry;
+  /** Shared parent BrowserRuntime for delegated browser subagents (preserves live preview, host facts, and takeover). */
+  sharedBrowserRuntime?: {
+    getRuntime: () => BrowserRuntime;
+    taskKey: string;
+    hasEmbeddedGrant?: () => boolean;
+  };
   /** Gateway: enables the `xopc_use` product-object tool. */
   getNotesService?: () => NotesService | undefined;
   getProjectService?: () => ProjectService | undefined;
@@ -417,11 +423,13 @@ export class AgentToolsFactory {
         createDriver: async () => {
           const config = this.deps.getConfig?.();
           if (!config) throw new Error('Browser configuration is unavailable');
-          if (config.browser.driver.kind === 'extension' && !this.deps.endpointTools) {
+          const extensionConnected = this.hasBrowserEndpoint();
+          if (config.browser.driver.kind === 'extension' && !this.deps.endpointTools && !isElectronEmbeddedGateway()) {
             throw new Error('Browser extension driver requires endpoint tools runtime');
           }
           return createBrowserDriver(config.browser, this.deps.endpointTools!, {
             downloadsDir: join(resolveStateDir(), 'runtime', 'browser-staging', 'downloads'),
+            extensionConnected,
           });
         },
         allowedUploadRoots: [this.deps.workspace],
@@ -1126,13 +1134,23 @@ export class AgentToolsFactory {
       ...((browserEnabled || this.deps.getBrowserSetupService)
         ? [
             createBrowserUseTool({
-              getRuntime: () => this.browserRuntimeForTurn(currentConversationId()),
-              getSetupService: () => (this.embeddedBrowserGrantForCurrentRun(currentConversationId()) || this.deviceBrowserTarget(currentConversationId()))
+              getRuntime: () => this.deps.sharedBrowserRuntime
+                ? this.deps.sharedBrowserRuntime.getRuntime()
+                : this.browserRuntimeForTurn(currentConversationId()),
+              getSetupService: () => (
+                this.deps.sharedBrowserRuntime
+                || this.embeddedBrowserGrantForCurrentRun(currentConversationId())
+                || this.deviceBrowserTarget(currentConversationId())
+              )
                 ? undefined
                 : this.deps.getBrowserSetupService?.(),
               getAgentId: () => resolvedAgentId,
-              getTaskId: () => options?.conversationId ?? this.deps.getCurrentContext()?.conversationId ?? 'default',
+              getTaskId: () => this.deps.sharedBrowserRuntime?.taskKey
+                ?? options?.conversationId
+                ?? this.deps.getCurrentContext()?.conversationId
+                ?? 'default',
               getReadiness: async () => {
+                if (this.deps.sharedBrowserRuntime?.hasEmbeddedGrant?.()) return null;
                 if (this.embeddedBrowserGrantForCurrentRun(currentConversationId())) return null;
                 await this.reconcileStoppedDeviceBrowsers(currentConversationId());
                 return this.deviceBrowserTarget(currentConversationId()) ? null : this.checkBrowserReadinessCached();
@@ -1194,6 +1212,7 @@ export class AgentToolsFactory {
                 const childAgentId = childOpts.agentId ?? resolvedAgentId;
                 const childConfig = childOpts.getConfig()
                   ? resolveEffectiveAgentConfigForAgent(childAgentId).config : undefined;
+                const parentConversationId = currentConversationId();
                 const childFactory = new AgentToolsFactory({
                   workspace: childOpts.workspace,
                   bus: childOpts.bus,
@@ -1201,6 +1220,17 @@ export class AgentToolsFactory {
                   getConfig: childOpts.getConfig,
                   getPrimaryModel: () => childOpts.model,
                   endpointTools: childOpts.endpointTools ?? this.deps.endpointTools,
+                  emitBrowserEvent: this.deps.emitBrowserEvent,
+                  embeddedBrowserGrants: this.deps.embeddedBrowserGrants,
+                  ...(parentConversationId
+                    ? {
+                        sharedBrowserRuntime: {
+                          getRuntime: () => this.browserRuntimeForTurn(parentConversationId),
+                          taskKey: parentConversationId,
+                          hasEmbeddedGrant: () => Boolean(this.embeddedBrowserGrantForCurrentRun(parentConversationId)),
+                        },
+                      }
+                    : {}),
                   toolExecutorConfig: { ...childOpts.toolExecutorConfig,
                     resolveTimeoutMs: name => childOpts.getConfig()
                       ? resolveEffectiveAgentConfigForAgent(childAgentId).config.tools[name]?.timeoutMs : undefined },
