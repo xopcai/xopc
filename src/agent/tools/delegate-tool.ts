@@ -145,7 +145,7 @@ export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
           ].filter(Boolean).join(' ')
         : undefined;
       const effectiveBudgetTier = (input.budgetTier ?? (mode === 'browser' ? 'deep' : 'standard')) as DelegationBudgetTier;
-      const effectiveMaxIterations = input.maxIterations ?? (mode === 'browser' ? 25 : DELEGATION_BUDGETS[effectiveBudgetTier].maxToolCalls);
+      const effectiveMaxIterations = input.maxIterations ?? (mode === 'browser' ? 30 : DELEGATION_BUDGETS[effectiveBudgetTier].maxToolCalls);
       const { createDelegateChildHandle } = await import('../child-agent-factory.js');
       const attemptLimit = research ? Math.min(3, Math.max(1, input.maxAttempts ?? 2)) : 1;
       let attempt = 0;
