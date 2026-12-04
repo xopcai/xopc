@@ -49,7 +49,6 @@ import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
 import { usePageHeaderStore } from '@/stores/page-header-store';
 import { PageContextCaptureButton } from '@/features/chat/context/page-context-capture-button';
-import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
 
 function phaseLabel(phase: TaskPhase, language: 'en' | 'zh'): string {
   return formatTaskPhase(phase, language);
@@ -233,7 +232,6 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
   const setPageHeader = usePageHeaderStore((state) => state.setPageHeader);
   const clearPageHeader = usePageHeaderStore((state) => state.clearPageHeader);
   const workspacePanes = useRightWorkspaceStore((state) => state.panes);
-  const openWorkspacePanelForSession = useWorkspacePanelStore((state) => state.openForSession);
   const {
     data: detail,
     error: loadError,
@@ -1375,7 +1373,7 @@ export function TaskDetailView({ taskId, presentation, backgroundPath, onDeleted
             </DropdownMenu.Content></DropdownMenu.Portal>
           </DropdownMenu.Root> : null}
           {conversationConversationId ? <>
-            <Button type="button" variant="ghost" className={cn('size-8 p-0', taskWorkspaceOpen && 'bg-surface-hover text-fg')} aria-label={language === 'zh' ? '项目文件' : 'Project files'} aria-pressed={taskWorkspaceOpen} onClick={() => { useRightWorkspaceStore.getState().openFiles(conversationConversationId); openWorkspacePanelForSession(conversationConversationId); }}><FolderOpen className="size-4" aria-hidden /></Button>
+            <Button type="button" variant="ghost" className={cn('size-8 p-0', taskWorkspaceOpen && 'bg-surface-hover text-fg')} aria-label={language === 'zh' ? '项目文件' : 'Project files'} aria-pressed={taskWorkspaceOpen} onClick={() => useRightWorkspaceStore.getState().openFiles(conversationConversationId)}><FolderOpen className="size-4" aria-hidden /></Button>
             <Button asChild variant="ghost" className="size-8 p-0"><Link to={taskChatHref(taskId)} aria-label={language === 'zh' ? '全屏打开对话' : 'Open chat full screen'}><ExternalLink className="size-4" aria-hidden /></Link></Button>
           </> : null}
           </div>
