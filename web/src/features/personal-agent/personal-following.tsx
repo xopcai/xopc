@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/cn';
 import { fetchJson } from '@/lib/fetch';
 import { apiUrl } from '@/lib/url';
+import { WORK_PATH } from '@/navigation/product-navigation';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { PersonalMatterDialog } from './personal-matter-dialog';
 import { formatOneShotFollowUpStatus, PersonalOneShotFollowUpDialog } from './personal-one-shot-follow-up';
@@ -177,7 +178,7 @@ export function PersonalFollowingSection({
         {inboxPendingCount > 0 ? (
           <li>
             <Link
-              to="/"
+              to={WORK_PATH}
               onClick={onNavigate}
               className="flex min-w-0 items-start gap-2.5 rounded-xl bg-surface-hover/70 px-2 py-2 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
             >
