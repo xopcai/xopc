@@ -74,7 +74,6 @@ vi.mock('@/features/notes/note-preview-modal', () => ({ NotePreviewModal: () => 
 vi.mock('@/features/notes/global-quick-capture', () => ({ GlobalQuickCaptureHost: () => null }));
 vi.mock('@/features/discussions/global-discussion-capture', () => ({ GlobalDiscussionCaptureHost: () => null }));
 vi.mock('@/features/gateway/gateway-realtime-bridge', () => ({ GatewayRealtimeBridge: () => null }));
-vi.mock('@/features/disclosure/workspace-disclosure-coordinator', () => ({ WorkspaceDisclosureCoordinator: () => null }));
 vi.mock('@/features/notifications/product-notification-coordinator', () => ({ ProductNotificationCoordinator: () => null }));
 vi.mock('@/features/support/support-report-host', () => ({ SupportReportHost: () => null }));
 vi.mock('@/features/voice/global-read-aloud-player', () => ({ GlobalReadAloudPlayer: () => null }));

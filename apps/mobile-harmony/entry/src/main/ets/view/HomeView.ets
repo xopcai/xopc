@@ -5,7 +5,7 @@ import {
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
-import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
 import {
   XOPC_MOTION_STANDARD_MS,
   xopcPagerAnimated,
@@ -27,23 +27,12 @@ import {
 } from '../common/mobileTabNavigation';
 import { resolveMobileTabLayout } from '../common/spaceScheduleResolver';
 import {
-  createDefaultWorkspaceDisclosureState,
-  createWorkspaceDisclosureForPreset,
-  getDisclosureModuleState,
-  setDisclosureModuleState,
-  XopcDisclosureModuleId,
-  XopcDisclosureModuleState,
-  XopcExperiencePreset,
-  XopcWorkspaceDisclosureState,
-} from '../common/workspaceDisclosure';
-import { XopcExploreCenterSheet } from './ExploreCenterSheet';
-import {
   createEmptySpacesLayout,
   XopcReplaceableMobileTab,
   XopcSpacesLayout,
   XopcSpaceSummary,
 } from '../common/spacesModels';
-import { spacesRepository, XopcDisclosureModulePatch } from '../repository/spacesRepository';
+import { spacesRepository } from '../repository/spacesRepository';
 import { createHarmonySpaceBundleCache } from '../service/spaceBundleCache';
 import { XopcSpaceContainerView } from './SpaceContainerView';
 import { XopcSpacesHubView } from './SpacesHubView';
@@ -172,10 +161,8 @@ export struct XopcHomeView {
   @Local pinnedSpaceTopRoute: string = '';
   @Local spaces: XopcSpaceSummary[] = [];
   @Local spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
-  @Local workspaceDisclosure: XopcWorkspaceDisclosureState = createDefaultWorkspaceDisclosureState();
-  @Local explorePresented: boolean = false;
-  @Local visibleBottomTabs: XopcMobileTab[] = ['ada', 'conversations'];
-  @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = [];
+  @Local visibleBottomTabs: XopcMobileTab[] = ['ada', 'conversations', 'workbench', 'notes'];
+  @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = ['library'];
   @Local activeScheduledSpaceIds: string[] = [];
   @Local spaceLabels: Record<string, string> = {};
   @Local pinnedSpacesForKeepAlive: XopcSpaceSummary[] = [];
@@ -418,7 +405,7 @@ export struct XopcHomeView {
       installedIds,
       [],
       Date.now(),
-      this.workspaceDisclosure,
+      true,
     );
     this.visibleBottomTabs = resolved.visibleBottomTabs;
     this.relocatedCoreTabs = resolved.relocatedCoreTabs;
@@ -501,61 +488,13 @@ export struct XopcHomeView {
       const results = await Promise.all([
         spacesRepository.listSpaces().catch((): XopcSpaceSummary[] => this.spaces),
         spacesRepository.fetchLayout().catch((): XopcSpacesLayout => this.spacesLayout),
-        spacesRepository.fetchWorkspaceDisclosure().catch((): XopcWorkspaceDisclosureState => this.workspaceDisclosure),
       ]);
       if (this.disposed) return;
       this.spaces = results[0];
       this.spacesLayout = results[1];
-      this.workspaceDisclosure = results[2];
       this.recomputeSpacesLayout();
       void this.prefetchPinnedSpaceBundles();
     } catch (_err) {}
-  }
-
-  private applyDisclosurePreset(preset: XopcExperiencePreset): void {
-    this.workspaceDisclosure = createWorkspaceDisclosureForPreset(preset);
-    this.recomputeSpacesLayout();
-    void spacesRepository.patchWorkspaceDisclosure({ preset }).then((synced: XopcWorkspaceDisclosureState): void => {
-      if (this.disposed) return;
-      this.workspaceDisclosure = synced;
-      this.recomputeSpacesLayout();
-    }).catch((): void => {});
-  }
-
-  private toggleDisclosureModule(moduleId: XopcDisclosureModuleId, visible: boolean): void {
-    const current = getDisclosureModuleState(this.workspaceDisclosure, moduleId);
-    const nextModule: XopcDisclosureModuleState = {
-      unlocked: visible ? true : current.unlocked,
-      pinnedInNav: visible,
-      unlockedAt: current.unlockedAt,
-      source: 'manual',
-    };
-    this.workspaceDisclosure = setDisclosureModuleState(this.workspaceDisclosure, moduleId, nextModule);
-    this.recomputeSpacesLayout();
-    const modulesPatch: Record<string, XopcDisclosureModulePatch> = {};
-    const modPatch: XopcDisclosureModulePatch = {
-      unlocked: nextModule.unlocked,
-      pinnedInNav: nextModule.pinnedInNav,
-    };
-    modulesPatch[moduleId] = modPatch;
-    void spacesRepository.patchWorkspaceDisclosure({ modules: modulesPatch }).then((synced: XopcWorkspaceDisclosureState): void => {
-      if (this.disposed) return;
-      this.workspaceDisclosure = synced;
-      this.recomputeSpacesLayout();
-    }).catch((): void => {});
-  }
-
-  @Builder
-  private exploreCenterSheet() {
-    XopcExploreCenterSheet({
-      disclosure: this.workspaceDisclosure,
-      onClose: (): void => { this.explorePresented = false; },
-      onSelectPreset: (preset: XopcExperiencePreset): void => { this.applyDisclosurePreset(preset); },
-      onToggleModule: (moduleId: XopcDisclosureModuleId, visible: boolean): void => {
-        this.toggleDisclosureModule(moduleId, visible);
-      },
-      onNavigate: (route: XopcMobileRoute): void => { this.openSidebarRoute(route); },
-    })
   }
 
   private async prefetchPinnedSpaceBundles(): Promise<void> {
@@ -1894,7 +1833,6 @@ export struct XopcHomeView {
             pinnedSpaceIds: this.pinnedSpaceIdsList(),
             activeScheduledSpaceIds: this.activeScheduledSpaceIds,
             relocatedCoreTabs: this.relocatedTabEntries(),
-            disclosure: this.workspaceDisclosure,
             onClose: (): void => { this.closeSidebar(); },
             onDismissDrag: (offset: number): void => {
               if (this.sidebarOpen) this.sidebarProgress = 1 - chatSidebarDragProgress(-offset, this.sidebarWidth);
@@ -1915,10 +1853,6 @@ export struct XopcHomeView {
             onManageBottomTabs: (): void => {
               this.closeSidebar();
               this.openBottomTabEditor();
-            },
-            onOpenExplore: (): void => {
-              this.closeSidebar();
-              this.explorePresented = true;
             },
           })
         }.width('100%').height(LayoutPolicy.matchParent).zIndex(45)
@@ -1976,9 +1910,6 @@ export struct XopcHomeView {
         },
       })
     }.width('100%').height('100%')
-      .bindSheet($$this.explorePresented, this.exploreCenterSheet, xopcSheetOptions('large', {
-        onDisappear: (): void => { this.explorePresented = false; },
-      }))
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);
         this.recordingViewportHeight = Number(current.height);

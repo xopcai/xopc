@@ -250,7 +250,7 @@ object SpaceScheduleResolver {
     attentionSpaceIds: Set<String> = emptySet(),
     nowMs: Long = System.currentTimeMillis(),
     defaultTimeZone: TimeZone = TimeZone.getDefault(),
-    disclosure: WorkspaceDisclosureState? = null,
+    preferFourCoreTabs: Boolean = false,
   ): ResolvedMobileTabLayout {
     val scheduledNow = activeScheduledSpaces(layout, nowMs, defaultTimeZone)
     val scheduledSet = scheduledNow.toSet()
@@ -276,7 +276,10 @@ object SpaceScheduleResolver {
     }
 
     val replaced = mutableListOf<ReplaceableMobileTab>()
-    val minReplaced = resolvedPinIds.size
+    val hasUserCustomization = layout.replacedMobileTabs.isNotEmpty() ||
+      layout.mobileTabOrder.isNotEmpty() ||
+      resolvedPinIds.isNotEmpty()
+    val minReplaced = if (preferFourCoreTabs && !hasUserCustomization) 1 else resolvedPinIds.size
     val maxReplaced = minOf(4, 3 + resolvedPinIds.size)
     for (tab in layout.replacedMobileTabs) {
       if (replaced.size >= maxReplaced) break
@@ -289,9 +292,7 @@ object SpaceScheduleResolver {
 
     val replacedSet = replaced.map { it.toMobileTab() }.toSet()
     val allowedCoreTabs = MobileTab.coreTabs.filter { tab ->
-      tab != MobileTab.Ada &&
-        tab !in replacedSet &&
-        (disclosure == null || disclosure.isCoreTabUnlocked(tab))
+      tab != MobileTab.Ada && tab !in replacedSet
     }
     val defaultNonAda = buildList<MobileTab> {
       addAll(allowedCoreTabs)
@@ -325,15 +326,9 @@ object SpaceScheduleResolver {
       addAll(orderedNonAda.take(4))
     }
 
-    val visibleRelocated = if (disclosure == null) {
-      replaced
-    } else {
-      replaced.filter { disclosure.isCoreTabUnlocked(it.toMobileTab()) }
-    }
-
     return ResolvedMobileTabLayout(
       visibleBottomTabs = visible.take(5),
-      relocatedCoreTabs = visibleRelocated,
+      relocatedCoreTabs = replaced,
       activeScheduledSpaceIds = scheduledSet,
     )
   }

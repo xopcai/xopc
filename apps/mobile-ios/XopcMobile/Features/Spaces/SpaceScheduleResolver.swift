@@ -46,7 +46,7 @@ enum SpaceScheduleResolver {
         layout: SpacesLayout,
         installedExtensionIDs: Set<String>,
         attentionSpaceIDs: Set<String> = [],
-        disclosure: WorkspaceDisclosureState? = nil,
+        preferFourCoreTabs: Bool = false,
         at date: Date = Date(),
         calendar: Calendar = .current
     ) -> ResolvedMobileTabLayout {
@@ -62,7 +62,10 @@ enum SpaceScheduleResolver {
 
         let fallbackReplacementOrder: [ReplaceableMobileTab] = [.library, .notes, .workbench, .conversations]
         var replaced: [ReplaceableMobileTab] = []
-        let minReplaced = resolvedPinIDs.count
+        let hasUserCustomization = !layout.replacedMobileTabs.isEmpty
+            || !layout.mobileTabOrder.isEmpty
+            || !resolvedPinIDs.isEmpty
+        let minReplaced = (preferFourCoreTabs && !hasUserCustomization) ? 1 : resolvedPinIDs.count
         let maxReplaced = min(4, 3 + resolvedPinIDs.count)
         for tab in layout.replacedMobileTabs where replaced.count < maxReplaced {
             if !replaced.contains(tab) {
@@ -77,11 +80,7 @@ enum SpaceScheduleResolver {
 
         let replacedSet = Set(replaced.map(\.mobileTab))
         let allowedCoreTabs = MobileTab.coreTabs.filter { tab in
-            guard tab != .ada, !replacedSet.contains(tab) else { return false }
-            if let disclosure, let replaceable = BottomTabLayoutEditor.replaceableTab(for: tab) {
-                return disclosure.isCoreTabUnlocked(replaceable)
-            }
-            return true
+            tab != .ada && !replacedSet.contains(tab)
         }
         let defaultNonAda = allowedCoreTabs + resolvedPinIDs.map { MobileTab.pinnedSpace($0) }
 

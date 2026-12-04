@@ -2,11 +2,6 @@ import { toneForSpaceSeed } from '../common/bottomTabLayoutEditor';
 import { xopcClickEffect } from '../common/motionTokens';
 import { XopcReplaceableMobileTab, XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import {
-  createDefaultWorkspaceDisclosureState,
-  experiencePresetLabel,
-  XopcWorkspaceDisclosureState,
-} from '../common/workspaceDisclosure';
 import { XopcMobileRoute } from '../model/home';
 import { layoutState, XopcLayoutState } from '../service/layoutState';
 
@@ -26,6 +21,7 @@ export interface XopcRelocatedTabEntry {
 export struct XopcChatSidebar {
   @Local colors: XopcThemeColors = appThemeColors;
   @Local layout: XopcLayoutState = layoutState;
+  @Local capabilitiesExpanded: boolean = false;
   @Param reveal: number = 1;
   @Param drawerWidth: number = 0;
   @Param interactive: boolean = false;
@@ -33,7 +29,6 @@ export struct XopcChatSidebar {
   @Param pinnedSpaceIds: string[] = [];
   @Param activeScheduledSpaceIds: string[] = [];
   @Param relocatedCoreTabs: XopcRelocatedTabEntry[] = [];
-  @Param disclosure: XopcWorkspaceDisclosureState = createDefaultWorkspaceDisclosureState();
   @Event onClose: () => void = (): void => {};
   @Event onDismissDrag: (offset: number) => void = (_offset: number): void => {};
   @Event onDismissEnd: (offset: number, velocity: number) => void = (_offset: number, _velocity: number): void => {};
@@ -43,7 +38,6 @@ export struct XopcChatSidebar {
   @Event onOpenSpace: (space: XopcSpaceSummary) => void = (_space: XopcSpaceSummary): void => {};
   @Event onOpenSpacesHub: () => void = (): void => {};
   @Event onManageBottomTabs: () => void = (): void => {};
-  @Event onOpenExplore: () => void = (): void => {};
 
   private go(page: string, itemId: string = ''): void {
     this.onNavigate({ page, itemId });
@@ -170,30 +164,6 @@ export struct XopcChatSidebar {
               }.id('chat-sidebar-search').width('100%').padding(0).backgroundColor(this.colors.input)
                 .borderRadius(this.colors.corner(22)).clipShape(this.colors.cornerClip(22))
                 .onClick((): void => { this.go('sessions-search'); }, SIDEBAR_TAP_SLOP_VP)
-
-              Button({ type: ButtonType.Normal }) {
-                Row({ space: 12 }) {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.compass')).fontSize(19).fontColor([this.colors.accent])
-                  }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
-                  Text('探索中心')
-                    .fontSize(15).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).layoutWeight(1)
-                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(experiencePresetLabel(this.disclosure.preset))
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.colors.accent)
-                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                    .borderRadius(10)
-                    .backgroundColor(this.colors.accentSoft)
-                }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
-              }
-              .id('chat-sidebar-explore-center')
-              .width('100%').padding(0)
-              .borderRadius(this.colors.corner(14)).clipShape(this.colors.cornerClip(14))
-              .backgroundColor(this.colors.input)
-              .clickEffect(xopcClickEffect())
-              .onClick((): void => { this.onOpenExplore(); }, SIDEBAR_TAP_SLOP_VP)
             }.width('100%').padding({ bottom: 4 })
           }
           if (this.relocatedCoreTabs.length > 0) {
@@ -252,7 +222,7 @@ export struct XopcChatSidebar {
             }, (entry: XopcRelocatedTabEntry): string =>
               entry.tab + ':' + (entry.selected ? '1' : '0') + ':' + String(entry.badgeCount ?? 0) + ':' + (entry.activeDot ? '1' : '0'))
           }
-          if (this.sortedSpaces().length > 0 || this.disclosure.preset === 'full') {
+          if (this.sortedSpaces().length > 0) {
             ListItem() {
               Row() {
                 Text('我的应用')
@@ -323,25 +293,66 @@ export struct XopcChatSidebar {
               .clickEffect(xopcClickEffect())
               .onClick((): void => { this.onOpenSpacesHub(); }, SIDEBAR_TAP_SLOP_VP)
             }
+          } else {
+            ListItem() {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 12 }) {
+                  Row() {
+                    SymbolGlyph($r('sys.symbol.plus_square')).fontSize(18).fontColor([this.colors.secondary])
+                  }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
+                  Text('应用工坊')
+                    .fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
+              }
+              .id('chat-sidebar-spaces-hub')
+              .width('100%').padding(0)
+              .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+              .backgroundColor(Color.Transparent)
+              .clickEffect(xopcClickEffect())
+              .onClick((): void => { this.onOpenSpacesHub(); }, SIDEBAR_TAP_SLOP_VP)
+            }
           }
-          if (this.disclosure.preset === 'full') {
-            ListItem() { this.sectionHeader($r('app.string.capability_title')) }
+          ListItem() { this.sectionHeader($r('app.string.sidebar_section_work_tools')) }
+          ListItem() {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 12 }) {
+                Row() {
+                  SymbolGlyph($r('sys.symbol.square_grid_2x2')).fontSize(19).fontColor([this.colors.secondary])
+                }.width(28).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no-hide-descendants')
+                Text($r('app.string.capability_title'))
+                  .fontSize(15).fontColor(this.colors.foreground).layoutWeight(1)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                SymbolGlyph(this.capabilitiesExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+                  .fontSize(14).fontColor([this.colors.secondary])
+              }.width('100%').constraintSize({ minHeight: 44 }).padding({ left: 10, right: 10 })
+            }
+            .id('chat-sidebar-capabilities')
+            .width('100%').padding(0)
+            .borderRadius(this.colors.corner(12)).clipShape(this.colors.cornerClip(12))
+            .backgroundColor(Color.Transparent)
+            .clickEffect(xopcClickEffect())
+            .onClick((): void => { this.capabilitiesExpanded = !this.capabilitiesExpanded; }, SIDEBAR_TAP_SLOP_VP)
+          }
+          if (this.capabilitiesExpanded) {
             ListItem() { this.shortcut($r('app.string.capability_plugins'), $r('sys.symbol.square_grid_2x2'), 'capabilities', 'plugins') }
+              .padding({ left: 12 })
             ListItem() { this.shortcut($r('app.string.capability_skills'), $r('sys.symbol.lightbulb'), 'capabilities', 'skills') }
+              .padding({ left: 12 })
             ListItem() { this.shortcut($r('app.string.capability_connections'), $r('sys.symbol.link'), 'capabilities', 'connections') }
+              .padding({ left: 12 })
             ListItem() { this.shortcut($r('app.string.device_connection_devices'), $r('sys.symbol.phone_1'), 'capabilities', 'devices') }
+              .padding({ left: 12 })
             ListItem() { this.shortcut($r('app.string.capability_agents'), $r('sys.symbol.person'), 'capabilities', 'agents') }
+              .padding({ left: 12 })
             ListItem() { this.shortcut($r('app.string.capability_channels'), $r('sys.symbol.ellipsis_bubble'), 'capabilities', 'channels') }
-            ListItem() { this.sectionHeader($r('app.string.sidebar_section_work_tools')) }
-            ListItem() { this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations') }
-            ListItem() { this.shortcut($r('app.string.sidebar_share_center'), $r('sys.symbol.share'), 'sharing') }
-            ListItem() { this.sectionHeader($r('app.string.sidebar_section_mine')) }
-            ListItem() { this.shortcut($r('app.string.about_you'), $r('sys.symbol.person'), 'about-you') }
-            ListItem() { this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'user-goals') }
-          } else if (this.disclosure.modules.automations.unlocked) {
-            ListItem() { this.sectionHeader($r('app.string.sidebar_section_work_tools')) }
-            ListItem() { this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations') }
+              .padding({ left: 12 })
           }
+          ListItem() { this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations') }
+          ListItem() { this.sectionHeader($r('app.string.sidebar_section_mine')) }
+          ListItem() { this.shortcut($r('app.string.about_you'), $r('sys.symbol.person'), 'about-you') }
+          ListItem() { this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'user-goals') }
+          ListItem() { this.shortcut($r('app.string.sidebar_share_center'), $r('sys.symbol.share'), 'sharing') }
         }.id('chat-sidebar-list').layoutWeight(1).width('100%').scrollBar(BarState.Off)
         Row() {
           Button() {

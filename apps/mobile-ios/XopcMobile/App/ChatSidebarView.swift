@@ -2,7 +2,7 @@ import SwiftUI
 
 struct ChatSidebarView: View {
     @Environment(\.mobileTheme) private var mobileTheme
-    @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onClose: () -> Void
     let onNavigate: (HomeDestination) -> Void
     let onNew: () -> Void
@@ -15,14 +15,9 @@ struct ChatSidebarView: View {
     var conversationsWorking: Bool = false
     var pendingAttention: Int = 0
     var hasPendingRecording: Bool = false
-    var disclosure: WorkspaceDisclosureState = .defaultFocused
     var onOpenSpace: ((SpaceSummary) -> Void)?
     var onManageBottomTabs: (() -> Void)?
-    var onOpenExplore: (() -> Void)?
-
-    private var isZh: Bool {
-        locale.identifier.lowercased().hasPrefix("zh")
-    }
+    @State private var capabilitiesExpanded = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -41,25 +36,25 @@ struct ChatSidebarView: View {
                         .background(mobileTheme.input, in: .rect(cornerRadius: mobileTheme.corner(20)))
                         .accessibilityIdentifier("chat-sidebar-search")
 
-                    if onOpenExplore != nil {
-                        exploreCenterRow
-                    }
-
                     if !canonicalRelocatedCoreTabs.isEmpty {
                         relocatedSection
                     }
 
-                    if !sortedSpaces.isEmpty || disclosure.preset == .full {
-                        spacesSection
+                    spacesSection
+
+                    sidebarSection("sidebar_section_workspace") {
+                        capabilitiesDisclosureGroup
+                        row("自动化", symbol: "clock") { onNavigate(.automations) }
+                            .accessibilityIdentifier("chat-sidebar-automations")
                     }
 
-                    if disclosure.preset == .full {
-                        fullModeSections
-                    } else if disclosure.modules.automations.unlocked {
-                        sidebarSection("sidebar_section_workspace") {
-                            row("自动化", symbol: "clock") { onNavigate(.automations) }
-                                .accessibilityIdentifier("chat-sidebar-automations")
-                        }
+                    sidebarSection("我的") {
+                        row("关于我", symbol: "person.crop.circle") { onNavigate(.aboutYou) }
+                            .accessibilityIdentifier("chat-sidebar-about-you")
+                        row("目标", symbol: "flag") { onNavigate(.userGoals) }
+                            .accessibilityIdentifier("chat-sidebar-user-goals")
+                        row("分享中心", symbol: "square.and.arrow.up") { onNavigate(.shareCenter) }
+                            .accessibilityIdentifier("chat-sidebar-share-center")
                     }
                 }
                 .padding(.bottom, 8)
@@ -91,34 +86,48 @@ struct ChatSidebarView: View {
 }
 
 private extension ChatSidebarView {
-    private var exploreCenterRow: some View {
-        Button {
-            onOpenExplore?()
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "safari")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(mobileTheme.action)
-                    .frame(width: 24, height: 24)
-                    .accessibilityHidden(true)
-                Text(isZh ? "探索中心" : "Explore Center")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(mobileTheme.foreground)
-                Spacer(minLength: 4)
-                Text(disclosure.preset.label(isZh: isZh))
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(mobileTheme.action)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(mobileTheme.accentSoft, in: Capsule())
+    private var capabilitiesDisclosureGroup: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                let animation = MobileMotion.animation(MobileMotion.microDuration, reduceMotion: reduceMotion)
+                withAnimation(animation) {
+                    capabilitiesExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
+                    Text("capability_title")
+                        .foregroundStyle(mobileTheme.foreground)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: capabilitiesExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .padding(.horizontal, 10)
+                .contentShape(.rect)
             }
-            .frame(minHeight: 44)
-            .padding(.horizontal, 10)
-            .background(mobileTheme.card, in: RoundedRectangle(cornerRadius: mobileTheme.corner(14)))
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-sidebar-capabilities")
+
+            if capabilitiesExpanded {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(CapabilityCategory.allCases) { category in
+                        row(LocalizedStringKey(category.titleKey), symbol: category.symbol) {
+                            onNavigate(.capabilities(initialCategory: category.id))
+                        }
+                        .padding(.leading, 12)
+                        .accessibilityIdentifier("chat-sidebar-capability-\(category.id)")
+                    }
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("chat-sidebar-explore-center")
     }
 
     private var relocatedSection: some View {
@@ -150,97 +159,77 @@ private extension ChatSidebarView {
         }
     }
 
-    private var spacesSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text("我的应用")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(mobileTheme.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if canonicalRelocatedCoreTabs.isEmpty, let onManageBottomTabs {
-                    Button("编辑底栏") {
-                        onManageBottomTabs()
-                    }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(mobileTheme.action)
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-sidebar-manage-bottom-tabs")
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
-
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(sortedSpaces) { space in
-                    Button {
-                        if let onOpenSpace {
-                            onOpenSpace(space)
-                        } else {
-                            onNavigate(.spaceDetail(space.extensionId))
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            SpaceAppIconView(
-                                iconUrl: space.iconUrl,
-                                icon: space.icon,
-                                title: space.name,
-                                seed: space.extensionId,
-                                size: 24,
-                                cornerRadius: 6
-                            )
-                            Text(space.name)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if pinnedSpaceIDs.contains(space.extensionId) {
-                                Text("底栏")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(mobileTheme.action)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(mobileTheme.accentSoft, in: Capsule())
-                            } else if activeScheduledSpaceIDs.contains(space.extensionId) {
-                                Circle()
-                                    .fill(mobileTheme.action)
-                                    .frame(width: 7, height: 7)
-                            }
-                        }
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, 10)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-sidebar-space-\(space.extensionId)")
-                }
-                row("全部应用与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
-                    .accessibilityIdentifier("chat-sidebar-spaces-hub")
-            }
-        }
-    }
-
     @ViewBuilder
-    private var fullModeSections: some View {
-        sidebarSection("capability_title") {
-            ForEach(CapabilityCategory.allCases) { category in
-                row(LocalizedStringKey(category.titleKey), symbol: category.symbol) {
-                    onNavigate(.capabilities(initialCategory: category.id))
+    private var spacesSection: some View {
+        if sortedSpaces.isEmpty {
+            row("应用工坊", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
+                .accessibilityIdentifier("chat-sidebar-spaces-hub")
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text("我的应用")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(mobileTheme.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if canonicalRelocatedCoreTabs.isEmpty, let onManageBottomTabs {
+                        Button("编辑底栏") {
+                            onManageBottomTabs()
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(mobileTheme.action)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat-sidebar-manage-bottom-tabs")
+                    }
                 }
-                .accessibilityIdentifier("chat-sidebar-capability-\(category.id)")
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(sortedSpaces) { space in
+                        Button {
+                            if let onOpenSpace {
+                                onOpenSpace(space)
+                            } else {
+                                onNavigate(.spaceDetail(space.extensionId))
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                SpaceAppIconView(
+                                    iconUrl: space.iconUrl,
+                                    icon: space.icon,
+                                    title: space.name,
+                                    seed: space.extensionId,
+                                    size: 24,
+                                    cornerRadius: 6
+                                )
+                                Text(space.name)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if pinnedSpaceIDs.contains(space.extensionId) {
+                                    Text("底栏")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(mobileTheme.action)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(mobileTheme.accentSoft, in: Capsule())
+                                } else if activeScheduledSpaceIDs.contains(space.extensionId) {
+                                    Circle()
+                                        .fill(mobileTheme.action)
+                                        .frame(width: 7, height: 7)
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .padding(.horizontal, 10)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat-sidebar-space-\(space.extensionId)")
+                    }
+                    row("全部应用与新建", symbol: "plus.square.on.square") { onNavigate(.spacesHub) }
+                        .accessibilityIdentifier("chat-sidebar-spaces-hub")
+                }
             }
-        }
-
-        sidebarSection("sidebar_section_workspace") {
-            row("自动化", symbol: "clock") { onNavigate(.automations) }
-                .accessibilityIdentifier("chat-sidebar-automations")
-            row("分享中心", symbol: "square.and.arrow.up") { onNavigate(.shareCenter) }
-                .accessibilityIdentifier("chat-sidebar-share-center")
-        }
-
-        sidebarSection("我的") {
-            row("关于我", symbol: "person.crop.circle") { onNavigate(.aboutYou) }
-                .accessibilityIdentifier("chat-sidebar-about-you")
-            row("目标", symbol: "flag") { onNavigate(.userGoals) }
-                .accessibilityIdentifier("chat-sidebar-user-goals")
         }
     }
 

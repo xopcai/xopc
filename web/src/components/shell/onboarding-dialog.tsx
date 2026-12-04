@@ -143,7 +143,7 @@ export function OnboardingDialog() {
                     cloudPromptPending = false;
                   }
                   setSetupInProgress(false);
-                  if (!cloudPromptPending) leaveExperience();
+                  if (!cloudPromptPending && !hasPendingWorkDiscovery(workDiscovery)) leaveExperience();
                 }}
                 onPendingChange={setSetupPending}
                 onDismiss={dismissExperience}

@@ -25,7 +25,6 @@ vi.mock('@/components/shell/sidebar-task-list', () => ({
 }));
 
 import { SidebarNav } from '@/components/shell/sidebar';
-import { createDefaultDisclosureState, useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 let container: HTMLDivElement;
 let unmount: () => void;
@@ -34,15 +33,11 @@ afterEach(() => {
   act(unmount);
   container.remove();
   localStorage.clear();
-  useWorkspaceDisclosureStore.setState({ disclosure: createDefaultDisclosureState() });
   extensions.items.length = 0;
 });
 
 describe('sidebar scroll layout', () => {
   it('keeps new chat sticky while menu links and sessions share one scroll region', () => {
-    useWorkspaceDisclosureStore.setState({
-      disclosure: { ...createDefaultDisclosureState(), preset: 'full' },
-    });
     container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -69,7 +64,7 @@ describe('sidebar scroll layout', () => {
     expect(scrollRegion?.querySelector('[role="separator"]')?.getAttribute('aria-valuenow')).toBe('4');
     expect(menu?.querySelector('a[href="/assistant"]')).not.toBeNull();
     expect(menu?.querySelector('a[href="/space"]')).not.toBeNull();
-    expect(menu?.querySelectorAll('a:not([href="/assistant"], [href="/space"])')).toHaveLength(3);
+    expect(menu?.querySelectorAll('a:not([href="/assistant"], [href="/space"])')).toHaveLength(1);
     expect(newChat?.className).toContain('leading-6');
     expect(newChat?.className).toContain('text-fg-muted');
     expect(newChat?.className).toContain('md:py-1.5');
@@ -86,12 +81,17 @@ describe('sidebar scroll layout', () => {
   });
 
   it('allows the shortcut area to expand from four to five with the keyboard', () => {
-    useWorkspaceDisclosureStore.setState({
-      disclosure: { ...createDefaultDisclosureState(), preset: 'full' },
-    });
     extensions.items.push({
       id: 'reading',
-      ui: { contributions: { pages: [{ id: 'list', title: 'Reading list', path: '/list', showInNav: true }] } },
+      ui: {
+        contributions: {
+          pages: [
+            { id: 'one', title: 'Reading one', path: '/one', showInNav: true },
+            { id: 'two', title: 'Reading two', path: '/two', showInNav: true },
+            { id: 'list', title: 'Reading list', path: '/list', showInNav: true },
+          ],
+        },
+      },
     });
     container = document.createElement('div');
     document.body.append(container);

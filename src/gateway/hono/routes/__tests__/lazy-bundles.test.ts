@@ -305,23 +305,6 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/hosts/enrollment/extra')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/hosts-other/enrollment')).toBeUndefined();
   });
-  it('maps workspace disclosure endpoints without capturing adjacent workspace routes', () => {
-    for (const path of [
-      '/api/workspace/disclosure',
-      '/api/workspace/disclosure/unlock',
-      '/api/workspace/disclosure/activity',
-    ]) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('workspace-disclosure');
-    }
-    for (const path of [
-      '/api/workspace',
-      '/api/workspace/files',
-      '/api/workspace/disclosure/extra',
-      '/api/workspace-other/disclosure',
-    ]) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('workspace-disclosure');
-    }
-  });
 
   it('maps task target routes without capturing adjacent routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/targets/id')?.id).toBe('device-targets');

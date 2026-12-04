@@ -25,7 +25,6 @@ vi.mock('@/features/capabilities/capabilities-page', () => ({}));
 import { SidebarFooter } from '@/components/shell/sidebar-footer';
 import { fetchDevicePairingReadiness } from '@/features/endpoint-tools/device-access-api';
 import { useGatewayStore } from '@/stores/gateway-store';
-import { createDefaultDisclosureState, useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 let container: HTMLDivElement;
 let unmount: () => void;
@@ -44,19 +43,12 @@ afterEach(() => {
   act(unmount);
   container.remove();
   useGatewayStore.setState({ conversationId: '' });
-  useWorkspaceDisclosureStore.setState({ disclosure: createDefaultDisclosureState() });
   window.localStorage.removeItem('xopc-sidebar-mobile-promo-dismissed-v1');
   vi.clearAllMocks();
 });
 
 describe('sidebar menu surfaces', () => {
   it('uses opaque overlay surfaces for the app menu and its flyouts', async () => {
-    useWorkspaceDisclosureStore.setState({
-      disclosure: {
-        ...createDefaultDisclosureState(),
-        activeDays: ['2026-12-03', '2026-12-04'],
-      },
-    });
     container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -67,7 +59,7 @@ describe('sidebar menu surfaces', () => {
     });
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not([data-extensions-hub-trigger])')?.click();
       await Promise.resolve();
     });
 
@@ -87,12 +79,6 @@ describe('sidebar menu surfaces', () => {
   });
 
   it('opens device pairing from the app menu', async () => {
-    useWorkspaceDisclosureStore.setState({
-      disclosure: {
-        ...createDefaultDisclosureState(),
-        activeDays: ['2026-12-03', '2026-12-04'],
-      },
-    });
     container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -105,7 +91,7 @@ describe('sidebar menu surfaces', () => {
     expect(container.querySelector('button[aria-label*="Notifications"], button[aria-label*="通知"]')).toBeNull();
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not([data-extensions-hub-trigger])')?.click();
     });
 
     const appMenu = document.body.querySelector<HTMLElement>('[data-radix-popper-content-wrapper]')?.firstElementChild;
@@ -134,12 +120,6 @@ describe('sidebar menu surfaces', () => {
         localBrowserConnected: false,
         browserConnectedCount: 0,
         remoteBrowserConnectedCount: 0,
-      },
-    });
-    useWorkspaceDisclosureStore.setState({
-      disclosure: {
-        ...createDefaultDisclosureState(),
-        activeDays: ['2026-12-03', '2026-12-04'],
       },
     });
     container = document.createElement('div');
@@ -197,12 +177,6 @@ describe('sidebar menu surfaces', () => {
         remoteBrowserConnectedCount: 0,
       },
     });
-    useWorkspaceDisclosureStore.setState({
-      disclosure: {
-        ...createDefaultDisclosureState(),
-        activeDays: ['2026-12-03', '2026-12-04'],
-      },
-    });
     container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -224,7 +198,7 @@ describe('sidebar menu surfaces', () => {
     )).toBeUndefined();
 
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')?.click();
+      container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not([data-extensions-hub-trigger])')?.click();
     });
     const appMenu = document.body.querySelector<HTMLElement>('[data-radix-popper-content-wrapper]')?.firstElementChild;
     expect(appMenu?.textContent).toMatch(/2 connected|2 台已连/);
