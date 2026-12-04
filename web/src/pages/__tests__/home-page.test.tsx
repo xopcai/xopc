@@ -86,23 +86,23 @@ describe('home card actions', () => {
     mocks.load.mockImplementation(async () => { mocks.home = { ...mocks.home, needsUser: [] }; });
     mocks.getRun.mockResolvedValue({ run: { summary: 'Three projects' } });
     mocks.markRunRead.mockResolvedValue({ marked: true });
-    const headings = () => [...container.querySelectorAll('h2')].map((heading) => heading.textContent);
+    const workCardHeading = () => container.querySelector('[data-workbench-item] h2')?.textContent;
     await render();
-    expect(headings()[0]).toBe('Needs attention');
+    expect(workCardHeading()).toBe('Needs attention');
     expect(button('Allow and continue')).toBeUndefined();
     await act(async () => button('Review authorization').click());
     expect(container.textContent).not.toContain('To: purchasing');
     expect(dialog().textContent).toContain('To: purchasing');
     await act(async () => button('Allow and continue', dialog()).click());
     expect(dialog()).toBeNull();
-    expect(headings()[0]).toBe('Recent results');
+    expect(workCardHeading()).toBe('Recent results');
     await act(async () => button('Open result').click());
     const markRead = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
       .find((item) => item.textContent === 'Done reading, back to workbench')!;
     expect(markRead.disabled).toBe(false);
     await act(async () => markRead.click());
     expect(mocks.markRunRead).toHaveBeenCalledWith('weekly-report');
-    expect(headings()[0]).toBe('What do you want to get done?');
+    expect(container.querySelector('h2')?.textContent).toBe('What do you want to get done?');
     expect(container.querySelector('[data-composer="inline"]')).toBeTruthy();
     await act(async () => button('Result history').click());
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Department weekly report');

@@ -46,6 +46,7 @@ describe('ProductSectionHeader', () => {
       'Workbench',
       'Tasks',
       'Projects',
+      'Calendar',
       'Automations',
     ]);
     expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Projects');

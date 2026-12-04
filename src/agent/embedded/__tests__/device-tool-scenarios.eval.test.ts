@@ -382,8 +382,9 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     expect(minimal).not.toContain('tool_search');
 
     const personal = buildPersonalAssistantSection(['personal_task', 'device_use']);
-    expect(personal).toContain('native device tools');
+    expect(personal).toContain('device tools');
     expect(personal).toContain('Handle requests directly by default');
+    expect(personal).toContain('Delegate immediately via `personal_task(command="submit")` for anything slow or multi-step');
   });
 
   it('Scenario 5 & 6: returns actionable validation, foreground, and permission diagnostics before bad dispatches', async () => {
