@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { Message } from '@/features/chat/messages/messages.types';
 import { chatScrollBehavior, chatTimelineAnchorIndex } from '@/features/chat/scroll/chat-scroll-geometry';
 import { chatVirtualScroll, pauseChatTailFollowing } from '@/features/chat/scroll/chat-virtual-scroll';
-import { useInitialTurnNavigation } from '@/features/chat/session/use-initial-turn-navigation';
+import { useInitialHistoryNavigation, useInitialTurnNavigation } from '@/features/chat/session/use-initial-turn-navigation';
 import type { ChatMessages } from '@/i18n/messages';
 
 export function useChatTimelineScrollSync({
@@ -16,8 +16,9 @@ export function useChatTimelineScrollSync({
   loadingMore,
   loadMoreMessages,
   readableHistoryReady,
-  mediaSource,
+  mediaSourceId,
   mediaSourceIndex,
+  mediaSourceKnown,
   mediaSourceNavigationKey,
   personalSourceTurnId,
   initialTurnId,
@@ -33,8 +34,9 @@ export function useChatTimelineScrollSync({
   loadingMore: boolean;
   loadMoreMessages: () => Promise<unknown>;
   readableHistoryReady: boolean;
-  mediaSource: boolean;
+  mediaSourceId?: string;
   mediaSourceIndex: number;
+  mediaSourceKnown: boolean;
   mediaSourceNavigationKey: string;
   personalSourceTurnId?: string;
   initialTurnId?: string;
@@ -124,7 +126,7 @@ export function useChatTimelineScrollSync({
 
   useInitialTurnNavigation({
     conversationId,
-    turnId: mediaSource ? undefined : personalSourceTurnId ?? initialTurnId,
+    turnId: mediaSourceId ? undefined : personalSourceTurnId ?? initialTurnId,
     requestKey: personalSourceTurnId ? mediaSourceNavigationKey : undefined,
     assistantOnly: Boolean(personalSourceTurnId),
     messages,
@@ -136,16 +138,18 @@ export function useChatTimelineScrollSync({
     onLocated: onInitialTurnLocated,
   });
 
-  const locatedMediaSource = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!readableHistoryReady || mediaSourceIndex < 0 || locatedMediaSource.current === mediaSourceNavigationKey) return;
-    const frame = requestAnimationFrame(() => {
-      if (scrollToLocalMessageIndex(messages.length + mediaSourceIndex)) {
-        locatedMediaSource.current = mediaSourceNavigationKey;
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [mediaSourceIndex, mediaSourceNavigationKey, messages.length, readableHistoryReady, scrollToLocalMessageIndex]);
+  useInitialHistoryNavigation({
+    conversationId,
+    targetId: mediaSourceId,
+    requestKey: mediaSourceNavigationKey,
+    index: mediaSourceIndex < 0 ? -1 : messages.length + mediaSourceIndex,
+    history: messages,
+    ready: readableHistoryReady && (mediaSourceIndex >= 0 || (mediaSourceKnown && hasMore)),
+    hasMore,
+    loadingMore,
+    loadMore: loadMoreMessages,
+    reveal: scrollToLocalMessageIndex,
+  });
 
   useEffect(() => {
     const pending = pendingTimelineDisplayIndexRef.current;

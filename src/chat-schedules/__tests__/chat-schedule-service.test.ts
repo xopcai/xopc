@@ -240,7 +240,7 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
     expect(service.getState(conversationId).schedule?.stoppedBy).toBe('transcript_reset');
   });
 
-  it('routes /watch and /schedule as host commands on External Agent sessions', () => {
+  it('routes /watch and /schedule as host fallbacks when external runtime does not declare them, and yields when declared', () => {
     const opts = { nativeCommands: [{ name: 'compact', description: '', source: 'builtin' as const }], supportsCompact: true };
     expect(resolveExternalSlashCommandDispositionFromCommands('/watch 15m check PR #418', opts)).toEqual({
       owner: 'host',
@@ -253,6 +253,17 @@ describe('ChatScheduleService, Sidecar Watcher, and chat_schedule tool', () => {
       action: 'watch',
       commandName: 'schedule',
       args: 'status',
+    });
+
+    const withNativeSchedule = {
+      nativeCommands: [{ name: 'schedule', description: 'Native schedule', source: 'command' as const }],
+      supportsCompact: false,
+    };
+    expect(resolveExternalSlashCommandDispositionFromCommands('/schedule every 1h check CI', withNativeSchedule)).toEqual({
+      owner: 'external',
+      commandName: 'schedule',
+      args: 'every 1h check CI',
+      nativeDeclared: true,
     });
   });
 

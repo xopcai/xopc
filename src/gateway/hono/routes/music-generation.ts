@@ -2,10 +2,11 @@ import { TENCENT_MPS_MUSIC_PROVIDER } from '@xopcai/gateway-contract';
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
+import { isAsyncMediaChatSession } from '../../../media/async-chat-session.js';
 import { getCloudMediaModels } from '../../../providers/xopc-cloud-media.js';
 import { readMusicArtifact } from '../../../music-generation/artifact.js';
 import { configuredMusicModel, hasMusicProvider, readMusicModelSettings, resolveMusicModel } from '../../../music-generation/providers.js';
-import { getMusicJob, listMusicJobs } from '../../../music-generation/repository.js';
+import { getMusicJob, listMusicJobs, publicMusicJob } from '../../../music-generation/repository.js';
 import { musicCredentials, saveMusicDefaults, saveMusicModel } from '../../../music-generation/settings.js';
 import { parseTencentMpsCredentials, tencentMpsCredentialsSchema } from '../../../music-generation/tencent-mps.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
@@ -74,13 +75,19 @@ export function registerMusicGenerationRoutes(app: Hono, deps: AuthenticatedRout
   app.get(path, async c => {
     const conversationId = c.req.param('conversationId');
     const session = await deps.service.sessionIndexInstance.getSessionMetadata(conversationId);
-    if (!session?.transcriptId || session.sourceChannel !== 'webchat' || session.sessionType !== 'chat') {
+    if (!session?.transcriptId || !isAsyncMediaChatSession(session)) {
       return c.json({ error: 'Conversation not found' }, 404);
+    }
+    const jobs = listMusicJobs(conversationId, session.transcriptId);
+    const includeJobId = c.req.query('includeJobId');
+    if (includeJobId && !jobs.some(job => job.id === includeJobId)) {
+      const job = getMusicJob(conversationId, includeJobId);
+      if (job?.transcript_id === session.transcriptId) jobs.push(publicMusicJob(job));
     }
     return c.json({
       transcriptId: session.transcriptId,
       configured: Boolean(await configuredMusicModel()),
-      jobs: listMusicJobs(conversationId, session.transcriptId),
+      jobs,
     });
   });
 

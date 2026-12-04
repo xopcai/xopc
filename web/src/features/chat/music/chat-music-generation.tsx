@@ -7,7 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationPreview } from '@/features/chat/media-generation-card';
-import { findMediaGenerationReplyIndexes, resolveMediaGenerationReplyIndex } from '@/features/chat/media-generation-replies';
+import { findMediaGenerationReplyIndexes, mediaTimelineId } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { fetchJson } from '@/lib/fetch';
@@ -56,10 +56,11 @@ const labels = {
 };
 
 export function useChatMusicGeneration(
-  conversationId: string | null, language: Language, chatBusy: boolean, messages: readonly Message[],
+  conversationId: string | null, language: Language, chatBusy: boolean, messages: readonly Message[], sourceJobId?: string,
 ) {
   const url = conversationId ? apiUrl(`/api/music-generation/sessions/${encodeURIComponent(conversationId)}/jobs`) : null;
-  const { data, mutate } = useSWR<MusicGenerationSession>(url, fetchJson<MusicGenerationSession>);
+  const jobsUrl = url && sourceJobId ? `${url}?${new URLSearchParams({ includeJobId: sourceJobId })}` : url;
+  const { data, mutate } = useSWR<MusicGenerationSession>(jobsUrl, fetchJson<MusicGenerationSession>);
   const hasActiveJob = data?.jobs.some(job => !['completed', 'failed', 'submission_unknown'].includes(job.state)) ?? false;
   useEffect(() => {
     if (!chatBusy && url) void mutate();
@@ -91,9 +92,9 @@ export function useChatMusicGeneration(
     if (!url || !data?.jobs.length) return [];
     const replyIndexes = findMediaGenerationReplyIndexes(messages, 'music_generation');
     return data.jobs.map(job => ({
-      id: `music-generation:${job.id}`,
+      id: mediaTimelineId('music', job.id),
       timestamp: job.createdAt,
-      afterMessageIndex: resolveMediaGenerationReplyIndex(messages, 'music_generation', replyIndexes, job.id, job.createdAt),
+      afterMessageIndex: replyIndexes.get(job.id),
       content: <MusicJobCard key={job.id} job={job} audioUrl={`${url}/${encodeURIComponent(job.id)}/audio`} language={language} />,
     }));
   }, [data, language, messages, url]);

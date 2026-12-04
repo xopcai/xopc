@@ -14,11 +14,12 @@ import { getVideoDraft } from '../../video-generation/drafts.js';
 type MediaJob = { id: string; state: Parameters<typeof mediaGenerationPhase>[0] };
 type SuggestionMedia = {
   id: string;
-  kind: 'music' | 'video';
+  kind: 'music' | 'video' | 'image';
   phase: ReturnType<typeof mediaGenerationPhase> | 'draft';
   title?: string;
   version?: number;
   draftRevision?: number;
+  errorCode?: string;
 };
 
 export type SuggestionSnapshot = {
@@ -29,15 +30,31 @@ export type SuggestionSnapshot = {
 
 function readSuggestionMedia(conversationId: string, transcriptId: string): SuggestionMedia[] {
   const db = getSqliteDatabase();
-  const music = db.prepare(`SELECT id, state, title, version_number FROM music_generation_jobs
+  const music = db.prepare(`SELECT id, state, title, version_number, error_code FROM music_generation_jobs
     WHERE conversation_id = ? AND transcript_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3`)
-    .all(conversationId, transcriptId) as Array<MediaJob & { title: string; version_number: number }>;
+    .all(conversationId, transcriptId) as Array<MediaJob & { title: string; version_number: number; error_code: string | null }>;
+  const images = db.prepare(`SELECT id, state, title, version_number, error_code FROM image_generation_jobs
+    WHERE conversation_id = ? AND transcript_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3`)
+    .all(conversationId, transcriptId) as Array<MediaJob & { title: string; version_number: number; error_code: string | null }>;
   const videos = db.prepare(`SELECT id, state FROM video_generation_jobs
     WHERE conversation_id = ? AND transcript_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 3`)
     .all(conversationId, transcriptId) as MediaJob[];
   const media: SuggestionMedia[] = [
     ...music.map((job): SuggestionMedia => ({
-      id: job.id, kind: 'music', phase: mediaGenerationPhase(job.state), title: job.title, version: job.version_number,
+      id: job.id,
+      kind: 'music',
+      phase: mediaGenerationPhase(job.state),
+      title: job.title,
+      version: job.version_number,
+      ...(job.error_code && mediaGenerationPhase(job.state) === 'failed' ? { errorCode: job.error_code } : {}),
+    })),
+    ...images.map((job): SuggestionMedia => ({
+      id: job.id,
+      kind: 'image',
+      phase: mediaGenerationPhase(job.state),
+      title: job.title,
+      version: job.version_number,
+      ...(job.error_code && mediaGenerationPhase(job.state) === 'failed' ? { errorCode: job.error_code } : {}),
     })),
     ...videos.map((job): SuggestionMedia => ({ id: job.id, kind: 'video', phase: mediaGenerationPhase(job.state) })),
   ];
@@ -91,5 +108,5 @@ export function readSuggestionSnapshot(conversationId: string): SuggestionSnapsh
 
 export function suggestionSnapshotKey(snapshot: SuggestionSnapshot, locale: string, modelRef: string | undefined): string {
   const { messages: _messages, ...identity } = snapshot;
-  return createHash('sha256').update(JSON.stringify({ ...identity, locale, modelRef, version: 3 })).digest('hex');
+  return createHash('sha256').update(JSON.stringify({ ...identity, locale, modelRef, version: 4 })).digest('hex');
 }

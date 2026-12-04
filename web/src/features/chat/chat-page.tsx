@@ -44,6 +44,7 @@ import {
   conversationPlanFromTaskPlanState,
   extractActiveTurnConversationPlan,
 } from '@/features/chat/messages/conversation-plan';
+import { isMediaTimelineId } from '@/features/chat/media-generation-replies';
 import { MessageList, type ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import { useAssistantSendTransition } from '@/features/chat/messages/use-assistant-send-transition';
 import { useChatProjectScope } from '@/features/chat/scope/use-chat-project-scope';
@@ -170,6 +171,9 @@ export function ChatPage({
   const chatNavigation = location.state as { focusClarification?: string; personalSourceTurnId?: string } | null;
   const focusClarification = chatNavigation?.focusClarification;
   const personalSourceTurnId = personal ? chatNavigation?.personalSourceTurnId : undefined;
+  const mediaTarget = searchParams.get('media');
+  const mediaSourceId = isMediaTimelineId(mediaTarget) ? mediaTarget
+    : isMediaTimelineId(personalSourceTurnId) ? personalSourceTurnId : undefined;
   const editingUserTurn = followUp.composerMode.kind === 'editTurn' ? followUp.composerMode : null;
 
   const readableHistoryReady = useChatSessionStore((state) => Boolean(
@@ -241,8 +245,8 @@ export function ChatPage({
     videoGeneration,
     musicTimeline,
     chatTimelineEntries,
-    mediaSource,
     mediaSourceIndex,
+    mediaSourceKnown,
   } = useChatMediaTimeline({
     videoConversationId,
     language,
@@ -253,7 +257,9 @@ export function ChatPage({
     automationTimelineEntries,
     answeredSecretRequests: secretRequests.answered,
     secretRequestLabels: m.chat.secretRequest,
-    personalSourceTurnId,
+    mediaSourceId,
+    historyReady: readableHistoryReady,
+    hasMoreHistory: session.hasMore,
   });
 
   const { draft: pendingVideoDraft, confirmDraft: confirmVideoDraft } = videoGeneration;
@@ -350,8 +356,9 @@ export function ChatPage({
     loadingMore: session.loadingMore,
     loadMoreMessages: session.loadMoreMessages,
     readableHistoryReady,
-    mediaSource,
+    mediaSourceId,
     mediaSourceIndex,
+    mediaSourceKnown,
     mediaSourceNavigationKey: location.key,
     personalSourceTurnId,
     initialTurnId,

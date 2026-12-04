@@ -21,12 +21,12 @@ export function createVideoDraftTool(getConversationId: () => string | undefined
   return {
     name: 'video_draft',
     label: 'Prepare video draft',
-    description: 'Prepare a video when the user asks to generate one in Web chat. Create a draft, update the pending draft, or revise the last submitted video as a new version. For a new draft, a single image in the current user message is used by default. An update or revision keeps its reference image unless the user requests another one; use image=current to switch to a new attachment. Use inspect to list recent images and the previous draft. Ask which image to use when the reference is ambiguous. Use video settings for any unspecified options. Provide a short scene summary alongside the full prompt. The draft appears as a card. When presenting a new or updated draft, tell the user to confirm using the button on the card, in the language of the reply. For Chinese replies, use “点击卡片上的「确认生成」，或回复「就按这个生成」。” For English replies, also offer “confirm video generation” as a reply. This tool cannot start generation.',
+    description: 'Prepare a video draft when the user asks to generate a video in this conversation. Create a draft, update the pending draft, or revise the last submitted video as a new version. For a new draft, a single image in the current user message is used by default. An update or revision keeps its reference image unless the user requests another one; use image=current to switch to a new attachment. Use inspect to list recent images and the previous draft. Ask which image to use when the reference is ambiguous. Use video settings for any unspecified options. Provide a short scene summary alongside the full prompt. When presenting a new or updated draft, briefly summarize the key settings and tell the user how to confirm generation, in the language of the reply. For Chinese replies, use “确认无误请回复「就按这个生成」（Web/移动端也可直接点击卡片上的「确认生成」）。” For English replies, offer “confirm video generation” (or the confirm button when shown). This tool cannot start generation.',
     parameters: schema,
     async execute(_id, args) {
       if (!Value.Check(schema, args)) throw new Error('Invalid video draft parameters.');
       const conversationId = getConversationId();
-      if (!conversationId) throw new Error('Video drafts are available in Web chat.');
+      if (!conversationId) throw new Error('Video drafts are available in interactive chat conversations.');
       if (args.action === 'inspect') {
         const transcriptId = getCurrentTranscriptId(conversationId);
         const draft = transcriptId ? getVideoDraft(conversationId, transcriptId) : undefined;

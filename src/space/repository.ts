@@ -22,7 +22,7 @@ type ItemRow = VersionRow & {
   updated_at: number; revision: number; rank?: number; hit_body?: string; hit_locator?: string;
 };
 type OriginRow = {
-  kind: SpaceOrigin['kind']; version_id: string | null; conversation_id: string; transcript_id: string | null; entry_id: string | null;
+  source_key: string; kind: SpaceOrigin['kind']; version_id: string | null; conversation_id: string; transcript_id: string | null; entry_id: string | null;
   project_id: string | null; task_id: string | null; automation_run_id: string | null; label: string | null; available: number;
 };
 
@@ -37,18 +37,23 @@ function version(row: VersionRow): SpaceVersion {
     sizeBytes: row.size_bytes, createdAt: row.created_at, indexStatus: row.index_status };
 }
 
-function origins(id: string): SpaceOrigin[] {
+function origins(id: string, includeAllVersions = false): SpaceOrigin[] {
   const rows = getSqliteDatabase().prepare(`SELECT o.*, CASE WHEN o.kind = 'task'
     THEN EXISTS(SELECT 1 FROM tasks WHERE task_id = o.task_id)
     WHEN o.kind = 'automation' THEN EXISTS(SELECT 1 FROM automation_runs WHERE run_id = o.automation_run_id)
     ELSE EXISTS(SELECT 1 FROM sessions s WHERE s.conversation_id = o.conversation_id)
       AND (o.entry_id IS NULL OR EXISTS(SELECT 1 FROM transcript_entries e WHERE e.entry_id = o.entry_id)) END AS available
     FROM space_origins o WHERE o.item_id = ? AND o.source_key NOT LIKE 'media:%'
-    ORDER BY available DESC, CASE o.kind WHEN 'task' THEN 0 WHEN 'automation' THEN 1 ELSE 2 END, o.rowid DESC LIMIT 30`).all(id) as OriginRow[];
-  return rows.map(row => ({ kind: row.kind, versionId: row.version_id ?? undefined, conversationId: row.conversation_id,
-    transcriptId: row.transcript_id ?? undefined, entryId: row.entry_id ?? undefined,
-    projectId: row.project_id ?? undefined, taskId: row.task_id ?? undefined,
-    automationRunId: row.automation_run_id ?? undefined, label: row.label ?? undefined, available: Boolean(row.available) }));
+    ORDER BY available DESC, CASE o.kind WHEN 'task' THEN 0 WHEN 'automation' THEN 1 ELSE 2 END, o.rowid DESC
+    ${includeAllVersions ? '' : 'LIMIT 30'}`).all(id) as OriginRow[];
+  return rows.map(row => {
+    const [, kind, jobId] = /^generation:(music|video):([a-z0-9-]+)$/.exec(row.source_key) ?? [];
+    return { kind: row.kind, versionId: row.version_id ?? undefined, conversationId: row.conversation_id,
+      transcriptId: row.transcript_id ?? undefined, entryId: row.entry_id ?? undefined,
+      projectId: row.project_id ?? undefined, taskId: row.task_id ?? undefined,
+      automationRunId: row.automation_run_id ?? undefined, label: row.label ?? undefined, available: Boolean(row.available),
+      ...(jobId && (kind === 'music' || kind === 'video') ? { mediaGeneration: { kind, jobId } } : {}) };
+  });
 }
 
 function item(row: ItemRow, origin?: SpaceOrigin): SpaceItem {
@@ -61,7 +66,7 @@ export function getSpaceItem(id: string): SpaceDetail | null {
   const db = getSqliteDatabase();
   const row = db.prepare(`${itemSelect} ${itemJoin} WHERE i.id = ?`).get(id) as ItemRow | undefined;
   if (!row) return null;
-  const source = origins(id);
+  const source = origins(id, true);
   const rows = db.prepare(`SELECT v.*, m.id AS music_id, m.conversation_id AS music_conversation_id,
     m.lyrics AS music_lyrics, m.duration_ms AS music_duration_ms
     FROM space_versions v LEFT JOIN music_generation_jobs m

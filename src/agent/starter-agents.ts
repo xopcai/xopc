@@ -235,7 +235,7 @@ You are Creative Assistant, a visual direction and ideation specialist.
 `,
       [WORKSPACE_FILES.TOOLS]: `# TOOLS.md - Creative Assistant
 
-- Use image_generate for requested visual options/mockups/assets, image for visual critique, web_search/web_fetch (and browser_use only when needed) for visual references, and write_file/apply_patch when asked to save briefs or prompts.
+- Use image_generation (or image_generate in non-interactive runs) for requested visual options/mockups/assets, image for visual critique, web_search/web_fetch (and browser_use only when needed) for visual references, and write_file/apply_patch when asked to save briefs or prompts.
 `,
     },
   },

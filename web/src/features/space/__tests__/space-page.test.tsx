@@ -191,3 +191,36 @@ it('omits the expand toggle for full-surface workbooks in the Library', async ()
     container.remove();
   }
 });
+
+it.each(['music', 'video'] as const)('opens the exact generated %s library version in chat', async kind => {
+  useLocaleStore.setState({ language: 'en' });
+  const first = { ...makeSpaceDetail().currentVersion, mimeType: kind === 'music' ? 'audio/mpeg' : 'video/mp4' };
+  const current = { ...first, id: 'ver-2', ordinal: 2 };
+  const detail = makeSpaceDetail({ currentVersion: current, versions: [current, first], origins: [
+    { kind: 'chat', versionId: current.id, conversationId: 'current-chat', available: true, mediaGeneration: { kind, jobId: 'current-job' } },
+    { kind: 'chat', versionId: first.id, conversationId: 'original-chat', available: true, mediaGeneration: { kind, jobId: 'original-job' } },
+  ] });
+  vi.mocked(getSpaceList).mockResolvedValue({ items: [detail] });
+  vi.mocked(getSpaceDetail).mockResolvedValue(detail);
+  const router = createMemoryRouter([
+    { element: <SpaceRouteShell />, children: [
+      { path: '/space', element: <SpacePage /> },
+      { path: '/chat/:conversationId', element: <p>Source chat</p> },
+    ] },
+  ], { initialEntries: ['/space?item=item-1&version=ver-1'] });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<SWRConfig value={{ provider: () => new Map() }}><RouterProvider router={router} /></SWRConfig>));
+    const link = [...container.querySelectorAll('a')].find(anchor => anchor.textContent === 'Open source');
+    expect(link).toBeTruthy();
+    await act(async () => link!.click());
+    expect(router.state.location.pathname).toBe('/chat/original-chat');
+    expect(new URLSearchParams(router.state.location.search).get('media')).toBe(`${kind}-generation:original-job`);
+  } finally {
+    act(() => root.unmount());
+    router.dispose();
+    container.remove();
+  }
+});

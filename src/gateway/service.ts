@@ -48,6 +48,7 @@ import {
 import type { ExtensionLoader } from '../extensions/index.js';
 import type { HomeIntelligenceHost } from '../home-intelligence/host.js';
 import { ImageGenerationWorker } from '../image-generation/worker.js';
+import { MediaGenerationDeliveryService } from '../media/generation-delivery.js';
 import { MessageBus } from '../infra/bus/index.js';
 import { DomainOutboxDispatcher } from '../infra/domain-outbox-dispatcher.js';
 import { configureGatewayHttpProxy } from '../infra/http-proxy-env.js';
@@ -279,6 +280,12 @@ export class GatewayService {
   private readonly musicGenerationWorker = new MusicGenerationWorker();
   private readonly imageGenerationWorker = new ImageGenerationWorker(() => this.currentConfig);
   private readonly videoGenerationWorker = new VideoGenerationWorker();
+  private readonly mediaGenerationDelivery = new MediaGenerationDeliveryService({
+    publishRealtime: (topic, event, data) => {
+      this.realtime.broker.publish(topic, event, data);
+    },
+    deliverOutbound: (msg) => this.channelManager.send(msg, { skipPersist: true, requireDelivery: true }),
+  });
 
   private readonly taskRunDispatch: () => void;
   private readonly taskMainUpdateDispatch: () => void;
@@ -1051,6 +1058,7 @@ export class GatewayService {
     this.videoGenerationWorker.start();
     this.musicGenerationWorker.start();
     this.imageGenerationWorker.start();
+    this.mediaGenerationDelivery.start();
     this.spaceWorker.start();
     this.discussionWorker.start();
 
@@ -1211,6 +1219,7 @@ export class GatewayService {
       this.videoGenerationWorker.stop(),
       this.musicGenerationWorker.stop(),
       this.imageGenerationWorker.stop(),
+      this.mediaGenerationDelivery.stop(),
       this.spaceWorker.stop(),
     ]);
     await this.discussionWorker.stop();

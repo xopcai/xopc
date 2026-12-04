@@ -11,6 +11,7 @@ export function createGatewayMcpDispatcher(service: GatewayService) {
     getConfig: () => service.currentConfig,
     getProjects: () => service.projects,
     getFiles: () => getGatewayFileSpaceService(service),
+    getChatSchedules: () => service.chatScheduleServiceInstance,
     wake: () => service.dispatchTaskRuns(),
     stop: runId => service.stopDelegatedTaskRun(runId),
     deliverSteer: (conversationId, inputId) => service.deliverDelegatedTaskSteer(conversationId, inputId),

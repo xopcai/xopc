@@ -2,6 +2,7 @@ import { useMemo, type ComponentProps } from 'react';
 import type { SecretRequestView } from '@xopcai/gateway-contract';
 
 import { useChatImageGeneration } from '@/features/chat/image/chat-image-generation';
+import { previousVideoTranscriptsId } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { useChatMusicGeneration } from '@/features/chat/music/chat-music-generation';
@@ -19,7 +20,9 @@ export function useChatMediaTimeline({
   automationTimelineEntries,
   answeredSecretRequests,
   secretRequestLabels,
-  personalSourceTurnId,
+  mediaSourceId,
+  historyReady,
+  hasMoreHistory,
 }: {
   videoConversationId: string | null;
   language: StoredLanguage;
@@ -30,14 +33,19 @@ export function useChatMediaTimeline({
   automationTimelineEntries?: ChatTimelineEntry[];
   answeredSecretRequests: SecretRequestView[];
   secretRequestLabels: ComponentProps<typeof SecretRequestCard>['labels'];
-  personalSourceTurnId?: string;
+  mediaSourceId?: string;
+  historyReady: boolean;
+  hasMoreHistory: boolean;
 }) {
   const videoGeneration = useChatVideoGeneration(videoConversationId, language, messages, {
     chatBusy,
     readOnly,
     onAdjust: onAdjustVideoDraft,
+    sourceId: mediaSourceId,
   });
-  const musicTimeline = useChatMusicGeneration(videoConversationId, language, chatBusy, messages);
+  const sourceMusicJobId = mediaSourceId?.startsWith('music-generation:')
+    ? mediaSourceId.slice('music-generation:'.length) : undefined;
+  const musicTimeline = useChatMusicGeneration(videoConversationId, language, chatBusy, messages, sourceMusicJobId);
   const imageTimeline = useChatImageGeneration(videoConversationId, language, chatBusy, messages);
 
   const secretTimelineEntries = useMemo<ChatTimelineEntry[]>(() => {
@@ -62,37 +70,31 @@ export function useChatMediaTimeline({
     });
   }, [answeredSecretRequests, messages, secretRequestLabels]);
 
-  const chatTimelineEntries = useMemo(
-    () => [
+  const { chatTimelineEntries, mediaSourceIndex, mediaSourceKnown } = useMemo(() => {
+    const mediaEntries = [...videoGeneration.timelineEntries, ...musicTimeline, ...imageTimeline];
+    const liveTurnStart = chatBusy
+      ? messages.findLast(message => message.role === 'user' && !message.pendingSteer)?.timestamp ?? 0
+      : Infinity;
+    const visibleMedia = mediaEntries.filter(entry =>
+      entry.afterMessageIndex !== undefined
+      || entry.id === previousVideoTranscriptsId
+      || entry.id === videoGeneration.archivedSourceId
+      // Legacy jobs can lack a receipt. Give history and the live tool result a chance to supply it.
+      || (historyReady && !hasMoreHistory && entry.timestamp < liveTurnStart));
+    const chatTimelineEntries = [
       ...(automationTimelineEntries ?? []),
-      ...videoGeneration.timelineEntries,
-      ...musicTimeline,
-      ...imageTimeline,
+      ...visibleMedia,
       ...secretTimelineEntries,
-    ],
-    [
-      automationTimelineEntries,
-      videoGeneration.timelineEntries,
-      musicTimeline,
-      imageTimeline,
-      secretTimelineEntries,
-    ],
-  );
+    ];
+    return {
+      chatTimelineEntries,
+      mediaSourceIndex: mediaSourceId ? chatTimelineEntries.findIndex(entry => entry.id === mediaSourceId) : -1,
+      mediaSourceKnown: Boolean(mediaSourceId && mediaEntries.some(entry => entry.id === mediaSourceId)),
+    };
+  }, [
+    automationTimelineEntries, chatBusy, hasMoreHistory, historyReady, imageTimeline, mediaSourceId, messages,
+    musicTimeline, secretTimelineEntries, videoGeneration.archivedSourceId, videoGeneration.timelineEntries,
+  ]);
 
-  const mediaSource = Boolean(
-    personalSourceTurnId?.startsWith('music-generation:')
-    || personalSourceTurnId?.startsWith('video-generation:')
-    || personalSourceTurnId?.startsWith('image-generation:'),
-  );
-  const mediaSourceIndex = mediaSource
-    ? chatTimelineEntries.findIndex((entry) => entry.id === personalSourceTurnId)
-    : -1;
-
-  return {
-    videoGeneration,
-    musicTimeline,
-    chatTimelineEntries,
-    mediaSource,
-    mediaSourceIndex,
-  };
+  return { videoGeneration, musicTimeline, chatTimelineEntries, mediaSourceIndex, mediaSourceKnown };
 }
