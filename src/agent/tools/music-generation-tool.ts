@@ -18,20 +18,20 @@ export function createMusicGenerationTool(getConversationId: () => string | unde
   return {
     name: 'music_generation',
     label: 'Create music',
-    description: 'Generate a song or instrumental as an asynchronous paid request in this chat, or inspect existing requests. '
+    description: 'Generate a song or instrumental as an asynchronous paid request in this conversation, or inspect existing requests. '
       + 'Generate only when the user explicitly asks to create audio or confirms their earlier lyrics or brief. '
       + 'For a new song provide a title, song mode, a style prompt, and complete lyrics. Keep user-supplied lyrics verbatim. '
       + 'If the user has no preference, inspect the configured default mode before preparing the request. '
       + 'For an instrumental omit lyrics. If the user asks to review lyrics first, show them in chat and wait for their request to generate. '
       + 'For revisions, inspect completed versions, pass the exact parentId and only fields the user wants changed. Ask which version if ambiguous. '
       + 'The tool enqueues one work per call. Do not repeat generation to check progress or after an unconfirmed submission. '
-      + 'Use inspect for status, or inspect with parentId to read the exact prior input, and tell the user to play the result from the chat card when ready.',
+      + 'Use inspect for status, or inspect with parentId to read the exact prior input, and let the user know the audio will be delivered in this conversation once ready.',
     parameters: schema,
     async execute(toolCallId, rawParams, signal) {
       const { action, ...request } = rawParams as Static<typeof schema>;
       signal?.throwIfAborted();
       const conversationId = getConversationId();
-      if (!conversationId) throw new Error('Music generation is available in Web chat.');
+      if (!conversationId) throw new Error('Music generation is available in interactive chat conversations.');
       const transcriptId = getCurrentTranscriptId(conversationId);
       if (!transcriptId) throw new Error('The current chat is unavailable.');
 

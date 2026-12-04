@@ -83,12 +83,14 @@ describe('isHostSlashCommandBlockingPageContext', () => {
     expect(isHostSlashCommandBlockingPageContext('/abort', agyOpts)).toBe(true);
     expect(isHostSlashCommandBlockingPageContext('/watch status', agyOpts)).toBe(true);
 
-    // Codex supports host /compact when not natively declared
+    // Codex supports host /compact and host /schedule fallback when not natively declared
     const codexOpts = {
       isExternalAgent: true,
       externalAgentId: 'codex',
       externalSupportsCompact: true,
     };
     expect(isHostSlashCommandBlockingPageContext('/compact', codexOpts)).toBe(true);
+    expect(isHostSlashCommandBlockingPageContext('/schedule status', codexOpts)).toBe(true);
+    expect(isHostSlashCommandBlockingPageContext('/watch status', codexOpts)).toBe(true);
   });
 });

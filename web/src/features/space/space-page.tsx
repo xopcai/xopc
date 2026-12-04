@@ -10,6 +10,7 @@ import { SPACE_WORKBOOK_MIME, type SpaceDetail, type SpaceItem, type SpaceList, 
 import { PageTabs } from '@/components/ui/page-tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectOption } from '@/components/ui/popover-select';
+import { mediaTimelineId } from '@/features/chat/media-generation-replies';
 import { MAX_WEBCHAT_ATTACHMENT_FILE_BYTES } from '@/features/chat/constants';
 import { createComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
 import { ShareLinkDialog } from '@/features/shares/share-link-dialog';
@@ -110,11 +111,13 @@ function SpacePreviewDivider({ zh, width, onResize }: { zh: boolean; width: numb
   );
 }
 
-function sourceHref(source?: SpaceOrigin): string | null {
+function sourceHref(source: SpaceOrigin | undefined, versionId?: string): string | null {
   if (!source?.available) return null;
   if (source.kind === 'task' && source.taskId) return `/tasks/${encodeURIComponent(source.taskId)}`;
   if (source.kind === 'automation' && source.automationRunId) return `/automations?view=execution&run=${encodeURIComponent(source.automationRunId)}`;
-  return `/chat/${encodeURIComponent(source.conversationId)}`;
+  const chatPath = `/chat/${encodeURIComponent(source.conversationId)}`;
+  const media = source.versionId === versionId ? source.mediaGeneration : undefined;
+  return media ? `${chatPath}?${new URLSearchParams({ media: mediaTimelineId(media.kind, media.jobId) })}` : chatPath;
 }
 
 function MarkedText({ text, query }: { text: string; query: string }) {
@@ -336,9 +339,10 @@ export function SpacePage() {
     setParams(next, { replace: true });
   }, [routeLocation.key, navigation.state, ownSave, params, selectedVersion, setParams, version?.id]);
   const hit = version?.id === item?.currentVersion.id ? items.find(row => row.id === selected)?.hit : undefined;
-  const origin = item?.origins.find(row => row.versionId === version?.id && row.available)
+  const versionOrigins = item?.origins.filter(row => row.versionId === version?.id && row.available);
+  const origin = versionOrigins?.find(row => row.mediaGeneration) ?? versionOrigins?.[0]
     ?? item?.origins.find(row => row.available) ?? item?.origin;
-  const source = sourceHref(origin);
+  const source = sourceHref(origin, version?.id);
   const workbookProjectId = origin?.projectId ?? item?.origins.find(entry => entry.projectId)?.projectId;
   const chatOpened = workbookChat?.itemId === item?.id && Boolean(workbookChat?.open);
   const newerVersionPending = newWorkbookVersion?.itemId === item?.id

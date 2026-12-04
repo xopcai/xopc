@@ -97,7 +97,9 @@ export function prepareVideoDraft(conversationId: string, input: {
       ...(estimatedCreditMicro ? { estimatedCreditMicro } : {}),
       createdAt: updating ? base!.createdAt : Date.now(),
     };
-    notifyMediaGenerationAfterCommit(conversationId, transcriptId);
+    notifyMediaGenerationAfterCommit(conversationId, transcriptId, {
+      kind: 'video', jobId: draft.id, phase: 'draft',
+    });
     return { value: draft, result: draft };
   });
 }

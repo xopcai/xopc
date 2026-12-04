@@ -425,7 +425,7 @@ html.dark .markdown-code-copy-btn:hover {
   padding: 1em;
   border: 1px solid var(--color-edge);
   border-radius: var(--radius-xl);
-  background: var(--color-surface-hover);
+  background: var(--color-surface-grouped);
   overflow-x: auto;
   text-align: center;
 }
@@ -545,10 +545,6 @@ html.dark .markdown-code-copy-btn:hover {
 
 .markdown-body.markdown-compact .markdown-mermaid {
   margin-bottom: 0.75em;
-}
-
-html.dark .markdown-mermaid {
-  background: var(--color-surface-panel);
 }
 
 /* GitHub Dark hljs when app shell is dark (`html.dark`), scoped to markdown preview */

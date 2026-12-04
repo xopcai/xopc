@@ -4,9 +4,25 @@ import { afterSqliteCommit } from '../storage/sqlite/transaction.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('MediaGeneration');
-const listeners = new Set<(conversationId: string, transcriptId: string) => void>();
 
-export function mediaGenerationPhase(state: ImageJobState | MusicJobState | VideoGenerationState) {
+export type MediaGenerationKind = 'music' | 'video' | 'image';
+export type MediaGenerationPhase = 'pending' | 'completed' | 'failed' | 'submission_unknown';
+
+export interface MediaGenerationChangeEvent {
+  kind: MediaGenerationKind;
+  jobId: string;
+  phase: MediaGenerationPhase | 'draft';
+}
+
+type MediaGenerationListener = (
+  conversationId: string,
+  transcriptId: string,
+  event?: MediaGenerationChangeEvent,
+) => void;
+
+const listeners = new Set<MediaGenerationListener>();
+
+export function mediaGenerationPhase(state: ImageJobState | MusicJobState | VideoGenerationState): MediaGenerationPhase {
   switch (state) {
     case 'completed':
     case 'failed':
@@ -17,16 +33,20 @@ export function mediaGenerationPhase(state: ImageJobState | MusicJobState | Vide
   }
 }
 
-export function onMediaGenerationChanged(listener: (conversationId: string, transcriptId: string) => void): () => void {
+export function onMediaGenerationChanged(listener: MediaGenerationListener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
-export function notifyMediaGenerationAfterCommit(conversationId: string, transcriptId: string): void {
+export function notifyMediaGenerationAfterCommit(
+  conversationId: string,
+  transcriptId: string,
+  event?: MediaGenerationChangeEvent,
+): void {
   afterSqliteCommit(() => {
     for (const listener of listeners) {
-      try { listener(conversationId, transcriptId); }
-      catch (err) { log.error({ err, conversationId, transcriptId }, 'Media generation change listener failed'); }
+      try { listener(conversationId, transcriptId, event); }
+      catch (err) { log.error({ err, conversationId, transcriptId, event }, 'Media generation change listener failed'); }
     }
   });
 }

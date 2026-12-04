@@ -7,13 +7,25 @@ export function useInitialTurnNavigation({ conversationId, turnId, requestKey, a
   hasMore: boolean; loadingMore: boolean; loadMore: () => Promise<unknown>;
   reveal: (index: number) => boolean; onLocated?: (found: boolean) => void;
 }) {
+  const index = turnId ? messages.findIndex(message => message.turnId === turnId && (!assistantOnly || message.role === 'assistant')) : -1;
+  useInitialHistoryNavigation({ conversationId, targetId: turnId, requestKey, index, history: messages,
+    ready, hasMore, loadingMore, loadMore, reveal, onLocated });
+}
+
+/** Load history until the requested row can be revealed, or paging stops making progress. */
+export function useInitialHistoryNavigation({
+  conversationId, targetId, requestKey, index, history, ready, hasMore, loadingMore, loadMore, reveal, onLocated,
+}: {
+  conversationId?: string | null; targetId?: string; requestKey?: string; index: number; history: readonly unknown[];
+  ready: boolean; hasMore: boolean; loadingMore: boolean; loadMore: () => Promise<unknown>;
+  reveal: (index: number) => boolean; onLocated?: (found: boolean) => void;
+}) {
   const progress = useRef({ key: '', finished: false, requestedLength: -1 });
   useEffect(() => {
-    const key = JSON.stringify([conversationId, turnId, requestKey]);
+    const key = JSON.stringify([conversationId, targetId, requestKey]);
     if (progress.current.key !== key) progress.current = { key, finished: false, requestedLength: -1 };
-    if (!turnId || !ready || progress.current.finished) return;
+    if (!targetId || !ready || progress.current.finished) return;
     const search = progress.current;
-    const index = messages.findIndex(message => message.turnId === turnId && (!assistantOnly || message.role === 'assistant'));
     if (index >= 0) {
       let frame = 0;
       let cancelled = false;
@@ -29,16 +41,16 @@ export function useInitialTurnNavigation({ conversationId, turnId, requestKey, a
       return () => { cancelled = true; cancelAnimationFrame(frame); };
     }
     if (loadingMore) return;
-    if (!hasMore || progress.current.requestedLength === messages.length) {
+    if (!hasMore || progress.current.requestedLength === history.length) {
       progress.current.finished = true;
       onLocated?.(false);
       return;
     }
     // A failed/empty page must not cause an unbounded retry loop.
-    progress.current.requestedLength = messages.length;
+    progress.current.requestedLength = history.length;
     void loadMore().catch(() => {
       if (progress.current !== search) return;
       search.finished = true; onLocated?.(false);
     });
-  }, [conversationId, turnId, requestKey, assistantOnly, messages, ready, hasMore, loadingMore, loadMore, reveal, onLocated]);
+  }, [conversationId, targetId, requestKey, index, history, ready, hasMore, loadingMore, loadMore, reveal, onLocated]);
 }
