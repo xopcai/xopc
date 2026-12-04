@@ -58,8 +58,10 @@ describe('ResponseContextDialog', () => {
     root = createRoot(container);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     act(() => root.unmount());
+    // Radix restores focus asynchronously after unmount.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     container.remove();
   });
 
