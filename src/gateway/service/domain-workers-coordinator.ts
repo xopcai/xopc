@@ -134,6 +134,8 @@ export function createGatewaySideChatSuite(deps: SideChatSuiteDeps): {
       resolveSideChatDefaultModelRef(conversationId, (id) => deps.getAgentService().getModelForSession(id)),
     getDefaultThinkingLevel: (conversationId) =>
       resolveSideChatDefaultThinkingLevel(conversationId, (id) => deps.getAgentService().getThinkingLevelForSession(id)),
+    getSessionModelRef: (conversationId) => deps.getAgentService().getModelForSession(conversationId),
+    getSessionThinkingLevel: (conversationId) => deps.getAgentService().getThinkingLevelForSession(conversationId),
     getWorkspacePath: (metadata) => metadata.cwd || deps.getWorkspacePath(),
     onBeforeDispose: async (sideChatId, clientInstanceId, messages) => {
       await sideChatRuns?.cancelRun(sideChatId, clientInstanceId);

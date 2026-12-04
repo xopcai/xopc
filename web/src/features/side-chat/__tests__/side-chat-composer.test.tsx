@@ -5,7 +5,14 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { createSideChat, deleteSideChat, getSideChatMessages, promoteSideChat, realtime, sendSideChatInput, sideChatSelections, updateSideChatConfig } = vi.hoisted(() => ({
+const { createSideChat, deleteSideChat, fetchChatAgents, getSideChatMessages, promoteSideChat, realtime, sendSideChatInput, sideChatSelections, updateSideChatConfig } = vi.hoisted(() => ({
+  fetchChatAgents: vi.fn(async () => ({
+    defaultId: 'main',
+    items: [
+      { id: 'main', name: 'Main' },
+      { id: 'agy-1', name: 'Antigravity', execution: 'agy' as const },
+    ],
+  })),
   createSideChat: vi.fn(async (parentConversationId: string, selections: unknown[]) => ({
     id: 'side-2',
     parentConversationId,
@@ -20,7 +27,7 @@ const { createSideChat, deleteSideChat, getSideChatMessages, promoteSideChat, re
     onExpiry: null as null | ((event: { event: string; data?: unknown }) => void),
   },
   sendSideChatInput: vi.fn(async () => 'run-1'),
-  updateSideChatConfig: vi.fn(async (_id: string, config: { modelRef?: string; thinkingLevel?: string }) => ({
+  updateSideChatConfig: vi.fn(async (_id: string, config: { agentId?: string; modelRef?: string; thinkingLevel?: string; serviceTier?: string | null }) => ({
     id: 'side-1',
     parentConversationId: 'parent',
     clientInstanceId: 'tab-1',
@@ -33,7 +40,12 @@ const { createSideChat, deleteSideChat, getSideChatMessages, promoteSideChat, re
       parentConversationId: 'parent', parentTranscriptId: 'parent-id', parentMessageCount: 0,
       createdAt: new Date(0).toISOString(), selections: [], contentHash: 'hash',
     },
-    config: { modelRef: config.modelRef ?? 'openai/test', thinkingLevel: config.thinkingLevel ?? 'medium' },
+    config: {
+      agentId: config.agentId ?? 'main',
+      modelRef: config.modelRef ?? (config.agentId === 'agy-1' ? 'gemini-4-neon' : 'openai/test'),
+      thinkingLevel: config.thinkingLevel ?? 'medium',
+      ...(config.serviceTier ? { serviceTier: config.serviceTier } : {}),
+    },
   })),
   sideChatSelections: { current: [] as Array<{ id: string; type: 'text'; text: string; label?: string }> },
 }));
@@ -60,7 +72,7 @@ vi.mock('@/features/side-chat/side-chat-api', () => ({
       selections: sideChatSelections.current,
       contentHash: 'hash',
     },
-    config: { modelRef: 'openai/test' },
+    config: { agentId: 'main', modelRef: 'openai/test', thinkingLevel: 'medium' },
   })),
   getSideChatMessages,
   heartbeatSideChat: vi.fn(),
@@ -71,11 +83,25 @@ vi.mock('@/features/side-chat/side-chat-api', () => ({
   updateSideChatConfig,
 }));
 
+vi.mock('@/features/chat/agent-selection/chat-agents-api', () => ({
+  fetchChatAgents,
+}));
+
 vi.mock('@/features/chat/model/composer-model-config-control', () => ({
-  ComposerModelConfigControl: ({ sessionModel, onModelChange }: {
+  ComposerModelConfigControl: ({ sessionModel, externalAgentId, onModelChange }: {
     sessionModel: string;
+    externalAgentId?: string;
     onModelChange: (model: string, thinking?: string) => void;
-  }) => <button type="button" aria-label="Side chat model" onClick={() => onModelChange('openai/changed', 'high')}>{sessionModel}</button>,
+  }) => (
+    <button
+      type="button"
+      aria-label="Side chat model"
+      data-external-agent-id={externalAgentId ?? ''}
+      onClick={() => onModelChange('openai/changed', 'high')}
+    >
+      {sessionModel}
+    </button>
+  ),
 }));
 
 vi.mock('@/features/gateway/gateway-realtime', () => ({
@@ -855,6 +881,46 @@ describe('SideChatConversation composer', () => {
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain('github-copilot');
     expect(alert?.textContent).not.toContain('provider_setup_required');
+  });
+
+  it('renders an executing agent selector in the composer and switches to an external agent', async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/chat/parent']}>
+          <SideChatConversation
+            sideChatId="side-1"
+            token="tok-1"
+            onRunIdChange={() => {}}
+            parentConversationId="parent"
+          />
+        </MemoryRouter>,
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+
+    const trigger = container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]');
+    expect(trigger).not.toBeNull();
+    expect(trigger?.textContent).toContain('General agent');
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Side chat model"]')?.dataset.externalAgentId).toBe('');
+
+    await act(async () => { trigger?.click(); });
+    const agyOption = [...document.body.querySelectorAll<HTMLButtonElement>('[role="option"] button')]
+      .find((button) => button.textContent?.includes('Antigravity'));
+    expect(agyOption).toBeDefined();
+
+    await act(async () => { agyOption?.click(); });
+
+    expect(updateSideChatConfig).toHaveBeenCalledWith('side-1', { agentId: 'agy-1' });
+    expect(container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]')?.textContent).toContain('Antigravity');
+    const modelButton = container.querySelector<HTMLButtonElement>('button[aria-label="Side chat model"]');
+    expect(modelButton?.textContent).toBe('gemini-4-neon');
+    expect(modelButton?.dataset.externalAgentId).toBe('agy-1');
+
+    const input = await typeDraft('ask antigravity');
+    await act(async () => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector<HTMLButtonElement>('[data-chat-agent-selector-trigger]')?.disabled).toBe(true);
   });
 
 });

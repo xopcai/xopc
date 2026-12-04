@@ -3,12 +3,18 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Mutable
 import {
   applyWireToEditor,
   getWireCaretOffset,
+  setComposerExternalTokens,
   updateComposerContextRefLabels,
   updateComposerSkillLabels,
   type ComposerContextRefResolver,
 } from '@/features/chat/composer/composer-editor-wire';
 import type { ResetEditorOptions } from '@/features/chat/composer/composer.types';
 import { FILL_CHAT_COMPOSER_EVENT, type FillChatComposerDetail } from '@/features/chat/composer/fill-composer-dispatch';
+import { getCachedExternalRuntimeCommandsSync } from '@/features/chat/api/registry-api';
+import {
+  externalWireTokensFromCommands,
+  useExternalWireTokens,
+} from '@/features/chat/palette/external-wire-tokens';
 
 import { CHAT_COMPOSER_CAPABILITIES, type ComposerCapabilities } from './composer-capabilities';
 import { useSkillLabel } from '@/features/chat/palette/use-skill-label';
@@ -24,6 +30,7 @@ export interface UseComposerEditorOptions {
   receiveExternalFill?: boolean;
   capabilities?: Readonly<ComposerCapabilities>;
   agentId?: string;
+  externalAgentId?: string;
   conversationId?: string | null;
   /** Initial value for composer instances whose draft is owned by a parent store. */
   initialValue?: string;
@@ -73,7 +80,19 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
   } = options;
 
   const capabilities = options.capabilities ?? CHAT_COMPOSER_CAPABILITIES;
-  const resolveSkillLabel = useSkillLabel(options.agentId, options.conversationId, capabilities.skills);
+  const resolveSkillLabel = useSkillLabel(options.agentId, options.conversationId, capabilities.skills && !options.externalAgentId);
+  const externalTokens = useExternalWireTokens(options.externalAgentId);
+  const externalTokensRef = useRef(externalTokens);
+  externalTokensRef.current = externalTokens;
+  const externalAgentIdRef = useRef(options.externalAgentId);
+  externalAgentIdRef.current = options.externalAgentId;
+
+  const currentExternalTokens = useCallback(() => {
+    if (externalTokensRef.current.length > 0 || !externalAgentIdRef.current) {
+      return externalTokensRef.current;
+    }
+    return externalWireTokensFromCommands(getCachedExternalRuntimeCommandsSync(externalAgentIdRef.current));
+  }, []);
 
   const [value, setValue] = useState(initialValue);
   const [cursor, setCursor] = useState(initialValue.length);
@@ -140,15 +159,33 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
     if (!el) return;
     initializedEditorRef.current = true;
     if (resolveContextRef) updateComposerContextRefLabels(el, resolveContextRef);
-    applyWireToEditor(el, initialValue, initialValue.length, capabilities);
+    applyWireToEditor(el, initialValue, initialValue.length, capabilities, currentExternalTokens());
     syncComposerPlaceholderClass(el, initialValue);
     resizeEditorNow();
-  }, [resizeEditorNow, initialValue, resolveContextRef, capabilities]);
+  }, [resizeEditorNow, initialValue, resolveContextRef, capabilities, currentExternalTokens]);
 
   useLayoutEffect(() => {
     const el = editorRef.current;
-    if (el) applyWireToEditor(el, valueRef.current, getWireCaretOffset(el), capabilities);
-  }, [capabilities]);
+    if (el) {
+      const caret = document.activeElement === el ? getWireCaretOffset(el) : undefined;
+      applyWireToEditor(el, valueRef.current, caret, capabilities, currentExternalTokens());
+    }
+  }, [capabilities, currentExternalTokens]);
+
+  useLayoutEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    setComposerExternalTokens(el, externalTokens);
+    if (isComposing) return;
+    const wire = valueRef.current;
+    const focused = document.activeElement === el;
+    const caret = focused ? getWireCaretOffset(el) : undefined;
+    // Never turn an unfinished typed `/query` into a pill while background runtime metadata loads.
+    if (focused && caret !== undefined && /^\s*\/[^\s]+$/.test(wire) && caret === wire.length) return;
+    const hasRenderedExternalPill = Boolean(el.querySelector('[data-external-skill], [data-slash-command]'));
+    if (!wire.includes('/') && !hasRenderedExternalPill) return;
+    applyWireToEditor(el, wire, caret, capabilities, externalTokens);
+  }, [externalTokens, capabilities, isComposing]);
 
   const focusForExternalPaste = useCallback(() => {
     const el = editorRef.current;
@@ -169,8 +206,8 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
       return;
     }
 
-    applyWireToEditor(el, valueRef.current, cursorRef.current, capabilities);
-  }, [capabilities]);
+    applyWireToEditor(el, valueRef.current, cursorRef.current, capabilities, currentExternalTokens());
+  }, [capabilities, currentExternalTokens]);
 
   const resetEditor = useCallback(
     (opts?: ResetEditorOptions) => {
@@ -186,13 +223,13 @@ export function useComposerEditor(options: UseComposerEditorOptions): UseCompose
 
       const el = editorRef.current;
       if (el) {
-        applyWireToEditor(el, nextText, caretOffset, capabilities);
+        applyWireToEditor(el, nextText, caretOffset, capabilities, currentExternalTokens());
         syncComposerPlaceholderClass(el, nextText);
         if (opts?.focus) el.focus({ preventScroll: true });
       }
       adjustHeight();
     },
-    [adjustHeight, capabilities],
+    [adjustHeight, capabilities, currentExternalTokens],
   );
 
   useEffect(() => {

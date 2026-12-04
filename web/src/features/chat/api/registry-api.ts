@@ -268,15 +268,24 @@ export function getCachedAgentRuntimeModelsSync(
   return undefined;
 }
 
+export function getCachedExternalRuntimeCommandsSync(
+  agentId: string | null | undefined,
+): ExternalRuntimeCommand[] | undefined {
+  const id = agentId?.trim();
+  if (!id) return undefined;
+  const cached =
+    getOrHydrateExternalModelsEntry(id)
+    ?? (id.toLowerCase() !== id ? getOrHydrateExternalModelsEntry(id.toLowerCase()) : undefined);
+  return cached?.payload.commands;
+}
+
 export function hasCachedExternalRuntimeCommand(
   agentId: string | null | undefined,
   commandName: string,
 ): boolean {
-  const id = agentId?.trim();
   const target = commandName.trim().replace(/^\/+/, '').toLowerCase();
-  if (!id || !target) return false;
-  const cached = getOrHydrateExternalModelsEntry(id);
-  const commands = cached?.payload.commands;
+  if (!target) return false;
+  const commands = getCachedExternalRuntimeCommandsSync(agentId);
   if (!commands?.length) return false;
   return commands.some((cmd) => cmd.name.trim().replace(/^\/+/, '').toLowerCase() === target);
 }

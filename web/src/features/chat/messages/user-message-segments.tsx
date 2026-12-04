@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import type { UserTurnDocument } from '@xopcai/gateway-contract';
 import { AppWindow, Database, FileText, Folder, MessagesSquare, NotebookPen } from 'lucide-react';
 
+import { useExternalWireTokens } from '@/features/chat/palette/external-wire-tokens';
 import { useSkillLabel } from '@/features/chat/palette/use-skill-label';
 
 import { MarkdownView } from '@/features/chat/markdown/markdown-view';
@@ -52,23 +53,26 @@ function ContextRefIcon({ contextRef }: { contextRef?: MessageContextRef }) {
 export const UserMessageSegments = memo(function UserMessageSegments({
   text,
   conversationId,
+  externalAgentId,
   document,
   contextRefs,
 }: {
   text: string;
   conversationId?: string | null;
+  externalAgentId?: string;
   document?: UserTurnDocument;
   contextRefs?: MessageContextRef[];
 }) {
   const language = useLocaleStore(state => state.language);
   const referenceLabel = messages(language).chat.referenceFallback;
+  const externalTokens = useExternalWireTokens(externalAgentId);
   const parts = useMemo<RenderableSegment[]>(() => {
-    if (!document) return parseMessageSegments(text);
+    if (!document) return parseMessageSegments(text, externalTokens);
     const refs = new Map(contextRefs?.flatMap(ref => ref.refId ? [[ref.refId, ref] as const] : []) ?? []);
-    return document.parts.flatMap((part): RenderableSegment[] => part.type === 'text'
-      ? parseMessageSegments(part.text)
+    return document.parts.flatMap((part, index): RenderableSegment[] => part.type === 'text'
+      ? parseMessageSegments(part.text, index === 0 ? externalTokens : undefined)
       : [{ kind: 'context_ref', refId: part.refId, ref: refs.get(part.refId) }]);
-  }, [contextRefs, document, text]);
+  }, [contextRefs, document, externalTokens, text]);
   const partsWithKeys = useMemo(() => {
     // Disambiguate identical segments (e.g. same skill referenced twice) with a running counter,
     // captured here in a closure so the JSX map can read keys without using the .map index.
@@ -80,7 +84,7 @@ export const UserMessageSegments = memo(function UserMessageSegments({
       return { part: p, key: `${sig}#${String(occurrence)}` };
     });
   }, [parts]);
-  const skillLabel = useSkillLabel(undefined, conversationId, parts.some((p) => p.kind === 'skill'));
+  const skillLabel = useSkillLabel(undefined, conversationId, parts.some((p) => p.kind === 'skill' && !p.external));
   const hasPill = parts.some((p) => p.kind !== 'text');
 
   if (!hasPill) {
@@ -95,8 +99,14 @@ export const UserMessageSegments = memo(function UserMessageSegments({
     <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-0 gap-y-1 [text-align:inherit]">
       {partsWithKeys.map(({ part: p, key }, index) =>
         p.kind === 'skill' ? (
-          <span key={key} className="chat-skill-pill max-w-full shrink-0" data-skill={p.name} title={`/${p.name}`}>
-            /{skillLabel(p.name)}
+          <span
+            key={key}
+            className="chat-skill-pill max-w-full shrink-0"
+            data-skill={p.external ? undefined : p.name}
+            data-external-skill={p.external ? p.name : undefined}
+            title={`/${p.name}`}
+          >
+            /{p.external ? p.name : skillLabel(p.name)}
           </span>
         ) : p.kind === 'command' ? (
           <span

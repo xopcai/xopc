@@ -1,34 +1,59 @@
+import {
+  findLeadingExternalWireTokenRange,
+  type ExternalWireToken,
+} from '@/features/chat/palette/external-wire-tokens';
 import { collectSlashCommandWireRanges } from '@/features/chat/palette/slash-command-wire';
 import { skillWireTokenRe } from '@/features/chat/palette/skill-wire-pattern';
 
 export type MessageSegment =
   | { kind: 'text'; text: string }
-  | { kind: 'skill'; name: string }
+  | { kind: 'skill'; name: string; external?: boolean }
   | { kind: 'command'; name: string };
 
-export type SkillWireSegment = { kind: 'text'; text: string } | { kind: 'skill'; name: string };
+export type SkillWireSegment = { kind: 'text'; text: string } | { kind: 'skill'; name: string; external?: boolean };
 
 /** Parse skill and command tokens. Source references use structured user-turn documents. */
-export function parseMessageSegments(text: string): MessageSegment[] {
-  type Hit = { start: number; end: number; seg: MessageSegment };
+export function parseMessageSegments(
+  text: string,
+  externalTokens?: ReadonlyArray<ExternalWireToken>,
+): MessageSegment[] {
+  type Hit = { start: number; end: number; priority: number; seg: MessageSegment };
   const hits: Hit[] = [];
   const add = (re: RegExp, map: (m: RegExpExecArray) => MessageSegment) => {
     const r = new RegExp(re.source, re.flags);
     let m: RegExpExecArray | null;
     while ((m = r.exec(text)) !== null) {
-      hits.push({ start: m.index, end: m.index + m[0].length, seg: map(m) });
+      hits.push({ start: m.index, end: m.index + m[0].length, priority: 3, seg: map(m) });
     }
   };
   add(skillWireTokenRe(), (m) => ({ kind: 'skill', name: m[1] ?? '' }));
+  const externalHit = findLeadingExternalWireTokenRange(text, externalTokens);
+  if (externalHit) {
+    hits.push({
+      start: externalHit.start,
+      end: externalHit.end,
+      priority: 2,
+      seg: externalHit.kind === 'skill'
+        ? { kind: 'skill', name: externalHit.name, external: true }
+        : { kind: 'command', name: externalHit.name },
+    });
+  }
   for (const r of collectSlashCommandWireRanges(text)) {
     hits.push({
       start: r.start,
       end: r.end,
+      priority: 1,
       seg: { kind: 'command', name: text.slice(r.start + 1, r.end) },
     });
   }
 
-  hits.sort((a, b) => (a.start !== b.start ? a.start - b.start : b.end - a.end));
+  hits.sort((a, b) => (
+    a.start !== b.start
+      ? a.start - b.start
+      : b.end !== a.end
+        ? b.end - a.end
+        : b.priority - a.priority
+  ));
   const out: MessageSegment[] = [];
   let last = 0;
   for (const h of hits) {

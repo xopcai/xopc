@@ -27,6 +27,7 @@ import {
   listSkillNamesInWire,
   normalizeOrphanComposerDom,
   serializeEditorToWire,
+  setComposerExternalTokens,
   updateComposerSkillLabels,
 } from '@/features/chat/composer/composer-editor-wire';
 import type { ComposerCapabilities } from '@/features/chat/composer/composer-capabilities';
@@ -36,6 +37,12 @@ import {
   getChatSkillsCached,
   type ChatSkillEntry,
 } from '@/features/chat/palette/command-palette-api';
+import {
+  EMPTY_EXTERNAL_WIRE_TOKENS,
+  externalWireTokensFromCommands,
+  findLeadingExternalWireTokenRange,
+  useExternalWireTokens,
+} from '@/features/chat/palette/external-wire-tokens';
 import { skillWireTokenRe } from '@/features/chat/palette/skill-wire-pattern';
 import { detectSlashRange } from '@/features/chat/palette/use-command-palette';
 import { useSkillLabel } from '@/features/chat/palette/use-skill-label';
@@ -220,10 +227,20 @@ export function SchedulePromptText({
   agentId?: string;
   className?: string;
 }) {
+  const externalTokens = useExternalWireTokens(agentId, { forceKind: 'skill', fetchIfMissing: false });
   const segments = useMemo(() => {
-    const out: Array<{ kind: 'text'; text: string } | { kind: 'skill'; name: string }> = [];
-    const re = skillWireTokenRe();
+    const out: Array<{ kind: 'text'; text: string } | { kind: 'skill'; name: string; external?: boolean }> = [];
+    const extHit = findLeadingExternalWireTokenRange(text, externalTokens, { allowSkill: true, allowCommand: false });
     let lastIndex = 0;
+    if (extHit) {
+      if (extHit.start > 0) {
+        out.push({ kind: 'text', text: text.slice(0, extHit.start) });
+      }
+      out.push({ kind: 'skill', name: extHit.name, external: true });
+      lastIndex = extHit.end;
+    }
+    const re = skillWireTokenRe();
+    re.lastIndex = lastIndex;
     let match: RegExpExecArray | null;
     while ((match = re.exec(text)) !== null) {
       if (match.index > lastIndex) {
@@ -236,10 +253,11 @@ export function SchedulePromptText({
       out.push({ kind: 'text', text: text.slice(lastIndex) });
     }
     return out;
-  }, [text]);
+  }, [text, externalTokens]);
 
   const hasSkill = segments.some((seg) => seg.kind === 'skill');
-  const resolveSkillLabel = useSkillLabel(agentId, conversationId, hasSkill);
+  const hasNativeSkill = segments.some((seg) => seg.kind === 'skill' && !seg.external);
+  const resolveSkillLabel = useSkillLabel(agentId, conversationId, hasNativeSkill);
 
   if (!hasSkill) {
     return <span className={className}>{text}</span>;
@@ -254,7 +272,7 @@ export function SchedulePromptText({
             className="chat-skill-pill mx-0.5 !px-1.5 !py-0 align-baseline !text-[11px] !leading-4"
             title={seg.name}
           >
-            {resolveSkillLabel(seg.name)}
+            {seg.external ? `/${seg.name}` : resolveSkillLabel(seg.name)}
           </span>
         ) : (
           <Fragment key={`text-${idx}`}>{seg.text}</Fragment>
@@ -346,6 +364,10 @@ export function ScheduleSkillPromptInput({
         : mapAvailableScheduleSkills(skillsPayload?.skills, language),
     [externalAgent, externalRuntimeData?.commands, externalRuntimeData?.runtimeLabel, skillsPayload?.skills, language],
   );
+  const externalTokens = useMemo(
+    () => (externalAgent ? externalWireTokensFromCommands(externalRuntimeData?.commands, 'skill') : EMPTY_EXTERNAL_WIRE_TOKENS),
+    [externalAgent, externalRuntimeData?.commands],
+  );
 
   const slashRange = useMemo(
     () => (isComposing || disabled ? null : detectSlashRange(value, cursor)),
@@ -381,11 +403,26 @@ export function ScheduleSkillPromptInput({
     if (lastEmittedWireRef.current === value) return;
     lastEmittedWireRef.current = value;
     updateComposerSkillLabels(el, resolveSkillLabel);
-    applyWireToEditor(el, value, undefined, SKILL_ONLY_CAPABILITIES);
+    applyWireToEditor(el, value, undefined, SKILL_ONLY_CAPABILITIES, externalTokens);
     syncComposerPlaceholderClass(el, value);
     cursorRef.current = value.length;
     setCursor(value.length);
-  }, [value, resolveSkillLabel]);
+  }, [value, resolveSkillLabel, externalTokens]);
+
+  // Upgrade external skill pills once external runtime commands load.
+  useLayoutEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    setComposerExternalTokens(el, externalTokens);
+    if (isComposing) return;
+    const wire = valueRef.current;
+    const focused = document.activeElement === el;
+    const caret = focused ? getWireCaretOffset(el) : undefined;
+    if (focused && caret !== undefined && /^\s*\/[^\s]+$/.test(wire) && caret === wire.length) return;
+    const hasRenderedExternalPill = Boolean(el.querySelector('[data-external-skill]'));
+    if (!wire.includes('/') && !hasRenderedExternalPill) return;
+    applyWireToEditor(el, wire, caret, SKILL_ONLY_CAPABILITIES, externalTokens);
+  }, [externalTokens, isComposing]);
 
   // Refresh localized pill labels once skill metadata loads or language switches.
   useLayoutEffect(() => {
@@ -453,12 +490,12 @@ export function ScheduleSkillPromptInput({
 
       if (el) {
         updateComposerSkillLabels(el, resolveSkillLabel);
-        applyWireToEditor(el, nextWire, nextCaret, SKILL_ONLY_CAPABILITIES);
+        applyWireToEditor(el, nextWire, nextCaret, SKILL_ONLY_CAPABILITIES, externalTokens);
         syncComposerPlaceholderClass(el, nextWire);
         el.focus({ preventScroll: true });
       }
     },
-    [onChange, resolveSkillLabel, pickerOpen, slashRange],
+    [onChange, resolveSkillLabel, pickerOpen, slashRange, externalTokens],
   );
 
   const navigateList = useCallback(

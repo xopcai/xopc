@@ -47,8 +47,10 @@ export interface SideChatContextSnapshot {
 }
 
 export interface SideChatConfig {
+  agentId: string;
   modelRef: string;
   thinkingLevel: ThinkingLevel;
+  serviceTier?: string;
 }
 
 export interface SideChatView {

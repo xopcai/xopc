@@ -1,13 +1,14 @@
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import { getExternalAgent } from '../../agent/external/index.js';
+import { bindExternalSession, getExternalAgent } from '../../agent/external/index.js';
 import type { AgentService } from '../../agent/service.js';
 import { isRuntimeOnlyTranscriptMessage, type XopcTranscriptSideChatOriginEntry } from '../../session/session-context-for-llm.js';
 import type { SessionIndex } from '../../session/manager.js';
 import type { SessionMetadata } from '../../session/types.js';
 import { isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { createLogger } from '../../utils/logger.js';
+import { isSideChatAgentAvailable } from './defaults.js';
 import { EphemeralSideChatManager, SideChatError } from './manager.js';
 
 const log = createLogger('Gateway:SideChatPromotion');
@@ -39,8 +40,12 @@ export class SideChatPromotionService {
     const snapshot = this.options.manager.beginPromotion(sideChatId, clientInstanceId);
     const parent = snapshot.parentMetadata;
     const parentAgentId = parent.routing?.agentId?.trim() || parent.agentId;
-    const parentIsExternal = Boolean(parentAgentId && getExternalAgent(parentAgentId));
-    const agentId = parentIsExternal ? resolveBuiltInAgentId() : parentAgentId;
+    const requestedAgentId = snapshot.config.agentId?.trim() || parentAgentId || 'main';
+    const agentId = isSideChatAgentAvailable(requestedAgentId)
+      ? requestedAgentId
+      : resolveBuiltInAgentId();
+    const targetIsExternal = Boolean(agentId && getExternalAgent(agentId));
+    const sameAgentAsParent = Boolean(parentAgentId && parentAgentId === agentId);
     const chatId = `chat_${sideChatId}`;
     const origin: XopcTranscriptSideChatOriginEntry = {
       type: 'side_chat_origin',
@@ -55,13 +60,13 @@ export class SideChatPromotionService {
       origin,
       ...snapshot.conversationRows.filter((row) => !isRuntimeOnlyTranscriptMessage(row)),
     ];
-    const inheritedConfig = parentIsExternal
-      ? {
+    const inheritedConfig = sameAgentAsParent
+      ? (snapshot.parentConfig ?? {})
+      : {
           ...(snapshot.parentConfig?.workingDirectoryOverride ? { workingDirectoryOverride: snapshot.parentConfig.workingDirectoryOverride } : {}),
           ...(snapshot.parentConfig?.responseLanguage ? { responseLanguage: snapshot.parentConfig.responseLanguage } : {}),
           ...(snapshot.parentConfig?.userContextMode ? { userContextMode: snapshot.parentConfig.userContextMode } : {}),
-        }
-      : (snapshot.parentConfig ?? {});
+        };
 
     try {
       await this.options.sessionIndex.createSessionFromRows({
@@ -95,6 +100,9 @@ export class SideChatPromotionService {
           ...inheritedConfig,
           ...(snapshot.config.modelRef ? { modelOverride: snapshot.config.modelRef } : {}),
           thinkingLevel: snapshot.config.thinkingLevel,
+          ...(targetIsExternal && snapshot.config.serviceTier
+            ? { serviceTierOverride: snapshot.config.serviceTier }
+            : {}),
         },
       });
     } catch (error) {
@@ -117,6 +125,33 @@ export class SideChatPromotionService {
 
     const session = await this.options.sessionIndex.getSessionMetadata(sideChatId);
     if (!session) throw new Error(`Promoted session not found: ${sideChatId}`);
+    if (
+      targetIsExternal
+      && isXopcDatabaseOpen()
+      && session.transcriptId
+      && snapshot.externalBinding
+      && snapshot.externalBinding.agentId === agentId
+      && snapshot.externalBinding.syncedRowCount === snapshot.conversationRows.length
+    ) {
+      try {
+        bindExternalSession(
+          {
+            conversationId: sideChatId,
+            transcriptId: session.transcriptId,
+            runtimeKind: snapshot.externalBinding.binding.runtimeKind,
+            agentId,
+            cwd: snapshot.externalBinding.binding.cwd,
+          },
+          {
+            nativeSessionId: snapshot.externalBinding.binding.nativeSessionId,
+            resumeCursor: snapshot.externalBinding.binding.resumeCursor,
+            metadata: snapshot.externalBinding.binding.metadata,
+          },
+        );
+      } catch (err) {
+        log.warn({ err, sideChatId, agentId, phase: 'side_chat_promote_external_binding' }, 'Saved side chat but external session binding could not be transferred');
+      }
+    }
     return { conversationId: sideChatId, created: true, session };
   }
 }

@@ -864,6 +864,7 @@ export function ChatPage({
                         personal={personal}
                         authToken={token ?? undefined}
                         conversationId={session.decodedKey ?? session.conversationId}
+                        externalAgentId={welcomeAgent.execution ? agents.displayAgentId : undefined}
                         projectId={scopedProject?.id}
                         streaming={stream.streaming}
                         sending={stream.sending}
