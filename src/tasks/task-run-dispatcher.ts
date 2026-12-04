@@ -8,7 +8,7 @@ import { isXopcDatabaseOpen, loadTranscriptRowsForSession } from '../storage/sql
 import { findUnconfirmedToolEffect, RECOVERY_READ_TOOLS } from '../agent/orchestration/turn-recovery.js';
 import { runInIndependentAgentExecution } from '../agent/independent-execution.js';
 import { TaskModelPreflightError } from '../agent/models/turn-candidates.js';
-import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
+import { isAssistantDelegatedTask } from '../assistant/repository.js';
 import { EPHEMERAL_PROMOTE_AFTER_MS, promoteEphemeralTaskToDurable } from './task-visibility.js';
 
 const log = createLogger('TaskRunDispatcher');
@@ -67,7 +67,7 @@ export class TaskRunDispatcher {
             message: 'Execution was interrupted by a process restart. Continue this same task from confirmed tool results. Do not repeat completed operations. If any external effect cannot be confirmed, ask for verification instead of replaying it.' })) continue;
         const task = this.#tasks.require(run.taskId);
         const zh = resolveTaskLocale(task) === 'zh';
-        const needsUser = Boolean(unconfirmedEffect) || !isPersonalDelegatedTask(task.id);
+        const needsUser = Boolean(unconfirmedEffect) || !isAssistantDelegatedTask(task.id);
         const interruption = zh ? '任务执行已中断' : 'Task execution was interrupted';
         this.#application.completeRun({
           runId: run.id, expectedRunVersion: run.version,

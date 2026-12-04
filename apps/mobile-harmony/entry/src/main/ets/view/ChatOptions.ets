@@ -5,8 +5,8 @@ import { XopcChatModel, XopcChatAgent } from '../model/chat';
 import { XopcHubRow, XopcListSkeleton, XopcSheetHeader } from './MobileComponents';
 import { appSettings } from '../service/settings';
 import { userErrorMessage } from '../common/userError';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
-import { XopcPersonalAgentRecord } from '../model/personalAgent';
+import { XopcAssistantAvatar } from './AssistantAvatar';
+import { XopcAssistantRecord } from '../model/assistant';
 import { agentDisplayDescription, agentDisplayName, agentExternalRuntimeBadge, isExternalAgent } from '../common/agentPresentation';
 import { XopcProject } from '../model/workspace';
 
@@ -32,8 +32,8 @@ function chatThinkingSummary(model: XopcChatOptionsViewModel): ResourceStr {
 export struct XopcChatOptions {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param model: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
-  @Param personal: boolean = false;
-  @Param personalRecord: XopcPersonalAgentRecord | null = null;
+  @Param assistant: boolean = false;
+  @Param assistantRecord: XopcAssistantRecord | null = null;
   @Param conversationTitle: string = '';
   @Param mode: string = 'actions';
   @Param skillLabels: Map<string, string> = new Map<string, string>();
@@ -61,7 +61,7 @@ export struct XopcChatOptions {
   @Local pendingExternalAgent: XopcChatAgent | null = null;
 
   private displayConversationTitle(): string {
-    if (this.personal) return '';
+    if (this.assistant) return '';
     const trimmed = this.conversationTitle.trim();
     if (!trimmed || trimmed === '新对话' || trimmed === 'New chat') return '';
     return trimmed;
@@ -115,7 +115,7 @@ export struct XopcChatOptions {
   }
 
   private appearance(agent: XopcChatAgent): string {
-    if (this.personalRecord?.agentId === agent.id) return this.personalRecord.appearance;
+    if (this.assistantRecord?.agentId === agent.id) return this.assistantRecord.appearance;
     if (agent.avatar?.startsWith('xopc:loopi:')) return agent.avatar.endsWith(':care') ? 'loopi-care' : 'loopi';
     return 'configured';
   }
@@ -123,8 +123,8 @@ export struct XopcChatOptions {
   @Builder agentRow(agent: XopcChatAgent) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 12 }) {
-        XopcPersonalAgentAvatar({ agentId: agent.id, appearance: this.appearance(agent), avatarReference: agent.avatar ?? '',
-          revision: this.personalRecord?.agentId === agent.id ? this.personalRecord.revision ?? 0 : 0,
+        XopcAssistantAvatar({ agentId: agent.id, appearance: this.appearance(agent), avatarReference: agent.avatar ?? '',
+          revision: this.assistantRecord?.agentId === agent.id ? this.assistantRecord.revision ?? 0 : 0,
           fallbackLabel: this.agentText(agentDisplayName(agent)), extent: 40, activePage: false, compact: true })
         Column({ space: 3 }) {
           Row({ space: 6 }) {
@@ -347,7 +347,7 @@ export struct XopcChatOptions {
             ListItem() { XopcHubRow({ heading: $r('app.string.chat_schedule_entry_title'), summary: this.scheduleSummary,
               compact: true, symbol: $r('sys.symbol.clock'), onOpen: (): void => { this.onSchedule(); } }) }
           }
-          if (!this.personal) {
+          if (!this.assistant) {
             ListItem() { XopcHubRow({ heading: $r('app.string.chat_agent'), summary: this.model.agentName(), compact: true, onOpen: (): void => { this.onMode('agent'); } }) }
           }
           ListItem() { XopcHubRow({ heading: $r('app.string.chat_model'), summary: this.model.modelName(appSettings.effectiveLanguage()), compact: true, onOpen: (): void => { this.onMode('model'); } }) }

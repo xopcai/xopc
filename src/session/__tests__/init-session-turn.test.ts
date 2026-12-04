@@ -1,11 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import { initSessionTurn } from '../init-session-turn.js';
 import type { Config } from '../../config/schema.js';
 import { SessionStatus, type SessionMetadata } from '../types.js';
 
-vi.mock('../../personal-agent/repository.js', () => ({ isPersonalConversation: vi.fn(() => false) }));
+vi.mock('../../assistant/repository.js', () => ({ isAssistantConversation: vi.fn(() => false) }));
 
 vi.mock('../../storage/sqlite/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../storage/sqlite/index.js')>();
@@ -64,13 +64,13 @@ function mockExistingEntry(sessionStartedAt: number) {
 
 describe('initSessionTurn', () => {
   beforeEach(() => {
-    vi.mocked(isPersonalConversation).mockReturnValue(false);
+    vi.mocked(isAssistantConversation).mockReturnValue(false);
     vi.mocked(getSessionMetadata).mockReturnValue(null);
   });
 
   it('preserves the Personal AI transcript and reset text even when stale', async () => {
     mockExistingEntry(Date.now() - 7 * 24 * 3600_000);
-    vi.mocked(isPersonalConversation).mockReturnValue(true);
+    vi.mocked(isAssistantConversation).mockReturnValue(true);
     const resetSession = vi.fn();
     for (const body of ['/new', '/new keep this request', 'Continue']) {
       const result = await initSessionTurn({ cfg: baseCfg, conversationId, body, resetSession });

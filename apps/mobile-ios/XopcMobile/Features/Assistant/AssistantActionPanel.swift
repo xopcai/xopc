@@ -1,12 +1,12 @@
 import SwiftUI
 
-struct PersonalConnectionSnapshot: Decodable {
+struct AssistantConnectionSnapshot: Decodable {
     let transcriptId: String
     let revision: Int
-    let wait: PersonalConnectionWait?
+    let wait: AssistantConnectionWait?
 }
 
-struct PersonalConnectionWait: Decodable {
+struct AssistantConnectionWait: Decodable {
     struct Account: Decodable, Identifiable {
         let id: String
         let label: String
@@ -30,10 +30,10 @@ struct PersonalConnectionWait: Decodable {
     let summary: String
     let phase: String
     let needs: [Need]
-    let timeRange: PersonalConnectionTimeRange?
+    let timeRange: AssistantConnectionTimeRange?
 }
 
-struct PersonalConnectionTimeRange: Decodable {
+struct AssistantConnectionTimeRange: Decodable {
     let from: String
     let end: String
     let timezone: String
@@ -45,7 +45,7 @@ struct PersonalConnectionTimeRange: Decodable {
     }
 }
 
-private struct PersonalConnectionAction: Encodable {
+private struct AssistantConnectionAction: Encodable {
     let waitId: String
     let expectedTranscriptId: String
     let expectedVersion: Int
@@ -55,14 +55,14 @@ private struct PersonalConnectionAction: Encodable {
     var accountId: String?
 }
 
-private struct PersonalConnectionActionResult: Decodable {
-    let snapshot: PersonalConnectionSnapshot
+private struct AssistantConnectionActionResult: Decodable {
+    let snapshot: AssistantConnectionSnapshot
     let authorizationUrl: String?
 }
 
 extension GatewayClient {
-    func fetchPersonalConnection(conversationID: String) async throws -> PersonalConnectionSnapshot {
-        let envelope: GatewayEnvelope<PersonalConnectionSnapshot> = try await request(
+    func fetchAssistantConnection(conversationID: String) async throws -> AssistantConnectionSnapshot {
+        let envelope: GatewayEnvelope<AssistantConnectionSnapshot> = try await request(
             path: "/api/sessions/\(conversationID)/connection-wait"
         )
         guard envelope.isSuccessful, let payload = envelope.payload else {
@@ -71,15 +71,15 @@ extension GatewayClient {
         return payload
     }
 
-    fileprivate func actOnPersonalConnection(
-        conversationID: String, wait: PersonalConnectionWait, action: String,
+    fileprivate func actOnAssistantConnection(
+        conversationID: String, wait: AssistantConnectionWait, action: String,
         needKey: String?, accountID: String?
-    ) async throws -> PersonalConnectionActionResult {
-        let command = PersonalConnectionAction(
+    ) async throws -> AssistantConnectionActionResult {
+        let command = AssistantConnectionAction(
             waitId: wait.id, expectedTranscriptId: wait.transcriptId, expectedVersion: wait.version,
             idempotencyKey: UUID().uuidString, action: action, needKey: needKey, accountId: accountID
         )
-        let envelope: GatewayEnvelope<PersonalConnectionActionResult> = try await request(
+        let envelope: GatewayEnvelope<AssistantConnectionActionResult> = try await request(
             path: "/api/sessions/\(conversationID)/connection-wait/actions",
             method: "POST", body: encoder.encode(command)
         )
@@ -90,13 +90,13 @@ extension GatewayClient {
     }
 }
 
-struct PersonalConnectionCard: View {
+struct AssistantConnectionCard: View {
     let configuration: GatewayConfiguration
     let conversationID: String
 
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @State private var snapshot: PersonalConnectionSnapshot?
+    @State private var snapshot: AssistantConnectionSnapshot?
     @State private var isSubmitting = false
     @State private var errorMessage: String?
 
@@ -152,7 +152,7 @@ struct PersonalConnectionCard: View {
         }
     }
 
-    private func needActions(_ need: PersonalConnectionWait.Need, wait: PersonalConnectionWait) -> some View {
+    private func needActions(_ need: AssistantConnectionWait.Need, wait: AssistantConnectionWait) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: need.label).font(.subheadline.bold())
             if need.phase == "choose_account" {
@@ -179,14 +179,14 @@ struct PersonalConnectionCard: View {
         }
     }
 
-    private func act(_ action: String, wait: PersonalConnectionWait, needKey: String? = nil, accountID: String? = nil) {
+    private func act(_ action: String, wait: AssistantConnectionWait, needKey: String? = nil, accountID: String? = nil) {
         guard !isSubmitting else { return }
         isSubmitting = true
         errorMessage = nil
         Task { @MainActor in
             defer { isSubmitting = false }
             do {
-                let result = try await GatewayClient(configuration: configuration).actOnPersonalConnection(
+                let result = try await GatewayClient(configuration: configuration).actOnAssistantConnection(
                     conversationID: conversationID, wait: wait, action: action, needKey: needKey, accountID: accountID
                 )
                 snapshot = result.snapshot
@@ -209,7 +209,7 @@ struct PersonalConnectionCard: View {
     private func refresh() async {
         guard !isSubmitting else { return }
         do {
-            snapshot = try await GatewayClient(configuration: configuration).fetchPersonalConnection(conversationID: conversationID)
+            snapshot = try await GatewayClient(configuration: configuration).fetchAssistantConnection(conversationID: conversationID)
         } catch is CancellationError {
             return
         } catch {

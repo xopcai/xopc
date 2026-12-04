@@ -156,7 +156,7 @@ export const COMPUTER_DESCRIPTOR = {
   name: COMPUTER_CONTROL_TOOL, title: 'Computer control transport',
   description: 'Private session-authorized desktop transport. Use computer_use instead.',
   inputSchema: COMPUTER_INPUT_SCHEMA, outputSchema: COMPUTER_OUTPUT_SCHEMA,
-  policyId: 'computer.session-scoped', sensitivity: 'personal', effect: 'write',
+  policyId: 'computer.session-scoped', sensitivity: 'private', effect: 'write',
   confirmation: 'never', requiresForeground: false, requiredPermissions: ['computer-control'],
   timeoutMs: 30_000, maxConcurrency: 1, supportsCancellation: true, idempotent: false,
   resultKinds: ['json', 'file'],

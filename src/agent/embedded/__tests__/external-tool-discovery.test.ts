@@ -112,7 +112,7 @@ it('rechecks the provider identity between describe and execute', async () => {
 
 it('cannot promote interactive or sensitive device reads into Codemode using local readOnly overrides', async () => {
   const f = fixture();
-  f.descriptor.sensitivity = 'personal';
+  f.descriptor.sensitivity = 'private';
   f.descriptor.requiresForeground = true;
   f.descriptor.requiredPermissions = ['contacts-read'];
   f.state.policy = { mode: 'allow', readOnly: true };

@@ -14,7 +14,7 @@ describe('buildAssistantTurnViewModel', () => {
     const message: Message = { role: 'assistant', textSurface: 'conversation', content: [
       { type: 'thinking', text: 'private thought', streaming: true },
       { type: 'text', text: '我先核对数值。', presentation: 'pending' },
-      { type: 'tool_use', id: 'check', name: 'personal_task', status: 'running' },
+      { type: 'tool_use', id: 'check', name: 'delegate_task', status: 'running' },
     ] };
     const live = buildAssistantTurnViewModel({ message, isStreaming: true, reasoningLevel });
     expect(live.answerContent).toEqual([]);

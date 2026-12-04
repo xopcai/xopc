@@ -12,7 +12,7 @@ assert(process.env.XOPC_CONFIG_PATH, 'Set XOPC_CONFIG_PATH to the test Gateway c
 const config = JSON.parse(await readFile(process.env.XOPC_CONFIG_PATH, 'utf8'));
 const gateway = `http://127.0.0.1:${config.gateway.port}`;
 const headers = { Authorization: `Bearer ${config.gateway.auth.token}` };
-const personalResponse = await fetch(gateway + '/api/personal-agent', { headers });
+const personalResponse = await fetch(gateway + '/api/assistant', { headers });
 assert(personalResponse.ok, 'Personal AI lookup failed');
 const { payload: personal } = await personalResponse.json();
 assert(personal?.state === 'ready' && personal.voiceCallPreferences.openingGreetingEnabled,

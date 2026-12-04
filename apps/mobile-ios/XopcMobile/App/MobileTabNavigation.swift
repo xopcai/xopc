@@ -36,9 +36,9 @@ enum HomeDestination: Hashable, Sendable {
     case conversations, conversationSearch
     case progress, projects, automations, notes, library, shareCenter, settings, files
     case capabilities(initialCategory: String? = nil)
-    case aboutYou, personalGoals
+    case aboutYou, userGoals
     case settingsSection(MobileSettingsSection)
-    case personalOverview(allowsConversationSharing: Bool)
+    case assistantOverview(allowsConversationSharing: Bool)
     case taskDetail(String), taskChat(String)
     case projectDetail(String), automationDetail(String), noteDetail(String)
     case spacesHub, spaceDetail(String)
@@ -74,7 +74,7 @@ extension AppState {
         if let activeSessionConversation {
             return activeSessionConversation
         }
-        return personalConversation
+        return assistantConversation
     }
 
     func path(for tab: MobileTab) -> [HomeDestination] {
@@ -139,9 +139,9 @@ extension AppState {
         }
     }
 
-    func openPersonalAgent(_ record: PersonalAgentRecord? = nil) {
+    func openAssistant(_ record: AssistantRecord? = nil) {
         if let record {
-            syncPersonalAgent(record)
+            syncAssistant(record)
         }
         selectedTab = .ada
         popToRoot(in: .ada)
@@ -158,8 +158,8 @@ extension AppState {
     }
 
     func openOrdinaryConversation(_ conversation: ConversationSelection) {
-        if let personalID = personalConversation?.id, conversation.id == personalID {
-            openPersonalAgent()
+        if let assistantID = assistantConversation?.id, conversation.id == assistantID {
+            openAssistant()
             return
         }
         selectedTab = .conversations
@@ -199,8 +199,8 @@ extension AppState {
         for (slotID, existing) in sessionConversations where existing.id == draftID {
             sessionConversations[slotID] = updated
         }
-        if personalConversation?.id == draftID {
-            personalConversation = updated
+        if assistantConversation?.id == draftID {
+            assistantConversation = updated
         }
         if !updated.isDraft {
             sessionPromotionRevision += 1
@@ -222,15 +222,15 @@ extension AppState {
             copy.title = title
             sessionConversations[slotID] = copy
         }
-        if var personal = personalConversation, personal.id == id {
-            personal.title = title
-            personalConversation = personal
+        if var assistant = assistantConversation, assistant.id == id {
+            assistant.title = title
+            assistantConversation = assistant
         }
     }
 
     func openFromSearch(_ conversation: ConversationSelection) {
-        if let personalID = personalConversation?.id, conversation.id == personalID {
-            openPersonalAgent()
+        if let assistantID = assistantConversation?.id, conversation.id == assistantID {
+            openAssistant()
             return
         }
         let targetTab = selectedTab
@@ -291,7 +291,7 @@ extension AppState {
         push(.taskDetail(taskID), in: targetTab)
     }
 
-    func openPushTarget(_ target: MobilePushTarget, personalConversationID: String?, defaultAgentID: String = "main") {
+    func openPushTarget(_ target: MobilePushTarget, assistantConversationID: String?, defaultAgentID: String = "main") {
         switch target.kind {
         case "task", "task_chat":
             if let id = target.taskId, MobilePushClick.validID(id) {
@@ -306,7 +306,7 @@ extension AppState {
             }
         case "chat", "work_discovery":
             if let id = target.conversationId, MobilePushClick.validID(id) {
-                if id == personalConversationID || id == personalConversation?.id {
+                if id == assistantConversationID || id == assistantConversation?.id {
                     selectedTab = .ada
                     setPath([], for: .ada)
                 } else {
@@ -324,7 +324,7 @@ extension AppState {
     func clearAllStacksForGatewaySwitch() {
         tabPaths.removeAll()
         sessionConversations.removeAll()
-        personalConversation = nil
+        assistantConversation = nil
         selectedTab = .ada
         externalIntake = nil
         externalIntakeError = nil

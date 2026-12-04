@@ -1,4 +1,4 @@
-import { PERSONAL_PROACTIVE_MESSAGE_TYPE, PersonalProvenanceSchema, parsePersonalProactiveMessage, type PersonalProvenance } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, ProactiveProvenanceSchema, parseProactiveMessage, type ProactiveProvenance } from '@xopcai/gateway-contract';
 import { clarificationChoiceReceiptSchema, isUserTurnDocument, parseTurnOutcome, parseTaskResultDelivery, stripUserMessageForDisplay, TASK_RESULT_DELIVERY_TYPE,
   type ClarificationChoiceReceipt, type TaskResultDelivery, type TurnOutcome, type UserTurnDocument } from '@xopcai/gateway-contract';
 
@@ -51,7 +51,7 @@ export interface ClientHistoryMessage {
     userTurnDocument?: UserTurnDocument;
     turnOutcome?: TurnOutcome;
     taskResultDelivery?: TaskResultDelivery;
-    personalProvenance?: PersonalProvenance;
+    personalProvenance?: ProactiveProvenance;
     clarificationChoice?: ClarificationChoiceReceipt;
     sessionHandoff?: {
       direction: 'incoming' | 'outgoing';
@@ -446,8 +446,8 @@ export function messagesToClientHistory(
       out.push({
         role: 'assistant',
         ...(stopReason === 'aborted' || stopReason === 'error' ? { stopReason } : {}),
-        ...(PersonalProvenanceSchema.safeParse((m.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
-          ? { startsNewBubble: true, metadata: { personalProvenance: PersonalProvenanceSchema.parse((m.metadata as Record<string, unknown>)?.personalProvenance) } } : {}),
+        ...(ProactiveProvenanceSchema.safeParse((m.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
+          ? { startsNewBubble: true, metadata: { personalProvenance: ProactiveProvenanceSchema.parse((m.metadata as Record<string, unknown>)?.personalProvenance) } } : {}),
         ...(parseTaskResultDelivery((m.metadata as Record<string, unknown> | undefined)?.taskResultDelivery)
           ? { startsNewBubble: true, metadata: m.metadata as ClientHistoryMessage['metadata'] } : {}),
         ...(typeof (m as unknown as { turnId?: unknown }).turnId === 'string'
@@ -682,8 +682,8 @@ function customRowToClientHistory(row: TranscriptStoredRow): ClientHistoryMessag
       content, rawContent: [{ type: 'text', text: content }],
       timestamp: parseTimestampValue(typeof r.timestamp === 'number' ? r.timestamp : undefined) };
   }
-  if (customType === PERSONAL_PROACTIVE_MESSAGE_TYPE) {
-    const message = parsePersonalProactiveMessage(r.details);
+  if (customType === PROACTIVE_MESSAGE_TYPE) {
+    const message = parseProactiveMessage(r.details);
     if (!message) return null;
     return { role: 'assistant', kind: 'message', startsNewBubble: true,
       turnId: `personal-outreach:${message.outreachId}`, content: message.text,
@@ -999,8 +999,8 @@ export function transcriptRowsToClientHistory(
       ...(transcriptEntryId ? { transcriptEntryId } : {}),
       ...(messageRow.stopReason === 'aborted' || messageRow.stopReason === 'error' ? { stopReason: messageRow.stopReason } : {}),
       ...(messageRow.turnId ? { turnId: messageRow.turnId } : {}),
-      ...(PersonalProvenanceSchema.safeParse((messageRow.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
-        ? { startsNewBubble: true, metadata: { personalProvenance: PersonalProvenanceSchema.parse((messageRow.metadata as Record<string, unknown>).personalProvenance) } } : {}),
+      ...(ProactiveProvenanceSchema.safeParse((messageRow.metadata as Record<string, unknown> | undefined)?.personalProvenance).success
+        ? { startsNewBubble: true, metadata: { personalProvenance: ProactiveProvenanceSchema.parse((messageRow.metadata as Record<string, unknown>).personalProvenance) } } : {}),
       ...(messageRow.turnId && opts?.startsNewBubbleTurnIds?.has(messageRow.turnId)
         ? { startsNewBubble: true } : {}),
       role: 'assistant',

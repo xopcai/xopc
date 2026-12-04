@@ -37,7 +37,7 @@ describe('Harmony chat tool concise mode', () => {
     const chatView = source('entry/src/main/ets/view/ChatView.ets');
 
     expect(stepsView).toContain("chat-waiting-dots-");
-    expect(stepsView).toContain('chatPersonalAmbientStatus');
+    expect(stepsView).toContain('chatAssistantAmbientStatus');
     expect(stepsView).not.toContain('chatAgentLiveStatusKey');
     expect(stepsView).not.toContain('this.onShowDetail(this.row)');
     expect(chatView).not.toContain('chat-execution-summary-');

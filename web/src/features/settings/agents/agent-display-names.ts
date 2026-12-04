@@ -76,7 +76,7 @@ function presentationFor(agentId: string): BuiltInAgentPresentation | undefined 
   return BUILT_IN_AGENT_PRESENTATIONS[normalized(agentId)];
 }
 
-export function isPersonalAgentId(agentId: string): boolean {
+export function isAssistantRecordId(agentId: string): boolean {
   return /^personal-[a-f0-9]{12}$/.test(normalized(agentId));
 }
 
@@ -122,10 +122,10 @@ export function agentListDisplayDescription(
   agentsMessages: AgentsSettingsMessages,
 ): string {
   const d = ag.description?.trim();
-  if (isPersonalAgentId(ag.id) && (!d || isDefaultValue(d, [
+  if (isAssistantRecordId(ag.id) && (!d || isDefaultValue(d, [
     'A personal AI that adapts its responses to the user and coordinates work.',
   ]))) {
-    return agentsMessages.listPersonalAgentDescription;
+    return agentsMessages.listAssistantRecordDescription;
   }
   const presentation = presentationFor(ag.id);
   if (presentation && (!d || isDefaultValue(d, presentation.defaultDescriptions))) {

@@ -40,11 +40,11 @@ describe('onboarding experience state', () => {
       cloudOnboardingPending: true,
     })).toEqual({ open: false, stage: 'work' });
   });
-  it('opens user understanding when the model was already configured', () => {
+  it('skips full-screen user understanding on Day 0 when the model is already configured', () => {
     expect(deriveOnboardingExperienceState({
       ...base,
       workDiscovery: { enabled: true, state: { status: 'not_started' } },
-    })).toEqual({ open: true, stage: 'work' });
+    })).toEqual({ open: false, stage: 'work' });
   });
 
   it('guides Cloud authorization before required model setup', () => {

@@ -1,28 +1,28 @@
 // swiftlint:disable file_length
 import SwiftUI
 
-struct PersonalAgentSettingsRow: View {
+struct AssistantSettingsRow: View {
     let configuration: GatewayConfiguration
-    var personalAgent: PersonalAgentRecord?
+    var assistant: AssistantRecord?
     let busy: Bool
     let error: String?
-    let onOpenPersonalAgent: () -> Void
-    let onSaved: (PersonalAgentRecord) -> Void
+    let onOpenAssistant: () -> Void
+    let onSaved: (AssistantRecord) -> Void
     @State private var editing = false
 
     var body: some View {
         Button {
-            if personalAgent?.isReady == true {
+            if assistant?.isReady == true {
                 editing = true
             } else {
-                onOpenPersonalAgent()
+                onOpenAssistant()
             }
         } label: {
             HStack(spacing: 12) {
-                PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 40, active: false)
+                AssistantAvatar(configuration: configuration, agent: assistant, size: 40, active: false)
                 VStack(alignment: .leading, spacing: 3) {
-                    if let personalAgent, personalAgent.isReady {
-                        Text(personalAgent.displayName).foregroundStyle(.primary)
+                    if let assistant, assistant.isReady {
+                        Text(assistant.displayName).foregroundStyle(.primary)
                     } else {
                         Text("创建我的助手").foregroundStyle(.primary)
                     }
@@ -37,21 +37,21 @@ struct PersonalAgentSettingsRow: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
-        .accessibilityIdentifier(personalAgent?.isReady == true ? "profile-personal-agent-configure" : "profile-personal-agent-open")
+        .accessibilityIdentifier(assistant?.isReady == true ? "profile-assistant-configure" : "profile-assistant-open")
         .sheet(isPresented: $editing) {
-            if let personalAgent {
-                let conversation = ConversationSummary(key: personalAgent.conversationId, agentId: personalAgent.agentId,
-                                                       name: personalAgent.displayName, status: "active", updatedAt: "",
+            if let assistant {
+                let conversation = ConversationSummary(key: assistant.conversationId, agentId: assistant.agentId,
+                                                       name: assistant.displayName, status: "active", updatedAt: "",
                                                        messageCount: 1, projectId: nil, transcriptId: nil)
-                PersonalAgentProfileView(configuration: configuration, record: personalAgent,
-                                         conversation: ConversationSelection(summary: conversation), onSaved: onSaved)
+                AssistantProfileView(configuration: configuration, record: assistant,
+                                     conversation: ConversationSelection(summary: conversation), onSaved: onSaved)
                     .mobileSheetPreset(.large)
             }
         }
     }
 }
 
-struct PersonalGoalsView: View {
+struct UserGoalsView: View {
     let configuration: GatewayConfiguration
     @State private var summary: MobileUserSummary?
     @State private var error = false
@@ -63,8 +63,8 @@ struct PersonalGoalsView: View {
     @Environment(\.mobileTheme) private var theme
 
     private let goalTabs = [
-        SegmentOption(id: false, title: "进行中", accessibilityID: "personal-goals-ongoing"),
-        SegmentOption(id: true, title: "已达成", accessibilityID: "personal-goals-achieved")
+        SegmentOption(id: false, title: "进行中", accessibilityID: "user-goals-ongoing"),
+        SegmentOption(id: true, title: "已达成", accessibilityID: "user-goals-achieved")
     ]
 
     var body: some View {
@@ -77,7 +77,7 @@ struct PersonalGoalsView: View {
             MobilePagePager(pages: goalTabs.map(\.id), selection: $completed, progress: pagerProgress) { page in
                 goalList(completed: page)
             }
-            .accessibilityIdentifier("personal-goals-pager")
+            .accessibilityIdentifier("user-goals-pager")
         }
         .background(theme.canvas.ignoresSafeArea())
         .mobilePageTitle(Text("目标"))
@@ -123,7 +123,7 @@ struct PersonalGoalsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .accessibilityIdentifier("personal-goals-list")
+        .accessibilityIdentifier("user-goals-list")
         .refreshable { await load() }
     }
 
@@ -232,7 +232,7 @@ struct UserUnderstandingView: View {
             } else if page == 2 {
                 workMemory
             } else {
-                personalMemory
+                userMemory
             }
             if page != 2, error != nil {
                 Section {
@@ -295,7 +295,7 @@ struct UserUnderstandingView: View {
         }
         Section {
             NavigationLink {
-                PersonalGoalsView(configuration: configuration)
+                UserGoalsView(configuration: configuration)
             } label: {
                 Label("目标", systemImage: "flag")
             }
@@ -315,7 +315,7 @@ struct UserUnderstandingView: View {
     }
 
     @ViewBuilder
-    private var personalMemory: some View {
+    private var userMemory: some View {
         SegmentedTabs(options: [
             SegmentOption(id: "all", title: "全部", accessibilityID: "about-you-filter-all"),
             SegmentOption(id: "explicit", title: "你说过的", accessibilityID: "about-you-filter-explicit"),

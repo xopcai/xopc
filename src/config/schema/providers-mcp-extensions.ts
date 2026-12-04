@@ -191,7 +191,7 @@ export const ExperimentalConfigSchema = z
     /** First-run activation that analyzes one explicitly selected local folder. */
     workDiscoveryOnboarding: z.boolean().default(true),
     /** Legacy default until the user saves the Personal Agent message reaction preference. */
-    personalAgentMessageReactions: z.boolean().optional(),
+    assistantMessageReactions: z.boolean().optional(),
   })
   .strict()
   .prefault({});

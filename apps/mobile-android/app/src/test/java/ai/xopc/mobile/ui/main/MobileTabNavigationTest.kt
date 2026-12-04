@@ -1,7 +1,7 @@
 package ai.xopc.mobile.ui.main
 
 import ai.xopc.mobile.gateway.ConversationMessage
-import ai.xopc.mobile.gateway.PersonalAgentRecord
+import ai.xopc.mobile.gateway.AssistantRecord
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +39,7 @@ class MobileTabNavigationTest {
     assertFalse(nav.sidebarOpen)
     assertTrue(nav.showBottomTabBar(imeVisible = false, fullScreenOverlayActive = false))
     assertTrue(nav.allowSidebarEdgeSwipe(fullScreenOverlayActive = false))
-    assertTrue(nav.shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertTrue(nav.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
   }
 
   @Test
@@ -175,7 +175,7 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun openFromSearchPreservesSearchPredecessorSupportsInPlaceSwitchAndJumpsToAdaForPersonal() {
+  fun openFromSearchPreservesSearchPredecessorSupportsInPlaceSwitchAndJumpsToAdaForAssistant() {
     var nav = MobileNavSnapshot()
       .selectTab(MobileTab.Notes)
       .setSidebarOpen(true)
@@ -185,7 +185,7 @@ class MobileTabNavigationTest {
     assertEquals(listOf(MobileRoute.ConversationSearch()), nav.activeStack)
 
     // Selecting ordinary chat from search pushes on top of ConversationSearch
-    nav = nav.openFromSearch(conversationId = "chat-hit", isPersonalAgent = false, title = "Hit")
+    nav = nav.openFromSearch(conversationId = "chat-hit", isAssistant = false, title = "Hit")
     assertEquals(MobileTab.Notes, nav.selectedTab)
     assertEquals(2, nav.activeStack.size)
     assertTrue(nav.activeStack[0] is MobileRoute.ConversationSearch)
@@ -203,7 +203,7 @@ class MobileTabNavigationTest {
     assertEquals(listOf(MobileRoute.ConversationSearch()), backToSearch.activeStack)
 
     // Selecting Ada from search jumps to Ada root with empty adaStack
-    val jumped = backToSearch.openFromSearch(conversationId = "ada-id", isPersonalAgent = true)
+    val jumped = backToSearch.openFromSearch(conversationId = "ada-id", isAssistant = true)
     assertEquals(MobileTab.Ada, jumped.selectedTab)
     assertTrue(jumped.activeStack.isEmpty())
   }
@@ -220,7 +220,7 @@ class MobileTabNavigationTest {
       MobileRoute.Automations,
       MobileRoute.ShareCenter,
       MobileRoute.AboutYou(),
-      MobileRoute.PersonalGoals,
+      MobileRoute.UserGoals,
       MobileRoute.Settings(),
     )
 
@@ -371,15 +371,15 @@ class MobileTabNavigationTest {
   }
 
   @Test
-  fun personalUnreadClearsStrictlyAtAdaRootInForeground() {
+  fun assistantUnreadClearsStrictlyAtAdaRootInForeground() {
     val adaRoot = MobileNavSnapshot()
-    assertTrue(adaRoot.shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = false))
-    assertFalse(adaRoot.shouldMarkPersonalRead(appInForeground = false, fullScreenOverlayActive = false))
-    assertFalse(adaRoot.shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = true))
-    assertFalse(adaRoot.setSidebarOpen(true).shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = false))
-    assertFalse(adaRoot.openOrdinaryChat("other-chat").shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = false))
-    assertFalse(adaRoot.selectTab(MobileTab.Conversations).shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = false))
-    assertFalse(adaRoot.selectTab(MobileTab.Workbench).shouldMarkPersonalRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertTrue(adaRoot.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertFalse(adaRoot.shouldMarkAssistantRead(appInForeground = false, fullScreenOverlayActive = false))
+    assertFalse(adaRoot.shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = true))
+    assertFalse(adaRoot.setSidebarOpen(true).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertFalse(adaRoot.openOrdinaryChat("other-chat").shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertFalse(adaRoot.selectTab(MobileTab.Conversations).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
+    assertFalse(adaRoot.selectTab(MobileTab.Workbench).shouldMarkAssistantRead(appInForeground = true, fullScreenOverlayActive = false))
   }
 
   @Test
@@ -413,8 +413,8 @@ class MobileTabNavigationTest {
 
   @Test
   fun adaRootStateIsolationPreservesAdaSnapshotWhileViewingOrdinaryChat() {
-    val adaAgent = PersonalAgentRecord(
-      agentId = "personal-1",
+    val adaAgent = AssistantRecord(
+      agentId = "assistant-1",
       conversationId = "ada-conv-id",
       state = "ready",
       displayName = "Ada",
@@ -432,8 +432,8 @@ class MobileTabNavigationTest {
       selectedConversationId = "ordinary-conv-id",
       messages = listOf(ConversationMessage("m2", "assistant", "Ordinary message")),
       draftText = "Ordinary draft",
-      personal = PersonalUiState(agent = adaAgent),
-      personalChatSnapshot = adaSnapshot,
+      me = MeUiState(agent = adaAgent),
+      assistantChatSnapshot = adaSnapshot,
     )
 
     val isolatedAda = viewingOrdinary.forAdaRoot()
@@ -474,7 +474,7 @@ class MobileTabNavigationTest {
 
     val sidebar = File(uiMainDir, "ChatSidebar.kt").readText()
     for (removedTag in listOf(
-      "chat-sidebar-personal",
+      "chat-sidebar-assistant",
       "chat-sidebar-workbench",
       "chat-sidebar-notes",
       "chat-sidebar-library",

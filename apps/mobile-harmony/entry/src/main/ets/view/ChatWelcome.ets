@@ -4,7 +4,7 @@ import { XopcWelcomeData } from '../common/chatWelcome';
 import { XopcChatWelcomeViewModel } from '../viewmodel/chatWelcomeViewModel';
 import { fromUtf8 } from '../service/secureStore';
 import { XopcLoopi } from './Loopi';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 
 @ComponentV2
 export struct XopcChatWelcome {
@@ -13,13 +13,13 @@ export struct XopcChatWelcome {
   @Param scope: XopcContextSummary | undefined = undefined;
   @Param language: string = 'en';
   @Param contextPending: boolean = false;
-  @Param personal: boolean = false;
+  @Param assistant: boolean = false;
   @Param projectName: string = '';
   @Param standaloneDraft: boolean = false;
-  @Param showPersonalAvatar: boolean = true;
-  @Param personalName: string = 'Ada';
-  @Param personalAgentId: string = '';
-  @Param personalAppearance: string = 'loopi';
+  @Param showAssistantAvatar: boolean = true;
+  @Param assistantName: string = 'Ada';
+  @Param assistantAgentId: string = '';
+  @Param assistantAppearance: string = 'loopi';
   @Param showQuickSetup: boolean = false;
   @Param agentId: string = '';
   @Param agentName: ResourceStr = '';
@@ -90,12 +90,12 @@ export struct XopcChatWelcome {
   build() {
     Scroll() {
       Column({ space: 18 }) {
-        if (this.personal && this.showPersonalAvatar) {
-          XopcPersonalAgentAvatar({ extent: this.logoSize(), activePage: this.activePage,
-            agentId: this.personalAgentId, appearance: this.personalAppearance }).id('chat-welcome-personal-avatar')
+        if (this.assistant && this.showAssistantAvatar) {
+          XopcAssistantAvatar({ extent: this.logoSize(), activePage: this.activePage,
+            agentId: this.assistantAgentId, appearance: this.assistantAppearance }).id('chat-welcome-assistant-avatar')
         } else if (this.standaloneDraft) {
           if (this.showQuickSetup && this.agentId) {
-            XopcPersonalAgentAvatar({
+            XopcAssistantAvatar({
               extent: 52,
               activePage: this.activePage,
               agentId: this.agentId,
@@ -108,24 +108,24 @@ export struct XopcChatWelcome {
           }
         } else if (this.projectName) {
           SymbolGlyph($r('sys.symbol.folder')).fontSize(43).fontColor([this.colors.accent])
-        } else if (!this.personal) {
+        } else if (!this.assistant) {
           XopcLoopi({ extent: this.logoSize(), activePage: this.activePage, interactive: true,
             mood: this.loadError ? 'care' : this.contextPending ? 'work' : 'listen' }).id('chat-welcome-loopi')
         }
-        Text(this.personal ? $r('app.string.personal_chat_greeting', this.personalName) : this.standaloneDraft ? $r('app.string.chat_draft_greeting')
+        Text(this.assistant ? $r('app.string.assistant_chat_greeting', this.assistantName) : this.standaloneDraft ? $r('app.string.chat_draft_greeting')
             : this.projectName ? $r('app.string.project_chat_greeting') : this.headline())
           .fontSize(this.standaloneDraft ? 27 : 20).lineHeight(this.standaloneDraft ? 38 : 28)
           .fontWeight(this.standaloneDraft ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.colors.foreground).width('100%').textAlign(TextAlign.Center)
-        if (this.personal) {
-          Text($r('app.string.personal_chat_invitation')).fontSize(14).lineHeight(22)
+        if (this.assistant) {
+          Text($r('app.string.assistant_chat_invitation')).fontSize(14).lineHeight(22)
             .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
         }
         if (this.projectName) {
           Text($r('app.string.project_chat_scope', this.projectName)).fontSize(14).lineHeight(22)
             .fontColor(this.colors.secondary).width('100%').textAlign(TextAlign.Center)
         }
-        if (!this.personal && this.model.model?.recommendation) {
+        if (!this.assistant && this.model.model?.recommendation) {
           Button({ type: ButtonType.Normal }) {
             Row({ space: 12 }) {
               Column({ space: 4 }) {

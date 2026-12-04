@@ -1,4 +1,4 @@
-import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
+import { getAssistantByConversation } from '../assistant/repository.js';
 import { TaskCollaborationRepository, type TaskCollaborationEntry } from './task-collaboration-repository.js';
 import { taskConversationSummary } from './task-conversation-summary.js';
 import { isCurrentTaskDelayNotice, isTaskDelayNotice } from './task-delay-notice.js';
@@ -20,7 +20,7 @@ export class TaskMainUpdateDecisionService {
     const task = taskConversationSummary(input.entry.taskId, input.conversationId);
     if (!task) return { notify: false, reason: 'Task no longer exists', userPreference: 'unspecified' };
 
-    const personal = Boolean(getPersonalAgentByConversation(input.conversationId));
+    const personal = Boolean(getAssistantByConversation(input.conversationId));
     const savedPref = task.notificationPreference;
     const userPreference: TaskMainUpdateDecision['userPreference'] =
       savedPref === 'final_only' || savedPref === 'updates' ? savedPref : 'unspecified';

@@ -84,9 +84,9 @@ private sealed interface EditorDragSource {
 internal fun BottomTabEditorSheet(
   spaces: List<SpaceSummary>,
   layout: SpacesLayout,
-  personalName: String?,
-  personalAvatar: Bitmap?,
-  personalAppearance: String,
+  assistantName: String?,
+  assistantAvatar: Bitmap?,
+  assistantAppearance: String,
   request: BottomTabEditorRequest,
   onDismiss: () -> Unit,
   onApplyLayout: suspend (SpacesLayout) -> Unit,
@@ -140,7 +140,7 @@ internal fun BottomTabEditorSheet(
   val latestActivePins by rememberUpdatedState(activePinnedEntries)
   val latestSaving by rememberUpdatedState(saving)
 
-  val adaLabel = personalName?.trim()?.takeIf { it.isNotEmpty() } ?: "Ada"
+  val adaLabel = assistantName?.trim()?.takeIf { it.isNotEmpty() } ?: "Ada"
   val hasCustomization = BottomTabLayoutEditor.hasCustomization(layout)
 
   fun nativeLabel(tab: ReplaceableMobileTab): String = when (tab) {
@@ -621,7 +621,7 @@ internal fun BottomTabEditorSheet(
                       horizontalAlignment = Alignment.CenterHorizontally,
                       verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                      EditorSlotIcon(tab, label, isSelected || acceptsExternal, personalAvatar, personalAppearance, slotSpace)
+                      EditorSlotIcon(tab, label, isSelected || acceptsExternal, assistantAvatar, assistantAppearance, slotSpace)
                       Text(
                         label,
                         fontSize = 10.sp,
@@ -977,7 +977,7 @@ internal fun BottomTabEditorSheet(
             }
           }
 
-          // Personal apps section
+          // User apps section
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("可固定的个人应用（拖入新增/替换）", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
             if (installedSpaces.isEmpty()) {
@@ -1276,16 +1276,16 @@ private fun EditorSlotIcon(
   tab: MobileTab,
   label: String,
   selected: Boolean,
-  personalAvatar: Bitmap?,
-  personalAppearance: String,
+  assistantAvatar: Bitmap?,
+  assistantAppearance: String,
   space: SpaceSummary? = null,
 ) {
   val scheme = MaterialTheme.colorScheme
   val tint = if (selected) scheme.primary else scheme.onSurfaceVariant
   when (tab) {
-    MobileTab.Ada -> PersonalAgentAvatar(
-      avatar = personalAvatar,
-      appearance = personalAppearance,
+    MobileTab.Ada -> AssistantAvatar(
+      avatar = assistantAvatar,
+      appearance = assistantAppearance,
       extent = 19.dp,
       active = selected,
     )

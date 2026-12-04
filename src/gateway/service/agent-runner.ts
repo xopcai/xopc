@@ -10,7 +10,7 @@ import type { TurnOrigin } from '@xopcai/endpoint-tools-protocol';
 
 import type { RealtimeAudience } from '../../realtime/broker.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import type { Config } from '../../config/schema.js';
 import type { MessageBus } from '../../infra/bus/index.js';
 import type { AgentService } from '../../agent/service.js';
@@ -179,7 +179,7 @@ export class GatewayAgentRunner {
           this.publishSecretRequestUpdate(req);
         }
       },
-      prioritizeInput: input => (input.origin.type !== 'system' || input.origin.source === 'cli') && isPersonalConversation(input.conversationId),
+      prioritizeInput: input => (input.origin.type !== 'system' || input.origin.source === 'cli') && isAssistantConversation(input.conversationId),
       interrupt: async (conversationId, runId, reason) => {
         const execution = this.activeExecutionBySession.get(conversationId);
         if (reason !== 'connection_cancel' && reason !== 'user_stop' && execution && execution.kind !== 'chat') return;

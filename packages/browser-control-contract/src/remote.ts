@@ -66,7 +66,7 @@ export const REMOTE_BROWSER_DESCRIPTOR = {
   name: REMOTE_BROWSER_CONTROL_TOOL, title: 'Remote Browser control transport',
   description: 'Private native-approved device browser transport. Use browser_use instead.',
   inputSchema: REMOTE_BROWSER_INPUT_SCHEMA, outputSchema: REMOTE_BROWSER_OUTPUT_SCHEMA,
-  policyId: 'browser.remote-session-scoped', sensitivity: 'personal', effect: 'write',
+  policyId: 'browser.remote-session-scoped', sensitivity: 'private', effect: 'write',
   confirmation: 'always', requiresForeground: true, requiredPermissions: ['browser-control'],
   timeoutMs: 30_000, maxConcurrency: 1, supportsCancellation: true, idempotent: false, resultKinds: ['json', 'file'],
 } as const;

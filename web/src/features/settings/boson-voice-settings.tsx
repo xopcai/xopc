@@ -132,7 +132,7 @@ export function BosonVoiceSettings({ disabled = false }: { disabled?: boolean })
               setError('');
               void test.startHiggsTest(voice);
             }}>{zh ? '测试通话' : 'Test call'}</Button>}
-          {data.credentialSource && !disabled && !busy && !testing && <Link className="px-2 text-sm text-accent-fg hover:underline" to="/personal" onClick={closeCapabilitySettings}>{zh ? '打开 Ada' : 'Open Ada'}</Link>}
+          {data.credentialSource && !disabled && !busy && !testing && <Link className="px-2 text-sm text-accent-fg hover:underline" to="/assistant" onClick={closeCapabilitySettings}>{zh ? '打开 Ada' : 'Open Ada'}</Link>}
         </div>
         {testing && <p role="status" className="text-sm text-fg-muted">
           {test.phase !== 'recording' ? (zh ? '正在连接测试通话…' : 'Connecting test call…')

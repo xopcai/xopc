@@ -95,7 +95,7 @@ export class XopcProgressViewModel {
 }
 
 @ObservedV2
-export class XopcPersonalViewModel {
+export class XopcUserGoalsViewModel {
   @Trace goals: XopcUserGoal[] = [];
   @Trace loading: boolean = true;
   @Trace error: string = '';

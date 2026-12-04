@@ -1,0 +1,125 @@
+import { abortEmbeddedRun } from '../agent/embedded/runs.js';
+import { evictEmbeddedSessionRunner } from '../agent/embedded/session-runner.js';
+import { expireConversationMatters } from '../proactive-hub/matters.js';
+import type { SessionIndex } from '../session/index.js';
+import { emitSessionTranscriptUpdate } from '../session/transcript-events.js';
+import { deleteBrowserTabBinding } from '../storage/sqlite/browser-tab-binding-repository.js';
+import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
+import { runSqliteWriteTransaction } from '../storage/sqlite/transaction.js';
+import { createLogger } from '../utils/logger.js';
+import { clearAssistantConversationStateOnReset, getAssistant } from './repository.js';
+
+const log = createLogger('PersonalConversationReset');
+const inFlightResets = new Set<string>();
+
+export type AssistantConversationResetHost = {
+  sessionIndexInstance: Pick<SessionIndex, 'resetSession'>;
+  agentService?: {
+    evictSessionAgent(conversationId: string): void;
+    cancelConfigurationSetups?(conversationId: string): Promise<void>;
+  };
+  voiceRealtime?: { hasConversation(conversationId: string): boolean };
+  withSessionInputSubmission?<T>(conversationId: string, operation: () => Promise<T>): Promise<T>;
+  emit?(type: string, payload?: unknown): void;
+};
+
+export type AssistantConversationResetResult =
+  | { ok: true; conversationId: string; transcriptId: string; previousTranscriptId?: string }
+  | { ok: false; status: 404 | 409; error: string };
+
+/**
+ * Archive the active Personal Agent transcript and start a fresh transcript on the
+ * same conversationId, keeping model overrides, schedules, user memory, and tasks.
+ */
+export async function resetAssistantConversation(
+  service: AssistantConversationResetHost,
+  ownerId: string,
+  options?: { expectedTranscriptId?: string },
+): Promise<AssistantConversationResetResult> {
+  if (inFlightResets.has(ownerId)) {
+    return { ok: false, status: 409, error: 'A conversation reset is already in progress' };
+  }
+  const initial = getAssistant(ownerId);
+  if (!initial || initial.state !== 'ready') {
+    return { ok: false, status: 409, error: 'Personal Agent is unavailable' };
+  }
+  const conversationId = initial.conversationId;
+  if (service.voiceRealtime?.hasConversation(conversationId)) {
+    return { ok: false, status: 409, error: 'End the voice call before starting a new conversation' };
+  }
+
+  inFlightResets.add(ownerId);
+  try {
+    const execute = async (): Promise<AssistantConversationResetResult> => {
+      const current = getAssistant(ownerId);
+      if (!current || current.state !== 'ready' || current.conversationId !== conversationId) {
+        return { ok: false, status: 409, error: 'Personal Agent is unavailable' };
+      }
+      if (service.voiceRealtime?.hasConversation(conversationId)) {
+        return { ok: false, status: 409, error: 'End the voice call before starting a new conversation' };
+      }
+      const session = getSessionMetadata(conversationId);
+      if (!session) {
+        return { ok: false, status: 404, error: 'Conversation not found' };
+      }
+      if (options?.expectedTranscriptId && session.transcriptId !== options.expectedTranscriptId) {
+        return { ok: false, status: 409, error: 'Conversation changed. Reload and try again.' };
+      }
+
+      await abortEmbeddedRun(conversationId);
+
+      try {
+        await service.agentService?.cancelConfigurationSetups?.(conversationId);
+      } catch (err) {
+        log.warn({ err, ownerId, conversationId, phase: 'setup_release' }, 'Configuration test release is unconfirmed');
+        return {
+          ok: false,
+          status: 409,
+          error: 'Configuration test control could not be released. Recheck the device and retry.',
+        };
+      }
+
+      const reset = await service.sessionIndexInstance.resetSession(conversationId);
+      if (!reset) {
+        return { ok: false, status: 404, error: 'Conversation not found' };
+      }
+
+      runSqliteWriteTransaction((db) => {
+        const now = Date.now();
+        clearAssistantConversationStateOnReset(conversationId, now, db);
+        expireConversationMatters(ownerId, conversationId, now);
+      });
+      deleteBrowserTabBinding(conversationId);
+
+      evictEmbeddedSessionRunner(conversationId, 'personal_conversation_reset');
+      try {
+        service.agentService?.evictSessionAgent(conversationId);
+      } catch (err) {
+        const em = err instanceof Error ? err.message : String(err);
+        log.warn({ err, ownerId, conversationId, errorMessage: em }, `Personal conversation reset runtime cleanup failed: ${em}`);
+      }
+
+      emitSessionTranscriptUpdate({ conversationId });
+      service.emit?.('session.transcript_updated', { key: conversationId });
+      service.emit?.('assistant.unread.updated', { conversationId });
+
+      log.info(
+        { ownerId, conversationId, transcriptId: reset.transcriptId, previousTranscriptId: reset.previousTranscriptId },
+        'Personal conversation reset completed',
+      );
+
+      return {
+        ok: true,
+        conversationId,
+        transcriptId: reset.transcriptId,
+        previousTranscriptId: reset.previousTranscriptId,
+      };
+    };
+
+    return service.withSessionInputSubmission
+      ? await service.withSessionInputSubmission(conversationId, execute)
+      : await execute();
+  } finally {
+    inFlightResets.delete(ownerId);
+  }
+}

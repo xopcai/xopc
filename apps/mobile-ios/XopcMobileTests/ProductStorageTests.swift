@@ -14,14 +14,14 @@ extension ProductStateTests {
         var gateway = GatewayStub()
         gateway.conversationPages = [
             ConversationPage(items: [row("draft-1", count: 0)], total: 5, hasMore: true),
-            ConversationPage(items: [row("personal", count: 4)], total: 5, hasMore: true),
+            ConversationPage(items: [row("assistant", count: 4)], total: 5, hasMore: true),
             ConversationPage(items: [row("parent", count: 2)], total: 5, hasMore: true,
                              childrenByConversationId: ["parent": group]),
             ConversationPage(items: [row("draft-2", count: 0)], total: 5, hasMore: true),
             ConversationPage(items: [row("history", count: 1)], total: 5, hasMore: false)
         ]
         let state = ConversationsState()
-        state.personalConversationID = "personal"
+        state.assistantConversationID = "assistant"
         await state.load(using: gateway)
         #expect(state.visibleConversations.map(\.id) == ["parent"])
         #expect(state.childrenByConversationID["parent"] == group)

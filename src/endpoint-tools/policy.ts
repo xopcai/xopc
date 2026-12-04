@@ -11,11 +11,11 @@ import {
 import {
   ARTIFACT_CAPABLE_ENDPOINT_KINDS,
   ENDPOINT_MAX_CONCURRENT_INVOCATIONS,
-  ENDPOINT_PERSONAL_MAX_TIMEOUT_MS,
+  ENDPOINT_PRIVATE_MAX_TIMEOUT_MS,
   ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS,
   SANDBOX_MAX_COMMAND_TIMEOUT_MS,
   SANDBOX_WORKSPACE_ACTIONS,
-  personalDescriptor,
+  deviceDataDescriptor,
   locationDescriptor,
   deviceFolderDescriptors,
   desktopCommandDescriptor,
@@ -24,7 +24,7 @@ import {
   endpointArtifactImportDescriptor,
   sandboxCommandDescriptor,
   sandboxWorkspaceDescriptor,
-  PERSONAL_TOOL_NAMES,
+  DEVICE_DATA_TOOL_NAMES,
   LOCATION_INPUT_SCHEMA,
   LOCATION_OUTPUT_SCHEMA,
   DEVICE_EMPTY_INPUT_SCHEMA,
@@ -118,25 +118,25 @@ const POLICY_BY_TOOL: Readonly<Record<string, TrustedToolContract>> = {
   })),
   'desktop.computer.control': contract('computer.session-scoped', COMPUTER_OUTPUT_SCHEMA, ['json', 'file'], ['computer-control'], COMPUTER_INPUT_SCHEMA),
   [REMOTE_COMPUTER_CONTROL_TOOL]: contract('computer.remote-session-scoped', COMPUTER_OUTPUT_SCHEMA, ['json', 'file'], ['computer-control'], COMPUTER_INPUT_SCHEMA),
-  'web.file.pick': contract('personal.foreground-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
+  'web.file.pick': contract('device.foreground-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
   'web.file.download': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['file-download']),
   'web.page.get_selection': contract('public.foreground-read', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], []),
   'web.clipboard.write': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['clipboard-write']),
   'web.page.navigate': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['navigation']),
   'desktop.operation.get_status': contract('public.foreground-read', DESKTOP_OPERATION_STATUS_OUTPUT_SCHEMA, ['json'], [], DESKTOP_OPERATION_STATUS_INPUT_SCHEMA),
-  'desktop.file.pick': contract('personal.foreground-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
-  'desktop.screen.capture': contract('personal.foreground-read', SCREEN_CAPTURE_OUTPUT_SCHEMA, ['file'], ['screen-read-once'], DEVICE_EMPTY_INPUT_SCHEMA),
+  'desktop.file.pick': contract('device.foreground-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
+  'desktop.screen.capture': contract('device.foreground-read', SCREEN_CAPTURE_OUTPUT_SCHEMA, ['file'], ['screen-read-once'], DEVICE_EMPTY_INPUT_SCHEMA),
   'desktop.file.save': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['file-write']),
   'desktop.notification.show': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['notifications']),
-  'desktop.clipboard.read': contract('personal.foreground-read', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['clipboard-read']),
+  'desktop.clipboard.read': contract('device.foreground-read', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['clipboard-read']),
   'desktop.clipboard.write': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['clipboard-write']),
   'desktop.app.open_external': contract('user.foreground-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['open-external-url']),
-  'mobile.contacts.pick': contract('personal.foreground-mediated-read', ENDPOINT_CONTACT_OUTPUT_SCHEMA, ['json'], ['contacts-read-selected']),
-  'mobile.contacts.search': contract('personal.foreground-read', ENDPOINT_CONTACT_LIST_OUTPUT_SCHEMA, ['json'], ['contacts-read']),
-  'mobile.contacts.get': contract('personal.foreground-read', ENDPOINT_CONTACT_OUTPUT_SCHEMA, ['json'], ['contacts-read']),
-  'mobile.file.pick': contract('personal.foreground-mediated-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
-  ...Object.fromEntries(PERSONAL_TOOL_NAMES.map(name => {
-    const descriptor = personalDescriptor(name);
+  'mobile.contacts.pick': contract('device.foreground-mediated-read', ENDPOINT_CONTACT_OUTPUT_SCHEMA, ['json'], ['contacts-read-selected']),
+  'mobile.contacts.search': contract('device.foreground-read', ENDPOINT_CONTACT_LIST_OUTPUT_SCHEMA, ['json'], ['contacts-read']),
+  'mobile.contacts.get': contract('device.foreground-read', ENDPOINT_CONTACT_OUTPUT_SCHEMA, ['json'], ['contacts-read']),
+  'mobile.file.pick': contract('device.foreground-mediated-read', ENDPOINT_FILE_OUTPUT_SCHEMA, ['file'], ['file-read']),
+  ...Object.fromEntries(DEVICE_DATA_TOOL_NAMES.map(name => {
+    const descriptor = deviceDataDescriptor(name);
     return [name, contract(descriptor.policyId, descriptor.outputSchema, descriptor.resultKinds, descriptor.requiredPermissions, ['mobile.file.pick', 'mobile.contacts.pick'].includes(name) ? undefined : descriptor.inputSchema)];
   })),
   'mobile.file.share': contract('user.foreground-mediated-write', ENDPOINT_TEXT_OUTPUT_SCHEMA, ['text'], ['file-share']),
@@ -162,14 +162,14 @@ export class EndpointToolPolicy {
     }
     if (
       kind !== 'sandbox'
-      && (descriptor.timeoutMs > ENDPOINT_PERSONAL_MAX_TIMEOUT_MS || descriptor.maxConcurrency > ENDPOINT_MAX_CONCURRENT_INVOCATIONS)
+      && (descriptor.timeoutMs > ENDPOINT_PRIVATE_MAX_TIMEOUT_MS || descriptor.maxConcurrency > ENDPOINT_MAX_CONCURRENT_INVOCATIONS)
     ) {
       throw new EndpointToolPolicyError(`Tool ${descriptor.name} exceeds personal endpoint concurrency or timeout limits`);
     }
     const contract = POLICY_BY_TOOL[descriptor.name];
     if (!contract) throw new EndpointToolPolicyError(`Tool ${descriptor.name} has no trusted server policy`);
     if (descriptor.policyId !== contract.policyId
-      && !(contract.policyId === 'personal.mobile-authorized-read' && descriptor.policyId === 'personal.foreground-read')) {
+      && !(contract.policyId === 'device.mobile-authorized-read' && descriptor.policyId === 'device.foreground-read')) {
       throw new EndpointToolPolicyError(`Tool ${descriptor.name} does not match its trusted server policy`);
     }
     if (
@@ -209,21 +209,21 @@ export class EndpointToolPolicy {
       case 'public.foreground-read':
         this.assertFields(descriptor, 'read', 'never', true, 'public');
         return;
-      case 'personal.desktop-folder-read':
-        this.assertFields(descriptor, 'read', 'never', false, 'personal');
+      case 'device.desktop-folder-read':
+        this.assertFields(descriptor, 'read', 'never', false, 'private');
         if (descriptor.timeoutMs !== 25_000 || descriptor.maxConcurrency !== 2 || !descriptor.supportsCancellation || !descriptor.idempotent) {
           throw new EndpointToolPolicyError('Folder tool violates its trusted policy');
         }
         return;
-      case 'personal.foreground-read':
-        this.assertFields(descriptor, 'read', 'always', true, 'personal');
+      case 'device.foreground-read':
+        this.assertFields(descriptor, 'read', 'always', true, 'private');
         if (descriptor.requiredPermissions.length === 0) {
           throw new EndpointToolPolicyError(`Personal tool ${descriptor.name} must declare a permission`);
         }
         return;
-      case 'personal.mobile-authorized-read':
-      case 'personal.foreground-mediated-read':
-        this.assertFields(descriptor, 'read', 'never', true, 'personal');
+      case 'device.mobile-authorized-read':
+      case 'device.foreground-mediated-read':
+        this.assertFields(descriptor, 'read', 'never', true, 'private');
         if (descriptor.requiredPermissions.length === 0) {
           throw new EndpointToolPolicyError(`Personal tool ${descriptor.name} must declare a permission`);
         }
@@ -235,7 +235,7 @@ export class EndpointToolPolicy {
         if (
           descriptor.confirmation !== 'never'
           || !descriptor.requiresForeground
-          || descriptor.sensitivity !== 'personal'
+          || descriptor.sensitivity !== 'private'
           || descriptor.requiredPermissions.length === 0
         ) {
           throw new EndpointToolPolicyError(`Mediated tool ${descriptor.name} violates its trusted policy`);
@@ -248,14 +248,14 @@ export class EndpointToolPolicy {
         if (
           descriptor.confirmation !== 'always'
           || !descriptor.requiresForeground
-          || descriptor.sensitivity !== 'personal'
+          || descriptor.sensitivity !== 'private'
           || descriptor.requiredPermissions.length === 0
         ) {
           throw new EndpointToolPolicyError(`Mutating tool ${descriptor.name} violates its trusted policy`);
         }
         return;
       case 'browser.control':
-        this.assertFields(descriptor, 'write', 'never', false, 'personal');
+        this.assertFields(descriptor, 'write', 'never', false, 'private');
         if (descriptor.requiredPermissions.length !== 1
           || descriptor.requiredPermissions[0] !== 'browser-control'
           || descriptor.timeoutMs !== 120_000
@@ -266,7 +266,7 @@ export class EndpointToolPolicy {
         }
         return;
       case 'desktop.terminal-scoped':
-        this.assertFields(descriptor, 'write', 'never', true, 'personal');
+        this.assertFields(descriptor, 'write', 'never', true, 'private');
         if (descriptor.timeoutMs !== 60000 || descriptor.maxConcurrency !== 1 || !descriptor.supportsCancellation || descriptor.idempotent) {
           throw new EndpointToolPolicyError('Terminal transport violates its trusted policy');
         }
@@ -274,7 +274,7 @@ export class EndpointToolPolicy {
       case 'browser.remote-session-scoped':
       case 'computer.remote-session-scoped':
       case 'computer.session-scoped':
-        this.assertFields(descriptor, 'write', descriptor.policyId !== 'computer.session-scoped' ? 'always' : 'never', descriptor.policyId !== 'computer.session-scoped', 'personal');
+        this.assertFields(descriptor, 'write', descriptor.policyId !== 'computer.session-scoped' ? 'always' : 'never', descriptor.policyId !== 'computer.session-scoped', 'private');
         if (descriptor.timeoutMs !== 30_000 || descriptor.maxConcurrency !== 1
           || !descriptor.supportsCancellation || descriptor.idempotent) {
           throw new EndpointToolPolicyError('Computer transport violates its trusted policy');
@@ -284,10 +284,10 @@ export class EndpointToolPolicy {
         if (
           descriptor.confirmation !== 'never'
           || descriptor.requiresForeground
-          || descriptor.sensitivity !== 'personal'
+          || descriptor.sensitivity !== 'private'
           || descriptor.requiredPermissions.length === 0
           || descriptor.maxConcurrency > ENDPOINT_MAX_CONCURRENT_INVOCATIONS
-          || descriptor.timeoutMs > ENDPOINT_PERSONAL_MAX_TIMEOUT_MS
+          || descriptor.timeoutMs > ENDPOINT_PRIVATE_MAX_TIMEOUT_MS
           || !descriptor.supportsCancellation
         ) {
           throw new EndpointToolPolicyError(`Bridge artifact tool ${descriptor.name} violates its trusted policy`);

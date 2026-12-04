@@ -23,7 +23,7 @@ import type { EmbeddedStreamEvent, RunXopcEmbeddedTurnParams, RunXopcEmbeddedTur
 import { applyStartupContextToUserMessage } from '../reply/apply-turn-user-enrichment.js';
 import { createLogger } from '../../utils/logger.js';
 import { resolveModel } from '../../providers/index.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import { assessContext, recoverContext as recoverContextUntraced } from '../memory/context-recovery.js';
 import { evaluateContextBudget } from '../memory/context-budget.js';
 import { resolveCompactionPolicy } from '../memory/compaction-policy.js';
@@ -84,7 +84,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
   const { runXopcEmbeddedTurn } = await import('./run-turn.js');
   const sessionStartedAt = performance.now();
   const { conversationId, agentManager, modelManager, sessionStore, userMessage } = params;
-  const personal = isPersonalConversation(conversationId);
+  const personal = isAssistantConversation(conversationId);
   const idleScheduler = sessionStore.idleCompaction;
   const idleGeneration = personal ? idleScheduler.beginTurn(conversationId) : undefined;
   let idleJob: Parameters<typeof idleScheduler.endTurn>[2];
@@ -239,21 +239,21 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
       [params.dynamicSystemContext, connectionObjectiveContext(conversationId), source
         ? `The host pinned this automation to MCP server ${source.serverId} and tools ${JSON.stringify(source.tools.map(tool => tool.name))}. Use these exact tools for the requested read. No other external source, configuration change or local file/shell fallback is permitted. An answer without a successful pinned tool call will fail verification.` : ''].filter(Boolean).join('\n\n'));
     const idlePolicy = resolveCompactionPolicy(config);
-    if (personal && idlePolicy.enabled && idlePolicy.personalIdle.enabled) {
+    if (personal && idlePolicy.enabled && idlePolicy.assistantIdle.enabled) {
       idleJob = async (signal, isCurrent) => {
         const messages = await sessionStore.load(conversationId);
         if (!isCurrent()) return 'stale';
         const generationStartedAt = Date.now();
         const budget = evaluateContextBudget({ messages, contextWindow: model.contextWindow ?? 128_000,
           systemPrompt, tools, reserveTokens: idlePolicy.reserveTokens,
-          triggerThreshold: idlePolicy.personalIdle.triggerThreshold });
+          triggerThreshold: idlePolicy.assistantIdle.triggerThreshold });
         if (budget.estimatedTokens <= budget.triggerTokens || messages.length < idlePolicy.minMessagesBeforeCompact) return 'skipped';
-        const summaryModel = idlePolicy.personalIdle.model ?? idlePolicy.model ?? effective?.models.background?.primary;
+        const summaryModel = idlePolicy.assistantIdle.model ?? idlePolicy.model ?? effective?.models.background?.primary;
         const candidate = await sessionStore.prepareCompaction(conversationId,
           summaryModel ? resolveModel(summaryModel) as typeof model : model,
-          { ...idlePolicy, keepRecentTokens: idlePolicy.personalIdle.keepRecentTokens,
-            summaryMaxTokens: idlePolicy.personalIdle.summaryMaxTokens,
-            summaryRetries: 0, summaryTimeoutMs: idlePolicy.personalIdle.timeoutMs }, signal);
+          { ...idlePolicy, keepRecentTokens: idlePolicy.assistantIdle.keepRecentTokens,
+            summaryMaxTokens: idlePolicy.assistantIdle.summaryMaxTokens,
+            summaryRetries: 0, summaryTimeoutMs: idlePolicy.assistantIdle.timeoutMs }, signal);
         log.info({ conversationId, phase: 'idle_generate', tokensBefore: candidate.result.tokensBefore,
           tokensAfter: candidate.result.tokensAfter, durationMs: Date.now() - generationStartedAt }, 'Idle compaction candidate generated');
         if (!candidate.result.compacted) return 'skipped';
@@ -502,7 +502,7 @@ async function runEmbeddedTurnForSessionInner(params: RunEmbeddedForSessionParam
     supervisor.dispose();
     if (idleGeneration !== undefined) {
       const policy = resolveCompactionPolicy(config);
-      idleScheduler.endTurn(conversationId, idleGeneration, turnCompleted ? idleJob : undefined, policy.personalIdle);
+      idleScheduler.endTurn(conversationId, idleGeneration, turnCompleted ? idleJob : undefined, policy.assistantIdle);
     }
   }
 }
@@ -541,7 +541,7 @@ async function maybeAutoCompactBeforeTurn(opts: {
   } = opts;
   const policy = resolveCompactionPolicy(config);
 
-  if (policy.enabled && policy.personalIdle.enabled && isPersonalConversation(conversationId)) {
+  if (policy.enabled && policy.assistantIdle.enabled && isAssistantConversation(conversationId)) {
     const messages = await sessionStore.load(conversationId);
     const assessed = assessContext({ messages, contextWindow: model.contextWindow ?? 128_000,
       systemPrompt, currentUserMessage: userMessage, tools, imageCount,

@@ -135,7 +135,7 @@ private fun capabilityGroup(group: String) = when (group) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun CapabilitiesScreen(insets: PaddingValues, personal: PersonalUiState,
+internal fun CapabilitiesScreen(insets: PaddingValues, me: MeUiState,
   agentAvatars: Map<String, Bitmap>,
   onLoad: suspend (String) -> CapabilityPage, onOpenAgent: (CapabilityItem) -> Unit,
   onExit: () -> Unit, onSetupChat: (String, Boolean) -> Unit,
@@ -281,7 +281,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, personal: PersonalUiState
         }
       } else {
         val pending = loading || (catalog == null && !failed)
-        val groups = capabilityRows(category, catalog, personal, query)
+        val groups = capabilityRows(category, catalog, me, query)
         val search = query.trim()
         XopcPullToRefreshBox(
           isRefreshing = loading && catalog != null,
@@ -322,7 +322,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, personal: PersonalUiState
                   onClick = if (canOpenRow) ({
                     focus.clearFocus(); keyboard?.hide()
                     if (isAgent) onOpenAgent(row) else detail = row
-                  }) else null, leading = { CapabilityItemIcon(row, category, catalog?.origin, personal, agentAvatars) }) {
+                  }) else null, leading = { CapabilityItemIcon(row, category, catalog?.origin, me, agentAvatars) }) {
                   if (isAgent) {
                     val settingsLabel = "${stringResource(R.string.settings_title)} · ${row.name}"
                     IconButton(onClick = {
@@ -350,7 +350,7 @@ internal fun CapabilitiesScreen(insets: PaddingValues, personal: PersonalUiState
     } else null
     XopcBottomSheet(XopcSheetPreset.Large, onDismissRequest = { detail = null }, containerColor = colors.surface) {
       CapabilitySettingsPanel(row.name, row.description, origin, icon = {
-        CapabilityItemIcon(row, category, origin, personal, agentAvatars, 44.dp)
+        CapabilityItemIcon(row, category, origin, me, agentAvatars, 44.dp)
       }, request = { body ->
         onPanel(category.key, if (category == CapabilityCategory.Connections) row.id else row.targetId ?: row.id, body)
       }, onChanged = { load(refresh = true) }, onChat = chat, onClose = { detail = null },
@@ -386,9 +386,9 @@ internal fun CapabilityCard(
 }
 
 @Composable
-private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, personal: PersonalUiState, query: String):
+private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, me: MeUiState, query: String):
   Map<String, List<CapabilityItem>> {
-  val agent = personal.agent?.takeIf { it.state == "ready" && kind == CapabilityCategory.Agents }
+  val agent = me.agent?.takeIf { it.state == "ready" && kind == CapabilityCategory.Agents }
   val rows = page?.items.orEmpty().filterNot { it.id == agent?.agentId }.map { item ->
     if (kind != CapabilityCategory.Agents) item
     else {
@@ -397,7 +397,7 @@ private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, pers
     }
   }
   val entries = if (agent == null) rows else listOf(CapabilityItem(
-    agent.agentId, agent.displayName, stringResource(R.string.capability_personal_description), "assistant", personal = true,
+    agent.agentId, agent.displayName, stringResource(R.string.capability_assistant_description), "assistant", isAssistant = true,
   )) + rows
   val search = query.trim()
   return entries.filter { row ->
@@ -407,9 +407,9 @@ private fun capabilityRows(kind: CapabilityCategory, page: CapabilityPage?, pers
 
 @Composable
 private fun CapabilityItemIcon(item: CapabilityItem, category: CapabilityCategory, origin: String?,
-  personal: PersonalUiState, avatars: Map<String, Bitmap>, extent: Dp = 48.dp) {
+  me: MeUiState, avatars: Map<String, Bitmap>, extent: Dp = 48.dp) {
   when {
-    item.personal -> PersonalAgentAvatar(personal.agentAvatar, personal.agent?.appearance.orEmpty(), extent, active = false)
+    item.isAssistant -> AssistantAvatar(me.agentAvatar, me.agent?.appearance.orEmpty(), extent, active = false)
     category == CapabilityCategory.Agents -> AgentAvatar(avatars[item.id], item.avatar.orEmpty(), item.id, extent, active = false)
     item.id == "mcp:setup" -> CapabilityLogo(null, origin, "", R.drawable.action_link, extent)
     else -> CapabilityLogo(item.iconUrl, origin,

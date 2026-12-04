@@ -262,7 +262,7 @@ extension BottomTabEditorSheet {
                 label: title,
                 space: space(for: tab),
                 configuration: configuration,
-                personalAgent: personalAgent
+                assistant: assistant
             )
             .frame(width: 22, height: 20)
             Text(verbatim: title)

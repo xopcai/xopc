@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ProductSectionHeader } from '@/components/shell/product-section-header';
 import { ensureLocaleLoaded } from '@/i18n/messages';
 import { useLocaleStore } from '@/stores/locale-store';
+import { createDefaultDisclosureState, useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 let container: HTMLDivElement;
 let unmount: () => void;
@@ -17,6 +18,7 @@ afterEach(() => {
   act(unmount);
   container.remove();
   useLocaleStore.setState({ language: initialLanguage });
+  useWorkspaceDisclosureStore.setState({ disclosure: createDefaultDisclosureState() });
 });
 
 function NavigationProbe() {
@@ -39,7 +41,16 @@ function renderAt(path: string) {
 }
 
 describe('ProductSectionHeader', () => {
-  it('keeps the same work section structure on list and detail routes', () => {
+  it('hides the work tab bar in focused mode when only Workbench is unlocked', () => {
+    renderAt('/work');
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    expect(container.textContent).toContain('Page title');
+  });
+
+  it('keeps the same work section structure on list and detail routes in full mode', () => {
+    useWorkspaceDisclosureStore.setState({
+      disclosure: { ...createDefaultDisclosureState(), preset: 'full' },
+    });
     renderAt('/projects/example');
 
     expect([...container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual([

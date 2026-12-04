@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   ResponseContextDialog,
-  type ResponsePersonalContext,
+  type ResponseUserContext,
 } from '@/features/chat/messages/response-context-dialog';
 
 const labels = {
@@ -25,7 +25,7 @@ const labels = {
   },
 };
 
-const items: ResponsePersonalContext[] = [
+const items: ResponseUserContext[] = [
   ...Array.from({ length: 4 }, (_, index) => ({
     id: `told:${index}`,
     statement: `User preference ${index + 1}`,

@@ -1,4 +1,4 @@
-import { PERSONAL_PROACTIVE_MESSAGE_TYPE, parsePersonalProactiveMessage } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, parseProactiveMessage } from '@xopcai/gateway-contract';
 /**
  * Transcript rows persisted on disk may include non-LLM entries (e.g. `kind: 'context'`).
  * {@link buildSessionContextForLlm} is the single choke point for provider-facing history.
@@ -653,8 +653,8 @@ export function buildSessionContextForLlm(rows: TranscriptStoredRow[]): AgentMes
       }
       if (r.customType === 'task_allocation_status' && isRoutineTaskAllocationStatus(r.details)) continue;
       if (r.customType === 'connection_control_status') continue;
-      if (r.customType === PERSONAL_PROACTIVE_MESSAGE_TYPE) {
-        const message = parsePersonalProactiveMessage(r.details);
+      if (r.customType === PROACTIVE_MESSAGE_TYPE) {
+        const message = parseProactiveMessage(r.details);
         if (message) {
           out.push(ensureAssistantRuntimeFields({
             role: 'assistant',
@@ -713,8 +713,8 @@ export function buildSessionDisplayMessages(rows: TranscriptStoredRow[]): AgentM
           timestamp: typeof r.timestamp === 'number' ? r.timestamp : 0 } as AgentMessage);
         continue;
       }
-      if (r.customType === PERSONAL_PROACTIVE_MESSAGE_TYPE) {
-        const message = parsePersonalProactiveMessage(r.details);
+      if (r.customType === PROACTIVE_MESSAGE_TYPE) {
+        const message = parseProactiveMessage(r.details);
         if (message) out.push({ role: 'assistant', content: [{ type: 'text', text: message.text }], timestamp: message.createdAt,
           turnId: `personal-outreach:${message.outreachId}`, startsNewBubble: true,
           metadata: { personalProvenance: message.provenance } } as unknown as AgentMessage);

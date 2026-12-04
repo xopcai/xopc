@@ -23,14 +23,14 @@ async function exercise(baseline: boolean, withTool: boolean): Promise<{ totalMs
   const trackWorkspace = startupCheckpoint || baseline;
   const started = performance.now();
   const run = await RunVerification.open(directory, {
-    required: false, trackWorkspace, toolNames: ['personal_task', 'read_file'],
+    required: false, trackWorkspace, toolNames: ['delegate_task', 'read_file'],
   });
   const initial = startupCheckpoint && !baseline ? run.capturedSummary() : await run.summary();
   assert.equal(typeof initial.revision, trackWorkspace ? 'string' : 'undefined');
   const preparationMs = performance.now() - started;
   if (withTool) {
-    await run.beforeTool('submit', 'personal_task');
-    await run.afterTool({ toolCall: { id: 'submit', name: 'personal_task' }, args: {}, isError: false,
+    await run.beforeTool('submit', 'delegate_task');
+    await run.afterTool({ toolCall: { id: 'submit', name: 'delegate_task' }, args: {}, isError: false,
       result: { content: [], details: {} } } as unknown as AfterToolCallContext);
   }
   if (startupCheckpoint && baseline) await run.summary(); // Legacy optional pendingContext refreshed the revision.
@@ -64,7 +64,7 @@ try {
       }
     }
     const baseline = distribution(before.map(row => row.totalMs)), optimized = distribution(after.map(row => row.totalMs));
-    scenarios.push({ name: withTool ? 'personal_task' : 'text_only',
+    scenarios.push({ name: withTool ? 'delegate_task' : 'text_only',
       baseline, optimized, savedP50Ms: baseline.p50Ms - optimized.p50Ms,
       preparation: { baseline: distribution(before.map(row => row.preparationMs)),
         optimized: distribution(after.map(row => row.preparationMs)) }, before, after });

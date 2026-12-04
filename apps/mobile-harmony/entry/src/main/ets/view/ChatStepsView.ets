@@ -2,25 +2,25 @@ import { appThemeColors, XopcThemeColors } from '../common/themePalette';
 import { XopcChatBlock, XopcChatRow } from '../model/chat';
 import {
   chatLiveStages,
-  chatPersonalAmbientStatus,
+  chatAssistantAmbientStatus,
   chatStageStatus,
-  XopcPersonalAmbientStatus,
+  XopcAssistantAmbientStatus,
 } from '../common/chatLiveActivity';
 
 function ambientStatusResource(key: string): Resource {
   switch (key) {
-    case 'personal_ambient_computer': return $r('app.string.personal_ambient_computer');
-    case 'personal_ambient_browser': return $r('app.string.personal_ambient_browser');
-    case 'personal_ambient_image': return $r('app.string.personal_ambient_image');
-    case 'personal_ambient_music': return $r('app.string.personal_ambient_music');
-    case 'personal_ambient_video': return $r('app.string.personal_ambient_video');
-    case 'personal_ambient_task': return $r('app.string.personal_ambient_task');
-    case 'personal_ambient_memory': return $r('app.string.personal_ambient_memory');
-    case 'personal_ambient_search': return $r('app.string.personal_ambient_search');
-    case 'personal_ambient_webpage': return $r('app.string.personal_ambient_webpage');
-    case 'personal_ambient_materials': return $r('app.string.personal_ambient_materials');
-    case 'personal_ambient_content': return $r('app.string.personal_ambient_content');
-    case 'personal_ambient_working': return $r('app.string.personal_ambient_working');
+    case 'assistant_ambient_computer': return $r('app.string.assistant_ambient_computer');
+    case 'assistant_ambient_browser': return $r('app.string.assistant_ambient_browser');
+    case 'assistant_ambient_image': return $r('app.string.assistant_ambient_image');
+    case 'assistant_ambient_music': return $r('app.string.assistant_ambient_music');
+    case 'assistant_ambient_video': return $r('app.string.assistant_ambient_video');
+    case 'assistant_ambient_task': return $r('app.string.assistant_ambient_task');
+    case 'assistant_ambient_memory': return $r('app.string.assistant_ambient_memory');
+    case 'assistant_ambient_search': return $r('app.string.assistant_ambient_search');
+    case 'assistant_ambient_webpage': return $r('app.string.assistant_ambient_webpage');
+    case 'assistant_ambient_materials': return $r('app.string.assistant_ambient_materials');
+    case 'assistant_ambient_content': return $r('app.string.assistant_ambient_content');
+    case 'assistant_ambient_working': return $r('app.string.assistant_ambient_working');
     default: return $r('app.string.chat_steps_working');
   }
 }
@@ -35,8 +35,8 @@ export struct XopcChatStepsView {
   @Event onShowDetail: (row: XopcChatRow) => void = (_row: XopcChatRow): void => {};
   @Computed get stages(): XopcChatBlock[] { return this.staged ? chatLiveStages(this.row) : []; }
   @Computed get stageStatus(): string { return this.staged ? (this.paused ? 'waiting' : chatStageStatus(this.row)) : ''; }
-  @Computed get ambientStatus(): XopcPersonalAmbientStatus | undefined {
-    return this.staged ? undefined : chatPersonalAmbientStatus(this.row);
+  @Computed get ambientStatus(): XopcAssistantAmbientStatus | undefined {
+    return this.staged ? undefined : chatAssistantAmbientStatus(this.row);
   }
 
   build() {

@@ -3,7 +3,7 @@ import SwiftUI
 enum AutomationChatScope: Equatable {
     case workspace
     case project(String)
-    case personal
+    case assistant
 
     var examples: [String] {
         switch self {
@@ -13,7 +13,7 @@ enum AutomationChatScope: Equatable {
         case .project:
             ["每周五下午 5 点，汇总这个项目的进展和风险。", "每个工作日早上 9 点，提醒我这个项目中快到期的任务。",
              "每周一上午 10 点，整理这个项目最近新增的资料。"]
-        case .personal:
+        case .assistant:
             ["每天早上 8 点，提醒我查看待处理事项。", "每个工作日晚上 6 点，帮我回顾今天的任务。",
              "每周日晚上 8 点，帮我准备下周计划。"]
         }
@@ -113,7 +113,7 @@ struct ScopedAssistantChat: View {
 
     var body: some View {
         AssistantView(configuration: configuration, isActive: true, realtimeVoiceCall: voiceCall,
-                      conversation: selection, personalAgent: nil,
+                      conversation: selection, assistantRecord: nil,
                       onStartConversation: { _ in }, onStartScopedConversation: { _, _, _ in },
                       onConversationUpdated: { updated in
                           let wasDraft = selection.isDraft
@@ -139,18 +139,18 @@ struct ScopedAssistantChat: View {
 
 extension GatewayClient {
     func openAutomationSetup(_ scope: AutomationChatScope, locale: String) async throws -> ConversationSelection {
-        struct Scope: Encodable { var projectId: String?; var personalLocale: String? }
+        struct Scope: Encodable { var projectId: String?; var assistantLocale: String? }
         struct Response: Decodable { let conversationId: String }
         let body = switch scope {
         case .workspace: Scope()
         case let .project(id): Scope(projectId: id)
-        case .personal: Scope(personalLocale: locale.hasPrefix("zh") ? "zh" : "en")
+        case .assistant: Scope(assistantLocale: locale.hasPrefix("zh") ? "zh" : "en")
         }
         let response: Response
         do {
             response = try await request(path: "/api/automations/configuration-conversations", method: "POST",
                                          body: encoder.encode(body))
-        } catch GatewayClientError.http(statusCode: 400, message: _) where scope == .personal {
+        } catch GatewayClientError.http(statusCode: 400, message: _) where scope == .assistant {
             throw GatewayClientError.server(AppLocalization.string("请先更新 Gateway，再创建个人定时任务。", locale: Locale(identifier: locale)))
         }
         guard UUID(uuidString: response.conversationId) != nil else { throw GatewayClientError.invalidResponse }

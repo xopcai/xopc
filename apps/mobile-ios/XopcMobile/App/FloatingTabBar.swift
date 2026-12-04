@@ -11,9 +11,9 @@ struct FloatingTabBar: View {
     var spaces: [SpaceSummary] = []
     var spaceLabels: [String: String] = [:]
     let selectedTab: MobileTab
-    let personalAgent: PersonalAgentRecord?
-    let personalUnread: Int
-    let personalWorking: Bool
+    let assistant: AssistantRecord?
+    let assistantUnread: Int
+    let assistantWorking: Bool
     var conversationsUnread: Int = 0
     var conversationsWorking: Bool = false
     let pendingAttention: Int
@@ -30,7 +30,7 @@ struct FloatingTabBar: View {
     }
 
     private var adaLabel: String {
-        let trimmed = personalAgent?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = assistant?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? "Ada" : trimmed
     }
 
@@ -61,7 +61,7 @@ struct FloatingTabBar: View {
         }
         .padding(3)
         .background(mobileTheme.panel, in: Capsule())
-        .frame(maxWidth: 440)
+        .frame(maxWidth: tabs.count <= 2 ? 216 : (tabs.count == 3 ? 296 : 440))
         .padding(.horizontal, 12)
         .padding(.top, 2)
         .padding(.bottom, bottomPadding)
@@ -72,7 +72,7 @@ struct FloatingTabBar: View {
                 .accessibilityHidden(true)
         }
         .animation(MobileMotion.animation(MobileMotion.standardDuration, reduceMotion: reduceMotion), value: selectedTab)
-        .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: personalUnread)
+        .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: assistantUnread)
         .animation(MobileMotion.animation(MobileMotion.emphasisDuration, reduceMotion: reduceMotion), value: conversationsUnread)
         .sensoryFeedback(.selection, trigger: selectedTab)
         .sensoryFeedback(.impact(weight: .medium), trigger: longPressRevision)
@@ -143,12 +143,12 @@ struct FloatingTabBar: View {
     private func tabIcon(for tab: MobileTab, selected: Bool) -> some View {
         switch tab {
         case .ada:
-            PersonalAgentAvatar(
+            AssistantAvatar(
                 configuration: configuration,
-                agent: personalAgent,
+                agent: assistant,
                 size: 20,
                 active: selected,
-                working: personalWorking
+                working: assistantWorking
             )
             .accessibilityHidden(true)
         case .conversations:
@@ -186,7 +186,7 @@ struct FloatingTabBar: View {
     private func tabBadge(for tab: MobileTab) -> some View {
         switch tab {
         case .ada:
-            unreadBadge(personalUnread, working: personalWorking)
+            unreadBadge(assistantUnread, working: assistantWorking)
         case .conversations:
             unreadBadge(conversationsUnread, working: conversationsWorking)
         case .workbench:
@@ -255,7 +255,7 @@ private extension FloatingTabBar {
     private func accessibilityValue(for tab: MobileTab) -> Text {
         switch tab {
         case .ada:
-            return unreadAccessibilityValue(personalUnread, working: personalWorking, workingLabel: "正在回答")
+            return unreadAccessibilityValue(assistantUnread, working: assistantWorking, workingLabel: "正在回答")
         case .conversations:
             return unreadAccessibilityValue(conversationsUnread, working: conversationsWorking, workingLabel: "有对话正在回答")
         case .workbench:

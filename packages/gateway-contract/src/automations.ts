@@ -32,13 +32,13 @@ export const AutomationActionSchema = z.discriminatedUnion('kind', [
     timeoutSeconds: z.number().positive().optional(),
   }),
   z.object({ kind: z.literal('task_command'), taskId: z.string(), command: TaskCommandSchema }),
-  z.object({ kind: z.literal('personal_task'), conversationId: z.string(), agentId: z.string(), instruction: z.string(),
+  z.object({ kind: z.literal('assistant_task'), conversationId: z.string(), agentId: z.string(), instruction: z.string(),
     locale: z.enum(['zh', 'en']) }),
   z.object({
     kind: z.literal('system'),
     capability: z.enum([
       'home.advisor.refresh',
-      'personal.proactivity.tick',
+      'proactivity.tick',
       'proactive.pulse.flush',
       'memory.temporal_sweep',
       'memory.daily_reconciliation',

@@ -641,7 +641,7 @@ internal fun VoiceNoteResult(
       }
 
       when (tab) {
-        "note" -> item(key = "voice-personal-note") {
+        "note" -> item(key = "voice-user-note") {
           val noteMarkdown = note?.markdown.orEmpty()
           if (noteMarkdown.isNotBlank()) {
             MarkdownContent(
