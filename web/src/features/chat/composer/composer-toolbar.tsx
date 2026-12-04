@@ -1,4 +1,5 @@
-import { AudioLines, Clock, Plus, Send, Square } from 'lucide-react';
+import type { ChatSchedule, ChatScheduleStatus } from '@xopcai/gateway-contract';
+import { AudioLines, CircleAlert, CircleCheck, CirclePause, CircleStop, Eye, Plus, Send, Square, TimerOff, type LucideIcon } from 'lucide-react';
 import { memo, type HTMLAttributes, type ReactNode } from 'react';
 
 import { ComposerAddMenu, type ComposerAddActions } from './composer-add-menu';
@@ -48,10 +49,20 @@ export interface ComposerToolbarProps {
   serviceTier?: string;
   onServiceTierChange?: (tier: string) => void | Promise<void>;
   scheduleAvailable?: boolean;
-  scheduleActive?: boolean;
-  scheduleLabel?: string;
+  schedule?: Pick<ChatSchedule, 'mode' | 'status'>;
   onOpenSchedule?: () => void;
 }
+
+const scheduleButtonAppearance: Record<ChatScheduleStatus | 'idle', { icon: LucideIcon; tone?: string }> = {
+  idle: { icon: Eye },
+  draft: { icon: Eye },
+  active: { icon: Eye, tone: 'bg-accent-soft text-accent-fg' },
+  paused: { icon: CirclePause },
+  completed: { icon: CircleCheck, tone: 'bg-success-soft text-success' },
+  expired: { icon: TimerOff },
+  failed: { icon: CircleAlert, tone: 'text-danger' },
+  cancelled: { icon: CircleStop },
+};
 
 export function ComposerAttachButton({
   disabled,
@@ -196,11 +207,15 @@ export const ComposerToolbar = memo(function ComposerToolbar({
   serviceTier,
   onServiceTierChange,
   scheduleAvailable = false,
-  scheduleActive = false,
-  scheduleLabel,
+  schedule,
   onOpenSchedule,
 }: ComposerToolbarProps) {
   if (voiceActive) return null;
+  const scheduleStatus = schedule?.status ?? 'idle';
+  const { icon: ScheduleIcon, tone: scheduleTone } = scheduleButtonAppearance[scheduleStatus];
+  const scheduleLabel = m.scheduleButton[
+    scheduleStatus === 'active' && schedule?.mode === 'direct' ? 'directActive' : scheduleStatus
+  ];
   return (
     <ComposerToolbarRow>
       <div className="flex shrink-0 items-center gap-1">
@@ -221,21 +236,15 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             title={scheduleLabel}
             aria-label={scheduleLabel}
             className={cn(
-              'relative inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-surface-hover',
-              scheduleActive ? 'text-accent-fg' : 'text-fg-muted hover:text-fg',
+              'inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-surface-hover',
+              scheduleTone ?? 'text-fg-muted hover:text-fg',
               interaction.transition,
               interaction.press,
               interaction.focusRingPanel,
               'disabled:cursor-not-allowed disabled:opacity-50',
             )}
           >
-            <Clock className="size-4" aria-hidden />
-            {scheduleActive ? (
-              <span
-                className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-emerald-500"
-                aria-hidden
-              />
-            ) : null}
+            <ScheduleIcon className="size-4" aria-hidden />
           </button>
         ) : null}
       </div>

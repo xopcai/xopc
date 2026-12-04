@@ -679,6 +679,17 @@
       "pickerDrives": "驱动器"
     },
     "maxAttachmentsReached": "每条消息最多 {{max}} 个文件，请先移除部分附件。",
+    "scheduleButton": {
+      "idle": "盯住这件事",
+      "draft": "盯办待确认",
+      "active": "正在盯办",
+      "directActive": "定时发送中",
+      "paused": "跟进已暂停",
+      "completed": "跟进已结束",
+      "expired": "跟进已到期",
+      "failed": "跟进失败",
+      "cancelled": "跟进已取消"
+    },
     "maxAttachmentsTruncated": "已忽略 {{dropped}} 个文件（每条最多 {{max}} 个）。",
     "attachmentFileTooLarge": "文件「{{name}}」过大（单文件最大 {{maxSize}}）。",
     "attachmentLoadFailed": "加载附件失败：{{name}}",
