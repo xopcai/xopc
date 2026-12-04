@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BROWSER_CONTROL_ENDPOINT_DESCRIPTOR } from '@xopcai/browser-control-contract';
+import { EMBEDDED_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/embedded';
 import { REMOTE_BROWSER_DESCRIPTOR } from '@xopcai/browser-control-contract/remote';
 import { COMPUTER_DESCRIPTOR, REMOTE_COMPUTER_DESCRIPTOR } from '@xopcai/computer-control-contract';
 
@@ -9,6 +10,7 @@ import {
   endpointArtifactExportDescriptor,
   endpointArtifactImportDescriptor,
   endpointHelloPayloadSchema,
+  endpointToolDescriptorSchema,
   sandboxCommandDescriptor,
   sandboxWorkspaceDescriptor,
 } from '@xopcai/endpoint-tools-protocol';
@@ -40,6 +42,32 @@ describe('EndpointToolPolicy', () => {
     expect(BROWSER_CONTROL_ENDPOINT_DESCRIPTOR.confirmation).toBe('never');
     expect(BROWSER_CONTROL_ENDPOINT_DESCRIPTOR.maxConcurrency).toBe(4);
   });
+
+  it('issues a turn claim when Electron registers its embedded browser', () => {
+    const registry = new EndpointRegistry();
+    const hello = endpointHelloPayloadSchema.parse({
+      principalId: 'electron-device', endpointId: 'electron-desktop',
+      connectionInstanceId: '11111111-1111-4111-8111-111111111111',
+      displayName: 'xopc Desktop', kind: 'desktop', platform: 'darwin', appVersion: 'test',
+      availability: 'foreground', nonce: 'test-nonce', signedAt: Date.now(), signature: 'test-signature-placeholder',
+      tools: [COMPUTER_DESCRIPTOR, EMBEDDED_BROWSER_DESCRIPTOR],
+    });
+    const registered = registry.register(hello, 'connection', { readyState: 1, send: () => {}, close: () => {} });
+    expect(registry.verifyTurnClaim(hello.endpointId, registered.turnToken)).toBe(true);
+  });
+
+  it('rejects changes to the embedded browser policy fields', () => {
+    const descriptor = endpointToolDescriptorSchema.parse(EMBEDDED_BROWSER_DESCRIPTOR);
+    for (const patch of [
+      { sensitivity: 'public' }, { effect: 'read' }, { confirmation: 'always' },
+      { requiresForeground: true }, { timeoutMs: 60_000 }, { maxConcurrency: 2 },
+      { supportsCancellation: false }, { idempotent: true },
+    ]) {
+      const modified = endpointToolDescriptorSchema.parse({ ...descriptor, ...patch });
+      expect(() => policy.validateDescriptor('desktop', modified)).toThrow('violates its trusted policy');
+    }
+  });
+
   it('registers the browser control catalog with its concurrency limit', () => {
     const registry = new EndpointRegistry();
     const hello = endpointHelloPayloadSchema.parse({
