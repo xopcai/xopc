@@ -65,6 +65,15 @@ export type ComposioSessionsClient = {
       }>;
     }>;
   };
+  tools?: {
+    getRawComposioToolBySlug(slug: string): Promise<{
+      slug: string;
+      toolkit?: { slug: string };
+      description?: string;
+      inputParameters?: unknown;
+      tags?: string[];
+    }>;
+  };
   toolkits?: {
     get(slug: string): Promise<{
       composioManagedAuthSchemes?: string[];

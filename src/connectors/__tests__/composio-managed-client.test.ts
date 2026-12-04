@@ -11,7 +11,7 @@ describe('ManagedComposioClient', () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       expect(new Headers(init?.headers).get('authorization')).toBe('Bearer cloud-token');
-      if (url.endsWith('/connectors/composio/toolkits/gmail/tools?query=latest%20mail')) {
+      if (url.endsWith('/connectors/composio/toolkits/gmail/tools?query=latest%20mail&accountId=account_1')) {
         return json({ result: { toolSchemas: { send: { toolSlug: 'GMAIL_SEND_EMAIL' } } } });
       }
       if (url.endsWith('/connectors/composio/execute')) {

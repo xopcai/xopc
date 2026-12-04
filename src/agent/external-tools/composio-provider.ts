@@ -8,13 +8,12 @@ import { executeExternalOperation, ExternalEffectNotAppliedError } from '../../c
 import { CapabilityError } from '../../capabilities/runtime/errors.js';
 import { getConnectorDefinition } from '../../connectors/catalog.js';
 import { listConnectorInstances } from '../../connectors/instances.js';
-import { ComposioSessionsAdapter } from '../../connectors/composio-sessions.js';
+import { ComposioSessionsAdapter, createComposioActionSession } from '../../connectors/composio-sessions.js';
 import {
   getConfiguredComposioAuthConfigs,
   getComposioToolkitScope,
-  isComposioActionAllowedByCatalog,
-  scopeForComposioAction,
 } from '../../connectors/composio.js';
+import { currentComposioAction, readComposioActions } from '../../connectors/composio-actions.js';
 import type { ConnectorActionMetadata, ConnectorInstallationPolicy } from '../../connectors/types.js';
 import { isToolInputSchema } from '../../connectors/connection-capabilities.js';
 import { connectorPrincipalForSession } from '../../connectors/principal.js';
@@ -46,6 +45,7 @@ import type {
 } from './types.js';
 
 const CONNECTION_ARGUMENT = 'xopcAccountId';
+const SCOPE_ORDER = { read: 1, write: 2, admin: 3 };
 const log = createLogger('ComposioToolProvider');
 const BATCH_READ_ACTIONS = new Set([
   'GMAIL_GET_PROFILE', 'GMAIL_GET_EMAIL', 'GMAIL_LIST_LABELS',
@@ -71,7 +71,7 @@ function textResult(value: unknown): AgentToolResult<Record<string, unknown>> {
 }
 
 function actionDigest(action: ConnectorActionMetadata): string {
-  const { cachedAt: _cachedAt, ...contract } = action;
+  const { cachedAt: _cachedAt, schemaVersion: _schemaVersion, ...contract } = action;
   return connectorArgumentsHash(contract);
 }
 
@@ -139,44 +139,9 @@ function syncLocalOwnerInstallations(config: Config | undefined): void {
   }
 }
 
-function toolkitForAction(actionId: string, candidates: string[]): string | undefined {
-  const normalizedAction = actionId.trim().toUpperCase();
-  return [...candidates]
-    .sort((left, right) => right.length - left.length)
-    .find((toolkit) => (
-      normalizedAction === toolkit.toUpperCase()
-      || normalizedAction.startsWith(`${toolkit.toUpperCase()}_`)
-    ));
-}
-
-function contractFromSearch(
-  connectorId: string,
-  toolkit: string,
-  actionId: string,
-  value: unknown,
-): ConnectorActionMetadata {
-  const row = value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-  const risk = scopeForComposioAction(actionId);
-  return {
-    connectorId,
-    actionId,
-    toolkit,
-    scope: risk.scope,
-    curated: risk.curated,
-    inputSchema: row.inputSchema,
-    cachedAt: new Date().toISOString(),
-  };
-}
-
-function schemaSummary(value: unknown, fallback: string): string {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
-  const row = value as Record<string, unknown>;
-  for (const candidate of [row.description, row.title, row.name]) {
-    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-  }
-  return fallback;
+function storedAction(connectorId: string, actionId: string): ConnectorActionMetadata | undefined {
+  const action = listConnectorActionMetadata(connectorId).find(item => item.actionId === actionId);
+  return action && currentComposioAction(action);
 }
 
 function actionInputSchema(action: ConnectorActionMetadata): Record<string, unknown> {
@@ -216,17 +181,33 @@ export class ComposioToolProvider implements ExternalToolProvider {
       const toolkit = toolkitFromInstallation(installation);
       let phase: 'create_session' | 'search' = 'create_session';
       try {
-        const session = await this.adapter.createSession({
-          principalId: available.principalId,
-          toolkits: [toolkit],
-          authConfigs: getConfiguredComposioAuthConfigs(this.deps.getConfig(), [toolkit]),
-        });
-        phase = 'search';
-        return {
-          installation,
-          toolkit,
-          result: await session.search({ query, toolkits: [toolkit] }),
-        };
+        const bindings = available.context
+          ? connectionBindings(available.context.conversationId).filter(binding => binding.target.type === 'connector'
+            && binding.target.connectorId === installation.connectorId) : [];
+        const boundIds = bindings.flatMap(binding => binding.accountId ? [binding.accountId] : []);
+        const scopedIds = context ? [context.accountId] : boundIds;
+        const active = currentAccountConnections(listConnectorConnections({
+          principalId: available.principalId, connectorId: installation.connectorId,
+        }));
+        const eligible = active.filter(connection => canAccessConnectorAccount(connection, installation, available.agentId)
+          && (!scopedIds.length || scopedIds.includes(connection.accountId!))
+          && (!boundIds.length || boundIds.includes(connection.accountId!)));
+        const accounts = eligible.length || active.length || scopedIds.length || installation.selectedAccountIds !== null
+          ? eligible : [undefined];
+        const searches = await Promise.allSettled(accounts.map(async connection => {
+          const session = await createComposioActionSession(this.adapter, {
+            principalId: available.principalId,
+            toolkit,
+            connection,
+            authConfigs: getConfiguredComposioAuthConfigs(this.deps.getConfig(), [toolkit]),
+          });
+          phase = 'search';
+          return readComposioActions(await session.search({ query, toolkits: [toolkit] }), installation.connectorId, toolkit);
+        }));
+        const completed = searches.filter(search => search.status === 'fulfilled');
+        const failure = searches.find(search => search.status === 'rejected');
+        if (!completed.length && failure) throw failure.reason;
+        return { installation, toolkit, contracts: completed.flatMap(search => search.value) };
       } catch (cause) {
         throw new ExternalToolSearchError(phase, [toolkit], cause);
       }
@@ -241,28 +222,24 @@ export class ComposioToolProvider implements ExternalToolProvider {
           : new ExternalToolSearchError('search', [], attempt.reason));
         continue;
       }
-      const { installation, toolkit, result } = attempt.value;
+      const { installation, toolkit, contracts } = attempt.value;
       this.unavailableToolkits.delete(toolkit);
-      const schemas = result && typeof result === 'object' && !Array.isArray(result)
-        ? (result as Record<string, unknown>).toolSchemas
-        : undefined;
-      if (!schemas || typeof schemas !== 'object' || Array.isArray(schemas)) continue;
-      for (const [actionId, schema] of Object.entries(schemas)) {
-        if (toolkitForAction(actionId, [toolkit]) !== toolkit || !isComposioActionAllowedByCatalog(actionId)) continue;
-        const inputSchema = schema && typeof schema === 'object' ? (schema as Record<string, unknown>).inputSchema : undefined;
-        if (!isToolInputSchema(inputSchema)) continue;
-        upsertConnectorActionMetadata(contractFromSearch(
-          installation.connectorId,
-          toolkit,
-          actionId,
-          schema,
-        ));
+      const byId = new Map<string, typeof contracts[number]>();
+      for (const contract of contracts) {
+        const existing = byId.get(contract.metadata.actionId);
+        if (!existing || SCOPE_ORDER[contract.metadata.scope] > SCOPE_ORDER[existing.metadata.scope]) {
+          byId.set(contract.metadata.actionId, contract);
+        }
+      }
+      for (const { metadata, description } of byId.values()) {
+        upsertConnectorActionMetadata(metadata);
+        if (SCOPE_ORDER[metadata.scope] > SCOPE_ORDER[installation.maxScope]) continue;
         hits.push({
-          toolRef: externalToolRef(this.source, installation.id, actionId),
+          toolRef: externalToolRef(this.source, installation.id, metadata.actionId),
           source: this.source,
           namespace: toolkit,
-          title: actionId,
-          summary: schemaSummary(schema, `Run ${actionId} in ${toolkit}.`),
+          title: metadata.actionId,
+          summary: description,
         });
       }
     }
@@ -293,9 +270,9 @@ export class ComposioToolProvider implements ExternalToolProvider {
     if (!resolved) return undefined;
     if (context && resolved.installation.connectorId !== context.connectorId) return undefined;
     const toolkit = toolkitFromInstallation(resolved.installation);
-    const action = listConnectorActionMetadata(resolved.installation.connectorId)
-      .find((candidate) => candidate.actionId === resolved.actionId);
-    if (!action || !isToolInputSchema(action.inputSchema) || !isComposioActionAllowedByCatalog(action.actionId)) return undefined;
+    const action = storedAction(resolved.installation.connectorId, resolved.actionId);
+    if (!action || !isToolInputSchema(action.inputSchema) || action.toolkit !== toolkit
+      || SCOPE_ORDER[action.scope] > SCOPE_ORDER[resolved.installation.maxScope]) return undefined;
     const summary = `Run ${action.actionId} in ${toolkit}.`;
     const available = this.availableInstallations();
     const accounts = currentAccountConnections(listConnectorConnections({ principalId: available.principalId,
@@ -335,9 +312,8 @@ export class ComposioToolProvider implements ExternalToolProvider {
       executionArgs = hook.params ?? args;
     }
     const toolkit = toolkitFromInstallation(resolved.installation);
-    const action = listConnectorActionMetadata(resolved.installation.connectorId)
-      .find((candidate) => candidate.actionId === resolved.actionId);
-    if (!action || !isToolInputSchema(action.inputSchema) || !isComposioActionAllowedByCatalog(resolved.actionId)) {
+    const action = storedAction(resolved.installation.connectorId, resolved.actionId);
+    if (!action || !isToolInputSchema(action.inputSchema) || action.toolkit !== toolkit) {
       return textResult('The exact action contract is unavailable. Search and describe the tool again.');
     }
     let fresh = await this.adapter.syncConnections({ principalId: available.principalId });
@@ -412,7 +388,7 @@ export class ComposioToolProvider implements ExternalToolProvider {
       const current = this.availableInstallations();
       const installation = this.resolve(toolRef, current.installations)?.installation;
       const active = getConnectorConnection(connection.id);
-      const contract = listConnectorActionMetadata(resolved.installation.connectorId).find(item => item.actionId === action.actionId);
+      const contract = storedAction(resolved.installation.connectorId, action.actionId);
       if (!installation || current.principalId !== available.principalId || current.agentId !== available.agentId
         || current.context?.conversationId !== available.context?.conversationId
         || !active || active.status !== 'active' || active.accountId !== connection.accountId

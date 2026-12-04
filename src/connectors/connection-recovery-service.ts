@@ -8,8 +8,8 @@ import { readCurrentTranscriptId } from '../storage/sqlite/session-repository.js
 import type { SessionInput } from '../storage/sqlite/session-input-repository.js';
 import { getSessionInputState } from '../storage/sqlite/session-input-repository.js';
 import { cancelConnectionObjective, getActiveConnectionWait, getConnectionWait, hasPendingConnectionMessages, interruptedConnectionMessage, publishConnectionWait, queueConnectionResolution, updateConnectionWait, listConnectionWaitsToCheck, reconcileConnectionWaits } from '../storage/sqlite/connection-wait-repository.js';
-import { getConnectorConnection, getConnectorInstallation, listConnectorConnections, upsertConnectorInstallation } from '../storage/sqlite/connector-repository.js';
-import { capabilityActions, isToolInputSchema, missingConnectionCapabilities } from './connection-capabilities.js';
+import { getConnectorConnection, getConnectorInstallation, listConnectorActionMetadata, listConnectorConnections, upsertConnectorActionMetadata, upsertConnectorInstallation } from '../storage/sqlite/connector-repository.js';
+import { capabilityActions, missingConnectionCapabilities } from './connection-capabilities.js';
 import { readPluginConnection } from './plugin-connection.js';
 import { connectionCandidateAlternatives, resolveConnectionCandidate } from './connection-candidates.js';
 import { getConnectorDefinition } from './catalog.js';
@@ -18,8 +18,9 @@ import { getInstalledConnectorDefinition, listConnectorInstances } from './insta
 import { getConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { canAccessConnectorAccount, currentAccountConnections } from './account-access.js';
 import { createLogger } from '../utils/logger.js';
-import { getConfiguredComposioAuthConfigs, scopeForComposioAction, isComposioActionAllowedByCatalog } from './composio.js';
-import { ComposioSessionsAdapter } from './composio-sessions.js';
+import { getConfiguredComposioAuthConfigs } from './composio.js';
+import { currentComposioAction, readComposioActions, scopeForComposioAction } from './composio-actions.js';
+import { ComposioSessionsAdapter, createComposioActionSession } from './composio-sessions.js';
 import { connectorPrincipalForSession } from './principal.js';
 import type { ConnectionNeed, ConnectionNeedView, ConnectionWait, ConnectionWaitSnapshot, ConnectionWaitView } from '@xopcai/gateway-contract';
 
@@ -177,7 +178,17 @@ export class ConnectionRecoveryService {
       const authorizationMode = definition?.runtime.type === 'composio' && definition.runtime.role === 'toolkit' ? 'browser' : 'desktop';
       const installation = getConnectorInstallation(`${id}-${wait.principalId}`);
       const cli = instance?.materialized.type === 'cli' ? getCliAdapter(instance.materialized.adapterId) : undefined;
-      const requiredScope = Math.max(1, ...need.capabilities.filter(capability => cli || /^[A-Z]+_/.test(capability)).map(capability => SCOPE_ORDER[cli ? cli.curatedActions[capability] ?? 'read' : scopeForComposioAction(capability).scope]));
+      const explicitActions = need.capabilities.filter(capability => /^[A-Z0-9]+_/.test(capability));
+      const cached = !cli && explicitActions.length ? listConnectorActionMetadata(id) : [];
+      const requiredScope = Math.max(1, ...(cli ? need.capabilities : explicitActions).map(capability => {
+        if (cli) return SCOPE_ORDER[cli.curatedActions[capability] ?? 'read'];
+        const stored = cached.find(action => action.actionId === capability);
+        if (stored) return SCOPE_ORDER[currentComposioAction(stored).scope];
+        const runtime = definition?.runtime;
+        const toolkit = runtime?.type === 'composio' && runtime.role === 'toolkit' ? runtime.toolkit : undefined;
+        const risk = scopeForComposioAction(capability, [], toolkit);
+        return SCOPE_ORDER[risk.curated ? risk.scope : 'read'];
+      }));
       const scopeBlocked = requiredScope > SCOPE_ORDER[installation?.maxScope ?? 'read'];
       const all = listConnectorConnections({ principalId: wait.principalId, connectorId: id });
       const requested = need.accountId ? all.find(connection => connection.accountId === need.accountId) : undefined;
@@ -274,16 +285,14 @@ export class ConnectionRecoveryService {
         const toolkit = definition.runtime.toolkit;
         const selected = views.find(view => view.key === need.key);
         const connection = selected?.connectionId ? getConnectorConnection(selected.connectionId) : undefined;
-        const session = await this.adapter.createSession({ principalId: wait.principalId, toolkits: [toolkit],
-          backendId: selected?.accountId ? getConnectorAccount(selected.accountId)?.backendId : undefined,
-          ...(typeof connection?.metadata.providerPrincipalId === 'string' ? { providerPrincipalId: connection.metadata.providerPrincipalId } : {}),
-          ...(connection ? { connectedAccounts: { [toolkit]: [connection.providerConnectionId] } } : {}),
-          authConfigs: typeof connection?.metadata.authConfigId === 'string' ? { [toolkit]: connection.metadata.authConfigId } : undefined });
+        if (!connection) throw new Error('Composio account is unavailable.');
+        const session = await createComposioActionSession(this.adapter, { principalId: wait.principalId, toolkit, connection });
         const result = await session.search({ query: `${toolkit} ${need.capabilities.join(' ')} ${capabilityActions(need).flat().join(' ')}`, toolkits: [toolkit] });
-        const schemas = result && typeof result === 'object' ? (result as Record<string, unknown>).toolSchemas : undefined;
-        const actions = new Set(Object.entries(schemas && typeof schemas === 'object' ? schemas : {})
-          .filter(([action, value]) => value && typeof value === 'object' && isToolInputSchema((value as Record<string, unknown>).inputSchema)
-            && isComposioActionAllowedByCatalog(action)).map(([action]) => action));
+        const contracts = readComposioActions(result, id, toolkit);
+        const maxScope = getConnectorInstallation(`${id}-${wait.principalId}`)?.maxScope ?? 'read';
+        const actions = new Set(contracts.filter(({ metadata }) => SCOPE_ORDER[metadata.scope] <= SCOPE_ORDER[maxScope])
+          .map(({ metadata }) => metadata.actionId));
+        for (const { metadata } of contracts) upsertConnectorActionMetadata(metadata);
         const missing = missingConnectionCapabilities(need, actions);
         if (missing.length) log.warn({ conversationId: wait.conversationId, connectorId: id, missingCapabilities: missing }, 'Connected app lacks required tool contracts');
         return { ...need, capabilityError: missing.length
