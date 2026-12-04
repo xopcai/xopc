@@ -296,7 +296,7 @@ describe('personal Agent identity', () => {
       const createdSchedule = await fetch(scheduleUrl, { method: 'POST', headers, body: JSON.stringify(scheduleInput) });
       expect(createdSchedule.status).toBe(201);
       const { payload: schedule } = await createdSchedule.json();
-      expect(schedule).toMatchObject({ action: { kind: 'delegate_task', conversationId, agentId }, state: { nextRunAtMs: expect.any(Number) } });
+      expect(schedule).toMatchObject({ action: { kind: 'assistant_task', conversationId, agentId }, state: { nextRunAtMs: expect.any(Number) } });
       const editScheduleUrl = `${scheduleUrl}/${schedule.id}`;
       const paused = await fetch(editScheduleUrl, { method: 'PATCH', headers, body: JSON.stringify({ enabled: false, expectedRevision: schedule.updatedAtMs }) });
       expect(paused.status).toBe(200);

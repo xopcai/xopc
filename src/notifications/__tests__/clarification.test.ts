@@ -137,7 +137,7 @@ describe('durable clarification notifications', () => {
     const wait = createClarificationWait({ ...request, kind: 'approval', approval: { operation: 'Test approval' } });
     const sendPush = vi.fn().mockResolvedValue('accepted');
     await new NotificationService({ publish: vi.fn(), sendPush }).drain();
-    expect(listNotificationEvents({ since: 0 }).items[0]?.target).toEqual({ kind: 'chat', conversationId, personal: true });
+    expect(listNotificationEvents({ since: 0 }).items[0]?.target).toEqual({ kind: 'chat', conversationId, assistant: true });
     expect(sendPush).toHaveBeenCalledWith(expect.objectContaining({ expiresAt: wait.expiresAt }), expect.any(Function));
   });
 });

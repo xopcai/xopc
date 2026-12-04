@@ -170,7 +170,7 @@ describe('notificationPlanFromGatewayEvent', () => {
       text: '**Finished** the requested work.', displayName: 'Joyce' };
     const plan = notificationPlanFromGatewayEvent('assistant.reply.delivered', payload);
     expect(plan).toMatchObject({ dedupeKey: 'assistant.reply:reply:delivery-1', notification: {
-      type: 'chat.completed', target: { kind: 'chat', conversationId: 'personal-chat', personal: true },
+      type: 'chat.completed', target: { kind: 'chat', conversationId: 'personal-chat', assistant: true },
       title: { en: 'Joyce', zh: 'Joyce' }, body: { en: 'Finished the requested work.', zh: 'Finished the requested work.' },
     } });
     expect(notificationPlanFromGatewayEvent('assistant.reply.delivered', payload)).toEqual(plan);

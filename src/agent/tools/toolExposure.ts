@@ -11,7 +11,7 @@ const EAGER_CORE_TOOLS = new Set([
   'mcp_setup', 'video_draft', 'music_generation', 'image_generation',
   'automation', 'chat_schedule', 'create_share',
   'workbook_read', 'workbook_edit',
-  'delegate_task',
+  'delegate_task', 'delegate_subagent',
   'publish_artifacts', 'task_collaboration', 'publish_task_result',
 ]);
 

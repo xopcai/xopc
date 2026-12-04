@@ -181,7 +181,7 @@ describe('EndpointToolProvider', () => {
       const result = await provider.execute('endpoint:phone:mobile.file.pick', {}, undefined, { toolCallId: 'read-selected' });
       if (mimeType === 'text/plain') expect(JSON.stringify(result.content)).toContain('Selected document body');
       else expect(result.content).toContainEqual(expect.objectContaining({ type: 'image', mimeType: 'image/jpeg', data: expect.any(String) }));
-      expect(result.details).toMatchObject({ endpointSensitivity: 'personal', endpointFiles: [{ fileId }] });
+      expect(result.details).toMatchObject({ endpointSensitivity: 'private', endpointFiles: [{ fileId }] });
     } finally { native.close(); rmSync(root, { recursive: true, force: true }); }
   });
 
