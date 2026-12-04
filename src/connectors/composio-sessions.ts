@@ -16,6 +16,7 @@ import {
 } from '../storage/sqlite/connector-repository.js';
 import { reconcileConnectorAccount } from '../storage/sqlite/connector-account-repository.js';
 import { createLogger } from '../utils/logger.js';
+import { enrichComposioSearch } from './composio-actions.js';
 import { connectorIdentityKey, mergeConnectorIdentity } from './connector-identity.js';
 import type {
   ComposioSessionLike,
@@ -158,6 +159,24 @@ function missingAuthConfigMessage(error: unknown, toolkit: string, authConfigId?
     + 'Create one in the Composio dashboard, enable it for Tool Router, then select it in the connector settings.';
 }
 
+export function createComposioActionSession(adapter: Pick<ComposioSessionsAdapter, 'createSession'>, input: {
+  principalId: string;
+  toolkit: string;
+  connection?: ConnectorConnection;
+  authConfigs?: Record<string, string>;
+}): Promise<ComposioSessionLike> {
+  const { toolkit, connection } = input;
+  const authConfigId = connection ? readString(connection.metadata, ['authConfigId']) : undefined;
+  return adapter.createSession({
+    principalId: input.principalId,
+    toolkits: [toolkit],
+    backendId: connection?.accountId ? getConnectorAccount(connection.accountId)?.backendId : undefined,
+    providerPrincipalId: connection ? readString(connection.metadata, ['providerPrincipalId']) : undefined,
+    connectedAccounts: connection ? { [toolkit]: [connection.providerConnectionId] } : undefined,
+    authConfigs: connection ? (authConfigId ? { [toolkit]: authConfigId } : undefined) : input.authConfigs,
+  });
+}
+
 export class ComposioSessionsAdapter {
   private readonly createClient: ClientFactory;
   private readonly injectedClient: boolean;
@@ -234,10 +253,24 @@ export class ComposioSessionsAdapter {
         ? { connectedAccounts: context.connectedAccounts }
         : {}),
     };
-    return client.sessions.create(
+    const session = await client.sessions.create(
       context.providerPrincipalId ?? createComposioPrincipalId(context.principalId, context.installationScope),
       config,
     );
+    const tools = client.tools;
+    const toolkit = context.toolkits?.length === 1 ? context.toolkits[0] : undefined;
+    if (!tools || !toolkit) return session;
+    return {
+      sessionId: session.sessionId,
+      toolkits: (...args) => session.toolkits(...args),
+      authorize: (...args) => session.authorize(...args),
+      execute: (...args) => session.execute(...args),
+      search: async (params) => enrichComposioSearch(
+        await session.search(params),
+        toolkit,
+        slug => tools.getRawComposioToolBySlug(slug),
+      ),
+    };
   }
 
   async getToolkitAuthState(toolkit: string): Promise<ComposioToolkitAuthState> {
