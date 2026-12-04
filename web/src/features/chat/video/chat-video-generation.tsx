@@ -7,7 +7,7 @@ import useSWR from 'swr';
 import { Button } from '@/components/ui/button';
 import { GenerationPlaceholder } from '@/features/chat/generation-placeholder';
 import { MediaGenerationCard, MediaGenerationDetails, MediaGenerationPreview } from '@/features/chat/media-generation-card';
-import { findMediaGenerationReplyIndexes, resolveMediaGenerationReplyIndex } from '@/features/chat/media-generation-replies';
+import { findMediaGenerationReplyIndexes, mediaTimelineId, previousVideoTranscriptsId } from '@/features/chat/media-generation-replies';
 import type { ChatTimelineEntry } from '@/features/chat/messages/message-list';
 import type { Message } from '@/features/chat/messages/messages.types';
 import { GeneratedVideo } from '@/features/media-playback/generated-video';
@@ -51,8 +51,9 @@ export function useChatVideoGeneration(conversationId: string | null, language: 
   chatBusy?: boolean;
   readOnly?: boolean;
   onAdjust?: () => void;
+  sourceId?: string;
 } = {}) {
-  const { chatBusy = false, readOnly = false, onAdjust } = options;
+  const { chatBusy = false, readOnly = false, onAdjust, sourceId } = options;
   const url = conversationId ? jobsUrl(conversationId) : null;
   const { data, mutate } = useSWR<VideoGenerationSession | null>(url, async (key: string) => {
     try {
@@ -122,6 +123,7 @@ export function useChatVideoGeneration(conversationId: string | null, language: 
     };
   }, [conversationId, mutate]);
 
+  const archivedSource = data?.jobs.find(job => job.transcriptId !== data.transcriptId && mediaTimelineId('video', job.id) === sourceId);
   const timelineEntries = useMemo<ChatTimelineEntry[]>(() => {
     if (!data || !url || !conversationId) return [];
     const renderJob = (job: VideoGenerationJob) =>
@@ -130,36 +132,38 @@ export function useChatVideoGeneration(conversationId: string | null, language: 
     const previous = data.jobs.filter(job => job.transcriptId !== data.transcriptId);
     const replyIndexes = active.length || draft ? findMediaGenerationReplyIndexes(messages, 'video_draft') : undefined;
     const entries: ChatTimelineEntry[] = active.map(job => ({
-      id: `video-generation:${job.id}`,
+      id: mediaTimelineId('video', job.id),
       timestamp: job.draftCreatedAt ?? job.createdAt,
-      afterMessageIndex: replyIndexes
-        ? resolveMediaGenerationReplyIndex(messages, 'video_draft', replyIndexes, job.id, job.draftCreatedAt ?? job.createdAt)
-        : undefined,
+      afterMessageIndex: replyIndexes?.get(job.id),
       content: renderJob(job),
     }));
     if (draft) entries.push({
-      id: `video-generation:${draft.id}`,
+      id: mediaTimelineId('video', draft.id),
       timestamp: draft.createdAt,
-      afterMessageIndex: replyIndexes
-        ? resolveMediaGenerationReplyIndex(messages, 'video_draft', replyIndexes, draft.id, draft.createdAt)
-        : undefined,
+      afterMessageIndex: replyIndexes?.get(draft.id),
       content: <VideoDraftCard draft={draft} conversationId={conversationId} language={language}
         configured={configured} modelChanged={draft.modelRef !== data.modelRef}
         readOnly={readOnly} disabled={chatBusy || Boolean(submitting)} submitting={submitting === draftKey}
         error={failure?.key === draftKey ? failure?.message : undefined} onAdjust={onAdjust} onConfirm={confirmDraft} />,
     });
-    if (previous.length) entries.push({
-      id: 'video-generation:previous-transcripts',
-      timestamp: previous[0].createdAt,
+    if (archivedSource) entries.push({
+      id: mediaTimelineId('video', archivedSource.id),
+      timestamp: archivedSource.createdAt,
+      content: renderJob(archivedSource),
+    });
+    const previousGrouped = previous.filter(job => job !== archivedSource);
+    if (previousGrouped.length) entries.push({
+      id: previousVideoTranscriptsId,
+      timestamp: previousGrouped[0].createdAt,
       content: <details className="w-full max-w-lg rounded-xl border border-edge-subtle px-4 py-3">
         <summary className="cursor-pointer text-sm text-fg-muted">{labels[language].previous}</summary>
-        <div className="mt-3 space-y-3">{previous.map(renderJob)}</div>
+        <div className="mt-3 space-y-3">{previousGrouped.map(renderJob)}</div>
       </details>,
     });
     return entries;
-  }, [data, draft, draftKey, configured, readOnly, chatBusy, submitting, failure, onAdjust, confirmDraft, conversationId, language, messages, url]);
+  }, [data, draft, draftKey, configured, readOnly, chatBusy, submitting, failure, onAdjust, confirmDraft, conversationId, language, messages, archivedSource, url]);
 
-  return { draft, confirmDraft, timelineEntries };
+  return { draft, confirmDraft, timelineEntries, archivedSourceId: archivedSource && sourceId };
 }
 
 function VideoDraftCard({ draft, conversationId, language, configured, modelChanged, readOnly, disabled, submitting, error, onAdjust, onConfirm }: {

@@ -98,6 +98,7 @@ import { createMusicGenerationTool } from './music-generation-tool.js';
 import { createImageGenerationTool } from './image-generation-tool.js';
 import { createVideoDraftTool } from './video-draft-tool.js';
 import { createImageGenerateTool } from './image-generate-tool.js';
+import { isAsyncMediaChatChannel, isAsyncMediaChatSession } from '../../media/async-chat-session.js';
 import { BrowserNotReadyError, checkBrowserReadiness } from '../../browser/index.js';
 import { createBrowserDriver } from '../../browser/drivers/create-driver.js';
 import { RemoteDeviceBrowserDriver } from '../../browser/remote/device-driver.js';
@@ -605,17 +606,25 @@ export class AgentToolsFactory {
       modelHasVision,
       agentId: options?.agentId,
     });
-    const imageGenerateTool = createImageGenerateTool({
-      config: cfg,
-      workspace,
-      agentId: options?.agentId ?? (cfg ? resolveDefaultAgentId() : 'main'),
-      bus,
-      getContext: () =>
-        executionToolPolicy.taskExecution
-          || (currentConversationId() && getSessionMetadata(currentConversationId()!)?.sessionType === 'heartbeat')
-          ? null
-          : this.deps.getCurrentContext(),
-    });
+    const isAsyncMediaSession = (id: string | undefined): string | undefined => {
+      if (!id) return undefined;
+      const sessionMeta = isXopcDatabaseOpen() ? getSessionMetadata(id) : null;
+      return isAsyncMediaChatSession(sessionMeta) ? id : undefined;
+    };
+    const registerAsyncMediaTools = Boolean(isAsyncMediaSession(executionConversationId)) && !executionToolPolicy.taskExecution;
+    const imageGenerateTool = registerAsyncMediaTools
+      ? null
+      : createImageGenerateTool({
+          config: cfg,
+          workspace,
+          agentId: options?.agentId ?? (cfg ? resolveDefaultAgentId() : 'main'),
+          bus,
+          getContext: () =>
+            executionToolPolicy.taskExecution
+              || (currentConversationId() && getSessionMetadata(currentConversationId()!)?.sessionType === 'heartbeat')
+              ? null
+              : this.deps.getCurrentContext(),
+        });
     const agentId = options?.agentId;
     const resolvedAgentId = agentId
       ?? (executionConversationId ? getSessionMetadata(executionConversationId)?.agentId : undefined)
@@ -672,19 +681,25 @@ export class AgentToolsFactory {
       if (!id || (current && (current.conversationId !== id || current.channel !== 'webchat'))) return undefined;
       return isWebMediaSession(id);
     };
+    const asyncMediaConversation = () => {
+      const id = currentConversationId();
+      const current = this.deps.getCurrentContext();
+      if (!id || (current && (current.conversationId !== id || !isAsyncMediaChatChannel(current.channel)))) return undefined;
+      return isAsyncMediaSession(id);
+    };
     const registerWebMediaTools = Boolean(isWebMediaSession(executionConversationId));
-    const webMediaTools = registerWebMediaTools
+    const asyncMediaTools = registerAsyncMediaTools
       ? [
-          createVideoDraftTool(webMediaConversation),
-          createMusicGenerationTool(webMediaConversation),
+          createVideoDraftTool(asyncMediaConversation),
+          createMusicGenerationTool(asyncMediaConversation),
           createImageGenerationTool({
-            getConversationId: webMediaConversation,
+            getConversationId: asyncMediaConversation,
             getConfig: () => this.deps.getConfig?.(),
             getAgentId: () => resolvedAgentId,
           }),
         ]
       : [];
-    const optionalTools = [imageTool, imageGenerateTool, ...webMediaTools].filter((t) => t != null) as any[];
+    const optionalTools = [imageTool, imageGenerateTool, ...asyncMediaTools].filter((t) => t != null) as any[];
     if (registerWebMediaTools && !executionToolPolicy.taskExecution) {
       optionalTools.push(createWorkbookReadTool(webMediaConversation), createWorkbookEditTool(webMediaConversation));
     }

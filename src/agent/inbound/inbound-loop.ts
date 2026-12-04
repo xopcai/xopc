@@ -48,6 +48,13 @@ import {
   runExternalDirectTurn,
 } from '../external/index.js';
 import { verifiedChannelInbound } from '../../channels/verified-inbound.js';
+import { isAsyncMediaChatChannel } from '../../media/async-chat-session.js';
+import {
+  confirmPendingVideoDraft,
+  formatVideoDraftConfirmationReply,
+  hasPendingVideoDraft,
+  isVideoDraftConfirmationText,
+} from '../../video-generation/confirm-draft.js';
 import { inboundMessageLogRequestId } from '../service-inbound-utils.js';
 
 /** Initial back-off when bus consume fails. Doubles each consecutive failure. */
@@ -294,6 +301,28 @@ export class InboundLoop {
                 return;
               }
             }
+          }
+
+          if (
+            !externalOwnsSlash
+            && typeof effectiveContent === 'string'
+            && !msg.attachments?.length
+            && !msg.media?.length
+            && isAsyncMediaChatChannel(sessionContext.channel)
+            && isVideoDraftConfirmationText(effectiveContent)
+            && hasPendingVideoDraft(sessionContext.conversationId)
+          ) {
+            const confirmation = await confirmPendingVideoDraft({
+              conversationId: sessionContext.conversationId,
+            });
+            await this.cfg.bus.publishOutbound({
+              channel: sessionContext.channel,
+              chat_id: sessionContext.chatId,
+              content: formatVideoDraftConfirmationReply(effectiveContent, confirmation),
+              type: 'message',
+              ...(sessionContext.metadata ? { metadata: sessionContext.metadata } : {}),
+            });
+            return;
           }
 
           inboundMsg =

@@ -529,16 +529,19 @@ export class SessionManager {
       // orphan assistant bubble. For the initial tail load, pull older raw pages until the visible
       // slice starts at a user row or history is exhausted. Invisible pages and sparse user-only
       // tails can hide every saved reply; cross them until a reply or a visible page is found.
+      // Also skip invisible pages when prepending history for scrolling or a source link.
       // The raw-row budget is soft when diagnostics leave less than a page of visible history.
       while (
-        offset === 0 &&
-        !beforeCursor &&
         hasMore &&
         nextBeforeCursor &&
-        (raw.length < INITIAL_HISTORY_MAX_RAW_ROWS || messages.length < INITIAL_HISTORY_PAGE_LIMIT
-          || !messages.some(message => message.role === 'user')) &&
-        (messages[0]?.role === 'assistant' || (messages.length < INITIAL_HISTORY_PAGE_LIMIT
-          && !messages.some(message => message.role === 'assistant')))
+        (messages.length === 0 || (
+          offset === 0 &&
+          !beforeCursor &&
+          (raw.length < INITIAL_HISTORY_MAX_RAW_ROWS || messages.length < INITIAL_HISTORY_PAGE_LIMIT
+            || !messages.some(message => message.role === 'user')) &&
+          (messages[0]?.role === 'assistant' || (messages.length < INITIAL_HISTORY_PAGE_LIMIT
+            && !messages.some(message => message.role === 'assistant')))
+        ))
       ) {
         const previousCursor = nextBeforeCursor;
         data = await loadPage(0, previousCursor);

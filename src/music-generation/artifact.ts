@@ -14,8 +14,12 @@ import type { MusicProvider } from './provider.js';
 
 const MAX_AUDIO_BYTES = 24 * 1024 * 1024;
 
-function artifactPath(id: string): string {
+export function musicArtifactPath(id: string): string {
   return resolveMediaBufferPath(`music-${id}.mp3`, 'outbound');
+}
+
+function artifactPath(id: string): string {
+  return musicArtifactPath(id);
 }
 
 export async function musicArtifactExists(id: string): Promise<boolean> {

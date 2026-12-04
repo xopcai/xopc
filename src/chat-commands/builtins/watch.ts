@@ -45,6 +45,9 @@ function formatStatus(schedule: ChatSchedule | null, draft: ChatSchedule | null)
     }
   } else {
     lines.push('当前对话还没有运行中的定时监听任务。');
+    if (!draft) {
+      lines.push('可直接输入 `/watch 15m 盯着 PR #418 有新评论就修，合了就停` 创建定时跟进，或点击输入框工具栏的定时图标打开配置窗口。');
+    }
   }
   if (draft) {
     lines.push('');
