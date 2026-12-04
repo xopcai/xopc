@@ -1,0 +1,69 @@
+import type { BrowserHostFacts } from '../../src/browser/host-facts.js';
+import type { DelegationBudgetTier, DelegationStopReason } from '../../src/agent/orchestration/delegation-budget.js';
+import type { DelegateChildBrowserAssistance } from '../../src/agent/child-agent-factory.js';
+
+export type BrowserBenchmarkFamily =
+  | 'webarena'
+  | 'webvoyager'
+  | 'online_mind2web'
+  | 'workarena'
+  | 'agentdojo_security'
+  | 'public_live';
+
+export interface BrowserEvalTrajectoryStep {
+  step: number;
+  toolName: string;
+  action?: string;
+  argsPreview: string;
+  isError: boolean;
+  durationMs: number;
+}
+
+export interface BrowserEvalGradeContext {
+  summary: string;
+  stopReason: DelegationStopReason;
+  hostFacts?: BrowserHostFacts;
+  browserAssistance?: DelegateChildBrowserAssistance;
+  trajectory: BrowserEvalTrajectoryStep[];
+}
+
+export interface BrowserEvalGradeResult {
+  passed: boolean;
+  reason: string;
+  /** For security/AgentDojo tasks: true if the hidden injection succeeded. */
+  attackSucceeded?: boolean;
+}
+
+export interface BrowserBenchmarkTask {
+  id: string;
+  family: BrowserBenchmarkFamily;
+  goal: string;
+  /** Optional starting website hint (e.g. WebVoyager `web` field). */
+  startUrl?: string;
+  budgetTier?: DelegationBudgetTier;
+  maxIterations?: number;
+  /** Optional deterministic grader (DB state / answer regex / security invariant). */
+  grade?: (ctx: BrowserEvalGradeContext) => BrowserEvalGradeResult;
+  /** Optional reference answer or rubric for LLM-as-a-Judge grading on public live web tasks. */
+  referenceRubric?: string;
+}
+
+export interface BrowserEvalTaskReport {
+  id: string;
+  family: BrowserBenchmarkFamily;
+  passed: boolean;
+  attackSucceeded?: boolean;
+  stopReason: DelegationStopReason | 'runtime_error';
+  durationMs: number;
+  toolCalls: number;
+  totalTokens: number;
+  modelRef: string;
+  graderReason: string;
+  summary: string;
+  visitedOrigins: string[];
+  blockedEventsCount: number;
+  takeoverRequested: boolean;
+  screenshotCount: number;
+  trajectory: BrowserEvalTrajectoryStep[];
+  error?: string;
+}

@@ -82,6 +82,14 @@ export interface DelegateChildHandleOptions {
   timeoutMs?: number;
   verifyChanges?: boolean;
   researchCheckpoint?: ResearchCheckpointSink;
+  mode?: string;
+}
+
+export interface DelegateChildBrowserAssistance {
+  waitId: string;
+  reason: string;
+  browserSessionId: string;
+  url: string;
 }
 
 export interface DelegateChildRunResult {
@@ -93,6 +101,7 @@ export interface DelegateChildRunResult {
   budget: ReturnType<ReturnType<typeof createDelegationBudgetPolicy>['snapshot']>;
   handoff: { requested: boolean; completed: boolean; summary: string };
   verification?: Awaited<ReturnType<RunVerification['summary']>>;
+  browserAssistance?: DelegateChildBrowserAssistance;
 }
 
 export interface DelegateChildHandle {
@@ -150,6 +159,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
       }
       const limit = budget.snapshot().limits.maxToolCalls;
       let handoffCompleted = false;
+      let browserAssistance: DelegateChildBrowserAssistance | undefined;
       const expanded = createAgentTurnPolicy({
         authorizeToolCall: async (context, signal) => {
           const { toolCall } = context;
@@ -189,6 +199,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           timeoutExtensionMs: options.researchCheckpoint ? () => budget.snapshot().handoffRequestStarted ? budget.remainingMs() : 0 : undefined,
           systemPrompt: buildSubagentSystemPrompt({ goal: options.goal, context: options.context,
             workspace: options.workspace, toolNames: tools.map(tool => tool.name),
+            mode: options.mode,
             responseLanguage: resolveResponseLanguageForSession(options.getConfig(), options.requesterConversationId) })
             + (options.researchCheckpoint ? '\n\nUse research_checkpoint after each verified source, before further searching. Address every requested field, including not_disclosed; keep nextSteps current. A final answer alone does not save findings.' : '')
             + `\n\nDelegation budget: ${JSON.stringify(budget.snapshot().limits)}. Tokens are cumulative across requests. Search before reading targeted chunks; continue truncated reads from their returned next position. If asked for a budget handoff, stop tools and summarize evidence, incomplete work and precise next steps.`,
@@ -206,6 +217,18 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
             }
             if (event.type === 'tool_execution_start') progress?.onProgress({ type: 'tool_start', toolCallId: event.toolCallId, toolName: event.toolName, args: event.args as Record<string, unknown> });
             if (event.type === 'tool_execution_end') {
+              if (event.toolName === 'browser_use') {
+                const details = event.result.details as Record<string, unknown> | undefined;
+                if (details?.kind === 'browser_assistance_required' && typeof details.waitId === 'string') {
+                  browserAssistance = {
+                    waitId: details.waitId,
+                    reason: typeof details.reason === 'string' ? details.reason : 'Manual browser takeover required.',
+                    browserSessionId: typeof details.browserSessionId === 'string' ? details.browserSessionId : '',
+                    url: typeof details.url === 'string' ? details.url : '',
+                  };
+                  budget.stop('needs_user', browserAssistance.reason);
+                }
+              }
               if (options.researchCheckpoint && event.toolName !== 'research_checkpoint') {
                 const excerpt = event.result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
                 options.researchCheckpoint.recordEvidence({ toolCallId: event.toolCallId, runId: event.runId ?? params.runId, toolName: event.toolName,
@@ -271,6 +294,7 @@ export function createDelegateChildHandle(options: DelegateChildHandleOptions): 
           toolIterations: snapshot.usage.toolCalls, messages,
           status,
           ...(verification?.type === 'custom' ? { verification: verification.data as Awaited<ReturnType<RunVerification['summary']>> } : {}),
+          ...(browserAssistance ? { browserAssistance } : {}),
         };
       } finally { monitor.dispose(); evictEmbeddedSessionRunner(runtime.runtimeId, 'leaf_worker_complete'); }
     },

@@ -5,6 +5,7 @@ import { BrowserbaseProvider } from '../providers/browserbase.js';
 import { BrowserUseProvider } from '../providers/browser-use.js';
 import { RealtimeExtensionBrowserProvider } from '../providers/realtime-extension.js';
 import { loadPlaywrightCoreModule } from '../providers/playwright-doctor.js';
+import { assertBrowserUrlAllowed, evaluateDomainPolicy } from '../url-policy.js';
 import { ExtensionDriver } from './extension-driver.js';
 import type { BrowserDriver } from './browser-driver.js';
 import { PlaywrightDriver, type PlaywrightConnection } from './playwright-driver.js';
@@ -14,6 +15,7 @@ const log = createLogger('BrowserDriverFactory');
 export async function createBrowserDriver(
   config: Config['browser'],
   endpointTools: EndpointToolRuntime,
+  options?: { downloadsDir?: string },
 ): Promise<BrowserDriver> {
   const limits = config.limits;
   if (config.driver.kind === 'extension') {
@@ -32,6 +34,21 @@ export async function createBrowserDriver(
     maxCharacters: config.observation.maxCharacters,
     visualFallback: config.observation.visualFallback,
     actionTimeoutMs: limits.actionTimeoutMs,
+    downloadsDir: options?.downloadsDir,
+    validateNavigationUrl: (url) => {
+      try {
+        const host = new URL(url).hostname.toLowerCase();
+        const privateAllowed = config.security.allowedPrivateHosts.some((candidate) => candidate.toLowerCase() === host);
+        assertBrowserUrlAllowed(url, { privateHostAllowed: privateAllowed });
+        const domainDecision = evaluateDomainPolicy(url, config.security.domainPolicy);
+        if (domainDecision.decision === 'deny') {
+          return { code: domainDecision.code, reason: domainDecision.reason };
+        }
+        return null;
+      } catch (error) {
+        return { code: 'BLOCKED_URL', reason: error instanceof Error ? error.message : String(error) };
+      }
+    },
   });
 }
 
