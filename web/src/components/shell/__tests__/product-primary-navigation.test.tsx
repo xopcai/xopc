@@ -48,6 +48,13 @@ function openMore(): HTMLButtonElement {
 }
 
 describe('product primary navigation', () => {
+  it('keeps the personal assistant first and active on its page', () => {
+    renderAt('/personal', <SidebarNavItems />);
+
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/personal');
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/personal');
+  });
+
   it('places Library below Work by default', () => {
     renderAt('/projects/example', <SidebarNavItems />);
 
@@ -55,12 +62,12 @@ describe('product primary navigation', () => {
     expect(links.find(link => link.getAttribute('href') === '/space')?.textContent).toBe('Library');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
       '/personal',
-      '/',
+      '/work',
       '/space',
       '/capabilities/extensions',
       '/apps',
     ]);
-    expect(container.querySelector('a[href="/"]')?.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('a[href="/work"]')?.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('button[aria-label="More navigation items"]')).toBeNull();
     for (const path of ['/projects', '/notes', '/automations', '/capabilities/connectors', '/capabilities/skills']) {
       expect(document.body.querySelector(`a[href="${path}"]`)).toBeNull();
@@ -73,9 +80,9 @@ describe('product primary navigation', () => {
     expect(container.querySelector('a[href="/capabilities/extensions"]')?.textContent).toBe('Capabilities');
   });
 
-  it.each(['/automations/example', '/automations?view=activity'])('keeps Work active for %s', (path) => {
+  it.each(['/work', '/automations/example', '/automations?view=activity'])('keeps Work active for %s', (path) => {
     renderAt(path, <SidebarNavItems />);
-    expect(container.querySelector('a[href="/"]')?.getAttribute('aria-current')).toBe('page');
+    expect(container.querySelector('a[href="/work"]')?.getAttribute('aria-current')).toBe('page');
   });
 
   it.each(['/notes', '/notes/note-1'])('keeps Library active for %s', (path) => {
@@ -101,7 +108,7 @@ describe('product primary navigation', () => {
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       '/personal',
-      '/',
+      '/work',
       '/space',
       '/capabilities/extensions',
     ]);
@@ -112,7 +119,7 @@ describe('product primary navigation', () => {
   it('allows the visible shortcut area to shrink to one item', () => {
     renderAt('/', <SidebarNavItems visibleLimit={1} />);
 
-    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/personal', '/']);
+    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/personal', '/work']);
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
   });
 
@@ -121,7 +128,7 @@ describe('product primary navigation', () => {
 
     const links = [...container.querySelectorAll('a')];
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/', '/space', '/capabilities/extensions', '/apps', '/user-model',
+      '/work', '/space', '/capabilities/extensions', '/apps', '/user-model',
     ]);
     expect(links[0]?.getAttribute('aria-current')).toBe('page');
   });
@@ -180,7 +187,7 @@ describe('product primary navigation', () => {
     renderAt('/', <SidebarNavItems />);
     openMore();
     const plugin = document.body.querySelector<HTMLAnchorElement>('a[href="/extensions/reading/list"]')!;
-    const work = container.querySelector<HTMLAnchorElement>('a[href="/"]')!;
+    const work = container.querySelector<HTMLAnchorElement>('a[href="/work"]')!;
     const data = new Map<string, string>();
     const dataTransfer = {
       setData: (type: string, value: string) => data.set(type, value),
@@ -196,7 +203,7 @@ describe('product primary navigation', () => {
     drag(work, 'dragover');
     drag(work, 'drop');
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal', '/extensions/reading/list', '/', '/space', '/capabilities/extensions',
+      '/personal', '/extensions/reading/list', '/work', '/space', '/capabilities/extensions',
     ]);
     const saved = JSON.parse(localStorage.getItem('xopc-web-sidebar-nav-order')!);
     expect(saved[0]).toBe('ext:reading:list');
@@ -219,7 +226,7 @@ describe('product primary navigation', () => {
     useNavOrderStore.getState().setOrder(['builtin:capabilities', 'builtin:work']);
     renderAt('/space', <SidebarNavItems />);
     const space = container.querySelector<HTMLAnchorElement>('a[href="/space"]')!;
-    const work = container.querySelector<HTMLAnchorElement>('a[href="/"]')!;
+    const work = container.querySelector<HTMLAnchorElement>('a[href="/work"]')!;
     expect(work.nextElementSibling).toBe(space);
     expect(space.draggable).toBe(true);
     expect(space.getAttribute('aria-current')).toBe('page');
@@ -240,16 +247,16 @@ describe('product primary navigation', () => {
     act(unmount);
     container.remove();
     renderAt('/space', <SidebarNavItems collapsed />);
-    expect(container.querySelector('a[href="/space"]')?.nextElementSibling?.getAttribute('href')).toBe('/');
+    expect(container.querySelector('a[href="/space"]')?.nextElementSibling?.getAttribute('href')).toBe('/work');
   });
 
   it('ignores unrelated drops and safely reconciles unavailable and duplicate entries', () => {
     useNavOrderStore.getState().setOrder(['ext:missing:page', 'builtin:automations', 'builtin:automations']);
     renderAt('/', <SidebarNavItems />);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal', '/', '/space', '/capabilities/extensions', '/apps',
+      '/personal', '/work', '/space', '/capabilities/extensions', '/apps',
     ]);
-    const work = container.querySelector('a[href="/"]')!;
+    const work = container.querySelector('a[href="/work"]')!;
     const event = new Event('drop', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'dataTransfer', { value: { getData: () => 'builtin:localApps' } });
     act(() => work.dispatchEvent(event));
