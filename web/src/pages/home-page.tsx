@@ -976,7 +976,7 @@ export function HomePage() {
     },
   ];
   const visibleCards = cards.filter((card) => card.content);
-  const canEditLayout = disclosure.preset === 'full' ? visibleCards.length > 0 : visibleCards.length >= 2;
+  const canEditLayout = visibleCards.length >= 2;
   const layoutLabel = language === 'zh' ? '布局' : 'Layout';
   const doneLabel = language === 'zh' ? '完成布局' : 'Done';
   const headerEnd = useMemo(() => (
