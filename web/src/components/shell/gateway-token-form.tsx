@@ -7,6 +7,7 @@ import { messages } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 import { secretInputLabelsFromToken } from '@/lib/secret-input-labels';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useGatewayStore } from '@/stores/gateway-store';
 
 import { verifyGatewayCredential } from './gateway-credential-verification';
 
@@ -31,7 +32,8 @@ export function GatewayTokenForm({
   tokenInputRef,
 }: GatewayTokenFormProps) {
   const language = useLocaleStore((s) => s.language);
-  const t = messages(language).token;
+  const { token: t, tunnelSettings } = messages(language);
+  const pairing = useGatewayStore((state) => state.tunnelBrowser);
 
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -53,7 +55,7 @@ export function GatewayTokenForm({
   async function handleSave() {
     const trimmed = value.trim();
     if (!trimmed) {
-      setError(language === 'zh' ? '请输入 Token' : 'Please enter a token');
+      setError(pairing ? tunnelSettings.browserCodeRejected : language === 'zh' ? '请输入 Token' : 'Please enter a token');
       inputRef.current?.focus();
       return;
     }
@@ -67,7 +69,7 @@ export function GatewayTokenForm({
     if (verification.status !== 'valid') {
       setError(
         verification.status === 'rejected'
-          ? t.tokenRejected
+          ? pairing ? tunnelSettings.browserCodeRejected : t.tokenRejected
           : verification.status === 'unreachable'
             ? t.gatewayUnreachable
             : t.tokenVerificationFailed,
@@ -100,7 +102,7 @@ export function GatewayTokenForm({
       ) : null}
       <label className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-fg-muted">
-          {language === 'zh' ? '网关访问凭据' : 'Gateway access credential'}
+          {pairing ? tunnelSettings.browserCodeLabel : language === 'zh' ? '网关访问凭据' : 'Gateway access credential'}
         </span>
         <SecretInput
           id="gateway-token"
@@ -114,7 +116,7 @@ export function GatewayTokenForm({
             setValue(next);
             setError('');
           }}
-          placeholder={language === 'zh' ? 'Token 或 Password' : 'Token or password'}
+          placeholder={pairing ? 'xopc_web_…' : language === 'zh' ? 'Token 或 Password' : 'Token or password'}
           labels={secretInputLabelsFromToken(t)}
         />
         {error ? <p id="gateway-token-error" className="text-xs text-danger" role="alert">{error}</p> : null}
