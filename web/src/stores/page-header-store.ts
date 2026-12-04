@@ -6,7 +6,7 @@ export type PageHeaderPayload = {
   main: ReactNode | null;
   end: ReactNode | null;
   className?: string;
-  personalChat?: 'identity' | 'controls';
+  assistantChat?: 'identity' | 'controls';
 };
 
 type PageHeaderState = PageHeaderPayload & {
@@ -19,7 +19,7 @@ const emptyHeader: PageHeaderPayload = {
   main: null,
   end: null,
   className: undefined,
-  personalChat: undefined,
+  assistantChat: undefined,
 };
 
 export const usePageHeaderStore = create<PageHeaderState>((set) => ({

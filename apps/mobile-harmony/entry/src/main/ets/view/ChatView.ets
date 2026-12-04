@@ -85,9 +85,9 @@ import { MARKDOWN_HORIZONTAL_SCROLL_ID_PREFIX } from '../common/markdownLayout';
 import { chatPresentationRows } from '../common/chatPresentation';
 import { chatTimeSeparatorLabels, formatChatTimeSeparator } from '../common/chatTime';
 import { XopcBrandLoading } from './MobileComponents';
-import { XopcPersonalAgentRecord, XopcPersonalReadTarget, XopcPersonalUnreadSnapshot } from '../model/personalAgent';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
-import { XopcPersonalChatActivity } from './PersonalChatActivity';
+import { XopcAssistantRecord, XopcAssistantReadTarget, XopcAssistantUnreadSnapshot } from '../model/assistant';
+import { XopcAssistantAvatar } from './AssistantAvatar';
+import { XopcAssistantChatActivity } from './AssistantChatActivity';
 import { agentDisplayName, agentExternalRuntimeBadge } from '../common/agentPresentation';
 import {
   chatContextStrip,
@@ -129,7 +129,7 @@ export struct XopcChatView {
   @Computed get generatedMediaGroups(): Map<string, XopcGeneratedMediaCard[]> {
     const cards = this.generatedMedia.cards;
     if (!cards.length) return new Map<string, XopcGeneratedMediaCard[]>();
-    return generatedMediaByReply(cards, this.presentationRows, this.personalConversation);
+    return generatedMediaByReply(cards, this.presentationRows, this.assistantConversation);
   }
   @Computed get generatedMediaChinese(): boolean { return appSettings.effectiveLanguage().startsWith('zh'); }
   @Monitor('generatedMusic.sourceRevision', 'generatedMediaGroups', 'chat.selectedId', 'activePage')
@@ -174,7 +174,7 @@ export struct XopcChatView {
   @Param scrollToLatestRevision: number = 0;
   @Event onOverlayActiveChange: (active: boolean) => void = (_active: boolean): void => {};
   @Param scopedProjectName: string = '';
-  @Param personalAgent: XopcPersonalAgentRecord | null = null;
+  @Param assistant: XopcAssistantRecord | null = null;
   @Local searchOpen: boolean = false;
   @Local searchQuery: string = '';
   @Local searchCategory: string = 'messages';
@@ -182,8 +182,8 @@ export struct XopcChatView {
   @Computed get chatTopInset(): number {
     return this.embedded ? 0 : this.getUIContext().px2vp(this.layout.systemTopInsetPx);
   }
-  @Computed get personalConversation(): boolean {
-    return !this.sessionChat && this.personalAgent?.state === 'ready' && this.chat.selectedId === this.personalAgent.conversationId;
+  @Computed get assistantConversation(): boolean {
+    return !this.sessionChat && this.assistant?.state === 'ready' && this.chat.selectedId === this.assistant.conversationId;
   }
   @Local floatingHeaderHeight: number = 0;
   @Local connectionBannerHeight: number = 0;
@@ -210,7 +210,7 @@ export struct XopcChatView {
   @Event onSidebarDragEnd: (offsetX: number, velocityX: number) => void = (_offsetX: number, _velocityX: number): void => {};
   @Event onSidebarDragCancel: () => void = (): void => {};
   @Event onNewOrdinaryChat: () => void = (): void => {};
-  @Event onOpenPersonalAgent: () => void = (): void => {};
+  @Event onOpenAssistant: () => void = (): void => {};
   @Event onLocalChatCreated: (id: string) => void = (_id: string): void => {};
   @Event onConversationUnavailable: (id: string) => void = (_id: string): void => {};
   @Computed get chatHeaderHeight(): number {
@@ -226,12 +226,12 @@ export struct XopcChatView {
       : this.overlayHeaderHeight;
   }
   @Event onConversationChange: (id: string) => void = (_id: string): void => {};
-  @Param personalUnread: XopcPersonalUnreadSnapshot | null = null;
-  @Event onPersonalReadTargetChange: (target?: XopcPersonalReadTarget) => void =
-    (_target?: XopcPersonalReadTarget): void => {};
-  @Param sessionUnread: XopcPersonalUnreadSnapshot | null = null;
-  @Event onSessionReadTargetChange: (target?: XopcPersonalReadTarget) => void =
-    (_target?: XopcPersonalReadTarget): void => {};
+  @Param assistantUnread: XopcAssistantUnreadSnapshot | null = null;
+  @Event onAssistantReadTargetChange: (target?: XopcAssistantReadTarget) => void =
+    (_target?: XopcAssistantReadTarget): void => {};
+  @Param sessionUnread: XopcAssistantUnreadSnapshot | null = null;
+  @Event onSessionReadTargetChange: (target?: XopcAssistantReadTarget) => void =
+    (_target?: XopcAssistantReadTarget): void => {};
   @Event onNavigate: (route: XopcMobileRoute) => void = (_route: XopcMobileRoute): void => {};
   @Local chat: XopcChatViewModel = new XopcChatViewModel();
   @Local options: XopcChatOptionsViewModel = new XopcChatOptionsViewModel();
@@ -380,8 +380,8 @@ export struct XopcChatView {
     );
   }
   private reactionFor(row: XopcChatRow): XopcAgentReaction | undefined {
-    if (!this.personalConversation || !this.chat.reactionsAllowed
-      || (this.chat.reactionsAvailable ?? this.personalAgent?.messageReactionsAvailable) !== true) return undefined;
+    if (!this.assistantConversation || !this.chat.reactionsAllowed
+      || (this.chat.reactionsAvailable ?? this.assistant?.messageReactionsAvailable) !== true) return undefined;
     const live = this.chat.liveReaction;
     if (live && live.transcriptId === this.chat.transcriptId &&
       (live.clientMessageId === row.id || live.entryId === row.transcriptEntryId)) return live;
@@ -1059,29 +1059,29 @@ export struct XopcChatView {
     if (this.activePage && this.chat.selectedId) this.onConversationChange(this.chat.selectedId);
   }
 
-  @Monitor('personalConversation', 'chat.selectedId', 'chat.transcriptId', 'chat.loading', 'chat.cachedHistory', 'chat.error',
+  @Monitor('assistantConversation', 'chat.selectedId', 'chat.transcriptId', 'chat.loading', 'chat.cachedHistory', 'chat.error',
     'chat.historyLastSeq', 'activePage', 'searchOpen')
-  onPersonalReadViewChange(): void {
-    this.onPersonalReadTargetChange(this.personalReadTarget());
+  onAssistantReadViewChange(): void {
+    this.onAssistantReadTargetChange(this.assistantReadTarget());
     this.onSessionReadTargetChange(this.sessionReadTarget());
   }
 
-  private personalReadTarget(): XopcPersonalReadTarget | undefined {
-    if (!this.activePage || !this.personalConversation || this.chat.loading || this.chat.cachedHistory ||
+  private assistantReadTarget(): XopcAssistantReadTarget | undefined {
+    if (!this.activePage || !this.assistantConversation || this.chat.loading || this.chat.cachedHistory ||
       !!this.chat.error || this.searchOpen || !this.chat.transcriptId) return undefined;
     return { conversationId: this.chat.selectedId, transcriptId: this.chat.transcriptId, lastSeq: this.chat.historyLastSeq };
   }
 
-  private sessionReadTarget(): XopcPersonalReadTarget | undefined {
-    if (!this.activePage || this.personalConversation || !this.chat.selectedId || this.chat.loading || this.chat.cachedHistory ||
+  private sessionReadTarget(): XopcAssistantReadTarget | undefined {
+    if (!this.activePage || this.assistantConversation || !this.chat.selectedId || this.chat.loading || this.chat.cachedHistory ||
       !!this.chat.error || this.searchOpen || !this.chat.transcriptId) return undefined;
     return { conversationId: this.chat.selectedId, transcriptId: this.chat.transcriptId, lastSeq: this.chat.historyLastSeq };
   }
 
-  @Monitor('personalUnread', 'sessionUnread')
-  onPersonalUnreadSnapshot(): void {
-    const unread = this.personalUnread;
-    const target = this.personalReadTarget();
+  @Monitor('assistantUnread', 'sessionUnread')
+  onAssistantUnreadSnapshot(): void {
+    const unread = this.assistantUnread;
+    const target = this.assistantReadTarget();
     if (unread && unread.unreadCount > 0 && target?.conversationId === unread.conversationId &&
       (target.transcriptId !== unread.transcriptId || target.lastSeq < unread.lastSeq)) {
       void this.chat.loadHistory(false);
@@ -1230,7 +1230,7 @@ export struct XopcChatView {
   }
 
   private canHandoffConversation(): boolean {
-    if (this.personalConversation || this.automationSetup || !!this.taskId) return false;
+    if (this.assistantConversation || this.automationSetup || !!this.taskId) return false;
     if (!this.chat.selectedId || this.chat.localDraft) return false;
     return this.chat.rows.some((row: XopcChatRow): boolean => row.role === 'user' || row.role === 'assistant');
   }
@@ -1328,8 +1328,8 @@ export struct XopcChatView {
     this.voiceHeld = false; this.voiceDestination = 'send'; this.voice.cancel(); this.draft = ''; this.attachments = []; this.refs = [];
     this.editingTurnId = '';
     this.sheetOpen = false; this.setPanel(false); this.chat.taskId = '';
-    await this.chat.create(this.personalConversation ? 'main' : agentId,
-      this.personalConversation ? null : projectId, this.personalConversation ? undefined : executionMode, this.onLocalChatCreated);
+    await this.chat.create(this.assistantConversation ? 'main' : agentId,
+      this.assistantConversation ? null : projectId, this.assistantConversation ? undefined : executionMode, this.onLocalChatCreated);
   }
 
   @Monitor('draftIntake.revision', 'chat.selectedId', 'restoringDraft', 'activePage')
@@ -1576,7 +1576,7 @@ export struct XopcChatView {
           SymbolGlyph($r('sys.symbol.arrow_up')).fontSize(22).fontColor([this.colors.chat.onAction])
         }.id('chat-send').width(COMPOSER_TOOL_SIZE).height(COMPOSER_TOOL_SIZE).padding(0)
           .backgroundColor(this.colors.chat.action).responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .accessibilityText(this.chat.runId && !this.personalConversation ? $r('app.string.chat_send_next') : $r('app.string.send'))
+          .accessibilityText(this.chat.runId && !this.assistantConversation ? $r('app.string.chat_send_next') : $r('app.string.send'))
           .enabled(!!this.chat.selectedId && !this.chat.loading && !this.chat.cachedHistory && !this.pickingAttachment
             && this.chat.connection === 'connected' && this.voice.state === 'idle' && !this.voice.busy && !this.chat.sending
             && !this.options.loading && !this.options.saving && !!this.options.modelId)
@@ -1669,7 +1669,7 @@ export struct XopcChatView {
       const track: XopcMusicTrack = {
         id, conversationId: this.chat.selectedId,
         title: card.item.title || card.item.summary || (this.generatedMediaChinese ? '音乐' : 'Music'),
-        sourceTitle: this.personalConversation ? this.personalAgent?.displayName ?? 'Ada' : this.chat.title,
+        sourceTitle: this.assistantConversation ? this.assistant?.displayName ?? 'Ada' : this.chat.title,
         lyrics: card.item.lyrics, durationMs: card.item.durationMs, versionNumber: card.item.versionNumber
       };
       if (openPlayer) {
@@ -1744,7 +1744,7 @@ export struct XopcChatView {
 
   @Builder
   handoffIncomingBanner() {
-    if (!this.personalConversation && this.chat.handoffFrom) {
+    if (!this.assistantConversation && this.chat.handoffFrom) {
       Column({ space: 6 }) {
         Row({ space: 10 }) {
           Text(
@@ -1799,7 +1799,7 @@ export struct XopcChatView {
 
   @Builder
   handoffOutgoingBanner() {
-    if (!this.personalConversation && this.chat.handoffs.length > 0) {
+    if (!this.assistantConversation && this.chat.handoffs.length > 0) {
       Row({ space: 10 }) {
         Text(appSettings.effectiveLanguage().startsWith('zh')
           ? `已携上下文转交至 ${this.resolveAgentDisplayLabel(this.chat.handoffs[this.chat.handoffs.length - 1].targetAgentId, this.chat.handoffs[this.chat.handoffs.length - 1].targetAgentName)} 继续推进`
@@ -1846,16 +1846,16 @@ export struct XopcChatView {
         .padding({ left: 28, right: 28, bottom: this.bottomRegionHeight })
     } else if (!this.chat.loading && !this.chat.rows.length && !this.chat.liveRow && !this.chat.runId && !this.generatedMediaGroups.size && !this.chat.answeredSecretRequests.length) {
       Column() {
-        if (!this.personalConversation && this.chat.handoffFrom) {
+        if (!this.assistantConversation && this.chat.handoffFrom) {
           Column() {
             this.handoffIncomingBanner()
           }.width('100%').padding({ left: 20, right: 20, top: this.overlayHeaderHeight + 8 })
         }
-        XopcChatWelcome({ activePage: this.activePage, showPersonalAvatar: this.embedded || !!this.taskId, standaloneDraft: this.isStandaloneDraft(), projectName: this.scopedProjectName, scope: this.context.summary, language: appSettings.effectiveLanguage(),
+        XopcChatWelcome({ activePage: this.activePage, showAssistantAvatar: this.embedded || !!this.taskId, standaloneDraft: this.isStandaloneDraft(), projectName: this.scopedProjectName, scope: this.context.summary, language: appSettings.effectiveLanguage(),
           contextPending: this.context.loading || this.options.loading,
-          personal: this.personalConversation, personalName: this.personalAgent?.displayName ?? 'Ada',
-          personalAgentId: this.personalAgent?.agentId ?? '', personalAppearance: this.personalAgent?.appearance ?? 'loopi',
-          showQuickSetup: !this.personalConversation && !this.embedded && !this.taskId && !this.automationSetup,
+          assistant: this.assistantConversation, assistantName: this.assistant?.displayName ?? 'Ada',
+          assistantAgentId: this.assistant?.agentId ?? '', assistantAppearance: this.assistant?.appearance ?? 'loopi',
+          showQuickSetup: !this.assistantConversation && !this.embedded && !this.taskId && !this.automationSetup,
           agentId: this.currentChatAgent()?.id ?? (this.options.agentId || this.chat.agentId || 'main'),
           agentName: this.currentChatAgentName(),
           agentAppearance: this.currentChatAgentAppearance(),
@@ -1868,14 +1868,14 @@ export struct XopcChatView {
           onDismissComposer: (): void => { this.dismissComposer(); },
           onChoose: (text: string): void => { void this.fillProductDraft(text); }
         }).layoutWeight(1).width('100%').padding({
-          top: (!this.personalConversation && this.chat.handoffFrom) ? 0 : this.overlayHeaderHeight,
+          top: (!this.assistantConversation && this.chat.handoffFrom) ? 0 : this.overlayHeaderHeight,
           bottom: this.bottomRegionHeight,
         })
       }.layoutWeight(1).width('100%')
     } else {
     Stack({ alignContent: Alignment.Bottom }) {
     List({ space: 16, scroller: this.messagesScroller }) {
-      if (!this.personalConversation && this.chat.handoffFrom) {
+      if (!this.assistantConversation && this.chat.handoffFrom) {
         ListItem() {
           this.handoffIncomingBanner()
         }
@@ -1945,14 +1945,14 @@ export struct XopcChatView {
               .padding({ top: this.reactionFor(item.item) ? 14 : 0 })
           } else if (item.item.role === 'assistant') {
             Column({ space: 2 }) {
-              if (this.personalConversation && item.item.live && (!chatAnswerStarted(item.item) || chatHasRunningTool(item.item)) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
+              if (this.assistantConversation && item.item.live && (!chatAnswerStarted(item.item) || chatHasRunningTool(item.item)) && !this.prompt.prompt && !this.chat.activeSecretRequest) {
                 XopcChatStepsView({ row: item.item,
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
                     && this.layout.foreground && !this.layout.reduceMotion })
               }
               if (chatAnswerStarted(item.item) || (item.item.media || []).length > 0 || (item.item.refs || []).length > 0
                 || (!item.item.live && (chatDeliveries(item.item).length > 0 || (item.item.outcome?.deliverables || []).length > 0))
-                || (this.personalConversation && item.item.outcome?.status === 'failed')
+                || (this.assistantConversation && item.item.outcome?.status === 'failed')
                 || (item.item.blocks || []).some((block: XopcChatBlock): boolean => block.kind === 'review')) {
               Column() {
                 Column() {
@@ -1971,7 +1971,7 @@ export struct XopcChatView {
                     onEditSchedule: (prefill: XopcChatSchedulePrefill): void => { this.openScheduleSheet('config', prefill); },
                     onCancelSchedule: (scheduleId: string): void => { void this.cancelScheduleFromUi(scheduleId); },
                     connection: this.chat.connection, showWaiting: false,
-                    showFailure: this.personalConversation,
+                    showFailure: this.assistantConversation,
                     reasoning: this.context.config?.activityDetail?.effective || 'on', onNavigate: (route: XopcMobileRoute): void => { this.navigateChatRoute(route); },
                     onFillDraft: (text: string): void => { this.fillProductDraft(text); } })
                 }.id('chat-assistant-card-' + item.item.id).width(this.assistantBubbleWidth(item.item))
@@ -1996,7 +1996,7 @@ export struct XopcChatView {
                   })
               }.width('92%').constraintSize({ maxWidth: 640 }).alignItems(HorizontalAlign.Start)
               }
-              if (!this.personalConversation && (item.item.live || !!chatStageStatus(item.item))) {
+              if (!this.assistantConversation && (item.item.live || !!chatStageStatus(item.item))) {
                 XopcChatStepsView({ row: item.item, staged: true, paused: !!item.item.live && (!!this.prompt.prompt || !!this.chat.activeSecretRequest),
                   animateDots: this.chat.connection === 'connected' && this.atBottom && this.activePage
                     && this.layout.foreground && !this.layout.reduceMotion })
@@ -2321,8 +2321,8 @@ export struct XopcChatView {
         } else {
           // Keep one editor node across compact/expanded states so the IME and caret survive the first keystroke.
           Stack({ alignContent: Alignment.Start }) {
-            TextArea({ text: this.draftPresentation.text, placeholder: this.nextTurnPrompt ? '' : this.personalConversation
-              ? $r('app.string.chat_ask_personal', this.personalAgent?.displayName ?? '') : $r('app.string.message_hint'),
+            TextArea({ text: this.draftPresentation.text, placeholder: this.nextTurnPrompt ? '' : this.assistantConversation
+              ? $r('app.string.chat_ask_assistant', this.assistant?.displayName ?? '') : $r('app.string.message_hint'),
               controller: this.editor })
               .id('chat-composer').width('100%').constraintSize({ minHeight: COMPOSER_INPUT_MIN, maxHeight: this.expandedComposer ? COMPOSER_INPUT_MAX : COMPOSER_INPUT_MIN })
               .padding({ left: 4, right: 4, top: this.expandedComposer ? 5 : 10, bottom: this.expandedComposer ? 5 : 10 }).lineHeight(20)
@@ -2443,7 +2443,7 @@ export struct XopcChatView {
   }
 
   @Computed get canSwitchAgent(): boolean {
-    return !this.embedded && !this.taskId && !this.personalConversation;
+    return !this.embedded && !this.taskId && !this.assistantConversation;
   }
 
   private chooseAction(id: string): void {
@@ -2494,7 +2494,7 @@ export struct XopcChatView {
       if (!this.visible || this.chat.selectedId !== conversationId || !this.canStartVoiceCall()) return;
       void this.call.start(context, { conversationId,
       mode: 'auto', background: true,
-      name: this.personalConversation ? this.personalAgent?.displayName ?? 'Ada'
+      name: this.assistantConversation ? this.assistant?.displayName ?? 'Ada'
         : this.chat.title || this.options.modelName(appSettings.effectiveLanguage()) });
     });
   }
@@ -2614,7 +2614,7 @@ export struct XopcChatView {
   @Builder
   conversationActions() {
     Row({ space: 3 }) {
-      if (this.personalConversation) {
+      if (this.assistantConversation) {
         this.voiceCallButton()
       }
       this.continuousReadButton()
@@ -2648,12 +2648,12 @@ export struct XopcChatView {
   }
 
   private isStandaloneDraft(): boolean {
-    return this.chat.localDraft && !this.chat.rows.length && !this.chat.projectId && !this.embedded && !this.taskId && !this.personalConversation;
+    return this.chat.localDraft && !this.chat.rows.length && !this.chat.projectId && !this.embedded && !this.taskId && !this.assistantConversation;
   }
 
-  private openPersonalOverview(): void {
+  private openAssistantOverview(): void {
     this.dismissComposer();
-    this.onNavigate({ page: 'personal-agent-overview', itemId: '', canShareConversation: this.canShareConversation() });
+    this.onNavigate({ page: 'assistant-overview', itemId: '', canShareConversation: this.canShareConversation() });
   }
 
   private currentChatAgent(): XopcChatAgent | undefined {
@@ -2676,7 +2676,7 @@ export struct XopcChatView {
 
   private currentChatAgentAppearance(): string {
     const agent = this.currentChatAgent();
-    if (agent && this.personalAgent?.agentId === agent.id) return this.personalAgent.appearance;
+    if (agent && this.assistant?.agentId === agent.id) return this.assistant.appearance;
     if (agent?.avatar?.startsWith('xopc:loopi:')) return agent.avatar.endsWith(':care') ? 'loopi-care' : 'loopi';
     return 'configured';
   }
@@ -2714,7 +2714,7 @@ export struct XopcChatView {
   }
 
   private currentContextStrip(): XopcChatContextStrip | undefined {
-    if (this.personalConversation) return undefined;
+    if (this.assistantConversation) return undefined;
     return chatContextStrip(this.context.summary, this.scopedProjectName, appSettings.effectiveLanguage());
   }
 
@@ -2727,7 +2727,7 @@ export struct XopcChatView {
   }
 
   private showsDraftQuickSetupCollar(): boolean {
-    return !this.personalConversation && !this.taskId && !this.embedded
+    return !this.assistantConversation && !this.taskId && !this.embedded
       && !this.headerContextStrip && this.chat.localDraft && !this.chat.rows.length;
   }
 
@@ -2749,7 +2749,7 @@ export struct XopcChatView {
   }
 
   private showsBottomContextCollar(): boolean {
-    if (this.personalConversation || this.embedded) return false;
+    if (this.assistantConversation || this.embedded) return false;
     const hasContent = !!this.taskId || !!this.headerContextStrip
       || !!this.desktopChatTarget?.deviceName || this.showsDraftQuickSetupCollar();
     if (!hasContent) return false;
@@ -2911,7 +2911,7 @@ export struct XopcChatView {
     Row({ space: 6 }) {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
-          XopcPersonalAgentAvatar({
+          XopcAssistantAvatar({
             extent: 16,
             activePage: false,
             agentId: this.options.agentId || this.chat.agentId,
@@ -2972,8 +2972,8 @@ export struct XopcChatView {
 
   @Builder
   conversationHeader() {
-    Column({ space: this.personalConversation ? 4 : 0 }) {
-      if (this.personalConversation) {
+    Column({ space: this.assistantConversation ? 4 : 0 }) {
+      if (this.assistantConversation) {
         Stack({ alignContent: Alignment.Top }) {
           Row() {
             this.navigationButtons()
@@ -2981,21 +2981,21 @@ export struct XopcChatView {
             this.conversationActions()
           }.width('100%').padding({ left: 12, right: 12, top: 3 }).hitTestBehavior(HitTestMode.None)
           Button({ type: ButtonType.Circle }) {
-            XopcPersonalAgentAvatar({ extent: 62,
+            XopcAssistantAvatar({ extent: 62,
               activePage: this.activePage && !this.searchOpen && !this.sheetOpen,
               moodOverride: (this.prompt.prompt || this.chat.activeSecretRequest) ? 'care' : this.chat.runId || this.chat.sending ? 'work' : undefined,
-              agentId: this.personalAgent?.agentId ?? '', appearance: this.personalAgent?.appearance ?? 'loopi',
-              revision: this.personalAgent?.revision ?? 0 })
-          }.id('chat-personal-overview').width(62).height(62).padding(0).backgroundColor(this.colors.panel)
-            .accessibilityText($r('app.string.personal_overview_open'))
-            .onClick((): void => { this.openPersonalOverview(); })
+              agentId: this.assistant?.agentId ?? '', appearance: this.assistant?.appearance ?? 'loopi',
+              revision: this.assistant?.revision ?? 0 })
+          }.id('chat-assistant-overview').width(62).height(62).padding(0).backgroundColor(this.colors.panel)
+            .accessibilityText($r('app.string.assistant_overview_open'))
+            .onClick((): void => { this.openAssistantOverview(); })
         }.width('100%').height(64).hitTestBehavior(HitTestMode.None)
-        XopcPersonalChatActivity({ conversationId: this.chat.selectedId, displayName: this.personalAgent?.displayName ?? '',
+        XopcAssistantChatActivity({ conversationId: this.chat.selectedId, displayName: this.assistant?.displayName ?? '',
           activePage: this.activePage && this.layout.foreground && !this.searchOpen && !this.sheetOpen
             && !this.chat.cachedHistory && !this.hasConnectionIssue(),
           reduceMotion: this.layout.reduceMotion, runId: this.chat.runId ?? '', refreshRevision: this.chat.auxiliaryRevision,
           promptId: this.prompt.prompt?.conversationId === this.chat.selectedId ? this.prompt.prompt?.id ?? '' : '',
-          onOpenAttention: (): void => { this.openPersonalOverview(); },
+          onOpenAttention: (): void => { this.openAssistantOverview(); },
           onOpenTask: (taskId: string): void => { this.dismissComposer(); this.onNavigate({ page: 'tasks', itemId: taskId }); } })
       } else if (this.isStandaloneDraft()) {
         Stack({ alignContent: Alignment.Center }) {
@@ -3019,7 +3019,7 @@ export struct XopcChatView {
         }.width('100%').hitTestBehavior(HitTestMode.None)
       }
     }.id('chat-floating-header').width('100%')
-      .alignItems(this.personalConversation ? HorizontalAlign.Center : HorizontalAlign.Start)
+      .alignItems(this.assistantConversation ? HorizontalAlign.Center : HorizontalAlign.Start)
       .padding({ top: this.chatTopInset + 8, bottom: 8 })
       .backgroundColor(Color.Transparent)
       .hitTestBehavior(HitTestMode.None)
@@ -3420,7 +3420,7 @@ export struct XopcChatView {
         onReference: (item: XopcReferenceItem): void => { this.addReference(item); },
         onClose: (): void => { this.sheetOpen = false; }, onRetry: (): void => { this.context.load(this.chat.selectedId); } })
     } else {
-    XopcChatOptions({ skillLabels: this.skillLabels, model: this.options, mode: this.sheetMode, personal: this.personalConversation, personalRecord: this.personalAgent,
+    XopcChatOptions({ skillLabels: this.skillLabels, model: this.options, mode: this.sheetMode, assistant: this.assistantConversation, assistantRecord: this.assistant,
       conversationTitle: this.chat.title,
       contextSummary: this.contextMenuSummary(),
       canShare: this.canShareConversation(),
@@ -3442,9 +3442,9 @@ export struct XopcChatView {
       },
       onAgent: (id: string): void => {
         this.saveDraft();
-        if (id === this.personalAgent?.agentId) {
+        if (id === this.assistant?.agentId) {
           this.sheetOpen = false;
-          this.onOpenPersonalAgent();
+          this.onOpenAssistant();
         } else {
           void this.switchAgent(id);
         }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { assertProviderSchemaBudget, capabilityProviderSchema, providerCatalogSchema, providerToolName, providerEndpointDescriptor } from './providers.js';
 
 const tool = { name: 'Search-Docs', title: 'Search', description: 'Search documents', inputSchema: { type: 'object' },
-  effect: 'read', sensitivity: 'personal', confirmation: 'always', requiresForeground: false, requiredPermissions: [],
+  effect: 'read', sensitivity: 'private', confirmation: 'always', requiresForeground: false, requiredPermissions: [],
   timeoutMs: 10_000, maxConcurrency: 1, supportsCancellation: true, idempotent: true, resultKinds: ['text'] };
 const provider = { localId: 'documents', title: 'Documents', summary: 'Local documents', tools: [tool] };
 

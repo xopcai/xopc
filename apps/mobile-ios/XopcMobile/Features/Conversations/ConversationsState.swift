@@ -14,7 +14,7 @@ final class ConversationsState {
     var searchText = ""
     var scope: ConversationHistoryScope = .recent
     private var activeScope: ConversationHistoryScope = .recent
-    var personalConversationID: String?
+    var assistantConversationID: String?
     var cacheScope: String?
     private var activeSearch = ""
     private var generation = 0
@@ -46,7 +46,7 @@ final class ConversationsState {
     }
 
     private func isVisible(_ row: ConversationSummary) -> Bool {
-        guard row.messageCount > 0, row.id != personalConversationID, row.status != "archived" else { return false }
+        guard row.messageCount > 0, row.id != assistantConversationID, row.status != "archived" else { return false }
         if case .expert = activeScope {
             return row.customData?.agentSetup != true
         }

@@ -59,9 +59,9 @@ import { NotesService, NotesStore } from '../notes/index.js';
 import { NotificationService } from '../notifications/service.js';
 import { flushTracing } from '../observability/runtime.js';
 import { PACKAGE_VERSION } from '../package-version.js';
-import { allowsPersonalTaskNotification, personalRunDelegated } from '../personal-agent/notifications.js';
-import { getPersonalAgentByConversation } from '../personal-agent/repository.js';
-import { stopPersonalResultPreparations } from '../personal-agent/result-reader.js';
+import { allowsAssistantTaskNotification, assistantRunDelegated } from '../assistant/notifications.js';
+import { getAssistantByConversation } from '../assistant/repository.js';
+import { stopTaskResultPreparations } from '../tasks/result-reader/result-reader.js';
 import type { MatterInvestigatorService, ProactiveHubService } from '../proactive-hub/index.js';
 import { ProjectService } from '../projects/index.js';
 import { ModelCatalogSyncService } from '../providers/model-catalog-sync-service.js';
@@ -756,7 +756,7 @@ export class GatewayService {
     if (!this.notificationService) {
       this.notificationService = new NotificationService({
         publish: (type, payload) => this.realtime.broker.publish('gateway', type, payload),
-        allowsNotification: allowsPersonalTaskNotification,
+        allowsNotification: allowsAssistantTaskNotification,
       });
     }
     return this.notificationService;
@@ -1188,7 +1188,7 @@ export class GatewayService {
     setActiveExternalMcpGatewayPort(undefined);
     revokeAllExternalSessionMcpGrants();
     await Promise.all([abortAllExternalTurns(), cancelAllExternalRuntimeAuthFlows()]);
-    await stopPersonalResultPreparations();
+    await stopTaskResultPreparations();
 
     setPairingBroadcastSink(null);
     this.channelExtensionCoordinator.clearChannelsStatusTimer();
@@ -1438,11 +1438,11 @@ export class GatewayService {
   ): void {
     if (!conversationId || !isXopcDatabaseOpen()) return;
     try {
-      const personal = getPersonalAgentByConversation(conversationId);
+      const personal = getAssistantByConversation(conversationId);
       const includePreview = reason === 'assistant_reply' || reason === 'proactive' || reason === 'task_result' || reason === 'updated';
       const payload = buildConversationUnreadEventPayload(conversationId, reason, {
         fallbackDomain,
-        adaDisplayName: personal?.displayName ?? null,
+        assistantDisplayName: personal?.displayName ?? null,
         includePreview,
       });
       if (!payload) return;
@@ -1495,8 +1495,8 @@ export class GatewayService {
           : 'assistant_reply';
       this.publishConversationUnread(event.key, reason);
     }
-    if (type === 'personal.unread.updated' && payload && typeof payload === 'object' && typeof (payload as { conversationId?: unknown }).conversationId === 'string') {
-      this.publishConversationUnread((payload as { conversationId: string }).conversationId, 'marked_read', 'ada');
+    if (type === 'assistant.unread.updated' && payload && typeof payload === 'object' && typeof (payload as { conversationId?: unknown }).conversationId === 'string') {
+      this.publishConversationUnread((payload as { conversationId: string }).conversationId, 'marked_read', 'assistant');
     }
     if (type === 'config.reload') notifyUserContextChange({ kind: 'policy' });
     if (type === 'connector.learning.updated' && payload && typeof payload === 'object') {
@@ -1523,12 +1523,12 @@ export class GatewayService {
         event.status === 'success'
         && event.conversationId
         && event.runId
-        && getPersonalAgentByConversation(event.conversationId)
-        && personalRunDelegated(event.conversationId, event.runId)
+        && getAssistantByConversation(event.conversationId)
+        && assistantRunDelegated(event.conversationId, event.runId)
       ) {
         return;
       }
-      if (event.conversationId && getPersonalAgentByConversation(event.conversationId)) {
+      if (event.conversationId && getAssistantByConversation(event.conversationId)) {
         notificationPayload = { ...event, target: { kind: 'chat', conversationId: event.conversationId, personal: true } };
       }
     }

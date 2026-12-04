@@ -60,9 +60,9 @@ export function agentDisplayName(agent: XopcChatAgent): ResourceStr {
 export function agentDisplayDescription(agent: XopcChatAgent): ResourceStr {
   const copy = builtInCopy(agent.id);
   const description = agent.description?.trim() ?? '';
-  if (/^personal-[a-f0-9]{12}$/.test(agent.id) && (!description ||
+  if (/^assistant-[a-f0-9]{12}$/.test(agent.id) && (!description ||
     isDefault(description, ['A personal AI that adapts its responses to the user and coordinates work.']))) {
-    return $r('app.string.agent_personal_description');
+    return $r('app.string.agent_assistant_description');
   }
   return copy && (!description || isDefault(description, copy.defaultDescriptions)) ? copy.description : description;
 }

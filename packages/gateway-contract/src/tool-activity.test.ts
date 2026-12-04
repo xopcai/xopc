@@ -6,7 +6,7 @@ describe('tool activity contract', () => {
   it('resolves explicit built-in and namespaced tool ids', () => {
     expect(toolActivityId('filesystem__read_file')).toBe('read_file');
     expect(resolveToolActivity('memory_search', 'running')).toMatchObject({
-      category: 'memory', action: 'search', source: 'memory', sensitivity: 'personal', status: 'running',
+      category: 'memory', action: 'search', source: 'memory', sensitivity: 'private', status: 'running',
     });
     expect(resolveToolActivity('filesystem__read_file', 'completed')).toMatchObject({
       category: 'file', action: 'read', source: 'workspace', status: 'completed',
@@ -15,7 +15,7 @@ describe('tool activity contract', () => {
       category: 'code', action: 'search', source: 'workspace', status: 'completed',
     });
     expect(resolveToolActivity('user_context_update', 'completed')).toMatchObject({
-      category: 'memory', action: 'edit', source: 'memory', sensitivity: 'personal', status: 'completed',
+      category: 'memory', action: 'edit', source: 'memory', sensitivity: 'private', status: 'completed',
     });
   });
 

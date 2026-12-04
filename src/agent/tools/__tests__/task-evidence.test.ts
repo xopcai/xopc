@@ -73,7 +73,7 @@ describe('Task source identity', () => {
   });
 
   it('leaves non-evidence tools unchanged', () => {
-    const tool = { name: 'personal_task' };
+    const tool = { name: 'delegate_task' };
     expect(withTaskEvidenceIdentity(tool as never)).toBe(tool);
   });
 

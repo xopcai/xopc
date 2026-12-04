@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { SessionConfigSchema, type Config } from '../config/schema.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { createLogger } from '../utils/logger.js';
 import { requireXopcDatabase } from '../storage/sqlite/index.js';
 import { resolveSessionLifecycleTimestamps } from './lifecycle-timestamps.js';
@@ -58,7 +58,7 @@ export async function initSessionTurn(
   });
   const key = conversationId?.trim() ?? opts.conversationId.trim();
 
-  if (isPersonalConversation(key)) {
+  if (isAssistantConversation(key)) {
     return { conversationId: key, transcriptId: sessionMetadata?.transcriptId,
       isNewSession: false, resetTriggered: false, staleRollover: false,
       bodyStripped: rawBody, bareReset: false };

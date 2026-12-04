@@ -288,26 +288,26 @@ extension ChatRenderingTests {
 
     @Test func liveActivityClassifiesAdaAmbientStatusAndAgentStagesSeparately() {
         var progress = AssistantRunProgress(runID: "r")
-        #expect(progress.personalAmbientStatus == nil)
+        #expect(progress.assistantAmbientStatus == nil)
         #expect(progress.agentStatusKey == "正在思考…")
 
         progress.apply(.init(name: "tool_start", sequence: 1, messageId: nil, delta: nil, offset: nil,
                              status: nil, errorMessage: nil, toolName: "web_search", stage: nil,
                              toolCallId: "t1", toolActivity: .init(id: "web_search", category: "web", action: "search", status: "running")))
-        #expect(progress.personalAmbientStatus == .init(emoji: "🔍", labelKey: "正在查资料…"))
+        #expect(progress.assistantAmbientStatus == .init(emoji: "🔍", labelKey: "正在查资料…"))
         #expect(progress.agentStatusKey == "正在搜索资料…")
 
         progress.apply(.init(name: "tool_end", sequence: 2, messageId: nil, delta: nil, offset: nil,
                              status: "success", errorMessage: nil, toolName: "web_search", stage: nil,
                              toolCallId: "t1"))
-        #expect(progress.personalAmbientStatus == nil)
+        #expect(progress.assistantAmbientStatus == nil)
         #expect(progress.completedToolCount == 1)
         #expect(progress.agentStatusKey == "正在思考…")
 
         progress.apply(.init(name: "tool_start", sequence: 3, messageId: nil, delta: nil, offset: nil,
                              status: nil, errorMessage: nil, toolName: "tool_search", stage: nil,
                              toolCallId: "t2"))
-        #expect(progress.personalAmbientStatus == nil)
+        #expect(progress.assistantAmbientStatus == nil)
         #expect(progress.agentStatusKey == "正在准备工具…")
 
         progress.apply(.init(name: "tool_end", sequence: 4, messageId: nil, delta: nil, offset: nil,

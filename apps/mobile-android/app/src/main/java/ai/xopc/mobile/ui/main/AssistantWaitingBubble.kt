@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun AssistantWaitingBubble(
   connected: Boolean,
-  ambientStatus: PersonalAmbientStatus? = null,
+  ambientStatus: AssistantAmbientStatus? = null,
 ) {
   val waitingLabel = ambientStatus?.let { stringResource(it.labelResId) } ?: stringResource(R.string.assistant_running)
   val animate = connected && android.animation.ValueAnimator.areAnimatorsEnabled()

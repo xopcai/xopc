@@ -2,7 +2,7 @@ import { AgentCatalogRepository } from '../agent-catalog/repository.js';
 import { toAgentEntry } from '../agent-catalog/types.js';
 import { resolveEffectiveAgentConfig, type EffectiveAgentConfig } from '../agent-config/index.js';
 import type { Config } from '../config/schema.js';
-import { allowsPersonalAgentTool, getAvailablePersonalAgentTools, personalAgentModelAvailability } from '../personal-agent/specialist-capabilities.js';
+import { allowsAssistantTool, getAvailableAssistantTools, assistantModelAvailability } from '../assistant/specialist-capabilities.js';
 import { normalizeSpecialistRequirements, type SpecialistTaskRequirements } from './schema.js';
 
 export const MATCHER_VERSION = 1;
@@ -54,12 +54,12 @@ export function assessSpecialist(agentId: string, input: SpecialistTaskRequireme
   if (requirements.requestedAgentId && requirements.requestedAgentId !== agentId) add('requestedAgent', 'blocked', 'requested_agent_mismatch');
   const entry = agent ? toAgentEntry(agent) : undefined;
   const config = entry ? resolveEffectiveAgentConfig({ defaults: repository.getSettings().defaults, agent: entry }).config : undefined;
-  const model = config ? personalAgentModelAvailability(config) : { available: false, reason: 'Agent unavailable' };
+  const model = config ? assistantModelAvailability(config) : { available: false, reason: 'Agent unavailable' };
   add('model', model.available ? 'configured' : 'blocked', model.available ? 'provider_configured_network_unverified' : 'model_unavailable', model.reason);
-  const availableTools = config ? getAvailablePersonalAgentTools(config, context) : [];
+  const availableTools = config ? getAvailableAssistantTools(config, context) : [];
   for (const tool of requirements.requiredTools ?? []) {
     if (!identityValid) { add(`tool:${tool}`, 'blocked', 'agent_unavailable'); continue; }
-    const policyAllows = config && allowsPersonalAgentTool(config, tool);
+    const policyAllows = config && allowsAssistantTool(config, tool);
     if (!policyAllows) add(`tool:${tool}`, 'blocked', 'tool_unavailable');
     else {
       let check: AvailabilityCheck | undefined;
@@ -141,8 +141,8 @@ export function listSpecialistSummaries(context: MatchingContext) {
 /** Cheap snapshot projection; configuration is not proof of runtime tool readiness. */
 export function summarizeSpecialist(config: EffectiveAgentConfig, context: Pick<MatchingContext, 'getConfig'>) {
   return { id: config.id, role: (config.profile?.description || config.profile?.name || config.id).slice(0, 80),
-    tools: getAvailablePersonalAgentTools(config, context),
-    available: personalAgentModelAvailability(config).available,
+    tools: getAvailableAssistantTools(config, context),
+    available: assistantModelAvailability(config).available,
     toolEvidence: 'configured',
     ...(config.specialistProfile ? { domains: config.specialistProfile.domains, taskTypes: config.specialistProfile.taskTypes,
       outputKinds: config.specialistProfile.outputKinds, specialties: config.specialistProfile.specialties.slice(0, 2) } : { profileSource: 'absent' }),

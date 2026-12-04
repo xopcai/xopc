@@ -20,7 +20,7 @@ export function useSettingsNavigationOrigin() {
     const raw = state[SETTINGS_BACK_PATH_STATE_KEY];
     const explicit = typeof raw === 'string' && raw.trim() === resolveSettingsBackTarget(state) ? raw.trim() : undefined;
     const target = explicit ?? settingsOrigin.current ?? lastApplicationPath.current
-      ?? (location.pathname === '/settings/personal' ? '/personal' : '/chat');
+      ?? (location.pathname === '/settings/assistant' ? '/assistant' : '/chat');
     settingsOrigin.current = target;
     if (explicit === target) return;
     navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, {

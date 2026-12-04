@@ -10,23 +10,23 @@ describe('right workspace transitions', () => {
   it('opens and closes Personal details independently from the active file', () => {
     const s = workspace.getState();
     const file = s.openFile({ path: 'report.html' });
-    s.openPersonalTasks('parent');
-    expect(workspace.getState().panes.parent).toMatchObject({ open: true, activeId: file, personalDetailsOpen: true });
-    s.closePersonalTasks('parent');
+    s.openAssistantTasks('parent');
+    expect(workspace.getState().panes.parent).toMatchObject({ open: true, activeId: file, assistantDetailsOpen: true });
+    s.closeAssistantTasks('parent');
     expect(workspace.getState().panes.parent).toMatchObject({ open: true, activeId: file });
-    expect(workspace.getState().panes.parent.personalDetailsOpen).toBeUndefined();
+    expect(workspace.getState().panes.parent.assistantDetailsOpen).toBeUndefined();
     s.remove(file);
     expect(workspace.getState().panes.parent.open).toBe(false);
   });
 
   it('keeps Personal details open when previewing a file from the task panel', () => {
     const s = workspace.getState();
-    s.openPersonalTasks('parent');
+    s.openAssistantTasks('parent');
     const file = s.openFile({ path: 'report.html' });
-    expect(workspace.getState().panes.parent).toMatchObject({ activeId: file, personalDetailsOpen: true });
+    expect(workspace.getState().panes.parent).toMatchObject({ activeId: file, assistantDetailsOpen: true });
     s.remove(file);
     expect(workspace.getState().panes.parent).toMatchObject({ open: true, activeId: 'personal-tasks' });
-    expect(workspace.getState().panes.parent.personalDetailsOpen).toBeUndefined();
+    expect(workspace.getState().panes.parent.assistantDetailsOpen).toBeUndefined();
   });
 
   it.each(['home', 'files', 'file', 'browser', 'sidechat'] as const)('closes the workspace when its last %s tab is removed', (kind) => {

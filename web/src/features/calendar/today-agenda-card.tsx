@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { subscribeAppEvent } from '@/lib/app-events';
 import { cn } from '@/lib/cn';
 import { useLocaleStore } from '@/stores/locale-store';
+import { useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 import { fetchCalendarAgenda, getBrowserTimezone } from './calendar-api';
 import { calendarCopy } from './calendar-copy';
 import { CATEGORY_STYLE, formatSourceLabel, formatTimeRange } from './calendar-utils';
@@ -15,6 +16,8 @@ const MAX_ITEMS = 4;
 
 export function TodayAgendaCard() {
   const language = useLocaleStore((s) => s.language);
+  const disclosure = useWorkspaceDisclosureStore((s) => s.disclosure);
+  const unlockModule = useWorkspaceDisclosureStore((s) => s.unlockModule);
   const copy = useMemo(() => calendarCopy(language), [language]);
   const timezone = useMemo(() => getBrowserTimezone(), []);
 
@@ -46,6 +49,20 @@ export function TodayAgendaCard() {
   const nowMs = Date.now();
   const visible = occurrences.slice(0, MAX_ITEMS);
   const overflow = Math.max(0, occurrences.length - visible.length);
+
+  useEffect(() => {
+    if (occurrences.length > 0 && !disclosure.modules.calendar.unlocked) {
+      void unlockModule('calendar', { source: 'auto', showSpotlight: false });
+    }
+  }, [disclosure.modules.calendar.unlocked, occurrences.length, unlockModule]);
+
+  const calendarHiddenInFocused =
+    disclosure.preset === 'focused'
+    && !disclosure.modules.calendar.unlocked
+    && occurrences.length === 0;
+  if (calendarHiddenInFocused) {
+    return null;
+  }
 
   return (
     <section className="rounded-xl bg-surface-panel p-4">

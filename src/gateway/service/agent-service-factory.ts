@@ -97,7 +97,7 @@ export function createGatewayAgentService(deps: GatewayAgentServiceFactoryDeps):
     getProactiveHubService: () => deps.getProactiveHub(),
     getMatterInvestigator: () => deps.getMatterInvestigator(),
     onMatterMutated: (info) => {
-      deps.emit('personal.follow_up.updated', info);
+      deps.emit('proactivity.follow_up.updated', info);
       if (info.kind === 'created') {
         void deps.getMatterInvestigator().investigate(info.matterId, { triggerReason: 'initial_check' }).catch((err) => {
           log.debug({ err, matterId: info.matterId, phase: 'matter_initial_check' }, 'Initial matter investigation deferred');

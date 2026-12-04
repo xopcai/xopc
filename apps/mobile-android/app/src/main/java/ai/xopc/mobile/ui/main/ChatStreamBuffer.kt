@@ -5,7 +5,7 @@ import ai.xopc.mobile.gateway.ConversationMessage
 import ai.xopc.mobile.gateway.ConversationNarration
 import ai.xopc.mobile.gateway.RunStreamEvent
 
-data class PersonalAmbientStatus(val emoji: String, val labelResId: Int)
+data class AssistantAmbientStatus(val emoji: String, val labelResId: Int)
 
 data class LiveToolActivity(
   val id: String,
@@ -24,38 +24,38 @@ internal object AssistantLiveActivityClassifier {
   private fun isInternalDiscoveryTool(id: String): Boolean =
     id in setOf("tool_search", "tool_manual", "skill_view")
 
-  fun personalAmbientStatus(tool: LiveToolActivity?): PersonalAmbientStatus? {
+  fun assistantAmbientStatus(tool: LiveToolActivity?): AssistantAmbientStatus? {
     if (tool == null) return null
     val id = normalizedToolId(tool.toolName)
     if (isInternalDiscoveryTool(id)) return null
     when (id) {
-      "computer_use" -> return PersonalAmbientStatus("💻", R.string.personal_ambient_computer)
-      "browser_use" -> return PersonalAmbientStatus("🌐", R.string.personal_ambient_browser)
-      "image_generate", "image_generation" -> return PersonalAmbientStatus("🎨", R.string.personal_ambient_image)
-      "music_generation" -> return PersonalAmbientStatus("🎵", R.string.personal_ambient_music)
-      "video_draft", "video_generation" -> return PersonalAmbientStatus("🎬", R.string.personal_ambient_video)
-      "delegate_task", "personal_task", "personal_request" -> return PersonalAmbientStatus("📋", R.string.personal_ambient_task)
+      "computer_use" -> return AssistantAmbientStatus("💻", R.string.assistant_ambient_computer)
+      "browser_use" -> return AssistantAmbientStatus("🌐", R.string.assistant_ambient_browser)
+      "image_generate", "image_generation" -> return AssistantAmbientStatus("🎨", R.string.assistant_ambient_image)
+      "music_generation" -> return AssistantAmbientStatus("🎵", R.string.assistant_ambient_music)
+      "video_draft", "video_generation" -> return AssistantAmbientStatus("🎬", R.string.assistant_ambient_video)
+      "delegate_task" -> return AssistantAmbientStatus("📋", R.string.assistant_ambient_task)
     }
     val category = tool.category?.lowercase().orEmpty()
     val action = tool.action?.lowercase().orEmpty()
     if (category == "memory" || "memory" in id || "recall" in id) {
-      return PersonalAmbientStatus("💭", R.string.personal_ambient_memory)
+      return AssistantAmbientStatus("💭", R.string.assistant_ambient_memory)
     }
     if ((category == "web" && action == "search") || "web_search" in id || id == "search_web") {
-      return PersonalAmbientStatus("🔍", R.string.personal_ambient_search)
+      return AssistantAmbientStatus("🔍", R.string.assistant_ambient_search)
     }
     if (category == "web" || category == "navigation" || id in setOf("web_fetch", "web_extract", "open_url")) {
-      return PersonalAmbientStatus("🌐", R.string.personal_ambient_webpage)
+      return AssistantAmbientStatus("🌐", R.string.assistant_ambient_webpage)
     }
     if ((category == "file" && action in setOf("read", "list")) || category == "code" ||
       id in setOf("read_file", "read_media", "list_dir", "grep", "find", "glob") || "search" in id) {
-      return PersonalAmbientStatus("📄", R.string.personal_ambient_materials)
+      return AssistantAmbientStatus("📄", R.string.assistant_ambient_materials)
     }
     if (category == "file" || id in setOf("write_file", "edit_file", "apply_patch")) {
-      return PersonalAmbientStatus("✏️", R.string.personal_ambient_content)
+      return AssistantAmbientStatus("✏️", R.string.assistant_ambient_content)
     }
     if (category == "command" || id in setOf("exec_command", "run_command", "bash", "shell")) {
-      return PersonalAmbientStatus("⚙️", R.string.personal_ambient_working)
+      return AssistantAmbientStatus("⚙️", R.string.assistant_ambient_working)
     }
     return null
   }
@@ -70,7 +70,7 @@ internal object AssistantLiveActivityClassifier {
         "image_generate", "image_generation" -> return R.string.agent_live_image
         "music_generation" -> return R.string.agent_live_music
         "video_draft", "video_generation" -> return R.string.agent_live_video
-        "delegate_task", "personal_task", "personal_request" -> return R.string.agent_live_delegate
+        "delegate_task" -> return R.string.agent_live_delegate
       }
       val category = runningTool.category?.lowercase().orEmpty()
       val action = runningTool.action?.lowercase().orEmpty()
@@ -107,8 +107,8 @@ data class AssistantRunProgress(
 
   val completedToolCount: Int get() = activeTools.count { it.status != "running" }
 
-  val personalAmbientStatus: PersonalAmbientStatus?
-    get() = AssistantLiveActivityClassifier.personalAmbientStatus(runningTool)
+  val assistantAmbientStatus: AssistantAmbientStatus?
+    get() = AssistantLiveActivityClassifier.assistantAmbientStatus(runningTool)
 
   val agentStatusResId: Int
     get() = AssistantLiveActivityClassifier.agentStatusResId(phase, runningTool)

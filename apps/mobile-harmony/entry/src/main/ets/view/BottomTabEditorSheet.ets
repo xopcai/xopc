@@ -46,7 +46,7 @@ type DragItemKind = '' | 'bar-tab' | 'relocated-native' | 'space';
 export struct XopcBottomTabEditorSheet {
   @Param spaces: XopcSpaceSummary[] = [];
   @Param spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
-  @Param personalName: string = 'Ada';
+  @Param assistantName: string = 'Ada';
   @Param request: XopcBottomTabEditorRequest = { token: 0 };
   @Event onClose: () => void = (): void => {};
   @Event onApplyLayout: (nextLayout: XopcSpacesLayout) => Promise<void> = async (_next: XopcSpacesLayout): Promise<void> => {};
@@ -163,7 +163,7 @@ export struct XopcBottomTabEditorSheet {
   }
 
   private tabLabel(tab: XopcMobileTab): string {
-    if (tab === 'ada') return this.personalName.trim() || 'Ada';
+    if (tab === 'ada') return this.assistantName.trim() || 'Ada';
     if (tab === 'conversations') return '对话';
     if (tab === 'workbench') return '工作台';
     if (tab === 'notes') return '笔记';
@@ -929,7 +929,7 @@ export struct XopcBottomTabEditorSheet {
         }
         .width('100%')
 
-        // Scrollable lower list (relocated native tabs + personal apps)
+        // Scrollable lower list (relocated native tabs + custom apps)
         Scroll() {
           Column({ space: 16 }) {
             if (this.pendingPinSpaceId.length > 0) {

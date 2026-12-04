@@ -4,8 +4,8 @@ import { fetchPublicText } from '../agent/tools/fetch-text.js';
 import { checkUrlSafety, checkWebsiteBlocklist, cleanBase64Images, type WebsiteBlocklistConfig } from '../agent/tools/url-safety.js';
 import type { AutomationEvent } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
-import { getProactivitySettings } from '../personal-agent/proactivity/repository.js';
-import { resolvePersonalOwnerId } from '../personal-agent/repository.js';
+import { getProactivitySettings } from './proactivity/repository.js';
+import { resolveAssistantOwnerId } from '../assistant/repository.js';
 import { DurableState } from '../storage/sqlite/durable-state.js';
 import { createLogger } from '../utils/logger.js';
 import {
@@ -348,7 +348,7 @@ export class WebWatchSignalProducer {
     now?: () => number;
   }) {}
 
-  async checkOne(watchId: string, ownerId = resolvePersonalOwnerId(this.deps.ownerId)): Promise<'baseline' | 'unchanged' | 'changed' | 'error' | 'skipped'> {
+  async checkOne(watchId: string, ownerId = resolveAssistantOwnerId(this.deps.ownerId)): Promise<'baseline' | 'unchanged' | 'changed' | 'error' | 'skipped'> {
     const store = storeFor(ownerId);
     const watch = store.get(watchId);
     if (!watch || !watch.enabled) return 'skipped';
@@ -485,7 +485,7 @@ export class WebWatchSignalProducer {
 
   async scanDue(limit = 4): Promise<number> {
     if (this.scanning) return 0;
-    const ownerId = resolvePersonalOwnerId(this.deps.ownerId);
+    const ownerId = resolveAssistantOwnerId(this.deps.ownerId);
     if (getProactivitySettings(ownerId).mode === 'off') return 0;
     const now = this.deps.now?.() ?? Date.now();
 

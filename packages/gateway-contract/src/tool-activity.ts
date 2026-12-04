@@ -27,8 +27,8 @@ export type ToolActivity = {
   action: ToolActivityAction;
   status: ToolActivityStatus;
   source: ToolActivitySource;
-  sensitivity: 'normal' | 'personal';
-  purpose?: 'personal_context';
+  sensitivity: 'normal' | 'private';
+  purpose?: 'user_context';
   count?: number;
 };
 
@@ -43,28 +43,28 @@ const OTHER_ACTIVITY: ToolActivityDefinition = {
 
 const TOOL_ACTIVITY_CATALOG: Readonly<Record<string, ToolActivityDefinition>> = {
   memory_search: {
-    category: 'memory', action: 'search', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'search', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   memory_get: {
-    category: 'memory', action: 'read', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'read', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   knowledge_search: {
-    category: 'memory', action: 'search', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'search', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   knowledge_get: {
-    category: 'memory', action: 'read', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'read', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   knowledge_write: {
-    category: 'memory', action: 'write', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'write', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   user_context_search: {
-    category: 'memory', action: 'search', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'search', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   user_context_get: {
-    category: 'memory', action: 'read', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'read', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   user_context_update: {
-    category: 'memory', action: 'edit', source: 'memory', sensitivity: 'personal', purpose: 'personal_context',
+    category: 'memory', action: 'edit', source: 'memory', sensitivity: 'private', purpose: 'user_context',
   },
   web_search: { category: 'web', action: 'search', source: 'internet', sensitivity: 'normal' },
   brave_search: { category: 'web', action: 'search', source: 'internet', sensitivity: 'normal' },

@@ -37,9 +37,9 @@ export function decideNotification(input: NotificationPolicyInput): Notification
   return { notify: true };
 }
 
-export function isPersonalNotificationViewed(notification: ProductNotificationPresentation): boolean {
-  return notification.target.kind === 'chat' && notification.target.personal === true
-    && window.location.hash.split('?')[0] === '#/personal'
+export function isAssistantNotificationViewed(notification: ProductNotificationPresentation): boolean {
+  return notification.target.kind === 'chat' && notification.target.assistant === true
+    && window.location.hash.split('?')[0] === '#/assistant'
     && document.visibilityState === 'visible' && document.hasFocus();
 }
 
@@ -49,7 +49,7 @@ export function isClarificationNotificationViewed(notification: ProductNotificat
     || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
   const route = window.location.hash.split('?')[0];
   if (route !== '#/chat' && route !== `#/chat/${encodeURIComponent(notification.target.conversationId)}`
-    && !(notification.target.personal && route === '#/personal')) return false;
+    && !(notification.target.assistant && route === '#/assistant')) return false;
   const card = Array.from(document.querySelectorAll<HTMLElement>('[data-clarification-id]'))
     .find(element => element.dataset.clarificationId === notification.waitId);
   if (!card || card.getClientRects().length === 0) return false;

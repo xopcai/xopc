@@ -188,7 +188,7 @@ describe('Workbench TaskCurrentAction one-shot follow-up integration', () => {
     act(() => {
       discussBtn.click();
     });
-    expect(latestLocation.pathname).toBe('/personal');
+    expect(latestLocation.pathname).toBe('/assistant');
     expect(latestLocation.state).toEqual({
       attachTaskContext: {
         kind: 'task',
@@ -211,7 +211,7 @@ describe('Workbench TaskCurrentAction one-shot follow-up integration', () => {
         outreach: {
           outreachId: OUTREACH_ID,
           state: 'ready',
-          destination: 'personal',
+          destination: 'assistant',
           text: '待发送提醒',
           publishedAt: null,
           acknowledgedAt: null,
@@ -221,7 +221,7 @@ describe('Workbench TaskCurrentAction one-shot follow-up integration', () => {
     const onUpdated = vi.fn();
     fetchTaskMock.mockResolvedValue(makeDetail());
     fetchJson.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url.includes(`/api/personal-agent/attention/${FOLLOW_UP_ID}/stop`) && init?.method === 'POST') {
+      if (url.includes(`/api/proactivity/attention/${FOLLOW_UP_ID}/stop`) && init?.method === 'POST') {
         return {
           ok: true,
           payload: {
@@ -254,7 +254,7 @@ describe('Workbench TaskCurrentAction one-shot follow-up integration', () => {
       stopBtn.click();
     });
     expect(fetchJson).toHaveBeenCalledWith(
-      expect.stringContaining(`/api/personal-agent/attention/${FOLLOW_UP_ID}/stop`),
+      expect.stringContaining(`/api/proactivity/attention/${FOLLOW_UP_ID}/stop`),
       expect.objectContaining({ method: 'POST' }),
     );
     expect(container.textContent).toContain('已提醒，跟进已结束。');

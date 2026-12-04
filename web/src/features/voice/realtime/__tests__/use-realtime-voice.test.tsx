@@ -823,7 +823,7 @@ describe('useRealtimeVoice', () => {
   it('opens a Personal call below the header controls on the first click', async () => {
     let call!: VoiceCallContextValue;
     function Page() { call = useVoiceCall(); return <button type="button" id="personal-call-anchor">Call</button>; }
-    act(() => root.render(<MemoryRouter initialEntries={['/personal']}><VoiceCallProvider><Page /></VoiceCallProvider></MemoryRouter>));
+    act(() => root.render(<MemoryRouter initialEntries={['/assistant']}><VoiceCallProvider><Page /></VoiceCallProvider></MemoryRouter>));
     const anchor = document.getElementById('personal-call-anchor')!;
     let anchorRect = { right: 800, bottom: 48 };
     vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() => anchorRect as DOMRect);
@@ -848,7 +848,7 @@ describe('useRealtimeVoice', () => {
       call = useVoiceCall();
       return <button type="button" id="personal-call-anchor">Call</button>;
     }
-    await act(async () => root.render(<MemoryRouter initialEntries={['/personal']}>
+    await act(async () => root.render(<MemoryRouter initialEntries={['/assistant']}>
       <VoiceCallProvider><Page /><CapabilitySettingsSheet /></VoiceCallProvider>
     </MemoryRouter>));
     const anchor = document.getElementById('personal-call-anchor')!;

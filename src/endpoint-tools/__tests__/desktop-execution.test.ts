@@ -36,7 +36,7 @@ function fixture() {
   const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const device = createDevice({ displayName: 'Fixture desktop', platform: 'desktop', scopes: ['gateway.status', 'device.self'], publicKeyJwk: keys.publicKey.export({ format: 'jwk' }) });
   const descriptor: EndpointToolDescriptor = { name: 'desktop.clipboard.write', title: 'Fixture', description: 'Fixture write',
-    inputSchema: { type: 'object' }, outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA, policyId: 'user.foreground-write', sensitivity: 'personal',
+    inputSchema: { type: 'object' }, outputSchema: ENDPOINT_TEXT_OUTPUT_SCHEMA, policyId: 'user.foreground-write', sensitivity: 'private',
     effect: 'write', confirmation: 'always', requiresForeground: true, requiredPermissions: ['clipboard-write'], timeoutMs: 10000,
     maxConcurrency: 1, supportsCancellation: true, idempotent: false, resultKinds: ['text'] };
   const revision = endpointToolRevision(descriptor), expiresAt = Date.now() + 60000;

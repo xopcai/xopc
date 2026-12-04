@@ -55,8 +55,8 @@ const modifiedAt = { type: 'integer', minimum: 0, maximum: 8_640_000_000_000_000
 
 export function deviceFolderDescriptors(): EndpointToolDescriptor[] {
   const common = {
-    policyId: 'personal.desktop-folder-read',
-    sensitivity: 'personal',
+    policyId: 'device.desktop-folder-read',
+    sensitivity: 'private',
     effect: 'read',
     confirmation: 'never',
     requiresForeground: false,

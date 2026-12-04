@@ -105,9 +105,9 @@ struct FeatureStateTests {
                                 updatedAt: "2026-11-17T00:00:00Z", messageCount: messageCount,
                                 projectId: nil, transcriptId: nil)
         }
-        let personal = row("personal")
+        let assistant = row("assistant")
         let first = row("one")
-        let firstPage = [personal, row("empty", messageCount: 0), first, row("archived", status: "archived")]
+        let firstPage = [assistant, row("empty", messageCount: 0), first, row("archived", status: "archived")]
         let older = ["two", "three", "four", "five", "six"].map { row($0) }
         let last = row("last")
         var gateway = GatewayStub()
@@ -119,7 +119,7 @@ struct FeatureStateTests {
 
         let recent = try await gateway.fetchRecentConversations()
 
-        #expect(recent.items == [personal, first] + older)
+        #expect(recent.items == [assistant, first] + older)
         let offset = try #require(recent.nextOffset)
         #expect(offset == 10)
         let next = try await gateway.fetchRecentConversations(startOffset: offset)

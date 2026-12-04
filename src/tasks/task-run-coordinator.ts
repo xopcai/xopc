@@ -27,7 +27,7 @@ import { getTaskHandoff } from './task-handoff.js';
 import { currentTaskJsonAcceptance, verifyTaskJsonPublication } from './task-json-acceptance.js';
 import { isChatReplyOutput } from './task-final-reply.js';
 import { savedExecutionRequirements } from './task-execution-capabilities.js';
-import { isPersonalDelegatedTask } from '../personal-agent/repository.js';
+import { isAssistantDelegatedTask } from '../assistant/repository.js';
 import { resolveTaskLocale } from './task-language.js';
 import { isEphemeralTask } from './task-visibility.js';
 import { loadTranscriptRowsForSession } from '../storage/sqlite/index.js';
@@ -41,7 +41,7 @@ function unreviewedLocalPublication(task: ReturnType<TaskRepository['require']>,
   if (contract?.acceptancePolicy !== 'verified_auto' || contract.risks.length || contract.approvalRequired.length
     || contract.expectedOutputs.some(isChatReplyOutput) || task.priority === 'critical'
     || publications.missing.length || publications.artifactIds.length !== 1 || publications.latestPublishedArtifacts.length !== 1) return;
-  if (!isPersonalDelegatedTask(task.id) || new TaskContextRepository().listActiveGrants(task.id).length) return;
+  if (!isAssistantDelegatedTask(task.id) || new TaskContextRepository().listActiveGrants(task.id).length) return;
   const plan = savedExecutionRequirements(task.id);
   if (plan?.contractVersion !== run.contractVersion || plan.requirements.connector
     || !plan.needs.some(need => need.capability === 'publish_files' || need.capability === 'generate_image')
@@ -259,7 +259,7 @@ export class TaskRunCoordinator {
       requiresReview: !jsonSpec && !isLightweightDefaultContract(task.contract) && (task.contract?.acceptancePolicy === 'verified_auto' || task.contract?.resultPolicy === 'selected') });
     const repairBlocked = repair ? unconfirmedEffect() : undefined;
     const safelyRetryable = isTransientProviderErrorMessage(input.summary)
-      || (emptySuccess && task.contract?.acceptancePolicy === 'verified_auto' && isPersonalDelegatedTask(task.id));
+      || (emptySuccess && task.contract?.acceptancePolicy === 'verified_auto' && isAssistantDelegatedTask(task.id));
     if (status === 'failed' && safelyRetryable && !unconfirmedEffects
       && this.#runs.scheduleContinuation({ runId: run.id, expectedVersion: run.version, reason: 'model_failure',
         message: [emptySuccess ? 'The previous turn did not produce a result.' : 'The previous model request failed transiently.',

@@ -9,7 +9,7 @@ import { once } from 'node:events';
 
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { SessionIndex } from '../../../session/manager.js';
 import { type RunGatewayAgentDeps, runGatewayAgent } from '../../service/run-gateway-agent.js';
 import { createHonoApp } from '../../hono/app.js';
@@ -26,7 +26,7 @@ describe('Personal Agent message reaction', () => {
   let dir: string;
   let conversationId: string;
   let transcriptId: string;
-  const actorAgentId = personalAgentId('local-owner');
+  const actorAgentId = assistantAgentId('local-owner');
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'xopc-reactions-'));
@@ -37,7 +37,7 @@ describe('Personal Agent message reaction', () => {
     catalog.ensureInitialized();
     catalog.create({ id: actorAgentId, profile: { name: 'Ada', style: 'warm' } }, { ready: true });
     conversationId = randomUUID();
-    ensureSessionRecord(conversationId, dir, { agentId: actorAgentId, customData: { personalAgent: true } });
+    ensureSessionRecord(conversationId, dir, { agentId: actorAgentId, customData: { assistant: true } });
     transcriptId = getCurrentTranscriptId(conversationId)!;
   });
 
@@ -172,7 +172,7 @@ describe('Personal Agent message reaction', () => {
     const slow = scenario !== 'fast';
     const auth = { mode: 'token' as const, token: 'reaction-test-token' };
     const useSettings = scenario === 'personalized' && endpointId === 'web-test';
-    const config = ConfigSchema.parse({ gateway: { auth }, experimental: { personalAgentMessageReactions: useSettings ? undefined : true } });
+    const config = ConfigSchema.parse({ gateway: { auth }, experimental: { assistantMessageReactions: useSettings ? undefined : true } });
     if (useSettings) setSessionConfig(conversationId, { fixedModel: true, modelOverride: 'test/fast' }, dir);
     const sessions = new SessionIndex({ config });
     const publishRealtime = vi.fn();
@@ -189,8 +189,8 @@ describe('Personal Agent message reaction', () => {
       const headers = { Authorization: `Bearer ${auth.token}` };
       expect((await fetch(path)).status).toBe(401);
       const savePreference = async (enabled: boolean) => {
-        const { payload: { revision, displayName, appearance } } = await (await fetch(base + '/api/personal-agent', { headers })).json();
-        const response = await fetch(base + '/api/personal-agent/profile', {
+        const { payload: { revision, displayName, appearance } } = await (await fetch(base + '/api/assistant', { headers })).json();
+        const response = await fetch(base + '/api/assistant/profile', {
           method: 'PATCH',
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({ revision, displayName, appearance, messageReactionsEnabled: enabled }),
@@ -200,7 +200,7 @@ describe('Personal Agent message reaction', () => {
         expect(publishRealtime).toHaveBeenCalledWith('sessions', 'session.agent-reaction.preference', { conversationId, enabled });
       };
       if (useSettings) {
-        const initial = await fetch(base + '/api/personal-agent', { headers });
+        const initial = await fetch(base + '/api/assistant', { headers });
         expect(await initial.json()).toMatchObject({ payload: { messageReactionsAvailable: true, messageReactionsEnabled: false } });
         await savePreference(true);
       }

@@ -9,7 +9,7 @@ data class CapabilityItem(
   val description: String = "",
   val group: String,
   val avatar: String? = null,
-  val personal: Boolean = false,
+  val isAssistant: Boolean = false,
   val targetId: String? = null,
   val version: String? = null,
   val issue: String? = null,

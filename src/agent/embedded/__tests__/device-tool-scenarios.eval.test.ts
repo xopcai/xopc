@@ -4,8 +4,8 @@ import type { ExtensionAPI, ExtensionToolContext, ToolDefinition, ToolInfo } fro
 import {
   deviceStateDescriptor,
   locationDescriptor,
-  PERSONAL_TOOL_NAMES,
-  personalDescriptor,
+  DEVICE_DATA_TOOL_NAMES,
+  deviceDataDescriptor,
   type EndpointHelloPayload,
   type EndpointToolDescriptor,
   type TurnOrigin,
@@ -16,7 +16,7 @@ import { EndpointToolRuntime } from '../../../endpoint-tools/runtime.js';
 import { setMobileCapabilityAllowed } from '../../../endpoint-tools/device-capability-grants.js';
 import { recordDeviceExecutionActor } from '../../../endpoint-tools/execution-actor.js';
 import { deviceTurnSourceContext } from '../../../endpoint-tools/turn-context.js';
-import { buildPersonalAssistantSection } from '../../../personal-agent/prompts.js';
+import { buildAssistantPromptSection } from '../../../assistant/prompts.js';
 import { requireXopcDatabase } from '../../../storage/sqlite/connection.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { claimNextSessionInput, insertSessionInput } from '../../../storage/sqlite/session-input-repository.js';
@@ -36,7 +36,7 @@ function mobileToolSet(): EndpointToolDescriptor[] {
     deviceStateDescriptor('mobile', 'state'),
     deviceStateDescriptor('mobile', 'power'),
     locationDescriptor('mobile'),
-    ...PERSONAL_TOOL_NAMES.map(name => personalDescriptor(name)),
+    ...DEVICE_DATA_TOOL_NAMES.map(name => deviceDataDescriptor(name)),
   ];
 }
 
@@ -381,10 +381,10 @@ describe('Device tool scenarios eval (P0-P2)', () => {
     expect(minimal).not.toContain('device_use');
     expect(minimal).not.toContain('tool_search');
 
-    const personal = buildPersonalAssistantSection(['personal_task', 'device_use']);
+    const personal = buildAssistantPromptSection(['delegate_task', 'device_use']);
     expect(personal).toContain('device tools');
     expect(personal).toContain('Handle requests directly by default');
-    expect(personal).toContain('Delegate immediately via `personal_task(command="submit")` for anything slow or multi-step');
+    expect(personal).toContain('Delegate immediately via `delegate_task(command="submit")` for anything slow or multi-step');
   });
 
   it('Scenario 5 & 6: returns actionable validation, foreground, and permission diagnostics before bad dispatches', async () => {

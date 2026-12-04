@@ -27,7 +27,7 @@ import { Loopi } from '@/components/brand/loopi';
 import type { Tab } from '@/i18n/messages';
 import { cn } from '@/lib/cn';
 
-const TAB_ICONS: Record<Exclude<Tab, 'settingsPersonal'>, LucideIcon> = {
+const TAB_ICONS: Record<Exclude<Tab, 'settingsAssistant'>, LucideIcon> = {
   sessions: History,
   usage: ChartNoAxesColumn,
   tracing: Activity,
@@ -54,7 +54,7 @@ const TAB_ICONS: Record<Exclude<Tab, 'settingsPersonal'>, LucideIcon> = {
 };
 
 export function TabIcon({ tab, className }: { tab: Tab; className?: string }) {
-  if (tab === 'settingsPersonal') {
+  if (tab === 'settingsAssistant') {
     return (
       <span className={cn('flex items-center justify-center', className)} aria-hidden>
         <Loopi variant="avatar" className="size-full" />

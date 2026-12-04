@@ -23,7 +23,7 @@ export type Tab =
   | 'settingsComputerUse'
   | 'settingsAgentDefaults'
   | 'settingsKeyboardShortcuts'
-  | 'settingsPersonal'
+  | 'settingsAssistant'
   | 'settingsSystem'
   | 'settingsDesktopPet'
   | 'settingsDesktopApp';
@@ -45,7 +45,7 @@ export type SettingsSectionId =
   | 'remote-access'
   | 'shares'
   | 'keyboard-shortcuts'
-  | 'personal'
+  | 'assistant'
   | 'system'
   | 'desktop-pet'
   | 'desktop-app';

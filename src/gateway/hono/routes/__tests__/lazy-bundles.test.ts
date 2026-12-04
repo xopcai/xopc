@@ -305,6 +305,24 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/hosts/enrollment/extra')).toBeUndefined();
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/hosts-other/enrollment')).toBeUndefined();
   });
+  it('maps workspace disclosure endpoints without capturing adjacent workspace routes', () => {
+    for (const path of [
+      '/api/workspace/disclosure',
+      '/api/workspace/disclosure/unlock',
+      '/api/workspace/disclosure/activity',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('workspace-disclosure');
+    }
+    for (const path of [
+      '/api/workspace',
+      '/api/workspace/files',
+      '/api/workspace/disclosure/extra',
+      '/api/workspace-other/disclosure',
+    ]) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).not.toBe('workspace-disclosure');
+    }
+  });
+
   it('maps task target routes without capturing adjacent routes', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/targets/id')?.id).toBe('device-targets');
     expect(findAuthenticatedLazyRouteBundle('/api/endpoint-tools/device-connections')?.id).toBe('device-connections');
@@ -453,10 +471,14 @@ describe('lazy route bundles', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/self-config-other')).toBeUndefined();
   });
   it('maps personal Agent routes without catching neighboring paths', () => {
-    for (const path of ['/api/personal-agent', '/api/personal-agent/proactivity', '/api/personal-agent/outreach/outreach-id/provenance', '/api/personal-agent/outreach/outreach-id/feedback', '/api/personal-agent/attention/thread-id', '/api/personal-agent/interests', '/api/personal-agent/attention/thread-id/strategy/rollback', '/api/personal-agent/unread', '/api/personal-agent/read', '/api/personal-agent/onboarding', '/api/personal-agent/profile', '/api/personal-agent/conversation/reset', '/api/personal-agent/avatar', '/api/personal-agent/activity', '/api/personal-agent/schedules', '/api/personal-agent/schedules/schedule-id', '/api/personal-agent/schedules/schedule-id/run']) {
-      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('personal-agent');
+    for (const path of ['/api/assistant', '/api/assistant/unread', '/api/assistant/read', '/api/assistant/onboarding', '/api/assistant/profile', '/api/assistant/conversation/reset', '/api/assistant/avatar', '/api/assistant/activity', '/api/assistant/schedules', '/api/assistant/schedules/schedule-id', '/api/assistant/schedules/schedule-id/run']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('assistant');
     }
-    expect(findAuthenticatedLazyRouteBundle('/api/personal-agent-other')).toBeUndefined();
+    for (const path of ['/api/proactivity/settings', '/api/proactivity/outreach/outreach-id/provenance', '/api/proactivity/outreach/outreach-id/feedback', '/api/proactivity/attention/thread-id', '/api/proactivity/interests', '/api/proactivity/attention/thread-id/strategy/rollback']) {
+      expect(findAuthenticatedLazyRouteBundle(path)?.id).toBe('proactivity');
+    }
+    expect(findAuthenticatedLazyRouteBundle('/api/assistant-other')).toBeUndefined();
+    expect(findAuthenticatedLazyRouteBundle('/api/proactivity-other')).toBeUndefined();
   });
   it('leaves the eagerly registered execution detail route to sessions', () => {
     expect(findAuthenticatedLazyRouteBundle('/api/sessions/id/execution-detail')).toBeUndefined();
@@ -850,12 +872,12 @@ it('maps the screenshot AI analysis endpoint without matching neighboring routes
 });
 
 it('maps personal one-shot follow-up detail, stop, and home acknowledge routes without neighboring overlap', () => {
-  expect(findAuthenticatedLazyRouteBundle('/api/personal-agent/following')?.id).toBe('personal-agent');
-  expect(findAuthenticatedLazyRouteBundle('/api/personal-agent/matters/matter-1')?.id).toBe('personal-agent');
-  expect(findAuthenticatedLazyRouteBundle('/api/personal-agent/matters/matter-1/check')?.id).toBe('personal-agent');
-  expect(findAuthenticatedLazyRouteBundle('/api/personal-agent/attention/thread-1')?.id).toBe('personal-agent');
-  expect(findAuthenticatedLazyRouteBundle('/api/personal-agent/attention/thread-1/stop')?.id).toBe('personal-agent');
-  expect(findAuthenticatedLazyRouteBundle('/api/personal-agent-other/attention/thread-1')).toBeUndefined();
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/following')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/matters/matter-1/check')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity/attention/thread-1/stop')?.id).toBe('proactivity');
+  expect(findAuthenticatedLazyRouteBundle('/api/proactivity-other/attention/thread-1')).toBeUndefined();
   expect(findAuthenticatedLazyRouteBundle('/api/home/attention/acknowledge')?.id).toBe('home');
   expect(findAuthenticatedLazyRouteBundle('/api/home-other/attention/acknowledge')).toBeUndefined();
 });

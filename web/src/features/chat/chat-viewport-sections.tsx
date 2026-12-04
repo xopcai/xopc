@@ -201,7 +201,7 @@ export function buildChatWelcomeOverlay({
   return undefined;
 }
 
-export function ChatPersonalCalibrationCard({
+export function ChatAssistantCalibrationCard({
   language,
   onDismiss,
 }: {

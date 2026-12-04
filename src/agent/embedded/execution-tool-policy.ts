@@ -2,7 +2,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 import { getSessionInteractionPolicy, isReadOnlySessionTool } from '../session/interaction-policy.js';
 import { getExecutionAuthority } from '../../infra/execution-authority.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
 import { getXopcDatabase, isXopcDatabaseOpen } from '../../storage/sqlite/connection.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { mcpDelegatedRunPrincipal, TaskRunRepository } from '../../tasks/task-run-repository.js';
@@ -11,15 +11,15 @@ import { allowsReadOnlyRetryTool } from '../../tasks/task-retry-policy.js';
 export const TASK_EXECUTION_TOOL_IDS: readonly string[] = ['task_collaboration', 'publish_task_result'];
 
 /** Only these 4 product tools are exclusive to the Personal Agent permanent conversation. */
-export const PERSONAL_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([
-  'personal_task',
-  'personal_result',
-  'personal_attention',
-  'personal_inbox',
+export const ASSISTANT_ONLY_TOOL_IDS: ReadonlySet<string> = new Set([
+  'delegate_task',
+  'read_task_result',
+  'follow_up',
+  'inbox',
 ]);
 
 export type ExecutionToolPolicy = Readonly<{
-  personalConversation: boolean;
+  assistantConversation: boolean;
   taskExecution: boolean;
   mcpDelegation?: boolean;
   privateRoutine?: boolean;
@@ -35,7 +35,7 @@ export type ExecutionToolPolicy = Readonly<{
 
 /** Resolve from persisted execution identity, never from tool names or model input. */
 export function resolveExecutionToolPolicy(conversationId: string): ExecutionToolPolicy {
-  const personalConversation = isPersonalConversation(conversationId);
+  const assistantConversation = isAssistantConversation(conversationId);
   const authority = getExecutionAuthority();
   const interaction = getSessionInteractionPolicy(conversationId);
   const readOnly = interaction.mode === 'plan' || interaction.access === 'read-only';
@@ -50,7 +50,7 @@ export function resolveExecutionToolPolicy(conversationId: string): ExecutionToo
   const taskExecution = Boolean(taskSession);
   const mcpDelegation = Boolean(mcpDelegatedRunPrincipal(taskRun));
   return {
-    personalConversation,
+    assistantConversation,
     taskExecution,
     ...(mcpDelegation ? { mcpDelegation } : {}),
     privateRoutine,
@@ -61,7 +61,7 @@ export function resolveExecutionToolPolicy(conversationId: string): ExecutionToo
     externalMaterialization: unrestricted,
     discovery: unrestricted,
     codemode: unrestricted,
-    revision: `unified-tool-discovery-v2:${personalConversation ? 'personal' : 'standard'}:${interaction.mode}:${interaction.access}:${interaction.sandbox ?? 'configured'}:${interaction.network ?? false}:${authority?.revision ?? ''}:${privateRoutine ? 'private-routine' : ''}:${readOnlyRetry}`,
+    revision: `unified-tool-discovery-v2:${assistantConversation ? 'personal' : 'standard'}:${interaction.mode}:${interaction.access}:${interaction.sandbox ?? 'configured'}:${interaction.network ?? false}:${authority?.revision ?? ''}:${privateRoutine ? 'private-routine' : ''}:${readOnlyRetry}`,
   };
 }
 
@@ -73,7 +73,7 @@ export function allowsExecutionTool(policy: ExecutionToolPolicy, name: string): 
   if (policy.readOnlyRetry && !allowsReadOnlyRetryTool(name)) return false;
   if (authority && !authority.allowsTool(name)) return false;
   if (TASK_EXECUTION_TOOL_IDS.includes(name) && !policy.taskExecution) return false;
-  if (PERSONAL_ONLY_TOOL_IDS.has(name) && !policy.personalConversation) return false;
+  if (ASSISTANT_ONLY_TOOL_IDS.has(name) && !policy.assistantConversation) return false;
   return true;
 }
 

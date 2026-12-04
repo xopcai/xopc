@@ -11,7 +11,7 @@ import {
   type ClientHistoryMessage,
 } from '../../../../session/client-history.js';
 import { readAgentReactions } from '../../../../storage/sqlite/agent-reaction-repository.js';
-import { getPersonalAgentByConversation, resolveMessageReactionsEnabled } from '../../../../personal-agent/repository.js';
+import { getAssistantByConversation, resolveMessageReactionsEnabled } from '../../../../assistant/repository.js';
 import { evictEmbeddedSessionRunner } from '../../../../agent/embedded/session-runner.js';
 import {
   compactExternalSession,
@@ -175,7 +175,7 @@ export function registerSessionHistoryAndTranscriptRoutes(authenticated: Hono, d
       return c.json({ error: 'Session not found' }, 404);
     }
 
-    const actor = getPersonalAgentByConversation(key);
+    const actor = getAssistantByConversation(key);
     const transcriptId = result.session.transcriptId;
     if (actor && transcriptId) {
       const enabled = resolveMessageReactionsEnabled(actor.messageReactionsEnabled, service.currentConfig);

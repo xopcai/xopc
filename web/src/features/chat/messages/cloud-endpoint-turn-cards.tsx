@@ -19,7 +19,7 @@ export interface ExportedCloudArtifact {
   fileName: string;
 }
 
-export interface OfflinePersonalEndpointNotice {
+export interface OfflinePrivateEndpointNotice {
   endpointId: string;
   kind: string;
   displayName: string;
@@ -28,7 +28,7 @@ export interface OfflinePersonalEndpointNotice {
 export interface CloudEndpointTurnState {
   cloudWorkspaceStatus: 'running' | 'ready' | null;
   artifacts: ExportedCloudArtifact[];
-  offlinePersonalEndpoint: OfflinePersonalEndpointNotice | null;
+  offlinePersonalEndpoint: OfflinePrivateEndpointNotice | null;
 }
 
 const SANDBOX_WORKSPACE_TOOLS = new Set([
@@ -110,7 +110,7 @@ export function extractCloudEndpointTurnState(
   let sawSandboxRunning = false;
   let sawSandboxDone = false;
   const artifactsBySha = new Map<string, ExportedCloudArtifact>();
-  let offlinePersonalEndpoint: OfflinePersonalEndpointNotice | null = null;
+  let offlinePersonalEndpoint: OfflinePrivateEndpointNotice | null = null;
 
   for (const block of blocks) {
     const parsed = parseToolResult(block.result);

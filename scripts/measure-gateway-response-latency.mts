@@ -29,7 +29,7 @@ assert.ok(token, 'Owner Gateway token is required');
 const db = new DatabaseSync(join(state, 'xopc.db'), { readOnly: true });
 const selection = db.prepare(`SELECT s.agent_id AS agentId,c.model_override AS model,c.thinking_level AS thinking
   FROM sessions s JOIN session_config c USING(conversation_id)
-  WHERE json_extract(s.custom_data_json,'$.personalAgent')=1 ORDER BY s.created_at LIMIT 1`).get() as {
+  WHERE json_extract(s.custom_data_json,'$.assistant')=1 ORDER BY s.created_at LIMIT 1`).get() as {
     agentId: string; model: string; thinking: string;
   };
 db.close();
@@ -111,7 +111,7 @@ async function sample(index: number, warmup: boolean) {
       projectId: null, execution: null, temporary: true, model: selection.model, thinkingLevel: selection.thinking },
   });
   await api(`/api/sessions/${conversationId}`, 'PATCH', {
-    name: `Latency probe ${phase} ${index}`, customData: { personalAgent: true,
+    name: `Latency probe ${phase} ${index}`, customData: { assistant: true,
       keepHiddenFromSessionList: true, latencyProbe: true },
   });
   const agentConfig = (await api(`/api/sessions/${conversationId}/agent-config`)).payload;
@@ -164,7 +164,7 @@ async function sample(index: number, warmup: boolean) {
   await save();
   if (observed.runId) realtime.unsubscribe(`run:${observed.runId}`);
   // Retain diagnostic sessions and their traces, out of the active sidebar.
-  await api(`/api/sessions/${conversationId}`, 'PATCH', { customData: { personalAgent: false } });
+  await api(`/api/sessions/${conversationId}`, 'PATCH', { customData: { assistant: false } });
   await api(`/api/sessions/${conversationId}/archive`, 'POST', {});
   console.log(JSON.stringify({ phase, index, warmup, scenario: row.scenario, status: row.status,
     firstTextMs: row.firstTextMs, completeMs: row.completeMs, firstRequestOffsetMs: row.firstRequestOffsetMs,

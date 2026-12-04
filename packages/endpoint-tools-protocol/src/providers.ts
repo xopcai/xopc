@@ -23,7 +23,7 @@ export const providerToolSchema = z.strictObject({
   artifactInput: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/).optional(),
   resourceId: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).optional(),
   effect: z.enum(['read', 'write', 'destructive']),
-  sensitivity: z.enum(['public', 'personal']),
+  sensitivity: z.enum(['public', 'private']),
   confirmation: z.enum(['never', 'always']),
   requiresForeground: z.boolean(),
   requiredPermissions: z.array(z.string().min(1).max(120)).max(20),

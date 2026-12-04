@@ -15,8 +15,8 @@ import { pushNotifications, XopcPushNotifications } from '../service/pushNotific
 import { XOPC_PAGE_HEADER_HEIGHT_VP, XopcPageHeader, XopcHubRow, XopcSectionLabel } from './MobileComponents';
 import { connectionModel } from '../viewmodel/connectionViewModel';
 import { XopcMobileRoute } from '../model/home';
-import { XopcPersonalAgentRecord } from '../model/personalAgent';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
+import { XopcAssistantRecord } from '../model/assistant';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 import { userErrorMessage } from '../common/userError';
 
 @ComponentV2
@@ -46,7 +46,7 @@ struct XopcPreferenceOption {
 export struct XopcSettingsView {
   @Local colors: XopcThemeColors = appThemeColors;
   @Param section: string = '';
-  @Param personalAgent: XopcPersonalAgentRecord | null = null;
+  @Param assistant: XopcAssistantRecord | null = null;
   @Param useNavigation: boolean = false;
   @Event onOpenSection: (section: string) => void = (_section: string): void => {};
   @Event onExit: () => void = (): void => {};
@@ -225,21 +225,21 @@ export struct XopcSettingsView {
       XopcSectionLabel({ heading: $r('app.string.personalization') })
       Button({ type: ButtonType.Normal }) {
         Row({ space: 12 }) {
-          XopcPersonalAgentAvatar({ agentId: this.personalAgent?.agentId ?? '', extent: 40, compact: true,
-            appearance: this.personalAgent?.appearance ?? 'loopi', revision: this.personalAgent?.revision ?? 0 })
-          Text(this.personalAgent?.displayName || $r('app.string.chat_personal_agent')).fontSize(16)
+          XopcAssistantAvatar({ agentId: this.assistant?.agentId ?? '', extent: 40, compact: true,
+            appearance: this.assistant?.appearance ?? 'loopi', revision: this.assistant?.revision ?? 0 })
+          Text(this.assistant?.displayName || $r('app.string.chat_assistant')).fontSize(16)
             .fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([this.colors.secondary])
         }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 14, right: 14 })
-      }.id('settings-personal-agent').width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
-        .backgroundColor(this.colors.panel).margin({ bottom: 8 }).enabled(!!this.personalAgent)
+      }.id('settings-assistant').width('100%').padding(0).borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))
+        .backgroundColor(this.colors.panel).margin({ bottom: 8 }).enabled(!!this.assistant)
         .clickEffect(xopcClickEffect())
-        .onClick((): void => { this.onNavigate({ page: 'personal-agent-profile', itemId: '' }); })
+        .onClick((): void => { this.onNavigate({ page: 'assistant-profile', itemId: '' }); })
       XopcHubRow({ heading: $r('app.string.settings_privacy_memory'), symbol: $r('sys.symbol.lock'),
         onOpen: (): void => { this.onNavigate({ page: 'about-you', itemId: '' }); } }).id('settings-privacy-memory')
-      XopcHubRow({ heading: $r('app.string.personal_goals'), symbol: $r('sys.symbol.flag'),
-        onOpen: (): void => { this.onNavigate({ page: 'personal-goals', itemId: '' }); } }).id('settings-goals')
+      XopcHubRow({ heading: $r('app.string.user_goals'), symbol: $r('sys.symbol.flag'),
+        onOpen: (): void => { this.onNavigate({ page: 'user-goals', itemId: '' }); } }).id('settings-goals')
     }
     XopcSectionLabel({ heading: $r('app.string.settings_connection_notifications') })
     XopcHubRow({ heading: $r('app.string.gateways_title'), trailingValue: gatewaySession.currentProfile()?.name ?? '',

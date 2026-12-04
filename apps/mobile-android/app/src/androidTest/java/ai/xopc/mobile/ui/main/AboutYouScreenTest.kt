@@ -1,9 +1,9 @@
 package ai.xopc.mobile.ui.main
 
-import ai.xopc.mobile.gateway.PersonalAssertion
-import ai.xopc.mobile.gateway.PersonalCounts
-import ai.xopc.mobile.gateway.PersonalSummary
-import ai.xopc.mobile.gateway.PersonalProfile
+import ai.xopc.mobile.gateway.UserAssertion
+import ai.xopc.mobile.gateway.UserModelCounts
+import ai.xopc.mobile.gateway.UserModelSummary
+import ai.xopc.mobile.gateway.UserProfile
 import ai.xopc.mobile.gateway.WorkMemory
 import ai.xopc.mobile.gateway.WorkMemoryPage
 import androidx.activity.ComponentActivity
@@ -29,15 +29,15 @@ class AboutYouScreenTest {
   @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
   @Test fun understandingListLoadsSelectedFilterAndOpensDetail() {
-    val assertion = PersonalAssertion("a-1", "Prefers concise answers", "user_explicit",
+    val assertion = UserAssertion("a-1", "Prefers concise answers", "user_explicit",
       status = "needs_review", scope = "global", confidence = 0.9,
       sources = listOf("Project chat"))
-    val summary = PersonalSummary("Mia", "Designer", PersonalCounts(1, 1, 0, 1, 0), "", "",
+    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(1, 1, 0, 1, 0), "", "",
       emptyList(), listOf(assertion), emptyList())
     var filter = ""
     var opened = ""
     rule.setContent {
-      AboutYouScreen(PersonalUiState("gateway", summary, assertions = listOf(assertion)),
+      AboutYouScreen(MeUiState("gateway", summary, assertions = listOf(assertion)),
         "about", PaddingValues(), "understanding", onBack = {}, onOpenList = {},
         onOpenDetail = { opened = it }, onLoadList = { next, _, _ -> filter = next },
         onRetryDetail = {})
@@ -50,7 +50,7 @@ class AboutYouScreenTest {
 
   @Test fun swipingChangesTheTitleAndLoadsWorkMemory() {
     rule.setContent {
-      AboutYouScreen(PersonalUiState("gateway"), "about", PaddingValues(), "understanding",
+      AboutYouScreen(MeUiState("gateway"), "about", PaddingValues(), "understanding",
         onBack = {}, onOpenList = {}, onOpenDetail = {}, onLoadList = { _, _, _ -> },
         onRetryDetail = {}, loadWorkMemory = { gateway, cursor ->
           assertEquals("gateway", gateway)
@@ -71,10 +71,10 @@ class AboutYouScreenTest {
   }
 
   @Test fun detailExpandsReadableSourcesAndScope() {
-    val assertion = PersonalAssertion("a-1", "Prefers concise answers", "user_explicit",
+    val assertion = UserAssertion("a-1", "Prefers concise answers", "user_explicit",
       scope = "global", confidence = 0.9, sources = listOf("Project chat"))
     rule.setContent {
-      AboutYouScreen(PersonalUiState("gateway", selectedAssertionId = "a-1",
+      AboutYouScreen(MeUiState("gateway", selectedAssertionId = "a-1",
         selectedAssertion = assertion), "detail", PaddingValues(), "overview",
         onBack = {}, onOpenList = {}, onOpenDetail = {}, onLoadList = { _, _, _ -> },
         onRetryDetail = {})
@@ -88,11 +88,11 @@ class AboutYouScreenTest {
   }
 
   @Test fun profileEditorValidatesTimezoneAndClosesAfterConfirmedRevision() {
-    val summary = PersonalSummary("Mia", "Designer", PersonalCounts(0, 0, 0, 0, 0),
+    val summary = UserModelSummary("Mia", "Designer", UserModelCounts(0, 0, 0, 0, 0),
       "", "", emptyList(), emptyList(), emptyList(),
-      profile = PersonalProfile("Mia", "Designer", "they", "Asia/Shanghai", "zh"))
-    val state = mutableStateOf(PersonalUiState("gateway", summary))
-    var submitted: PersonalProfile? = null
+      profile = UserProfile("Mia", "Designer", "they", "Asia/Shanghai", "zh"))
+    val state = mutableStateOf(MeUiState("gateway", summary))
+    var submitted: UserProfile? = null
     rule.setContent {
       AboutYouScreen(state.value, "about", PaddingValues(), "overview",
         onBack = {}, onOpenList = {}, onOpenDetail = {}, onLoadList = { _, _, _ -> },
@@ -118,9 +118,9 @@ class AboutYouScreenTest {
   }
 
   @Test fun detailEditPreservesDraftUntilSaveAndDeleteRequiresConfirmation() {
-    val assertion = PersonalAssertion("a-1", "Old understanding", "user_explicit",
+    val assertion = UserAssertion("a-1", "Old understanding", "user_explicit",
       scope = "global", confidence = 1.0)
-    val state = mutableStateOf(PersonalUiState("gateway", selectedAssertionId = "a-1",
+    val state = mutableStateOf(MeUiState("gateway", selectedAssertionId = "a-1",
       selectedAssertion = assertion))
     var saved = ""
     var deletes = 0

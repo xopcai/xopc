@@ -69,6 +69,6 @@ class TaskChatHeaderTest {
     compose.onNodeWithTag("chat-options-panel").assertIsDisplayed()
     compose.onNodeWithTag("chat-options-close").performClick()
     compose.onNodeWithTag("task-chat-menu").performClick()
-    compose.onNodeWithText(compose.activity.getString(R.string.chat_personal_search)).performClick()
+    compose.onNodeWithText(compose.activity.getString(R.string.chat_assistant_search)).performClick()
   }
 }

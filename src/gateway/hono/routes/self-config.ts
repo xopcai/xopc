@@ -6,7 +6,7 @@ import {
   type SelfConfigDomain,
 } from '../../../self-config/index.js';
 import { getSessionMetadata } from '../../../storage/sqlite/session-read-repository.js';
-import { getPersonalOwnerId } from '../../security/gateway-principal.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import type { AuthenticatedRouteDeps } from './deps.js';
 
 const DOMAIN_VALUES = new Set<SelfConfigDomain>([
@@ -38,7 +38,7 @@ export function registerSelfConfigRoutes(authenticated: Hono, deps: Authenticate
     if (!DOMAIN_VALUES.has(domainParam)) {
       return c.json({ ok: false, error: `Unsupported domain: ${domainParam}` }, 400);
     }
-    const ownerId = getPersonalOwnerId(c) ?? 'local-owner';
+    const ownerId = getAssistantOwnerId(c) ?? 'local-owner';
     try {
       const result = await service.selfConfig.inspect(domainParam, ownerId);
       return c.json({ ok: true, payload: result });

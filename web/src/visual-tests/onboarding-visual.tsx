@@ -212,7 +212,7 @@ if (stage === 'desktop-focus' && !window.electronAPI) {
                 group: 'Desktop',
                 text: 'Q4 vendor quote comparison',
                 ownerAttribution: 'user',
-                sensitivity: 'personal',
+                sensitivity: 'private',
                 evidenceRef: 'local-recent-files://rf-1',
               },
               {
@@ -223,7 +223,7 @@ if (stage === 'desktop-focus' && !window.electronAPI) {
                 group: 'Documents',
                 text: 'Product review notes',
                 ownerAttribution: 'user',
-                sensitivity: 'personal',
+                sensitivity: 'private',
                 evidenceRef: 'local-recent-files://rf-2',
               },
             ],
