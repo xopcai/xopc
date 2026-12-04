@@ -91,4 +91,36 @@ describe('side chat lifecycle routes', () => {
     expect(promote).toHaveBeenCalledWith('side-1', 'owner');
     expect(await response.json()).toMatchObject({ ok: true, conversationId: 'side-1', created: true });
   });
+
+  it('patches side chat agentId through /api/side-chats/:sideChatId/config', async () => {
+    const manager = new EphemeralSideChatManager({
+      startSweepTimer: false,
+      getParentMetadata: async () => ({ transcriptId: 'parent-id', key: 'parent', agentId: 'main' }) as SessionMetadata,
+      loadParentMessages: async () => [],
+      getDefaultModelRef: () => 'openai/test',
+      getWorkspacePath: () => '/tmp',
+    });
+    const app = new Hono();
+    registerSideChatRoutes(app, {
+      service: { sideChats: manager },
+      chatRateLimitMiddleware: async (_c, next) => { await next(); },
+    } as unknown as AuthenticatedRouteDeps);
+    const chat = await manager.create({ parentConversationId: 'parent', clientInstanceId: 'owner' });
+
+    const response = await app.request(`/api/side-chats/${chat.id}/config`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-xopc-client-instance-id': 'owner' },
+      body: JSON.stringify({ agentId: 'coder' }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      sideChat: {
+        id: chat.id,
+        config: { agentId: 'coder' },
+      },
+    });
+    await manager.disposeAll();
+  });
 });

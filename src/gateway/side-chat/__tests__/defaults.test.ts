@@ -26,7 +26,12 @@ vi.mock('../../../providers/index.js', async (importOriginal) => {
   };
 });
 
-import { resolveSideChatDefaultModelRef, resolveSideChatDefaultThinkingLevel } from '../defaults.js';
+import {
+  resolveSideChatConfigForAgent,
+  resolveSideChatDefaultAgentId,
+  resolveSideChatDefaultModelRef,
+  resolveSideChatDefaultThinkingLevel,
+} from '../defaults.js';
 
 describe('Side chat defaults for external and built-in parents', () => {
   let stateDir: string;
@@ -122,5 +127,75 @@ describe('Side chat defaults for external and built-in parents', () => {
     const getSessionThinking = vi.fn(() => 'low' as const);
     expect(resolveSideChatDefaultThinkingLevel(externalConv.key, getSessionThinking)).toBe('high');
     expect(getSessionThinking).not.toHaveBeenCalled();
+  });
+
+  it('defaults side chat agent to the enabled external parent and resolves its external model and service tier', async () => {
+    seedTestAgentCatalog({
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+      ],
+    });
+    const resolvedAgent = resolveSideChatDefaultAgentId({ agentId: 'agy-1' });
+    expect(resolvedAgent).toEqual({ ok: true, agentId: 'agy-1' });
+
+    const resolvedConfig = await resolveSideChatConfigForAgent({
+      agentId: 'agy-1',
+      parentAgentId: 'agy-1',
+      parentConfig: { modelOverride: 'gemini-4-neon', thinkingLevel: 'high', serviceTierOverride: 'priority' },
+    });
+    expect(resolvedConfig).toEqual({
+      ok: true,
+      config: {
+        agentId: 'agy-1',
+        modelRef: 'gemini-4-neon',
+        thinkingLevel: 'high',
+        serviceTier: 'priority',
+      },
+    });
+  });
+
+  it('switches from an external parent to a built-in agent using configured built-in models', async () => {
+    seedTestAgentCatalog({
+      defaults: {
+        models: { chat: { primary: 'google/gemini-4-neon', fallbacks: [] } },
+      } as never,
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'agy-1', enabled: true, execution: { kind: 'agy', model: 'gemini-4-neon' } },
+      ],
+    });
+    isProviderConfiguredMock.mockImplementation(async (provider) => provider === 'google');
+
+    const switched = await resolveSideChatConfigForAgent({
+      agentId: 'main',
+      parentAgentId: 'agy-1',
+      currentConfig: { agentId: 'agy-1', modelRef: 'gemini-4-neon', thinkingLevel: 'high', serviceTier: 'priority' },
+    });
+    expect(switched).toEqual({
+      ok: true,
+      config: {
+        agentId: 'main',
+        modelRef: 'google/gemini-4-neon',
+        thinkingLevel: 'medium',
+      },
+    });
+  });
+
+  it('rejects disabled or unknown agents', () => {
+    seedTestAgentCatalog({
+      agents: [
+        { id: 'main', enabled: true },
+        { id: 'disabled-agent', enabled: false },
+      ],
+    });
+    expect(resolveSideChatDefaultAgentId({ agentId: 'main' }, 'disabled-agent')).toEqual({
+      ok: false,
+      error: 'Agent unavailable: disabled-agent',
+    });
+    expect(resolveSideChatDefaultAgentId({ agentId: 'main' }, 'missing-agent')).toEqual({
+      ok: false,
+      error: 'Agent unavailable: missing-agent',
+    });
   });
 });

@@ -740,6 +740,7 @@ export class AgentService {
   async runEphemeralTurn(params: {
     executionConversationId: string;
     parentConversationId: string;
+    agentId?: string;
     runId: string;
     content: string;
     attachments?: InboundAttachmentInput[];
@@ -751,8 +752,10 @@ export class AgentService {
   }): Promise<RunXopcEmbeddedTurnResult> {
     const model = resolveModel(params.modelRef);
     const canonicalModelRef = `${model.provider}/${model.id}`;
-    const agent = this.agentManager.getOrCreateAgent(params.parentConversationId, { fallbackModelRef: canonicalModelRef });
-    const workspaceDir = this.agentManager.getResolvedWorkspaceForSession(params.parentConversationId);
+    const ephemeral = this.agentManager.createEphemeralAgentContext(params.parentConversationId, {
+      agentId: params.agentId,
+      fallbackModelRef: canonicalModelRef,
+    });
     const prepared = await this.prepareInboundAttachments(params.executionConversationId, params.attachments);
     const userMessage = await buildTranscriptUserMessage({
       text: params.content,
@@ -768,19 +771,19 @@ export class AgentService {
       runXopcEmbeddedTurn({
         conversationId: params.executionConversationId,
         toolPolicyConversationId: params.parentConversationId,
-        verifyChanges: resolveAgentIdFromConversationId(params.parentConversationId) === 'coder',
+        verifyChanges: ephemeral.agentId === 'coder',
         runId: params.runId,
         userMessage,
         model,
         modelRef: canonicalModelRef,
-        tools: agent.state.tools,
-        systemPrompt: agent.state.systemPrompt ?? '',
-        thinkingLevel: params.thinkingLevel ?? agent.state.thinkingLevel,
-        workspaceDir,
+        tools: ephemeral.agent.state.tools,
+        systemPrompt: ephemeral.agent.state.systemPrompt ?? '',
+        thinkingLevel: params.thinkingLevel ?? ephemeral.agent.state.thinkingLevel,
+        workspaceDir: ephemeral.workspaceDir,
         isWorkspaceTrusted: this.agentManager.isProjectWorkspaceTrusted.bind(this.agentManager),
         transcriptRuntime: params.transcriptRuntime,
         timeoutMs: resolveAgentTurnTimeoutMs(this.effectiveAppConfig(), params.parentConversationId),
-        turnPolicy: this.agentManager.createAgentTurnPolicy(params.parentConversationId),
+        turnPolicy: ephemeral.turnPolicy,
         abortSignal: params.abortSignal,
         onEvent: params.onEvent,
         images: llmTurn.images,
