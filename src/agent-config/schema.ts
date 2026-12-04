@@ -51,6 +51,7 @@ export const ModelIntentSchema = z.enum([
   'review',
   'vision',
   'understanding',
+  'browser',
 ]);
 
 const ModelIntentRoutesSchema = z.partialRecord(ModelIntentSchema, ModelRouteSchema);

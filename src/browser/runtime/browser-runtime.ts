@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, relative, resolve } from 'node:path';
 
 import type {
   BrowserActionInput,
@@ -11,7 +10,9 @@ import type {
 } from '@xopcai/browser-control-contract';
 
 import type { Config } from '../../config/schema.js';
-import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern } from '../url-policy.js';
+import { BrowserHostFactsLedger, type BrowserHostFacts } from '../host-facts.js';
+import { checkPostRedirectUrl, assertBrowserUrlAllowed, containsApiKeyPattern, evaluateDomainPolicy } from '../url-policy.js';
+import { BrowserUploadStaging, isPathWithinAllowedRoots, isSensitiveUploadPath } from '../upload-staging.js';
 import type { BrowserDriver, BrowserPrimitiveInput, ManagedBrowserLiveHandle } from '../drivers/browser-driver.js';
 import { classifyBrowserRisk } from '../policy/browser-policy.js';
 
@@ -19,6 +20,8 @@ export interface BrowserRuntimeOptions {
   getConfig: () => Config['browser'];
   createDriver: () => Promise<BrowserDriver>;
   allowedUploadRoots?: string[];
+  uploadStaging?: BrowserUploadStaging;
+  requireStagedUploads?: boolean;
   canRestoreSetupSession?: (taskKey: string, sessionId: string) => boolean;
   isTrustedSetupUrl?: (taskKey: string, url: string) => boolean;
   emit?: (type: string, payload: unknown) => void;
@@ -46,8 +49,25 @@ export class BrowserRuntime {
   private readonly activeActions = new Map<string, Promise<unknown>>();
   private readonly pinnedTasks = new Set<string>();
   private readonly humanControlledTasks = new Set<string>();
+  private readonly hostFacts = new BrowserHostFactsLedger();
 
   constructor(private readonly options: BrowserRuntimeOptions) {}
+
+  beginHostAudit(taskKey: string): void {
+    this.hostFacts.beginAudit(taskKey);
+  }
+
+  getHostFacts(taskKey: string): BrowserHostFacts | undefined {
+    return this.hostFacts.snapshot(taskKey);
+  }
+
+  recordTakeover(taskKey: string, event: { browserSessionId: string; reason: string; url: string }): void {
+    this.hostFacts.recordTakeover(taskKey, event);
+  }
+
+  getUploadStaging(): BrowserUploadStaging | undefined {
+    return this.options.uploadStaging;
+  }
 
   pinSession(taskKey: string): void {
     this.pinnedTasks.add(taskKey);
@@ -104,6 +124,7 @@ export class BrowserRuntime {
       return failure('DRIVER_UNAVAILABLE', error instanceof Error ? error.message : String(error));
     }
     session.lastUsedAt = Date.now();
+    const previousOrigin = parseHttpOrigin(session.observation?.url);
 
     if (['navigate', 'close'].includes(input.action) || input.action === 'tabs' && input.operation !== 'list' || effectiveInput.target?.kind === 'attached_tab') {
       this.options.publishPreview?.(taskKey);
@@ -128,9 +149,44 @@ export class BrowserRuntime {
       if (this.activeActions.get(taskKey) === actionPromise) this.activeActions.delete(taskKey);
     }
 
+    this.hostFacts.recordAction(taskKey, {
+      sessionId: session.id,
+      driverKind: driver.kind,
+      input: effectiveInput,
+      result,
+    });
+
     if (result.ok) {
       if (result.receipt.observation) {
-        session.observation = result.receipt.observation;
+        const obs = result.receipt.observation;
+        const nextOrigin = parseHttpOrigin(obs.url);
+        if (previousOrigin && nextOrigin && previousOrigin !== nextOrigin) {
+          this.options.uploadStaging?.clearTaskUploads(taskKey);
+        }
+        if (obs.visual && this.options.uploadStaging) {
+          try {
+            const savedPath = this.options.uploadStaging.saveScreenshotArtifact(taskKey, obs.visual, obs.revision);
+            result.receipt.screenshotPath = savedPath;
+            this.hostFacts.recordArtifact(taskKey, {
+              kind: 'screenshot',
+              path: savedPath,
+              origin: nextOrigin,
+            });
+          } catch {
+            // Non-fatal: continue returning observation even if artifact save fails.
+          }
+        }
+        if (obs.downloads?.length) {
+          for (const download of obs.downloads) {
+            this.hostFacts.recordArtifact(taskKey, {
+              kind: 'download',
+              path: download.path,
+              filename: download.filename,
+              origin: nextOrigin,
+            });
+          }
+        }
+        session.observation = obs;
         const endpointId = driver.previewEndpoint?.(session.id);
         const tabId = Number(session.observation.tabId);
         const page = URL.parse(session.observation.url);
@@ -166,12 +222,14 @@ export class BrowserRuntime {
     await this.connecting?.catch(() => {});
     for (const taskKey of this.sessionsByTask.keys()) {
       this.options.publishManagedLive?.(taskKey, undefined);
+      this.options.uploadStaging?.clearTaskUploads(taskKey);
     }
     await this.driver?.disconnect();
     this.driver = null;
     this.sessionsByTask.clear();
     this.pinnedTasks.clear();
     this.humanControlledTasks.clear();
+    this.hostFacts.clearAll();
   }
 
   async closeTaskSession(taskKey: string, target?: BrowserTarget): Promise<void> {
@@ -184,6 +242,7 @@ export class BrowserRuntime {
   private closeSession(session: RuntimeSession, target?: BrowserTarget): Promise<void> {
     return session.closing ??= Promise.resolve().then(async () => {
       this.options.publishManagedLive?.(session.taskKey, undefined);
+      this.options.uploadStaging?.clearTaskUploads(session.taskKey);
       this.pinnedTasks.delete(session.taskKey);
       this.humanControlledTasks.delete(session.taskKey);
       await this.driver?.closeSession(session.id, target);
@@ -240,7 +299,7 @@ export class BrowserRuntime {
     }
     if (input.action === 'navigate') {
       const blocked = this.validateUrl(input.url, session.taskKey);
-      if (blocked) return failure('BLOCKED_URL', blocked);
+      if (blocked) return failure(blocked.code, blocked.reason);
       const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, input.url);
       if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
       const result = await driver.navigate(session.id, input, signal);
@@ -249,15 +308,17 @@ export class BrowserRuntime {
     if (input.action === 'tabs') {
       if (input.url) {
         const blocked = this.validateUrl(input.url, session.taskKey);
-        if (blocked) return failure('BLOCKED_URL', blocked);
+        if (blocked) return failure(blocked.code, blocked.reason);
         const crossDomainPolicy = this.crossDomainPolicy(session.observation?.url, input.url);
         if (crossDomainPolicy === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
       }
       const result = await driver.tabs(session.id, input, signal);
       if (!input.url || !result.ok) return result;
       const finalUrl = result.receipt.tabs?.find((tab) => tab.active)?.url;
-      const blocked = finalUrl ? this.blockedRedirect(finalUrl, session.taskKey) : 'The created tab did not report its final URL.';
-      return blocked ? failure('BLOCKED_URL', blocked) : result;
+      const blocked = finalUrl
+        ? this.blockedRedirect(finalUrl, session.taskKey)
+        : { code: 'BLOCKED_URL' as const, reason: 'The created tab did not report its final URL.' };
+      return blocked ? failure(blocked.code, blocked.reason) : result;
     }
     if (input.action === 'sequence') return this.executeSequence(driver, session, input, signal);
 
@@ -265,7 +326,7 @@ export class BrowserRuntime {
     const target = findActionTarget(input, session.observation);
     const risk = classifyBrowserRisk(input, target);
     if (input.action === 'upload') {
-      const invalidPath = this.invalidUploadPath(input.paths);
+      const invalidPath = this.invalidUploadPath(session.taskKey, input.paths);
       if (invalidPath) return failure('INVALID_INPUT', invalidPath);
     }
     if (this.actionDenied(input, risk)) {
@@ -279,7 +340,7 @@ export class BrowserRuntime {
     }
     if (input.action === 'click' && target?.href) {
       const blocked = this.validateUrl(target.href, session.taskKey);
-      if (blocked) return failure('BLOCKED_URL', blocked);
+      if (blocked) return failure(blocked.code, blocked.reason);
       if (this.crossDomainPolicy(session.observation?.url, target.href) === 'deny') return failure('BLOCKED_URL', 'Cross-domain navigation is denied by policy.');
     }
     const result = await driver.perform(session.id, input, signal);
@@ -334,17 +395,30 @@ export class BrowserRuntime {
     return policy === 'deny' && ['external_effect', 'destructive', 'sensitive'].includes(risk);
   }
 
-  private validateUrl(url: string, taskKey: string): string | null {
-    if (containsApiKeyPattern(url)) return 'URL contains a credential-like value.';
+  private validateUrl(
+    url: string,
+    taskKey: string,
+  ): { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | null {
+    if (containsApiKeyPattern(url)) {
+      return { code: 'BLOCKED_URL', reason: 'URL contains a credential-like value.' };
+    }
     try {
+      const security = this.options.getConfig().security;
       const host = new URL(url).hostname.toLowerCase();
-      const allowed = this.options.getConfig().security.allowedPrivateHosts
+      const trustedSetup = this.options.isTrustedSetupUrl?.(taskKey, url) === true;
+      const allowed = security.allowedPrivateHosts
         .some((candidate) => candidate.toLowerCase() === host)
-        || this.options.isTrustedSetupUrl?.(taskKey, url) === true;
+        || trustedSetup;
       assertBrowserUrlAllowed(url, { privateHostAllowed: allowed });
+      if (!trustedSetup) {
+        const domainDecision = evaluateDomainPolicy(url, security.domainPolicy);
+        if (domainDecision.decision === 'deny') {
+          return { code: domainDecision.code, reason: domainDecision.reason };
+        }
+      }
       return null;
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return { code: 'BLOCKED_URL', reason: error instanceof Error ? error.message : String(error) };
     }
   }
 
@@ -353,18 +427,31 @@ export class BrowserRuntime {
     const finalUrl = result.receipt.observation.url;
     if (finalUrl === requestedUrl) return result;
     const blocked = this.blockedRedirect(finalUrl, taskKey);
-    return blocked ? failure('BLOCKED_URL', blocked, result.receipt.observation) : result;
+    return blocked ? failure(blocked.code, blocked.reason, result.receipt.observation) : result;
   }
 
-  private blockedRedirect(finalUrl: string, taskKey: string): string | undefined {
+  private blockedRedirect(
+    finalUrl: string,
+    taskKey: string,
+  ): { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | undefined {
     try {
+      const security = this.options.getConfig().security;
       const host = new URL(finalUrl).hostname.toLowerCase();
-      const allowed = this.options.getConfig().security.allowedPrivateHosts
+      const trustedSetup = this.options.isTrustedSetupUrl?.(taskKey, finalUrl) === true;
+      const allowed = security.allowedPrivateHosts
         .some((candidate) => candidate.toLowerCase() === host)
-        || this.options.isTrustedSetupUrl?.(taskKey, finalUrl) === true;
-      return checkPostRedirectUrl(finalUrl, { privateHostAllowed: allowed });
+        || trustedSetup;
+      const ssrfBlocked = checkPostRedirectUrl(finalUrl, { privateHostAllowed: allowed });
+      if (ssrfBlocked) return { code: 'BLOCKED_URL', reason: ssrfBlocked };
+      if (!trustedSetup) {
+        const domainDecision = evaluateDomainPolicy(finalUrl, security.domainPolicy);
+        if (domainDecision.decision === 'deny') {
+          return { code: domainDecision.code, reason: domainDecision.reason };
+        }
+      }
+      return undefined;
     } catch {
-      return 'Browser returned an invalid final URL.';
+      return { code: 'BLOCKED_URL', reason: 'Browser returned an invalid final URL.' };
     }
   }
 
@@ -378,17 +465,25 @@ export class BrowserRuntime {
     return this.options.getConfig().security.crossDomainNavigation;
   }
 
-  private invalidUploadPath(paths: string[]): string | null {
+  private invalidUploadPath(taskKey: string, paths: string[]): string | null {
+    for (const path of paths) {
+      const sensitive = isSensitiveUploadPath(path);
+      if (sensitive) return sensitive;
+    }
+
+    const staging = this.options.uploadStaging;
+    if (staging && this.options.requireStagedUploads) {
+      const invalid = paths.find((path) => !staging.isPathInTaskUploads(taskKey, path));
+      return invalid ? `Upload path must be inside the browser staging uploads directory: ${invalid}` : null;
+    }
+
     const roots = this.options.allowedUploadRoots ?? [];
-    if (roots.length === 0) return 'File uploads are unavailable because no upload root is configured.';
-    const normalizedRoots = roots.map((root) => resolve(root));
+    if (roots.length === 0 && !staging) {
+      return 'File uploads are unavailable because no upload root is configured.';
+    }
     const invalid = paths.find((path) => {
-      if (!isAbsolute(path)) return true;
-      const absolute = resolve(path);
-      return !normalizedRoots.some((root) => {
-        const child = relative(root, absolute);
-        return child === '' || (!child.startsWith('..') && !isAbsolute(child));
-      });
+      if (staging?.isPathInTaskUploads(taskKey, path)) return false;
+      return !isPathWithinAllowedRoots(path, roots);
     });
     return invalid ? `Upload path is outside the allowed workspace: ${invalid}` : null;
   }
@@ -473,6 +568,7 @@ export class BrowserRuntime {
       if (session.closing || session.lastUsedAt >= expiresBefore) continue;
       if (this.pinnedTasks.has(taskKey) || this.options.isSessionPinned?.(taskKey)) continue;
       this.options.publishManagedLive?.(taskKey, undefined);
+      this.options.uploadStaging?.clearTaskUploads(taskKey);
       void this.driver?.closeSession(session.id).catch(() => {});
       this.sessionsByTask.delete(taskKey);
     }
@@ -505,6 +601,17 @@ function findActionTarget(
       ? observation?.focused
       : undefined;
   return ref ? observation?.nodes.find((node) => node.ref === ref) : undefined;
+}
+
+function parseHttpOrigin(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.origin;
+  } catch {
+    // Ignore non-HTTP URLs such as about:blank.
+  }
+  return undefined;
 }
 
 function withoutVisual<T>(value: T): T {

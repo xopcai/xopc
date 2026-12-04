@@ -1,5 +1,7 @@
-import { browserDom } from '@xopcai/browser-control-contract';
+import { browserDom, redactBrowserUrl } from '@xopcai/browser-control-contract';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
@@ -9,6 +11,8 @@ import type {
   BrowserNavigateInput,
   BrowserNode,
   BrowserObservation,
+  BrowserObservationDownload,
+  BrowserObservationViewport,
   BrowserObserveInput,
   BrowserTab,
   BrowserTabsInput,
@@ -38,6 +42,9 @@ export interface PlaywrightDriverOptions {
   maxCharacters: number;
   visualFallback: boolean;
   actionTimeoutMs: number;
+  downloadsDir?: string;
+  /** Optional network-level URL policy hook invoked before every navigation/redirect request. */
+  validateNavigationUrl?: (url: string) => { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string } | null;
 }
 
 interface PageState {
@@ -47,7 +54,13 @@ interface PageState {
   documentMarker: string;
   revision: number;
   refs: Map<string, ElementHandle<any>>;
+  knownRefs: Set<string>;
   lastNodes: BrowserNode[];
+  consoleErrors: string[];
+  failedRequests: string[];
+  dialogs: string[];
+  downloads: BrowserObservationDownload[];
+  blockedNavigation?: { code: 'BLOCKED_URL' | 'POLICY_REQUIRES_USER'; reason: string };
 }
 
 interface SessionState {
@@ -56,37 +69,291 @@ interface SessionState {
   tabs: Map<string, PageState>;
 }
 
-interface RawNode {
-  ref: string;
-  role: string;
-  name: string;
-  value?: string;
-  description?: string;
-  states: string[];
-  bounds?: { x: number; y: number; width: number; height: number };
-}
-
-const INTERACTIVE_SELECTOR = [
-  'a[href]',
-  'button',
-  'input:not([type="hidden"])',
-  'textarea',
-  'select',
-  'summary',
-  '[contenteditable="true"]',
-  '[role="button"]',
-  '[role="link"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="combobox"]',
-  '[role="menuitem"]',
-  '[role="option"]',
-  '[role="tab"]',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
+const MAX_DIAGNOSTICS = 20;
 const EXPECTATION_SETTLE_MS = 1_000;
 const EXPECTATION_POLL_MS = 50;
+
+/**
+ * Self-contained browser-side observation function stored as a string so
+ * bundlers/transpilers (tsx/esbuild keepNames) never inject Node helpers like `__name`.
+ */
+const OBSERVE_PAGE_FN = `((opts) => {
+  const maxNodes = opts.maxNodes;
+  const maxCharacters = opts.maxCharacters;
+  const root = globalThis;
+  const doc = root.document;
+  const SENSITIVE_PARAM_RE = /^(?:access_?token|id_?token|refresh_?token|auth(?:_?token)?|token|code|state|session(?:_?id)?|sid|api_?key|key|secret|password|passwd|pwd|jwt|sig|signature|credential|csrf|xsrf|nonce|otp|ticket)$/i;
+  const SENSITIVE_FIELD_RE = /cc-|one-time-code|transaction-|password|passwd|token|secret|otp|cvv|cvc|card.?number|security.?code|captcha|verify.?code|验证码|密码|口令|银行卡|卡号|安全码|支付密码/i;
+  const UNIFIED_SELECTOR = [
+    'a[href]', 'button', 'input:not([type="hidden"])', 'textarea', 'select', 'summary',
+    '[contenteditable=""]', '[contenteditable="true"]', '[contenteditable="plaintext-only"]',
+    '[role="button"]', '[role="link"]', '[role="checkbox"]', '[role="radio"]', '[role="combobox"]',
+    '[role="textbox"]', '[role="searchbox"]', '[role="menuitem"]', '[role="option"]', '[role="tab"]',
+    '[role="switch"]', '[tabindex]:not([tabindex="-1"])',
+    'h1', 'h2', 'h3', 'label', 'output', '[role="status"]', '[role="alert"]',
+  ].join(',');
+
+  function normalize(value, limit) {
+    return String(value ?? '').trim().replace(/\\s+/g, ' ').slice(0, limit || 240);
+  }
+
+  function redactHref(raw) {
+    if (!raw) return undefined;
+    try {
+      const parsed = new URL(raw, root.location && root.location.href);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+      parsed.username = '';
+      parsed.password = '';
+      for (const key of Array.from(parsed.searchParams.keys())) {
+        if (SENSITIVE_PARAM_RE.test(key)) parsed.searchParams.set(key, '[REDACTED]');
+      }
+      return parsed.toString().slice(0, 2048);
+    } catch {
+      return undefined;
+    }
+  }
+
+  function isVisible(el) {
+    if (!el.isConnected) return false;
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+    const win = (el.ownerDocument && el.ownerDocument.defaultView) || root;
+    const style = win.getComputedStyle ? win.getComputedStyle(el) : null;
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function getRole(el) {
+    const explicit = el.getAttribute('role');
+    if (explicit) return explicit;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'A') return 'link';
+    if (tag === 'BUTTON' || tag === 'SUMMARY') return 'button';
+    if (tag === 'SELECT') return 'combobox';
+    if (tag === 'TEXTAREA') return 'textbox';
+    if (tag === 'H1' || tag === 'H2' || tag === 'H3') return 'heading';
+    if (tag === 'INPUT') {
+      const type = String(el.type || 'text').toLowerCase();
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'submit' || type === 'button' || type === 'reset') return 'button';
+      return 'textbox';
+    }
+    const ce = el.getAttribute('contenteditable');
+    if (ce === '' || ce === 'true' || ce === 'plaintext-only') return 'textbox';
+    return 'text';
+  }
+
+  function getName(el) {
+    const ownerDoc = el.ownerDocument || doc;
+    const labelledBy = el.getAttribute('aria-labelledby');
+    const labelText = labelledBy
+      ? String(labelledBy).split(/\\s+/).map((id) => (ownerDoc.getElementById(id) && ownerDoc.getElementById(id).textContent) || '').join(' ')
+      : '';
+    const directLabel = (el.labels && el.labels[0] && el.labels[0].textContent) || '';
+    const type = String(el.type || '').toLowerCase();
+    const buttonValue = (type === 'submit' || type === 'button' || type === 'reset') ? (el.value || '') : '';
+    return normalize(
+      labelText
+      || el.getAttribute('aria-label')
+      || directLabel
+      || el.getAttribute('alt')
+      || el.getAttribute('placeholder')
+      || buttonValue
+      || el.innerText
+      || el.textContent
+      || el.getAttribute('title')
+      || '',
+      240,
+    );
+  }
+
+  function isSensitive(el) {
+    const type = String(el.type || '').toLowerCase();
+    if (type === 'password' || type === 'file' || type === 'hidden') return true;
+    const signals = [
+      el.autocomplete || el.getAttribute('autocomplete') || '',
+      el.name || el.getAttribute('name') || '',
+      el.id || '',
+      el.getAttribute('aria-label') || '',
+      el.getAttribute('placeholder') || '',
+      getName(el),
+    ].join(' ');
+    return SENSITIVE_FIELD_RE.test(signals);
+  }
+
+  function deepActive() {
+    let active = doc.activeElement;
+    while (active) {
+      if (active.shadowRoot && active.shadowRoot.activeElement) {
+        active = active.shadowRoot.activeElement;
+        continue;
+      }
+      if (String(active.tagName || '').toUpperCase() === 'IFRAME') {
+        try {
+          const frameActive = active.contentDocument && active.contentDocument.activeElement;
+          if (frameActive && frameActive !== active) {
+            active = frameActive;
+            continue;
+          }
+        } catch {
+          break;
+        }
+      }
+      break;
+    }
+    return active;
+  }
+
+  const collected = [];
+  const seen = new Set();
+  const visitedContainers = new Set([doc]);
+  const queue = [doc];
+  const maxScan = maxNodes * 4;
+  while (queue.length > 0 && collected.length < maxScan) {
+    const container = queue.shift();
+    for (const el of Array.from(container.querySelectorAll(UNIFIED_SELECTOR))) {
+      if (!seen.has(el)) {
+        seen.add(el);
+        collected.push(el);
+        if (collected.length >= maxScan) break;
+      }
+    }
+    for (const el of Array.from(container.querySelectorAll('*'))) {
+      if (el.shadowRoot && !visitedContainers.has(el.shadowRoot)) {
+        visitedContainers.add(el.shadowRoot);
+        queue.push(el.shadowRoot);
+      }
+      if (String(el.tagName || '').toUpperCase() === 'IFRAME') {
+        try {
+          const frameDoc = el.contentDocument;
+          if (frameDoc && !visitedContainers.has(frameDoc)) {
+            visitedContainers.add(frameDoc);
+            queue.push(frameDoc);
+          }
+        } catch {
+          // Cross-origin iframe
+        }
+      }
+    }
+  }
+
+  const active = deepActive();
+  const usedRefs = new Set();
+  const nodes = [];
+  const capturedTexts = new Set();
+  let interactiveCount = 0;
+  let characters = 0;
+
+  for (const el of collected) {
+    if (nodes.length >= maxNodes) break;
+    if (!isVisible(el)) continue;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'LABEL' && (el.control || (el.querySelector && el.querySelector('input,select,textarea')))) continue;
+    const role = getRole(el);
+    const name = getName(el);
+    const sensitive = isSensitive(el);
+    let value;
+    if (!sensitive) {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        const rawVal = String(el.value ?? '');
+        if (rawVal) value = rawVal.slice(0, 500);
+      } else {
+        const ce = el.getAttribute('contenteditable');
+        if (ce === '' || ce === 'true' || ce === 'plaintext-only') {
+          const rawVal = normalize(el.innerText || el.textContent || '', 500);
+          if (rawVal) value = rawVal;
+        }
+      }
+    }
+    if (!name && !value && (role === 'text' || role === 'heading')) continue;
+
+    const existing = el.getAttribute('data-xopc-ref');
+    let ref = existing && /^xopc-e\\d+$/.test(existing) && !usedRefs.has(existing)
+      ? existing
+      : 'xopc-e' + (root.__xopcRefCounter = (root.__xopcRefCounter || 0) + 1);
+    if (ref !== existing) el.setAttribute('data-xopc-ref', ref);
+    usedRefs.add(ref);
+
+    const states = [];
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') states.push('disabled');
+    if (el.checked || el.getAttribute('aria-checked') === 'true') states.push('checked');
+    if (active === el) states.push('focused');
+    if (el.getAttribute('aria-expanded') === 'true') states.push('expanded');
+    if (el.getAttribute('aria-selected') === 'true') states.push('selected');
+    if (sensitive) states.push('sensitive');
+    if ((tag === 'BUTTON' || tag === 'INPUT') && String(el.type || '').toLowerCase() === 'submit') {
+      states.push('submit');
+    } else if (tag === 'BUTTON' && !el.hasAttribute('type') && el.closest && el.closest('form')) {
+      states.push('submit');
+    }
+
+    const description = el.getAttribute('aria-description') || undefined;
+    const size = name.length + (value ? value.length : 0) + (description ? description.length : 0);
+    if (characters + size > maxCharacters && nodes.length > 0) break;
+    characters += size;
+
+    const rect = el.getBoundingClientRect();
+    const href = tag === 'A' ? redactHref(el.href) : undefined;
+    if (role !== 'text' && role !== 'heading' && role !== 'status' && role !== 'alert') interactiveCount += 1;
+    if (name) capturedTexts.add(name);
+    const node = {
+      ref,
+      role,
+      name,
+      states,
+      bounds: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
+    };
+    if (value !== undefined) node.value = value;
+    if (description) node.description = description;
+    if (href) node.href = href;
+    nodes.push(node);
+  }
+
+  const docEl = doc.documentElement;
+  const vpWidth = Math.round(root.innerWidth || (docEl && docEl.clientWidth) || 1280);
+  const vpHeight = Math.round(root.innerHeight || (docEl && docEl.clientHeight) || 720);
+  const scrollY = Math.round(root.scrollY || (docEl && docEl.scrollTop) || 0);
+  const scrollHeight = Math.round(Math.max((docEl && docEl.scrollHeight) || 0, (doc.body && doc.body.scrollHeight) || 0, vpHeight));
+  const maxScroll = Math.max(1, scrollHeight - vpHeight);
+  const scrollPercent = scrollHeight <= vpHeight ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
+  const viewport = { width: vpWidth, height: vpHeight, scrollY, scrollHeight, scrollPercent };
+
+  // Two-pass text extraction: prioritize blocks currently visible in the viewport so
+  // scrolling down on long pages surfaces the newly visible content instead of top-of-page text.
+  const TEXT_BLOCK_SELECTOR = 'p, li, td, th, dd, dt, h4, h5, h6, pre, blockquote, figcaption, [role="cell"], [role="listitem"]';
+  const inViewportTexts = [];
+  const offViewportTexts = [];
+  const seenExcerpt = new Set();
+  for (const container of visitedContainers) {
+    const textEls = container.querySelectorAll ? Array.from(container.querySelectorAll(TEXT_BLOCK_SELECTOR)) : [];
+    for (const el of textEls) {
+      if (!isVisible(el)) continue;
+      if (el.querySelector && el.querySelector('p, li, td, th, pre, blockquote')) continue;
+      const text = normalize(el.innerText || el.textContent || '', 320);
+      if (!text || text.length < 2) continue;
+      if (capturedTexts.has(text) || seenExcerpt.has(text)) continue;
+      seenExcerpt.add(text);
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom >= -20 && rect.top <= vpHeight + 20) {
+        inViewportTexts.push(text);
+      } else {
+        offViewportTexts.push(text);
+      }
+    }
+  }
+  const excerptParts = [];
+  let excerptChars = 0;
+  const MAX_EXCERPT = 1800;
+  for (const text of inViewportTexts.concat(offViewportTexts)) {
+    if (excerptChars >= MAX_EXCERPT) break;
+    excerptParts.push(text);
+    excerptChars += text.length + 1;
+  }
+  const textExcerpt = excerptParts.length > 0 ? excerptParts.join('\\n').slice(0, MAX_EXCERPT) : undefined;
+
+  return { nodes, interactiveCount, textExcerpt, viewport };
+})`;
 
 export class PlaywrightDriver implements BrowserDriver {
   readonly kind = 'playwright' as const;
@@ -238,6 +505,7 @@ export class PlaywrightDriver implements BrowserDriver {
         if (!session) return;
         for (const tab of session.tabs.values()) {
           tab.refs.clear();
+          tab.knownRefs.clear();
           tab.lastNodes = [];
           tab.documentMarker = '';
         }
@@ -269,8 +537,75 @@ export class PlaywrightDriver implements BrowserDriver {
       : connection.context;
     if (!context) throw new Error('Playwright browser context is unavailable');
     try {
-      const state = this.createPageState(await context.newPage());
-      this.sessions.set(sessionId, { context, activeTabId: state.id, tabs: new Map([[state.id, state]]) });
+      // Install network-level navigation/redirect guard before opening any page so
+      // 302 redirects to cloud metadata or blocked domains are aborted before a packet leaves.
+      if (this.options.validateNavigationUrl && typeof context.route === 'function') {
+        await context.route('**/*', async (route) => {
+          const req = route.request();
+          if (req.isNavigationRequest()) {
+            const url = req.url();
+            if (url.startsWith('http://') || url.startsWith('https://')) {
+              const blocked = this.options.validateNavigationUrl?.(url);
+              if (blocked) {
+                const current = this.sessions.get(sessionId);
+                const active = current?.tabs.get(current.activeTabId);
+                if (active) active.blockedNavigation = blocked;
+                await route.abort('blockedbyclient').catch(() => {});
+                return;
+              }
+              // Inspect 3xx redirects before Chromium opens a socket to the redirect target.
+              if (req.method() === 'GET' && typeof route.fetch === 'function') {
+                try {
+                  const response = await route.fetch({ maxRedirects: 0 });
+                  const status = response.status();
+                  const location = response.headers()['location'];
+                  if (status >= 300 && status < 400 && location) {
+                    const nextUrl = new URL(location, url).toString();
+                    const redirectBlocked = this.options.validateNavigationUrl?.(nextUrl);
+                    if (redirectBlocked) {
+                      const current = this.sessions.get(sessionId);
+                      const active = current?.tabs.get(current.activeTabId);
+                      if (active) active.blockedNavigation = redirectBlocked;
+                      await route.abort('blockedbyclient').catch(() => {});
+                      return;
+                    }
+                  }
+                  await route.fulfill({ response }).catch(() => {});
+                  return;
+                } catch {
+                  // Fall through to abort/continue on cancelled/closed context.
+                  await route.abort().catch(() => {});
+                  return;
+                }
+              }
+            }
+          }
+          await route.continue().catch(() => {});
+        });
+      }
+      const page = await context.newPage();
+      const state = this.createPageState(page, sessionId);
+      const sessionState: SessionState = { context, activeTabId: state.id, tabs: new Map([[state.id, state]]) };
+      this.sessions.set(sessionId, sessionState);
+      // Track popups / target="_blank" tabs automatically so navigation doesn't lose new tabs.
+      context.on?.('page', (popupPage: Page) => {
+        const current = this.sessions.get(sessionId);
+        if (!current) return;
+        for (const existing of current.tabs.values()) {
+          if (existing.page === popupPage) return;
+        }
+        const popupState = this.createPageState(popupPage, sessionId);
+        current.tabs.set(popupState.id, popupState);
+        current.activeTabId = popupState.id;
+        popupPage.on?.('close', () => {
+          const latest = this.sessions.get(sessionId);
+          if (!latest) return;
+          latest.tabs.delete(popupState.id);
+          if (latest.activeTabId === popupState.id) {
+            latest.activeTabId = latest.tabs.keys().next().value ?? '';
+          }
+        });
+      });
     } catch (error) {
       if (this.options.isolateSessions) await context.close();
       throw error;
@@ -287,13 +622,30 @@ export class PlaywrightDriver implements BrowserDriver {
 
   async navigate(sessionId: string, input: BrowserNavigateInput, signal?: AbortSignal): Promise<BrowserControlResult> {
     const startedAt = Date.now();
+    let active: PageState | undefined;
     try {
       const state = await this.activeState(sessionId);
+      active = state;
+      state.blockedNavigation = undefined;
       throwIfAborted(signal);
       await state.page.goto(input.url, { waitUntil: 'domcontentloaded', timeout: this.options.actionTimeoutMs });
+      const blocked = this.consumeBlockedNavigation(state);
+      if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+      // Allow same-origin child iframes (e.g. WorkArena portals) a brief settle window to finish loading.
+      if (typeof state.page.frames === 'function') {
+        const mainFrame = state.page.mainFrame?.();
+        const childFrames = state.page.frames().filter((frame) => frame !== mainFrame);
+        if (childFrames.length > 0) {
+          await Promise.all(
+            childFrames.map((frame) => frame.waitForLoadState('domcontentloaded', { timeout: 500 }).catch(() => {})),
+          );
+        }
+      }
       const observation = await this.observeAfterAction(sessionId, state, input, signal);
       return this.verifiedResult(input, observation, startedAt, 'read');
     } catch (error) {
+      const blocked = active ? this.consumeBlockedNavigation(active) : undefined;
+      if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
       return failureFrom(error);
     }
   }
@@ -317,100 +669,55 @@ export class PlaywrightDriver implements BrowserDriver {
       state.documentId = randomUUID();
       state.revision = 0;
       state.refs.clear();
+      state.knownRefs.clear();
       state.lastNodes = [];
+      state.consoleErrors = [];
+      state.failedRequests = [];
+      state.dialogs = [];
     }
 
-    const candidates = state.page.locator(INTERACTIVE_SELECTOR);
-    const count = Math.min(await candidates.count(), this.options.maxNodes * 3);
-    const nodes: BrowserNode[] = [];
-    const refs = new Map<string, ElementHandle<any>>();
-    let characters = 0;
+    const observed = await state.page.evaluate(
+      `${OBSERVE_PAGE_FN}(${JSON.stringify({ maxNodes: this.options.maxNodes, maxCharacters: this.options.maxCharacters })})`,
+    ) as {
+      nodes: BrowserNode[];
+      interactiveCount: number;
+      textExcerpt?: string;
+      viewport?: BrowserObservationViewport;
+    };
 
-    for (let index = 0; index < count && nodes.length < this.options.maxNodes; index += 1) {
-      throwIfAborted(signal);
-      const locator = candidates.nth(index);
-      if (!await locator.isVisible().catch(() => false)) continue;
-      const handle = await locator.elementHandle() as ElementHandle<any> | null;
-      if (!handle) continue;
-      let raw = await handle.evaluate((element: any, elementIndex) => {
-        const html = element as any;
-        const tag = element.tagName.toLowerCase();
-        const input = element as any;
-        const explicitRole = element.getAttribute('role');
-        const implicitRole = tag === 'a' ? 'link'
-          : tag === 'button' ? 'button'
-          : tag === 'select' ? 'combobox'
-          : tag === 'textarea' ? 'textbox'
-          : tag === 'summary' ? 'button'
-          : tag === 'input' && input.type === 'checkbox' ? 'checkbox'
-          : tag === 'input' && input.type === 'radio' ? 'radio'
-          : tag === 'input' ? 'textbox'
-          : 'interactive';
-        const label = tag === 'input' || tag === 'textarea' || tag === 'select'
-          ? (input.labels?.[0]?.innerText ?? '')
-          : '';
-        const name = element.getAttribute('aria-label')
-          || label
-          || element.getAttribute('alt')
-          || element.getAttribute('placeholder')
-          || html.innerText
-          || element.getAttribute('title')
-          || '';
-        const rect = element.getBoundingClientRect();
-        const root = globalThis as typeof globalThis & { __xopcRefCounter?: number };
-        root.__xopcRefCounter = (root.__xopcRefCounter ?? 0) + 1;
-        const existing = element.getAttribute('data-xopc-ref');
-        const ref = existing && /^xopc-e\d+$/.test(existing) ? existing : `xopc-e${root.__xopcRefCounter}`;
-        if (ref !== existing) element.setAttribute('data-xopc-ref', ref);
-        const states: string[] = [];
-        const autocomplete = element.getAttribute('autocomplete')?.toLowerCase() ?? '';
-        const sensitive = input.type === 'password' || /^(cc-|one-time-code$|transaction-)/.test(autocomplete);
-        if ((element as any).disabled) states.push('disabled');
-        if ((element as any).checked) states.push('checked');
-        if ((globalThis as any).document.activeElement === element) states.push('focused');
-        if (element.getAttribute('aria-expanded') === 'true') states.push('expanded');
-        if (sensitive) states.push('sensitive');
-        if ((tag === 'button' || tag === 'input') && input.type === 'submit') states.push('submit');
-        return {
-          ref,
-          role: explicitRole || implicitRole,
-          name: name.trim().replace(/\s+/g, ' ').slice(0, 240),
-          value: !sensitive && 'value' in element ? String((element as any).value ?? '').slice(0, 500) : undefined,
-          description: element.getAttribute('aria-description') ?? undefined,
-          states,
-          bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-          elementIndex,
-        } satisfies RawNode & { elementIndex: number };
-      }, index);
-      if (refs.has(raw.ref)) {
-        const ref = `xopc-e${Date.now()}${index}`;
-        await handle.evaluate((element, nextRef) => element.setAttribute('data-xopc-ref', nextRef), ref);
-        raw = { ...raw, ref };
-      }
-      characters += raw.name.length + (raw.value?.length ?? 0) + (raw.description?.length ?? 0);
-      if (characters > this.options.maxCharacters) break;
-      const node: BrowserNode = raw;
-      nodes.push(node);
-      refs.set(node.ref, handle);
-    }
-
+    const { nodes, interactiveCount, textExcerpt, viewport } = observed;
     state.revision += 1;
-    state.refs = refs;
+    state.refs.clear();
+    state.knownRefs = new Set(nodes.map((node) => node.ref));
     const changes = diffNodes(state.lastNodes, nodes);
     state.lastNodes = nodes;
     const focused = nodes.find((node) => node.states.includes('focused'))?.ref;
-    const visual = await this.captureVisual(state.page, visualMode ?? 'auto', nodes.length);
+    const hasReadableContent = interactiveCount > 0 || (textExcerpt?.length ?? 0) >= 24;
+    const visual = await this.captureVisual(state.page, visualMode ?? 'auto', hasReadableContent ? 1 : 0);
+    const hasDiagnostics = state.consoleErrors.length > 0 || state.failedRequests.length > 0;
+    const session = this.sessions.get(sessionId);
     return {
       sessionId,
       tabId: state.id,
       revision: state.revision,
       documentId: state.documentId,
-      url: state.page.url(),
+      url: redactBrowserUrl(state.page.url()),
       title: await state.page.title().catch(() => ''),
       focused,
+      ...(viewport ? { viewport } : {}),
+      ...(session && session.tabs.size > 1 ? { tabCount: session.tabs.size } : {}),
       nodes,
+      ...(textExcerpt ? { textExcerpt } : {}),
       changes,
       visual,
+      ...(hasDiagnostics ? {
+        diagnostics: {
+          consoleErrors: [...state.consoleErrors],
+          failedRequests: [...state.failedRequests],
+        },
+      } : {}),
+      ...(state.dialogs.length > 0 ? { dialogs: [...state.dialogs] } : {}),
+      ...(state.downloads.length > 0 ? { downloads: [...state.downloads] } : {}),
     };
   }
 
@@ -426,6 +733,7 @@ export class PlaywrightDriver implements BrowserDriver {
         const handle = await state.page.locator(`[data-xopc-ref="${resolved.node.ref}"]`).elementHandle();
         if (!handle) return targetNotFound(resolved.node.ref);
         state.refs.set(resolved.node.ref, handle);
+        state.knownRefs.add(resolved.node.ref);
         state.revision += 1;
         const observation: BrowserObservation = { sessionId, tabId: state.id, revision: state.revision,
           documentId: state.documentId, url: state.page.url(), title: await state.page.title(),
@@ -435,12 +743,26 @@ export class PlaywrightDriver implements BrowserDriver {
       if ('revision' in input && input.revision !== state.revision) {
         return stale(await this.observePage(sessionId, state, 'never', signal));
       }
-      const handle = 'ref' in input && input.ref ? state.refs.get(input.ref) : undefined;
+      const handle = 'ref' in input && input.ref ? await this.resolveRefHandle(state, input.ref) : undefined;
       if ('ref' in input && input.ref && !handle) return targetNotFound(input.ref);
 
+      let popupWaiter: Promise<Page | null> | undefined;
+      if (input.action === 'click') {
+        const session = this.sessions.get(sessionId);
+        if (session && typeof session.context.waitForEvent === 'function') {
+          const opensBlank = await handle?.evaluate((el: any) => String(el?.getAttribute?.('target') || '').toLowerCase() === '_blank').catch(() => false);
+          if (opensBlank) {
+            popupWaiter = session.context.waitForEvent('page', { timeout: 500 }).catch(() => null);
+          }
+        }
+      }
+      state.blockedNavigation = undefined;
       switch (input.action) {
         case 'click':
           await handle!.click({ timeout: this.options.actionTimeoutMs });
+          break;
+        case 'hover':
+          await handle!.hover({ timeout: this.options.actionTimeoutMs });
           break;
         case 'fill':
           await handle!.fill(input.value, { timeout: this.options.actionTimeoutMs });
@@ -461,7 +783,7 @@ export class PlaywrightDriver implements BrowserDriver {
           break;
         case 'scroll':
           if (handle) await handle.evaluate((element, deltaY) => element.scrollBy({ top: deltaY }), input.deltaY);
-          else await state.page.mouse.wheel(0, input.deltaY);
+          else await state.page.evaluate(`window.scrollBy(0, ${Number.isFinite(input.deltaY) ? input.deltaY : 0})`);
           break;
         case 'wait':
           await this.wait(state, input, signal);
@@ -471,6 +793,22 @@ export class PlaywrightDriver implements BrowserDriver {
           break;
       }
 
+      const blocked = this.consumeBlockedNavigation(state);
+      if (blocked) return { ok: false, error: { code: blocked.code, message: blocked.reason } };
+
+      if (input.action === 'click') {
+        const popup = popupWaiter ? await popupWaiter : null;
+        if (popup) {
+          await popup.waitForLoadState('domcontentloaded', { timeout: Math.min(5_000, this.options.actionTimeoutMs) }).catch(() => {});
+        }
+        // If clicking opened a popup tab, observe the newly activated tab instead of the opener.
+        const currentState = await this.activeState(sessionId);
+        if (currentState !== state) {
+          await currentState.page.waitForLoadState('domcontentloaded', { timeout: Math.min(5_000, this.options.actionTimeoutMs) }).catch(() => {});
+          const observation = await this.observeAfterAction(sessionId, currentState, input, signal);
+          return this.verifiedResult(input, observation, startedAt, 'draft');
+        }
+      }
       if (!this.options.isolateSessions) await state.page.waitForTimeout(200);
       const observation = await this.observeAfterAction(sessionId, state, input, signal);
       return this.verifiedResult(input, observation, startedAt, 'draft');
@@ -487,7 +825,7 @@ export class PlaywrightDriver implements BrowserDriver {
       throwIfAborted(signal);
       if (input.operation === 'create') {
         const page = await session.context.newPage();
-        const state = this.createPageState(page);
+        const state = this.createPageState(page, sessionId);
         session.tabs.set(state.id, state);
         session.activeTabId = state.id;
         throwIfAborted(signal);
@@ -503,7 +841,7 @@ export class PlaywrightDriver implements BrowserDriver {
         session.tabs.delete(input.tabId);
         if (session.tabs.size === 0) {
           throwIfAborted(signal);
-          const next = this.createPageState(await session.context.newPage());
+          const next = this.createPageState(await session.context.newPage(), sessionId);
           session.tabs.set(next.id, next);
         }
         session.activeTabId = session.tabs.keys().next().value as string;
@@ -537,7 +875,7 @@ export class PlaywrightDriver implements BrowserDriver {
       throw new Error('Timed out waiting for the requested text');
     }
     if (!input.ref) throw new Error(`wait ${input.condition} requires ref`);
-    const handle = state.refs.get(input.ref);
+    const handle = await this.resolveRefHandle(state, input.ref);
     if (!handle && input.condition === 'hidden') return;
     if (!handle) throw new Error(`Target ${input.ref} was not found`);
     const deadline = Date.now() + timeout;
@@ -615,16 +953,96 @@ export class PlaywrightDriver implements BrowserDriver {
     return session;
   }
 
-  private createPageState(page: Page): PageState {
-    return {
+  private consumeBlockedNavigation(state: PageState): PageState['blockedNavigation'] {
+    const blocked = state.blockedNavigation;
+    state.blockedNavigation = undefined;
+    return blocked;
+  }
+
+  private async resolveRefHandle(state: PageState, ref: string): Promise<ElementHandle<any> | undefined> {
+    const cached = state.refs.get(ref);
+    if (cached) return cached;
+    if (!state.knownRefs.has(ref)) return undefined;
+    const selector = `[data-xopc-ref="${ref}"]`;
+    const mainLocator = state.page.locator(selector);
+    let handle: ElementHandle<any> | null = null;
+    if ((await mainLocator.count().catch(() => 0)) > 0) {
+      handle = await mainLocator.first().elementHandle({ timeout: 1_000 }).catch(() => null);
+    }
+    if (!handle && typeof state.page.frames === 'function') {
+      for (const frame of state.page.frames()) {
+        if (frame === state.page.mainFrame?.()) continue;
+        const frameLocator = frame.locator(selector);
+        if ((await frameLocator.count().catch(() => 0)) > 0) {
+          handle = await frameLocator.first().elementHandle({ timeout: 1_000 }).catch(() => null);
+          if (handle) break;
+        }
+      }
+    }
+    if (handle) state.refs.set(ref, handle);
+    return handle ?? undefined;
+  }
+
+  private createPageState(page: Page, sessionId = 'default'): PageState {
+    const state: PageState = {
       id: `tab_${randomUUID()}`,
       page,
       documentId: randomUUID(),
       documentMarker: '',
       revision: 0,
       refs: new Map(),
+      knownRefs: new Set(),
       lastNodes: [],
+      consoleErrors: [],
+      failedRequests: [],
+      dialogs: [],
+      downloads: [],
     };
+    const pushBounded = (list: string[], entry: string, limit = MAX_DIAGNOSTICS) => {
+      if (list.length >= limit) list.shift();
+      list.push(entry);
+    };
+    page.on?.('console', (msg) => {
+      if (msg.type() !== 'error') return;
+      const text = msg.text().trim().replace(/\s+/g, ' ').slice(0, 300);
+      if (text) pushBounded(state.consoleErrors, `error: ${text}`);
+    });
+    page.on?.('pageerror', (err) => {
+      const text = (err instanceof Error ? err.message : String(err)).trim().replace(/\s+/g, ' ').slice(0, 300);
+      if (text) pushBounded(state.consoleErrors, `pageerror: ${text}`);
+    });
+    page.on?.('response', (res) => {
+      const status = res.status();
+      if (status < 400) return;
+      const method = res.request?.().method?.() ?? 'GET';
+      const safeUrl = redactBrowserUrl(res.url()).slice(0, 240);
+      pushBounded(state.failedRequests, `${status} ${method} ${safeUrl}`);
+    });
+    page.on?.('dialog', (dialog) => {
+      const kind = dialog.type();
+      const message = dialog.message().trim().replace(/\s+/g, ' ').slice(0, 240);
+      pushBounded(state.dialogs, `[${kind}] ${message}`, 10);
+      if (kind === 'alert') void dialog.accept().catch(() => {});
+      else void dialog.dismiss().catch(() => {});
+    });
+    page.on?.('download', (download) => {
+      const rawName = download.suggestedFilename?.() || `download-${Date.now()}`;
+      const safeName = basename(rawName).replace(/[^a-zA-Z0-9._-]/g, '_') || `download-${Date.now()}`;
+      const baseDir = this.options.downloadsDir;
+      if (!baseDir) return;
+      const targetDir = join(baseDir, sessionId);
+      mkdirSync(targetDir, { recursive: true });
+      const targetPath = join(targetDir, safeName);
+      void download.saveAs(targetPath).then(() => {
+        if (state.downloads.length >= 20) state.downloads.shift();
+        state.downloads.push({
+          filename: safeName,
+          path: targetPath,
+          url: redactBrowserUrl(download.url?.() ?? ''),
+        });
+      }).catch(() => {});
+    });
+    return state;
   }
 
   private async listTabs(session: SessionState): Promise<BrowserTab[]> {

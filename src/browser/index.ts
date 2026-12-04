@@ -1,4 +1,17 @@
 export { BrowserRuntime, type BrowserRuntimeOptions } from './runtime/browser-runtime.js';
+export {
+  BrowserHostFactsLedger,
+  formatBrowserHostFacts,
+  type BrowserHostArtifact,
+  type BrowserHostBlockedEvent,
+  type BrowserHostFacts,
+  type BrowserHostTakeoverEvent,
+} from './host-facts.js';
+export {
+  BrowserUploadStaging,
+  isPathWithinAllowedRoots,
+  isSensitiveUploadPath,
+} from './upload-staging.js';
 export { createBrowserDriver } from './drivers/create-driver.js';
 export type { BrowserDriver, BrowserPrimitiveInput } from './drivers/browser-driver.js';
 export { PlaywrightDriver, type PlaywrightDriverOptions } from './drivers/playwright-driver.js';
@@ -18,5 +31,10 @@ export {
   assertBrowserUrlAllowed,
   checkPostRedirectUrl,
   containsApiKeyPattern,
+  evaluateDomainPolicy,
   isAlwaysBlockedUrl,
+  isProtectedPaymentUrl,
+  matchesDomainRule,
+  type BrowserDomainPolicy,
+  type BrowserDomainPolicyDecision,
 } from './url-policy.js';

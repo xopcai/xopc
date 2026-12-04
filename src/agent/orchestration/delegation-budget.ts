@@ -7,7 +7,7 @@ export const DELEGATION_BUDGETS = {
 } as const;
 
 export type DelegationBudgetTier = keyof typeof DELEGATION_BUDGETS;
-export type DelegationStopReason = 'completed' | 'tool_calls' | 'total_tokens' | 'model_turns'
+export type DelegationStopReason = 'completed' | 'needs_user' | 'tool_calls' | 'total_tokens' | 'model_turns'
   | 'tool_failures' | 'timeout' | 'deadline_exceeded' | 'user_cancelled' | 'parent_cancelled' | 'provider_error' | 'cancelled' | 'parent_policy' | 'credit_budget' | 'runtime_error' | 'verification';
 
 export function resolveDelegationBudget(tier: DelegationBudgetTier = 'standard', maxIterations?: number, timeoutMs?: number) {

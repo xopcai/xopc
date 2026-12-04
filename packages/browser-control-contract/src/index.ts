@@ -1,5 +1,6 @@
 export type BrowserVisualMode = 'never' | 'auto' | 'always';
 export * from './dom.js';
+export { redactBrowserUrl, SENSITIVE_URL_PARAM_PATTERN } from './url-redact.js';
 import type { BrowserSemanticTarget } from './dom.js';
 export type BrowserRiskLevel = 'read' | 'draft' | 'external_effect' | 'destructive' | 'sensitive';
 
@@ -92,6 +93,10 @@ export interface BrowserClickInput extends BrowserRefInput {
   action: 'click';
 }
 
+export interface BrowserHoverInput extends BrowserRefInput {
+  action: 'hover';
+}
+
 export interface BrowserFillInput extends BrowserRefInput {
   action: 'fill';
   value: string;
@@ -152,6 +157,7 @@ export interface BrowserTabsInput extends BrowserInputBase {
 
 export type BrowserSequenceStep =
   | Omit<BrowserClickInput, 'sessionId' | 'revision'>
+  | Omit<BrowserHoverInput, 'sessionId' | 'revision'>
   | Omit<BrowserFillInput, 'sessionId' | 'revision'>
   | Omit<BrowserSelectInput, 'sessionId' | 'revision'>
   | Omit<BrowserPressInput, 'sessionId' | 'revision'>
@@ -172,6 +178,7 @@ export type BrowserActionInput =
   | BrowserObserveInput
   | BrowserNavigateInput
   | BrowserClickInput
+  | BrowserHoverInput
   | BrowserFillInput
   | BrowserSelectInput
   | BrowserResolveInput
@@ -209,6 +216,25 @@ export interface BrowserVisual {
   height?: number;
 }
 
+export interface BrowserObservationDiagnostics {
+  consoleErrors: string[];
+  failedRequests: string[];
+}
+
+export interface BrowserObservationViewport {
+  width: number;
+  height: number;
+  scrollY: number;
+  scrollHeight: number;
+  scrollPercent: number;
+}
+
+export interface BrowserObservationDownload {
+  filename: string;
+  path: string;
+  url?: string;
+}
+
 export interface BrowserObservation {
   sessionId: string;
   tabId: string;
@@ -217,9 +243,15 @@ export interface BrowserObservation {
   url: string;
   title: string;
   focused?: string;
+  viewport?: BrowserObservationViewport;
+  tabCount?: number;
   nodes: BrowserNode[];
+  textExcerpt?: string;
   changes: BrowserObservationChanges;
   visual?: BrowserVisual;
+  diagnostics?: BrowserObservationDiagnostics;
+  dialogs?: string[];
+  downloads?: BrowserObservationDownload[];
   /** Indicates transport-level degradation applied to keep an observation deliverable. */
   truncation?: {
     omittedNodeCount: number;
@@ -243,6 +275,7 @@ export interface BrowserActionReceipt {
   businessOutcome?: 'completed' | 'verified' | 'unknown';
   outputs?: Record<string, string>;
   observation?: BrowserObservation;
+  screenshotPath?: string;
   tabs?: BrowserTab[];
 }
 
