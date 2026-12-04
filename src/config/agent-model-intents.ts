@@ -21,7 +21,8 @@ export type ModelExecutionRole =
   | 'work'
   | 'review'
   | 'background'
-  | 'understanding';
+  | 'understanding'
+  | 'browser';
 
 export function resolveEffectiveModelIntents(
   _config: Config | undefined,
@@ -71,6 +72,7 @@ function resolveAgentOrDefaultModels(agentId?: string): EffectiveAgentConfig['mo
  * - `review`: `@review` -> `background` -> `chat` (Tier-1 criterion & claim auditing)
  * - `background`: `background` -> `@fast` -> `chat` (ambient scouting & digests)
  * - `understanding`: `@understanding` -> `background` -> `chat` (memory & profile synthesis)
+ * - `browser`: `@browser` -> `@fast` -> `chat` (isolated browser sub-agent loop)
  */
 export function resolveModelRouteForRole(
   _config: Config | undefined,
@@ -90,6 +92,8 @@ export function resolveModelRouteForRole(
         return models.background ?? models.intents.fast ?? models.chat;
       case 'understanding':
         return models.intents.understanding ?? models.background ?? models.chat;
+      case 'browser':
+        return models.intents.browser ?? models.intents.fast ?? models.chat;
     }
   })();
   return {

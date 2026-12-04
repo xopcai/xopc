@@ -2,7 +2,7 @@ import type { AgentTool } from '@earendil-works/pi-agent-core';
 
 export const DELEGATION_CAPABILITIES = ['local_read', 'web_read', 'knowledge_read', 'skills_read', 'external_read', 'local_write', 'command', 'browser'] as const;
 export type DelegationCapability = typeof DELEGATION_CAPABILITIES[number];
-export type DelegationMode = 'inspect' | 'read' | 'research' | 'review' | 'implement' | 'custom';
+export type DelegationMode = 'inspect' | 'read' | 'research' | 'review' | 'implement' | 'browser' | 'custom';
 
 /** Host-owned classifications. New tools fail closed until classified. */
 export const DELEGATION_TOOL_CAPABILITIES: Readonly<Record<string, DelegationCapability>> = {
@@ -23,8 +23,9 @@ const RESEARCH: DelegationCapability[] = ['local_read', 'web_read', 'knowledge_r
 
 export function delegationCapabilities(mode: DelegationMode, requested?: DelegationCapability[]): Set<DelegationCapability> {
   const ceiling: DelegationCapability[] = mode === 'implement' ? [...RESEARCH, 'local_write', 'command', 'browser']
-    : mode === 'custom' ? [...RESEARCH, 'browser']
-      : mode === 'research' ? RESEARCH : ['local_read'];
+    : mode === 'browser' ? ['browser']
+      : mode === 'custom' ? [...RESEARCH, 'browser']
+        : mode === 'research' ? RESEARCH : ['local_read'];
   const defaults = mode === 'implement' ? ceiling.filter(capability => capability !== 'browser')
     : mode === 'custom' ? [] : ceiling;
   return new Set((requested ?? defaults).filter(capability => ceiling.includes(capability)));
