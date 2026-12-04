@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from '@/components/shell/app-shell';
 import { ChatPageHeaderRegistration } from '@/features/chat/chat-page-header-registration';
+import { ChatMarkdownView } from '@/features/chat/messages/message-content-renderer';
 import { TaskChatPage } from '@/features/chat/task/task-chat-page';
 import { RightWorkspace } from '@/features/right-workspace/right-workspace';
-import { WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
+import { useWorkspaceOwner, WorkspaceTreeControlContext } from '@/features/right-workspace/workspace-context';
 import { fetchTask, type TaskDetail } from '@/features/tasks/home-api';
+import * as workspaceApi from '@/features/workspace/workspace-api';
 import { copyTextToClipboard } from '@/lib/copy-to-clipboard';
 import { useGatewayStore } from '@/stores/gateway-store';
 import { useLocaleStore } from '@/stores/locale-store';
@@ -21,6 +23,14 @@ import { useSideChatStore } from '@/stores/side-chat-store';
 import { useWorkspacePreviewStore } from '@/stores/workspace-preview-store';
 
 vi.mock('@/features/tasks/home-api', () => ({ fetchTask: vi.fn(), ensureTaskConversation: vi.fn() }));
+vi.mock('@/pages/task-detail-page', () => ({
+  TaskDetailView: function TaskDetail({ taskId }: { taskId: string }) {
+    const owner = useWorkspaceOwner();
+    return <div data-task-workspace-owner={owner}>
+      <ChatMarkdownView content="[Open report](xopc://workspace/file?path=report.html)" conversationId={`conversation-${taskId}`} />
+    </div>;
+  },
+}));
 vi.mock('@/lib/copy-to-clipboard', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/copy-to-clipboard')>(),
   copyTextToClipboard: vi.fn().mockResolvedValue(true),
@@ -189,6 +199,36 @@ describe('AppShell task Sidechat', () => {
     expect(container.querySelector('#app-side-chat-panel')).toBeNull();
     await click('Tasks');
     expect(container.querySelector('#app-side-chat-panel')).toBeNull();
+  });
+
+  it('previews links from the task detail chat in the task workspace above the dialog', async () => {
+    const workspace = useRightWorkspaceStore.getState();
+    workspace.reset();
+    workspace.openFile({ path: 'background.md', conversationId: 'ordinary' }, 'ordinary');
+    const resolveFile = vi.spyOn(workspaceApi, 'resolveWorkspaceFileReference').mockResolvedValue({
+      inputPath: 'report.html', displayName: 'report.html', workspaceRelativePath: 'report.html',
+      scope: 'workspace', exists: true, capabilities: ['preview'],
+    });
+
+    await render('/chat/ordinary?task=task-1');
+    const dialog = () => document.querySelector<HTMLElement>('.task-detail-modal-content');
+    await vi.waitFor(() => expect(dialog()?.querySelector('[data-task-workspace-owner="conversation-task-1"]')).toBeTruthy());
+    const link = dialog()!.querySelector<HTMLAnchorElement>('a')!;
+    await act(async () => link.click());
+    expect(resolveFile).toHaveBeenCalledWith('report.html', expect.objectContaining({ conversationId: 'conversation-task-1' }));
+    expect(container.querySelector('[data-file-preview]')?.textContent).toBe('report.html');
+    expect(container.querySelector('[data-right-workspace]')?.classList.contains('z-[110]')).toBe(true);
+    expect(useRightWorkspaceStore.getState().panes.ordinary.tabs).toMatchObject([{ path: 'background.md' }]);
+
+    await click('Close report.html');
+    await act(async () => container.querySelector<HTMLInputElement>('[data-main-draft]')!.focus());
+    expect(dialog()?.contains(link)).toBe(true);
+    expect(container.querySelector('[data-file-preview]')).toBeNull();
+    await act(async () => link.click());
+    expect(container.querySelector('[data-file-preview]')?.textContent).toBe('report.html');
+    await act(async () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="Close task details"]')?.click());
+    expect(dialog()).toBeNull();
+    expect(container.querySelector('[data-file-preview]')?.textContent).toBe('background.md');
   });
 
   it('keeps the main chat mounted with its draft while switching file and side chat tabs', async () => {

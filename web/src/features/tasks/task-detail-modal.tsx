@@ -87,13 +87,8 @@ export function TaskDetailModal({ taskId, backgroundPath, initialTitle, workspac
             const target = event.target;
             if (target instanceof HTMLElement && target.closest('[data-task-inline-editor]')) event.preventDefault();
           }}
-          onInteractOutside={(event) => {
-            const target = event.detail.originalEvent.target;
-            if (
-              target instanceof Element
-              && target.closest('#app-workspace-panel, [data-task-modal-backdrop]')
-            ) event.preventDefault();
-          }}
+          // The backdrop handles dismissal. The separate workspace can change focus as tabs close.
+          onInteractOutside={(event) => event.preventDefault()}
         >
           <header className="flex shrink-0 items-center justify-between gap-3 bg-surface-panel px-5 py-3.5">
             <Dialog.Title className="min-w-0 flex-1 font-medium text-fg">
