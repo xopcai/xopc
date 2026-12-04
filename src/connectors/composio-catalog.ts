@@ -3,50 +3,23 @@ import {
   replaceConnectorCatalogEntries,
 } from '../storage/sqlite/connector-repository.js';
 import { ComposioSessionsAdapter, type ComposioToolkitCatalogItem } from './composio-sessions.js';
+import {
+  COMPOSIO_AGENT_READY_TOOLKITS,
+  COMPOSIO_RECOMMENDED_TOOLKITS,
+  type ComposioAgentReadyToolkit,
+} from './composio-toolkits.js';
 import { composioIntegrationStrategy } from './integration-strategy.js';
 import { connectorUnderstandingCapability } from './learning-recipes.js';
 import { isExcludedComposioToolkit } from './excluded-connectors.js';
 import type { ConnectorBenefit, ConnectorCategory, ConnectorDefinition, ConnectorVerificationLevel } from './types.js';
 
+export {
+  COMPOSIO_AGENT_READY_TOOLKITS,
+  COMPOSIO_RECOMMENDED_TOOLKITS,
+  type ComposioAgentReadyToolkit,
+} from './composio-toolkits.js';
+
 const CATALOG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-
-export const COMPOSIO_RECOMMENDED_TOOLKITS = [
-  'gmail',
-  'googlecalendar',
-  'googledrive',
-  'slack',
-  'github',
-  'linear',
-  'outlook',
-  'microsoft_teams',
-  'jira',
-  'dropbox',
-] as const;
-
-export const COMPOSIO_AGENT_READY_TOOLKITS = [
-  ...COMPOSIO_RECOMMENDED_TOOLKITS,
-  'discord',
-  'googledocs',
-  'googlesheets',
-  'trello',
-  'asana',
-  'clickup',
-  'twitter',
-  'spotify',
-  'telegram',
-  'whatsapp',
-  'shopify',
-  'stripe',
-  'hubspot',
-  'salesforce',
-  'airtable',
-  'figma',
-  'youtube',
-  'one_drive',
-  'excel',
-] as const;
-
-export type ComposioAgentReadyToolkit = typeof COMPOSIO_AGENT_READY_TOOLKITS[number];
 
 export const COMPOSIO_TOOLKIT_DISPLAY_NAMES: Record<ComposioAgentReadyToolkit, string> = {
   gmail: 'Gmail',
