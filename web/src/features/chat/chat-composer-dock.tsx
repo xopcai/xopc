@@ -97,8 +97,6 @@ export function ChatComposerDock({
     return () => window.removeEventListener(OPEN_CHAT_SCHEDULE_DIALOG_EVENT, onOpen);
   }, [conversationId, scheduleEnabled]);
 
-  const scheduleActive = scheduleState?.schedule?.status === 'active';
-
   return (
     <div
       ref={composerDockRef}
@@ -199,7 +197,7 @@ export function ChatComposerDock({
             <ChatComposer
               {...composerProps}
               scheduleAvailable={scheduleEnabled}
-              scheduleActive={scheduleActive}
+              schedule={scheduleState?.schedule ?? scheduleState?.draft ?? undefined}
             />
           </div>
           {scheduleEnabled && conversationId ? (

@@ -79,7 +79,7 @@ describe('existing configuration after Workflow removal', () => {
     const snapshot = readConfigFileSnapshot(path);
     const edited = `${JSON.stringify({ ...settings, gateway: { ...settings.gateway, port: 18888 } })}\n`;
     writeFileSync(path, edited);
-    snapshot.discardRetiredFields();
+    snapshot.persistUpgrade();
     expect(readFileSync(path, 'utf8')).toBe(edited);
     expect(writeTextAtomicSync).not.toHaveBeenCalled();
   });
@@ -91,6 +91,57 @@ describe('existing configuration after Workflow removal', () => {
     expect(loadConfig(path)).not.toHaveProperty('workflows');
     expect(readFileSync(path, 'utf8')).toBe(original);
   });
+});
+
+describe('existing configuration after assistant settings were renamed', () => {
+  it('migrates the saved values and only writes the upgrade once', () => {
+    const idle = { enabled: false, idleMs: 45_000, model: 'openai/gpt-4o-mini' };
+    const path = configFile({
+      ...settings,
+      experimental: { workDiscoveryOnboarding: false, personalAgentMessageReactions: false },
+      userContext: { contextPlanning: { maxKnowledge: 4, compaction: { reserveTokens: 4096, personalIdle: idle } } },
+    });
+
+    const config = loadConfig(path);
+    expect(config.userContext.contextPlanning.compaction.assistantIdle).toMatchObject(idle);
+    expect(config.experimental.assistantMessageReactions).toBe(false);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      experimental: { workDiscoveryOnboarding: false, assistantMessageReactions: false },
+      userContext: { contextPlanning: { maxKnowledge: 4, compaction: { reserveTokens: 4096, assistantIdle: idle } } },
+    });
+    expect(loadConfig(path)).toEqual(config);
+    expect(writeTextAtomicSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the current values when both keys exist', () => {
+    const assistantIdle = { enabled: true, idleMs: 30_000 };
+    const path = configFile({
+      ...settings,
+      experimental: { assistantMessageReactions: false, personalAgentMessageReactions: true },
+      userContext: { contextPlanning: { compaction: { assistantIdle, personalIdle: { enabled: false, model: 'old' } } } },
+    });
+
+    const config = loadConfig(path);
+    expect(config.userContext.contextPlanning.compaction.assistantIdle).toMatchObject(assistantIdle);
+    expect(config.userContext.contextPlanning.compaction.assistantIdle.model).toBeUndefined();
+    expect(config.experimental.assistantMessageReactions).toBe(false);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      ...settings,
+      experimental: { assistantMessageReactions: false },
+      userContext: { contextPlanning: { compaction: { assistantIdle } } },
+    });
+  });
+
+  it.each([{ idleMs: 1 }, { unknownIdleKey: true }, null])(
+    'leaves the saved config intact when the migrated value is invalid (%j)', (personalIdle) => {
+      const path = configFile({ ...settings, userContext: { contextPlanning: { compaction: { personalIdle } } } });
+      const original = readFileSync(path, 'utf8');
+      expect(() => loadConfig(path)).toThrow('assistantIdle');
+      expect(readFileSync(path, 'utf8')).toBe(original);
+      expect(writeTextAtomicSync).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('existing configuration after assistant realtime voice removal', () => {
