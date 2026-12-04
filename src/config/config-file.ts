@@ -12,16 +12,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function stripRetiredFields(raw: unknown): { current: unknown; hasRetiredFields: boolean } {
-  if (!isRecord(raw)) return { current: raw, hasRetiredFields: false };
+function renameField(record: unknown, oldKey: string, newKey: string): Record<string, unknown> | undefined {
+  if (!isRecord(record) || !Object.hasOwn(record, oldKey)) return undefined;
+  const { [oldKey]: oldValue, ...renamed } = record;
+  if (!Object.hasOwn(renamed, newKey)) renamed[newKey] = oldValue;
+  return renamed;
+}
 
-  let hasRetiredFields = false;
+function upgradeConfig(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+
   let current: Record<string, unknown> = raw;
 
   if (Object.hasOwn(current, 'workflows')) {
     current = { ...current };
     delete current.workflows;
-    hasRetiredFields = true;
   }
 
   if (isRecord(current.voice) && isRecord(current.voice.realtime)) {
@@ -36,34 +41,48 @@ function stripRetiredFields(raw: unknown): { current: unknown; hasRetiredFields:
           realtime: nextRealtime,
         },
       };
-      hasRetiredFields = true;
     }
   }
 
-  return { current, hasRetiredFields };
+  const experimental = renameField(current.experimental, 'personalAgentMessageReactions', 'assistantMessageReactions');
+  if (experimental) current = { ...current, experimental };
+
+  const { userContext } = current;
+  if (isRecord(userContext) && isRecord(userContext.contextPlanning)) {
+    const { contextPlanning } = userContext;
+    const compaction = renameField(contextPlanning.compaction, 'personalIdle', 'assistantIdle');
+    if (compaction) {
+      current = {
+        ...current,
+        userContext: { ...userContext, contextPlanning: { ...contextPlanning, compaction } },
+      };
+    }
+  }
+
+  return current;
 }
 
-/** Validate existing settings before committing removal of retired fields. */
+/** Validate existing settings before persisting configuration upgrades. */
 export function readConfigFileSnapshot(path: string): {
   config: Config;
-  discardRetiredFields: () => void;
+  persistUpgrade: () => void;
 } {
   const original = readFileSync(path, 'utf8');
   const raw: unknown = JSON.parse(original);
-  const { current, hasRetiredFields } = stripRetiredFields(raw);
+  const current = upgradeConfig(raw);
   const config = ConfigSchema.parse(current);
 
   return {
     config,
-    discardRetiredFields: () => {
-      if (!hasRetiredFields) return;
+    persistUpgrade: () => {
+      if (current === raw) return;
       try {
         // A validator may be asynchronous; do not overwrite a newer edit.
         if (readFileSync(path, 'utf8') !== original) return;
         writeTextAtomicSync(path, `${JSON.stringify(current, null, 2)}\n`);
       } catch (err) {
         // Read-only settings must not prevent startup with valid current values.
-        log.warn({ err, path }, 'Could not remove retired configuration fields from disk');
+        log.warn({ err, path }, 'Could not persist configuration upgrade');
       }
     },
   };

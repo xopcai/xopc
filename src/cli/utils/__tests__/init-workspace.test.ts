@@ -80,6 +80,32 @@ describe('initWorkspace', () => {
     }
   });
 
+  it('upgrades saved idle compaction settings during Electron workspace initialization', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'xopc-init-idle-compaction-'));
+    try {
+      const configPath = join(root, 'xopc.json');
+      const workspacePath = join(root, 'workspace', 'main');
+      const gateway = { port: 18791, auth: { mode: 'token', token: 'existing-token' } };
+      const idle = { enabled: false, idleMs: 45_000 };
+      writeFileSync(configPath, JSON.stringify({
+        gateway,
+        userContext: { contextPlanning: { compaction: { personalIdle: idle } } },
+      }));
+
+      const result = await initWorkspaceCore({ configPath, workspacePath, persistWorkspacePath: true });
+
+      expect(result.configCreated).toBe(false);
+      expect(result.token).toBe(gateway.auth.token);
+      expect(result.config.userContext.contextPlanning.compaction.assistantIdle).toMatchObject(idle);
+      expect(JSON.parse(readFileSync(configPath, 'utf8'))).toEqual({
+        gateway,
+        userContext: { contextPlanning: { compaction: { assistantIdle: idle } } },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('creates config with full channel plugin validation by default', async () => {
     const root = mkdtempSync(join(tmpdir(), 'xopc-init-full-'));
     try {
