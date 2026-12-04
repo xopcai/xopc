@@ -113,7 +113,7 @@ describe('SideChatPromotionService', () => {
     await ctx.manager.disposeAll();
   });
 
-  it('promotes a side chat from an external agent parent onto a built-in agent and strips external config', async () => {
+  it('preserves the selected external agent on promotion and strips external config when switched to a built-in agent', async () => {
     const stateDir = await mkdtemp(`${tmpdir()}/xopc-side-chat-promote-ext-`);
     resetXopcDatabaseSingletonForTest();
     openXopcDatabase({ path: `${stateDir}/xopc.db` });
@@ -151,33 +151,66 @@ describe('SideChatPromotionService', () => {
         getDefaultThinkingLevel: () => 'high',
         getWorkspacePath: () => '/tmp/workspace',
       });
-      const sideChat = await manager.create({ parentConversationId: parentId, clientInstanceId: 'owner' });
-      manager.getRuntime(sideChat.id, 'owner').openSessionManager('/tmp/workspace').appendMessage({
+
+      // Case 1: side chat stays on external agent `agy-1`
+      const externalSideChat = await manager.create({ parentConversationId: parentId, clientInstanceId: 'owner' });
+      expect(externalSideChat.config.agentId).toBe('agy-1');
+      manager.getRuntime(externalSideChat.id, 'owner').openSessionManager('/tmp/workspace').appendMessage({
         role: 'user', content: 'save external side chat', timestamp: 1,
       } as AgentMessage);
 
-      let persisted: SessionMetadata | null = null;
+      // Case 2: side chat switched from external parent to built-in `main`
+      const builtInSideChat = await manager.create({
+        parentConversationId: parentId,
+        clientInstanceId: 'owner',
+        config: { agentId: 'main', modelRef: 'google/gemini-4-neon', thinkingLevel: 'high' },
+      });
+      expect(builtInSideChat.config.agentId).toBe('main');
+      manager.getRuntime(builtInSideChat.id, 'owner').openSessionManager('/tmp/workspace').appendMessage({
+        role: 'user', content: 'save switched built-in side chat', timestamp: 2,
+      } as AgentMessage);
+
+      const persistedById = new Map<string, SessionMetadata>();
       const createSessionFromRows = vi.fn(async (options) => {
-        persisted = { ...externalParent, ...options.metadata, key: options.targetKey, transcriptId: 'saved-transcript' };
+        persistedById.set(options.targetKey, {
+          ...externalParent,
+          ...options.metadata,
+          key: options.targetKey,
+          transcriptId: `saved-${options.targetKey}`,
+        });
         return { conversationId: options.targetKey, rowCount: options.rows.length };
       });
       const service = new SideChatPromotionService({
         manager,
         sessionIndex: {
-          getSessionMetadata: vi.fn(async (id: string) => id === persisted?.key ? persisted : null),
+          getSessionMetadata: vi.fn(async (id: string) => persistedById.get(id) ?? null),
           createSessionFromRows,
         } as unknown as SessionIndex,
         getAgentService: () => ({ enqueueProvisionalSessionTitle: vi.fn() } as unknown as AgentService),
       });
 
-      const result = await service.promote(sideChat.id, 'owner');
-      expect(result.created).toBe(true);
-      const call = createSessionFromRows.mock.calls[0]![0];
-      expect(call.metadata).toMatchObject({
+      const externalResult = await service.promote(externalSideChat.id, 'owner');
+      expect(externalResult.created).toBe(true);
+      const externalCall = createSessionFromRows.mock.calls[0]![0];
+      expect(externalCall.metadata).toMatchObject({
+        agentId: 'agy-1',
+        routing: expect.objectContaining({ agentId: 'agy-1' }),
+      });
+      expect(externalCall.config).toMatchObject({
+        responseLanguage: 'zh',
+        workingDirectoryOverride: '/tmp/workspace',
+        modelOverride: 'gemini-4-neon',
+        serviceTierOverride: 'fast',
+      });
+
+      const builtInResult = await service.promote(builtInSideChat.id, 'owner');
+      expect(builtInResult.created).toBe(true);
+      const builtInCall = createSessionFromRows.mock.calls[1]![0];
+      expect(builtInCall.metadata).toMatchObject({
         agentId: 'main',
         routing: expect.objectContaining({ agentId: 'main' }),
       });
-      expect(call.config).toEqual({
+      expect(builtInCall.config).toEqual({
         responseLanguage: 'zh',
         workingDirectoryOverride: '/tmp/workspace',
         modelOverride: 'google/gemini-4-neon',

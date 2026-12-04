@@ -15,6 +15,7 @@ import {
   serializeEditorToWire,
 } from '@/features/chat/composer/composer-editor-wire';
 import { PERSONAL_COMPOSER_CAPABILITIES } from '@/features/chat/composer/composer-capabilities';
+import { externalWireTokensFromCommands } from '@/features/chat/palette/external-wire-tokens';
 import { refreshSlashCommandWireIndex } from '@/features/chat/palette/slash-command-wire';
 
 describe('removeSkillTokenAtOrBeforeCaret', () => {
@@ -275,5 +276,114 @@ describe('Personal AI composer wire input', () => {
     expect(root.querySelector('[data-context-ref-id]')).not.toBeNull();
     expect(serializeEditorToWire(root)).toBe(text);
     root.remove();
+  });
+});
+
+describe('external agent skill and command pills', () => {
+  beforeEach(() => {
+    refreshSlashCommandWireIndex([
+      {
+        id: 'session.compact',
+        name: 'compact',
+        aliases: [],
+        description: '',
+        category: 'session',
+        acceptsArgs: false,
+        acceptsContext: false,
+        examples: [],
+      },
+    ]);
+  });
+
+  it('renders Antigravity external command/workflow tokens as pills and round-trips leading /<name>', () => {
+    const tokens = externalWireTokensFromCommands([
+      { name: 'wt-start-worktree', description: 'Start worktree', source: 'command' },
+      { name: 'stitch::generate-design', description: 'Generate design', source: 'command' },
+    ]);
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+
+    applyWireToEditor(root, '/wt-start-worktree 修复这个问题', '/wt-start-worktree '.length, undefined, tokens);
+    const pill = root.querySelector<HTMLElement>('.chat-command-pill');
+    expect(pill).not.toBeNull();
+    expect(pill?.textContent).toBe('/wt-start-worktree');
+    expect(serializeEditorToWire(root)).toBe('/wt-start-worktree 修复这个问题');
+
+    applyWireToEditor(root, '/stitch::generate-design landing page', undefined, undefined, tokens);
+    expect(root.querySelector('.chat-command-pill')?.textContent).toBe('/stitch::generate-design');
+    expect(serializeEditorToWire(root)).toBe('/stitch::generate-design landing page');
+  });
+
+  it('renders Codex external source="skill" tokens as skill pills that serialize back to /<name> and shadow host commands', () => {
+    const tokens = externalWireTokensFromCommands([
+      { name: 'review-agent', description: 'Review diff', source: 'skill' },
+      { name: 'compact', description: 'Codex compact skill', source: 'skill' },
+    ]);
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+
+    applyWireToEditor(root, '/review-agent 检查改动', undefined, undefined, tokens);
+    const pill = root.querySelector<HTMLElement>('[data-external-skill="review-agent"]');
+    expect(pill).not.toBeNull();
+    expect(pill?.className).toBe('chat-skill-pill');
+    expect(pill?.textContent).toBe('/review-agent');
+    expect(serializeEditorToWire(root)).toBe('/review-agent 检查改动');
+
+    // External skill takes precedence over a same-named host command.
+    applyWireToEditor(root, '/compact ', undefined, undefined, tokens);
+    expect(root.querySelector('[data-external-skill="compact"]')).not.toBeNull();
+    expect(root.querySelector('[data-slash-command="compact"]')).toBeNull();
+    expect(serializeEditorToWire(root)).toBe('/compact ');
+  });
+
+  it('keeps CJK text separated when typed directly after an external pill', () => {
+    const tokens = externalWireTokensFromCommands([
+      { name: 'wt-start-worktree', source: 'command' },
+    ]);
+    const root = document.createElement('div');
+    applyWireToEditor(root, '/wt-start-worktree', undefined, undefined, tokens);
+    const afterPill = root.childNodes[root.childNodes.length - 1];
+    expect(afterPill?.nodeType).toBe(Node.TEXT_NODE);
+    afterPill.textContent = (afterPill.textContent ?? '') + '修复这个问题';
+    expect(serializeEditorToWire(root)).toBe('/wt-start-worktree 修复这个问题');
+  });
+
+  it('deletes external pills atomically on Backspace without deleting across text or newlines', () => {
+    const tokens = externalWireTokensFromCommands([
+      { name: 'wt-start-worktree', source: 'command' },
+      { name: 'review-agent', source: 'skill' },
+    ]);
+    const root = document.createElement('div');
+    document.body.replaceChildren(root);
+
+    applyWireToEditor(root, '/wt-start-worktree ', '/wt-start-worktree '.length, undefined, tokens);
+    expect(handleComposerBackspace(root)).toBe(true);
+    expect(serializeEditorToWire(root)).toBe('');
+
+    applyWireToEditor(root, '/review-agent 修复', '/review-agent'.length, undefined, tokens);
+    expect(handleComposerBackspace(root)).toBe(true);
+    expect(serializeEditorToWire(root)).toBe(' 修复');
+
+    applyWireToEditor(root, '/review-agent 修复', '/review-agent 修复'.length, undefined, tokens);
+    expect(handleComposerBackspace(root)).toBe(false);
+    expect(serializeEditorToWire(root)).toBe('/review-agent 修复');
+
+    applyWireToEditor(root, '/review-agent\n', '/review-agent\n'.length, undefined, tokens);
+    expect(handleComposerBackspace(root)).toBe(false);
+  });
+
+  it('only renders external tokens at the leading position and ignores paths or mid-sentence mentions', () => {
+    const tokens = externalWireTokensFromCommands([
+      { name: 'wt-start-worktree', source: 'command' },
+      { name: 'review-agent', source: 'skill' },
+    ]);
+    const root = document.createElement('div');
+
+    applyWireToEditor(root, '请看 /wt-start-worktree 文档', undefined, undefined, tokens);
+    expect(root.querySelector('.chat-command-pill')).toBeNull();
+    expect(root.querySelector('.chat-skill-pill')).toBeNull();
+
+    applyWireToEditor(root, '/wt-start-worktree/scripts/run.sh', undefined, undefined, tokens);
+    expect(root.querySelector('.chat-command-pill')).toBeNull();
   });
 });

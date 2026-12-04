@@ -60,6 +60,7 @@ export const MessageBubble = memo(function MessageBubble({
   followUpTrigger,
   authToken,
   conversationId,
+  externalAgentId,
   workspaceConversationId,
   projectId,
   isStreaming,
@@ -87,6 +88,7 @@ export const MessageBubble = memo(function MessageBubble({
   followUpTrigger?: NonNullable<Message['taskTrigger']>;
   authToken?: string;
   conversationId?: string | null;
+  externalAgentId?: string;
   workspaceConversationId?: string | null;
   projectId?: string | null;
   isStreaming: boolean;
@@ -490,6 +492,7 @@ export const MessageBubble = memo(function MessageBubble({
                       imagePreviewLabel={m.chat.attachmentPreviewImage}
                       onImagePreview={openInlineImagePreview}
                       conversationId={conversationId}
+                      externalAgentId={externalAgentId}
                       workspaceConversationId={workspaceConversationId}
                       projectId={projectId}
                       progressiveRender={Boolean(message.progressiveRender)}

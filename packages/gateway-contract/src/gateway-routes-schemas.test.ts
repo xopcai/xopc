@@ -14,6 +14,7 @@ import {
   patchWorkspaceTrustBodySchema,
   sessionShareCreateBodySchema,
   shareBulkRevokeBodySchema,
+  sideChatConfigPatchBodySchema,
   sideChatCreateBodySchema,
   siteShareCreateBodySchema,
 } from './gateway-routes-schemas.js';
@@ -114,5 +115,12 @@ describe('gateway-routes-schemas', () => {
     expect(firstIssueMessage(sideChatCreateBodySchema.safeParse({ modelRef: 123 }))).toBe(
       'modelRef must be a string',
     );
+    expect(firstIssueMessage(sideChatCreateBodySchema.safeParse({ agentId: 123 }))).toBe(
+      'agentId must be a string',
+    );
+    expect(sideChatConfigPatchBodySchema.parse({ agentId: 'coder', serviceTier: 'priority' })).toEqual({
+      agentId: 'coder',
+      serviceTier: 'priority',
+    });
   });
 });

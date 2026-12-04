@@ -1,5 +1,4 @@
 import {
-  chooseModelThinking,
   clarificationSubmissionSchema,
   sideChatAbortBodySchema,
   sideChatConfigPatchBodySchema,
@@ -9,8 +8,6 @@ import {
 } from '@xopcai/gateway-contract';
 import type { Context, Hono } from 'hono';
 
-import { resolveModel } from '../../../providers/index.js';
-import { getModelThinking } from '../../../providers/model-thinking.js';
 import { validateWebchatAttachments, validateWebchatContent } from '../../chat-limits.js';
 import {
   SideChatError,
@@ -57,8 +54,10 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
           clientInstanceId,
           selections,
           config: {
+            agentId: body.agentId,
             modelRef: body.modelRef,
             thinkingLevel: parseThinkingLevel(body.thinkingLevel),
+            ...(body.serviceTier !== undefined ? { serviceTier: body.serviceTier ?? undefined } : {}),
           },
         });
         return c.json({ ok: true, sideChat }, 201);
@@ -103,27 +102,17 @@ export function registerSideChatRoutes(authenticated: Hono, deps: AuthenticatedR
     bodySchema: sideChatConfigPatchBodySchema,
     bodyParseMode: 'lenient-json',
     onInvalidRequest: invalidSideChatRequest,
-    handler: ({ c, body }) => {
+    handler: async ({ c, body }) => {
       try {
         const clientId = readClientInstanceId(c, body.clientInstanceId);
-        const current = service.sideChats.get(c.req.param('sideChatId'), clientId);
-        const nextModelRef = body.modelRef ?? current.config.modelRef;
-        let thinking;
-        try {
-          thinking = getModelThinking(resolveModel(nextModelRef));
-        } catch {
-          throw new SideChatError(`Model unavailable: ${nextModelRef}`, 'INVALID_REQUEST');
-        }
-        const requestedThinking = parseThinkingLevel(body.thinkingLevel);
-        const sideChat = service.sideChats.updateConfig(
+        const sideChat = await service.sideChats.patchConfig(
           c.req.param('sideChatId'),
           clientId,
           {
-            modelRef: nextModelRef,
-            thinkingLevel: chooseModelThinking(
-              thinking,
-              requestedThinking ?? current.config.thinkingLevel,
-            ),
+            agentId: body.agentId,
+            modelRef: body.modelRef,
+            thinkingLevel: parseThinkingLevel(body.thinkingLevel),
+            ...(body.serviceTier !== undefined ? { serviceTier: body.serviceTier } : {}),
           },
         );
         return c.json({ ok: true, sideChat });
