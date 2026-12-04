@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentCatalogRepository } from '../../../agent-catalog/repository.js';
 import type { ExecutionContext } from '../../../agent/context/execution-context.types.js';
 import { ConfigSchema } from '../../../config/schema.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { updateSessionConfig } from '../../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../../storage/sqlite/index.js';
@@ -20,7 +20,7 @@ let context: ExecutionContext;
 beforeEach(() => {
   resetXopcDatabaseSingletonForTest(); openXopcDatabase({ path: ':memory:' });
   const catalog = new AgentCatalogRepository(); catalog.ensureInitialized();
-  const agentId = personalAgentId('local-owner'); catalog.create({ id: agentId }, { ready: true });
+  const agentId = assistantAgentId('local-owner'); catalog.create({ id: agentId }, { ready: true });
   conversationId = createConversation({ agentId, sourceChannel: 'webchat', sourceChatId: '' }).key;
   context = { traceId: 'test', asOf: Date.now(), query: '', rules: [], assertions: [], goals: [], priorities: [], knowledge: [] };
   retrieval.mockImplementation(() => context);
@@ -34,7 +34,7 @@ function build(maxChars = 400) {
 describe('bounded native voice memory', () => {
   it('uses the canonical Agent id even when routing JSON is empty', () => {
     build();
-    expect(retrieval).toHaveBeenCalledWith(expect.objectContaining({ agentId: personalAgentId('local-owner') }));
+    expect(retrieval).toHaveBeenCalledWith(expect.objectContaining({ agentId: assistantAgentId('local-owner') }));
   });
 
   it('keeps fitting facts when another retrieved item exceeds the budget and tracks only included sources', () => {

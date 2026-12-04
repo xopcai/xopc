@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { PERSONAL_WORKER_RESULT_GUIDANCE, taskDescriptionForDisplay } from './task-display.js';
+import { ASSISTANT_WORKER_RESULT_GUIDANCE, taskDescriptionForDisplay } from './task-display.js';
 import { stripUserMessageDisplayContext } from './user-message-text.js';
 
 describe('task description projection', () => {
   it('removes recognized host blocks and envelopes while preserving user context', () => {
-    const source = `Context before\n\n<task_brief>\nWrite the requested report.\n\n${PERSONAL_WORKER_RESULT_GUIDANCE}\n</task_brief>\n\nContext after`;
+    const source = `Context before\n\n<task_brief>\nWrite the requested report.\n\n${ASSISTANT_WORKER_RESULT_GUIDANCE}\n</task_brief>\n\nContext after`;
     expect(taskDescriptionForDisplay(source)).toBe('Context before\n\nWrite the requested report.\n\nContext after');
     expect(taskDescriptionForDisplay(source.replace(/\n/g, '\r\n'))).toBe(taskDescriptionForDisplay(source));
   });
@@ -61,13 +61,7 @@ describe('task description projection', () => {
     expect(stripUserMessageDisplayContext(message)).toBe(brief);
   });
 
-  it('strips legacy worker/request guidance and automation safety mode framing', () => {
-    const legacyWorkerGuidance = PERSONAL_WORKER_RESULT_GUIDANCE.replace(
-      'finalArtifactIds selects the exact initial or revised set of final artifact IDs from publication receipts, including [] for a text-only result. For republication of already selected files, mode=amend and replacementArtifactIds retain the rest of the selection.',
-      'finalArtifactIds must select the exact final artifact IDs from publication receipts, including [] for a text-only result.',
-    );
-    const shortRequestGuidance = 'Before finishing, call personal_request_result with the verified summary and, for mail, message items and coverage.';
-    expect(taskDescriptionForDisplay(`整理今日邮件\n\n${legacyWorkerGuidance}\n\n${shortRequestGuidance}`)).toBe('整理今日邮件');
+  it('strips automation safety mode framing', () => {
 
     const suggestOnly = [
       'Automation safety mode: Suggest only.',

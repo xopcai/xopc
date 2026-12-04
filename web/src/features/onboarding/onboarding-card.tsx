@@ -9,7 +9,7 @@ import { Loopi } from '@/components/brand/loopi';
 import { APP_CHROME_BAR_CLASS, APP_CHROME_DRAG_CLASS } from '@/components/shell/app-chrome';
 import { Button } from '@/components/ui/button';
 import {
-  ensureDefaultPersonalAgent,
+  ensureDefaultAssistantRecord,
   prefetchDesktopOnboardingContext,
   prefetchExternalRuntimesFast,
 } from '@/features/onboarding/desktop-onboarding-bootstrap';
@@ -190,7 +190,7 @@ export function OnboardingCard({ onComplete, onDismiss, canDismiss = true, onPen
 
   const completeDesktopSilently = async () => {
     await persistProfileSilently();
-    void ensureDefaultPersonalAgent();
+    void ensureDefaultAssistantRecord();
     void prefetchDesktopOnboardingContext();
     await onComplete();
   };

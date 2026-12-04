@@ -5,7 +5,7 @@ import Observation
 @Observable
 final class ConversationUnreadState {
     private var accountScope: String?
-    private(set) var ada: ConversationUnreadItem?
+    private(set) var assistant: ConversationUnreadItem?
     private(set) var conversationsTotalUnread = 0
     private(set) var conversationsUnreadCount = 0
     private(set) var conversationsActiveRunCount = 0
@@ -14,8 +14,8 @@ final class ConversationUnreadState {
     private(set) var listRevision = 0
     private(set) var spacesSyncRevision = 0
 
-    func adaItem(using configuration: GatewayConfiguration) -> ConversationUnreadItem? {
-        ComposerDraftStore.accountScope(configuration) == accountScope ? ada : nil
+    func assistantItem(using configuration: GatewayConfiguration) -> ConversationUnreadItem? {
+        ComposerDraftStore.accountScope(configuration) == accountScope ? assistant : nil
     }
 
     func conversationsTotal(using configuration: GatewayConfiguration) -> Int {
@@ -26,8 +26,8 @@ final class ConversationUnreadState {
         ComposerDraftStore.accountScope(configuration) == accountScope && conversationsActiveRunCount > 0
     }
 
-    func adaWorking(using configuration: GatewayConfiguration) -> Bool {
-        ComposerDraftStore.accountScope(configuration) == accountScope && (ada?.hasActiveRun ?? false)
+    func assistantWorking(using configuration: GatewayConfiguration) -> Bool {
+        ComposerDraftStore.accountScope(configuration) == accountScope && (assistant?.hasActiveRun ?? false)
     }
 
     func itemsByConversation(using configuration: GatewayConfiguration) -> [String: ConversationUnreadItem] {
@@ -38,19 +38,19 @@ final class ConversationUnreadState {
         ComposerDraftStore.accountScope(configuration) == accountScope && hasLoadedSummary
     }
 
-    func unreadSnapshot(for conversationID: String, using configuration: GatewayConfiguration) -> PersonalUnreadSnapshot? {
+    func unreadSnapshot(for conversationID: String, using configuration: GatewayConfiguration) -> AssistantUnreadSnapshot? {
         guard ComposerDraftStore.accountScope(configuration) == accountScope else { return nil }
-        if ada?.conversationId == conversationID {
-            return ada?.asPersonalUnreadSnapshot
+        if assistant?.conversationId == conversationID {
+            return assistant?.asAssistantUnreadSnapshot
         }
-        return byConversation[conversationID]?.asPersonalUnreadSnapshot
+        return byConversation[conversationID]?.asAssistantUnreadSnapshot
     }
 
     func reset(for configuration: GatewayConfiguration) {
         let scope = ComposerDraftStore.accountScope(configuration)
         guard scope != accountScope else { return }
         accountScope = scope
-        ada = nil
+        assistant = nil
         conversationsTotalUnread = 0
         conversationsUnreadCount = 0
         conversationsActiveRunCount = 0
@@ -62,8 +62,8 @@ final class ConversationUnreadState {
 extension ConversationUnreadState {
     func refreshSummary(
         using configuration: GatewayConfiguration,
-        viewedAda: PersonalReadTarget?,
-        viewedSession: PersonalReadTarget?
+        viewedAssistant: AssistantReadTarget?,
+        viewedSession: AssistantReadTarget?
     ) async {
         reset(for: configuration)
         let scope = ComposerDraftStore.accountScope(configuration)
@@ -72,7 +72,7 @@ extension ConversationUnreadState {
             let summary = try await gateway.fetchUnreadSummary()
             guard !Task.isCancelled, accountScope == scope else { return }
             applySummary(summary)
-            await acknowledgeIfViewed(using: configuration, scope: scope, viewedAda: viewedAda, viewedSession: viewedSession)
+            await acknowledgeIfViewed(using: configuration, scope: scope, viewedAssistant: viewedAssistant, viewedSession: viewedSession)
         } catch {
             // Keep the last confirmed snapshot until the next refresh.
         }
@@ -80,22 +80,22 @@ extension ConversationUnreadState {
 
     func acknowledgeIfViewed(
         using configuration: GatewayConfiguration,
-        viewedAda: PersonalReadTarget?,
-        viewedSession: PersonalReadTarget?
+        viewedAssistant: AssistantReadTarget?,
+        viewedSession: AssistantReadTarget?
     ) async {
         let scope = ComposerDraftStore.accountScope(configuration)
         guard accountScope == scope else { return }
-        await acknowledgeIfViewed(using: configuration, scope: scope, viewedAda: viewedAda, viewedSession: viewedSession)
+        await acknowledgeIfViewed(using: configuration, scope: scope, viewedAssistant: viewedAssistant, viewedSession: viewedSession)
     }
 
     private func acknowledgeIfViewed(
         using configuration: GatewayConfiguration,
         scope: String,
-        viewedAda: PersonalReadTarget?,
-        viewedSession: PersonalReadTarget?
+        viewedAssistant: AssistantReadTarget?,
+        viewedSession: AssistantReadTarget?
     ) async {
         let gateway = GatewayClient(configuration: configuration)
-        if let viewed = viewedAda, viewed.lastSeq > 0, let current = ada,
+        if let viewed = viewedAssistant, viewed.lastSeq > 0, let current = assistant,
            current.unreadCount > 0,
            current.conversationId == viewed.conversationID,
            current.transcriptId == viewed.transcriptID
@@ -103,7 +103,7 @@ extension ConversationUnreadState {
             let targetSeq = min(current.lastSeq, viewed.lastSeq)
             let previous = current
             if targetSeq >= current.lastSeq {
-                ada = ConversationUnreadItem(
+                assistant = ConversationUnreadItem(
                     conversationId: current.conversationId,
                     transcriptId: current.transcriptId,
                     lastSeq: current.lastSeq,
@@ -112,20 +112,20 @@ extension ConversationUnreadState {
                 )
             }
             do {
-                let confirmed = try await gateway.markPersonalRead(transcriptID: current.transcriptId, lastSeq: targetSeq)
+                let confirmed = try await gateway.markAssistantRead(transcriptID: current.transcriptId, lastSeq: targetSeq)
                 guard !Task.isCancelled, accountScope == scope else { return }
                 if let confirmed {
-                    ada = ConversationUnreadItem(
+                    assistant = ConversationUnreadItem(
                         conversationId: confirmed.conversationId,
                         transcriptId: confirmed.transcriptId,
                         lastSeq: confirmed.lastSeq,
                         unreadCount: confirmed.unreadCount,
-                        hasActiveRun: ada?.hasActiveRun ?? false
+                        hasActiveRun: assistant?.hasActiveRun ?? false
                     )
                 }
             } catch {
                 if accountScope == scope {
-                    ada = previous
+                    assistant = previous
                 }
             }
         }
@@ -224,16 +224,16 @@ extension ConversationUnreadState {
     func applyRealtimeEvent(
         _ event: RunStreamEvent,
         using configuration: GatewayConfiguration,
-        adaConversationID: String?
+        assistantConversationID: String?
     ) {
         reset(for: configuration)
         switch event.name {
         case "run.started", "run.completed":
-            applyRunState(event, adaConversationID: adaConversationID)
+            applyRunState(event, assistantConversationID: assistantConversationID)
         case "session.unread.updated":
             guard let payload = event.sessionUnread else { return }
             switch payload.domain {
-            case "ada": applyAdaUnread(payload)
+            case "assistant": applyAssistantUnread(payload)
             case "conversations": applyOrdinaryUnread(payload)
             default: break
             }
@@ -246,15 +246,15 @@ extension ConversationUnreadState {
         }
     }
 
-    private func applyRunState(_ event: RunStreamEvent, adaConversationID: String?) {
+    private func applyRunState(_ event: RunStreamEvent, assistantConversationID: String?) {
         guard let cid = event.conversationId, !cid.isEmpty else { return }
         let active = event.name == "run.started"
-        if cid == adaConversationID || cid == ada?.conversationId {
-            ada = ConversationUnreadItem(
+        if cid == assistantConversationID || cid == assistant?.conversationId {
+            assistant = ConversationUnreadItem(
                 conversationId: cid,
-                transcriptId: ada?.transcriptId ?? "",
-                lastSeq: ada?.lastSeq ?? 0,
-                unreadCount: ada?.unreadCount ?? 0,
+                transcriptId: assistant?.transcriptId ?? "",
+                lastSeq: assistant?.lastSeq ?? 0,
+                unreadCount: assistant?.unreadCount ?? 0,
                 hasActiveRun: active
             )
         } else {
@@ -271,9 +271,9 @@ extension ConversationUnreadState {
         }
     }
 
-    private func applyAdaUnread(_ payload: SessionUnreadEvent) {
-        let activeRun = ada?.hasActiveRun ?? false
-        ada = ConversationUnreadItem(
+    private func applyAssistantUnread(_ payload: SessionUnreadEvent) {
+        let activeRun = assistant?.hasActiveRun ?? false
+        assistant = ConversationUnreadItem(
             conversationId: payload.conversationId,
             transcriptId: payload.transcriptId,
             lastSeq: payload.lastSeq,
@@ -325,7 +325,7 @@ extension ConversationUnreadState {
     }
 
     private func applySummary(_ summary: ConversationUnreadSummary) {
-        ada = summary.ada
+        assistant = summary.assistant
         conversationsTotalUnread = summary.conversations.totalUnreadCount
         conversationsUnreadCount = summary.conversations.unreadConversationCount
         conversationsActiveRunCount = summary.conversations.activeRunCount

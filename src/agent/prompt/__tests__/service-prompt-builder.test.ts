@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { SystemPromptBuilder } from '../service-prompt-builder.js';
 import { createConversation } from '../../../storage/sqlite/conversation-repository.js';
 import { requireXopcDatabase } from '../../../storage/sqlite/connection.js';
-import { personalAgentId } from '../../../personal-agent/repository.js';
+import { assistantAgentId } from '../../../assistant/repository.js';
 import { PROMPT_CACHE_BOUNDARY } from '../cache-boundary.js';
 
 describe('SystemPromptBuilder project scope', () => {
@@ -50,20 +50,20 @@ describe('SystemPromptBuilder cache stability', () => {
 describe('SystemPromptBuilder runtime responsibility', () => {
   it('appends Personal Assistant guidance onto the unified agent prompt only for the actual personal conversation', () => {
     requireXopcDatabase();
-    const agentId = personalAgentId('local-owner');
-    const personal = createConversation({ agentId, customData: { personalAgent: true },
+    const agentId = assistantAgentId('local-owner');
+    const personal = createConversation({ agentId, customData: { assistant: true },
       routing: { agentId, source: 'webchat', accountId: 'default', peerKind: 'direct', peerId: 'owner' } }).key;
     const worker = createConversation({ agentId,
       routing: { agentId, source: 'subagent', accountId: 'default', peerKind: 'direct', peerId: 'worker' } }).key;
     const builder = new SystemPromptBuilder({ workspace: '/workspace', config: {} as never,
       skillManager: { getPromptForSkillAllowlist: () => '' } as never });
     const prompt = builder.build([], { conversationId: personal, customInstructions: 'USER_CUSTOM_RULE',
-      registeredToolNames: ['personal_task', 'read_file', 'personal_result'],
+      registeredToolNames: ['delegate_task', 'read_file', 'read_task_result'],
       agentProfile: { name: 'Ada' } });
     expect(prompt).toContain('## Personal Assistant');
     expect(prompt).toContain('USER_CUSTOM_RULE');
     expect(prompt).toContain('Handle requests directly by default using your full standard capabilities');
-    expect(prompt).toContain('personal_task(command="submit")');
+    expect(prompt).toContain('delegate_task(command="submit")');
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');
     expect(prompt).toContain('## Response Language');

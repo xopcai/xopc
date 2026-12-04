@@ -12,10 +12,10 @@ it('uses locale resources for built-in defaults and preserves user edits', () =>
     .toBe('Short stories in Cantonese');
 });
 
-it('preserves the Personal Agent name and translates only its standard description', () => {
-  const agent = { id: 'personal-012345abcdef', name: 'Ada' };
+it('preserves the Assistant name and translates only its standard description', () => {
+  const agent = { id: 'assistant-012345abcdef', name: 'Ada' };
   expect(agentDisplayName(agent)).toBe('Ada');
-  expect(agentDisplayDescription(agent)).toBe('app.string.agent_personal_description');
+  expect(agentDisplayDescription(agent)).toBe('app.string.agent_assistant_description');
   expect(agentDisplayDescription({ ...agent, description: 'My own description' })).toBe('My own description');
   expect(agentDisplayName({ id: 'custom-agent' })).toBe('custom-agent');
 });

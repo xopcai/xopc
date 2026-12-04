@@ -443,7 +443,7 @@ export class HomeObservationRepository {
 
   getProactivitySettingsPayload(ownerId: string): string | undefined {
     const row = this.db.prepare(
-      "SELECT payload FROM durable_state WHERE namespace = 'personal-proactivity' AND scope = ? AND key = 'settings'",
+      "SELECT payload FROM durable_state WHERE namespace = 'proactivity' AND scope = ? AND key = 'settings'",
     ).get(ownerId) as { payload: string } | undefined;
     return row?.payload;
   }

@@ -12,8 +12,8 @@ import { getAutomationEventForRun } from '../events/index.js';
 import { DurableState } from '../../storage/sqlite/durable-state.js';
 import { LocalAppAutomationSubmitSchema } from '../../local-apps/capabilities/projections.js';
 import { getSessionMetadata } from '../../storage/sqlite/session-repository.js';
-import { getPersonalAgentByConversation } from '../../personal-agent/repository.js';
-import { personalScheduleInput } from '../../personal-agent/schedules.js';
+import { getAssistantByConversation } from '../../assistant/repository.js';
+import { assistantScheduleInput } from '../../assistant/schedules.js';
 
 const triggerRequest = z.union([AutomationTriggerSchema, z.object({ kind: z.literal('schedule'),
   schedule: z.object({ kind: z.literal('once'), afterMs: z.number().int().min(1).max(366 * 86400000) }).strict() }).strict()]);
@@ -29,11 +29,11 @@ export function materializeAutomationTrigger(trigger: z.infer<typeof triggerRequ
 
 export const AutomationCreateCapabilityInputSchema = CreateAutomationSchema
   .omit({ state: true, management: true, trigger: true }).extend({ trigger: triggerRequest })
-  .refine(input => input.action.kind !== 'system' && input.action.kind !== 'personal_task', { message: 'This action requires its dedicated creation flow' });
+  .refine(input => input.action.kind !== 'system' && input.action.kind !== 'assistant_task', { message: 'This action requires its dedicated creation flow' });
 export const AutomationUpdatePatchSchema = z.object({ ...UpdateAutomationSchema.shape,
   trigger: triggerRequest.optional(), state: z.never().optional(), management: z.never().optional() })
   .strict().refine(data => Object.keys(data).length > 0, { message: 'At least one field must be provided' })
-  .refine(data => data.action?.kind !== 'personal_task', { message: 'This action requires its dedicated creation flow' });
+  .refine(data => data.action?.kind !== 'assistant_task', { message: 'This action requires its dedicated creation flow' });
 
 function assertManagedOperation(
   automation: NonNullable<ReturnType<typeof getAutomation>>,
@@ -214,14 +214,14 @@ export function registerAutomationWriteCapabilities(dispatcher: CapabilityDispat
         const personal = setup?.personal;
         let automation: Automation;
         if (personal) {
-          const profile = getPersonalAgentByConversation(personal.conversationId);
+          const profile = getAssistantByConversation(personal.conversationId);
           if (profile?.state !== 'ready') {
             throw new CapabilityError('NOT_FOUND', 'Personal Agent is unavailable');
           }
           if (projectId || trigger.kind !== 'schedule' || !trigger.schedule || input.action.kind !== 'agent' || input.action.mcpSourceId) {
             throw new CapabilityError('INVALID_INPUT', 'Personal schedules require a schedule and a Personal Agent task instruction');
           }
-          const request = personalScheduleInput(profile, {
+          const request = assistantScheduleInput(profile, {
             id: input.id, name: input.name, description: input.description, enabled: input.enabled,
             schedule: trigger.schedule, instruction: input.action.instruction, locale: personal.locale,
             notificationPolicy: input.delivery?.notificationPolicy,

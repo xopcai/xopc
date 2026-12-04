@@ -227,22 +227,12 @@ export function stripImageUnderstandingContext(text: string): string {
 }
 
 // Keep the history fallback in sync with gateway-contract/src/user-message-text.ts and task-display.ts.
-const PERSONAL_WORKER_RESULT_GUIDANCE = [
+const ASSISTANT_WORKER_RESULT_GUIDANCE = [
   '## Result for the originating conversation',
   'For ordinary Tasks when publish_task_result is available, use it before completion to review the actual result. Connected Requests use their own structured result tool instead. When files were published, finalArtifactIds selects the exact initial or revised set of final artifact IDs from publication receipts, including [] for a text-only result. For republication of already selected files, mode=amend and replacementArtifactIds retain the rest of the selection. Exclude intermediate, obsolete and failed files; publication history is not the final delivery manifest.',
-  'Provide a complete, evidence-grounded result for the originating conversation. The personal assistant may synthesize its final reply from your report. Match the user’s language and requested depth; preserve requested content, relevant sources, verified data cutoffs, uncertainty, and partial failures. Distinguish reported findings from verified facts. Do not invent a friendly opening or assume a new user request.',
+  'Provide a complete, evidence-grounded result for the originating conversation. The assistant may synthesize its final reply from your report. Match the user’s language and requested depth; preserve requested content, relevant sources, verified data cutoffs, uncertainty, and partial failures. Distinguish reported findings from verified facts. Do not invent a friendly opening or assume a new user request.',
   'Keep internal planning, Agent names, tool logs, and task progress links out of the result unless the user specifically requested them or they are necessary to explain a blocker. Never substitute a progress page, a plan, or a promise for the requested result. Publish required files through the available artifact tools; do not repeat the same attachments or send the user to a Task page to collect them.',
 ].join('\n');
-
-const LEGACY_PERSONAL_WORKER_RESULT_GUIDANCE = [
-  '## Result for the originating conversation',
-  'For ordinary Tasks when publish_task_result is available, use it before completion to review the actual result. Connected Requests use their own structured result tool instead. When files were published, finalArtifactIds must select the exact final artifact IDs from publication receipts, including [] for a text-only result. Exclude intermediate, obsolete and failed files; publication history is not the final delivery manifest.',
-  'Provide a complete, evidence-grounded result for the originating conversation. The personal assistant may synthesize its final reply from your report. Match the user’s language and requested depth; preserve requested content, relevant sources, verified data cutoffs, uncertainty, and partial failures. Distinguish reported findings from verified facts. Do not invent a friendly opening or assume a new user request.',
-  'Keep internal planning, Agent names, tool logs, and task progress links out of the result unless the user specifically requested them or they are necessary to explain a blocker. Never substitute a progress page, a plan, or a promise for the requested result. Publish required files through the available artifact tools; do not repeat the same attachments or send the user to a Task page to collect them.',
-].join('\n');
-
-const REQUEST_RESULT_GUIDANCE = 'Before finishing, call personal_request_result with the verified summary and, for mail, message items and coverage. The host composes the final explanation and preserves structured items in the main chat.';
-const REQUEST_RESULT_GUIDANCE_SHORT = 'Before finishing, call personal_request_result with the verified summary and, for mail, message items and coverage.';
 
 const TASK_FOLLOW_UP_PREFIX =
   'The user sent a follow-up instruction on this task. Continue directly from your existing context and confirmed results in this session without redoing completed work unnecessarily.';
@@ -299,17 +289,8 @@ function findClosingTagLine(lines: string[], startIndex: number, closingTag: str
 
 function stripHostTaskGuidance(text: string): string {
   let out = text;
-  if (out.includes(PERSONAL_WORKER_RESULT_GUIDANCE)) {
-    out = out.split(PERSONAL_WORKER_RESULT_GUIDANCE).join('');
-  }
-  if (out.includes(LEGACY_PERSONAL_WORKER_RESULT_GUIDANCE)) {
-    out = out.split(LEGACY_PERSONAL_WORKER_RESULT_GUIDANCE).join('');
-  }
-  if (out.includes(REQUEST_RESULT_GUIDANCE)) {
-    out = out.split(REQUEST_RESULT_GUIDANCE).join('');
-  }
-  if (out.includes(REQUEST_RESULT_GUIDANCE_SHORT)) {
-    out = out.split(REQUEST_RESULT_GUIDANCE_SHORT).join('');
+  if (out.includes(ASSISTANT_WORKER_RESULT_GUIDANCE)) {
+    out = out.split(ASSISTANT_WORKER_RESULT_GUIDANCE).join('');
   }
   if (out.includes(TASK_BRIEF_EXCERPT_NOTICE)) {
     out = out.split(TASK_BRIEF_EXCERPT_NOTICE).join('');
@@ -348,7 +329,6 @@ export function taskDescriptionForDisplay(text: string): string {
   const hasCandidate = text.includes('<task_brief>')
     || text.includes('<task_follow_up')
     || text.includes('## Result for the originating conversation')
-    || text.includes(REQUEST_RESULT_GUIDANCE_SHORT)
     || text.includes(TASK_BRIEF_EXCERPT_NOTICE)
     || text.includes('This is a retry of the original request made at ');
   if (!hasCandidate) return text;

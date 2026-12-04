@@ -86,14 +86,14 @@ import ai.xopc.mobile.gateway.NoteDraft
 import ai.xopc.mobile.gateway.NoteDraftStore
 import ai.xopc.mobile.gateway.ShareRepository
 import ai.xopc.mobile.gateway.ShareItem
-import ai.xopc.mobile.gateway.PersonalRepository
-import ai.xopc.mobile.gateway.PersonalAgentRepository
-import ai.xopc.mobile.gateway.PersonalAgentRecord
-import ai.xopc.mobile.gateway.PersonalVoiceChoices
-import ai.xopc.mobile.gateway.PersonalVoicePreference
-import ai.xopc.mobile.gateway.PersonalSummary
-import ai.xopc.mobile.gateway.PersonalAssertion
-import ai.xopc.mobile.gateway.PersonalProfile
+import ai.xopc.mobile.gateway.UserModelRepository
+import ai.xopc.mobile.gateway.AssistantRepository
+import ai.xopc.mobile.gateway.AssistantRecord
+import ai.xopc.mobile.gateway.AssistantVoiceChoices
+import ai.xopc.mobile.gateway.AssistantVoicePreference
+import ai.xopc.mobile.gateway.UserModelSummary
+import ai.xopc.mobile.gateway.UserAssertion
+import ai.xopc.mobile.gateway.UserProfile
 import ai.xopc.mobile.gateway.BackoffPolicy
 import ai.xopc.mobile.gateway.BlockedReason
 import ai.xopc.mobile.gateway.NetworkStatus
@@ -269,21 +269,21 @@ data class NotesUiState(
   val draftSyncedVersion: Long = 0,
   val createdNoteId: String? = null,
 )
-data class PersonalUiState(val gatewayId: String? = null, val summary: PersonalSummary? = null,
-  val agent: PersonalAgentRecord? = null, val agentLoading: Boolean = false,
+data class MeUiState(val gatewayId: String? = null, val summary: UserModelSummary? = null,
+  val agent: AssistantRecord? = null, val agentLoading: Boolean = false,
   val agentCreating: Boolean = false, val agentError: Boolean = false,
   val unreadCount: Int = 0,
   val agentProfileSaving: Boolean = false, val agentProfileError: Boolean = false,
-  val agentVoiceChoices: PersonalVoiceChoices? = null,
+  val agentVoiceChoices: AssistantVoiceChoices? = null,
   val agentAvatar: Bitmap? = null,
   val loading: Boolean = false, val error: Boolean = false, val savingGoal: Boolean = false,
   val goalError: Boolean = false, val savedGoalRevision: Int = 0,
   val savingProfile: Boolean = false, val profileError: Boolean = false,
   val savedProfileRevision: Int = 0,
-  val assertions: List<PersonalAssertion> = emptyList(), val assertionFilter: String = "all",
+  val assertions: List<UserAssertion> = emptyList(), val assertionFilter: String = "all",
   val assertionQuery: String = "", val assertionCursor: String? = null,
   val assertionsLoading: Boolean = false, val assertionsMoreLoading: Boolean = false,
-  val assertionsError: Boolean = false, val selectedAssertion: PersonalAssertion? = null,
+  val assertionsError: Boolean = false, val selectedAssertion: UserAssertion? = null,
   val selectedAssertionId: String? = null, val assertionDetailLoading: Boolean = false,
   val assertionDetailError: Boolean = false, val assertionSaving: Boolean = false,
   val assertionSaveError: Boolean = false, val assertionSavedRevision: Int = 0,
@@ -471,8 +471,8 @@ data class ConnectionUiState(
   val progress: ProgressUiState = ProgressUiState(),
   val notes: NotesUiState = NotesUiState(),
   val shares: ShareCenterUiState = ShareCenterUiState(),
-  val personal: PersonalUiState = PersonalUiState(),
-  val personalChatSnapshot: ChatSessionSnapshot? = null,
+  val me: MeUiState = MeUiState(),
+  val assistantChatSnapshot: ChatSessionSnapshot? = null,
   val unavailableConversationId: String? = null,
   val unavailableConversationRevision: Int = 0,
 ) {
@@ -526,16 +526,16 @@ data class ConnectionUiState(
   }
 
   /**
-   * Returns a view strictly bound to Ada's personal conversation so AdaRoot (L0)
+   * Returns a view strictly bound to Ada's assistant conversation so AdaRoot (L0)
    * never displays an ordinary chat's messages, draft, or active run while SessionChat (L1) is pushed.
    */
   internal fun forAdaRoot(): ConnectionUiState {
-    val personalId = personal.agent?.conversationId ?: return this
-    if (selectedConversationId == personalId) return this
-    val snap = personalChatSnapshot?.takeIf { it.conversationId == personalId }
+    val assistantId = me.agent?.conversationId ?: return this
+    if (selectedConversationId == assistantId) return this
+    val snap = assistantChatSnapshot?.takeIf { it.conversationId == assistantId }
     return if (snap != null) {
       copy(
-        selectedConversationId = personalId,
+        selectedConversationId = assistantId,
         taskConversationTaskId = null,
         automationConfigurationChat = false,
         projectChatOriginId = null,
@@ -581,7 +581,7 @@ data class ConnectionUiState(
       )
     } else {
       copy(
-        selectedConversationId = personalId,
+        selectedConversationId = assistantId,
         taskConversationTaskId = null,
         automationConfigurationChat = false,
         projectChatOriginId = null,
@@ -665,14 +665,14 @@ class GatewayViewModel internal constructor(application: Application, private va
   private val connectionWaitRepository = ConnectionWaitRepository(session)
   private val progressRepository = ProgressRepository(session)
   private val automationRepository = AutomationRepository(session)
-  val personalOverviewAccess = ai.xopc.mobile.gateway.PersonalOverviewAccess(session, automationRepository)
+  val assistantOverviewAccess = ai.xopc.mobile.gateway.AssistantOverviewAccess(session, automationRepository)
   private val noteRepository = NoteRepository(session)
   private var unfilteredNotes: NotesUiState? = null
   private val fileRepository = FileRepository(session)
   internal val voiceNotes = ai.xopc.mobile.gateway.VoiceNotesAccess(application, session)
   private val shareRepository = ShareRepository(session)
-  private val personalRepository = PersonalRepository(session)
-  private val personalAgentRepository = PersonalAgentRepository(session)
+  private val userModelRepository = UserModelRepository(session)
+  private val assistantRepository = AssistantRepository(session)
   private val noteDraftStore = NoteDraftStore(application)
   private val realtime = RealtimeClient(session, ai.xopc.mobile.gateway.DeviceTools(application, session))
   internal val browserPreview = ai.xopc.mobile.gateway.BrowserPreviewAccess(session, realtime)
@@ -718,17 +718,17 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var notesJob: Job? = null
   private var sharesJob: Job? = null
   private var sharesRevision = 0
-  private var personalJob: Job? = null
-  private var personalAgentJob: Job? = null
+  private var userModelJob: Job? = null
+  private var assistantJob: Job? = null
   @Volatile private var viewedAdaConversationId: String? = null
   @Volatile private var viewedAdaTranscriptId: String? = null
   @Volatile private var viewedSessionConversationId: String? = null
   @Volatile private var viewedSessionTranscriptId: String? = null
-  private var personalRevision = 0
-  private var personalListJob: Job? = null
-  private var personalListRevision = 0
-  private var personalDetailJob: Job? = null
-  private var personalDetailRevision = 0
+  private var userModelRevision = 0
+  private var userModelListJob: Job? = null
+  private var userModelListRevision = 0
+  private var userModelDetailJob: Job? = null
+  private var userModelDetailRevision = 0
   private var noteDetailJob: Job? = null
   private var noteHistoryJob: Job? = null
   private var noteSnapshotJob: Job? = null
@@ -811,61 +811,61 @@ class GatewayViewModel internal constructor(application: Application, private va
   private var deleteJob: Job? = null
   private val draftWriteLock = Mutex()
 
-  fun loadPersonal() {
+  fun loadUserModel() {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    personalJob?.cancel()
-    val revision = ++personalRevision
+    userModelJob?.cancel()
+    val revision = ++userModelRevision
     mutableState.update { state ->
-      val previous = state.personal.takeIf { it.gatewayId == gatewayId } ?: PersonalUiState(gatewayId)
-      state.copy(personal = previous.copy(loading = true, error = false))
+      val previous = state.me.takeIf { it.gatewayId == gatewayId } ?: MeUiState(gatewayId)
+      state.copy(me = previous.copy(loading = true, error = false))
     }
-    personalJob = viewModelScope.launch {
+    userModelJob = viewModelScope.launch {
       try {
-        val summary = runInterruptible(Dispatchers.IO) { personalRepository.summary() }
-        if (revision == personalRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(summary = summary, loading = false))
+        val summary = runInterruptible(Dispatchers.IO) { userModelRepository.summary() }
+        if (revision == userModelRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+          it.copy(me = it.me.copy(summary = summary, loading = false))
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
-        if (revision == personalRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(loading = false, error = true))
+        if (revision == userModelRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+          it.copy(me = it.me.copy(loading = false, error = true))
         }
       }
     }
   }
 
-  fun loadPersonalAgent() {
+  fun loadAssistant() {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.personal.agentCreating) return
-    personalAgentJob?.cancel()
+    if (mutableState.value.me.agentCreating) return
+    assistantJob?.cancel()
     mutableState.update { state ->
-      val previous = state.personal.takeIf { it.gatewayId == gatewayId } ?: PersonalUiState(gatewayId)
-      state.copy(personal = previous.copy(agentLoading = true, agentError = false))
+      val previous = state.me.takeIf { it.gatewayId == gatewayId } ?: MeUiState(gatewayId)
+      state.copy(me = previous.copy(agentLoading = true, agentError = false))
     }
-    personalAgentJob = viewModelScope.launch {
+    assistantJob = viewModelScope.launch {
       try {
-        val agent = runInterruptible(Dispatchers.IO) { personalAgentRepository.get() }
+        val agent = runInterruptible(Dispatchers.IO) { assistantRepository.get() }
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(agent = agent, agentAvatar = null,
+          it.copy(me = it.me.copy(agent = agent, agentAvatar = null,
             agentLoading = false))
         }
         if (agent?.appearance == "custom") {
-          val avatar = runInterruptible(Dispatchers.IO) { loadPersonalAvatar(agent) }
+          val avatar = runInterruptible(Dispatchers.IO) { loadAssistantAvatar(agent) }
           if (mutableState.value.profile?.gatewayId == gatewayId &&
-            mutableState.value.personal.agent?.agentId == agent.agentId) mutableState.update {
-            it.copy(personal = it.personal.copy(agentAvatar = avatar))
+            mutableState.value.me.agent?.agentId == agent.agentId) mutableState.update {
+            it.copy(me = it.me.copy(agentAvatar = avatar))
           }
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(agentLoading = false, agentError = true))
+          it.copy(me = it.me.copy(agentLoading = false, agentError = true))
         }
       }
     }
   }
 
-  fun openPersonalAgent() = openPersonalAgent(remember = true)
+  fun openAssistant() = openAssistant(remember = true)
 
   fun updateUnreadViewingContext(
     adaConversationId: String?,
@@ -903,7 +903,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     viewModelScope.launch {
       try {
         val result = runInterruptible(Dispatchers.IO) {
-          personalAgentRepository.markConversationRead(gatewayId, conversationId, resolvedTranscript, resolvedSeq)
+          assistantRepository.markConversationRead(gatewayId, conversationId, resolvedTranscript, resolvedSeq)
         }
         if (mutableState.value.profile != profile) return@launch
         if (result != null) {
@@ -955,7 +955,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     viewModelScope.launch {
       try {
         val summary = runInterruptible(Dispatchers.IO) {
-          personalAgentRepository.markAllOrdinaryConversationsRead(gatewayId)
+          assistantRepository.markAllOrdinaryConversationsRead(gatewayId)
         }
         if (mutableState.value.profile == profile) applyUnreadSummary(summary)
       } catch (error: CancellationException) { throw error }
@@ -976,8 +976,8 @@ class GatewayViewModel internal constructor(application: Application, private va
   private fun applyUnreadSummary(summary: ConversationUnreadSummary) {
     mutableState.update { state ->
       state.copy(
-        personal = state.personal.copy(unreadCount = summary.ada?.unreadCount ?: 0),
-        adaActiveRun = summary.ada?.hasActiveRun ?: false,
+        me = state.me.copy(unreadCount = summary.assistant?.unreadCount ?: 0),
+        adaActiveRun = summary.assistant?.hasActiveRun ?: false,
         conversationUnreadTotal = summary.totalUnreadCount,
         conversationUnreadById = summary.byConversation,
         conversationUnreadSummaryLoaded = true,
@@ -1019,7 +1019,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       val cid = data.optString("conversationId")
       if (cid.isBlank()) return
       val active = eventName == "run.started"
-      val adaCid = mutableState.value.personal.agent?.conversationId
+      val adaCid = mutableState.value.me.agent?.conversationId
       if (cid == adaCid) {
         mutableState.update { it.copy(adaActiveRun = active) }
       } else {
@@ -1046,12 +1046,12 @@ class GatewayViewModel internal constructor(application: Application, private va
     val reason = data.optString("reason")
     val isIncoming = reason in setOf("assistant_reply", "proactive", "task_result") && unreadCount > 0
 
-    if (domain == "ada") {
-      mutableState.update { it.copy(personal = it.personal.copy(unreadCount = unreadCount)) }
+    if (domain == "assistant") {
+      mutableState.update { it.copy(me = it.me.copy(unreadCount = unreadCount)) }
       val viewingAda = cid.isNotBlank() && cid == viewedAdaConversationId
       if (viewingAda && unreadCount > 0) {
         viewModelScope.launch {
-          refreshPersonalUnread(gatewayId, viewedAdaConversationId, viewedAdaTranscriptId)
+          refreshAssistantUnread(gatewayId, viewedAdaConversationId, viewedAdaTranscriptId)
         }
       }
     } else if (domain == "conversations") {
@@ -1100,27 +1100,27 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  suspend fun refreshPersonalUnread(gatewayId: String, viewedConversationId: String?, viewedTranscriptId: String?) {
+  suspend fun refreshAssistantUnread(gatewayId: String, viewedConversationId: String?, viewedTranscriptId: String?) {
     val profile = mutableState.value.profile ?: return
     if (profile.gatewayId != gatewayId) return
     try {
-      val summary = runInterruptible(Dispatchers.IO) { personalAgentRepository.unreadSummary(gatewayId) }
+      val summary = runInterruptible(Dispatchers.IO) { assistantRepository.unreadSummary(gatewayId) }
       if (mutableState.value.profile != profile) return
       applyUnreadSummary(summary)
-      val adaSnap = summary.ada
+      val assistantSnap = summary.assistant
       val current = mutableState.value
-      if (adaSnap != null && adaSnap.unreadCount > 0 && adaSnap.conversationId == viewedConversationId &&
-        adaSnap.conversationId == current.selectedConversationId && !current.historyLoading && !current.chatError) {
-        if (adaSnap.transcriptId != current.historyTranscriptId || adaSnap.lastSeq > (current.historyLastSeq ?: 0)) {
-          if (historyJob?.isActive != true) refreshSelectedHistory(adaSnap.conversationId)
-        } else if (adaSnap.transcriptId == viewedTranscriptId && adaSnap.transcriptId == current.historyTranscriptId) {
-          val lastSeq = minOf(adaSnap.lastSeq, current.historyLastSeq ?: 0L)
+      if (assistantSnap != null && assistantSnap.unreadCount > 0 && assistantSnap.conversationId == viewedConversationId &&
+        assistantSnap.conversationId == current.selectedConversationId && !current.historyLoading && !current.chatError) {
+        if (assistantSnap.transcriptId != current.historyTranscriptId || assistantSnap.lastSeq > (current.historyLastSeq ?: 0)) {
+          if (historyJob?.isActive != true) refreshSelectedHistory(assistantSnap.conversationId)
+        } else if (assistantSnap.transcriptId == viewedTranscriptId && assistantSnap.transcriptId == current.historyTranscriptId) {
+          val lastSeq = minOf(assistantSnap.lastSeq, current.historyLastSeq ?: 0L)
           if (lastSeq > 0) {
             val result = runInterruptible(Dispatchers.IO) {
-              personalAgentRepository.markRead(gatewayId, adaSnap.transcriptId, lastSeq)
+              assistantRepository.markRead(gatewayId, assistantSnap.transcriptId, lastSeq)
             }
             if (mutableState.value.profile == profile) mutableState.update {
-              it.copy(personal = it.personal.copy(unreadCount = result?.unreadCount ?: 0))
+              it.copy(me = it.me.copy(unreadCount = result?.unreadCount ?: 0))
             }
           }
         }
@@ -1142,50 +1142,50 @@ class GatewayViewModel internal constructor(application: Application, private va
     catch (_: Exception) { /* Keep the last server-confirmed count until the next refresh. */ }
   }
 
-  private fun openPersonalAgent(remember: Boolean) {
+  private fun openAssistant(remember: Boolean) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.personal.agentCreating) return
-    personalAgentJob?.cancel()
+    if (mutableState.value.me.agentCreating) return
+    assistantJob?.cancel()
     val revision = historyRevision
-    mutableState.update { it.copy(restoringHomeChat = !remember, personal = it.personal.copy(agentCreating = true,
+    mutableState.update { it.copy(restoringHomeChat = !remember, me = it.me.copy(agentCreating = true,
       agentLoading = false, agentError = false)) }
-    personalAgentJob = viewModelScope.launch {
+    assistantJob = viewModelScope.launch {
       try {
-        val agent = runInterruptible(Dispatchers.IO) { personalAgentRepository.openOrCreate() }
+        val agent = runInterruptible(Dispatchers.IO) { assistantRepository.openOrCreate() }
         if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
-        mutableState.update { it.copy(restoringHomeChat = false, personal = it.personal.copy(agent = agent, agentAvatar = null,
+        mutableState.update { it.copy(restoringHomeChat = false, me = it.me.copy(agent = agent, agentAvatar = null,
           agentCreating = false, agentError = false)) }
         if (revision == historyRevision) {
-          selectConversationScoped(agent.conversationId, null, remember = remember, fallbackToPersonal = false)
+          selectConversationScoped(agent.conversationId, null, remember = remember, fallbackToAssistant = false)
           if (remember) mutableState.update { it.copy(chatNavigationId = agent.conversationId) }
         }
         loadConversations()
         if (agent.appearance == "custom") {
-          val avatar = runInterruptible(Dispatchers.IO) { loadPersonalAvatar(agent) }
+          val avatar = runInterruptible(Dispatchers.IO) { loadAssistantAvatar(agent) }
           if (mutableState.value.profile?.gatewayId == gatewayId &&
-            mutableState.value.personal.agent?.agentId == agent.agentId) mutableState.update {
-            it.copy(personal = it.personal.copy(agentAvatar = avatar))
+            mutableState.value.me.agent?.agentId == agent.agentId) mutableState.update {
+            it.copy(me = it.me.copy(agentAvatar = avatar))
           }
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(restoringHomeChat = false, personal = it.personal.copy(agentCreating = false, agentError = true))
+          it.copy(restoringHomeChat = false, me = it.me.copy(agentCreating = false, agentError = true))
         }
       }
     }
   }
 
-  suspend fun loadPersonalModel(gatewayId: String, conversationId: String): ModelSelection =
+  suspend fun loadAssistantModel(gatewayId: String, conversationId: String): ModelSelection =
     runInterruptible(Dispatchers.IO) {
-      val agent = personalModelTarget(gatewayId, conversationId)
+      val agent = assistantModelTarget(gatewayId, conversationId)
       conversations.modelSelection(conversationId, agent.agentId)
     }
 
-  suspend fun savePersonalModel(gatewayId: String, conversationId: String, model: ConversationModel,
+  suspend fun saveAssistantModel(gatewayId: String, conversationId: String, model: ConversationModel,
     configVersion: Long?): ModelSelection {
     val selection = runInterruptible(Dispatchers.IO) {
-      personalModelTarget(gatewayId, conversationId)
+      assistantModelTarget(gatewayId, conversationId)
       val state = mutableState.value
       check(state.selectedConversationId != conversationId ||
         (!state.modelSaving && !state.sending && state.activeRunId == null && state.pendingInput == null))
@@ -1196,260 +1196,260 @@ class GatewayViewModel internal constructor(application: Application, private va
     return selection
   }
 
-  private fun personalModelTarget(gatewayId: String, conversationId: String): PersonalAgentRecord {
+  private fun assistantModelTarget(gatewayId: String, conversationId: String): AssistantRecord {
     val state = mutableState.value
     check(state.profile?.gatewayId == gatewayId && session.currentProfile()?.gatewayId == gatewayId)
-    return requireNotNull(state.personal.agent?.takeIf {
+    return requireNotNull(state.me.agent?.takeIf {
       it.state == "ready" && it.conversationId == conversationId
     })
   }
 
-  suspend fun loadPersonalProactivity(): ai.xopc.mobile.gateway.PersonalProactivitySettings {
+  suspend fun loadProactivity(): ai.xopc.mobile.gateway.ProactivitySettings {
     val gatewayId = mutableState.value.profile?.gatewayId
-    val result = runInterruptible(Dispatchers.IO) { personalAgentRepository.proactivity() }
+    val result = runInterruptible(Dispatchers.IO) { assistantRepository.proactivity() }
     check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
     return result
   }
 
-  suspend fun savePersonalProactivity(settings: ai.xopc.mobile.gateway.PersonalProactivitySettings): ai.xopc.mobile.gateway.PersonalProactivitySettings {
+  suspend fun saveProactivity(settings: ai.xopc.mobile.gateway.ProactivitySettings): ai.xopc.mobile.gateway.ProactivitySettings {
     val gatewayId = mutableState.value.profile?.gatewayId
-    val result = runInterruptible(Dispatchers.IO) { personalAgentRepository.updateProactivity(settings) }
+    val result = runInterruptible(Dispatchers.IO) { assistantRepository.updateProactivity(settings) }
     check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
     return result
   }
 
-  suspend fun uploadPersonalAvatar(bytes: ByteArray) {
+  suspend fun uploadAssistantAvatar(bytes: ByteArray) {
     val gatewayId = mutableState.value.profile?.gatewayId
-    requireNotNull(mutableState.value.personal.agent)
-    runInterruptible(Dispatchers.IO) { personalAgentRepository.uploadAvatar(bytes) }
+    requireNotNull(mutableState.value.me.agent)
+    runInterruptible(Dispatchers.IO) { assistantRepository.uploadAvatar(bytes) }
     check(mutableState.value.profile?.gatewayId == gatewayId) { "GATEWAY_CHANGED" }
   }
 
-  fun loadPersonalVoiceChoices() {
-    loadPersonalAgent()
+  fun loadAssistantVoiceChoices() {
+    loadAssistant()
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
     viewModelScope.launch {
       val choices = runCatching { runInterruptible(Dispatchers.IO) {
-        personalAgentRepository.voiceChoices()
+        assistantRepository.voiceChoices()
       } }.getOrNull()
       if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-        it.copy(personal = it.personal.copy(agentVoiceChoices = choices))
+        it.copy(me = it.me.copy(agentVoiceChoices = choices))
       }
     }
   }
 
-  fun updatePersonalAgentProfile(name: String, appearance: String,
+  fun updateAssistantProfile(name: String, appearance: String,
     voiceId: String?, openingGreetingEnabled: Boolean, callEngine: String) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val agent = mutableState.value.personal.agent?.takeIf { it.state == "ready" } ?: return
-    if (mutableState.value.personal.agentProfileSaving) return
-    mutableState.update { it.copy(personal = it.personal.copy(agentProfileSaving = true,
+    val agent = mutableState.value.me.agent?.takeIf { it.state == "ready" } ?: return
+    if (mutableState.value.me.agentProfileSaving) return
+    mutableState.update { it.copy(me = it.me.copy(agentProfileSaving = true,
       agentProfileError = false)) }
     viewModelScope.launch {
       try {
-        val route = mutableState.value.personal.agentVoiceChoices
+        val route = mutableState.value.me.agentVoiceChoices
         val voice = if (route == null || voiceId == null || voiceId == agent.voicePreference?.voice ||
             (voiceId.isEmpty() && agent.voicePreference?.voice == "default")) agent.voicePreference
           else if (voiceId.isEmpty()) null
-          else PersonalVoicePreference(route.provider, route.model, voiceId)
+          else AssistantVoicePreference(route.provider, route.model, voiceId)
         val updated = runInterruptible(Dispatchers.IO) {
-          personalAgentRepository.updateProfile(agent, name, appearance, voice, openingGreetingEnabled, callEngine)
+          assistantRepository.updateProfile(agent, name, appearance, voice, openingGreetingEnabled, callEngine)
         }
         if (mutableState.value.profile?.gatewayId != gatewayId) return@launch
-        mutableState.update { it.copy(personal = it.personal.copy(agent = updated,
+        mutableState.update { it.copy(me = it.me.copy(agent = updated,
           agentProfileSaving = false, agentProfileError = false)) }
         if (updated.appearance == "custom") {
-          val avatar = runInterruptible(Dispatchers.IO) { loadPersonalAvatar(updated) }
+          val avatar = runInterruptible(Dispatchers.IO) { loadAssistantAvatar(updated) }
           if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-            it.copy(personal = it.personal.copy(agentAvatar = avatar))
+            it.copy(me = it.me.copy(agentAvatar = avatar))
           }
-        } else mutableState.update { it.copy(personal = it.personal.copy(agentAvatar = null)) }
+        } else mutableState.update { it.copy(me = it.me.copy(agentAvatar = null)) }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(agentProfileSaving = false, agentProfileError = true))
+          it.copy(me = it.me.copy(agentProfileSaving = false, agentProfileError = true))
         }
       }
     }
   }
 
-  private fun loadPersonalAvatar(agent: PersonalAgentRecord): Bitmap? = runCatching {
-    val bytes = personalAgentRepository.avatar(agent) ?: return null
+  private fun loadAssistantAvatar(agent: AssistantRecord): Bitmap? = runCatching {
+    val bytes = assistantRepository.avatar(agent) ?: return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    require(bounds.outWidth in 1..1024 && bounds.outHeight in 1..1024) { "INVALID_PERSONAL_AVATAR" }
+    require(bounds.outWidth in 1..1024 && bounds.outHeight in 1..1024) { "INVALID_ASSISTANT_AVATAR" }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
   }.getOrNull()
 
   suspend fun loadWorkMemory(gatewayId: String, cursor: String?): ai.xopc.mobile.gateway.WorkMemoryPage {
     check(mutableState.value.profile?.gatewayId == gatewayId)
-    val page = runInterruptible(Dispatchers.IO) { personalRepository.workMemory(gatewayId, cursor) }
+    val page = runInterruptible(Dispatchers.IO) { userModelRepository.workMemory(gatewayId, cursor) }
     check(mutableState.value.profile?.gatewayId == gatewayId)
     return page
   }
 
-  fun loadPersonalAssertions(filter: String, query: String, append: Boolean = false) {
+  fun loadUserAssertions(filter: String, query: String, append: Boolean = false) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val current = mutableState.value.personal
+    val current = mutableState.value.me
     if (append && (current.assertionCursor == null || current.assertionsMoreLoading ||
         current.assertionFilter != filter || current.assertionQuery != query)) return
-    personalListJob?.cancel()
-    val revision = ++personalListRevision
+    userModelListJob?.cancel()
+    val revision = ++userModelListRevision
     val cursor = if (append) current.assertionCursor else null
-    mutableState.update { state -> state.copy(personal = state.personal.copy(
+    mutableState.update { state -> state.copy(me = state.me.copy(
       assertionFilter = filter, assertionQuery = query,
-      assertions = if (append) state.personal.assertions else emptyList(),
-      assertionCursor = if (append) state.personal.assertionCursor else null,
+      assertions = if (append) state.me.assertions else emptyList(),
+      assertionCursor = if (append) state.me.assertionCursor else null,
       assertionsLoading = !append, assertionsMoreLoading = append, assertionsError = false)) }
-    personalListJob = viewModelScope.launch {
+    userModelListJob = viewModelScope.launch {
       try {
-        val page = runInterruptible(Dispatchers.IO) { personalRepository.assertions(filter, query, cursor) }
-        if (revision == personalListRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(
-            assertions = if (append) it.personal.assertions + page.items else page.items,
+        val page = runInterruptible(Dispatchers.IO) { userModelRepository.assertions(filter, query, cursor) }
+        if (revision == userModelListRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+          it.copy(me = it.me.copy(
+            assertions = if (append) it.me.assertions + page.items else page.items,
             assertionCursor = page.nextCursor, assertionsLoading = false,
             assertionsMoreLoading = false))
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
-        if (revision == personalListRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(assertionsLoading = false,
+        if (revision == userModelListRevision && mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
+          it.copy(me = it.me.copy(assertionsLoading = false,
             assertionsMoreLoading = false, assertionsError = true))
         }
       }
     }
   }
 
-  fun openPersonalAssertion(id: String) {
+  fun openUserAssertion(id: String) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    personalDetailJob?.cancel()
-    val revision = ++personalDetailRevision
-    mutableState.update { it.copy(personal = it.personal.copy(selectedAssertionId = id,
+    userModelDetailJob?.cancel()
+    val revision = ++userModelDetailRevision
+    mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = id,
       selectedAssertion = null, assertionDetailLoading = true, assertionDetailError = false)) }
-    personalDetailJob = viewModelScope.launch {
+    userModelDetailJob = viewModelScope.launch {
       try {
-        val assertion = runInterruptible(Dispatchers.IO) { personalRepository.assertion(id) }
-        if (revision == personalDetailRevision && mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.personal.selectedAssertionId == id) mutableState.update {
-          it.copy(personal = it.personal.copy(selectedAssertion = assertion, assertionDetailLoading = false))
+        val assertion = runInterruptible(Dispatchers.IO) { userModelRepository.assertion(id) }
+        if (revision == userModelDetailRevision && mutableState.value.profile?.gatewayId == gatewayId &&
+          mutableState.value.me.selectedAssertionId == id) mutableState.update {
+          it.copy(me = it.me.copy(selectedAssertion = assertion, assertionDetailLoading = false))
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
-        if (revision == personalDetailRevision && mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.personal.selectedAssertionId == id) mutableState.update {
-          it.copy(personal = it.personal.copy(assertionDetailLoading = false, assertionDetailError = true))
+        if (revision == userModelDetailRevision && mutableState.value.profile?.gatewayId == gatewayId &&
+          mutableState.value.me.selectedAssertionId == id) mutableState.update {
+          it.copy(me = it.me.copy(assertionDetailLoading = false, assertionDetailError = true))
         }
       }
     }
   }
 
-  fun closePersonalAssertion() {
-    personalDetailJob?.cancel()
-    personalDetailRevision++
-    mutableState.update { it.copy(personal = it.personal.copy(selectedAssertionId = null,
+  fun closeUserAssertion() {
+    userModelDetailJob?.cancel()
+    userModelDetailRevision++
+    mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = null,
       selectedAssertion = null, assertionDetailLoading = false, assertionDetailError = false)) }
   }
 
-  fun savePersonalProfile(profile: PersonalProfile) {
+  fun saveUserProfile(profile: UserProfile) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.personal.savingProfile) return
-    mutableState.update { it.copy(personal = it.personal.copy(savingProfile = true,
+    if (mutableState.value.me.savingProfile) return
+    mutableState.update { it.copy(me = it.me.copy(savingProfile = true,
       profileError = false)) }
     viewModelScope.launch {
       try {
-        runInterruptible(Dispatchers.IO) { personalRepository.updateProfile(profile) }
+        runInterruptible(Dispatchers.IO) { userModelRepository.updateProfile(profile) }
         val refreshed = try {
-          runInterruptible(Dispatchers.IO) { personalRepository.summary() }
+          runInterruptible(Dispatchers.IO) { userModelRepository.summary() }
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { null }
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(savingProfile = false,
-            summary = refreshed ?: it.personal.summary, error = refreshed == null,
-            savedProfileRevision = it.personal.savedProfileRevision + 1))
+          it.copy(me = it.me.copy(savingProfile = false,
+            summary = refreshed ?: it.me.summary, error = refreshed == null,
+            savedProfileRevision = it.me.savedProfileRevision + 1))
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(savingProfile = false, profileError = true))
+          it.copy(me = it.me.copy(savingProfile = false, profileError = true))
         }
       }
     }
   }
 
-  fun savePersonalStatement(statement: String) {
+  fun saveUserStatement(statement: String) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val id = mutableState.value.personal.selectedAssertionId ?: return
-    if (mutableState.value.personal.assertionSaving) return
-    mutableState.update { it.copy(personal = it.personal.copy(assertionSaving = true,
+    val id = mutableState.value.me.selectedAssertionId ?: return
+    if (mutableState.value.me.assertionSaving) return
+    mutableState.update { it.copy(me = it.me.copy(assertionSaving = true,
       assertionSaveError = false)) }
     viewModelScope.launch {
       try {
-        val updated = runInterruptible(Dispatchers.IO) { personalRepository.updateStatement(id, statement) }
+        val updated = runInterruptible(Dispatchers.IO) { userModelRepository.updateStatement(id, statement) }
         if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.personal.selectedAssertionId == id) {
-          mutableState.update { it.copy(personal = it.personal.copy(selectedAssertionId = updated.id,
+          mutableState.value.me.selectedAssertionId == id) {
+          mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = updated.id,
             selectedAssertion = updated, assertionSaving = false,
-            assertionSavedRevision = it.personal.assertionSavedRevision + 1)) }
-          loadPersonal()
-          val current = mutableState.value.personal
-          loadPersonalAssertions(current.assertionFilter, current.assertionQuery)
+            assertionSavedRevision = it.me.assertionSavedRevision + 1)) }
+          loadUserModel()
+          val current = mutableState.value.me
+          loadUserAssertions(current.assertionFilter, current.assertionQuery)
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(assertionSaving = false, assertionSaveError = true))
+          it.copy(me = it.me.copy(assertionSaving = false, assertionSaveError = true))
         }
       }
     }
   }
 
-  fun deletePersonalAssertion() {
+  fun deleteUserAssertion() {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    val id = mutableState.value.personal.selectedAssertionId ?: return
-    if (mutableState.value.personal.assertionSaving) return
-    mutableState.update { it.copy(personal = it.personal.copy(assertionSaving = true,
+    val id = mutableState.value.me.selectedAssertionId ?: return
+    if (mutableState.value.me.assertionSaving) return
+    mutableState.update { it.copy(me = it.me.copy(assertionSaving = true,
       assertionSaveError = false)) }
     viewModelScope.launch {
       try {
-        runInterruptible(Dispatchers.IO) { personalRepository.deleteAssertion(id) }
+        runInterruptible(Dispatchers.IO) { userModelRepository.deleteAssertion(id) }
         if (mutableState.value.profile?.gatewayId == gatewayId &&
-          mutableState.value.personal.selectedAssertionId == id) {
-          mutableState.update { it.copy(personal = it.personal.copy(selectedAssertionId = null,
+          mutableState.value.me.selectedAssertionId == id) {
+          mutableState.update { it.copy(me = it.me.copy(selectedAssertionId = null,
             selectedAssertion = null, assertionSaving = false,
-            assertionDeletedRevision = it.personal.assertionDeletedRevision + 1)) }
-          loadPersonal()
-          val current = mutableState.value.personal
-          loadPersonalAssertions(current.assertionFilter, current.assertionQuery)
+            assertionDeletedRevision = it.me.assertionDeletedRevision + 1)) }
+          loadUserModel()
+          val current = mutableState.value.me
+          loadUserAssertions(current.assertionFilter, current.assertionQuery)
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(assertionSaving = false, assertionSaveError = true))
+          it.copy(me = it.me.copy(assertionSaving = false, assertionSaveError = true))
         }
       }
     }
   }
 
-  fun savePersonalGoal(id: String?, title: String, outcome: String, status: String, targetAt: Long?) {
+  fun saveUserGoal(id: String?, title: String, outcome: String, status: String, targetAt: Long?) {
     val gatewayId = mutableState.value.profile?.gatewayId ?: return
-    if (mutableState.value.personal.savingGoal) return
-    mutableState.update { it.copy(personal = it.personal.copy(savingGoal = true, goalError = false)) }
+    if (mutableState.value.me.savingGoal) return
+    mutableState.update { it.copy(me = it.me.copy(savingGoal = true, goalError = false)) }
     viewModelScope.launch {
       try {
-        runInterruptible(Dispatchers.IO) { personalRepository.saveGoal(id, title, outcome, status, targetAt) }
+        runInterruptible(Dispatchers.IO) { userModelRepository.saveGoal(id, title, outcome, status, targetAt) }
         val refreshed = try {
-          runInterruptible(Dispatchers.IO) { personalRepository.summary() }
+          runInterruptible(Dispatchers.IO) { userModelRepository.summary() }
         } catch (error: CancellationException) { throw error }
         catch (_: Exception) { null }
         if (mutableState.value.profile?.gatewayId == gatewayId) {
-          mutableState.update { it.copy(personal = it.personal.copy(savingGoal = false,
-            summary = refreshed ?: it.personal.summary, error = refreshed == null,
-            savedGoalRevision = it.personal.savedGoalRevision + 1)) }
+          mutableState.update { it.copy(me = it.me.copy(savingGoal = false,
+            summary = refreshed ?: it.me.summary, error = refreshed == null,
+            savedGoalRevision = it.me.savedGoalRevision + 1)) }
         }
       } catch (error: CancellationException) { throw error }
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
-          it.copy(personal = it.personal.copy(savingGoal = false, goalError = true))
+          it.copy(me = it.me.copy(savingGoal = false, goalError = true))
         }
       }
     }
@@ -2704,15 +2704,15 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  suspend fun requestAutomationConfiguration(projectId: String?, personalLocale: String?): String {
+  suspend fun requestAutomationConfiguration(projectId: String?, assistantLocale: String?): String {
     val gatewayId = mutableState.value.profile?.gatewayId ?: error("NO_GATEWAY")
     return runInterruptible(Dispatchers.IO) {
-      session.withActiveGateway(gatewayId) { automationRepository.openConfiguration(projectId, personalLocale) }
+      session.withActiveGateway(gatewayId) { automationRepository.openConfiguration(projectId, assistantLocale) }
     }
   }
 
   fun showAutomationConfiguration(id: String, prompt: String) =
-    selectConversationScoped(id, null, remember = false, fallbackToPersonal = false,
+    selectConversationScoped(id, null, remember = false, fallbackToAssistant = false,
       automationConfiguration = true, initialDraft = prompt)
 
   fun updateAutomation(id: String, name: String, instruction: String, cron: String, key: String) {
@@ -3320,7 +3320,7 @@ class GatewayViewModel internal constructor(application: Application, private va
         onConnectionVerified = {
           mutableState.value.selectedConversationId?.let(::refreshChatAfterConnection)
           mutableState.value.profile?.gatewayId?.let { gid ->
-            viewModelScope.launch { refreshPersonalUnread(gid, viewedAdaConversationId, viewedAdaTranscriptId) }
+            viewModelScope.launch { refreshAssistantUnread(gid, viewedAdaConversationId, viewedAdaTranscriptId) }
           }
         },
         onTopicEventApplied = { topic, eventName, data ->
@@ -3492,8 +3492,8 @@ class GatewayViewModel internal constructor(application: Application, private va
     return current.gatewayBusy || current.pairing || current.sending || current.attachmentLoading ||
       current.creatingConversation || current.modelSaving || current.deleteCommitting ||
       current.batchConversationBusy ||
-      current.personal.savingGoal || current.personal.savingProfile ||
-      current.personal.assertionSaving || current.notes.draftSaving ||
+      current.me.savingGoal || current.me.savingProfile ||
+      current.me.assertionSaving || current.notes.draftSaving ||
       current.shares.busyId != null ||
       current.progress.commandBusy || current.progress.editBusy || current.progress.createBusy ||
       current.progress.automations.actionBusy ||
@@ -3523,7 +3523,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       contextJob, contextPanelJob, connectionWaitJob, clarificationJob, secretRequestJob, secretRequestPollJob, referenceJob, suggestionJob,
       progressJob, progressHomeJob, progressMetricsJob, progressMoreJob, progressDetailJob, progressCommandJob, progressEditJob,
       projectsJob, projectDetailJob, automationJob, notesJob, sharesJob, noteDetailJob, noteHistoryJob,
-      noteSnapshotJob, noteRestoreJob, personalJob, personalAgentJob, personalListJob, personalDetailJob, deleteJob)
+      noteSnapshotJob, noteRestoreJob, userModelJob, assistantJob, userModelListJob, userModelDetailJob, deleteJob)
     clarificationAttempt = null
     secretRequestRevision++
     readers.forEach { it?.cancel() }
@@ -3537,7 +3537,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     connectionWaitRevision++; referenceRevision++
     progressRevision++; progressHomeRevision++; progressDetailRevision++
     projectsRevision++; projectDetailRevision++; automationRevision++
-    notesRevision++; noteDetailRevision++; personalRevision++; personalListRevision++; personalDetailRevision++
+    notesRevision++; noteDetailRevision++; userModelRevision++; userModelListRevision++; userModelDetailRevision++
     sharesRevision++
     listSearch = ""
     conversationHistoryScope = null
@@ -3571,7 +3571,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     loadConversations()
     if (mutableState.value.profile?.gatewayId != profile.gatewayId || mutableState.value.selectedConversationId != null) return
     // Cold start always defaults to AdaRoot (bottom tab bar visible).
-    openPersonalAgent(remember = false)
+    openAssistant(remember = false)
   }
 
   fun openGatewayProfiles() {
@@ -3900,11 +3900,11 @@ class GatewayViewModel internal constructor(application: Application, private va
   fun restoreConversation(id: String) = selectConversationScoped(id, null, remember = false)
 
   fun selectProjectConversation(id: String, projectId: String) =
-    selectConversationScoped(id, null, remember = false, fallbackToPersonal = false, projectChatOriginId = projectId)
+    selectConversationScoped(id, null, remember = false, fallbackToAssistant = false, projectChatOriginId = projectId)
 
   fun retryConversation(id: String) = selectConversationScoped(id,
     mutableState.value.taskConversationTaskId, remember = false,
-    fallbackToPersonal = mutableState.value.taskConversationTaskId == null && !mutableState.value.automationConfigurationChat &&
+    fallbackToAssistant = mutableState.value.taskConversationTaskId == null && !mutableState.value.automationConfigurationChat &&
       mutableState.value.projectChatOriginId == null,
     automationConfiguration = mutableState.value.automationConfigurationChat, projectChatOriginId = mutableState.value.projectChatOriginId)
 
@@ -4003,13 +4003,13 @@ class GatewayViewModel internal constructor(application: Application, private va
     if (cachedChatSnapshots.size > 12) {
       cachedChatSnapshots.remove(cachedChatSnapshots.keys.first())
     }
-    if (snap.conversationId == current.personal.agent?.conversationId) {
-      mutableState.update { it.copy(personalChatSnapshot = snap) }
+    if (snap.conversationId == current.me.agent?.conversationId) {
+      mutableState.update { it.copy(assistantChatSnapshot = snap) }
     }
   }
 
   private fun selectConversationScoped(id: String, taskId: String?, remember: Boolean = taskId == null,
-    fallbackToPersonal: Boolean = taskId == null, automationConfiguration: Boolean = false,
+    fallbackToAssistant: Boolean = taskId == null, automationConfiguration: Boolean = false,
     initialDraft: String = "", projectChatOriginId: String? = null) {
     discardStream()
     if (mutableState.value.profile == null || mutableState.value.discardingDraftId == id ||
@@ -4180,14 +4180,14 @@ class GatewayViewModel internal constructor(application: Application, private va
         if (networkError && realtimeReadyRevision != connectionRevision && mutableState.value.realtimeStatus == "connected") {
           refreshChatAfterConnection(id)
         }
-        if (fallbackToPersonal && id != mutableState.value.personal.agent?.conversationId &&
+        if (fallbackToAssistant && id != mutableState.value.me.agent?.conversationId &&
           error is ai.xopc.mobile.gateway.GatewayHttpException && error.status == 404) {
           cachedChatSnapshots.remove(id)
           withContext(Dispatchers.IO) { session.clearMainConversationId(id) }
           mutableState.update {
             it.copy(unavailableConversationId = id, unavailableConversationRevision = it.unavailableConversationRevision + 1)
           }
-          if (revision == historyRevision) openPersonalAgent(remember = false)
+          if (revision == historyRevision) openAssistant(remember = false)
         }
       }
     }
@@ -5459,7 +5459,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     }
   }
 
-  fun startUnderstandingChat(item: PersonalAssertion?) {
+  fun startUnderstandingChat(item: UserAssertion?) {
     val current = mutableState.value
     val gatewayId = current.profile?.gatewayId ?: return
     if (current.creatingConversation) return
@@ -5468,7 +5468,7 @@ class GatewayViewModel internal constructor(application: Application, private va
     val refs = item?.let { listOf(ConversationContextRef("user_assertion", it.id,
       it.recordedAt.toString(), it.statement.take(300))) } ?: emptyList()
     mutableState.update { it.copy(creatingConversation = true,
-      personal = it.personal.copy(understandingChatError = false)) }
+      me = it.me.copy(understandingChatError = false)) }
     viewModelScope.launch {
       try {
         draftWriteJob?.join()
@@ -5488,7 +5488,7 @@ class GatewayViewModel internal constructor(application: Application, private va
       catch (_: Exception) {
         if (mutableState.value.profile?.gatewayId == gatewayId) mutableState.update {
           it.copy(creatingConversation = false,
-            personal = it.personal.copy(understandingChatError = true))
+            me = it.me.copy(understandingChatError = true))
         }
       }
     }
@@ -5528,8 +5528,8 @@ class GatewayViewModel internal constructor(application: Application, private va
     val response = runInterruptible(Dispatchers.IO) {
       ai.xopc.mobile.gateway.CapabilityRepository(session).panel(category, id, locale, command)
     }
-    if (category == "agents" && command != null && mutableState.value.personal.agent?.agentId == id) {
-      loadPersonalAgent()
+    if (category == "agents" && command != null && mutableState.value.me.agent?.agentId == id) {
+      loadAssistant()
     }
     return response
   }
@@ -5585,7 +5585,7 @@ class GatewayViewModel internal constructor(application: Application, private va
   }
 
   internal suspend fun setDeviceCapabilityAccess(toolName: String, allowed: Boolean, deviceId: String) {
-    if (allowed) ai.xopc.mobile.gateway.DevicePersonalTools.prepareCapabilityPermission(toolName)
+    if (allowed) ai.xopc.mobile.gateway.DeviceDataTools.prepareCapabilityPermission(toolName)
     runInterruptible(Dispatchers.IO) { session.setDeviceCapability(toolName, allowed, deviceId) }
   }
 
@@ -5760,7 +5760,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             models = emptyList(), selectedModelId = "", agents = emptyList(), agentAvatars = emptyMap(), selectedAgentId = "",
             context = null, contextLoading = false, taskWelcome = null, projectWelcome = null,
             unavailableConversationId = id, unavailableConversationRevision = it.unavailableConversationRevision + 1) }
-          openPersonalAgent(remember = false)
+          openAssistant(remember = false)
         } else {
           cachedChatSnapshots.remove(id)
         }
@@ -5924,7 +5924,7 @@ class GatewayViewModel internal constructor(application: Application, private va
               runProgress = AssistantRunProgress(),
               unavailableConversationId = selectedId,
               unavailableConversationRevision = it.unavailableConversationRevision + 1) }
-            openPersonalAgent(remember = false)
+            openAssistant(remember = false)
           }
           val removesRecents = completed.isNotEmpty() && (action == "delete" || action == "archive")
           if (removesRecents) recentConversationsJob?.cancel()
@@ -6006,7 +6006,7 @@ class GatewayViewModel internal constructor(application: Application, private va
             taskWelcome = null, projectWelcome = null,
             unavailableConversationId = id,
             unavailableConversationRevision = it.unavailableConversationRevision + 1) }
-          openPersonalAgent(remember = false)
+          openAssistant(remember = false)
         } else {
           cachedChatSnapshots.remove(id)
         }

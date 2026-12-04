@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { DEVICE_EMPTY_INPUT_SCHEMA } from './shared-schemas.js';
 import { canonicalJson } from './canonical-json.js';
 import { desktopOperationIntentSchema, desktopOperationReceiptSchema } from './execution.js';
-import { PERSONAL_TOOL_NAMES } from './personal.js';
+import { DEVICE_DATA_TOOL_NAMES } from './device-data.js';
 import { desktopTerminalCommandSchema, desktopTerminalEventSchema } from './terminal.js';
 import { providerCatalogSchema, providerStateSchema } from './providers.js';
 export * from './providers.js';
@@ -20,7 +20,7 @@ export const ENDPOINT_MAX_ARTIFACT_BYTES = 8 * 1024 * 1024;
 export const ENDPOINT_INVOCATION_RECEIPT_TIMEOUT_MS = 3_000;
 export const ENDPOINT_MAX_CONCURRENT_INVOCATIONS = 4;
 export const ENDPOINT_SANDBOX_MAX_CONCURRENT_INVOCATIONS = 32;
-export const ENDPOINT_PERSONAL_MAX_TIMEOUT_MS = 300_000;
+export const ENDPOINT_PRIVATE_MAX_TIMEOUT_MS = 300_000;
 export const ENDPOINT_WORKSPACE_SUMMARY_MAX_BYTES = 16 * 1024;
 
 export const endpointKindSchema = z.enum(['sandbox', 'web', 'desktop', 'mobile', 'browser', 'bridge']);
@@ -29,7 +29,7 @@ export const endpointAvailabilitySchema = z.enum(['foreground', 'background']);
 export const endpointEffectSchema = z.enum(['read', 'write', 'destructive']);
 export const endpointConfirmationSchema = z.enum(['never', 'always']);
 export const endpointResultKindSchema = z.enum(['text', 'json', 'file']);
-export const endpointSensitivitySchema = z.enum(['public', 'personal']);
+export const endpointSensitivitySchema = z.enum(['public', 'private']);
 
 const identifierSchema = z.string().min(1).max(160);
 const turnTokenSchema = z.string().min(32).max(160).regex(/^[A-Za-z0-9_-]+$/);
@@ -92,7 +92,7 @@ export const endpointTaskTargetRequestSchema = z.strictObject({
 });
 
 export const mobileDeviceChatToolSchema = z.enum([
-  ...PERSONAL_TOOL_NAMES, 'mobile.device.get_location', 'mobile.device.get_state', 'mobile.device.get_power',
+  ...DEVICE_DATA_TOOL_NAMES, 'mobile.device.get_location', 'mobile.device.get_state', 'mobile.device.get_power',
 ]);
 export type MobileDeviceChatTool = z.infer<typeof mobileDeviceChatToolSchema>;
 export const MOBILE_BACKGROUND_READ_TOOLS = [
@@ -415,7 +415,7 @@ export function deviceStateDescriptor(kind: EndpointKind, capability: 'state' | 
 
 export { locationDescriptor, locationRequestSchema, locationSampleSchema, LOCATION_INPUT_SCHEMA, LOCATION_OUTPUT_SCHEMA, type LocationRequest, type LocationSample } from './location.js';
 
-export { personalDescriptor, PERSONAL_TOOL_NAMES, CONTACT_PICK_INPUT_SCHEMA, CALENDAR_INPUT_SCHEMA, CALENDAR_OUTPUT_SCHEMA, type PersonalToolName } from './personal.js';
+export { deviceDataDescriptor, DEVICE_DATA_TOOL_NAMES, CONTACT_PICK_INPUT_SCHEMA, CALENDAR_INPUT_SCHEMA, CALENDAR_OUTPUT_SCHEMA, type DeviceDataToolName } from './device-data.js';
 export * from './context.js';
 export * from './location-sharing.js';
 export * from './screen.js';

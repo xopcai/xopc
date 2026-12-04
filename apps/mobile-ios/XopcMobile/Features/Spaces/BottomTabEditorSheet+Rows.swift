@@ -469,7 +469,7 @@ extension BottomTabEditorSheet {
     }
 
     func tabTitle(for tab: MobileTab) -> String {
-        let agentName = personalAgent?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let agentName = assistant?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return switch tab {
         case .ada: agentName.isEmpty ? "Ada" : agentName
         case .conversations: nativeLabel(.conversations)

@@ -12,7 +12,7 @@ import {
   parseProductNotification,
   presentProductNotification,
 } from '@/features/notifications/product-notification';
-import { isPersonalNotificationViewed, isClarificationNotificationViewed } from '@/features/notifications/notification-policy';
+import { isAssistantNotificationViewed, isClarificationNotificationViewed } from '@/features/notifications/notification-policy';
 import { showActivity, useActivityStore } from '@/stores/activity-store';
 import { useLocaleStore } from '@/stores/locale-store';
 
@@ -44,7 +44,7 @@ export function ProductNotificationCoordinator() {
         }
         const notification = presentProductNotification(event, language);
         if (notification.waitId) waiting.set(notification.waitId, event.id);
-        if (!(notification.waitId ? isClarificationNotificationViewed(notification) : isPersonalNotificationViewed(notification))) showActivity({
+        if (!(notification.waitId ? isClarificationNotificationViewed(notification) : isAssistantNotificationViewed(notification))) showActivity({
           tone: notification.status === 'attention' ? 'warning' : notification.status === 'success' ? 'success' : 'error',
           title: notification.title,
           message: notification.body,

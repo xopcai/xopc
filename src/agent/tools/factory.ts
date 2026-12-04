@@ -1,6 +1,6 @@
 import { createWorkbookEditTool, createWorkbookReadTool } from './workbook-tools.js';
-import { createPersonalAttentionTool } from './personal-attention-tool.js';
-import { createPersonalInboxTool } from './personal-inbox-tool.js';
+import { createFollowUpTool } from './follow-up-tool.js';
+import { createInboxTool } from './inbox-tool.js';
 import { withCoreToolExposure } from './toolExposure.js';
 import { markCodemodeCoreRead } from './codemode-permissions.js';
 import { filterExecutionTools, resolveExecutionToolPolicy, TASK_EXECUTION_TOOL_IDS } from '../embedded/execution-tool-policy.js';
@@ -78,11 +78,11 @@ import {
 import { canSearchConversation, canSearchHistoryEntry } from '../../session/history-recall-policy.js';
 import { createProductSearchTool } from './product-search-tool.js';
 import { createSessionSearchTool } from './session-search-tool.js';
-import { createPersonalResultTool } from './personal-result-tool.js';
-import { createPersonalTaskTool, type PersonalTaskToolDeps } from './personal-task-tool.js';
+import { createReadTaskResultTool } from './read-task-result-tool.js';
+import { createDelegateTaskTool, type DelegateTaskToolDeps } from './delegate-task-tool.js';
 import { TaskConversationRepository } from '../../tasks/task-conversation-repository.js';
 import { withTaskEvidenceIdentity } from './task-evidence.js';
-import { withPersonalPerformance } from './personal-performance.js';
+import { withAssistantPerformance } from './assistant-performance.js';
 import { createTaskResultTool } from './task-result-tool.js';
 import { createTaskCollaborationTool } from './task-collaboration-tool.js';
 import { getPendingTranscriptUserText, getActiveTranscriptUserText } from '../inbound/attachment-pipeline.js';
@@ -164,8 +164,8 @@ export interface ToolFactoryDeps {
   getPrimaryModel?: () => Model<Api>;
   /** Skill runtime for the current workspace/session. */
   getSkillManager?: () => SkillManager;
-  getAgentToolAvailability?: PersonalTaskToolDeps['getAgentToolAvailability'];
-  getAgentSkillAvailability?: PersonalTaskToolDeps['getAgentSkillAvailability'];
+  getAgentToolAvailability?: DelegateTaskToolDeps['getAgentToolAvailability'];
+  getAgentSkillAvailability?: DelegateTaskToolDeps['getAgentSkillAvailability'];
   /** Session store for `session_search`. */
   getSessionStore?: () => SessionStore;
   /** When set (gateway webchat), enables the `clarify` tool. */
@@ -1052,16 +1052,16 @@ export class AgentToolsFactory {
         ? [
             createXopcUseTool(productToolDeps),
             ...(this.deps.getMcpSetupService ? [createMcpSetupTool(productToolDeps)] : []),
-            ...(executionToolPolicy.personalConversation ? [
-              createPersonalTaskTool(productToolDeps),
-              createPersonalResultTool(currentConversationId),
-              createPersonalAttentionTool({
+            ...(executionToolPolicy.assistantConversation ? [
+              createDelegateTaskTool(productToolDeps),
+              createReadTaskResultTool(currentConversationId),
+              createFollowUpTool({
                 getConversationId: () => this.deps.getCurrentContext()?.conversationId,
                 getConfig: () => this.deps.getConfig?.(),
                 getMatterInvestigator: this.deps.getMatterInvestigator,
                 onMatterMutated: this.deps.onMatterMutated,
               }),
-              ...(this.deps.getProactiveHubService ? [createPersonalInboxTool({
+              ...(this.deps.getProactiveHubService ? [createInboxTool({
                 getConversationId: () => this.deps.getCurrentContext()?.conversationId,
                 getConfig: () => this.deps.getConfig?.(),
                 getProactiveHubService: this.deps.getProactiveHubService,
@@ -1244,7 +1244,7 @@ export class AgentToolsFactory {
     const executionId = coreOptions?.conversationId ?? getEmbeddedExecutionSession() ?? this.deps.getCurrentContext()?.conversationId;
     const taskExecution = executionId && isXopcDatabaseOpen() && new TaskConversationRepository().resolveActiveExecutionSession(executionId);
     const observed = wrapped.map(tool => taskExecution || tool.name.startsWith('personal_')
-      ? withPersonalPerformance(tool, executionId, taskExecution ? taskExecution.taskId : undefined,
+      ? withAssistantPerformance(tool, executionId, taskExecution ? taskExecution.taskId : undefined,
         taskExecution ? taskExecution.runId : undefined, taskExecution ? taskExecution.assignmentEpoch : undefined) : tool);
     return sortToolsForPromptCache(taskExecution ? observed.map(tool => withTaskEvidenceIdentity(tool)) : observed);
   }

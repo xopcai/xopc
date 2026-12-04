@@ -12,16 +12,16 @@ import org.json.JSONObject
 
 internal class DeviceTools(private val context: Context, private val gateway: GatewaySession) {
   init {
-    DevicePersonalTools.init(context)
+    DeviceDataTools.init(context)
   }
-  fun catalog(location: Boolean = false, personal: Boolean = false, extended: Boolean = false): JSONArray {
+  fun catalog(location: Boolean = false, deviceData: Boolean = false, extended: Boolean = false): JSONArray {
     val tools = JSONArray(when {
-      personal && extended -> DeviceToolCatalog.personalJson
-      personal -> DeviceToolCatalog.basePersonalJson
+      deviceData && extended -> DeviceToolCatalog.deviceDataJson
+      deviceData -> DeviceToolCatalog.baseDeviceDataJson
       location && extended -> DeviceToolCatalog.json
       else -> DeviceToolCatalog.stateJson
     })
-    if (personal && extended && Build.VERSION.SDK_INT < 29) {
+    if (deviceData && extended && Build.VERSION.SDK_INT < 29) {
       for (idx in tools.length() - 1 downTo 0) {
         if (tools.optJSONObject(idx)?.optString("name") == "mobile.media.add_to_album") {
           tools.remove(idx)
@@ -41,7 +41,7 @@ internal class DeviceTools(private val context: Context, private val gateway: Ga
       return
     }
     if (request.optString("toolName") == "mobile.device.get_location") { DeviceLocation.invoke(request, send); return }
-    if (request.optString("toolName").startsWith("mobile.calendar.") || request.optString("toolName").startsWith("mobile.artifact.") || request.optString("toolName") in listOf("mobile.file.pick", "mobile.media.pick", "mobile.camera.capture", "mobile.contacts.pick", "mobile.contacts.find_by_name", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album")) { DevicePersonalTools.invoke(request, gateway, send); return }
+    if (request.optString("toolName").startsWith("mobile.calendar.") || request.optString("toolName").startsWith("mobile.artifact.") || request.optString("toolName") in listOf("mobile.file.pick", "mobile.media.pick", "mobile.camera.capture", "mobile.contacts.pick", "mobile.contacts.find_by_name", "mobile.media.list_recent", "mobile.media.read_image", "mobile.media.add_to_album")) { DeviceDataTools.invoke(request, gateway, send); return }
     val index = when (request.optString("toolName")) {
       "mobile.device.get_state" -> 0
       "mobile.device.get_power" -> 1

@@ -110,7 +110,7 @@ export type TurnOutcomeArtifactAvailability = z.infer<typeof TurnOutcomeArtifact
 export type TurnOutcomeArtifactCapability = z.infer<typeof TurnOutcomeArtifactCapabilitySchema>;
 export type TurnOutcomeDeliverable = z.infer<typeof TurnOutcomeDeliverableSchema>;
 
-export const PersonalDeliverableSchema = z.object({
+export const DeliverableSchema = z.object({
   id: z.string(),
   turnId: z.string(),
   createdAt: z.number(),
@@ -118,9 +118,9 @@ export const PersonalDeliverableSchema = z.object({
   artifact: TurnOutcomeDeliverableSchema.optional(),
   reference: ProductReferenceSchema.optional(),
 }).refine(item => Boolean(item.artifact) !== Boolean(item.reference));
-export type PersonalDeliverable = z.infer<typeof PersonalDeliverableSchema>;
+export type Deliverable = z.infer<typeof DeliverableSchema>;
 
-export type PersonalDeliverablesPage = { items: PersonalDeliverable[]; nextOffset: number | null };
+export type DeliverablesPage = { items: Deliverable[]; nextOffset: number | null };
 export type TurnOutcomeChangedFile = z.infer<typeof TurnOutcomeChangedFileSchema>;
 export type TurnOutcomeChangeSet = z.infer<typeof TurnOutcomeChangeSetSchema>;
 export type TurnOutcomeEvidence = z.infer<typeof TurnOutcomeEvidenceSchema>;

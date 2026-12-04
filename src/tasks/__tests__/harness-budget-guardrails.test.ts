@@ -8,15 +8,15 @@ import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { createRecallQueryPlanner, deepenExecutionContext } from '../../agent/context/deep-recall.js';
 import { buildExecutionContext } from '../../agent/context/execution-context.js';
 import { EXTERNAL_TOOL_SOURCES } from '../../agent/external-tools/types.js';
-import { PERSONAL_ONLY_TOOL_IDS } from '../../agent/embedded/execution-tool-policy.js';
+import { ASSISTANT_ONLY_TOOL_IDS } from '../../agent/embedded/execution-tool-policy.js';
 import { buildSystemPrompt } from '../../agent/prompt/system-prompt.js';
-import { createPersonalAttentionTool, PERSONAL_ATTENTION_COMMANDS } from '../../agent/tools/personal-attention-tool.js';
-import { createPersonalTaskTool, PERSONAL_TASK_COMMANDS } from '../../agent/tools/personal-task-tool.js';
+import { createFollowUpTool, FOLLOW_UP_COMMANDS } from '../../agent/tools/follow-up-tool.js';
+import { createDelegateTaskTool, DELEGATE_TASK_COMMANDS } from '../../agent/tools/delegate-task-tool.js';
 import { createXopcUseTool } from '../../agent/tools/xopc-use-tool.js';
 import { ConfigSchema } from '../../config/schema.js';
-import { buildPersonalAssistantSection } from '../../personal-agent/prompts.js';
-import { PersonalReplyComposer } from '../../personal-agent/reply-composer.js';
-import { personalAgentId } from '../../personal-agent/repository.js';
+import { buildAssistantPromptSection } from '../../assistant/prompts.js';
+import { AssistantReplyComposer } from '../../assistant/reply-composer.js';
+import { assistantAgentId } from '../../assistant/repository.js';
 import * as providers from '../../providers/index.js';
 import * as modelCalls from '../../providers/model-call.js';
 import { SessionStore } from '../../session/store.js';
@@ -54,28 +54,28 @@ describe('Harness zero-LLM & context budget guardrails', () => {
   });
 
   it('keeps core tool JSON schemas and command surfaces strictly within token budgets', () => {
-    const personalTask = createPersonalTaskTool({});
-    const personalAttention = createPersonalAttentionTool({});
+    const personalTask = createDelegateTaskTool({});
+    const personalAttention = createFollowUpTool({});
     const xopcUse = createXopcUseTool({});
 
     expect(EXTERNAL_TOOL_SOURCES).not.toContain('memory');
-    expect([...PERSONAL_ONLY_TOOL_IDS]).toEqual([
-      'personal_task',
-      'personal_result',
-      'personal_attention',
-      'personal_inbox',
+    expect([...ASSISTANT_ONLY_TOOL_IDS]).toEqual([
+      'delegate_task',
+      'read_task_result',
+      'follow_up',
+      'inbox',
     ]);
 
-    expect(PERSONAL_TASK_COMMANDS).toEqual([
+    expect(DELEGATE_TASK_COMMANDS).toEqual([
       'submit',
       'follow_up',
       'get',
       'list',
       'cancel',
     ]);
-    expect(personalTask.parameters.properties.command.enum).toEqual([...PERSONAL_TASK_COMMANDS]);
+    expect(personalTask.parameters.properties.command.enum).toEqual([...DELEGATE_TASK_COMMANDS]);
 
-    expect(PERSONAL_ATTENTION_COMMANDS).toEqual([
+    expect(FOLLOW_UP_COMMANDS).toEqual([
       'follow',
       'update',
       'check',
@@ -83,7 +83,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
       'list',
       'settings',
     ]);
-    expect(personalAttention.parameters.properties.command.enum).toEqual([...PERSONAL_ATTENTION_COMMANDS]);
+    expect(personalAttention.parameters.properties.command.enum).toEqual([...FOLLOW_UP_COMMANDS]);
 
     const taskSchemaChars = JSON.stringify(personalTask.parameters).length + personalTask.description.length;
     const attentionSchemaChars = JSON.stringify(personalAttention.parameters).length + personalAttention.description.length;
@@ -102,11 +102,11 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     });
     const personalPrompt = buildSystemPrompt(stateDir, {
       promptRole: 'personal',
-      toolNames: ['read_file', 'write_file', 'edit_file', 'exec_command', 'grep', 'find', 'xopc_use', ...PERSONAL_ONLY_TOOL_IDS],
+      toolNames: ['read_file', 'write_file', 'edit_file', 'exec_command', 'grep', 'find', 'xopc_use', ...ASSISTANT_ONLY_TOOL_IDS],
       promptMode: 'full',
     });
 
-    expect(buildPersonalAssistantSection([...PERSONAL_ONLY_TOOL_IDS]).length).toBeLessThanOrEqual(6_000);
+    expect(buildAssistantPromptSection([...ASSISTANT_ONLY_TOOL_IDS]).length).toBeLessThanOrEqual(6_000);
     expect(specialistPrompt.length).toBeLessThanOrEqual(11_500);
     expect(personalPrompt.length).toBeLessThanOrEqual(18_000);
   });
@@ -116,7 +116,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     vi.spyOn(providers, 'isProviderConfiguredSync').mockReturnValue(true);
     const modelSpy = vi.spyOn(modelCalls, 'completeWithResolvedCredentials');
 
-    const ownerAgentId = personalAgentId('local-owner');
+    const ownerAgentId = assistantAgentId('local-owner');
     seedTestAgentCatalog({
       agents: [
         { id: 'main', enabled: true, toolAllowlist: [] },
@@ -139,7 +139,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
       ],
     });
     const conversationId = createConversation(
-      { agentId: ownerAgentId, sourceChannel: 'webchat', customData: { personalAgent: true } },
+      { agentId: ownerAgentId, sourceChannel: 'webchat', customData: { assistant: true } },
       stateDir,
     ).key;
     const config = ConfigSchema.parse({});
@@ -177,7 +177,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     });
     claimNextSessionInput(conversationId, 'main-turn-1');
 
-    const tool = createPersonalTaskTool({
+    const tool = createDelegateTaskTool({
       getCurrentConversationId: () => conversationId,
       getCurrentAgentId: () => ownerAgentId,
       dispatchTaskRuns: vi.fn(),
@@ -251,7 +251,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     })).content[0]!.text as string);
     expect(steered).toMatchObject({ ok: true, taskId, action: 'steered_running' });
 
-    // 6. Host-verified research submission + deterministic PersonalReplyComposer -> 0 LLM calls
+    // 6. Host-verified research submission + deterministic AssistantReplyComposer -> 0 LLM calls
     const verifiedOutput = 'Q3 自然搜索转化率 4.8%，付费社交 2.1%（8 月中旬因落地页改版波动 -19%），已排除内部测试流量。';
     appendTranscriptEntry(workerChat.key, {
       role: 'toolResult',
@@ -277,7 +277,7 @@ describe('Harness zero-LLM & context budget guardrails', () => {
     expect(new TaskRepository().require(taskId)).toMatchObject({ phase: 'closed', resolution: 'done' });
 
     await new TaskResultDeliveryService().drain(vi.fn());
-    await new PersonalReplyComposer().drain(vi.fn());
+    await new AssistantReplyComposer().drain(vi.fn());
 
     const mainTranscript = JSON.stringify(loadTranscriptRowsForSession(conversationId));
     expect(mainTranscript).toContain('4.8%');

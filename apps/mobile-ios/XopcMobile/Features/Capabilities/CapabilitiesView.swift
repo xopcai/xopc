@@ -102,11 +102,11 @@ private struct CapabilityCatalogItem: Decodable, Identifiable {
 struct CapabilitiesView: View {
     @Environment(\.mobileTheme) private var mobileTheme
     let configuration: GatewayConfiguration
-    let personal: PersonalAgentRecord?
+    let assistant: AssistantRecord?
     let initialCategory: String?
     let onOpenAgent: (String, Bool) -> Void
     let onSetupChat: (String, String?) -> Void
-    let onPersonalChanged: () -> Void
+    let onAssistantChanged: () -> Void
     let onOpenDeviceChat: (String, String) -> Void
     let onShareDeviceFile: (MessageAttachment) async throws -> Void
     let onPairDevice: () -> Void
@@ -123,21 +123,21 @@ struct CapabilitiesView: View {
 
     init(
         configuration: GatewayConfiguration,
-        personal: PersonalAgentRecord?,
+        assistant: AssistantRecord?,
         initialCategory: String? = nil,
         onOpenAgent: @escaping (String, Bool) -> Void,
         onSetupChat: @escaping (String, String?) -> Void,
-        onPersonalChanged: @escaping () -> Void = {},
+        onAssistantChanged: @escaping () -> Void = {},
         onOpenDeviceChat: @escaping (String, String) -> Void = { _, _ in },
         onShareDeviceFile: @escaping (MessageAttachment) async throws -> Void = { _ in },
         onPairDevice: @escaping () -> Void = {}
     ) {
         self.configuration = configuration
-        self.personal = personal
+        self.assistant = assistant
         self.initialCategory = initialCategory
         self.onOpenAgent = onOpenAgent
         self.onSetupChat = onSetupChat
-        self.onPersonalChanged = onPersonalChanged
+        self.onAssistantChanged = onAssistantChanged
         self.onOpenDeviceChat = onOpenDeviceChat
         self.onShareDeviceFile = onShareDeviceFile
         self.onPairDevice = onPairDevice
@@ -307,10 +307,10 @@ struct CapabilitiesView: View {
                                       description: item.agent.localizedDescription(locale), group: item.group, avatar: item.avatar)
             }
         }
-        if category == .agents, let personal, personal.state == "ready" {
-            rows.removeAll { $0.id == personal.agentId }
-            rows.insert(CapabilityCatalogItem(id: personal.agentId, name: personal.displayName,
-                                              description: AppLocalization.string("capability_personal_description", locale: locale),
+        if category == .agents, let assistant, assistant.state == "ready" {
+            rows.removeAll { $0.id == assistant.agentId }
+            rows.insert(CapabilityCatalogItem(id: assistant.agentId, name: assistant.displayName,
+                                              description: AppLocalization.string("capability_assistant_description", locale: locale),
                                               group: "assistant", avatar: nil), at: 0)
         }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -362,7 +362,7 @@ struct CapabilitiesView: View {
             Button {
                 searchFocused = false
                 if category == .agents {
-                    onOpenAgent(item.id, personal?.agentId == item.id)
+                    onOpenAgent(item.id, assistant?.agentId == item.id)
                 } else {
                     openDetails(item)
                 }
@@ -406,8 +406,8 @@ struct CapabilitiesView: View {
     }
 
     @ViewBuilder private func icon(_ item: CapabilityCatalogItem, extent: CGFloat = 48) -> some View {
-        if category == .agents, personal?.agentId == item.id {
-            PersonalAgentAvatar(configuration: configuration, agent: personal, size: extent, active: false)
+        if category == .agents, assistant?.agentId == item.id {
+            AssistantAvatar(configuration: configuration, agent: assistant, size: extent, active: false)
         } else if category == .agents {
             ConfiguredAgentAvatar(configuration: configuration, agent: item.agent, size: extent, active: false)
         } else {
@@ -422,8 +422,8 @@ struct CapabilitiesView: View {
                                 itemID: category == .connections ? item.id : item.targetId ?? item.id, name: item.name,
                                 summary: item.description ?? "", onChanged: {
                                     load(refresh: true)
-                                    if item.id == personal?.agentId {
-                                        onPersonalChanged()
+                                    if item.id == assistant?.agentId {
+                                        onAssistantChanged()
                                     }
                                 },
                                 onClose: { detail = nil },

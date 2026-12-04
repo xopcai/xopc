@@ -133,7 +133,7 @@ describe('durable clarification notifications', () => {
   });
 
   it('uses the Personal destination and supplies approval expiry to push', async () => {
-    getSqliteDatabase().prepare("UPDATE sessions SET custom_data_json = '{\"personalAgent\":true}' WHERE conversation_id = ?").run(conversationId);
+    getSqliteDatabase().prepare("UPDATE sessions SET custom_data_json = '{\"assistant\":true}' WHERE conversation_id = ?").run(conversationId);
     const wait = createClarificationWait({ ...request, kind: 'approval', approval: { operation: 'Test approval' } });
     const sendPush = vi.fn().mockResolvedValue('accepted');
     await new NotificationService({ publish: vi.fn(), sendPush }).drain();

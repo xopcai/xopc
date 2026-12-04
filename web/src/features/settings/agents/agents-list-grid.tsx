@@ -8,7 +8,7 @@ import { AgentAvatarDisplay } from '@/features/settings/agents/agent-avatar-disp
 import {
   agentListDisplayDescription,
   agentListDisplayName,
-  isPersonalAgentId,
+  isAssistantRecordId,
 } from '@/features/settings/agents/agent-display-names';
 import { AgentStatusBadges } from '@/features/settings/agents/agent-status-badges';
 import {
@@ -122,13 +122,13 @@ export function AgentsListGrid({
     const item = { agent, name, description };
 
     const targetKey: keyof DirectoryBuckets =
-      isPersonalAgentId(agent.id) || agent.id === 'main'
+      isAssistantRecordId(agent.id) || agent.id === 'main'
         ? 'assistants'
         : executionKind
           ? 'external'
           : 'experts';
 
-    if (targetKey === 'assistants' && isPersonalAgentId(agent.id)) {
+    if (targetKey === 'assistants' && isAssistantRecordId(agent.id)) {
       allBuckets.assistants.unshift(item);
     } else {
       allBuckets[targetKey].push(item);
@@ -137,7 +137,7 @@ export function AgentsListGrid({
     const matchesQuery = !query || [name, description, agent.id, executionKind ?? ''].some((value) => value.toLowerCase().includes(query));
     if (!matchesQuery) continue;
 
-    if (targetKey === 'assistants' && isPersonalAgentId(agent.id)) {
+    if (targetKey === 'assistants' && isAssistantRecordId(agent.id)) {
       filteredBuckets.assistants.unshift(item);
     } else {
       filteredBuckets[targetKey].push(item);

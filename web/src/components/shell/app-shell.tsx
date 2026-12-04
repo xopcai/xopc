@@ -12,7 +12,7 @@ import { SidebarColumn } from '@/components/shell/sidebar-column';
 import { RightWorkspace } from '@/features/right-workspace/right-workspace';
 import { WorkspaceOwnerContext } from '@/features/right-workspace/workspace-context';
 import { useWorkspacePanelStore } from '@/stores/workspace-panel-store';
-import { usePersonalProfile } from '@/features/personal-agent/use-personal-profile';
+import { useAssistantProfile } from '@/features/assistant/use-assistant-profile';
 import { SideChatSelectionLauncher } from '@/features/side-chat/side-chat-selection-launcher';
 import { useChatRouteConversationId } from '@/features/chat/use-chat-route-conversation-id';
 import { TokenDialog } from '@/components/shell/token-dialog';
@@ -39,6 +39,7 @@ import { closeTaskDetailModalHref, TASK_DETAIL_MODAL_PARAM } from '@/features/ta
 import { OnboardingDialog } from '@/components/shell/onboarding-dialog';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
+import { WorkspaceDisclosureCoordinator } from '@/features/disclosure/workspace-disclosure-coordinator';
 import { UnderstandingActivityCoordinator } from '@/features/work-discovery/understanding-activity-coordinator';
 import {
   closeWorkDiscoveryOverlaySearch,
@@ -129,20 +130,20 @@ function AppShellContent() {
   const workspaceOverride = useWorkspacePanelStore((s) => s.conversationIdOverride);
   const [workspaceDockedWidth, setWorkspaceDockedWidth] = useState(0);
   const parentConversationId = useChatRouteConversationId(pathname);
-  const { profile: personalProfile } = usePersonalProfile(pathname === '/personal');
+  const { profile: personalProfile } = useAssistantProfile(pathname === '/assistant');
   const showWorkDiscoveryOverlay = pathname === '/user-model' && isWorkDiscoveryOverlaySearch(search);
   const taskModalId = pathname.startsWith('/tasks/')
     ? null
     : new URLSearchParams(search).get(TASK_DETAIL_MODAL_PARAM);
   const taskPreview = (state as { taskPreview?: { id: string; title: string } } | null)?.taskPreview;
   const workspaceScope = taskModalId && workspaceOverride ? workspaceOverride
-    : pathname === '/personal' ? personalProfile?.conversationId ?? 'new'
+    : pathname === '/assistant' ? personalProfile?.conversationId ?? 'new'
       : parentConversationId ?? (pathname.startsWith('/chat') ? 'new' : workspaceOverride ?? 'new');
-  const personalDetailsOverlay = useRightWorkspaceStore(s => {
-    if (pathname !== '/personal') return false;
+  const assistantDetailsOverlay = useRightWorkspaceStore(s => {
+    if (pathname !== '/assistant') return false;
     const pane = s.panes[workspaceScope];
     const active = pane?.tabs.find(tab => tab.id === pane.activeId);
-    return Boolean(pane?.open && pane.personalDetailsOpen && (active?.kind === 'file' || active?.kind === 'browser'));
+    return Boolean(pane?.open && pane.assistantDetailsOpen && (active?.kind === 'file' || active?.kind === 'browser'));
   });
   const productPreviewRoute = isChatPreviewPath(pathname)
     ? new URLSearchParams(search).get(PRODUCT_PREVIEW_PARAM) : null;
@@ -200,7 +201,7 @@ function AppShellContent() {
   const routeKey = pathname.split('/')[1] || 'root';
   const usesWorkbenchCanvas = routeKey === 'capabilities' || WORKBENCH_CANVAS_PATHS.has(pathname.replace(/\/+$/, '') || '/');
   /** Routes that scroll inside the page (not on this shell wrapper). */
-  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'personal' || routeKey === 'automations';
+  const routeUsesInternalScroll = routeKey === 'chat' || routeKey === 'notes' || routeKey === 'space' || routeKey === 'assistant' || routeKey === 'automations';
   const reservePageScrollGutters = !isSettingsRoute && (!routeUsesInternalScroll || usesWorkbenchCanvas || routeKey === 'notes');
 
   if (isWorkDiscoveryRoute) {
@@ -237,6 +238,7 @@ function AppShellContent() {
         {language === 'zh' ? '跳到主要内容' : 'Skip to main content'}
       </a>
       <GatewayRealtimeBridge />
+      <WorkspaceDisclosureCoordinator />
       <UnderstandingActivityCoordinator />
       <ProductNotificationCoordinator />
       <ElectronMenuListener />
@@ -294,8 +296,8 @@ function AppShellContent() {
           {/* Main + workspace: workspace is a right rail sibling (not a dialog), like app-sidebar */}
           <div className="app-main-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-panel text-fg">
             <div className={cn('flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden', routeKey === 'space' && '@container/space relative')}>
-              <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base', routeKey === 'personal' && '@container/personal-chat',
-                routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={personalDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'personal' ? '' : undefined}>
+              <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden', usesWorkbenchCanvas && 'bg-surface-base', routeKey === 'assistant' && '@container/assistant-chat',
+                routeKey === 'space' && '@container/space-list [&:has(+[data-space-preview-host]>[data-space-workbook-surface])]:invisible [&:has(+[data-space-preview-host]>[data-space-preview-expanded])]:invisible @max-[58rem]/space:[&:has(+[data-space-preview-host]>*)]:invisible')} inert={assistantDetailsOverlay} data-app-chat-shell={routeKey === 'chat' || routeKey === 'assistant' ? '' : undefined}>
                 {!isSettingsRoute ? <PrimaryAppHeader /> : null}
                 <main id="app-main-content" className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   {(
@@ -323,7 +325,7 @@ function AppShellContent() {
               {routeKey === 'space' ? <div ref={setSpacePreviewHost} data-space-preview-host className="contents" /> : null}
               <RightWorkspace scope={workspaceScope}
                 onDockedWidthChange={setWorkspaceDockedWidth}
-                enabled={!isSettingsRoute && (pathname.startsWith('/chat') || pathname === '/personal' || (pathname === '/automations' && Boolean(workspaceOverride)) || ((Boolean(taskModalId) || pathname.startsWith('/tasks/')) && Boolean(workspaceOverride)))}
+                enabled={!isSettingsRoute && (pathname.startsWith('/chat') || pathname === '/assistant' || (pathname === '/automations' && Boolean(workspaceOverride)) || ((Boolean(taskModalId) || pathname.startsWith('/tasks/')) && Boolean(workspaceOverride)))}
                 elevated={Boolean(taskModalId)} />
             </div>
           </div>

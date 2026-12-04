@@ -14,8 +14,8 @@ import { TaskCriterionReviewRepository } from '../task-criterion-review-reposito
 import { TaskValueMetricsService } from '../task-value-metrics-service.js';
 import { listDeliverables } from '../task-deliverables.js';
 import { listTaskResultVersions } from '../task-result-versions.js';
-import { listTaskOneShotFollowUps } from '../../personal-agent/proactivity/one-shot-follow-up.js';
-import { resolvePersonalOwnerId } from '../../personal-agent/repository.js';
+import { listTaskOneShotFollowUps } from '../../proactive-hub/proactivity/one-shot-follow-up.js';
+import { resolveAssistantOwnerId } from '../../assistant/repository.js';
 import { LocalAppTaskOutputSchema, LocalAppTaskListSchema } from '../../local-apps/capabilities/projections.js';
 
 export function registerTaskReadCapabilities(dispatcher: CapabilityDispatcher): void {
@@ -91,7 +91,7 @@ export function registerTaskReadCapabilities(dispatcher: CapabilityDispatcher): 
             operationalState: childModel.operationalState,
           };
         }),
-        oneShotFollowUps: listTaskOneShotFollowUps(id, resolvePersonalOwnerId()),
+        oneShotFollowUps: listTaskOneShotFollowUps(id, resolveAssistantOwnerId()),
       };
     },
   }));

@@ -11,11 +11,11 @@ import {
   writeAgentAvatarFromBase64,
 } from '../gateway/agents-admin.js';
 import { readMediaReference } from '../media/media-reference.js';
-import { getPersonalAgent } from '../personal-agent/repository.js';
+import { getAssistant } from '../assistant/repository.js';
 import {
-  patchPersonalProfile,
-  type PersonalAppearance,
-} from '../personal-agent/service.js';
+  patchAssistantProfile,
+  type AssistantAppearance,
+} from '../assistant/service.js';
 import {
   deleteUserAvatar,
   readUserAvatar,
@@ -42,7 +42,7 @@ export interface AvatarRollbackSnapshot {
   appliedAvatarValue?: string;
   previousBinary?: { base64: string; mimeType: SupportedImageMime };
   previousProfileAvatar?: string;
-  previousPersonalAppearance?: PersonalAppearance;
+  previousAssistantAppearance?: AssistantAppearance;
 }
 
 export interface SetAvatarInput {
@@ -64,7 +64,7 @@ export interface AvatarMutationOutcome {
   rollback: AvatarRollbackSnapshot;
 }
 
-const VALID_PERSONAL_PRESETS = new Set<PersonalAppearance>(['loopi', 'loopi-curious', 'loopi-care']);
+const VALID_PERSONAL_PRESETS = new Set<AssistantAppearance>(['loopi', 'loopi-curious', 'loopi-care']);
 
 function avatarDigest(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex');
@@ -218,7 +218,7 @@ export async function setAvatarFromSource(
   }
 
   if (input.target === 'personal_agent') {
-    const record = getPersonalAgent(ownerId);
+    const record = getAssistant(ownerId);
     if (!record || record.state !== 'ready') {
       throw new Error('Personal AI is not initialized yet.');
     }
@@ -228,7 +228,7 @@ export async function setAvatarFromSource(
       const resolved = await resolveAvatarBinarySource(input.source, deps.workspace);
       const written = await writeAgentAvatarFromBase64(record.agentId, resolved.base64, resolved.mimeType);
       if (written.ok === false) throw new Error(written.error);
-      const updated = await patchPersonalProfile(
+      const updated = await patchAssistantProfile(
         personalHost(deps),
         ownerId,
         record.revision,
@@ -244,7 +244,7 @@ export async function setAvatarFromSource(
         agentId: record.agentId,
         beforeLabel: previousAppearance,
         afterLabel: `custom (${resolved.mimeType})`,
-        settingsSection: 'personal',
+        settingsSection: 'assistant',
         rollback: {
           target: 'personal_agent',
           agentId: record.agentId,
@@ -259,16 +259,16 @@ export async function setAvatarFromSource(
                 },
               }
             : {}),
-          previousPersonalAppearance: previousAppearance,
+          previousAssistantAppearance: previousAppearance,
         },
       };
     }
 
-    const preset = input.preset?.trim() as PersonalAppearance | undefined;
+    const preset = input.preset?.trim() as AssistantAppearance | undefined;
     if (!preset || !VALID_PERSONAL_PRESETS.has(preset)) {
       throw new Error('Provide an image source or a valid Personal AI preset: loopi, loopi-curious, or loopi-care.');
     }
-    const updated = await patchPersonalProfile(
+    const updated = await patchAssistantProfile(
       personalHost(deps),
       ownerId,
       record.revision,
@@ -283,7 +283,7 @@ export async function setAvatarFromSource(
       agentId: record.agentId,
       beforeLabel: previousAppearance,
       afterLabel: preset,
-      settingsSection: 'personal',
+      settingsSection: 'assistant',
       rollback: {
         target: 'personal_agent',
         agentId: record.agentId,
@@ -298,7 +298,7 @@ export async function setAvatarFromSource(
               },
             }
           : {}),
-        previousPersonalAppearance: previousAppearance,
+        previousAssistantAppearance: previousAppearance,
       },
     };
   }
@@ -407,14 +407,14 @@ export async function deleteAvatarForTarget(
   }
 
   if (input.target === 'personal_agent') {
-    const record = getPersonalAgent(ownerId);
+    const record = getAssistant(ownerId);
     if (!record || record.state !== 'ready') {
       throw new Error('Personal AI is not initialized yet.');
     }
     const previousBinary = await readAgentAvatarFile(record.agentId);
     const previousAppearance = record.appearance;
     await deleteAgentAvatarFile(record.agentId);
-    const updated = await patchPersonalProfile(
+    const updated = await patchAssistantProfile(
       personalHost(deps),
       ownerId,
       record.revision,
@@ -430,7 +430,7 @@ export async function deleteAvatarForTarget(
       agentId: record.agentId,
       beforeLabel: previousAppearance,
       afterLabel: 'loopi',
-      settingsSection: 'personal',
+      settingsSection: 'assistant',
       rollback: {
         target: 'personal_agent',
         agentId: record.agentId,
@@ -445,7 +445,7 @@ export async function deleteAvatarForTarget(
               },
             }
           : {}),
-        previousPersonalAppearance: previousAppearance,
+        previousAssistantAppearance: previousAppearance,
       },
     };
   }
@@ -515,7 +515,7 @@ export async function restoreAvatarFromSnapshot(
   }
 
   if (snapshot.target === 'personal_agent') {
-    const record = getPersonalAgent(ownerId);
+    const record = getAssistant(ownerId);
     if (!record || record.state !== 'ready' || record.agentId !== snapshot.agentId) throw new Error('Personal AI is unavailable');
     assertAvatarUnchanged(snapshot, await readAgentAvatarFile(record.agentId), record.appearance);
     if (snapshot.hadBinary && snapshot.previousBinary) {
@@ -524,12 +524,12 @@ export async function restoreAvatarFromSnapshot(
     } else {
       await deleteAgentAvatarFile(record.agentId);
     }
-    const updated = await patchPersonalProfile(
+    const updated = await patchAssistantProfile(
       personalHost(deps),
       ownerId,
       record.revision,
       record.displayName,
-      snapshot.previousPersonalAppearance ?? 'loopi',
+      snapshot.previousAssistantAppearance ?? 'loopi',
     );
     if (!updated) throw new Error('Personal AI profile changed concurrently; rollback failed.');
     deps.emitEvent?.('agent.avatar.updated', { agentId: record.agentId });

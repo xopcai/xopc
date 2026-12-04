@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
-import { getPersonalOwnerId } from '../../security/gateway-principal.js';
+import { getAssistantOwnerId } from '../../security/gateway-principal.js';
 import {
   CreateProactiveSubscriptionSchema,
   PatchProactiveSubscriptionSchema,
@@ -27,7 +27,7 @@ const DigestFlushBodySchema = z.object({
 
 export function registerProactiveRoutes(authenticated: Hono, deps: AuthenticatedRouteDeps): void {
   authenticated.get('/api/proactive/inbox', c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     const parsed = InboxQuerySchema.safeParse({
       includeActed: c.req.query('includeActed'),
@@ -44,7 +44,7 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.post('/api/proactive/inbox/:itemId/act', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     const input = ProactiveItemResolutionSchema.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ ok: false, error: 'Invalid proactive item resolution' }, 400);
@@ -57,7 +57,7 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.get('/api/proactive/digests', c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     return c.json({
       ok: true,
@@ -69,7 +69,7 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.post('/api/proactive/digests/flush', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     const body = DigestFlushBodySchema.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ ok: false, error: 'Invalid digest flush request' }, 400);
@@ -78,13 +78,13 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.get('/api/proactive/subscriptions', c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     return c.json({ ok: true, payload: listProactiveSubscriptions(ownerId) });
   });
 
   authenticated.post('/api/proactive/subscriptions', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     const input = CreateProactiveSubscriptionSchema.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ ok: false, error: 'Invalid subscription definition' }, 400);
@@ -93,7 +93,7 @@ export function registerProactiveRoutes(authenticated: Hono, deps: Authenticated
   });
 
   authenticated.patch('/api/proactive/subscriptions/:subscriptionId', deps.strictRateLimitMiddleware, async c => {
-    const ownerId = getPersonalOwnerId(c);
+    const ownerId = getAssistantOwnerId(c);
     if (!ownerId) return c.json({ ok: false, error: 'Owner access is required' }, 403);
     const input = PatchProactiveSubscriptionSchema.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return c.json({ ok: false, error: 'Invalid subscription patch' }, 400);

@@ -449,7 +449,7 @@ export function resolveClarification(input: ResolveClarificationInput): ResolveC
       origin: { type: 'system', source: 'internal' },
     });
     const quickChoice = clarificationChoiceReceipt(wait, normalized);
-    const choice = quickChoice && db.prepare("SELECT 1 FROM sessions WHERE conversation_id = ? AND json_extract(custom_data_json, '$.personalAgent') = 1").get(wait.conversationId)
+    const choice = quickChoice && db.prepare("SELECT 1 FROM sessions WHERE conversation_id = ? AND json_extract(custom_data_json, '$.assistant') = 1").get(wait.conversationId)
       ? quickChoice : undefined;
     if (wait.schemaVersion === 2 || choice) appendTranscriptEntry(wait.conversationId, {
       role: 'custom', customType: 'clarification_answers', display: true,

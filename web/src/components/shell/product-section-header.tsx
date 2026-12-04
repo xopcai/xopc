@@ -13,11 +13,16 @@ import {
   type ProductSectionId,
 } from '@/navigation/product-navigation';
 import { useLocaleStore } from '@/stores/locale-store';
+import {
+  isWorkSectionVisible,
+  useWorkspaceDisclosureStore,
+} from '@/stores/workspace-disclosure-store';
 
 export function ProductSectionHeader({ fallback }: { fallback: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const language = useLocaleStore((state) => state.language);
+  const disclosure = useWorkspaceDisclosureStore((state) => state.disclosure);
   const copy = messages(language).productNavigation;
   const domainId = productDomainAtPath(location.pathname);
   const sectionId = productSectionAtLocation(location.pathname, location.search);
@@ -27,7 +32,13 @@ export function ProductSectionHeader({ fallback }: { fallback: ReactNode }) {
   }
 
   const domain = productDomainDefinition(domainId);
-  const items = domain.sections.map((section) => ({
+  const visibleSections = domainId === 'work'
+    ? domain.sections.filter((section) => section.id === sectionId || isWorkSectionVisible(disclosure, section.id))
+    : domain.sections;
+  if (visibleSections.length <= 1) {
+    return fallback;
+  }
+  const items = visibleSections.map((section) => ({
     id: section.id,
     label: copy.sections[section.id],
   }));

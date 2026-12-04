@@ -8,7 +8,7 @@ import { useLocaleStore } from '@/stores/locale-store';
 import { assistantAnswerContent } from './assistant-turn-content';
 import { assistantVisibleMessage } from './assistant-visible-message';
 import type { Message } from './messages.types';
-import { usesConversationText } from './personal-text-surface';
+import { usesConversationText } from './assistant-text-surface';
 import { messageRowKey } from './thinking-blocks';
 
 const speechText = new WeakMap<Message, { personal: boolean; text: string }>();

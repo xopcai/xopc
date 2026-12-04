@@ -230,7 +230,7 @@
 "指定范围" = "指定范围";
 "确认验收" = "确认验收";
 
-"agent_personal_description" = "了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。";
+"agent_assistant_description" = "了解你的交流偏好，为你提供贴合需求的回应，并协调各项工作。";
 "agent_builtin_assistant_name" = "通用助手";
 "agent_builtin_assistant_description" = "解答常见问题，协助处理日常事务。";
 "agent_builtin_conductor_name" = "指挥家";
@@ -334,7 +334,7 @@
 "capability_retry" = "重试";
 "capability_clear" = "清空搜索";
 "capability_start_chat" = "开始对话";
-"capability_personal_description" = "你的个人助手";
+"capability_assistant_description" = "你的个人助手";
 "capability_search" = "搜索%@";
 
 "display_mode" = "显示模式";

@@ -33,7 +33,7 @@ describe('MessageBubble assistant work log', () => {
   const message = {
     role: 'assistant' as const,
     content: [
-      { type: 'tool_use' as const, id: 'task-1', name: 'personal_task', status: 'done' as const },
+      { type: 'tool_use' as const, id: 'task-1', name: 'delegate_task', status: 'done' as const },
       { type: 'text' as const, text: '已经安排好了。' },
     ],
   };

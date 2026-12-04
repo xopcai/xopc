@@ -190,9 +190,9 @@ class ChatRenderingTest {
     assertEquals(listOf("先给你看结论。"), chatPresentationMessages(emptyList(), live).map { it.text })
   }
 
-  @Test fun liveActivitySeparatesPersonalAmbientStatusAndAgentProgress() {
+  @Test fun liveActivitySeparatesAssistantAmbientStatusAndAgentProgress() {
     var progress = AssistantRunProgress("r")
-    assertNull(progress.personalAmbientStatus)
+    assertNull(progress.assistantAmbientStatus)
     assertEquals(R.string.agent_live_thinking, progress.agentStatusResId)
 
     progress = progress.apply(
@@ -202,7 +202,7 @@ class ChatRenderingTest {
         toolCallId = "t1", toolName = "web_search", toolCategory = "web", toolAction = "search",
       )
     )
-    assertEquals(PersonalAmbientStatus("🔍", R.string.personal_ambient_search), progress.personalAmbientStatus)
+    assertEquals(AssistantAmbientStatus("🔍", R.string.assistant_ambient_search), progress.assistantAmbientStatus)
     assertEquals(R.string.agent_live_search, progress.agentStatusResId)
 
     progress = progress.apply(
@@ -212,7 +212,7 @@ class ChatRenderingTest {
         status = "success", toolCallId = "t1", toolName = "web_search",
       )
     )
-    assertNull(progress.personalAmbientStatus)
+    assertNull(progress.assistantAmbientStatus)
     assertEquals(1, progress.completedToolCount)
     assertEquals(R.string.agent_live_thinking, progress.agentStatusResId)
 
@@ -223,7 +223,7 @@ class ChatRenderingTest {
         toolCallId = "t2", toolName = "tool_search",
       )
     )
-    assertNull(progress.personalAmbientStatus)
+    assertNull(progress.assistantAmbientStatus)
     assertEquals(R.string.agent_live_preparing_tools, progress.agentStatusResId)
 
     progress = progress.apply(

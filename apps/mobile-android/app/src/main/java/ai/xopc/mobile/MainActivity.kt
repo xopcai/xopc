@@ -31,10 +31,10 @@ class MainActivity : ComponentActivity() {
   private val locationPermissions = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
     ai.xopc.mobile.gateway.DeviceLocation.permissionsChanged()
   }
-  private val personalPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { ai.xopc.mobile.gateway.DevicePersonalTools.result(it.resultCode, it.data) }
-  private val personalPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { ai.xopc.mobile.gateway.DevicePersonalTools.permissionResult() }
-  override fun onResume() { super.onResume(); ai.xopc.mobile.gateway.DeviceLocation.attach(this, locationPermissions); ai.xopc.mobile.gateway.DevicePersonalTools.attach(this, personalPicker, personalPermission) }
-  override fun onStop() { ai.xopc.mobile.gateway.DeviceLocation.detach(this); ai.xopc.mobile.gateway.DevicePersonalTools.detach(this); super.onStop() }
+  private val deviceDataPicker = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { ai.xopc.mobile.gateway.DeviceDataTools.result(it.resultCode, it.data) }
+  private val deviceDataPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { ai.xopc.mobile.gateway.DeviceDataTools.permissionResult() }
+  override fun onResume() { super.onResume(); ai.xopc.mobile.gateway.DeviceLocation.attach(this, locationPermissions); ai.xopc.mobile.gateway.DeviceDataTools.attach(this, deviceDataPicker, deviceDataPermission) }
+  override fun onStop() { ai.xopc.mobile.gateway.DeviceLocation.detach(this); ai.xopc.mobile.gateway.DeviceDataTools.detach(this); super.onStop() }
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)

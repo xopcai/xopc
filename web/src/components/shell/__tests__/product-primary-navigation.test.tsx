@@ -8,9 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const extensionState = vi.hoisted(() => ({ unreadCount: 0, items: [] as Array<Record<string, unknown>> }));
 
-vi.mock('@/features/personal-agent/use-personal-unread', () => ({
-  usePersonalUnread: () => extensionState.unreadCount,
-  personalUnreadLabel: (count: number) => count > 99 ? '99+' : String(count),
+vi.mock('@/features/assistant/use-assistant-unread', () => ({
+  useAssistantUnread: () => extensionState.unreadCount,
+  assistantUnreadLabel: (count: number) => count > 99 ? '99+' : String(count),
 }));
 
 vi.mock('@/features/extensions/extension-provider', () => ({
@@ -20,6 +20,7 @@ vi.mock('@/features/extensions/extension-provider', () => ({
 import { MobilePrimaryNav } from '@/components/shell/mobile-primary-nav';
 import { SidebarNavItems } from '@/components/shell/sidebar-nav-items';
 import { useNavOrderStore } from '@/stores/nav-order-store';
+import { createDefaultDisclosureState, useWorkspaceDisclosureStore } from '@/stores/workspace-disclosure-store';
 
 let container: HTMLDivElement;
 let unmount: () => void;
@@ -28,10 +29,17 @@ afterEach(() => {
   act(unmount);
   container.remove();
   useNavOrderStore.getState().setOrder([]);
+  useWorkspaceDisclosureStore.setState({ disclosure: createDefaultDisclosureState(), justUnlocked: null, spotlight: null });
   localStorage.removeItem('xopc-web-sidebar-nav-order');
   extensionState.items.length = 0;
   extensionState.unreadCount = 0;
 });
+
+function enableFullPreset() {
+  useWorkspaceDisclosureStore.setState({
+    disclosure: { ...createDefaultDisclosureState(), preset: 'full' },
+  });
+}
 
 function renderAt(path: string, node: ReactNode) {
   container = document.createElement('div');
@@ -49,19 +57,47 @@ function openMore(): HTMLButtonElement {
 
 describe('product primary navigation', () => {
   it('keeps the personal assistant first and active on its page', () => {
-    renderAt('/personal', <SidebarNavItems />);
+    renderAt('/assistant', <SidebarNavItems />);
 
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('/personal');
-    expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/personal');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/assistant');
+    expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/assistant');
+  });
+
+  it('shows only Personal and Work by default in focused mode and reveals unlocked domains', () => {
+    renderAt('/work', <SidebarNavItems />);
+    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
+      '/assistant',
+      '/work',
+    ]);
+
+    act(() => {
+      const base = createDefaultDisclosureState();
+      useWorkspaceDisclosureStore.setState({
+        disclosure: {
+          ...base,
+          modules: {
+            ...base.modules,
+            space: { unlocked: true, pinnedInNav: true, seenSpotlight: false },
+          },
+        },
+      });
+    });
+
+    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
+      '/assistant',
+      '/work',
+      '/space',
+    ]);
   });
 
   it('places Library below Work by default', () => {
+    enableFullPreset();
     renderAt('/projects/example', <SidebarNavItems />);
 
     const links = [...container.querySelectorAll('a')];
     expect(links.find(link => link.getAttribute('href') === '/space')?.textContent).toBe('Library');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/personal',
+      '/assistant',
       '/work',
       '/space',
       '/capabilities/extensions',
@@ -75,6 +111,7 @@ describe('product primary navigation', () => {
   });
 
   it.each(['/capabilities/connectors/service', '/capabilities/agents/main', '/capabilities/channels/telegram', '/capabilities/extensions'])('keeps Capabilities active for %s', (path) => {
+    enableFullPreset();
     renderAt(path, <SidebarNavItems />);
     expect(container.querySelector('a[href="/capabilities/extensions"]')?.getAttribute('aria-current')).toBe('page');
     expect(container.querySelector('a[href="/capabilities/extensions"]')?.textContent).toBe('Capabilities');
@@ -86,6 +123,7 @@ describe('product primary navigation', () => {
   });
 
   it.each(['/notes', '/notes/note-1'])('keeps Library active for %s', (path) => {
+    enableFullPreset();
     renderAt(path, <SidebarNavItems />);
     expect(container.querySelector('a[aria-current="page"]')?.getAttribute('href')).toBe('/space');
   });
@@ -93,21 +131,22 @@ describe('product primary navigation', () => {
   it.each([1, 9, 99, 100, 123])('shows %i unread replies beside Personal AI', count => {
     extensionState.unreadCount = count;
     renderAt('/', <SidebarNavItems />);
-    const badge = container.querySelector('a[href="/personal"] span[aria-label$="unread messages"]');
+    const badge = container.querySelector('a[href="/assistant"] span[aria-label$="unread messages"]');
     expect(badge?.textContent).toBe(count > 99 ? '99+' : String(count));
   });
 
   it('shows the unread badge with collapsed navigation', () => {
     extensionState.unreadCount = 123;
     renderAt('/', <SidebarNavItems collapsed />);
-    expect(container.querySelector('a[href="/personal"] span[aria-label$="unread messages"]')?.textContent).toBe('99+');
+    expect(container.querySelector('a[href="/assistant"] span[aria-label$="unread messages"]')?.textContent).toBe('99+');
   });
 
   it('puts Apps in More when the shortcut area is limited to three items', () => {
+    enableFullPreset();
     renderAt('/', <SidebarNavItems visibleLimit={3} />);
 
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal',
+      '/assistant',
       '/work',
       '/space',
       '/capabilities/extensions',
@@ -117,9 +156,10 @@ describe('product primary navigation', () => {
   });
 
   it('allows the visible shortcut area to shrink to one item', () => {
+    enableFullPreset();
     renderAt('/', <SidebarNavItems visibleLimit={1} />);
 
-    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/personal', '/work']);
+    expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/assistant', '/work']);
     expect(container.querySelector('button[aria-label="More navigation items"]')).not.toBeNull();
   });
 
@@ -147,6 +187,7 @@ describe('product primary navigation', () => {
   });
 
   it('appends installed extension pages that opt into sidebar navigation', () => {
+    enableFullPreset();
     extensionState.items.push({
       id: 'sample-extension',
       name: 'Sample extension',
@@ -178,6 +219,7 @@ describe('product primary navigation', () => {
   });
 
   it('drags a plugin app out of More, persists its position, and moves it back', () => {
+    enableFullPreset();
     extensionState.items.push({
       id: 'reading', activationEligible: true,
       ui: { contributions: { pages: [
@@ -203,7 +245,7 @@ describe('product primary navigation', () => {
     drag(work, 'dragover');
     drag(work, 'drop');
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal', '/extensions/reading/list', '/work', '/space', '/capabilities/extensions',
+      '/assistant', '/extensions/reading/list', '/work', '/space', '/capabilities/extensions',
     ]);
     const saved = JSON.parse(localStorage.getItem('xopc-web-sidebar-nav-order')!);
     expect(saved[0]).toBe('ext:reading:list');
@@ -223,6 +265,7 @@ describe('product primary navigation', () => {
   });
 
   it('moves Library above Work and preserves its position on remount', () => {
+    enableFullPreset();
     useNavOrderStore.getState().setOrder(['builtin:capabilities', 'builtin:work']);
     renderAt('/space', <SidebarNavItems />);
     const space = container.querySelector<HTMLAnchorElement>('a[href="/space"]')!;
@@ -251,10 +294,11 @@ describe('product primary navigation', () => {
   });
 
   it('ignores unrelated drops and safely reconciles unavailable and duplicate entries', () => {
+    enableFullPreset();
     useNavOrderStore.getState().setOrder(['ext:missing:page', 'builtin:automations', 'builtin:automations']);
     renderAt('/', <SidebarNavItems />);
     expect([...container.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/personal', '/work', '/space', '/capabilities/extensions', '/apps',
+      '/assistant', '/work', '/space', '/capabilities/extensions', '/apps',
     ]);
     const work = container.querySelector('a[href="/work"]')!;
     const event = new Event('drop', { bubbles: true, cancelable: true });
@@ -264,6 +308,7 @@ describe('product primary navigation', () => {
   });
 
   it('hides extension pages disabled pending a gateway restart', () => {
+    enableFullPreset();
     extensionState.items.push({
       id: 'disabled-extension',
       name: 'Disabled extension',
@@ -285,6 +330,7 @@ describe('product primary navigation', () => {
   });
 
   it('keeps extension pages available in the More group', () => {
+    enableFullPreset();
     extensionState.items.push({
       id: 'many-pages',
       name: 'Many pages',

@@ -24,7 +24,7 @@ import { ComposerContextBar, type ComposerContextBarProps } from '@/features/cha
 import { takeComposerAttachmentHandoff } from '@/features/chat/composer/composer-attachment-handoff';
 import type { ComposerAddActions } from './composer-add-menu';
 import { ComposerToolbar } from '@/features/chat/composer/composer-toolbar';
-import { PersonalComposerActions, PersonalComposerAttachButton } from '@/features/chat/composer/personal-composer-controls';
+import { AssistantComposerActions, AssistantComposerAttachButton } from '@/features/chat/composer/assistant-composer-controls';
 import { readLocalSessionDraft } from '../session/local-session-drafts';
 import { wireFollowUpAttachmentsToComposer } from '@/features/chat/composer/follow-up-attachments-wire';
 import { MAX_PENDING_FOLLOW_UPS } from '@/features/chat/follow-up/pending-follow-up.types';
@@ -894,7 +894,7 @@ export const ChatComposer = memo(function ChatComposer({
           }}
         />
 
-        {personal && !voice.voiceActive && <PersonalComposerAttachButton
+        {personal && !voice.voiceActive && <AssistantComposerAttachButton
           disabled={disabled || sendDisabled}
           attachmentCount={att.attachments.length}
           maxAttachments={MAX_CHAT_ATTACHMENTS}
@@ -1003,7 +1003,7 @@ export const ChatComposer = memo(function ChatComposer({
           />
         </div>
 
-        {personal ? <PersonalComposerActions
+        {personal ? <AssistantComposerActions
           disabled={disabled || sendDisabled || editNeedsPause}
           voiceActive={voice.voiceActive}
           hasDraft={hasDraft}

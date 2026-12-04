@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { copySqliteAssets } from './sqlite-assets.mjs';
-import { buildPersonalResultWorker } from './build-personal-result-worker.mjs';
+import { buildTaskResultWorker } from './build-task-result-worker.mjs';
 
 import { ELECTRON_GATEWAY_EXTERNALS } from './electron-runtime-externals.mjs';
 import { electronPiCredentialsPlugin } from './electron-pi-credentials.mjs';
@@ -262,9 +262,9 @@ export async function buildGatewayBundle({ cliBuild = false } = {}) {
 
   // The result parser must remain outside the gateway event loop in packaged builds too.
   if (cliBuild) {
-    writeFileSync(join(root, serverDir, 'result-extraction.js'), "export * from '../../src/personal-agent/result-extraction.js';\n");
+    writeFileSync(join(root, serverDir, 'result-extraction.js'), "export * from '../../src/tasks/result-reader/result-extraction.js';\n");
   } else {
-    await buildPersonalResultWorker(root, join(root, serverDir, 'result-extraction.js'), minify);
+    await buildTaskResultWorker(root, join(root, serverDir, 'result-extraction.js'), minify);
   }
 
   // Use pi's release worker, which is self-contained and supports data: URL startup.

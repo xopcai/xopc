@@ -8,7 +8,7 @@ const TAB_TO_SETTINGS_SECTION: Record<
   | 'settingsImports'
   | 'settingsOverview'
   | 'settingsAppearance'
-  | 'settingsPersonal'
+  | 'settingsAssistant'
   | 'settingsSystem'
   | 'settingsDesktopPet'
   | 'settingsDesktopApp'
@@ -27,7 +27,7 @@ const TAB_TO_SETTINGS_SECTION: Record<
   settingsOverview: 'overview',
   settingsAppearance: 'appearance',
   settingsKeyboardShortcuts: 'keyboard-shortcuts',
-  settingsPersonal: 'personal',
+  settingsAssistant: 'assistant',
   settingsSystem: 'system',
   settingsDesktopPet: 'desktop-pet',
   settingsDesktopApp: 'desktop-app',
@@ -61,7 +61,7 @@ export const ELECTRON_ONLY_SETTINGS_TABS = new Set<Tab>([
 /** Group by user intent; platform and advanced-mode visibility are applied by the rail. */
 export const SETTINGS_SHELL_NAV_GROUPS: readonly SettingsShellNavGroup[] = [
   { id: 'general', tabs: ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet'] },
-  { id: 'capabilities', tabs: ['settingsPersonal', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },
+  { id: 'capabilities', tabs: ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults'] },
   { id: 'connection', tabs: ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel', 'settingsMcpServer'] },
   { id: 'data', tabs: ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp'] },
   { id: 'diagnostics', tabs: ['settingsRuntimes', 'tracing', 'logs'] },

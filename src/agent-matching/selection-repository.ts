@@ -88,7 +88,7 @@ export class AgentSelectionRepository {
     const id = randomUUID();
     const now = Date.now();
     db.prepare(`INSERT INTO agent_selection_records(id, conversation_id, transcript_id, input_id,
-      personal_request_id, decision_group_id, previous_selection_id, idempotency_key, request_hash,
+      assistant_request_id, decision_group_id, previous_selection_id, idempotency_key, request_hash,
       selected_agent_id, selected_agent_revision, matcher_version, catalog_revision, requirements_json,
       selected_profile_json, assessment_json, candidates_json, selection_source, reason_source, selection_reason, status, reason_code, created_at, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, input.conversationId,

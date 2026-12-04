@@ -11,6 +11,10 @@ import {
   XopcSpacesLayout,
   XopcSpaceVisibilitySchedule,
 } from './spacesModels';
+import {
+  isCoreMobileTabUnlocked,
+  XopcWorkspaceDisclosureState,
+} from './workspaceDisclosure';
 
 const FALLBACK_REPLACEMENT_ORDER: XopcReplaceableMobileTab[] = [
   'library',
@@ -109,6 +113,7 @@ export function resolveMobileTabLayout(
   installedExtensionIds: string[],
   attentionSpaceIds: string[] = [],
   nowMs: number = Date.now(),
+  disclosure?: XopcWorkspaceDisclosureState,
 ): XopcResolvedMobileTabLayout {
   const installedSet = new Set<string>(installedExtensionIds);
   const scheduledNow = activeScheduledSpaces(layout, nowMs);
@@ -150,7 +155,11 @@ export function resolveMobileTabLayout(
 
   const allowedCoreTabs: XopcMobileTab[] = [];
   for (const coreTab of CORE_MOBILE_TABS) {
-    if (coreTab !== 'ada' && !replaced.includes(coreTab as XopcReplaceableMobileTab)) {
+    if (
+      coreTab !== 'ada' &&
+      !replaced.includes(coreTab as XopcReplaceableMobileTab) &&
+      (!disclosure || isCoreMobileTabUnlocked(disclosure, coreTab))
+    ) {
       allowedCoreTabs.push(coreTab);
     }
   }
@@ -191,9 +200,13 @@ export function resolveMobileTabLayout(
     if (visible.length < 5) visible.push(tab);
   }
 
+  const visibleRelocated: XopcReplaceableMobileTab[] = disclosure
+    ? replaced.filter((tab: XopcReplaceableMobileTab): boolean => isCoreMobileTabUnlocked(disclosure, tab))
+    : replaced;
+
   return {
     visibleBottomTabs: visible.slice(0, 5),
-    relocatedCoreTabs: replaced,
+    relocatedCoreTabs: visibleRelocated,
     activeScheduledSpaceIds: scheduledNow,
   };
 }

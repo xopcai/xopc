@@ -407,7 +407,7 @@
     "listUsesGlobalSettings": "Uses global settings",
     "listNoDescription": "No description yet.",
     "listModelLabel": "Model",
-    "listPersonalAgentDescription": "A personal AI that adapts its responses to the user and coordinates work.",
+    "listAssistantRecordDescription": "A personal AI that adapts its responses to the user and coordinates work.",
     "editorChatModel": "Chat",
     "editorIntentFast": "Fast",
     "editorIntentReasoning": "Reasoning",

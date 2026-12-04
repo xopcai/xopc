@@ -11,7 +11,7 @@ describe('settings navigation information architecture', () => {
   it('groups destinations by user intent without duplicates or a catch-all system group', () => {
     expect(SETTINGS_SHELL_NAV_GROUPS.map(group => [group.id, group.tabs])).toEqual([
       ['general', ['settingsOverview', 'settingsAppearance', 'settingsKeyboardShortcuts', 'settingsSystem', 'settingsUpdates', 'settingsDesktopPet']],
-      ['capabilities', ['settingsPersonal', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults']],
+      ['capabilities', ['settingsAssistant', 'settingsModels', 'settingsSearch', 'settingsAgentDefaults']],
       ['connection', ['settingsGateway', 'settingsDevices', 'settingsAgentBrowser', 'settingsComputerUse', 'settingsTunnel', 'settingsMcpServer']],
       ['data', ['settingsImports', 'sessions', 'usage', 'settingsShares', 'settingsDesktopApp']],
       ['diagnostics', ['settingsRuntimes', 'tracing', 'logs']],

@@ -29,10 +29,10 @@ extension AgentSummary {
 
     func localizedDescription(_ locale: Locale) -> String {
         let value = description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if id.range(of: #"^personal-[a-f0-9]{12}$"#, options: .regularExpression) != nil,
+        if id.range(of: #"^assistant-[a-f0-9]{12}$"#, options: .regularExpression) != nil,
            value.isEmpty || value.caseInsensitiveCompare("A personal AI that adapts its responses to the user and coordinates work.") == .orderedSame
         {
-            return AppLocalization.string("agent_personal_description", locale: locale)
+            return AppLocalization.string("agent_assistant_description", locale: locale)
         }
         guard let entry = Self.builtIns[id], value.isEmpty || entry.descriptions.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame })
         else { return value }
@@ -130,7 +130,7 @@ struct AgentPicker: View {
     let configuration: GatewayConfiguration
     let agents: [AgentSummary]
     let currentID: String?
-    let personal: PersonalAgentRecord?
+    let assistant: AssistantRecord?
     let select: (String) -> Void
     var onSelectProjectAgent: ((ProjectRecord, String) -> Void)?
 
@@ -189,8 +189,8 @@ struct AgentPicker: View {
 
     private func agentRow(_ agent: AgentSummary) -> some View {
         HStack(spacing: 12) {
-            if let personal, personal.agentId == agent.id {
-                PersonalAgentAvatar(configuration: configuration, agent: personal, size: 42, active: false)
+            if let assistant, assistant.agentId == agent.id {
+                AssistantAvatar(configuration: configuration, agent: assistant, size: 42, active: false)
             } else {
                 ConfiguredAgentAvatar(configuration: configuration, agent: agent, size: 42, active: false)
             }

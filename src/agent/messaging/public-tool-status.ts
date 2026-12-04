@@ -105,7 +105,7 @@ export function formatChannelAmbientToolStatus(toolName: string, _args?: unknown
   if (id === 'computer_use') return 'Working on your computer…';
   if (id === 'browser_use') return 'Browsing the web…';
   if (id === 'image_generate') return 'Creating an image…';
-  if (id === 'delegate_task' || id === 'personal_task') return 'Setting up the task…';
+  if (id === 'delegate_task' || id === 'delegate_task') return 'Setting up the task…';
 
   const activity = resolveToolActivity(toolName, 'running');
   if (activity.category === 'web' && activity.action === 'search') return 'Searching the web…';

@@ -24,7 +24,7 @@ export function getGatewayPrincipal(c: Context): GatewayPrincipal {
   return principal;
 }
 
-export function getPersonalOwnerId(c: Context): string | null {
+export function getAssistantOwnerId(c: Context): string | null {
   const principal = getGatewayPrincipal(c);
   if (principal.kind === 'owner') return 'local-owner';
   if (principal.kind !== 'device' || !principal.deviceId) return null;

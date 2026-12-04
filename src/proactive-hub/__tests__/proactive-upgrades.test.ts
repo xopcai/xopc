@@ -7,7 +7,7 @@ import { serve } from '@hono/node-server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentCatalogRepository } from '../../agent-catalog/repository.js';
-import { createPersonalAttentionTool } from '../../agent/tools/personal-attention-tool.js';
+import { createFollowUpTool } from '../../agent/tools/follow-up-tool.js';
 import { ConfigSchema } from '../../config/schema.js';
 import { createHonoApp } from '../../gateway/hono/app.js';
 import type { GatewayService } from '../../gateway/service.js';
@@ -17,9 +17,9 @@ import {
   getProactivitySettings,
   patchProactivitySettings,
   saveAttention,
-} from '../../personal-agent/proactivity/repository.js';
-import { PersonalProactivityService } from '../../personal-agent/proactivity/service.js';
-import { personalAgentId, personalConversationId } from '../../personal-agent/repository.js';
+} from '../proactivity/repository.js';
+import { ProactivityService } from '../proactivity/service.js';
+import { assistantAgentId, assistantConversationId } from '../../assistant/repository.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
@@ -38,7 +38,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
   let dir: string;
   let now: number;
   const ownerId = 'local-owner';
-  const conversationId = personalConversationId(ownerId);
+  const conversationId = assistantConversationId(ownerId);
   const config = ConfigSchema.parse({});
 
   beforeEach(() => {
@@ -59,8 +59,8 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
 
     const catalog = new AgentCatalogRepository();
     catalog.ensureInitialized();
-    catalog.create({ id: personalAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
-    createConversation({ agentId: personalAgentId(ownerId), sourceChannel: 'webchat', customData: { personalAgent: true } }, '', conversationId);
+    catalog.create({ id: assistantAgentId(ownerId), profile: { name: 'Ada' } }, { ready: true });
+    createConversation({ agentId: assistantAgentId(ownerId), sourceChannel: 'webchat', customData: { assistant: true } }, '', conversationId);
     setSessionConfig(conversationId, { fixedModel: true }, dir);
   });
 
@@ -139,7 +139,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     expect(collectSignalReadOnlyContext({ ownerId, signal, config: localOnlyConfig, now })).toEqual([]);
   });
 
-  it('feeds live proactive signals into PersonalProactivityService evaluation and allows dynamic 15m wakeups', async () => {
+  it('feeds live proactive signals into ProactivityService evaluation and allows dynamic 15m wakeups', async () => {
     const sourceId = appendTranscriptEntry(conversationId, {
       role: 'user',
       content: '帮我继续关注试点发布阻塞，有进展告诉我',
@@ -163,7 +163,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     // A matching external proactive signal arrives before wakeup
     const signalItem = saveProactiveItem({
       ownerId,
-      agentId: personalAgentId(ownerId),
+      agentId: assistantAgentId(ownerId),
       coalesceKey: 'github:pilot:184',
       sourceEventIds: ['evt-gh-184'],
       tier: 'tier_a_inbox',
@@ -203,7 +203,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       });
     });
     const notify = vi.fn();
-    const service = new PersonalProactivityService({
+    const service = new ProactivityService({
       ownerId,
       getConfig: () => config,
       isAvailable: () => true,
@@ -224,7 +224,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
 
   it('creates, updates, checks, and resolves a unified FollowUpMatter via personal_attention tool', async () => {
     const onMatterMutated = vi.fn();
-    const tool = createPersonalAttentionTool({
+    const tool = createFollowUpTool({
       getConversationId: () => conversationId,
       getConfig: () => config,
       onMatterMutated,
@@ -311,7 +311,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
 
     const item = saveProactiveItem({
       ownerId,
-      agentId: personalAgentId(ownerId),
+      agentId: assistantAgentId(ownerId),
       coalesceKey: 'gmail:thread-sarah',
       sourceEventIds: ['evt-mail-1'],
       tier: 'tier_a_inbox',
@@ -366,7 +366,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     expect(replayed.humanResolution?.executedAction?.taskId).toBe('task-exec-1');
   });
 
-  it('serves unified GET /api/personal-agent/following overview for Personal UI', async () => {
+  it('serves unified GET /api/proactivity/following overview for Personal UI', async () => {
     const sourceId = appendTranscriptEntry(conversationId, {
       role: 'user',
       content: '帮我继续关注发布会物料准备，下周再看',
@@ -382,7 +382,7 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
       nextCheckAt: now + 3_600_000,
     }, now);
 
-    const tool = createPersonalAttentionTool({
+    const tool = createFollowUpTool({
       getConversationId: () => conversationId,
       getConfig: () => config,
     });
@@ -415,10 +415,10 @@ describe('Proactive upgrades: live context probes, watch delegation, action clos
     try {
       if (!server.listening) await once(server, 'listening');
       const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-      const unauth = await fetch(`${base}/api/personal-agent/following`);
+      const unauth = await fetch(`${base}/api/proactivity/following`);
       expect(unauth.status).toBe(401);
 
-      const response = await fetch(`${base}/api/personal-agent/following`, {
+      const response = await fetch(`${base}/api/proactivity/following`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       expect(response.status).toBe(200);

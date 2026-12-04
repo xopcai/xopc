@@ -12,16 +12,16 @@ import {
 import { xopcClickEffect } from '../common/motionTokens';
 import { XopcSpaceSummary } from '../common/spacesModels';
 import { appThemeColors, xopcSurfaceBackgroundHex, XopcThemeColors } from '../common/themePalette';
-import { XopcPersonalAgentRecord } from '../model/personalAgent';
+import { XopcAssistantRecord } from '../model/assistant';
 import { XopcSpaceAppIcon } from './CapabilityLogo';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 
 @ComponentV2
 export struct XopcFloatingTabBar {
   @Param selectedTab: XopcMobileTab = 'ada';
-  @Param personalAgent: XopcPersonalAgentRecord | null = null;
-  @Param personalUnread: number = 0;
-  @Param personalActive: boolean = false;
+  @Param assistant: XopcAssistantRecord | null = null;
+  @Param assistantUnread: number = 0;
+  @Param assistantActive: boolean = false;
   @Param conversationsUnread: number = 0;
   @Param conversationsActive: boolean = false;
   @Param pendingAttention: number = 0;
@@ -35,7 +35,7 @@ export struct XopcFloatingTabBar {
   @Local colors: XopcThemeColors = appThemeColors;
 
   private adaLabel(): string {
-    const name = this.personalAgent?.displayName?.trim() ?? '';
+    const name = this.assistant?.displayName?.trim() ?? '';
     return name || 'Ada';
   }
 
@@ -53,8 +53,8 @@ export struct XopcFloatingTabBar {
   }
 
   private adaAccessibilityLabel(): string {
-    if (this.personalUnread > 0) return this.adaLabel() + ', ' + this.personalUnread.toString() + ' 条未读消息';
-    if (this.personalActive) return this.adaLabel() + ', 正在回答';
+    if (this.assistantUnread > 0) return this.adaLabel() + ', ' + this.assistantUnread.toString() + ' 条未读消息';
+    if (this.assistantActive) return this.adaLabel() + ', 正在回答';
     return this.adaLabel();
   }
 
@@ -91,17 +91,17 @@ export struct XopcFloatingTabBar {
     Button({ type: ButtonType.Normal }) {
       Column({ space: 1 }) {
         Stack({ alignContent: Alignment.TopEnd }) {
-          XopcPersonalAgentAvatar({
+          XopcAssistantAvatar({
             extent: 20,
             compact: true,
             activePage: false,
-            agentId: this.personalAgent?.agentId ?? '',
-            appearance: this.personalAgent?.appearance ?? 'loopi',
-            revision: this.personalAgent?.revision ?? 0,
+            agentId: this.assistant?.agentId ?? '',
+            appearance: this.assistant?.appearance ?? 'loopi',
+            revision: this.assistant?.revision ?? 0,
           })
-          if (this.personalUnread > 0) {
-            this.tabBadge(this.personalUnread, false)
-          } else if (this.personalActive) {
+          if (this.assistantUnread > 0) {
+            this.tabBadge(this.assistantUnread, false)
+          } else if (this.assistantActive) {
             this.tabActiveDot(this.colors.accent)
           }
         }.width(26).height(21).alignContent(Alignment.Center)
@@ -273,7 +273,7 @@ export struct XopcFloatingTabBar {
         }
         .id('floating-tab-bar')
         .width('100%')
-        .constraintSize({ maxWidth: 460 })
+        .constraintSize({ maxWidth: this.visibleTabs.length <= 2 ? 224 : (this.visibleTabs.length === 3 ? 316 : 460) })
         .height(FLOATING_TAB_BAR_HEIGHT_VP)
         .padding({ left: 4, right: 4 })
         .borderRadius(FLOATING_TAB_BAR_HEIGHT_VP / 2)

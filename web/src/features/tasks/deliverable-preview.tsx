@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { parseFileResourceArtifactUri, productReferenceRoute, type PersonalDeliverable } from '@xopcai/gateway-contract';
+import { parseFileResourceArtifactUri, productReferenceRoute, type Deliverable } from '@xopcai/gateway-contract';
 import { X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -16,7 +16,7 @@ function externalUrl(value: string | undefined) {
 }
 
 export function DeliverablePreview({ item, workspaceScope, conversationId, backgroundPath, zh, className, children }: {
-  item: PersonalDeliverable; workspaceScope?: string; conversationId?: string; backgroundPath: string;
+  item: Deliverable; workspaceScope?: string; conversationId?: string; backgroundPath: string;
   zh: boolean; className: string; children: ReactNode;
 }) {
   const { artifact, reference, task } = item;

@@ -11,7 +11,7 @@ import { layoutState, XopcLayoutState } from '../service/layoutState';
 import { appSettings } from '../service/settings';
 import { XopcHttpError } from '../service/transport';
 import { XopcCapabilityLogo } from './CapabilityLogo';
-import { XopcPersonalAgentAvatar } from './PersonalAgentAvatar';
+import { XopcAssistantAvatar } from './AssistantAvatar';
 import { XopcListSkeleton } from './MobileComponents';
 
 interface CapabilityChoice { id: string; label: string; }
@@ -611,7 +611,7 @@ export struct XopcCapabilityPanelView {
   panelHeader() {
     Row({ space: 10 }) {
       if (this.category === 'agents') {
-        XopcPersonalAgentAvatar({ agentId: this.itemId, extent: 44, compact: true, activePage: false,
+        XopcAssistantAvatar({ agentId: this.itemId, extent: 44, compact: true, activePage: false,
           appearance: this.appearance, revision: this.avatarRevision,
           avatarReference: this.avatarReference, fallbackLabel: this.itemName })
       } else {

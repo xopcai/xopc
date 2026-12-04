@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 
 import type { TaskEvidence, TaskRunReceipt } from '@xopcai/gateway-contract';
 
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { resolveMediaBufferPath } from '../media/store.js';
 import { tryParseMediaUri } from '../media/uri.js';
 import { assertTaskHandoffAccess, type TaskHandoff } from './task-handoff.js';
@@ -23,7 +23,7 @@ export function taskJsonAcceptance(task: TaskAggregate, handoff: TaskHandoff | u
   const request = handoff?.originalRequest?.trim();
   const contract = task.contract;
   if (!handoff || handoff.kind === 'workspace_files' || !request || request.length > 512 || contract?.acceptancePolicy !== 'verified_auto' || contract.resultPolicy !== 'selected'
-    || !isPersonalConversation(handoff.conversationId) || task.priority === 'critical'
+    || !isAssistantConversation(handoff.conversationId) || task.priority === 'critical'
     || contract.constraints.length || contract.risks.length || contract.approvalRequired.length || contract.assumptions.length
     || contract.outputDestinations.length || handoff.attachments.length || handoff.sources.length || handoff.requestedSources?.length
     || handoff.completeness.unresolvedReferences.length || handoff.completeness.omitted.length || handoff.conversationExcerpts?.length

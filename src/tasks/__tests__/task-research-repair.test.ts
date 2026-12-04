@@ -21,7 +21,7 @@ import { applyResearchReview, bindResearchSources, mergeResearchSubmission, subm
 import { buildResearchRepair } from '../task-research-repair.js';
 import { TaskJudgeService } from '../../agent/tasks/task-judge-service.js';
 import { ACCEPTANCE_REPAIR_READ_TOOLS, canResumeAfterModelFailure } from '../../agent/orchestration/turn-recovery.js';
-import { parsePersonalReplyDraft, type PersonalReplyPacket } from '../../personal-agent/reply-composer.js';
+import { parseAssistantReplyDraft, type AssistantReplyPacket } from '../../assistant/reply-composer.js';
 
 const submission = { sources: [{ id: 'source', excerpt: 'Actual price 1/hour.' }],
   claims: [{ id: 'price', statement: 'Price 1/hour.', kind: 'fact' as const, sourceIds: ['source'] }] };
@@ -309,10 +309,10 @@ describe('personal repair benchmark v1', () => {
     const x = execution(); const result = await submitTaskResearchResult(x.worker.key, 'review', submission, undefined, review);
     const research = { ...result, checks: Array.from({ length: 10 }, (_, index) => ({ criterionIndex: index, criterion: `Criterion ${index}`,
       status: index === 9 ? 'unverified' as const : 'passed' as const, claimIds: ['price'], note: 'Fixture' })) };
-    const packet = { report: 'Data is ready; one process constraint remains unverified.', delivery: { outcome: { research } } } as PersonalReplyPacket;
-    expect(() => parsePersonalReplyDraft('九项验收中八项已通过。', packet)).toThrow(/counts/);
-    expect(parsePersonalReplyDraft('十项验收中九项已通过。', packet)).toContain('十项');
-    expect(parsePersonalReplyDraft('数据与文件已返回，一项过程约束尚未核实。', packet)).toContain('尚未核实');
+    const packet = { report: 'Data is ready; one process constraint remains unverified.', delivery: { outcome: { research } } } as AssistantReplyPacket;
+    expect(() => parseAssistantReplyDraft('九项验收中八项已通过。', packet)).toThrow(/counts/);
+    expect(parseAssistantReplyDraft('十项验收中九项已通过。', packet)).toContain('十项');
+    expect(parseAssistantReplyDraft('数据与文件已返回，一项过程约束尚未核实。', packet)).toContain('尚未核实');
   });
   it('A15-amendment: targeted repair preserves prior evidence and explicitly retires obsolete claims', async () => {
     const x = execution(); const previous = await submitTaskResearchResult(x.worker.key, 'review', submission, undefined, review);

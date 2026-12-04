@@ -1,4 +1,4 @@
-import { PERSONAL_PROACTIVE_MESSAGE_TYPE, PersonalProactiveMessageSchema } from '@xopcai/gateway-contract';
+import { PROACTIVE_MESSAGE_TYPE, ProactiveMessageSchema } from '@xopcai/gateway-contract';
 import { z } from 'zod';
 
 import { AgentCatalogRepository } from '../agent-catalog/repository.js';
@@ -6,17 +6,17 @@ import { resolveModelRouteForRole } from '../config/agent-model-intents.js';
 import type { AutomationEventEnvelope } from '../automations/domain/types.js';
 import type { Config } from '../config/schema.js';
 import { listKnowledgeItems } from '../knowledge-memory/index.js';
-import { personalConversationState } from '../personal-agent/conversation-state.js';
+import { assistantConversationState } from '../assistant/conversation-state.js';
 import {
   getUsedInferredDailyMessages,
   proactiveDeliveryGovernor,
-} from '../personal-agent/proactivity/delivery-governor.js';
+} from './proactivity/delivery-governor.js';
 import {
   getProactivitySettings,
   isQuiet,
   reserveModelCall,
-} from '../personal-agent/proactivity/repository.js';
-import { getPersonalAgent, resolvePersonalOwnerId } from '../personal-agent/repository.js';
+} from './proactivity/repository.js';
+import { getAssistant, resolveAssistantOwnerId } from '../assistant/repository.js';
 import { resolveModel } from '../providers/index.js';
 import { completeWithResolvedCredentials } from '../providers/model-call.js';
 import { extractAssistantText, getAssistantMessageErrorReason, stripCodeFences } from '../providers/model-response.js';
@@ -41,7 +41,7 @@ import {
   saveProactiveItem,
   type Gate1AdmissionResult,
 } from './repository.js';
-import { hasCoveringOneShotFollowUp } from '../personal-agent/proactivity/one-shot-follow-up.js';
+import { hasCoveringOneShotFollowUp } from './proactivity/one-shot-follow-up.js';
 import {
   computeProactiveDisruptionPenalty,
   preTriageSignalDeterministically,
@@ -118,7 +118,7 @@ export class ProactiveHubService {
   constructor(private readonly deps: ProactiveHubDeps) {}
 
   private ownerId(): string {
-    return resolvePersonalOwnerId(this.deps.ownerId);
+    return resolveAssistantOwnerId(this.deps.ownerId);
   }
 
   private now(): number {
@@ -220,7 +220,7 @@ export class ProactiveHubService {
   }
 
   flushDigest(windowLabel?: string): ProactiveItem | null {
-    const personal = getPersonalAgent(this.ownerId());
+    const personal = getAssistant(this.ownerId());
     const agentId = personal?.agentId ?? 'main';
     const digest = flushPulseDigestBatch({
       ownerId: this.ownerId(),
@@ -250,7 +250,7 @@ export class ProactiveHubService {
       if (this.deps.callModel) {
         return await this.deps.callModel(operation, prompt, controller.signal);
       }
-      const personal = getPersonalAgent(ownerId);
+      const personal = getAssistant(ownerId);
       const targetAgentId = personal && new AgentCatalogRepository().get(personal.agentId)
         ? personal.agentId
         : 'main';
@@ -279,7 +279,7 @@ export class ProactiveHubService {
   private collectReadOnlyKnowledge(signal: CoalescedSignal, anchorProjectId?: string): ScoutReadOnlyContext[] {
     const config = this.deps.getConfig();
     if (!config.userContext.enabled || !config.userContext.knowledgeMemory.enabled) return [];
-    const personal = getPersonalAgent(this.ownerId());
+    const personal = getAssistant(this.ownerId());
     if (personal && !resolveUserContextSessionAccess(config, personal.conversationId).knowledge) return [];
 
     const items = listKnowledgeItems({
@@ -300,9 +300,9 @@ export class ProactiveHubService {
 
   private computeDisruptionPenalty(ownerId: string, now: number): number {
     const settings = getProactivitySettings(ownerId);
-    const personal = getPersonalAgent(ownerId);
+    const personal = getAssistant(ownerId);
     const conversationBusy = Boolean(
-      personal && (!personalConversationState(personal.conversationId).idle || !this.deps.isConversationAvailable(personal.conversationId)),
+      personal && (!assistantConversationState(personal.conversationId).idle || !this.deps.isConversationAvailable(personal.conversationId)),
     );
     return computeProactiveDisruptionPenalty({
       quietHours: isQuiet(now, settings),
@@ -320,7 +320,7 @@ export class ProactiveHubService {
   private async processSignal(signal: CoalescedSignal): Promise<void> {
     const now = this.now();
     const ownerId = signal.ownerId;
-    const personal = getPersonalAgent(ownerId);
+    const personal = getAssistant(ownerId);
     const agentId = personal?.agentId ?? 'main';
     const syntheticEnvelope: AutomationEventEnvelope = {
       id: signal.latestEventId,
@@ -563,7 +563,7 @@ export class ProactiveHubService {
   private deliverPendingChatEscalations(): void {
     const now = this.now();
     const ownerId = this.ownerId();
-    const personal = getPersonalAgent(ownerId);
+    const personal = getAssistant(ownerId);
     if (!personal || personal.state !== 'ready') return;
 
     const preflight = proactiveDeliveryGovernor.check({
@@ -613,7 +613,7 @@ export class ProactiveHubService {
           && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(item.provenance.matchedThreadId)
           ? item.provenance.matchedThreadId
           : item.id;
-        const message = PersonalProactiveMessageSchema.parse({
+        const message = ProactiveMessageSchema.parse({
           version: 1,
           outreachId: item.id,
           threadId: validThreadUuid,
@@ -629,7 +629,7 @@ export class ProactiveHubService {
         });
         const entry = appendTranscriptEntry(personal.conversationId, {
           role: 'custom',
-          customType: PERSONAL_PROACTIVE_MESSAGE_TYPE,
+          customType: PROACTIVE_MESSAGE_TYPE,
           content: message.text,
           details: message,
           display: true,

@@ -24,7 +24,7 @@ export function flushClarificationNotifications(persist: (plan: NotificationPlan
     for (const row of rows) {
       const wait = getClarification(String(row.wait_id));
       if (wait && !wait.taskRunId) {
-        const session = db.prepare("SELECT json_extract(custom_data_json, '$.personalAgent') AS personal FROM sessions WHERE conversation_id = ?")
+        const session = db.prepare("SELECT json_extract(custom_data_json, '$.assistant') AS personal FROM sessions WHERE conversation_id = ?")
           .get(wait.conversationId) as { personal: number | null } | undefined;
         const personal = session?.personal === 1;
         const notification: NotificationPlan['notification'] = {

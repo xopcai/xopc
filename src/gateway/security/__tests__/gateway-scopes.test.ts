@@ -43,10 +43,10 @@ describe('gateway scopes', () => {
     }
   });
   it('maps read and write operations separately', () => {
-    expect(requiredGatewayScope('GET', '/api/personal-agent')).toBe('sessions.read');
-    expect(requiredGatewayScope('POST', '/api/personal-agent')).toBe('sessions.write');
-    expect(requiredGatewayScope('PATCH', '/api/personal-agent/profile')).toBe('sessions.write');
-    expect(requiredGatewayScope('PUT', '/api/personal-agent/avatar')).toBe('sessions.write');
+    expect(requiredGatewayScope('GET', '/api/assistant')).toBe('sessions.read');
+    expect(requiredGatewayScope('POST', '/api/assistant')).toBe('sessions.write');
+    expect(requiredGatewayScope('PATCH', '/api/assistant/profile')).toBe('sessions.write');
+    expect(requiredGatewayScope('PUT', '/api/assistant/avatar')).toBe('sessions.write');
     expect(requiredGatewayScope('GET', '/api/user-context/avatar')).toBe('sessions.read');
     expect(requiredGatewayScope('PUT', '/api/user-context/avatar')).toBe('sessions.write');
     expect(requiredGatewayScope('DELETE', '/api/user-context/avatar')).toBe('sessions.write');
@@ -55,8 +55,8 @@ describe('gateway scopes', () => {
     expect(requiredGatewayScope('POST', '/api/self-config/changes/chg-1/rollback')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/setup/models')).toBe('gateway.admin');
     expect(requiredGatewayScope('PUT', '/api/agents/personal/avatar')).toBe('gateway.admin');
-    expect(requiredGatewayScope('GET', '/api/personal-agent/activity')).toBe('tasks.read');
-    expect(requiredGatewayScope('GET', '/api/personal-agent-other')).toBe('gateway.admin');
+    expect(requiredGatewayScope('GET', '/api/assistant/activity')).toBe('tasks.read');
+    expect(requiredGatewayScope('GET', '/api/assistant-other')).toBe('gateway.admin');
     expect(requiredGatewayScope('POST', '/api/automations/simulate')).toBe('automations.read');
     expect(requiredGatewayScope('POST', '/api/automations/draft')).toBe('automations.write');
     expect(requiredGatewayScope('POST', '/api/automations/simulate-other')).toBe('automations.write');

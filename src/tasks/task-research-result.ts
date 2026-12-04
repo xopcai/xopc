@@ -10,7 +10,7 @@ import { completeTaskModelCall } from './task-model-call.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
 import { isXopcDatabaseOpen } from '../storage/sqlite/connection.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
-import { sanitizePersonalResultFileLinks } from '../personal-agent/result-file-links.js';
+import { sanitizeTaskResultFileLinks } from './result-reader/result-file-links.js';
 import { createLogger } from '../utils/logger.js';
 import { readMediaReference } from '../media/media-reference.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
@@ -74,7 +74,7 @@ function replaceFinalArtifacts(
 function comparableReviewInput(result: TaskResearchResult) {
   return JSON.stringify({
     sources: result.sources, claims: result.claims.map(({ id, statement, kind, sourceIds }) => ({ id, statement, kind, sourceIds })),
-    finalText: result.finalText, personalResultHash: result.personalResultHash, followUp: result.followUp,
+    finalText: result.finalText, taskResultHash: result.taskResultHash, followUp: result.followUp,
   });
 }
 
@@ -324,7 +324,7 @@ export async function submitTaskResearchResult(conversationId: string, toolCallI
   const task = new TaskRepository().require(link.taskId);
   const criteria = task.contract?.acceptanceCriteria ?? [];
   if (criteria.length > 40) throw new Error('Research acceptance exceeds 40 criteria');
-  const finalText = input.finalText ? sanitizePersonalResultFileLinks(input.finalText) : undefined;
+  const finalText = input.finalText ? sanitizeTaskResultFileLinks(input.finalText) : undefined;
   if (input.finalText && (!finalText || finalText === 'NO_REPLY')) throw new Error('Submit the actual final chat text.');
   const { rows, tools } = taskResearchEvidence(conversationId);
   let result = TaskResearchResultSchema.parse({ version: 1, contractVersion: task.latestContractVersion,

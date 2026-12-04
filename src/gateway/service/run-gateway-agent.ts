@@ -55,8 +55,8 @@ import type { UserTurnAttachment } from '../user-turn-input.js';
 import type { AgentSourceContext } from '../../agent/source-context/types.js';
 import { describeActiveExecution, type ActiveExecution } from './active-execution.js';
 import { listTaskUpdateTriggers } from '../../storage/sqlite/session-input-repository.js';
-import { isPersonalConversation } from '../../personal-agent/repository.js';
-import { recordPersonalPerformance } from '../../personal-agent/performance.js';
+import { isAssistantConversation } from '../../assistant/repository.js';
+import { recordAssistantPerformance } from '../../assistant/performance.js';
 import { findSessionInputByRunId } from '../../storage/sqlite/session-input-repository.js';
 import { resolveAgentTurnTimeoutMs } from '../../agent/orchestration/run-agent-turn-with-timeout.js';
 import type { AgentReactionService } from '../agent-reactions/reaction.js';
@@ -162,7 +162,7 @@ export async function *runGatewayAgent(
   }
 
   const streamConversationId = webchatConversationId ?? chatId;
-  const personalTurn = channel === 'webchat' && isPersonalConversation(streamConversationId);
+  const personalTurn = channel === 'webchat' && isAssistantConversation(streamConversationId);
   const inputId = personalTurn ? findSessionInputByRunId(streamConversationId, runId)?.id : undefined;
   if (webchatConversationId) {
     if (!webchatMetadata) throw new Error('Session metadata is unavailable');
@@ -190,7 +190,7 @@ export async function *runGatewayAgent(
     });
   }
   const mapper = new ChatStreamMapper({ runId, conversationId: streamConversationId, channel,
-    ...(isPersonalConversation(streamConversationId) ? { textSurface: 'conversation' as const } : {}),
+    ...(isAssistantConversation(streamConversationId) ? { textSurface: 'conversation' as const } : {}),
     startsNewBubble: origin.type === 'system' && origin.source === 'task_update',
     ...(origin.type === 'system' && origin.source === 'task_update' && webchatConversationId
       ? { taskTrigger: listTaskUpdateTriggers(webchatConversationId).get(runId) } : {}) });
@@ -241,7 +241,7 @@ export async function *runGatewayAgent(
         const queueMs = Math.max(0, runStartedAtMs - inputReceivedAtMs);
         log.info({ conversationId: streamConversationId, runId, channel, phase: 'first_response_text',
           latencyMs, inputToTextMs: queueMs + latencyMs, queueMs }, 'Gateway first response text ready');
-        if (personalTurn) recordPersonalPerformance({ phase: 'first_text', conversationId: streamConversationId,
+        if (personalTurn) recordAssistantPerformance({ phase: 'first_text', conversationId: streamConversationId,
           inputId, runId, durationMs: queueMs + latencyMs, status: 'success' });
       }
       if (taskRun) captureTaskEvent(event);
@@ -591,7 +591,7 @@ export async function *runGatewayAgent(
     throw error;
   } finally {
     reactionWindow?.abort();
-    if (personalTurn) recordPersonalPerformance({ phase: 'turn_complete', conversationId: streamConversationId,
+    if (personalTurn) recordAssistantPerformance({ phase: 'turn_complete', conversationId: streamConversationId,
       inputId, runId, durationMs: Math.max(0, runStartedAtMs - inputReceivedAtMs) + performance.now() - runStartedMonotonic,
       status: terminalStatus === 'success' ? 'success' : terminalStatus === 'cancelled' ? 'cancelled' : 'error' });
     if (taskRun) {

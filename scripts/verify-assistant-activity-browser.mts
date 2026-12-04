@@ -436,7 +436,7 @@ try {
   }));
   let personalIdleLatency: { firstVisibleMs: number; queueMs: number; preparationTimings: Record<string, number> } | undefined;
   if (verifyPersonalIdle) {
-    const provision = await context.request.post(base + '/api/personal-agent', {
+    const provision = await context.request.post(base + '/api/assistant', {
       headers: { Origin: base, 'Sec-Fetch-Site': 'same-origin' },
       data: { model: route.primary, displayName: 'Personal Lab', appearance: 'loopi' },
     });
@@ -475,8 +475,8 @@ try {
       const { runId } = await (await page.waitForFunction(() => (window as any).__xopcResponseLatencyMetrics()
         .find((sample: { runBoundMs?: number }) => Number.isFinite(sample.runBoundMs)))).jsonValue() as { runId: string };
       assert(await previousReply.isVisible(), 'Sending removed the previous Personal reply');
-      const personalConversationId = profile.payload.conversationId as string;
-      const historyRoute = `${base}/api/sessions/${encodeURIComponent(personalConversationId)}/history?*`;
+      const assistantConversationId = profile.payload.conversationId as string;
+      const historyRoute = `${base}/api/sessions/${encodeURIComponent(assistantConversationId)}/history?*`;
       await page.route(historyRoute, async route => {
         const response = await route.fetch();
         const body = await response.json();
@@ -489,7 +489,7 @@ try {
         await route.fulfill({ response, json: body, headers: { 'x-fixture-history': 'sparse' } });
       }, { times: 1 });
       const sparseHistory = page.waitForResponse(response => response.headers()['x-fixture-history'] === 'sparse');
-      await page.evaluate(key => window.dispatchEvent(new CustomEvent('session-transcript-updated', { detail: { key } })), personalConversationId);
+      await page.evaluate(key => window.dispatchEvent(new CustomEvent('session-transcript-updated', { detail: { key } })), assistantConversationId);
       await (await sparseHistory).finished();
       await page.waitForTimeout(250);
       assert(await previousReply.isVisible(), 'The previous Personal reply disappeared while waiting for the follow-up');

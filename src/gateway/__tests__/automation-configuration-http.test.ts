@@ -16,7 +16,7 @@ import { seedTestAgentCatalog } from '../../agent-catalog/test-support.js';
 import { closeXopcDatabase, openXopcDatabase, resetXopcDatabaseSingletonForTest } from '../../storage/sqlite/connection.js';
 import { getAutomationSetup, buildAutomationSetupContext } from '../../automations/configuration-conversation.js';
 import { ProjectService } from '../../projects/project-service.js';
-import { personalAgentId } from '../../personal-agent/repository.js';
+import { assistantAgentId } from '../../assistant/repository.js';
 import { createConversation } from '../../storage/sqlite/conversation-repository.js';
 import { setSessionConfig } from '../../storage/sqlite/config-repository.js';
 
@@ -25,7 +25,7 @@ it('closes task creation, persistent configuration, live reads and revision-safe
   const dbPath = join(dir, 'xopc.db');
   resetXopcDatabaseSingletonForTest();
   openXopcDatabase({ path: dbPath });
-  const agentId = personalAgentId('local-owner');
+  const agentId = assistantAgentId('local-owner');
   seedTestAgentCatalog({ agents: [{ id: agentId, enabled: true }] });
   const projects = new ProjectService();
   const project = projects.create({ name: 'Configuration project' });
@@ -93,10 +93,10 @@ it('closes task creation, persistent configuration, live reads and revision-safe
     expect(await (await fetch(`${base}/configuration-conversations/${conversationId}`, { headers })).json()).toEqual({ automation: null, deleted: true });
     expect(buildAutomationSetupContext(conversationId)).toContain('The task was deleted');
 
-    expect((await open({ personalLocale: 'fr' })).status).toBe(400);
-    expect((await open({ projectId: project.id, personalLocale: 'zh' })).status).toBe(400);
-    expect((await open({ personalLocale: 'zh' })).status).toBe(404);
-    const personal = createConversation({ agentId, customData: { personalAgent: true } }, dir);
+    expect((await open({ assistantLocale: 'fr' })).status).toBe(400);
+    expect((await open({ projectId: project.id, assistantLocale: 'zh' })).status).toBe(400);
+    expect((await open({ assistantLocale: 'zh' })).status).toBe(404);
+    const personal = createConversation({ agentId, customData: { assistant: true } }, dir);
     setSessionConfig(personal.key, { fixedModel: true }, dir);
     const scopedTool = (id: string) => createAutomationTool({
       getAutomationService: () => service, getCurrentConversationId: () => id, getProjectService: () => projects,
@@ -107,7 +107,7 @@ it('closes task creation, persistent configuration, live reads and revision-safe
       return (await res.json() as { conversationId: string }).conversationId;
     };
     const projectSetup = await scopedSetup({ projectId: project.id });
-    const personalSetup = await scopedSetup({ personalLocale: 'zh' });
+    const personalSetup = await scopedSetup({ assistantLocale: 'zh' });
     expect(await service.list()).toHaveLength(0);
     expect(buildAutomationSetupContext(projectSetup)).toContain(project.id);
     expect(buildAutomationSetupContext(personalSetup)).toContain('creates a new Personal Agent task');
@@ -122,10 +122,10 @@ it('closes task creation, persistent configuration, live reads and revision-safe
     const scopedPersonal = await personalTool.execute('personal-create', { action: 'create', automation: input });
     expect(scopedPersonal.details.automation).toMatchObject({
       trigger: input.trigger,
-      action: { kind: 'personal_task', conversationId: personal.key, agentId, locale: 'zh', instruction: input.action.instruction },
+      action: { kind: 'assistant_task', conversationId: personal.key, agentId, locale: 'zh', instruction: input.action.instruction },
     });
     expect(getAutomationSetup(personalSetup)).toMatchObject({ automationId: (scopedPersonal.details.automation as { id: string }).id });
-    const personalList = await fetch(base.replace('/automations', '/personal-agent/schedules'), { headers });
+    const personalList = await fetch(base.replace('/automations', '/assistant/schedules'), { headers });
     expect(personalList.status).toBe(200);
     expect(await personalList.json()).toMatchObject({ payload: [scopedPersonal.details.automation] });
   } finally {

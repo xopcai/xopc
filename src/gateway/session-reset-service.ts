@@ -1,7 +1,7 @@
 import { activeExternalTurnReplacements, updateExternalTurnReplacement } from '../storage/sqlite/session-turn-replace-repository.js';
 import type { AgentService } from '../agent/service.js';
 import { abortExternalTurn } from '../agent/external/index.js';
-import { isPersonalConversation } from '../personal-agent/repository.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import { abortEmbeddedRun } from '../agent/embedded/runs.js';
 import type { SessionIndex } from '../session/index.js';
 import { createLogger } from '../utils/logger.js';
@@ -31,7 +31,7 @@ export async function performSessionReset(
   if (!key) {
     return { ok: false, error: 'Session key required' };
   }
-  if (isPersonalConversation(key)) {
+  if (isAssistantConversation(key)) {
     return { ok: false, error: 'Personal AI conversation cannot be reset' };
   }
 

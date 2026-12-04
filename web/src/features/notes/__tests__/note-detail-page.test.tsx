@@ -20,7 +20,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); });
 
 describe('note full page return navigation', () => {
   it.each([
-    ['/personal?view=full', '/personal?view=full'],
+    ['/assistant?view=full', '/assistant?view=full'],
     ['https://example.com', '/notes'],
   ])('returns safely from a note opened with returnTo=%s', (returnTo, expected) => {
     container = document.createElement('div'); document.body.append(container); root = createRoot(container);

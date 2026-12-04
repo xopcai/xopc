@@ -4,7 +4,7 @@ import { TASK_RESULT_DELIVERY_TYPE } from '@xopcai/gateway-contract';
 import { SESSION_SOURCE_SQL } from './session-identity-sql.js';
 import { getSqliteDatabase, runSqliteWriteTransaction } from './transaction.js';
 
-export type ConversationUnreadDomain = 'ada' | 'conversations';
+export type ConversationUnreadDomain = 'assistant' | 'conversations';
 
 export type ConversationUnreadReason =
   | 'assistant_reply'
@@ -29,7 +29,7 @@ export interface ConversationUnreadItem extends ConversationUnreadSnapshot {
 }
 
 export interface ConversationUnreadSummary {
-  ada: ConversationUnreadItem | null;
+  assistant: ConversationUnreadItem | null;
   conversations: {
     totalUnreadCount: number;
     unreadConversationCount: number;
@@ -71,7 +71,7 @@ const DELIVERABLE_UNREAD_ENTRY_SQL = `(
       )
     )
   )
-  OR (json_extract(e.payload_json, '$.customType') = 'personal_proactive_message')
+  OR (json_extract(e.payload_json, '$.customType') = 'proactive_message')
   OR (json_extract(e.payload_json, '$.customType') = ?
     AND json_extract(e.payload_json, '$.details.deliveryId') LIKE 'reply:%')
 )`;
@@ -97,19 +97,19 @@ const VISIBLE_PREVIEW_ENTRY_SQL = `(
       )
     )
   )
-  OR (json_extract(e.payload_json, '$.customType') = 'personal_proactive_message')
+  OR (json_extract(e.payload_json, '$.customType') = 'proactive_message')
   OR (json_extract(e.payload_json, '$.customType') = ?
     AND json_extract(e.payload_json, '$.details.deliveryId') LIKE 'reply:%')
 )`;
 
-const IS_PERSONAL_SESSION_SQL =
-  `COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.personalAgent') END, 0) = 1`;
+const IS_ASSISTANT_SESSION_SQL =
+  `COALESCE(CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.assistant') END, 0) = 1`;
 
 const ORDINARY_VISIBLE_CONVERSATION_SQL = `(
   s.hidden_from_session_list = 0
   AND s.status != 'archived'
   AND s.session_type = 'chat'
-  AND NOT (${IS_PERSONAL_SESSION_SQL})
+  AND NOT (${IS_ASSISTANT_SESSION_SQL})
   AND ${SESSION_SOURCE_SQL} != 'automation'
   AND NOT (
     s.source_channel = 'automation'
@@ -135,14 +135,9 @@ function effectiveReadSeq(row: {
   transcriptId: string;
   cursorTranscriptId: string | null;
   cursorSeq: number | null;
-  legacyTranscriptId: string | null;
-  legacySeq: number | null;
 }): number {
   if (row.cursorTranscriptId === row.transcriptId && typeof row.cursorSeq === 'number') {
     return Math.max(0, Math.trunc(row.cursorSeq));
-  }
-  if (row.legacyTranscriptId === row.transcriptId && typeof row.legacySeq === 'number') {
-    return Math.max(0, Math.trunc(row.legacySeq));
   }
   return 0;
 }
@@ -207,13 +202,13 @@ export function classifyConversationUnreadDomain(
 ): ConversationUnreadDomain | null {
   const row = db.prepare(
     `SELECT
-       ${IS_PERSONAL_SESSION_SQL} AS isPersonal,
+       ${IS_ASSISTANT_SESSION_SQL} AS isAssistant,
        CASE WHEN ${ORDINARY_VISIBLE_CONVERSATION_SQL} THEN 1 ELSE 0 END AS isOrdinary
      FROM sessions s
      WHERE s.conversation_id = ?`,
-  ).get(conversationId) as { isPersonal: number; isOrdinary: number } | undefined;
+  ).get(conversationId) as { isAssistant: number; isOrdinary: number } | undefined;
   if (!row) return null;
-  if (row.isPersonal === 1) return 'ada';
+  if (row.isAssistant === 1) return 'assistant';
   if (row.isOrdinary === 1) return 'conversations';
   return null;
 }
@@ -225,9 +220,7 @@ export function readConversationUnreadSnapshot(
   const session = db.prepare(
     `SELECT s.active_transcript_id AS transcriptId,
        c.transcript_id AS cursorTranscriptId,
-       c.last_read_seq AS cursorSeq,
-       CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.personalRead.transcriptId') END AS legacyTranscriptId,
-       CASE WHEN json_valid(s.custom_data_json) THEN json_extract(s.custom_data_json, '$.personalRead.lastSeq') END AS legacySeq
+       c.last_read_seq AS cursorSeq
      FROM sessions s
      LEFT JOIN conversation_read_cursors c ON c.conversation_id = s.conversation_id
      WHERE s.conversation_id = ?`,
@@ -236,8 +229,6 @@ export function readConversationUnreadSnapshot(
       transcriptId: string;
       cursorTranscriptId: string | null;
       cursorSeq: number | null;
-      legacyTranscriptId: string | null;
-      legacySeq: number | null;
     }
     | undefined;
   if (!session?.transcriptId) return null;
@@ -269,11 +260,10 @@ export function updateConversationReadCursor(
   const safeSeq = Math.max(0, Math.trunc(lastSeq));
   const session = db.prepare(
     `SELECT s.active_transcript_id AS activeTranscriptId,
-       ${IS_PERSONAL_SESSION_SQL} AS isPersonal,
        (SELECT COALESCE(MAX(seq), 0) FROM transcript_entries WHERE transcript_id = s.active_transcript_id) AS maxSeq
      FROM sessions s
      WHERE s.conversation_id = ?`,
-  ).get(conversationId) as { activeTranscriptId: string; isPersonal: number; maxSeq: number } | undefined;
+  ).get(conversationId) as { activeTranscriptId: string; maxSeq: number } | undefined;
   if (!session || session.activeTranscriptId !== transcriptId) return;
   if (safeSeq > session.maxSeq) return;
 
@@ -290,16 +280,6 @@ export function updateConversationReadCursor(
        END,
        updated_at = excluded.updated_at`,
   ).run(conversationId, transcriptId, safeSeq, now);
-
-  if (session.isPersonal === 1) {
-    db.prepare(
-      `UPDATE sessions SET custom_data_json = json_set(COALESCE(custom_data_json, '{}'),
-        '$.personalRead', json_object('transcriptId', ?, 'lastSeq', ?))
-       WHERE conversation_id = ? AND active_transcript_id = ?
-         AND (COALESCE(CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.personalRead.transcriptId') END, '') != ?
-           OR COALESCE(CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.personalRead.lastSeq') END, 0) <= ?)`,
-    ).run(transcriptId, safeSeq, conversationId, transcriptId, transcriptId, safeSeq);
-  }
 }
 
 export function advanceConversationReadCursorOnUserMessage(
@@ -323,19 +303,6 @@ export function advanceConversationReadCursorOnUserMessage(
        END,
        updated_at = excluded.updated_at`,
   ).run(conversationId, transcriptId, safeSeq, now);
-
-  const isPersonal = db.prepare(
-    `SELECT ${IS_PERSONAL_SESSION_SQL} AS isPersonal FROM sessions s WHERE s.conversation_id = ?`,
-  ).get(conversationId) as { isPersonal: number } | undefined;
-  if (isPersonal?.isPersonal === 1) {
-    db.prepare(
-      `UPDATE sessions SET custom_data_json = json_set(COALESCE(custom_data_json, '{}'),
-        '$.personalRead', json_object('transcriptId', ?, 'lastSeq', ?))
-       WHERE conversation_id = ? AND active_transcript_id = ?
-         AND (COALESCE(CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.personalRead.transcriptId') END, '') != ?
-           OR COALESCE(CASE WHEN json_valid(custom_data_json) THEN json_extract(custom_data_json, '$.personalRead.lastSeq') END, 0) <= ?)`,
-    ).run(transcriptId, safeSeq, conversationId, transcriptId, transcriptId, safeSeq);
-  }
 }
 
 export function markAllOrdinaryConversationsRead(
@@ -399,9 +366,6 @@ export function readConversationUnreadMap(
          WHERE e.transcript_id = s.active_transcript_id
            AND e.seq > CASE
              WHEN c.transcript_id = s.active_transcript_id THEN COALESCE(c.last_read_seq, 0)
-             WHEN json_valid(s.custom_data_json)
-               AND json_extract(s.custom_data_json, '$.personalRead.transcriptId') = s.active_transcript_id
-               THEN COALESCE(CAST(json_extract(s.custom_data_json, '$.personalRead.lastSeq') AS INTEGER), 0)
              ELSE 0
            END
            AND ${DELIVERABLE_UNREAD_ENTRY_SQL}
@@ -466,19 +430,19 @@ export function readConversationLastMessagePreviewMap(
 
 export function readConversationUnreadSummary(
   options: {
-    adaConversationId?: string | null;
+    assistantConversationId?: string | null;
     activeRunConversationIds?: ReadonlySet<string>;
   } = {},
   db: DatabaseSync = getSqliteDatabase(),
 ): ConversationUnreadSummary {
   const activeRuns = options.activeRunConversationIds ?? new Set<string>();
-  const adaId = options.adaConversationId?.trim() || null;
+  const assistantId = options.assistantConversationId?.trim() || null;
 
-  let ada: ConversationUnreadItem | null = null;
-  if (adaId) {
-    const snap = readConversationUnreadSnapshot(adaId, db);
+  let assistant: ConversationUnreadItem | null = null;
+  if (assistantId) {
+    const snap = readConversationUnreadSnapshot(assistantId, db);
     if (snap) {
-      ada = { ...snap, hasActiveRun: activeRuns.has(adaId) };
+      assistant = { ...snap, hasActiveRun: activeRuns.has(assistantId) };
     }
   }
 
@@ -535,7 +499,7 @@ export function readConversationUnreadSummary(
   }
 
   return {
-    ada,
+    assistant,
     conversations: {
       totalUnreadCount,
       unreadConversationCount,
@@ -550,7 +514,7 @@ export function buildConversationUnreadEventPayload(
   reason: ConversationUnreadReason,
   options: {
     fallbackDomain?: ConversationUnreadDomain | null;
-    adaDisplayName?: string | null;
+    assistantDisplayName?: string | null;
     includePreview?: boolean;
   } = {},
   db: DatabaseSync = getSqliteDatabase(),
@@ -586,8 +550,8 @@ export function buildConversationUnreadEventPayload(
        LIMIT 1`,
     ).get(transcriptId, TASK_RESULT_DELIVERY_TYPE) as { payloadJson: string } | undefined;
     const text = latest ? extractPreviewText(latest.payloadJson) : '';
-    const title = domain === 'ada'
-      ? (options.adaDisplayName?.trim() || 'Ada')
+    const title = domain === 'assistant'
+      ? (options.assistantDisplayName?.trim() || 'Ada')
       : (meta?.name?.trim() || '');
     if (text) {
       preview = { title, text };

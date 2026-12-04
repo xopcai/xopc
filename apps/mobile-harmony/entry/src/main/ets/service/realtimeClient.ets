@@ -1,6 +1,6 @@
 import { connectionProof } from './requestProof';
 import { XopcEndpointContextPublisher } from './endpointContext';
-import { cancelDevicePersonalTool, cancelAllDevicePersonalTools } from './devicePersonalTools';
+import { cancelDeviceDataTool, cancelAllDeviceDataTools } from './deviceDataTools';
 import { cancelDeviceLocation, cancelAllDeviceLocations } from './deviceLocation';
 import { cancelMobileAppTool } from './mobileAppToolBridge';
 import { i18n } from '@kit.LocalizationKit';
@@ -34,7 +34,7 @@ interface AppProviderState { localId: string; catalogRevision: number; sequence:
 interface AppAvailability { availability: string; }
 interface XopcDeviceEndpointFrame { protocolVersion: number; messageId: string; type: string; sentAt: number; payload: Object; }
 interface XopcClarificationHealth { clarificationVersions?: number[]; }
-interface XopcDeviceCompatibility { turnDeviceContextV1?: boolean; endpointEnvironmentV1?: boolean; deviceStateToolsV1?: boolean; deviceLocationTasksV1?: boolean; mobilePersonalToolsV1?: boolean; mobileExtendedPersonalToolsV1?: boolean; }
+interface XopcDeviceCompatibility { turnDeviceContextV1?: boolean; endpointEnvironmentV1?: boolean; deviceStateToolsV1?: boolean; deviceLocationTasksV1?: boolean; mobileDeviceDataToolsV1?: boolean; mobileExtendedDeviceDataToolsV1?: boolean; }
 
 export class XopcRealtimeClient {
   private crypto: XopcDeviceCrypto = new XopcDeviceCrypto('endpoint-key');
@@ -507,7 +507,7 @@ export class XopcRealtimeClient {
 
   private release(): void {
     this.contextPublisher.stop();
-    cancelAllDeviceLocations(); cancelAllDevicePersonalTools();
+    cancelAllDeviceLocations(); cancelAllDeviceDataTools();
     this.ready = false; this.claim = undefined;
     this.providerAccepted = false; this.providerSequence = 0;
     this.lastReportedForeground = undefined; this.lastProviderReport = 0;
@@ -622,7 +622,7 @@ export class XopcRealtimeClient {
         displayName: 'xopc HarmonyOS', kind: 'mobile', platform: 'harmonyos', appVersion: xopcAppVersion(),
         availability: initialAvailability, nonce: this.crypto.uuid(), signedAt: Date.now(), signature: '',
         tools: compatibilityPayload.deviceStateToolsV1 === true
-          ? deviceToolCatalog(compatibilityPayload.deviceLocationTasksV1 === true, compatibilityPayload.mobilePersonalToolsV1 === true, compatibilityPayload.mobileExtendedPersonalToolsV1 === true)
+          ? deviceToolCatalog(compatibilityPayload.deviceLocationTasksV1 === true, compatibilityPayload.mobileDeviceDataToolsV1 === true, compatibilityPayload.mobileExtendedDeviceDataToolsV1 === true)
           : []
       };
       phase = 'sign';
@@ -798,7 +798,7 @@ export class XopcRealtimeClient {
       else if (inner.type === 'tool.cancel') {
         const cancelId = (inner.payload as XopcDeviceCancellation).invocationId;
         cancelDeviceLocation(cancelId);
-        cancelDevicePersonalTool(cancelId);
+        cancelDeviceDataTool(cancelId);
         cancelMobileAppTool(cancelId);
       }
     } else if (frame.kind === 'realtime.event') {

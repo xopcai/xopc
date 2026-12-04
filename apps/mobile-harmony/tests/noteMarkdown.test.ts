@@ -186,7 +186,7 @@ describe('Harmony native note Markdown bridge', () => {
     expect(notesView).not.toContain("id('note-add-attachment')");
     expect(notesView).toContain("app.string.note_tab_summary");
     expect(notesView).toContain("app.string.note_tab_transcript");
-    expect(notesView).toContain("app.string.note_tab_personal_note");
+    expect(notesView).toContain("app.string.note_tab_user_note");
     expect(notesView).toContain('this.isAudioCapsuleActive(this.model.selected)');
     expect(editorView).toContain("id('note-keyboard-accessory')");
     expect(editorView).toContain("id('note-format-drawer')");

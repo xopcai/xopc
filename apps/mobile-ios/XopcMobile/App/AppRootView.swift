@@ -11,13 +11,14 @@ struct AppRootView: View {
     @State private var push = MobilePush.shared
     @State private var realtimeVoiceCall = RealtimeVoiceCall()
     @State private var projectChat = ProjectChatPresentation()
-    @State private var personalAgent = PersonalAgentState()
+    @State private var assistantAgent = AssistantAgentState()
     @State private var unreadState = ConversationUnreadState()
-    @State private var personalReadTarget: PersonalReadTarget?
-    @State private var sessionReadTarget: PersonalReadTarget?
-    @State private var personalWorking = false
+    @State private var assistantReadTarget: AssistantReadTarget?
+    @State private var sessionReadTarget: AssistantReadTarget?
+    @State private var assistantWorking = false
     @State private var hasPendingRecording = false
     @State private var settingsPresented = false
+    @State private var explorePresented = false
     @State private var tabEditorRequest: BottomTabEditorRequest?
     @State private var sidebarOpen = false
     @State private var composerFocused = false
@@ -93,12 +94,31 @@ struct AppRootView: View {
             )
             .mobileSheetPreset(.large)
         }
+        .sheet(isPresented: $explorePresented) {
+            ExploreCenterSheet(
+                disclosure: appState.workspaceDisclosure,
+                visibleTabCount: appState.visibleBottomTabs.count,
+                onSelectPreset: { preset in
+                    Task { await appState.applyDisclosurePreset(preset) }
+                },
+                onToggleModule: { module, visible in
+                    Task { await appState.setDisclosureModuleVisible(module, visible: visible) }
+                },
+                onManageBottomTabs: {
+                    tabEditorRequest = BottomTabEditorRequest()
+                },
+                onNavigate: { route in
+                    leaveLinkedProject()
+                    navigateFromSidebar(route)
+                }
+            )
+        }
         .sheet(item: $tabEditorRequest) { request in
             BottomTabEditorSheet(
                 configuration: appState.gatewayConfiguration,
                 spaces: appState.spaces,
                 layout: appState.spacesLayout,
-                personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
+                assistant: assistantAgent.record(using: appState.gatewayConfiguration),
                 initialSelectedTab: request.initialSelectedTab,
                 pendingExtensionID: request.pendingExtensionID,
                 onApplyLayout: { nextLayout in
@@ -201,8 +221,8 @@ struct AppRootView: View {
         musicSourceToOpen = nil
         let configuration = appState.gatewayConfiguration
         guard track.configurationScope == ComposerDraftStore.accountScope(configuration) else { return }
-        if let record = personalAgent.record(using: configuration), record.conversationId == track.conversationID {
-            appState.openPersonalAgent(record)
+        if let record = assistantAgent.record(using: configuration), record.conversationId == track.conversationID {
+            appState.openAssistant(record)
         } else if appState.activeSessionConversation?.id != track.conversationID {
             appState.openConversation(id: track.conversationID, title: track.source, agentId: track.sourceAgentID ?? defaultAgentID)
         }
@@ -210,6 +230,7 @@ struct AppRootView: View {
 
     private var fullScreenOverlayActive: Bool {
         settingsPresented
+            || explorePresented
             || tabEditorRequest != nil
             || messageLinks.destination != nil
             || music.expanded
@@ -289,9 +310,9 @@ struct AppRootView: View {
                             spaces: appState.spaces,
                             spaceLabels: appState.spaceLabels,
                             selectedTab: appState.selectedTab,
-                            personalAgent: personalAgent.record(using: appState.gatewayConfiguration),
-                            personalUnread: unreadState.adaItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
-                            personalWorking: personalWorking || unreadState.adaWorking(using: appState.gatewayConfiguration),
+                            assistant: assistantAgent.record(using: appState.gatewayConfiguration),
+                            assistantUnread: unreadState.assistantItem(using: appState.gatewayConfiguration)?.unreadCount ?? 0,
+                            assistantWorking: assistantWorking || unreadState.assistantWorking(using: appState.gatewayConfiguration),
                             conversationsUnread: unreadState.conversationsTotal(using: appState.gatewayConfiguration),
                             conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
                             pendingAttention: pendingAttention,
@@ -369,7 +390,7 @@ struct AppRootView: View {
             await appState.refreshSpaces()
             await unreadState.refreshSummary(
                 using: configuration,
-                viewedAda: personalUnreadLoad.viewed,
+                viewedAssistant: assistantUnreadLoad.viewed,
                 viewedSession: activeSessionReadTarget
             )
             let client = GatewayClient(configuration: configuration)
@@ -380,7 +401,7 @@ struct AppRootView: View {
                         if event.name == "realtime.subscribed" {
                             await unreadState.refreshSummary(
                                 using: configuration,
-                                viewedAda: personalUnreadLoad.viewed,
+                                viewedAssistant: assistantUnreadLoad.viewed,
                                 viewedSession: activeSessionReadTarget
                             )
                             continue
@@ -388,11 +409,11 @@ struct AppRootView: View {
                         unreadState.applyRealtimeEvent(
                             event,
                             using: configuration,
-                            adaConversationID: personalAgent.record(using: configuration)?.conversationId
+                            assistantConversationID: assistantAgent.record(using: configuration)?.conversationId
                         )
                         await unreadState.acknowledgeIfViewed(
                             using: configuration,
-                            viewedAda: personalUnreadLoad.viewed,
+                            viewedAssistant: assistantUnreadLoad.viewed,
                             viewedSession: activeSessionReadTarget
                         )
                     }
@@ -404,17 +425,17 @@ struct AppRootView: View {
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 await unreadState.refreshSummary(
                     using: configuration,
-                    viewedAda: personalUnreadLoad.viewed,
+                    viewedAssistant: assistantUnreadLoad.viewed,
                     viewedSession: activeSessionReadTarget
                 )
             }
         }
-        .task(id: personalUnreadLoad) {
-            let load = personalUnreadLoad
+        .task(id: assistantUnreadLoad) {
+            let load = assistantUnreadLoad
             guard load.foreground else { return }
             await unreadState.acknowledgeIfViewed(
                 using: load.configuration,
-                viewedAda: load.viewed,
+                viewedAssistant: load.viewed,
                 viewedSession: activeSessionReadTarget
             )
         }
@@ -422,7 +443,7 @@ struct AppRootView: View {
             guard scenePhase == .active, let viewed = activeSessionReadTarget else { return }
             await unreadState.acknowledgeIfViewed(
                 using: appState.gatewayConfiguration,
-                viewedAda: personalUnreadLoad.viewed,
+                viewedAssistant: assistantUnreadLoad.viewed,
                 viewedSession: viewed
             )
         }
@@ -444,17 +465,17 @@ struct AppRootView: View {
             await loadDefaultAgent(using: appState.gatewayConfiguration)
         }
         .task(id: HomeChatLoad(configuration: appState.gatewayConfiguration,
-                               needsSelection: appState.personalConversation == nil, retry: homeRetry))
+                               needsSelection: appState.assistantConversation == nil, retry: homeRetry))
         {
             let configuration = appState.gatewayConfiguration
-            await personalAgent.refresh(using: configuration)
+            await assistantAgent.refresh(using: configuration)
             guard !Task.isCancelled, configuration == appState.gatewayConfiguration else { return }
-            if let record = personalAgent.record(using: configuration), record.isReady {
-                appState.syncPersonalAgent(record)
+            if let record = assistantAgent.record(using: configuration), record.isReady {
+                appState.syncAssistant(record)
                 return
             }
-            guard personalAgent.errorMessage == nil else { return }
-            await openPersonalAgent(navigateToAda: false)
+            guard assistantAgent.errorMessage == nil else { return }
+            await openAssistant(navigateToAda: false)
         }
         .task(id: sidebarPresented) {
             guard sidebarPresented else { return }
@@ -467,9 +488,9 @@ struct AppRootView: View {
         .onChange(of: ComposerDraftStore.accountScope(appState.gatewayConfiguration)) {
             setSidebar(false)
             pendingAttention = 0
-            personalWorking = false
+            assistantWorking = false
             hasPendingRecording = false
-            personalReadTarget = nil
+            assistantReadTarget = nil
             sessionReadTarget = nil
             unreadState.reset(for: appState.gatewayConfiguration)
             defaultAgentID = "main"
@@ -509,11 +530,11 @@ struct AppRootView: View {
             configuration: configuration,
             isActive: isAdaRootActive,
             realtimeVoiceCall: realtimeVoiceCall,
-            conversation: appState.personalConversation,
-            personalAgent: personalAgent.record(using: configuration),
+            conversation: appState.assistantConversation,
+            assistantRecord: assistantAgent.record(using: configuration),
             onStartConversation: appState.startConversation,
             onStartScopedConversation: appState.startScopedConversation,
-            onConversationUpdated: appState.updatePersonalConversation,
+            onConversationUpdated: appState.updateAssistantConversation,
             onOpenConversation: { target in
                 appState.openOrdinaryConversation(target)
                 appState.sessionPromotionRevision += 1
@@ -526,17 +547,17 @@ struct AppRootView: View {
             },
             bottomComposerSpacing: showBottomTabBar ? 8 : 4,
             scrollToLatestToken: appState.retapRevision(for: .ada),
-            onRunningStateChanged: { personalWorking = $0 },
+            onRunningStateChanged: { assistantWorking = $0 },
             onOpenSidebar: { setSidebar(true) },
             onOpenProgress: { appState.switchTab(.workbench) },
-            onOpenPersonalOverview: { appState.push(.personalOverview(allowsConversationSharing: $0), in: .ada) },
-            onOpenPersonalTask: { appState.openTaskChat(taskID: $0, in: .ada) },
+            onOpenAssistantOverview: { appState.push(.assistantOverview(allowsConversationSharing: $0), in: .ada) },
+            onOpenAssistantTask: { appState.openTaskChat(taskID: $0, in: .ada) },
             onConversationUnavailable: { _ in },
-            onPersonalReadTargetChanged: { personalReadTarget = $0 },
-            personalUnread: personalUnreadLoad.viewed == nil ? nil : unreadState.adaItem(using: configuration)?.asPersonalUnreadSnapshot,
+            onAssistantReadTargetChanged: { assistantReadTarget = $0 },
+            assistantUnread: assistantUnreadLoad.viewed == nil ? nil : unreadState.assistantItem(using: configuration)?.asAssistantUnreadSnapshot,
             pendingAttention: pendingAttention,
             sidebarOpen: sidebarOpen,
-            homeChatError: personalAgent.errorMessage,
+            homeChatError: assistantAgent.errorMessage,
             onRetryHomeChat: { homeRetry += 1 },
             onActionPanelVisibilityChanged: { shown in
                 if isAdaRootActive || !shown {
@@ -564,7 +585,7 @@ struct AppRootView: View {
                 setSidebar(false)
                 appState.openOrdinaryConversation(.projectDraft(project: project, executionMode: "local", agentId: agentID))
             },
-            personalConversationID: personalAgent.record(using: configuration)?.conversationId,
+            assistantConversationID: assistantAgent.record(using: configuration)?.conversationId,
             onOpenSettings: { settingsPresented = true },
             onOpenSidebar: { setSidebar(true) },
             onOpenTaskChat: { taskID in
@@ -652,7 +673,7 @@ struct AppRootView: View {
         "\(ComposerDraftStore.accountScope(appState.gatewayConfiguration))|\(scenePhase == .active)"
     }
 
-    private var activeSessionReadTarget: PersonalReadTarget? {
+    private var activeSessionReadTarget: AssistantReadTarget? {
         let canRead = scenePhase == .active && !sidebarOpen && !settingsPresented &&
             messageLinks.destination == nil && (realtimeVoiceCall.phase == .idle || !realtimeVoiceCall.expanded) && !music.expanded
         return canRead ? sessionReadTarget : nil
@@ -663,12 +684,12 @@ struct AppRootView: View {
         return "\(ComposerDraftStore.accountScope(appState.gatewayConfiguration))|\(target.conversationID)|\(target.transcriptID)|\(target.lastSeq)"
     }
 
-    private var personalUnreadLoad: PersonalUnreadLoad {
+    private var assistantUnreadLoad: AssistantUnreadLoad {
         let canRead = appState.isShowingAdaRoot && !sidebarOpen && !settingsPresented &&
             messageLinks.destination == nil && (realtimeVoiceCall.phase == .idle || !realtimeVoiceCall.expanded) && !music.expanded &&
-            personalReadTarget?.conversationID == appState.personalConversation?.id
-        return PersonalUnreadLoad(configuration: appState.gatewayConfiguration, foreground: scenePhase == .active,
-                                  sidebarOpen: sidebarOpen, viewed: canRead ? personalReadTarget : nil)
+            assistantReadTarget?.conversationID == appState.assistantConversation?.id
+        return AssistantUnreadLoad(configuration: appState.gatewayConfiguration, foreground: scenePhase == .active,
+                                   sidebarOpen: sidebarOpen, viewed: canRead ? assistantReadTarget : nil)
     }
 
     // swiftlint:disable:next cyclomatic_complexity function_body_length
@@ -692,7 +713,7 @@ struct AppRootView: View {
                     setSidebar(false)
                     appState.openOrdinaryConversation(.projectDraft(project: project, executionMode: "local", agentId: agentID))
                 },
-                personalConversationID: personalAgent.record(using: configuration)?.conversationId,
+                assistantConversationID: assistantAgent.record(using: configuration)?.conversationId,
                 onOpenSettings: { settingsPresented = true },
                 startSearching: route == .conversationSearch,
                 onOpenTaskChat: { taskID in
@@ -830,16 +851,16 @@ struct AppRootView: View {
                                     initialRun: nil, onOpenConversation: appState.openConversation)
         case .aboutYou:
             UserUnderstandingView(configuration: configuration)
-        case .personalGoals:
-            PersonalGoalsView(configuration: configuration)
+        case .userGoals:
+            UserGoalsView(configuration: configuration)
         case .shareCenter:
             ShareCenterView(configuration: configuration)
         case let .capabilities(initialCategory):
-            CapabilitiesView(configuration: configuration, personal: personalAgent.record(using: configuration),
+            CapabilitiesView(configuration: configuration, assistant: assistantAgent.record(using: configuration),
                              initialCategory: initialCategory,
-                             onOpenAgent: { id, personal in
-                                 if personal {
-                                     Task { await openPersonalAgent(navigateToAda: true) }
+                             onOpenAgent: { id, isAssistant in
+                                 if isAssistant {
+                                     Task { await openAssistant(navigateToAda: true) }
                                  } else {
                                      appState.startConversation(agentId: id)
                                  }
@@ -848,7 +869,7 @@ struct AppRootView: View {
                                  appState.startCapabilityChat(agentId: defaultAgentID, prompt: prompt,
                                                               agentSetupLanguage: language)
                              },
-                             onPersonalChanged: { Task { await personalAgent.refresh(using: configuration) } },
+                             onAssistantChanged: { Task { await assistantAgent.refresh(using: configuration) } },
                              onOpenDeviceChat: { id, agentID in
                                  guard configuration == appState.gatewayConfiguration else { return }
                                  appState.openConversation(id: id, title: "", agentId: agentID)
@@ -858,19 +879,19 @@ struct AppRootView: View {
                                                                              attachment: attachment, origin: nil)
                              },
                              onPairDevice: { settingsPresented = true })
-        case let .personalOverview(allowsConversationSharing):
-            if let agent = personalAgent.record(using: configuration),
-               let conversation = appState.personalConversation, conversation.id == agent.conversationId
+        case let .assistantOverview(allowsConversationSharing):
+            if let agent = assistantAgent.record(using: configuration),
+               let conversation = appState.assistantConversation, conversation.id == agent.conversationId
             {
-                PersonalAgentOverview(configuration: configuration, agent: agent, conversation: conversation,
-                                      attention: pendingAttention,
-                                      allowsConversationSharing: allowsConversationSharing,
-                                      onEdit: { updated in
-                                          personalAgent.applyProfile(updated, using: configuration)
-                                          appState.syncPersonalAgent(updated)
-                                      },
-                                      onModelSaved: appState.updatePersonalConversation,
-                                      onOpenConversation: appState.openConversation)
+                AssistantOverview(configuration: configuration, agent: agent, conversation: conversation,
+                                  attention: pendingAttention,
+                                  allowsConversationSharing: allowsConversationSharing,
+                                  onEdit: { updated in
+                                      assistantAgent.applyProfile(updated, using: configuration)
+                                      appState.syncAssistant(updated)
+                                  },
+                                  onModelSaved: appState.updateAssistantConversation,
+                                  onOpenConversation: appState.openConversation)
             }
         case let .settingsSection(section):
             SettingsSectionView(configuration: configuration, section: section)
@@ -878,13 +899,13 @@ struct AppRootView: View {
             AppSettingsView(configuration: configuration,
                             gatewayName: appState.gatewayProfiles.first { $0.id == appState.activeGatewayProfileID }?.name ?? "Gateway",
                             onOpenGatewaySettings: { settingsPresented = true },
-                            personalAgent: personalAgent.record(using: configuration),
-                            personalAgentBusy: personalAgent.isLoading || personalAgent.isOpening,
-                            personalAgentError: personalAgent.errorMessage,
-                            onOpenPersonalAgent: { Task { await openPersonalAgent(navigateToAda: true) } },
-                            onPersonalAgentSaved: { updated in
-                                personalAgent.applyProfile(updated, using: configuration)
-                                appState.syncPersonalAgent(updated)
+                            assistant: assistantAgent.record(using: configuration),
+                            assistantBusy: assistantAgent.isLoading || assistantAgent.isOpening,
+                            assistantError: assistantAgent.errorMessage,
+                            onOpenAssistant: { Task { await openAssistant(navigateToAda: true) } },
+                            onAssistantSaved: { updated in
+                                assistantAgent.applyProfile(updated, using: configuration)
+                                appState.syncAssistant(updated)
                             })
         }
     }
@@ -898,7 +919,7 @@ struct AppRootView: View {
             isActive: isTopOfActiveTab,
             realtimeVoiceCall: realtimeVoiceCall,
             conversation: conversation,
-            personalAgent: nil,
+            assistantRecord: nil,
             onStartConversation: { agentID in
                 appState.replaceTopSessionChat(.draft(agentId: agentID), in: tab)
             },
@@ -965,6 +986,7 @@ struct AppRootView: View {
             conversationsWorking: unreadState.conversationsWorking(using: appState.gatewayConfiguration),
             pendingAttention: pendingAttention,
             hasPendingRecording: hasPendingRecording,
+            disclosure: appState.workspaceDisclosure,
             onOpenSpace: { space in
                 leaveLinkedProject()
                 setSidebar(false)
@@ -974,6 +996,11 @@ struct AppRootView: View {
                 leaveLinkedProject()
                 setSidebar(false)
                 tabEditorRequest = BottomTabEditorRequest()
+            },
+            onOpenExplore: {
+                leaveLinkedProject()
+                setSidebar(false)
+                explorePresented = true
             }
         )
     }
@@ -1097,11 +1124,11 @@ struct AppRootView: View {
 
     private func openMobilePushTarget(_ target: MobilePushTarget) {
         let configuration = appState.gatewayConfiguration
-        let personalID = personalAgent.record(using: configuration)?.conversationId
-        appState.openPushTarget(target, personalConversationID: personalID, defaultAgentID: defaultAgentID)
+        let assistantID = assistantAgent.record(using: configuration)?.conversationId
+        appState.openPushTarget(target, assistantConversationID: assistantID, defaultAgentID: defaultAgentID)
         if target.kind == "chat" || target.kind == "work_discovery",
            let id = target.conversationId, MobilePushClick.validID(id),
-           id != personalID, id != appState.personalConversation?.id
+           id != assistantID, id != appState.assistantConversation?.id
         {
             Task {
                 await hydratePushedSessionMetadata(id: id, using: configuration)
@@ -1130,15 +1157,15 @@ struct AppRootView: View {
         appState.startConversation(agentId: defaultAgentID)
     }
 
-    private func openPersonalAgent(navigateToAda: Bool) async {
+    private func openAssistant(navigateToAda: Bool) async {
         let configuration = appState.gatewayConfiguration
-        guard let record = await personalAgent.open(using: configuration), !Task.isCancelled,
+        guard let record = await assistantAgent.open(using: configuration), !Task.isCancelled,
               configuration == appState.gatewayConfiguration else { return }
         if navigateToAda {
             setSidebar(false)
-            appState.openPersonalAgent(record)
+            appState.openAssistant(record)
         } else {
-            appState.syncPersonalAgent(record)
+            appState.syncAssistant(record)
         }
     }
 
@@ -1203,11 +1230,11 @@ private struct PendingRecordingLoad: Hashable {
     let active: Bool
 }
 
-private struct PersonalUnreadLoad: Hashable {
+private struct AssistantUnreadLoad: Hashable {
     let configuration: GatewayConfiguration
     let foreground: Bool
     let sidebarOpen: Bool
-    let viewed: PersonalReadTarget?
+    let viewed: AssistantReadTarget?
 }
 
 private struct PushedSessionIdentity: Decodable {

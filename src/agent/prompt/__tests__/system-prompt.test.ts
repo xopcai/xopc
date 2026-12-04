@@ -27,8 +27,8 @@ describe('buildSystemPrompt section order', () => {
   });
 
   it('keeps changing personal snapshots below the cache boundary', () => {
-    const first = splitBuiltSystemPrompt(buildSystemPrompt('/ws', { toolNames: ['personal_task'], activeProjectContext: 'Specialists: researcher' }))!;
-    const next = splitBuiltSystemPrompt(buildSystemPrompt('/ws', { toolNames: ['personal_task'], activeProjectContext: 'Specialists: coder' }))!;
+    const first = splitBuiltSystemPrompt(buildSystemPrompt('/ws', { toolNames: ['delegate_task'], activeProjectContext: 'Specialists: researcher' }))!;
+    const next = splitBuiltSystemPrompt(buildSystemPrompt('/ws', { toolNames: ['delegate_task'], activeProjectContext: 'Specialists: coder' }))!;
     expect(first.stablePrefix).toBe(next.stablePrefix);
     expect(first.dynamicSuffix).toContain('Specialists: researcher');
     expect(next.dynamicSuffix).toContain('Specialists: coder');
@@ -418,10 +418,10 @@ describe('buildSystemPrompt extra context', () => {
 describe('buildSystemPrompt role isolation', () => {
   it.each(['full', 'minimal'] as const)('appends Personal Assistant onto the unified prompt in %s mode', promptMode => {
     const prompt = buildSystemPrompt('/ws', { promptMode, promptRole: 'personal', agentId: 'coder',
-      toolNames: ['personal_task', 'read_file'], actionTrustLevel: 'confirm' });
+      toolNames: ['delegate_task', 'read_file'], actionTrustLevel: 'confirm' });
     expect(prompt).toContain('## Personal Assistant');
     expect(prompt).toContain('Handle requests directly by default');
-    expect(prompt).toContain('personal_task(command="submit")');
+    expect(prompt).toContain('delegate_task(command="submit")');
     expect(prompt).toContain('## Safety');
     expect(prompt).toContain('## Action Trust Boundary');
     if (promptMode === 'full') {
@@ -431,7 +431,7 @@ describe('buildSystemPrompt role isolation', () => {
   });
 
   it('omits Personal Assistant section for standard agent prompts', () => {
-    const prompt = buildSystemPrompt('/ws', { toolNames: ['personal_task', 'read_file'], agentId: 'coder' });
+    const prompt = buildSystemPrompt('/ws', { toolNames: ['delegate_task', 'read_file'], agentId: 'coder' });
     expect(prompt).toContain('## Coder Harness');
     expect(prompt).toContain('## Execution Bias');
     expect(prompt).toContain('## Problem Solving');
@@ -459,7 +459,7 @@ describe('conversation communication preferences', () => {
     const options = {
       promptRole: 'personal' as const,
       promptMode: 'full' as const,
-      toolNames: ['personal_result'],
+      toolNames: ['read_task_result'],
       agentProfile: { name: 'Ada', language: 'zh-CN' },
     };
     const english = buildSystemPrompt('/ws', { ...options, responseLanguage: 'en' });
@@ -484,7 +484,7 @@ describe('conversation communication preferences', () => {
     }));
     const personalPrompt = buildSystemPrompt('/ws', {
       promptRole: 'personal',
-      toolNames: ['personal_task', 'read_file'],
+      toolNames: ['delegate_task', 'read_file'],
       contextFiles: stockFiles,
     });
     expect(personalPrompt).toContain('## profile/SOUL.md');

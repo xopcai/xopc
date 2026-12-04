@@ -7,8 +7,8 @@ import { taskConversationSummary } from './task-conversation-summary.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
-import { getPersonalAgentByConversation, isPersonalConversation, resolvePersonalOwnerId } from '../personal-agent/repository.js';
-import { hasCoveringOneShotFollowUp } from '../personal-agent/proactivity/one-shot-coverage.js';
+import { getAssistantByConversation, isAssistantConversation, resolveAssistantOwnerId } from '../assistant/repository.js';
+import { hasCoveringOneShotFollowUp } from '../proactive-hub/proactivity/one-shot-coverage.js';
 import {
   isTaskMainUpdateNonRetryableError,
   isTaskMainUpdateRateLimitError,
@@ -30,7 +30,7 @@ export class TaskMainUpdateDelivery {
   }, limit = 20): Promise<number> {
     let delivered = 0;
     for (const { entry, conversationId, decision, decisionReason, failureCount } of this.#entries.pendingMainUpdates(limit)) {
-      const personal = isPersonalConversation(conversationId);
+      const personal = isAssistantConversation(conversationId);
       const delayNotice = isTaskDelayNotice(entry);
       const runs = new TaskRunRepository();
       if (delayNotice && !this.#entries.hasSubmittedMainUpdate(entry.id)
@@ -125,7 +125,7 @@ export class TaskMainUpdateDelivery {
       try {
         if (entry.kind === 'question' && personal && !this.#entries.hasSubmittedMainUpdate(entry.id)
           && (this.#entries.coordination(entry.taskId).some(item => item.kind === 'answer' && item.causationId === entry.id)
-            || hasCoveringOneShotFollowUp(getPersonalAgentByConversation(conversationId)?.ownerId ?? resolvePersonalOwnerId(), entry.taskId))) {
+            || hasCoveringOneShotFollowUp(getAssistantByConversation(conversationId)?.ownerId ?? resolveAssistantOwnerId(), entry.taskId))) {
           this.#entries.decideMainUpdate(entry.id, 'silent', 'The question is already answered or governed by an explicit one-shot follow-up');
           this.#entries.markMainUpdateDelivered(entry.id);
           delivered += 1;
@@ -174,12 +174,12 @@ export class TaskMainUpdateDelivery {
           'Worker publication and visual inspection do not confirm file delivery. Only host file delivery status=delivered with availableFileCount>0 confirms artifact cards in this chat. Otherwise never say the user has received, can see or download the file, or emit a filename/path as a substitute. Describe only the confirmed progress when useful; final artifacts return automatically after completion. Do not request regeneration or republication merely because final delivery is still pending.',
           'Acknowledge events describe receipt and intended adoption, not completed verification. Read their cited instruction and final receipt before claiming the requested change was completed.',
           allocation
-            ? 'This Task uses background allocation. Resolve router questions or supply missing context on the existing Task with personal_task(command="follow_up", taskId, instruction). Do not create a replacement Task or automatically rerun a failed execution without checking prior effects.'
+            ? 'This Task uses background allocation. Resolve router questions or supply missing context on the existing Task with delegate_task(command="follow_up", taskId, instruction). Do not create a replacement Task or automatically rerun a failed execution without checking prior effects.'
             : '',
           `Your private notification decision: ${JSON.stringify(verdict.reason)}.`,
-          'Use the current Task facts for simple progress, or personal_task(command="get", taskId) when more detail is needed. If this is a worker question, first answer it from the Task brief or conversation with personal_task(command="follow_up", taskId, instruction) when available; ask the user only for a genuinely missing fact. For failures, inspect the actual blocker and try a suitable alternative within the user’s authorization before reporting an impasse. If recovery is confirmed and no user action or final failure remains, return NO_REPLY. Otherwise tell the user only the remaining impact or required action concisely in the active Response Language without exposing internal triggers.',
-          'For a missing input, recover the exact authorized source with personal_result or the appropriate read tool. Answer only with a substantive resolution the worker can use. If the input is genuinely missing, leave the question open and ask the user once. A direction to wait, an acknowledgement, or a restatement of the missing input is not an answer and must not resume execution.',
-          'For a visible update, follow the active Response Language (matching the latest actual user message, never this internal English trigger) and lead with the change or the exact decision needed, in one or two natural sentences. Avoid a status recap. The snapshot may predate recovery; use the latest tool result when one was needed. Use personal_task get section=status for a fresh snapshot.',
+          'Use the current Task facts for simple progress, or delegate_task(command="get", taskId) when more detail is needed. If this is a worker question, first answer it from the Task brief or conversation with delegate_task(command="follow_up", taskId, instruction) when available; ask the user only for a genuinely missing fact. For failures, inspect the actual blocker and try a suitable alternative within the user’s authorization before reporting an impasse. If recovery is confirmed and no user action or final failure remains, return NO_REPLY. Otherwise tell the user only the remaining impact or required action concisely in the active Response Language without exposing internal triggers.',
+          'For a missing input, recover the exact authorized source with read_task_result or the appropriate read tool. Answer only with a substantive resolution the worker can use. If the input is genuinely missing, leave the question open and ask the user once. A direction to wait, an acknowledgement, or a restatement of the missing input is not an answer and must not resume execution.',
+          'For a visible update, follow the active Response Language (matching the latest actual user message, never this internal English trigger) and lead with the change or the exact decision needed, in one or two natural sentences. Avoid a status recap. The snapshot may predate recovery; use the latest tool result when one was needed. Use delegate_task get section=status for a fresh snapshot.',
           entry.kind === 'ack' ? 'This acknowledgement is private coordination context. Do not repeat a saved/sent acknowledgement already given to the user. Return NO_REPLY unless it answers a requested status question or adds an actionable change.' : '',
         ].join('\n');
         const completed = await input.submitAndConfirm({

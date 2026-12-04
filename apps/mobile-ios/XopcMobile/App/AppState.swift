@@ -7,12 +7,13 @@ final class AppState {
     var selectedTab: MobileTab = .ada
     var tabPaths: [MobileTab: [HomeDestination]] = [:]
     var sessionConversations: [UUID: ConversationSelection] = [:]
-    var personalConversation: ConversationSelection?
+    var assistantConversation: ConversationSelection?
     var tabRetapRevision: [MobileTab: Int] = [:]
     var sessionPromotionRevision = 0
     var spaces: [SpaceSummary] = []
     var spacesLayout: SpacesLayout = .empty
     var spacesAttentionIDs: Set<String> = []
+    var workspaceDisclosure: WorkspaceDisclosureState = .defaultFocused
     let spaceBuildTracker = SpaceBuildTracker()
 
     var externalIntake: ExternalIntakeBatch?
@@ -26,8 +27,8 @@ final class AppState {
             return
         }
         externalIntakeError = nil
-        if let personalID = personalConversation?.id, conversation.id == personalID {
-            openPersonalAgent()
+        if let assistantID = assistantConversation?.id, conversation.id == assistantID {
+            openAssistant()
         } else {
             openOrdinaryConversation(conversation)
         }
@@ -257,7 +258,8 @@ extension AppState {
         SpaceScheduleResolver.resolveMobileTabLayout(
             layout: spacesLayout,
             installedExtensionIDs: Set(spaces.filter { $0.enabled && $0.installationState == "installed" }.map(\.extensionId)),
-            attentionSpaceIDs: spacesAttentionIDs
+            attentionSpaceIDs: spacesAttentionIDs,
+            disclosure: workspaceDisclosure
         )
     }
 
@@ -302,6 +304,13 @@ extension AppState {
         } else {
             spacesLayout = .empty
         }
+        if let data = UserDefaults.standard.data(forKey: "xopc.workspace.disclosure.\(scope)"),
+           let decoded = try? JSONDecoder().decode(WorkspaceDisclosureState.self, from: data)
+        {
+            workspaceDisclosure = decoded
+        } else {
+            workspaceDisclosure = .defaultFocused
+        }
     }
 
     func saveCachedSpaces() {
@@ -312,6 +321,9 @@ extension AppState {
         if let encoded = try? JSONEncoder().encode(spacesLayout) {
             UserDefaults.standard.set(encoded, forKey: "xopc.spaces.layout.\(scope)")
         }
+        if let encoded = try? JSONEncoder().encode(workspaceDisclosure) {
+            UserDefaults.standard.set(encoded, forKey: "xopc.workspace.disclosure.\(scope)")
+        }
     }
 
     func refreshSpaces() async {
@@ -321,7 +333,8 @@ extension AppState {
         let client = GatewayClient(configuration: config)
         async let fetchedSpaces = try? client.fetchSpaces()
         async let fetchedLayout = try? client.fetchSpacesLayout()
-        let (nextSpaces, nextLayout) = await (fetchedSpaces, fetchedLayout)
+        async let fetchedDisclosure = try? client.fetchWorkspaceDisclosure()
+        let (nextSpaces, nextLayout, nextDisclosure) = await (fetchedSpaces, fetchedLayout, fetchedDisclosure)
         guard config == gatewayConfiguration else { return }
         if let nextSpaces {
             spaces = nextSpaces
@@ -329,12 +342,70 @@ extension AppState {
         if let nextLayout {
             spacesLayout = nextLayout
         }
+        if let nextDisclosure {
+            workspaceDisclosure = nextDisclosure
+        }
         saveCachedSpaces()
-        if case .pinnedSpace = selectedTab, !visibleBottomTabs.contains(selectedTab) {
+        if !visibleBottomTabs.contains(selectedTab) {
             selectedTab = .ada
         }
         prefetchPinnedSpaceBundles(using: config)
         await spaceBuildTracker.refresh(using: config)
+    }
+
+    func applyDisclosurePreset(_ preset: ExperiencePreset) async {
+        let config = gatewayConfiguration
+        workspaceDisclosure.preset = preset
+        saveCachedSpaces()
+        if !visibleBottomTabs.contains(selectedTab) {
+            selectedTab = .ada
+        }
+        guard !config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let synced = try? await GatewayClient(configuration: config).patchWorkspaceDisclosure(.init(preset: preset)),
+           config == gatewayConfiguration
+        {
+            workspaceDisclosure = synced
+            saveCachedSpaces()
+        }
+    }
+
+    func setDisclosureModuleVisible(_ module: DisclosureModuleID, visible: Bool) async {
+        let config = gatewayConfiguration
+        if workspaceDisclosure.preset == .full, !visible {
+            workspaceDisclosure.preset = .focused
+        }
+        workspaceDisclosure.modules[module].unlocked = visible
+        workspaceDisclosure.modules[module].pinnedInNav = visible
+        saveCachedSpaces()
+        if !visibleBottomTabs.contains(selectedTab) {
+            selectedTab = .ada
+        }
+        guard !config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let patch = WorkspaceDisclosurePatch(
+            preset: workspaceDisclosure.preset,
+            modules: [module.rawValue: .init(unlocked: visible, pinnedInNav: visible, seenSpotlight: true, source: "manual")]
+        )
+        if let synced = try? await GatewayClient(configuration: config).patchWorkspaceDisclosure(patch),
+           config == gatewayConfiguration
+        {
+            workspaceDisclosure = synced
+            saveCachedSpaces()
+        }
+    }
+
+    func unlockDisclosureModule(_ module: DisclosureModuleID, source: String = "auto") async {
+        guard !workspaceDisclosure.modules[module].unlocked else { return }
+        let config = gatewayConfiguration
+        workspaceDisclosure.modules[module].unlocked = true
+        workspaceDisclosure.modules[module].pinnedInNav = true
+        saveCachedSpaces()
+        guard !config.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let synced = try? await GatewayClient(configuration: config).unlockWorkspaceDisclosureModule(module, source: source),
+           config == gatewayConfiguration
+        {
+            workspaceDisclosure = synced
+            saveCachedSpaces()
+        }
     }
 
     private func prefetchPinnedSpaceBundles(using config: GatewayConfiguration) {

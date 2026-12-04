@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const chat = readFileSync(new URL('../entry/src/main/ets/view/ChatView.ets', import.meta.url), 'utf8');
-const personalChatActivity = readFileSync(new URL('../entry/src/main/ets/view/PersonalChatActivity.ets', import.meta.url), 'utf8');
+const assistantChatActivity = readFileSync(new URL('../entry/src/main/ets/view/AssistantChatActivity.ets', import.meta.url), 'utf8');
 const taskChatHeader = readFileSync(new URL('../entry/src/main/ets/view/TaskChatHeader.ets', import.meta.url), 'utf8');
 const options = readFileSync(new URL('../entry/src/main/ets/view/ChatOptions.ets', import.meta.url), 'utf8');
 const home = readFileSync(new URL('../entry/src/main/ets/view/HomeView.ets', import.meta.url), 'utf8');
 const sessions = readFileSync(new URL('../entry/src/main/ets/view/SessionsView.ets', import.meta.url), 'utf8');
 const notesTab = readFileSync(new URL('../entry/src/main/ets/view/NotesTabView.ets', import.meta.url), 'utf8');
 const homeHubs = readFileSync(new URL('../entry/src/main/ets/view/HomeHubs.ets', import.meta.url), 'utf8');
-const personal = readFileSync(new URL('../entry/src/main/ets/view/PersonalView.ets', import.meta.url), 'utf8');
+const meView = readFileSync(new URL('../entry/src/main/ets/view/MeView.ets', import.meta.url), 'utf8');
 const mobileComponents = readFileSync(new URL('../entry/src/main/ets/view/MobileComponents.ets', import.meta.url), 'utf8');
 const sidebar = readFileSync(new URL('../entry/src/main/ets/view/ChatSidebar.ets', import.meta.url), 'utf8');
 const actionPanel = readFileSync(new URL('../entry/src/main/ets/view/ChatActionPanel.ets', import.meta.url), 'utf8');
@@ -119,19 +119,19 @@ describe('chat bottom region composition', () => {
   });
 
   it('keeps flattened sidebar direct-access sections and opens ordinary drafts on session-chat', () => {
-    expect(sidebar).not.toContain("this.shortcut($r('app.string.chat_personal_agent')");
+    expect(sidebar).not.toContain("this.shortcut($r('app.string.chat_assistant')");
     expect(sidebar).toContain(".id(itemId ? 'chat-sidebar-' + page + '-' + itemId : 'chat-sidebar-' + page)");
     expect(sidebar).toContain("id('chat-sidebar-new')");
     expect(sidebar).not.toContain('recentConversations');
-    expect(sessions).toContain("item.key !== this.personalAgent?.conversationId");
-    expect(home).toContain('this.personalAgent.openOrCreate()');
+    expect(sessions).toContain("item.key !== this.assistant?.conversationId");
+    expect(home).toContain('this.assistant.openOrCreate()');
     expect(home).toContain('this.openSessionChat(id');
     expect(home).toContain('this.chatRepository.create()');
     expect(chat).toContain('this.chat.localDraft && !this.chat.rows.length');
     const profile = sidebar.slice(sidebar.indexOf("id('chat-sidebar-new')"));
     expect(profile).toContain("id('chat-sidebar-profile')");
     expect(profile).toContain("this.go('settings')");
-    expect(sidebar).not.toContain("this.shortcut($r('app.string.personal')");
+    expect(sidebar).not.toContain("this.shortcut($r('app.string.me_tab')");
   });
 
   it('keeps the bottom surface flush with the app safe-area edge', () => {
@@ -177,7 +177,7 @@ describe('chat bottom region composition', () => {
     expect(notesTab).not.toContain('XopcSegmentedTabs(');
     expect(sessions).not.toContain("padding({ left: 20, right: 20, bottom: 20 }).cachedCount(5)");
     expect(homeHubs).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
-    expect(personal).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
+    expect(meView).not.toContain("padding({ left: 20, right: 20, bottom: 28 })");
   });
 
   it('scrolls search and flattened direct-access shortcuts in the sidebar and reserves the system back edge', () => {
@@ -194,7 +194,7 @@ describe('chat bottom region composition', () => {
     expect(list).toContain("this.shortcut($r('app.string.automations'), $r('sys.symbol.clock'), 'automations')");
     expect(list).toContain("this.shortcut($r('app.string.sidebar_share_center'), $r('sys.symbol.share'), 'sharing')");
     expect(list).toContain("this.shortcut($r('app.string.about_you'), $r('sys.symbol.person'), 'about-you')");
-    expect(list).toContain("this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'personal-goals')");
+    expect(list).toContain("this.shortcut($r('app.string.sidebar_goals'), $r('sys.symbol.flag'), 'user-goals')");
     expect(list).not.toContain('.sticky(');
     expect(sidebar).not.toContain("$r('app.string.chat_recent_conversations')");
     expect(sidebar).not.toContain(".id('chat-sidebar-sessions')");
@@ -216,7 +216,7 @@ describe('chat bottom region composition', () => {
     expect(sessions).toContain(".id('sessions-choose-expert')");
     expect(sessions).toContain(".id('sessions-new')");
     expect(sessions).toContain("SymbolGlyph($r('sys.symbol.square_and_pencil'))");
-    expect(sessions).toContain('XopcPersonalAgentAvatar({');
+    expect(sessions).toContain('XopcAssistantAvatar({');
     expect(sessions).not.toContain("actionId: 'sessions-new'");
     expect(sessions).not.toContain("Button('+').id('sessions-new')");
   });
@@ -230,7 +230,7 @@ describe('chat bottom region composition', () => {
     const actions = header.slice(header.indexOf('  conversationActions()'), header.indexOf('  navigationButtons()'));
     expect(actions).not.toContain(".id('chat-header-actions')");
     expect(actions).not.toContain(".id('chat-header-switch-session')");
-    expect(actions).toContain('if (this.personalConversation)');
+    expect(actions).toContain('if (this.assistantConversation)');
     const identityPill = header.slice(header.indexOf('  chatIdentityPill('), header.indexOf('  chatContextStripBar('));
     const conversationHeader = header.slice(header.indexOf('  conversationHeader()'), header.indexOf('  chatNetworkNotice()'));
     expect(identityPill).toContain("this.sessionChat ? 'session-chat-header-title' : 'chat-header-identity'");
@@ -245,7 +245,7 @@ describe('chat bottom region composition', () => {
     expect(identityPill).toContain('Text(this.headerIdentity.primaryText)');
     expect(identityPill).toContain('Text(this.headerIdentity.secondaryText)');
     expect(identityPill).not.toContain('chatIdentityPill(identity');
-    expect(identityPill).not.toContain('XopcPersonalAgentAvatar');
+    expect(identityPill).not.toContain('XopcAssistantAvatar');
     expect(header).toContain("this.openSheet('actions')");
     expect(header).toContain(".id('chat-header-voice-call')");
     expect(header).toContain('this.startVoiceCall()');
@@ -262,41 +262,41 @@ describe('chat bottom region composition', () => {
     expect(actionPanel).toContain("this.actionTile('voice-call'");
     expect(header).not.toContain(".id('chat-header-new')");
     expect(header).not.toContain(".id('chat-header-search')");
-    expect(header).toContain("page: 'personal-agent-overview'");
-    expect(chat).not.toContain('personalSettingsSheet');
+    expect(header).toContain("page: 'assistant-overview'");
+    expect(chat).not.toContain('assistantSettingsSheet');
   });
 
-  it('centers the personal avatar and shows agent identity and conditional context in ordinary chat headers without a chat title', () => {
+  it('centers the assistant avatar and shows agent identity and conditional context in ordinary chat headers without a chat title', () => {
     const header = chat.slice(chat.indexOf('  conversationHeader()'), chat.indexOf('  chatWorkspace()'));
-    expect(header).toContain('if (this.personalConversation)');
+    expect(header).toContain('if (this.assistantConversation)');
     expect(header).toContain('Stack({ alignContent: Alignment.Top })');
-    expect(header).toContain('XopcPersonalAgentAvatar({ extent: 62');
-    expect(header).toContain('this.personalAgent?.displayName');
-    expect(header).toContain('XopcPersonalChatActivity({ conversationId: this.chat.selectedId');
-    expect(header).toContain('onOpenAttention: (): void => { this.openPersonalOverview(); }');
+    expect(header).toContain('XopcAssistantAvatar({ extent: 62');
+    expect(header).toContain('this.assistant?.displayName');
+    expect(header).toContain('XopcAssistantChatActivity({ conversationId: this.chat.selectedId');
+    expect(header).toContain('onOpenAttention: (): void => { this.openAssistantOverview(); }');
     expect(header).toContain("page: 'tasks', itemId: taskId");
     expect(header).not.toContain('pendingAttention');
-    expect(personalChatActivity).toContain("$r('app.string.chat_attention_count', this.attentionCount)");
-    expect(personalChatActivity).toMatch(/Row\(\{ space: 4 \}\) \{\s*if \(this\.model\.working\.length > 0\) \{\s*this\.workingPill\(\)/);
-    expect(personalChatActivity).toContain('PERSONAL_WORK_PILL_MAX_WIDTH: number = 156');
-    expect(personalChatActivity).toContain('onClick((): void => { this.onOpenTask($$.task.id); })');
-    expect(personalChatActivity).not.toContain('statusLabel');
-    expect(personalChatActivity).toContain('XopcPersonalWorkPillFill({ animate: this.activePage && !this.reduceMotion })');
-    expect(personalChatActivity).toContain('.autoPlay(this.activePage && !this.reduceMotion)');
-    const workRow = personalChatActivity.slice(
-      personalChatActivity.indexOf('@Builder taskRow('),
-      personalChatActivity.indexOf('@Builder workingPill()'),
+    expect(assistantChatActivity).toContain("$r('app.string.chat_attention_count', this.attentionCount)");
+    expect(assistantChatActivity).toMatch(/Row\(\{ space: 4 \}\) \{\s*if \(this\.model\.working\.length > 0\) \{\s*this\.workingPill\(\)/);
+    expect(assistantChatActivity).toContain('ASSISTANT_WORK_PILL_MAX_WIDTH: number = 156');
+    expect(assistantChatActivity).toContain('onClick((): void => { this.onOpenTask($$.task.id); })');
+    expect(assistantChatActivity).not.toContain('statusLabel');
+    expect(assistantChatActivity).toContain('XopcAssistantWorkPillFill({ animate: this.activePage && !this.reduceMotion })');
+    expect(assistantChatActivity).toContain('.autoPlay(this.activePage && !this.reduceMotion)');
+    const workRow = assistantChatActivity.slice(
+      assistantChatActivity.indexOf('@Builder taskRow('),
+      assistantChatActivity.indexOf('@Builder workingPill()'),
     );
-    expect(workRow).toContain('.height(PERSONAL_WORK_PILL_HEIGHT)');
+    expect(workRow).toContain('.height(ASSISTANT_WORK_PILL_HEIGHT)');
     expect(workRow).toContain('TextOverflow.MARQUEE');
     expect(workRow).toContain('.marqueeOptions({');
     expect(workRow).toContain('.borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))');
-    expect(workRow).toContain(".responseRegion({ x: 0, y: -PERSONAL_WORK_TOUCH_INSET, width: '100%', height: PERSONAL_WORK_TOUCH_HEIGHT })");
-    const compactAttention = personalChatActivity.slice(
-      personalChatActivity.indexOf(".id('chat-personal-attention-compact')"),
-      personalChatActivity.indexOf('} else if (this.attentionCount > 0)'),
+    expect(workRow).toContain(".responseRegion({ x: 0, y: -ASSISTANT_WORK_TOUCH_INSET, width: '100%', height: ASSISTANT_WORK_TOUCH_HEIGHT })");
+    const compactAttention = assistantChatActivity.slice(
+      assistantChatActivity.indexOf(".id('chat-assistant-attention-compact')"),
+      assistantChatActivity.indexOf('} else if (this.attentionCount > 0)'),
     );
-    expect(compactAttention).toContain('.constraintSize({ minWidth: PERSONAL_WORK_PILL_HEIGHT }).height(PERSONAL_WORK_PILL_HEIGHT)');
+    expect(compactAttention).toContain('.constraintSize({ minWidth: ASSISTANT_WORK_PILL_HEIGHT }).height(ASSISTANT_WORK_PILL_HEIGHT)');
     expect(compactAttention).toContain('.backgroundColor(this.colors.attentionFill)');
     expect(compactAttention).toContain('.borderRadius(this.colors.corner(16)).clipShape(this.colors.cornerClip(16))');
     expect(compactAttention).toContain('.responseRegion([');

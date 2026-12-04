@@ -8,7 +8,7 @@ import { TaskConversationRepository } from './task-conversation-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
 import { TaskCollaborationRepository } from './task-collaboration-repository.js';
 import { createLogger } from '../utils/logger.js';
-import { hasPersonalResultFileLinks, sanitizePersonalResultFileLinks } from '../personal-agent/result-file-links.js';
+import { hasTaskResultFileLinks, sanitizeTaskResultFileLinks } from './result-reader/result-file-links.js';
 import { TaskRepository } from './task-repository.js';
 import { isLightweightDefaultContract } from './task-contract-definition.js';
 import { taskInstructionSequence } from './task-instruction-sequence.js';
@@ -145,9 +145,9 @@ export class TaskResultDeliveryRepository {
     const selectedManifest = validResearch?.finalArtifactIds !== undefined;
     const selectedMissing = selectedManifest && deliverables.length !== validResearch!.finalArtifactIds!.length;
     const finalText = validResearch?.finalText;
-    const unpublishedFile = Boolean(rawText && hasPersonalResultFileLinks(rawText)
+    const unpublishedFile = Boolean(rawText && hasTaskResultFileLinks(rawText)
       && !finalText && !deliverables.some(item => item.availability === 'available'));
-    const candidate = finalText ?? (rawText ? sanitizePersonalResultFileLinks(rawText) : undefined);
+    const candidate = finalText ?? (rawText ? sanitizeTaskResultFileLinks(rawText) : undefined);
     const replyLength = candidate ? Array.from(candidate).length : 0;
     const chatOnly = isChatOnlyDelivery(task.contract?.expectedOutputs ?? []);
     const replyTooLong = task.contract?.acceptanceCriteria.some(criterion =>

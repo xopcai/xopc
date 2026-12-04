@@ -1,5 +1,5 @@
 import { ExternalRuntimePill } from '@/components/brand/external-runtime-badge';
-import { isPersonalAgentId } from '@/features/settings/agents/agent-display-names';
+import { isAssistantRecordId } from '@/features/settings/agents/agent-display-names';
 import { ExternalRuntimeStatusDot } from '@/features/settings/agents/external-runtime-config';
 import type { ExternalAgentExecution, ExternalRuntimeStatus } from '@/features/settings/types/agent-gateway';
 import type { AgentsSettingsMessages } from '@/i18n/messages';
@@ -19,7 +19,7 @@ export function AgentStatusBadges({
   showCustom?: boolean;
   className?: string;
 }) {
-  const isPersonal = isPersonalAgentId(agent.id);
+  const isPersonal = isAssistantRecordId(agent.id);
   const isTuiDefault = agent.id === tuiDefaultAgentId;
   const executionKind = agent.override?.execution?.kind;
   const isCustom = !agent.isDefault && !isTuiDefault && !isPersonal && !executionKind;

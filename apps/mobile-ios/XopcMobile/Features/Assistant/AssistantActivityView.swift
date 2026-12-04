@@ -5,7 +5,7 @@ struct AssistantActivityView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     var connected = true
-    var ambientStatus: PersonalAmbientStatus?
+    var ambientStatus: AssistantAmbientStatus?
 
     private var animateDots: Bool {
         connected && !reduceMotion && scenePhase == .active

@@ -514,7 +514,7 @@ export struct XopcNotesView {
                   options: [
                     { key: 'summary', label: $r('app.string.note_tab_summary'), testId: 'discussion-tab-summary' },
                     { key: 'transcript', label: $r('app.string.note_tab_transcript'), testId: 'discussion-tab-transcript' },
-                    { key: 'note', label: $r('app.string.note_tab_personal_note'), testId: 'discussion-tab-note' },
+                    { key: 'note', label: $r('app.string.note_tab_user_note'), testId: 'discussion-tab-note' },
                   ],
                   selectedKey: this.voiceTab,
                   swipeToSelect: true,

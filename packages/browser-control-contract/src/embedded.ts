@@ -296,7 +296,7 @@ export const EMBEDDED_BROWSER_DESCRIPTOR = {
   inputSchema: EMBEDDED_BROWSER_INPUT_SCHEMA,
   outputSchema: EMBEDDED_BROWSER_OUTPUT_SCHEMA,
   policyId: 'browser.embedded-tab-scoped',
-  sensitivity: 'personal',
+  sensitivity: 'private',
   effect: 'write',
   confirmation: 'never',
   requiresForeground: false,

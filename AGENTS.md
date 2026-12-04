@@ -392,7 +392,7 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 ### Session transcript (LLM vs on-disk rows)
 
 - **Conversation identity:** Stable UUID `conversationId`; Agent and channel routing come from stored metadata, never ID parsing. `sessions.active_transcript_id` points to the current `transcriptId`; reset preserves the conversation UUID. Create through `src/storage/sqlite/conversation-repository.ts`.
-- **Database upgrades:** Fresh databases initialize directly at v289. Installed databases at v202–v288 (covering releases starting from 2026-09-24) upgrade through the bundled `src/storage/sqlite/upgrades/` SQL chain. Before an on-disk upgrade, stop other database owners and create a WAL-consistent, fsynced `xopc.db.pre-upgrade-v<version>-<uuid>.bak` snapshot. Apply the complete chain in one transaction, validate foreign keys/integrity, and update the version only on success; roll back on failure. Preserve historical installed data/columns without restoring retired runtime features. Keep migration assets in Node and Electron packages and test every supported starting version, including the consolidated v217 baseline. Do not raise the minimum version or remove this upgrade chain during feature cleanup without a tested replacement upgrade path covering supported installations. Pre-v202 databases and historical key conversion remain unsupported; report recovery guidance without asking users to delete their database.
+- **Database upgrades:** Fresh databases initialize directly at v302. Installed databases at v202–v301 (covering releases starting from 2026-09-24) upgrade through the bundled `src/storage/sqlite/upgrades/` SQL chain. Before an on-disk upgrade, stop other database owners and create a WAL-consistent, fsynced `xopc.db.pre-upgrade-v<version>-<uuid>.bak` snapshot. Apply the complete chain in one transaction, validate foreign keys/integrity, and update the version only on success; roll back on failure. Preserve historical installed data/columns without restoring retired runtime features. Keep migration assets in Node and Electron packages and test every supported starting version, including the consolidated v217 baseline. Do not raise the minimum version or remove this upgrade chain during feature cleanup without a tested replacement upgrade path covering supported installations. Pre-v202 databases and historical key conversion remain unsupported; report recovery guidance without asking users to delete their database.
 - **Authoritative storage:** `~/.xopc/xopc.db` (SQLite). Session metadata, transcripts, per-session config, compaction checkpoints, and FTS5 search all live in `src/storage/sqlite/`. Gateway opens the DB on start via `openXopcDatabase()`.
 - **Runtime write path:** Gateway, channels, and CLI turns use `runXopcEmbeddedTurn` → `openSqliteHydratingSessionManager` (in-memory pi `SessionManager` hydrated from SQLite) → `guardSessionManager` appends → `emitSessionTranscriptUpdate` → `SessionStore.syncEmbeddedTranscriptUpdate` → `appendTranscriptEntry` (SQLite). Do **not** add turn-end `SessionStore.save` / `saveMessages` on agent paths.
 - **Index:** `SessionIndex` (`src/session/manager.ts`) delegates to `SessionStore`; `onSessionTranscriptUpdate` bumps counts after appends.
@@ -418,6 +418,18 @@ cd web && pnpm run build                  # → ../dist/gateway/static/root (gat
 | Tests | Colocated `__tests__` |
 | Session store / SQLite | `src/session/store.ts`, `src/storage/sqlite/`, `src/session/session-context-for-llm.ts`, `src/gateway/session-reset-service.ts` |
 
+### Domain naming vocabulary (do not overload `personal`)
+
+Do not introduce `personal-*` or `personal_*` module, table, route, tool, or type prefixes. Use the explicit domain term:
+
+- **Primary resident assistant:** `assistant` (`src/assistant/`, `/api/assistant/*`, `/assistant`, `assistant-<hash>` agent IDs, `sessions.custom_data.assistant`, `assistant_onboarding`, `assistant_requests`). Never hardcode the default display name `ada` as a data model field or unread domain.
+- **Proactive attention, follow-ups, and outreach:** `proactivity` / `proactive` (`src/proactive-hub/`, `/api/proactivity/*`, `proactive_*` tables, `proactive_message`).
+- **Task delegation and result reading:** `tasks` / capability-based tool names (`src/tasks/result-reader/`, `task_result_*` tables, tools `delegate_task`, `read_task_result`, `follow_up`, `inbox`).
+- **User profile, goals, assertions, and memory:** `userModel` / `userContext` / `me` (`/api/user-model/*`, mobile `UserModelRepository` / `MeScreen` / `UserProfile`).
+- **Private device data tools and endpoint sensitivity:** `private` sensitivity (`'public' | 'private'`), `device.*` policy IDs, `DEVICE_DATA_TOOL_NAMES`, and mobile `DeviceDataTools`.
+
+Only external protocol enums (`'oauth-personal'`), standard calendar categories (`'personal'`), memory privacy tiers (`'normal' | 'personal' | 'secret' | 'regulated'`), and natural-language prose may use the word `personal`.
+
 ---
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-12-04_

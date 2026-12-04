@@ -6,12 +6,12 @@ struct BottomTabEditorSlotIcon: View {
     let label: String
     var space: SpaceSummary?
     let configuration: GatewayConfiguration
-    let personalAgent: PersonalAgentRecord?
+    let assistant: AssistantRecord?
 
     var body: some View {
         switch tab {
         case .ada:
-            PersonalAgentAvatar(configuration: configuration, agent: personalAgent, size: 19, active: selected, working: false)
+            AssistantAvatar(configuration: configuration, agent: assistant, size: 19, active: selected, working: false)
         case .conversations:
             Image(systemName: selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right").font(.caption.weight(.semibold))
         case .workbench:

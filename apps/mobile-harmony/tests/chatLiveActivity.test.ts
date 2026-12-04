@@ -4,7 +4,7 @@ import {
   chatAgentLiveStatusKey,
   chatLiveCompletedCount,
   chatLiveStages,
-  chatPersonalAmbientStatus,
+  chatAssistantAmbientStatus,
   chatStageStatus,
   reduceChatSnapshotActivity,
 } from '../entry/src/main/ets/common/chatLiveActivity.ets';
@@ -133,22 +133,22 @@ describe('live chat activity', () => {
 
   it('classifies Ada ambient status and normal agent live status separately', () => {
     let row = reduceChatStream(undefined, 'run_start', { textSurface: 'conversation' }, 'run');
-    expect(chatPersonalAmbientStatus(row)).toBeUndefined();
+    expect(chatAssistantAmbientStatus(row)).toBeUndefined();
     expect(chatAgentLiveStatusKey(row)).toBe('agent_live_thinking');
 
     row = reduceChatStream(row, 'tool_start', {
       toolCallId: 't1', toolName: 'web_search', activity: { category: 'web', action: 'search' },
     }, 'run');
-    expect(chatPersonalAmbientStatus(row)).toEqual({ emoji: '🔍', key: 'personal_ambient_search' });
+    expect(chatAssistantAmbientStatus(row)).toEqual({ emoji: '🔍', key: 'assistant_ambient_search' });
     expect(chatAgentLiveStatusKey(row)).toBe('agent_live_search');
 
     row = reduceChatStream(row, 'tool_end', { toolCallId: 't1', toolName: 'web_search', status: 'success' }, 'run');
-    expect(chatPersonalAmbientStatus(row)).toBeUndefined();
+    expect(chatAssistantAmbientStatus(row)).toBeUndefined();
     expect(chatAgentLiveStatusKey(row)).toBe('agent_live_thinking');
     expect(chatCompletedStepCount(row)).toBe(1);
 
     row = reduceChatStream(row, 'tool_start', { toolCallId: 't2', toolName: 'tool_search' }, 'run');
-    expect(chatPersonalAmbientStatus(row)).toBeUndefined();
+    expect(chatAssistantAmbientStatus(row)).toBeUndefined();
     expect(chatAgentLiveStatusKey(row)).toBe('agent_live_preparing_tools');
 
     row = reduceChatStream(row, 'tool_end', { toolCallId: 't2', toolName: 'tool_search', status: 'success' }, 'run');

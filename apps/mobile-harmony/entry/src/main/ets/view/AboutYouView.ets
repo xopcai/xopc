@@ -269,7 +269,7 @@ export struct XopcAboutYouView {
           Button($r('app.string.edit')).height(44).enabled(!!this.model.summary).fontSize(13).fontColor(this.colors.accent).backgroundColor(Color.Transparent)
             .onClick((): void => { this.openProfileEditor(); })
         }.width('100%')
-        Text(this.model.summary?.profile.callName || this.model.summary?.suggestedCallName || $r('app.string.personal_default_name'))
+        Text(this.model.summary?.profile.callName || this.model.summary?.suggestedCallName || $r('app.string.user_default_name'))
           .fontSize(18).fontWeight(FontWeight.Medium).fontColor(this.colors.foreground).width('100%')
         if (this.model.summary?.profile.role) {
           Text(this.model.summary?.profile.role ?? '').fontSize(13).fontColor(this.colors.secondary).width('100%')

@@ -1,4 +1,4 @@
-import { clarificationChoiceReceiptSchema, PersonalProvenanceSchema } from '@xopcai/gateway-contract';
+import { clarificationChoiceReceiptSchema, ProactiveProvenanceSchema } from '@xopcai/gateway-contract';
 import { isUserTurnDocument, parseTaskResultDelivery, parseTurnOutcome, resolveToolActivity } from '@xopcai/gateway-contract';
 
 import type {
@@ -471,7 +471,7 @@ function buildAssistantMessage(m: WireMessage, segmentId: string): Message {
   }
   appendReviewFromMetadata(content, m.metadata);
   const outcome = parseTurnOutcome(asRecord(m.metadata)?.turnOutcome);
-  const personalProvenance = PersonalProvenanceSchema.safeParse(asRecord(m.metadata)?.personalProvenance);
+  const personalProvenance = ProactiveProvenanceSchema.safeParse(asRecord(m.metadata)?.personalProvenance);
   const taskResultDelivery = parseTaskResultDelivery(asRecord(m.metadata)?.taskResultDelivery);
   const generatedMediaIds = Array.isArray(m.generatedMediaIds)
     ? m.generatedMediaIds.filter((id): id is string => typeof id === 'string' && id.length > 0)

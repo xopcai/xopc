@@ -94,14 +94,14 @@ export function prefetchDesktopOnboardingContext(force = false): Promise<Desktop
  * Idempotently auto-initializes the default Personal Agent (Ada / Loopi) in the background
  * so Electron users never hit a redundant second 4-step wizard.
  */
-export async function ensureDefaultPersonalAgent(): Promise<boolean> {
+export async function ensureDefaultAssistantRecord(): Promise<boolean> {
   try {
-    const response = await fetchJson<{ ok: boolean; payload?: unknown }>(apiUrl('/api/personal-agent'), {
+    const response = await fetchJson<{ ok: boolean; payload?: unknown }>(apiUrl('/api/assistant'), {
       method: 'POST',
       body: JSON.stringify({ displayName: 'Ada', appearance: 'loopi' }),
     });
     if (response.payload) {
-      window.dispatchEvent(new CustomEvent('personal-agent-updated', { detail: response.payload }));
+      window.dispatchEvent(new CustomEvent('assistant-updated', { detail: response.payload }));
       window.dispatchEvent(new Event('session-updated'));
       return true;
     }

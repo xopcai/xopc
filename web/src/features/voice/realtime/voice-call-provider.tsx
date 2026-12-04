@@ -45,7 +45,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const [presentation, setPresentation] = useState<Parameters<VoiceCallContextValue['open']>[1]>();
   const [callCard, setCallCard] = useState<HTMLDivElement | null>(null);
   const [callPosition, setCallPosition] = useState<{ right: number; top: number; maxWidth: number }>();
-  const callAnchor = pathname === '/personal' && presentation?.anchor.isConnected ? presentation.anchor : null;
+  const callAnchor = pathname === '/assistant' && presentation?.anchor.isConnected ? presentation.anchor : null;
   useLayoutEffect(() => {
     if (!expanded || !callAnchor || !callCard) return;
     const boundary = callAnchor.closest('[data-app-chat-shell]');

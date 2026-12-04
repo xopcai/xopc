@@ -70,11 +70,11 @@ internal fun floatingPillSurfaceColor(scheme: ColorScheme): Color = scheme.surfa
 internal fun FloatingTabBar(
   selectedTab: MobileTab,
   onSelectTab: (MobileTab) -> Unit,
-  personalName: String?,
-  personalAvatar: Bitmap?,
-  personalAppearance: String,
-  personalUnread: Int,
-  personalActive: Boolean,
+  assistantName: String?,
+  assistantAvatar: Bitmap?,
+  assistantAppearance: String,
+  assistantUnread: Int,
+  assistantActive: Boolean,
   conversationsUnread: Int = 0,
   conversationsActive: Boolean = false,
   workbenchAttention: Int,
@@ -91,7 +91,7 @@ internal fun FloatingTabBar(
   val haptics = LocalHapticFeedback.current
   val spacesById = remember(spaces) { spaces.associateBy { it.extensionId } }
   val barLabel = stringResource(R.string.tab_bar_description)
-  val adaLabel = personalName?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.tab_ada_fallback)
+  val adaLabel = assistantName?.trim()?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.tab_ada_fallback)
   val conversationsLabel = stringResource(R.string.tab_conversations)
   val workbenchLabel = stringResource(R.string.tab_workbench)
   val notesLabel = stringResource(R.string.tab_notes)
@@ -135,12 +135,17 @@ internal fun FloatingTabBar(
       .padding(top = FLOATING_TAB_BAR_TOP_PADDING, bottom = FLOATING_TAB_BAR_BOTTOM_MARGIN),
     contentAlignment = Alignment.Center,
   ) {
+    val maxPillWidth = when {
+      tabs.size <= 2 -> 224.dp
+      tabs.size == 3 -> 316.dp
+      else -> 440.dp
+    }
     Surface(
       shape = CircleShape,
       color = pillColor,
       modifier = Modifier
         .fillMaxWidth()
-        .widthIn(max = 440.dp)
+        .widthIn(max = maxPillWidth)
         .height(FLOATING_TAB_BAR_HEIGHT)
         .semantics { contentDescription = barLabel }
         .testTag("floating-tab-bar"),
@@ -152,8 +157,8 @@ internal fun FloatingTabBar(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        val adaUnreadDesc = if (personalUnread > 0) {
-          pluralStringResource(R.plurals.personal_unread_messages, personalUnread, personalUnread)
+        val adaUnreadDesc = if (assistantUnread > 0) {
+          pluralStringResource(R.plurals.assistant_unread_messages, assistantUnread, assistantUnread)
         } else null
         val conversationsUnreadDesc = when {
           conversationsUnread > 0 -> pluralStringResource(
@@ -169,12 +174,12 @@ internal fun FloatingTabBar(
               label = adaLabel,
               isSelected = selectedTab == MobileTab.Ada,
               tag = "floating-tab-ada",
-              badgeCount = personalUnread,
+              badgeCount = assistantUnread,
               badgeFill = scheme.primary,
               badgeTextColor = scheme.onPrimary,
               badgeTag = "floating-tab-ada-badge",
               badgeContentDescription = adaUnreadDesc,
-              showDot = personalActive && personalUnread == 0,
+              showDot = assistantActive && assistantUnread == 0,
               dotColor = chatColors.action,
               dotTag = "floating-tab-ada-active-dot",
               dotDescription = null,
@@ -190,11 +195,11 @@ internal fun FloatingTabBar(
               },
               modifier = Modifier.weight(1f),
             ) { selected ->
-              PersonalAgentAvatar(
-                avatar = personalAvatar,
-                appearance = personalAppearance,
+              AssistantAvatar(
+                avatar = assistantAvatar,
+                appearance = assistantAppearance,
                 extent = 19.dp,
-                active = selected || personalActive,
+                active = selected || assistantActive,
               )
             }
 

@@ -19,12 +19,12 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
   const main = usePageHeaderStore((s) => s.main);
   const end = usePageHeaderStore((s) => s.end);
   const headerClassName = usePageHeaderStore((s) => s.className);
-  const personalChat = usePageHeaderStore((s) => s.personalChat);
+  const assistantChat = usePageHeaderStore((s) => s.assistantChat);
   const sidebarCollapsed = useSidebarStore((s) => s.collapsed);
   const mobileNavOpen = useAppShellStore((s) => s.mobileNavOpen);
   const showMobileNav = !pathname.startsWith('/settings');
-  const personal = pathname === '/personal';
-  const chatOverlay = personal ? personalChat : /^\/chat(?:\/|$)/.test(pathname) ? 'controls' : undefined;
+  const personal = pathname === '/assistant';
+  const chatOverlay = personal ? assistantChat : /^\/chat(?:\/|$)/.test(pathname) ? 'controls' : undefined;
   const runtime = getShellChromeRuntime();
   const chromeLayout = resolveShellChromeLayout({
     runtime,
@@ -43,7 +43,7 @@ export const PrimaryAppHeader = memo(function PrimaryAppHeader() {
         'grid min-w-0 shrink-0 items-center gap-1',
         chatOverlay && 'app-header-gradient',
         chatOverlay && 'pointer-events-none absolute inset-x-0 top-0 z-30 [&_:is(button,a)]:pointer-events-auto',
-        personal ? '@container/personal-header grid-cols-[minmax(5.5rem,1fr)_minmax(0,2fr)_minmax(5.5rem,1fr)] @max-[26rem]/personal-chat:grid-cols-[minmax(2.5rem,1fr)_minmax(6rem,2fr)_auto] @max-[26rem]/personal-chat:gap-1 @max-[26rem]/personal-chat:px-2.5' : 'grid-cols-[auto_minmax(0,1fr)_auto]',
+        personal ? '@container/assistant-header grid-cols-[minmax(5.5rem,1fr)_minmax(0,2fr)_minmax(5.5rem,1fr)] @max-[26rem]/assistant-chat:grid-cols-[minmax(2.5rem,1fr)_minmax(6rem,2fr)_auto] @max-[26rem]/assistant-chat:gap-1 @max-[26rem]/assistant-chat:px-2.5' : 'grid-cols-[auto_minmax(0,1fr)_auto]',
         APP_CHROME_BAR_CLASS,
         chromeLayout.mainHeaderDraggable && !chatOverlay && APP_CHROME_DRAG_CLASS,
         'px-3 sm:gap-4 sm:px-5 xl:px-6',

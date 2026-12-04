@@ -27,7 +27,7 @@ import type { TranscriptStoredRow } from '../session/session-context-for-llm.js'
 import { extractFtsContent } from '../storage/sqlite/row-mappers.js';
 import { getSessionMetadata } from '../storage/sqlite/session-repository.js';
 import { TaskRepository } from './task-repository.js';
-import { readPersonalResult, resolvePersonalHandoffResult, resolvePersonalResultReference, assertPersonalResultDelegateAccess, type PersonalResultInput } from '../personal-agent/result-reader.js';
+import { readTaskResult, resolveTaskHandoffResult, resolveTaskResultReference, assertTaskResultDelegateAccess, type TaskResultInput } from './result-reader/result-reader.js';
 import { getSessionInputById } from '../storage/sqlite/session-input-repository.js';
 import { readCurrentTranscriptId } from '../storage/sqlite/session-instance-repository.js';
 import { getSqliteDatabase } from '../storage/sqlite/transaction.js';
@@ -88,7 +88,7 @@ export function captureWorkspaceFileHandoff(taskId: string, prompt: string, file
 
 function persistHandoff(taskId: string, handoff: TaskHandoff, title: string): void {
   const context = new TaskContextRepository();
-  const kind = handoff.kind === 'workspace_files' ? 'workspace_file_handoff' : 'personal_task_handoff';
+  const kind = handoff.kind === 'workspace_files' ? 'workspace_file_handoff' : 'assistant_task_handoff';
   const snapshot = context.captureSnapshot({ ownerKind: 'task', ownerId: taskId, conversationId: handoff.conversationId,
     query: handoff.originalRequest ?? handoff.interpretation, selectedItems: [handoff], contentHash: hash(JSON.stringify(handoff)),
     relationshipPolicy: { kind, version: 1, fullConversationIncluded: false },
@@ -121,14 +121,14 @@ export function pinTaskHandoffReference(conversationId: string, ref: TurnContext
   if (ref.kind !== 'result') return ref;
   const selection = parseResultReferenceId(ref.sourceId);
   if (!selection) throw new Error('Invalid result reference');
-  const delivery = resolvePersonalHandoffResult(conversationId, selection.resultId);
+  const delivery = resolveTaskHandoffResult(conversationId, selection.resultId);
   const version = resultReferenceVersion(delivery);
   if (ref.expectedVersion && ref.expectedVersion !== version) throw new Error('Selected result version changed');
   if (selection.sourceId === 'body') return { ...ref, sourceId: resultReferenceId(delivery.deliveryId), expectedVersion: version };
   const artifacts = delivery.outcome.deliverables;
   const named = artifacts.filter(item => item.title === selection.sourceId);
   const artifact = artifacts.find(item => item.artifactId === selection.sourceId) ?? (named.length === 1 ? named[0] : undefined);
-  if (artifact?.availability !== 'available') throw new Error('Select an available artifact by its exact ID from personal_result(command="get", resultId)');
+  if (artifact?.availability !== 'available') throw new Error('Select an available artifact by its exact ID from read_task_result(command="get", resultId)');
   return { ...ref, sourceId: resultReferenceId(delivery.deliveryId, artifact.artifactId), expectedVersion: version };
 }
 
@@ -231,7 +231,7 @@ export function captureTaskHandoff(taskId: string, conversationId: string, inter
 
 export function getTaskHandoff(taskId: string): TaskHandoff | undefined {
   const row = getSqliteDatabase().prepare(`SELECT selected_items_json FROM context_snapshots
-    WHERE owner_kind = 'task' AND owner_id = ? AND json_extract(relationship_policy_json, '$.kind') IN ('personal_task_handoff', 'workspace_file_handoff')
+    WHERE owner_kind = 'task' AND owner_id = ? AND json_extract(relationship_policy_json, '$.kind') IN ('assistant_task_handoff', 'workspace_file_handoff')
     ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(taskId) as { selected_items_json: string } | undefined;
   return row ? JSON.parse(row.selected_items_json)[0] as TaskHandoff : undefined;
 }
@@ -284,7 +284,7 @@ async function resolveHandoffFile(handoff: TaskHandoff, sourceId: string, config
 }
 
 /** Selected result pointers delegate only the pinned source, never the owner's result directory. */
-export async function readTaskHandoffSource(taskId: string, sourceIndex: number, input: PersonalResultInput, config?: Config) {
+export async function readTaskHandoffSource(taskId: string, sourceIndex: number, input: TaskResultInput, config?: Config) {
   const handoff = getTaskHandoff(taskId);
   if (!handoff) throw new Error('No captured handoff');
   assertTaskHandoffAccess(handoff);
@@ -293,10 +293,10 @@ export async function readTaskHandoffSource(taskId: string, sourceIndex: number,
   if (source.kind === 'result' && handoff.kind !== 'workspace_files') {
     const ref = parseResultReferenceId(source.sourceId);
     if (!ref) throw new Error('Invalid result reference');
-    const delivery = resolvePersonalResultReference(handoff.conversationId, ref.resultId);
+    const delivery = resolveTaskResultReference(handoff.conversationId, ref.resultId);
     if (resultReferenceVersion(delivery) !== source.version) throw new Error('Selected result version changed');
     if (!['read', 'search', 'get'].includes(input.command)) throw new Error('Only the selected result source can be read');
-    return readPersonalResult(handoff.conversationId, { ...input, resultId: ref.resultId, sourceId: ref.sourceId });
+    return readTaskResult(handoff.conversationId, { ...input, resultId: ref.resultId, sourceId: ref.sourceId });
   }
   let available = false;
   let text = source.text;
@@ -426,7 +426,7 @@ export async function materializeTaskHandoffFile(taskId: string, sourceIndex: nu
   if (source.kind === 'result' && handoff.kind !== 'workspace_files') {
     const ref = parseResultReferenceId(source.sourceId);
     if (!ref || ref.sourceId === 'body') throw new Error('Result body is text; use source read. Select an exact published artifact to materialize bytes');
-    const delivery = resolvePersonalResultReference(handoff.conversationId, ref.resultId);
+    const delivery = resolveTaskResultReference(handoff.conversationId, ref.resultId);
     if (resultReferenceVersion(delivery) !== source.version) throw new Error('Selected result revision changed');
     const artifact = delivery.outcome.deliverables.find(item => item.artifactId === ref.sourceId);
     if (!artifact || artifact.availability !== 'available' || artifact.location !== 'artifact_store' || !artifact.uri?.startsWith('media://outbound/')) throw new Error('Selected result has no available immutable published bytes');
@@ -505,7 +505,7 @@ export function assertTaskHandoffExecutorAccess(taskId: string, agentId: string)
     if (source.kind !== 'result') continue;
     const ref = parseResultReferenceId(source.sourceId);
     if (!ref) throw new Error('Invalid selected result reference');
-    const delivery = resolvePersonalResultReference(handoff.conversationId, ref.resultId);
-    assertPersonalResultDelegateAccess(handoff.conversationId, delivery, agentId);
+    const delivery = resolveTaskResultReference(handoff.conversationId, ref.resultId);
+    assertTaskResultDelegateAccess(handoff.conversationId, delivery, agentId);
   }
 }

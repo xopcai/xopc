@@ -64,7 +64,7 @@ for (const test of tests) {
   createConversation({ agentId: currentAgentId, sourceChannel: 'webchat', name: `Main setup ${test.id}` }, state, test.conversationId);
   setSessionConfig(test.conversationId, { modelOverride: values.model, fixedModel: true, thinkingLevel: 'low' }, state);
 }
-const report: Record<string, any> = { model: values.model, agent: currentAgentId, personalAgent: false, state,
+const report: Record<string, any> = { model: values.model, agent: currentAgentId, assistant: false, state,
   toolSurface: values['full-tools'] ? `${currentAgentId} configured default tools` : values['no-manual'] ? 'xopc_use only; no manual' : 'product-only allowlist',
   scope: 'Real authenticated Gateway, session input queue, production prompt/tool factory and SQLite. No microphone, mailbox or external write acceptance.', cases: [], passed: false };
 const service = new GatewayService({ configPath: process.env.XOPC_CONFIG_PATH, enableHotReload: false, listenPort: 0 });

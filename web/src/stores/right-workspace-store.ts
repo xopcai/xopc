@@ -27,9 +27,9 @@ export type FileTab = {
   visitedAt: number;
 };
 export type BrowserTab = { id: string; kind: 'browser'; title: string; initialUrl?: string; visitedAt: number; returnTo?: string };
-export const PERSONAL_TASKS_TAB_ID = 'personal-tasks';
+export const ASSISTANT_TASKS_TAB_ID = 'personal-tasks';
 export type WorkspaceTab = BrowserTab | { id: string; kind: 'browser-preview'; mode?: 'extension' | 'managed'; title: string; visitedAt: number; returnTo?: string } | { id: string; kind: 'home' | 'files' | 'personal-tasks'; title: string; visitedAt: number; returnTo?: string } | FileTab | { id: string; kind: 'sidechat'; sideChatId: string; title: string; visitedAt: number; returnTo?: string };
-export type WorkspacePane = { open: boolean; tabs: WorkspaceTab[]; activeId: string | null; personalDetailsOpen?: boolean };
+export type WorkspacePane = { open: boolean; tabs: WorkspaceTab[]; activeId: string | null; assistantDetailsOpen?: boolean };
 export const EMPTY_WORKSPACE_PANE: WorkspacePane = { open: false, tabs: [], activeId: null };
 
 type Stored = { panes: Record<string, WorkspacePane>; width: number; personalTasksWidth: number; personalPreviewChatWidth: number; treeWidth: number; fileTreeOpen: boolean; sideTreeOpen: boolean };
@@ -86,8 +86,8 @@ type State = Stored & {
   migrateScope: (from: string, to: string) => void;
   openTools: (scope?: string) => string;
   openFiles: (scope?: string) => void;
-  openPersonalTasks: (scope: string) => void;
-  closePersonalTasks: (scope: string) => void;
+  openAssistantTasks: (scope: string) => void;
+  closeAssistantTasks: (scope: string) => void;
   openBrowserPreview: (scope: string, mode?: 'extension' | 'managed') => void;
   openBrowser: (url?: string, scope?: string, returnTo?: string) => string;
   updateBrowserTitle: (id: string, title: string) => void;
@@ -172,7 +172,7 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
         if (at >= 0) tabs[at] = tab;
         else tabs.splice(Math.max(0, tabs.findIndex(t => t.id === p.activeId) + 1), 0, tab);
         return { ...p, open: true, activeId: id, tabs,
-          ...(p.open && p.activeId === PERSONAL_TASKS_TAB_ID ? { personalDetailsOpen: true } : {}) };
+          ...(p.open && p.activeId === ASSISTANT_TASKS_TAB_ID ? { assistantDetailsOpen: true } : {}) };
       });
       return id;
     },
@@ -192,32 +192,32 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
           : [...pane.tabs, { id, kind: 'files', title: 'Files', visitedAt: Date.now() }],
       }));
     },
-    openPersonalTasks: (scope) => commit(scope, (pane) => {
+    openAssistantTasks: (scope) => commit(scope, (pane) => {
       const active = pane.tabs.find(tab => tab.id === pane.activeId);
       const alongsidePreview = pane.open && (active?.kind === 'file' || active?.kind === 'browser');
       return {
         open: true,
-        activeId: alongsidePreview ? pane.activeId : PERSONAL_TASKS_TAB_ID,
-        ...(alongsidePreview ? { personalDetailsOpen: true } : {}),
-        tabs: pane.tabs.some(tab => tab.id === PERSONAL_TASKS_TAB_ID)
-          ? pane.tabs.map(tab => tab.id === PERSONAL_TASKS_TAB_ID ? { ...tab, visitedAt: Date.now() } : tab)
-          : [...pane.tabs, { id: PERSONAL_TASKS_TAB_ID, kind: 'personal-tasks', title: 'Tasks', visitedAt: Date.now() }],
+        activeId: alongsidePreview ? pane.activeId : ASSISTANT_TASKS_TAB_ID,
+        ...(alongsidePreview ? { assistantDetailsOpen: true } : {}),
+        tabs: pane.tabs.some(tab => tab.id === ASSISTANT_TASKS_TAB_ID)
+          ? pane.tabs.map(tab => tab.id === ASSISTANT_TASKS_TAB_ID ? { ...tab, visitedAt: Date.now() } : tab)
+          : [...pane.tabs, { id: ASSISTANT_TASKS_TAB_ID, kind: 'personal-tasks', title: 'Tasks', visitedAt: Date.now() }],
       };
     }),
-    closePersonalTasks: (scope) => commit(scope, ({ personalDetailsOpen, ...pane }) =>
-      pane.activeId === PERSONAL_TASKS_TAB_ID ? { ...pane, open: false } : pane),
+    closeAssistantTasks: (scope) => commit(scope, ({ assistantDetailsOpen, ...pane }) =>
+      pane.activeId === ASSISTANT_TASKS_TAB_ID ? { ...pane, open: false } : pane),
     setOpen: (open, scope = get().scope) => {
       if (open && !get().panes[scope]?.tabs.length) { get().openTools(scope); return; }
-      commit(scope, ({ personalDetailsOpen, ...p }) => ({ ...p, open, activeId: p.activeId ?? p.tabs[0]?.id ?? null,
-        ...(open && personalDetailsOpen ? { personalDetailsOpen } : {}) }));
+      commit(scope, ({ assistantDetailsOpen, ...p }) => ({ ...p, open, activeId: p.activeId ?? p.tabs[0]?.id ?? null,
+        ...(open && assistantDetailsOpen ? { assistantDetailsOpen } : {}) }));
     },
     activate: (id, scope = get().scope) => {
       const tab = get().panes[scope]?.tabs.find(t => t.id === id);
-      commit(scope, ({ personalDetailsOpen, ...p }) => ({
+      commit(scope, ({ assistantDetailsOpen, ...p }) => ({
         ...p, open: Boolean(tab), activeId: tab?.id ?? p.activeId,
         tabs: p.tabs.map((t) => t.id === id ? { ...t, visitedAt: Date.now() } : t),
         ...((tab?.kind === 'file' || tab?.kind === 'browser') && p.open
-          && (personalDetailsOpen || p.activeId === PERSONAL_TASKS_TAB_ID) ? { personalDetailsOpen: true } : {}),
+          && (assistantDetailsOpen || p.activeId === ASSISTANT_TASKS_TAB_ID) ? { assistantDetailsOpen: true } : {}),
       }));
     },
     openFile: (file, scope = get().scope) => {
@@ -234,7 +234,7 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
         else if (preview) tabs[tabs.findIndex((t) => t.id === preview.id)] = tab;
         else tabs.splice(Math.max(0, tabs.findIndex((t) => t.id === p.activeId) + 1), 0, tab);
         return { ...p, open: true, tabs, activeId: id,
-          ...(p.open && p.activeId === PERSONAL_TASKS_TAB_ID ? { personalDetailsOpen: true } : {}) };
+          ...(p.open && p.activeId === ASSISTANT_TASKS_TAB_ID ? { assistantDetailsOpen: true } : {}) };
       });
       return id;
     },
@@ -302,11 +302,11 @@ export const useRightWorkspaceStore = create<State>((set, get) => {
     remove: (id, scope = get().scope) => commit(scope, (p) => {
       const removed = p.tabs.find((t) => t.id === id);
       const tabs = p.tabs.filter((t) => t.id !== id);
-      if (p.activeId === id && (removed?.kind === 'file' || removed?.kind === 'browser') && tabs.some(t => t.id === PERSONAL_TASKS_TAB_ID)) {
-        const previewTabs = tabs.filter(t => t.id !== PERSONAL_TASKS_TAB_ID);
+      if (p.activeId === id && (removed?.kind === 'file' || removed?.kind === 'browser') && tabs.some(t => t.id === ASSISTANT_TASKS_TAB_ID)) {
+        const previewTabs = tabs.filter(t => t.id !== ASSISTANT_TASKS_TAB_ID);
         const next = previewTabs.find(t => t.id === removed.returnTo) ?? [...previewTabs].sort((a, b) => b.visitedAt - a.visitedAt)[0];
-        return { tabs, open: p.open && Boolean(next || p.personalDetailsOpen), activeId: next?.id ?? PERSONAL_TASKS_TAB_ID,
-          ...(next && p.personalDetailsOpen ? { personalDetailsOpen: true } : {}) };
+        return { tabs, open: p.open && Boolean(next || p.assistantDetailsOpen), activeId: next?.id ?? ASSISTANT_TASKS_TAB_ID,
+          ...(next && p.assistantDetailsOpen ? { assistantDetailsOpen: true } : {}) };
       }
       const next = tabs.find((t) => t.id === removed?.returnTo) ?? [...tabs].sort((a, b) => b.visitedAt - a.visitedAt)[0];
       return { ...p, open: p.open && tabs.length > 0, tabs, activeId: p.activeId === id ? next?.id ?? null : p.activeId };

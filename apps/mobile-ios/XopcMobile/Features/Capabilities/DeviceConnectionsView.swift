@@ -225,7 +225,7 @@ extension DeviceConnectionsView {
                    isOn: Binding(get: { capability.allowed }, set: { allowed in
                        run {
                            if allowed {
-                               try await DevicePersonalTools.shared.prepareCapabilityPermission(capability.name)
+                               try await DeviceDataTools.shared.prepareCapabilityPermission(capability.name)
                            }
                            let payload = DeviceCapabilityChange(toolName: capability.name, allowed: allowed)
                            let result: GatewayEnvelope<DeviceCapabilityChange> = try await GatewayClient(configuration: configuration)

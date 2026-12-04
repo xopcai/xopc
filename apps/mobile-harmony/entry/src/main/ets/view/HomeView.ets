@@ -5,7 +5,7 @@ import {
   unpinSpaceFromLayout,
   XopcBottomTabEditorRequest,
 } from '../common/bottomTabLayoutEditor';
-import { xopcConfirmDialog, xopcToast } from '../common/dialogActions';
+import { xopcConfirmDialog, xopcSheetOptions, xopcToast } from '../common/dialogActions';
 import {
   XOPC_MOTION_STANDARD_MS,
   xopcPagerAnimated,
@@ -19,7 +19,7 @@ import {
   isPinnedSpaceTab,
   pinnedSpaceIdFromTab,
   shouldAllowSidebarEdgeSwipe,
-  shouldMarkPersonalViewed,
+  shouldMarkAssistantViewed,
   shouldShowBottomTabBar,
   XopcCoreMobileTab,
   XopcMobileTab,
@@ -27,22 +27,33 @@ import {
 } from '../common/mobileTabNavigation';
 import { resolveMobileTabLayout } from '../common/spaceScheduleResolver';
 import {
+  createDefaultWorkspaceDisclosureState,
+  createWorkspaceDisclosureForPreset,
+  getDisclosureModuleState,
+  setDisclosureModuleState,
+  XopcDisclosureModuleId,
+  XopcDisclosureModuleState,
+  XopcExperiencePreset,
+  XopcWorkspaceDisclosureState,
+} from '../common/workspaceDisclosure';
+import { XopcExploreCenterSheet } from './ExploreCenterSheet';
+import {
   createEmptySpacesLayout,
   XopcReplaceableMobileTab,
   XopcSpacesLayout,
   XopcSpaceSummary,
 } from '../common/spacesModels';
-import { spacesRepository } from '../repository/spacesRepository';
+import { spacesRepository, XopcDisclosureModulePatch } from '../repository/spacesRepository';
 import { createHarmonySpaceBundleCache } from '../service/spaceBundleCache';
 import { XopcSpaceContainerView } from './SpaceContainerView';
 import { XopcSpacesHubView } from './SpacesHubView';
 import { XopcBottomTabEditorSheet } from './BottomTabEditorSheet';
 import { XopcCapabilitiesView } from './CapabilitiesView';
 import { XopcCapabilityPanelView } from './CapabilityPanelView';
-import { XopcPersonalAgentRecord, XopcPersonalReadTarget } from '../model/personalAgent';
+import { XopcAssistantRecord, XopcAssistantReadTarget } from '../model/assistant';
 import { appThemeColors, XopcThemeColors } from '../common/themePalette';
-import { XopcPersonalAgentSettings } from './PersonalAgentSettings';
-import { XopcPersonalAgentOverview } from './PersonalAgentOverview';
+import { XopcAssistantSettings } from './AssistantSettings';
+import { XopcAssistantOverview } from './AssistantOverview';
 import { XopcChatOptionsViewModel } from '../viewmodel/chatOptionsViewModel';
 import { XopcChatView } from './ChatView';
 import { XopcSessionsView } from './SessionsView';
@@ -72,7 +83,7 @@ import { XopcFilesView } from './FilesView';
 import { XopcSettingsView } from './SettingsView';
 import { XopcModelSettingsView } from './ModelSettingsView';
 import { WORK_PAGE_OPTIONS, XopcProgressView } from './HomeHubs';
-import { XopcPersonalGoalsView } from './PersonalView';
+import { XopcUserGoalsView } from './MeView';
 import { XopcAutomationRunView } from './AutomationRunView';
 import { XopcShareCenterView } from './ShareCenterView';
 import { XopcAboutYouView } from './AboutYouView';
@@ -95,7 +106,7 @@ import {
   nativeShareContent,
 } from '../service/mobileAppNativeActions';
 import { XopcHttpError } from '../service/transport';
-import { XopcPersonalAgentViewModel } from '../viewmodel/personalAgentViewModel';
+import { XopcAssistantViewModel } from '../viewmodel/assistantViewModel';
 import { userErrorMessage } from '../common/userError';
 import { shareIntake, XopcShareIntake } from '../service/shareIntake';
 import { XopcMobileRoute } from '../model/home';
@@ -161,7 +172,9 @@ export struct XopcHomeView {
   @Local pinnedSpaceTopRoute: string = '';
   @Local spaces: XopcSpaceSummary[] = [];
   @Local spacesLayout: XopcSpacesLayout = createEmptySpacesLayout();
-  @Local visibleBottomTabs: XopcMobileTab[] = CORE_MOBILE_TABS.slice();
+  @Local workspaceDisclosure: XopcWorkspaceDisclosureState = createDefaultWorkspaceDisclosureState();
+  @Local explorePresented: boolean = false;
+  @Local visibleBottomTabs: XopcMobileTab[] = ['ada', 'conversations'];
   @Local relocatedCoreTabs: XopcReplaceableMobileTab[] = [];
   @Local activeScheduledSpaceIds: string[] = [];
   @Local spaceLabels: Record<string, string> = {};
@@ -201,8 +214,8 @@ export struct XopcHomeView {
   @Local layout: XopcLayoutState = layoutState;
   @Local attention: XopcProgressViewModel = new XopcProgressViewModel();
   @Computed get pendingAttention(): number { return this.attention.pendingCount; }
-  @Local personalAgent: XopcPersonalAgentViewModel = new XopcPersonalAgentViewModel();
-  @Local personalReadTarget: XopcPersonalReadTarget | undefined = undefined;
+  @Local assistant: XopcAssistantViewModel = new XopcAssistantViewModel();
+  @Local assistantReadTarget: XopcAssistantReadTarget | undefined = undefined;
   @Local intake: XopcShareIntake = shareIntake;
   private chatRepository: XopcChatRepository = new XopcChatRepository();
   private workspaceRepository: XopcWorkspaceRepository = new XopcWorkspaceRepository();
@@ -215,7 +228,7 @@ export struct XopcHomeView {
   private readonly onMotionChange = (reduced: boolean): void => { layoutState.reduceMotion = reduced; };
   private attentionTimer: number = -1;
   private stopSessionUnreadListener?: () => void;
-  private sessionReadTarget?: XopcPersonalReadTarget;
+  private sessionReadTarget?: XopcAssistantReadTarget;
 
   @Computed get activeStackDepth(): number {
     if (this.selectedTab === 'conversations') return this.conversationsDepth;
@@ -260,17 +273,17 @@ export struct XopcHomeView {
     return shouldAllowSidebarEdgeSwipe(this.activeStackDepth, this.sidebarMounted, this.fullScreenOverlayActive);
   }
 
-  @Computed get viewedPersonal(): XopcPersonalReadTarget | undefined {
-    const target = this.personalReadTarget;
+  @Computed get viewedAssistant(): XopcAssistantReadTarget | undefined {
+    const target = this.assistantReadTarget;
     if (!this.adaChatReady || !target || target.conversationId !== this.adaConversationId) return undefined;
-    if (!shouldMarkPersonalViewed(this.selectedTab, this.activeStackDepth, this.sidebarMounted,
+    if (!shouldMarkAssistantViewed(this.selectedTab, this.activeStackDepth, this.sidebarMounted,
       this.layout.foreground, this.fullScreenOverlayActive)) {
       return undefined;
     }
     return target;
   }
 
-  private viewedSessionTarget(): XopcPersonalReadTarget | undefined {
+  private viewedSessionTarget(): XopcAssistantReadTarget | undefined {
     const target = this.sessionReadTarget;
     if (!target || !this.layout.foreground || this.sidebarMounted || this.fullScreenOverlayActive) return undefined;
     if (target.conversationId === this.adaConversationId) return undefined;
@@ -400,7 +413,13 @@ export struct XopcHomeView {
 
   private recomputeSpacesLayout(): void {
     const installedIds = installedSpaceExtensionIds(this.spaces);
-    const resolved = resolveMobileTabLayout(this.spacesLayout, installedIds);
+    const resolved = resolveMobileTabLayout(
+      this.spacesLayout,
+      installedIds,
+      [],
+      Date.now(),
+      this.workspaceDisclosure,
+    );
     this.visibleBottomTabs = resolved.visibleBottomTabs;
     this.relocatedCoreTabs = resolved.relocatedCoreTabs;
     this.activeScheduledSpaceIds = resolved.activeScheduledSpaceIds;
@@ -482,13 +501,61 @@ export struct XopcHomeView {
       const results = await Promise.all([
         spacesRepository.listSpaces().catch((): XopcSpaceSummary[] => this.spaces),
         spacesRepository.fetchLayout().catch((): XopcSpacesLayout => this.spacesLayout),
+        spacesRepository.fetchWorkspaceDisclosure().catch((): XopcWorkspaceDisclosureState => this.workspaceDisclosure),
       ]);
       if (this.disposed) return;
       this.spaces = results[0];
       this.spacesLayout = results[1];
+      this.workspaceDisclosure = results[2];
       this.recomputeSpacesLayout();
       void this.prefetchPinnedSpaceBundles();
     } catch (_err) {}
+  }
+
+  private applyDisclosurePreset(preset: XopcExperiencePreset): void {
+    this.workspaceDisclosure = createWorkspaceDisclosureForPreset(preset);
+    this.recomputeSpacesLayout();
+    void spacesRepository.patchWorkspaceDisclosure({ preset }).then((synced: XopcWorkspaceDisclosureState): void => {
+      if (this.disposed) return;
+      this.workspaceDisclosure = synced;
+      this.recomputeSpacesLayout();
+    }).catch((): void => {});
+  }
+
+  private toggleDisclosureModule(moduleId: XopcDisclosureModuleId, visible: boolean): void {
+    const current = getDisclosureModuleState(this.workspaceDisclosure, moduleId);
+    const nextModule: XopcDisclosureModuleState = {
+      unlocked: visible ? true : current.unlocked,
+      pinnedInNav: visible,
+      unlockedAt: current.unlockedAt,
+      source: 'manual',
+    };
+    this.workspaceDisclosure = setDisclosureModuleState(this.workspaceDisclosure, moduleId, nextModule);
+    this.recomputeSpacesLayout();
+    const modulesPatch: Record<string, XopcDisclosureModulePatch> = {};
+    const modPatch: XopcDisclosureModulePatch = {
+      unlocked: nextModule.unlocked,
+      pinnedInNav: nextModule.pinnedInNav,
+    };
+    modulesPatch[moduleId] = modPatch;
+    void spacesRepository.patchWorkspaceDisclosure({ modules: modulesPatch }).then((synced: XopcWorkspaceDisclosureState): void => {
+      if (this.disposed) return;
+      this.workspaceDisclosure = synced;
+      this.recomputeSpacesLayout();
+    }).catch((): void => {});
+  }
+
+  @Builder
+  private exploreCenterSheet() {
+    XopcExploreCenterSheet({
+      disclosure: this.workspaceDisclosure,
+      onClose: (): void => { this.explorePresented = false; },
+      onSelectPreset: (preset: XopcExperiencePreset): void => { this.applyDisclosurePreset(preset); },
+      onToggleModule: (moduleId: XopcDisclosureModuleId, visible: boolean): void => {
+        this.toggleDisclosureModule(moduleId, visible);
+      },
+      onNavigate: (route: XopcMobileRoute): void => { this.openSidebarRoute(route); },
+    })
   }
 
   private async prefetchPinnedSpaceBundles(): Promise<void> {
@@ -526,9 +593,9 @@ export struct XopcHomeView {
           tab,
           label: $r('app.string.sessions'),
           icon: $r('sys.symbol.ellipsis_bubble'),
-          badgeCount: this.personalAgent.conversationsTotalUnread,
+          badgeCount: this.assistant.conversationsTotalUnread,
           badgeAttention: false,
-          activeDot: this.personalAgent.conversationsActiveRunCount > 0,
+          activeDot: this.assistant.conversationsActiveRunCount > 0,
           selected,
         };
       }
@@ -661,17 +728,17 @@ export struct XopcHomeView {
     if (this.openSettingsOnMount) this.navigate({ page: 'settings', itemId: '' });
     notificationNavigation.consume();
     void this.attention.refresh();
-    this.refreshPersonalUnread();
+    this.refreshAssistantUnread();
     this.stopSessionUnreadListener = realtimeClient.addSessionListener((event: XopcEvent): void => {
       if (this.disposed) return;
       if (event.event === 'spaces.layout.updated' || event.event.startsWith('local_app.')) {
         void this.refreshSpaces();
         return;
       }
-      this.personalAgent.handleSessionsEvent(
+      this.assistant.handleSessionsEvent(
         event,
-        (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedPersonal,
-        (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
+        (): XopcAssistantReadTarget | undefined => this.disposed ? undefined : this.viewedAssistant,
+        (): XopcAssistantReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
         (): void => { void this.chatRepository.refreshRecent().catch((): void => {}); },
       );
     });
@@ -683,7 +750,7 @@ export struct XopcHomeView {
       if (!this.layout.foreground) return;
       void this.attention.refresh();
       if (realtimeClient.currentState() !== 'connected') {
-        this.refreshPersonalUnread();
+        this.refreshAssistantUnread();
       }
       notificationNavigation.flush();
     }, 15000);
@@ -714,7 +781,7 @@ export struct XopcHomeView {
     if (!this.gatewayId) return;
     this.resetForGatewaySwitch();
     void this.attention.refresh();
-    this.refreshPersonalUnread();
+    this.refreshAssistantUnread();
     void this.restoreInitialChat();
     void this.refreshSpaces();
   }
@@ -757,7 +824,7 @@ export struct XopcHomeView {
     this.initialChatError = '';
     this.sessionChatId = '';
     this.projectConversationId = '';
-    this.personalReadTarget = undefined;
+    this.assistantReadTarget = undefined;
   }
 
   @Monitor('music.sourceRevision')
@@ -837,8 +904,8 @@ export struct XopcHomeView {
   private applyNotificationRoute(route: XopcNotificationRoute): void {
     this.navigationRevision++;
     this.closeSidebar();
-    const personalId = this.personalAgent.record?.conversationId || this.adaConversationId;
-    const plan = this.tabNav.applyNotificationRoute(route, personalId);
+    const assistantId = this.assistant.record?.conversationId || this.adaConversationId;
+    const plan = this.tabNav.applyNotificationRoute(route, assistantId);
     this.selectedTab = plan.tab;
     const stack = this.stackFor(plan.tab);
     stack.clear(false);
@@ -909,7 +976,7 @@ export struct XopcHomeView {
     this.automationOpening = true;
     try {
       const id = await this.workspaceRepository.openAutomationConfiguration(route.projectId ?? '',
-        route.personalSchedule ? appSettings.effectiveLanguage() : '');
+        route.assistantSchedule ? appSettings.effectiveLanguage() : '');
       if (this.disposed || revision !== this.navigationRevision || tab !== this.selectedTab
         || destination !== this.detailRoute || depth !== stack.size()) return;
       const target: XopcMobileRoute = { page: 'automation-configuration-chat', itemId: id, prompt: route.prompt };
@@ -918,8 +985,8 @@ export struct XopcHomeView {
     } catch (error) {
       if (!this.disposed && revision === this.navigationRevision && tab === this.selectedTab
         && destination === this.detailRoute && depth === stack.size()) {
-        xopcToast(this.getUIContext(), route.personalSchedule && error instanceof XopcHttpError && error.status === 400
-          ? $r('app.string.automation_setup_personal_update_gateway') : userErrorMessage((error as Error).message, 'save'));
+        xopcToast(this.getUIContext(), route.assistantSchedule && error instanceof XopcHttpError && error.status === 400
+          ? $r('app.string.automation_setup_assistant_update_gateway') : userErrorMessage((error as Error).message, 'save'));
       }
     } finally { this.automationOpening = false; }
   }
@@ -1040,11 +1107,11 @@ export struct XopcHomeView {
   }
 
   @Monitor('layout.foreground', 'sidebarMounted', 'selectedTab', 'adaDepth', 'fullScreenOverlayActive', 'adaChatReady')
-  refreshPersonalUnread(): void {
+  refreshAssistantUnread(): void {
     if (this.disposed || !this.layout.foreground) return;
-    void this.personalAgent.refreshUnread(
-      (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedPersonal,
-      (): XopcPersonalReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
+    void this.assistant.refreshUnread(
+      (): XopcAssistantReadTarget | undefined => this.disposed ? undefined : this.viewedAssistant,
+      (): XopcAssistantReadTarget | undefined => this.disposed ? undefined : this.viewedSessionTarget(),
     );
   }
 
@@ -1113,23 +1180,23 @@ export struct XopcHomeView {
     return isSidebarGestureSuppressed(this.sidebarDragging, this.sidebarGestureSuppressedUntilMs, Date.now());
   }
 
-  // AdaRoot (L0) is permanently anchored to personalAgent.conversationId.
+  // AdaRoot (L0) is permanently anchored to assistant.conversationId.
   private async restoreInitialChat(): Promise<void> {
     this.initialChatError = '';
     if (this.adaChatReady && this.adaConversationId) {
-      void this.personalAgent.refresh();
+      void this.assistant.refresh();
       return;
     }
     const revision = ++this.adaRequestRevision;
     this.adaChatReady = false;
     try {
-      await this.personalAgent.refresh();
+      await this.assistant.refresh();
       if (this.disposed || revision !== this.adaRequestRevision) return;
-      if (this.personalAgent.error) throw new Error(this.personalAgent.error);
-      const record = await this.personalAgent.openOrCreate();
+      if (this.assistant.error) throw new Error(this.assistant.error);
+      const record = await this.assistant.openOrCreate();
       if (this.disposed || revision !== this.adaRequestRevision) return;
       if (!record?.conversationId) {
-        throw new Error(this.personalAgent.error || 'PERSONAL_AGENT_UNAVAILABLE');
+        throw new Error(this.assistant.error || 'ASSISTANT_UNAVAILABLE');
       }
       this.adaConversationId = record.conversationId;
       this.adaRequestedDraft = '';
@@ -1141,7 +1208,7 @@ export struct XopcHomeView {
 
   private openSessionChat(id: string, prompt: string = '', focusComposer: boolean = false): void {
     if (!id) return;
-    if (id === (this.personalAgent.record?.conversationId || this.adaConversationId)) {
+    if (id === (this.assistant.record?.conversationId || this.adaConversationId)) {
       this.switchToAdaRoot();
       return;
     }
@@ -1158,8 +1225,8 @@ export struct XopcHomeView {
   }
 
   private openConversationTarget(id: string): void {
-    const personalId = this.personalAgent.record?.conversationId || this.adaConversationId;
-    if (personalId && id === personalId) {
+    const assistantId = this.assistant.record?.conversationId || this.adaConversationId;
+    if (assistantId && id === assistantId) {
       this.switchToAdaRoot();
       return;
     }
@@ -1168,8 +1235,8 @@ export struct XopcHomeView {
 
   private openConversationFromSearch(id: string, preserveOrigin: boolean = false): void {
     this.navigationRevision++;
-    const personalId = this.personalAgent.record?.conversationId || this.adaConversationId;
-    const result = this.tabNav.openConversationFromSearch(id, preserveOrigin ? '' : personalId);
+    const assistantId = this.assistant.record?.conversationId || this.adaConversationId;
+    const result = this.tabNav.openConversationFromSearch(id, preserveOrigin ? '' : assistantId);
     if (result.operation === 'switch-ada-root') {
       this.selectedTab = 'ada';
       this.adaStack.clear();
@@ -1196,7 +1263,7 @@ export struct XopcHomeView {
 
   private onSessionChatUnavailable(id: string): void {
     if (this.disposed || !id) return;
-    if (id === (this.personalAgent.record?.conversationId || this.adaConversationId)) return;
+    if (id === (this.assistant.record?.conversationId || this.adaConversationId)) return;
     const result = this.tabNav.handleSessionUnavailable(id);
     if (result.popped && result.tab) {
       const stack = this.stackFor(result.tab);
@@ -1248,21 +1315,21 @@ export struct XopcHomeView {
           focusRevision: this.sessionChatFocusRevision,
           intakeRevision: this.intake.chatRevision,
           intakeText: (param as XopcMobileRoute).prompt ?? '',
-          personalAgent: this.personalAgent.record,
+          assistant: this.assistant.record,
           sessionChat: true,
-          sessionUnread: this.personalAgent.unreadSnapshotFor((param as XopcMobileRoute).itemId),
+          sessionUnread: this.assistant.unreadSnapshotFor((param as XopcMobileRoute).itemId),
           activePage: isActiveMobileDestination(this.selectedTab, this.tabTopEntries, (param as XopcMobileRoute).stackEntryId),
           bottomChromeInset: 0,
           onSessionClose: (): void => { this.popActiveStack(); },
-          onSessionReadTargetChange: (target?: XopcPersonalReadTarget): void => {
+          onSessionReadTargetChange: (target?: XopcAssistantReadTarget): void => {
             const previous = this.sessionReadTarget;
             this.sessionReadTarget = target;
             if (target || previous) {
-              void this.personalAgent.acknowledgeCurrentTargets(this.viewedPersonal, this.viewedSessionTarget());
+              void this.assistant.acknowledgeCurrentTargets(this.viewedAssistant, this.viewedSessionTarget());
             }
           },
           onNewOrdinaryChat: (): void => { void this.openOrdinaryChat(); },
-          onOpenPersonalAgent: (): void => { this.switchToAdaRoot(); },
+          onOpenAssistant: (): void => { this.switchToAdaRoot(); },
           onLocalChatCreated: (id: string): void => {
             this.promoteSessionChatDraft((param as XopcMobileRoute).itemId, id, param as XopcMobileRoute);
           },
@@ -1285,20 +1352,20 @@ export struct XopcHomeView {
       })
     } else if (page === 'sessions' || page === 'sessions-search') {
       XopcSessionsView({ startSearching: page === 'sessions-search', currentId: this.visibleConversationId,
-        personalAgent: this.personalAgent.record,
-        unreadByConversation: this.personalAgent.unreadByConversation,
-        unreadSummaryLoaded: this.personalAgent.unreadSummaryLoaded,
-        unreadVersion: this.personalAgent.unreadVersion,
-        totalUnreadCount: this.personalAgent.conversationsTotalUnread,
+        assistant: this.assistant.record,
+        unreadByConversation: this.assistant.unreadByConversation,
+        unreadSummaryLoaded: this.assistant.unreadSummaryLoaded,
+        unreadVersion: this.assistant.unreadVersion,
+        totalUnreadCount: this.assistant.conversationsTotalUnread,
         onExit: (): void => { this.popActiveStack(); },
         onOpen: (id: string): void => { this.openConversationFromSearch(id); },
         onTask: (id: string): void => { this.navigate({ page: 'task-chat', itemId: id }); },
         onNew: (id: string): void => { this.openSessionChat(id, '', true); },
         onMarkRead: (cid: string, tid: string, seq: number): void => {
-          void this.personalAgent.markConversationRead(cid, tid, seq);
+          void this.assistant.markConversationRead(cid, tid, seq);
         },
         onMarkAllRead: (): void => {
-          void this.personalAgent.markAllOrdinaryConversationsRead();
+          void this.assistant.markAllOrdinaryConversationsRead();
         },
         onDelete: (id: string): void => { this.onSessionChatUnavailable(id); } })
     } else if (page === 'capability-mcp-setup') {
@@ -1318,15 +1385,15 @@ export struct XopcHomeView {
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
     } else if (page === 'capabilities') {
       NavDestination() {
-        XopcCapabilitiesView({ personal: this.personalAgent.record,
+        XopcCapabilitiesView({ assistant: this.assistant.record,
           initialCategory: (param as XopcMobileRoute).itemId,
           onExit: (): void => { this.popActiveStack(); },
-          onPersonalChanged: (): void => { void this.personalAgent.refresh(); },
+          onAssistantChanged: (): void => { void this.assistant.refresh(); },
           onSetupChat: (prompt: string, agentSetup: boolean): void => { void this.openOrdinaryChat('', prompt, agentSetup); },
           onDeviceChat: (id: string): void => { this.openConversationTarget(id); },
           onDeviceFile: (attachment: XopcChatAttachment): Promise<void> => this.useLibraryFile(attachment),
-          onOpenAgent: (id: string, personal: boolean): void => {
-            if (personal) this.switchToAdaRoot(); else void this.openOrdinaryChat(id);
+          onOpenAgent: (id: string, isAssistant: boolean): void => {
+            if (isAssistant) this.switchToAdaRoot(); else void this.openOrdinaryChat(id);
           } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
     } else if (page === 'spaces-hub') {
@@ -1397,27 +1464,27 @@ export struct XopcHomeView {
           onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
         .onBackPressed((): boolean => this.collapseNotesRecording() || (this.notesListBackHandler?.() ?? false))
-    } else if (page === 'personal-goals') {
+    } else if (page === 'user-goals') {
       NavDestination() {
-        XopcPersonalGoalsView({ onExit: (): void => { this.popActiveStack(); } })
+        XopcUserGoalsView({ onExit: (): void => { this.popActiveStack(); } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
-    } else if (page === 'personal-agent-overview') {
+    } else if (page === 'assistant-overview') {
       NavDestination() {
-        XopcPersonalAgentOverview({ record: this.personalAgent.record,
-          activePage: this.detailRoute === 'personal-agent-overview' && this.layout.foreground,
+        XopcAssistantOverview({ record: this.assistant.record,
+          activePage: this.detailRoute === 'assistant-overview' && this.layout.foreground,
           canShareConversation: (param as XopcMobileRoute).canShareConversation ?? false,
           onClose: (): void => { this.popActiveStack(); },
           onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
       }.hideTitleBar(true).backgroundColor(this.colors.surface)
-    } else if (page === 'personal-agent-profile') {
+    } else if (page === 'assistant-profile') {
       NavDestination() {
-        XopcPersonalAgentSettings({ record: this.personalAgent.record, chatOptions: this.profileOptions,
+        XopcAssistantSettings({ record: this.assistant.record, chatOptions: this.profileOptions,
           canShare: (param as XopcMobileRoute).canShareConversation ?? false,
           onReloadModels: (): void => {
-            const record = this.personalAgent.record;
+            const record = this.assistant.record;
             if (record) void this.profileOptions.load(record.conversationId, record.agentId);
           },
-          onSaved: (record: XopcPersonalAgentRecord): void => { this.personalAgent.record = record; },
+          onSaved: (record: XopcAssistantRecord): void => { this.assistant.record = record; },
           onClose: (): void => { this.popActiveStack(); } })
       }.hideTitleBar(true).backgroundColor(this.colors.panel).onHidden((): void => { this.profileOptions.dispose(); this.profileOptions = new XopcChatOptionsViewModel(); })
     } else if (page === 'notes' || page === 'inbox' || page === 'note-create') {
@@ -1515,7 +1582,7 @@ export struct XopcHomeView {
     } else {
       NavDestination() {
         if (page === 'settings') {
-          XopcSettingsView({ personalAgent: this.personalAgent.record, section: (param as XopcMobileRoute).itemId, useNavigation: true,
+          XopcSettingsView({ assistant: this.assistant.record, section: (param as XopcMobileRoute).itemId, useNavigation: true,
             onExit: (): void => { this.popActiveStack(); },
             onOpenSection: (section: string): void => { this.navigate({ page: 'settings', itemId: section }); },
             onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); } })
@@ -1551,8 +1618,8 @@ export struct XopcHomeView {
             XopcChatView({
               requestedId: this.adaConversationId,
               requestRevision: this.adaRequestRevision,
-              personalAgent: this.personalAgent.record,
-              personalUnread: this.viewedPersonal ? this.personalAgent.unreadSnapshot : null,
+              assistant: this.assistant.record,
+              assistantUnread: this.viewedAssistant ? this.assistant.unreadSnapshot : null,
               focusRevision: this.adaFocusRevision,
               intakeRevision: this.intake.chatRevision,
               intakeText: this.adaRequestedDraft,
@@ -1567,13 +1634,13 @@ export struct XopcHomeView {
               onSidebarDragEnd: (offsetX: number, velocityX: number): void => { this.finishSidebarDrag(offsetX, velocityX); },
               onSidebarDragCancel: (): void => { this.cancelSidebarDrag(); },
               onNewOrdinaryChat: (): void => { void this.openOrdinaryChat(); },
-              onOpenPersonalAgent: (): void => { this.switchToAdaRoot(); },
+              onOpenAssistant: (): void => { this.switchToAdaRoot(); },
               onOverlayActiveChange: (active: boolean): void => { this.chatOverlayActive = active; },
               onNavigate: (route: XopcMobileRoute): void => { this.navigate(route); },
-              onPersonalReadTargetChange: (target?: XopcPersonalReadTarget): void => {
-                const previous = this.personalReadTarget;
-                this.personalReadTarget = target;
-                if (target || previous) this.refreshPersonalUnread();
+              onAssistantReadTargetChange: (target?: XopcAssistantReadTarget): void => {
+                const previous = this.assistantReadTarget;
+                this.assistantReadTarget = target;
+                if (target || previous) this.refreshAssistantUnread();
               },
             })
           }
@@ -1613,11 +1680,11 @@ export struct XopcHomeView {
         rootTab: true,
         activePage: this.selectedTab === 'conversations' && this.conversationsDepth === 0 && this.layout.foreground,
         currentId: this.visibleConversationId,
-        personalAgent: this.personalAgent.record,
-        unreadByConversation: this.personalAgent.unreadByConversation,
-        unreadSummaryLoaded: this.personalAgent.unreadSummaryLoaded,
-        unreadVersion: this.personalAgent.unreadVersion,
-        totalUnreadCount: this.personalAgent.conversationsTotalUnread,
+        assistant: this.assistant.record,
+        unreadByConversation: this.assistant.unreadByConversation,
+        unreadSummaryLoaded: this.assistant.unreadSummaryLoaded,
+        unreadVersion: this.assistant.unreadVersion,
+        totalUnreadCount: this.assistant.conversationsTotalUnread,
         bottomChromeInset: this.tabContentBottomInset,
         scrollTopRevision: this.conversationsScrollRevision,
         onOpenSidebar: (): void => { this.openSidebar(); },
@@ -1626,10 +1693,10 @@ export struct XopcHomeView {
         onTask: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.navigate({ page: 'task-chat', itemId: id }); },
         onNew: (id: string): void => { if (!this.isRootTabClickSuppressed()) this.openSessionChat(id, '', true); },
         onMarkRead: (cid: string, tid: string, seq: number): void => {
-          void this.personalAgent.markConversationRead(cid, tid, seq);
+          void this.assistant.markConversationRead(cid, tid, seq);
         },
         onMarkAllRead: (): void => {
-          void this.personalAgent.markAllOrdinaryConversationsRead();
+          void this.assistant.markAllOrdinaryConversationsRead();
         },
         onDelete: (id: string): void => { this.onSessionChatUnavailable(id); },
       })
@@ -1793,11 +1860,11 @@ export struct XopcHomeView {
             if (this.showBottomTabBar) {
               XopcFloatingTabBar({
                 selectedTab: this.selectedTab,
-                personalAgent: this.personalAgent.record,
-                personalUnread: this.personalAgent.unreadSnapshot?.unreadCount ?? 0,
-                personalActive: this.personalAgent.adaActiveRun,
-                conversationsUnread: this.personalAgent.conversationsTotalUnread,
-                conversationsActive: this.personalAgent.conversationsActiveRunCount > 0,
+                assistant: this.assistant.record,
+                assistantUnread: this.assistant.unreadSnapshot?.unreadCount ?? 0,
+                assistantActive: this.assistant.assistantActiveRun,
+                conversationsUnread: this.assistant.conversationsTotalUnread,
+                conversationsActive: this.assistant.conversationsActiveRunCount > 0,
                 pendingAttention: this.pendingAttention,
                 recordingAvailable: this.recordingAvailable,
                 recordingActive: this.capture.phase === 'recording',
@@ -1827,6 +1894,7 @@ export struct XopcHomeView {
             pinnedSpaceIds: this.pinnedSpaceIdsList(),
             activeScheduledSpaceIds: this.activeScheduledSpaceIds,
             relocatedCoreTabs: this.relocatedTabEntries(),
+            disclosure: this.workspaceDisclosure,
             onClose: (): void => { this.closeSidebar(); },
             onDismissDrag: (offset: number): void => {
               if (this.sidebarOpen) this.sidebarProgress = 1 - chatSidebarDragProgress(-offset, this.sidebarWidth);
@@ -1848,6 +1916,10 @@ export struct XopcHomeView {
               this.closeSidebar();
               this.openBottomTabEditor();
             },
+            onOpenExplore: (): void => {
+              this.closeSidebar();
+              this.explorePresented = true;
+            },
           })
         }.width('100%').height(LayoutPolicy.matchParent).zIndex(45)
           .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
@@ -1857,7 +1929,7 @@ export struct XopcHomeView {
         XopcBottomTabEditorSheet({
           spaces: this.spaces,
           spacesLayout: this.spacesLayout,
-          personalName: this.personalAgent.record?.displayName ?? 'Ada',
+          assistantName: this.assistant.record?.displayName ?? 'Ada',
           request: this.tabEditorRequest,
           onClose: (): void => { this.tabEditorRequest = null; },
           onApplyLayout: (nextLayout: XopcSpacesLayout): Promise<void> => this.applySpacesLayout(nextLayout),
@@ -1904,6 +1976,9 @@ export struct XopcHomeView {
         },
       })
     }.width('100%').height('100%')
+      .bindSheet($$this.explorePresented, this.exploreCenterSheet, xopcSheetOptions('large', {
+        onDisappear: (): void => { this.explorePresented = false; },
+      }))
       .onAreaChange((_previous: Area, current: Area): void => {
         this.recordingViewportWidth = Number(current.width);
         this.recordingViewportHeight = Number(current.height);
