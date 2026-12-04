@@ -76,46 +76,6 @@ class SpacesAccess internal constructor(private val gateway: GatewaySession) {
     parseLayout(JSONObject(gateway.request("/api/spaces/layout")))
   }
 
-  suspend fun fetchWorkspaceDisclosure(profile: GatewayProfile): WorkspaceDisclosureState = scoped(profile) {
-    WorkspaceDisclosureState.fromJson(JSONObject(gateway.request("/api/workspace/disclosure")))
-  }
-
-  suspend fun patchWorkspaceDisclosure(
-    profile: GatewayProfile,
-    preset: ExperiencePreset? = null,
-    modules: Map<DisclosureModuleId, Pair<Boolean, Boolean>>? = null,
-    reset: Boolean = false,
-  ): WorkspaceDisclosureState = scoped(profile) {
-    val body = JSONObject()
-    if (preset != null) body.put("preset", preset.wireKey)
-    if (modules != null) {
-      val obj = JSONObject()
-      modules.forEach { (id, state) ->
-        obj.put(id.wireKey, JSONObject().put("unlocked", state.first).put("pinnedInNav", state.second))
-      }
-      body.put("modules", obj)
-    }
-    if (reset) body.put("reset", true)
-    WorkspaceDisclosureState.fromJson(
-      JSONObject(gateway.request("/api/workspace/disclosure", "PATCH", body.toString())),
-    )
-  }
-
-  suspend fun unlockWorkspaceDisclosureModule(
-    profile: GatewayProfile,
-    module: DisclosureModuleId,
-    pinInNav: Boolean = true,
-    source: String = "manual",
-  ): WorkspaceDisclosureState = scoped(profile) {
-    val body = JSONObject()
-      .put("module", module.wireKey)
-      .put("pinInNav", pinInNav)
-      .put("source", source)
-    WorkspaceDisclosureState.fromJson(
-      JSONObject(gateway.request("/api/workspace/disclosure/unlock", "POST", body.toString())),
-    )
-  }
-
   suspend fun patchLayout(
     profile: GatewayProfile,
     desktopPins: List<String>? = null,

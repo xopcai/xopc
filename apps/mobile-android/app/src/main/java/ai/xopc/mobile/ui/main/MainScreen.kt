@@ -1420,10 +1420,6 @@ internal fun MainContent(
 
   var spaces by remember(gatewayScope) { mutableStateOf<List<ai.xopc.mobile.gateway.SpaceSummary>>(emptyList()) }
   var spacesLayout by remember(gatewayScope) { mutableStateOf(ai.xopc.mobile.gateway.SpacesLayout()) }
-  var workspaceDisclosure by remember(gatewayScope) {
-    mutableStateOf(ai.xopc.mobile.gateway.WorkspaceDisclosureState.defaultFocused)
-  }
-  var explorePresented by remember(gatewayScope) { mutableStateOf(false) }
   var tabEditorRequest by remember(gatewayScope) { mutableStateOf<BottomTabEditorRequest?>(null) }
   val spacesScope = rememberCoroutineScope()
   var pendingToolQrScan by remember { mutableStateOf<Pair<String, (Result<String>) -> Unit>?>(null) }
@@ -1433,10 +1429,8 @@ internal fun MainContent(
     if (profile != null && access != null) {
       val fetchedSpaces = runCatching { access.listSpaces(profile) }.getOrNull()
       val fetchedLayout = runCatching { access.fetchLayout(profile) }.getOrNull()
-      val fetchedDisclosure = runCatching { access.fetchWorkspaceDisclosure(profile) }.getOrNull()
       if (fetchedSpaces != null) spaces = fetchedSpaces
       if (fetchedLayout != null) spacesLayout = fetchedLayout
-      if (fetchedDisclosure != null) workspaceDisclosure = fetchedDisclosure
       val currentSpaces = fetchedSpaces ?: spaces
       val currentLayout = fetchedLayout ?: spacesLayout
       val pinnedIds = currentLayout.mobilePins.map { it.extensionId }.toSet()
@@ -1503,11 +1497,11 @@ internal fun MainContent(
   ) {
     refreshSpaces()
   }
-  val resolvedSpaceLayout = remember(spaces, spacesLayout, workspaceDisclosure) {
+  val resolvedSpaceLayout = remember(spaces, spacesLayout) {
     ai.xopc.mobile.gateway.SpaceScheduleResolver.resolveMobileTabLayout(
       layout = spacesLayout,
       installedExtensionIds = BottomTabLayoutEditor.installedExtensionIds(spaces),
-      disclosure = workspaceDisclosure,
+      preferFourCoreTabs = true,
     )
   }
   val spaceLabels = remember(spaces) {
@@ -3483,56 +3477,9 @@ internal fun MainContent(
           setSidebarOpen(false)
           tabEditorRequest = BottomTabEditorRequest()
         },
-        disclosure = workspaceDisclosure,
-        onOpenExplore = {
-          setSidebarOpen(false)
-          explorePresented = true
-        },
       )
     },
   )
-  if (explorePresented) {
-    ExploreCenterSheet(
-      disclosure = workspaceDisclosure,
-      onDismiss = { explorePresented = false },
-      onSelectPreset = { preset ->
-        workspaceDisclosure = ai.xopc.mobile.gateway.WorkspaceDisclosureState.forPreset(preset)
-        val profile = connection.profile
-        val access = spacesAccess
-        if (profile != null && access != null) {
-          spacesScope.launch {
-            runCatching { access.patchWorkspaceDisclosure(profile = profile, preset = preset) }
-              .onSuccess { workspaceDisclosure = it }
-          }
-        }
-      },
-      onToggleModule = { module, visible ->
-        val nextModule = workspaceDisclosure.modules.state(module).copy(
-          unlocked = if (visible) true else workspaceDisclosure.modules.state(module).unlocked,
-          pinnedInNav = visible,
-          source = "manual",
-        )
-        workspaceDisclosure = workspaceDisclosure.copy(
-          modules = workspaceDisclosure.modules.updating(module, nextModule),
-        )
-        val profile = connection.profile
-        val access = spacesAccess
-        if (profile != null && access != null) {
-          spacesScope.launch {
-            runCatching {
-              access.patchWorkspaceDisclosure(
-                profile = profile,
-                modules = mapOf(module to (nextModule.unlocked to nextModule.pinnedInNav)),
-              )
-            }.onSuccess { workspaceDisclosure = it }
-          }
-        }
-      },
-      onOpenRoute = { route ->
-        navState.openSidebarTool(route)
-      },
-    )
-  }
   tabEditorRequest?.let { editorReq ->
     BottomTabEditorSheet(
       spaces = spaces,

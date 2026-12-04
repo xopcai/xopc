@@ -138,6 +138,7 @@ internal fun FloatingTabBar(
     val maxPillWidth = when {
       tabs.size <= 2 -> 224.dp
       tabs.size == 3 -> 316.dp
+      tabs.size == 4 -> 392.dp
       else -> 440.dp
     }
     Surface(

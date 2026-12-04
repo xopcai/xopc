@@ -39,7 +39,6 @@ import { closeTaskDetailModalHref, TASK_DETAIL_MODAL_PARAM } from '@/features/ta
 import { OnboardingDialog } from '@/components/shell/onboarding-dialog';
 import { DesktopHabitToast } from '@/features/onboarding/desktop-habit-toast';
 import { TopBannerStack } from '@/components/shell/top-banner-stack';
-import { WorkspaceDisclosureCoordinator } from '@/features/disclosure/workspace-disclosure-coordinator';
 import { UnderstandingActivityCoordinator } from '@/features/work-discovery/understanding-activity-coordinator';
 import {
   closeWorkDiscoveryOverlaySearch,
@@ -238,7 +237,6 @@ function AppShellContent() {
         {language === 'zh' ? '跳到主要内容' : 'Skip to main content'}
       </a>
       <GatewayRealtimeBridge />
-      <WorkspaceDisclosureCoordinator />
       <UnderstandingActivityCoordinator />
       <ProductNotificationCoordinator />
       <ElectronMenuListener />
