@@ -107,11 +107,11 @@ describe('Unified conversation unread tracking', () => {
     getSqliteDatabase().prepare("UPDATE sessions SET status = 'archived' WHERE conversation_id = ?").run(archived);
 
     const summary = readConversationUnreadSummary({
-      adaConversationId: adaId,
+      assistantConversationId: adaId,
       activeRunConversationIds: new Set([convB]),
     });
 
-    expect(summary.ada).toMatchObject({
+    expect(summary.assistant).toMatchObject({
       conversationId: adaId,
       unreadCount: 2,
       hasActiveRun: false,
@@ -237,7 +237,7 @@ describe('Unified conversation unread tracking', () => {
 
       const summaryRes = await (await fetch(`${base}/unread-summary`, { headers })).json();
       expect(summaryRes.ok).toBe(true);
-      expect(summaryRes.payload.ada.unreadCount).toBe(1);
+      expect(summaryRes.payload.assistant.unreadCount).toBe(1);
       expect(summaryRes.payload.conversations.totalUnreadCount).toBe(1);
       expect(summaryRes.payload.conversations.activeRunCount).toBe(1);
 
@@ -268,7 +268,7 @@ describe('Unified conversation unread tracking', () => {
       })).json();
       expect(readAllRes.ok).toBe(true);
       expect(readAllRes.payload.conversations.totalUnreadCount).toBe(0);
-      expect(readAllRes.payload.ada.unreadCount).toBe(1);
+      expect(readAllRes.payload.assistant.unreadCount).toBe(1);
       expect(publishAllOrdinaryConversationsRead).toHaveBeenCalledTimes(1);
     } finally {
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));

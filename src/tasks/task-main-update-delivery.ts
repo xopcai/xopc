@@ -7,8 +7,7 @@ import { taskConversationSummary } from './task-conversation-summary.js';
 import { TaskResultDeliveryRepository } from './task-result-delivery-repository.js';
 import { TaskAllocationRepository } from './task-allocation-repository.js';
 import { TaskRunRepository } from './task-run-repository.js';
-import { getAssistantByConversation, isAssistantConversation, resolveAssistantOwnerId } from '../assistant/repository.js';
-import { hasCoveringOneShotFollowUp } from '../proactive-hub/proactivity/one-shot-coverage.js';
+import { isAssistantConversation } from '../assistant/repository.js';
 import {
   isTaskMainUpdateNonRetryableError,
   isTaskMainUpdateRateLimitError,
@@ -25,6 +24,7 @@ export class TaskMainUpdateDelivery {
 
   async drain(input: {
     isAvailable: (conversationId: string) => boolean;
+    hasCoveringFollowUp?: (conversationId: string, taskId: string) => boolean;
     decide: (input: { conversationId: string; entry: import('./task-collaboration-repository.js').TaskCollaborationEntry }) => Promise<TaskMainUpdateDecision>;
     submitAndConfirm: (message: { conversationId: string; clientMessageId: string; content: string }) => Promise<boolean>;
   }, limit = 20): Promise<number> {
@@ -125,7 +125,7 @@ export class TaskMainUpdateDelivery {
       try {
         if (entry.kind === 'question' && personal && !this.#entries.hasSubmittedMainUpdate(entry.id)
           && (this.#entries.coordination(entry.taskId).some(item => item.kind === 'answer' && item.causationId === entry.id)
-            || hasCoveringOneShotFollowUp(getAssistantByConversation(conversationId)?.ownerId ?? resolveAssistantOwnerId(), entry.taskId))) {
+            || input.hasCoveringFollowUp?.(conversationId, entry.taskId))) {
           this.#entries.decideMainUpdate(entry.id, 'silent', 'The question is already answered or governed by an explicit one-shot follow-up');
           this.#entries.markMainUpdateDelivered(entry.id);
           delivered += 1;

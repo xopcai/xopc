@@ -18,10 +18,12 @@ import { claimResearchCheckpoint, createResearchCheckpoint, finishResearchCheckp
 import { DELEGATION_BUDGETS, type DelegationBudgetTier } from '../orchestration/delegation-budget.js';
 
 export const DEFAULT_DELEGATE_TOOLS = resolveDelegationTools(Object.keys(DELEGATION_TOOL_CAPABILITIES), 'research').granted;
+export const DELEGATE_SUBAGENT_TOOL_ID = 'delegate_subagent';
 
 /** Tools never passed to a delegated sub-agent (even if requested). */
 export const DELEGATE_BLOCKED_TOOLS = new Set([
   'delegate_task',
+  DELEGATE_SUBAGENT_TOOL_ID,
   'clarify',
   'request_secret',
   'send_message',
@@ -76,7 +78,7 @@ export function delegateToolNames(mode: DelegationMode, requested?: string[]): s
 
 export function createDelegateTool(deps: DelegateToolDeps): AgentTool {
   return {
-    name: 'delegate_task', label: 'Delegate task', parameters: DelegateTaskSchema,
+    name: DELEGATE_SUBAGENT_TOOL_ID, label: 'Delegate to a sub-agent', parameters: DelegateTaskSchema,
     description: 'Delegate a bounded task with a fresh context; supply relevant facts and constraints in context. Default research inherits the parent\'s local, web, knowledge, skill and approved external read tools. read/inspect/review are local read-only. toolset and capabilities only narrow parent access; custom requires explicit capabilities. Browser interaction is opt-in. implement requires a project and clean Git workspace and returns changes in a separate worktree for review. No nested delegation, external writes, installation or background jobs. budgetTier selects light, standard (default), or deep; token budgets sum all model requests, not context size. Research saves structured findings and source evidence durably for the current conversation. Use resumeId to continue unfinished work; maxAttempts bounds automatic budget continuation (default 2). Reports stop reason, budget usage, partial handoff and rejected tools.',
     supportsParallel: false, idempotent: false, timeoutMs: DELEGATION_BUDGETS.deep.timeoutMs * 3 + 30_000,
     async execute(_id: string, input: Static<typeof DelegateTaskSchema>, signal?: AbortSignal) {

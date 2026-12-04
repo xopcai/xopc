@@ -7,6 +7,7 @@ import { registerLocalAppLayoutCapabilities } from '../../local-apps/capabilitie
 import { registerNoteReadCapabilities } from '../../notes/capabilities/read.js';
 import { registerNoteWriteCapabilities } from '../../notes/capabilities/write.js';
 import { registerTaskReadCapabilities } from '../../tasks/capabilities/read.js';
+import { listTaskOneShotFollowUps } from '../../proactive-hub/proactivity/one-shot/queries.js';
 import { registerProjectReadCapabilities } from '../../projects/capabilities/read.js';
 import { registerProjectWriteCapabilities, type ProjectWriteCapabilityDeps } from '../../projects/capabilities/write.js';
 import { registerTaskRelationCapabilities } from '../../tasks/capabilities/relations.js';
@@ -62,7 +63,7 @@ export function createProductDispatcher(getNotes?: () => NotesService | undefine
     if (!notes) throw new CapabilityError('UNAVAILABLE', 'Notes service is unavailable');
     return notes;
   });
-  registerTaskReadCapabilities(dispatcher);
+  registerTaskReadCapabilities(dispatcher, listTaskOneShotFollowUps);
   const projects = taskWrites?.getProjects?.();
   if (projects) {
     registerProjectReadCapabilities(dispatcher, projects);

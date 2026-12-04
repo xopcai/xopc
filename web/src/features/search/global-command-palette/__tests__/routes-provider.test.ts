@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildRouteSeeds } from '@/features/search/global-command-palette/routes-provider';
+import { useSettingsModeStore } from '@/stores/settings-mode-store';
 
 const previousApi = window.electronAPI;
-afterEach(() => { window.electronAPI = previousApi; });
+const previousMode = useSettingsModeStore.getState().mode;
+beforeEach(() => { useSettingsModeStore.getState().setMode('advanced'); });
+afterEach(() => {
+  window.electronAPI = previousApi;
+  useSettingsModeStore.getState().setMode(previousMode);
+});
 
 describe('buildRouteSeeds', () => {
   it('finds the dedicated computer use settings page', () => {
